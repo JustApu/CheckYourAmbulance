@@ -338,7 +338,12 @@ function generic(kind) {
     const run = checklist(), rows = Array.from({length: 8}, (_, index) => ({...row, item_id: "item-" + index, item_label: "Synthetic item " + index, obligation_state: "DUE"}));
     run.context.testUI.setRows(rows); run.context.testUI.render();
     run.window.scrollY = 500; run.window.simulateListJump = true;
-    const target = run.elements.items.children[5], pass = findAction(target, "pass"); pass.fire("click");
+    const target = run.elements.items.children[5], pass = findAction(target, "pass"); pass.focus();
+    const refreshedRows = rows.map((value, index) => index === 5 ? {...value, latest_check_id: "visible-pass-check"} : value);
+    run.context.testUI.setRows(refreshedRows); run.context.testUI.render();
+    run.document.activeElement.fire("click");
+    assert.equal(run.posts()[0].body.basis_check_id, "visible-pass-check",
+      "Pass uses the latest check on the focused item after its in-place refresh");
     assert.equal(run.window.scrollY, 500, "pending render keeps the active checklist item in place");
     assert.equal(run.document.activeElement.dataset.action, "pass", "pending save keeps focus on the same named action");
     assert.equal(run.document.activeElement.getAttribute("aria-disabled"), null, "pending state does not announce the focused action as unavailable");
@@ -358,9 +363,12 @@ function generic(kind) {
     assert.equal(run.document.activeElement.dataset.action, "pass", "the follow-up live row refresh keeps the focused action connected");
     const fail = findAction(run.elements.items.children[6], "failed"); fail.fire("click");
     response(run.requests[1], 200, {status: "OK", suggestions: []}); await tick();
-    run.context.testUI.setRows(rows.slice()); run.context.testUI.render();
+    run.context.testUI.setRows(rows.map((value, index) => index === 6 ? {...value, latest_check_id: "colleague-check"} : value)); run.context.testUI.render();
     assert.equal(run.document.activeElement, run.get("outcome-form").fields.outcome_explanation, "a live rerender keeps focus inside the open deficiency dialog");
     newReport(run); run.get("outcome-form").fire("submit");
+    assert.equal(run.posts().length, 2, "Fail sends immediately without waiting for the dialog close animation");
+    assert.equal(run.posts()[1].body.basis_check_id, rows[6].latest_check_id,
+      "Fail uses the check shown when its outcome dialog opened, despite a newer background row");
     assert.equal(run.get("outcome-dialog").open, true, "Fail keeps the dialog present through the focus return");
     assert.equal(run.document.activeElement.dataset.action, "failed", "Fail returns focus before the dialog closes");
     assertFocusTreeRestored(run, run.document.activeElement, "Fail focus return");
@@ -401,6 +409,7 @@ function generic(kind) {
     newReport(run);
     run.get("outcome-form").fields.outcome_explanation.value = "Synthetic access restriction.";
     run.get("outcome-form").fire("submit");
+    assert.equal(run.posts().length, 1, "Unable sends immediately without waiting for the dialog close animation");
     assert.equal(run.get("outcome-dialog").open, true, "Unable keeps the dialog present through the focus return");
     assert.equal(run.document.activeElement.dataset.action, "unable_to_inspect", "Unable returns focus before the dialog closes");
     assertFocusTreeRestored(run, run.document.activeElement, "Unable focus return");
@@ -721,6 +730,7 @@ function generic(kind) {
     assert.equal(run.document.activeElement, run.get("conflict-proceed"), "the conflict dialog traps focus at its first control");
     run.get("conflict-proceed").focus();
     run.get("conflict-proceed").fire("click");
+    assert.equal(run.posts().length, 2, "Record mine too sends immediately without waiting for the dialog close animation");
     assert.equal(run.get("conflict-dialog").open, true, "Record mine too keeps the dialog present through the focus return");
     assert.equal(run.document.activeElement, unable, "Record mine too restores focus before the dialog closes");
     flushFrames(run);

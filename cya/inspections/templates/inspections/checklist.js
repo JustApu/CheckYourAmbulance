@@ -319,7 +319,7 @@
     if (entry.explanation) { p.explanation = entry.explanation; }
     return p;
   }
-  function startCheck(row, value, outcome, deficiency, explanation) {
+  function startCheck(row, value, outcome, deficiency, explanation, decision) {
     // A focused action may stay in the DOM until focus moves, so use the newest server row
     // rather than the snapshot captured by that action's original click handler.
     row = latestRow(row);
@@ -327,9 +327,10 @@
     var k = key(row);
     if (entries[k] && (entries[k].status === "pending" || entries[k].status === "unconfirmed")) { return; }
     if (k === targetKey) { targetKey = null; }
-    var entry = {status: "pending", operationId: uuid4(), basis: row.latest_check_id, value: value,
+    decision = decision || visibleCheckContext(row);
+    var entry = {status: "pending", operationId: uuid4(), basis: decision.basis, value: value,
                  retryable: true, outcome: outcome, deficiency: deficiency, explanation: explanation,
-                 dueAt: row.due_at || null};
+                 dueAt: decision.dueAt};
     entries[k] = entry;
     if (config.verification_for_deficiency_id) { verificationRows[k] = row; }
     send(row, entry);
@@ -341,6 +342,10 @@
       if (key(rows[i]) === rowKey) { return rows[i]; }
     }
     return loadedOnce ? null : row;
+  }
+  function visibleCheckContext(row) {
+    var item = itemForKey(key(row)), snapshot = item && item._cyaRow || row;
+    return {basis: snapshot.latest_check_id || null, dueAt: snapshot.due_at || null};
   }
   function retryCheck(row) {
     var entry = entries[key(row)];
@@ -421,7 +426,7 @@
   // ---- conflict dialog (CON-2, CON-3) ----------------------------------------------------
   var dialog = $("conflict-dialog"), conflictQueue = [], conflictShowing = false;
   function askConflict(row, entry, newest) {
-    if (conflictShowing) { conflictQueue.push({row: row, entry: entry, newest: newest}); return; }
+    if (conflictShowing || outcomeDialog && outcomeDialog.open) { conflictQueue.push({row: row, entry: entry, newest: newest}); return; }
     conflictShowing = true;
     $("conflict-text").textContent = (newest.actor && newest.actor.display_name ? newest.actor.display_name : "Another crew member") +
       " recorded " + (newest.outcome || "a check").replace(/_/g, " ").toLowerCase() + " for \"" + row.item_label +
@@ -440,7 +445,6 @@
     openFocusDialog(dialog);
   }
   function closeDialog(keepFocusIntent, afterClose) {
-    conflictShowing = false;
     var invoker = dialog.invoker;
     var item = focusIntent && itemForKey(focusIntent.key);
     var target = invoker && document.contains(invoker) ? invoker : item && actionIn(item, focusIntent.action);
@@ -452,6 +456,7 @@
     } else if (!keepFocusIntent) { focusIntent = null; }
     dialog.invoker = null;
     closeFocusDialog(dialog, target, function () {
+      conflictShowing = false;
       if (deferredListRender) { deferredListRender = false; render(); }
       if (afterClose) { afterClose(); }
     });
@@ -474,10 +479,9 @@
     var entry = {status: "pending", operationId: operationId, retryable: true,
       payload: Object.assign({}, previous.payload, {operation_id: operationId,
         basis_check_id: warned, acknowledges_check_id: warned})};
-    closeDialog(true, function () {
-      entries[k] = entry;
-      send(row, entry); nextConflict();
-    });
+    entries[k] = entry;
+    send(row, entry);
+    closeDialog(true, nextConflict);
   });
 
   // ---- Failed/Unable: the reporter explicitly chooses a match or a new report -------------
@@ -502,7 +506,7 @@
       if (!valid) { entries[key(row)] = {status: "failed", text: "Enter the observation before reporting Fail."}; render(); return; }
       observation = row.kind === "QUANTITY" ? parseInt(raw, 10) : raw;
     }
-    outcomeForm.reset(); outcomeDialog.row = row; outcomeDialog.outcome = outcome; outcomeDialog.observation = observation;
+    outcomeForm.reset(); outcomeDialog.row = row; outcomeDialog.decision = visibleCheckContext(row); outcomeDialog.outcome = outcome; outcomeDialog.observation = observation;
     $("outcome-title").textContent = (outcome === "FAILED" ? "Fail: " : "Unable to inspect: ") + row.item_label + (row.kit_label ? " — " + row.kit_label : "");
     outcomeForm.querySelector('[name="outcome_explanation"]').required = outcome === "UNABLE_TO_INSPECT";
     $("outcome-error").textContent = ""; $("outcome-create-fields").hidden = false;
@@ -543,7 +547,9 @@
     outcomeDialog.invoker = null;
     closeFocusDialog(outcomeDialog, target, function () {
       if (deferredListRender) { deferredListRender = false; render(); }
+      outcomeDialog.decision = null;
       if (afterClose) { afterClose(); }
+      nextConflict();
     });
   }
   function cancelOutcome() { closeOutcome(false); }
@@ -568,7 +574,9 @@
       closeOutcome(false);
       return;
     }
-    closeOutcome(true, function () { startCheck(row, outcomeDialog.observation, outcome, deficiency, explanation); });
+    var decision = outcomeDialog.decision;
+    startCheck(row, outcomeDialog.observation, outcome, deficiency, explanation, decision);
+    closeOutcome(true);
   });
 
   // ---- rendering -------------------------------------------------------------------------
@@ -929,6 +937,7 @@
     var k = key(row), entry = entries[k];
     var li = el("li", "item" + (row.item_attention === "ATTENTION" ? " item-attention" : "") + (k === targetKey ? " item-target" : ""));
     li.id = "item-" + index;
+    li._cyaRow = row;
     li.dataset.itemKey = k; li.dataset.groupKey = groupKeyForRow(row); li.tabIndex = -1;
     var head = el("div", "item-head");
     var titleText = row.item_label;
@@ -1051,6 +1060,7 @@
     current.className = replacement.className;
     current.dataset.itemKey = replacement.dataset.itemKey;
     current.dataset.groupKey = replacement.dataset.groupKey;
+    current._cyaRow = replacement._cyaRow;
     Array.prototype.slice.call(current.children).forEach(function (child) {
       if (child !== currentControls) { current.removeChild(child); }
     });
