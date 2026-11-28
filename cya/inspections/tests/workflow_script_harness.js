@@ -219,6 +219,7 @@ function checklist(state = "OPEN", extra = {}) {
   Object.assign(config, extra);
   const run = environment(config); run.get("cya-config").textContent = JSON.stringify(config);
   if (config.test_wide) run.window.matchMedia = () => ({matches: true, addEventListener() {}});
+  run.run("cya/shell/templates/shell/dialogs.js"); run.window.CyaDialogs.strict = true;
   run.run("cya/inspections/templates/inspections/checklist.js", source => source.replace("  // ---- start ",
     "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
   // Verification regressions exercise item actions, including the no-session retry path.
