@@ -686,3 +686,26 @@ class SectionTableTests(TestCase):
             navigation.section_by_key("administration").roles,
             frozenset({navigation.SUPERVISOR, navigation.SUPPLY_OFFICER, navigation.ADMINISTRATOR}),
         )
+
+
+class SharedScriptDebugFlagTests(SimpleTestCase):
+    """Shared shell scripts fail loudly on development pages (issue #314)."""
+
+    def render(self):
+        from django.test import RequestFactory
+
+        return render_to_string(
+            "shell/base.html", {"title": "Synthetic"}, request=RequestFactory().get("/")
+        )
+
+    def test_development_pages_carry_the_debug_flag_and_the_dialog_helper(self):
+        with override_settings(DEBUG=True):
+            html = self.render()
+        self.assertIn('<html lang="en" data-cya-debug>', html)
+        self.assertIn("root.CyaDialogs = api;", html)
+
+    def test_production_pages_do_not(self):
+        with override_settings(DEBUG=False):
+            html = self.render()
+        self.assertIn('<html lang="en">', html)
+        self.assertNotIn('<html lang="en" data-cya-debug>', html)

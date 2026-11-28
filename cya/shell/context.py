@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from cya.shell import navigation
 
 
@@ -24,6 +26,8 @@ def shell(request):
         "cya_menu": navigation.menu(user, current),
         "cya_nav": nav,
         # Empty lists point people who can set things up to Administration (issue #194).
+        # Development pages mark <html data-cya-debug>: shared scripts fail loudly there (issue #314).
+        "cya_debug": settings.DEBUG,
         "cya_admin_url": next((m["url"] for m in more if m["key"] == "administration"), None),
     }
 

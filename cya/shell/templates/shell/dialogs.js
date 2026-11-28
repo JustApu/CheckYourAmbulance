@@ -13,17 +13,24 @@
   //   control instead of landing on unrelated content (banner, navigation, another item).
   //   Hiding it with hidden, display:none, inert or aria-hidden during that time would undo this.
   // - A managed dialog must be a direct child of <body>: inerting the page would otherwise inert
-  //   the dialog's own ancestor. A nested dialog is reported (console.error, or an exception when
-  //   CyaDialogs.strict is set, as tests do) and the body child that contains it is left alone.
+  //   the dialog's own ancestor. A nested dialog throws in development (<html data-cya-debug>,
+  //   set when DEBUG is on) and whenever CyaDialogs.strict is set, as the harnesses do. In
+  //   production it is reported with console.error and the body child holding it is left usable.
   //
   // Usage: CyaDialogs.bind(dialog, onCancel) once; CyaDialogs.open(dialog) to show it;
   // CyaDialogs.close(dialog, target, afterClose) to return focus to target and close it. Send any
   // request before close(): afterClose runs only after the settling delay, and animation frames
-  // pause in a hidden tab. Give the dialog class "focus-managed-dialog" for the shared styles.
+  // pause in a hidden tab. Give the dialog class "focus-managed-dialog": shell.css styles it on
+  // every screen, including the invisible settling state.
   var SETTLE_FRAMES = 30;
   var CLOSING = "cya-dialog-closing";
   var FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
   var inertPageChildren = [], pendingClose = null;
+
+  function developmentPage() {
+    var html = document.documentElement;
+    return !!(html && html.hasAttribute && html.hasAttribute("data-cya-debug"));
+  }
 
   function withoutClosing(dialog) {
     return String(dialog.className || "").replace(/\s*cya-dialog-closing\b/g, "").trim();
@@ -136,6 +143,6 @@
   }
 
   var api = {bind: bind, open: open, close: close, focusableIn: focusableIn,
-    SETTLE_FRAMES: SETTLE_FRAMES, strict: false};
+    SETTLE_FRAMES: SETTLE_FRAMES, strict: developmentPage()};
   root.CyaDialogs = api;
 })(window);

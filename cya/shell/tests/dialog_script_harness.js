@@ -42,9 +42,10 @@ class Node {
   }
 }
 
-function page({nested = false, strict = true} = {}) {
+function page({nested = false, strict = true, debug = false} = {}) {
   const frames = [], errors = [];
   const document = {activeElement: null, focusLog: [], body: null,
+    documentElement: {hasAttribute(name) { return debug && name === "data-cya-debug"; }},
     contains(node) { return this.body.contains(node); }};
   const body = new Node("body", "body"); body.document = document; document.body = body;
   const header = body.appendChild(new Node("header", "banner"));
@@ -65,7 +66,7 @@ function page({nested = false, strict = true} = {}) {
   const context = {window, document, setTimeout(fn) { frames.push(fn); }};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, "cya/shell/templates/shell/dialogs.js"), "utf8"), context);
-  window.CyaDialogs.strict = strict;
+  if (strict !== null) window.CyaDialogs.strict = strict;
   return {CyaDialogs: window.CyaDialogs, document, frames, errors, header, nav, main, list, invoker, other, dialog, first, last, script,
     flush(count = Infinity) { let n = 0; while (frames.length && n < count) { frames.shift()(); n++; } return n; }};
 }
@@ -162,6 +163,19 @@ function page({nested = false, strict = true} = {}) {
   assert.deepEqual([lenient.header.inert, lenient.nav.inert, lenient.dialog.open], [false, false, false]);
 }
 
+// Development pages (<html data-cya-debug>, DEBUG on) are strict by default; production pages are not.
+{
+  const development = page({nested: true, strict: null, debug: true});
+  assert.equal(development.CyaDialogs.strict, true, "a development page fails loudly by default");
+  development.CyaDialogs.bind(development.dialog, () => {});
+  assert.throws(() => development.CyaDialogs.open(development.dialog), /must be a direct child of <body>/);
+  const production = page({nested: true, strict: null, debug: false});
+  assert.equal(production.CyaDialogs.strict, false, "a production page reports and carries on");
+  production.CyaDialogs.bind(production.dialog, () => {});
+  production.CyaDialogs.open(production.dialog);
+  assert.equal(production.errors.length, 1);
+}
+
 // Inert state that a page set itself is restored as it was, not cleared.
 {
   const p = page();
@@ -172,4 +186,4 @@ function page({nested = false, strict = true} = {}) {
   assert.deepEqual([p.header.inert, p.nav.inert, p.main.inert], [false, true, false]);
 }
 
-console.log("Shared dialog helper regressions passed: open and inerting, Tab trap and Escape, page restored before focus return, settling delay and single close, reopen during settling, stale and detached invokers, nested dialog placement, and prior inert state.");
+console.log("Shared dialog helper regressions passed: open and inerting, Tab trap and Escape, page restored before focus return, settling delay and single close, reopen during settling, stale and detached invokers, nested dialog placement, strict by default on development pages, and prior inert state.");
