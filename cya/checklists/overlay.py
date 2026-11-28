@@ -7,11 +7,16 @@ deviations (SPEC 4.5). Both fail closed: an inconsistent overlay, an override
 bound to a template version other than the governing one, or a slot the vehicle
 lacks raises instead of silently dropping or inventing a requirement. Nothing
 here writes; unpublished (draft) versions are never resolved.
+
+Content that is frozen once published (a version's definitions and override entries, its kit
+placements, item requirement map rows and requirement version rows) is read through
+published_cache; what is in force at T is always selected from the database (issue #278).
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 
+from cya.checklists import published_cache
 from cya.checklists.models import (
     ChecklistItemDef,
     ChecklistPublication,
@@ -306,6 +311,107 @@ def _requirements(version, override):
     return apply_overlay(template_items, entries)
 
 
+def _published_requirements(version, override):
+    """_requirements of a published version and override, cached per pair (issue #278).
+
+    Only for versions that governing_versions chose, which are published and so frozen.
+    """
+    key = (str(version.pk), str(override.pk) if override is not None else "")
+    cached = published_cache.lookup(published_cache.version_requirements, key)
+    if cached is None:
+        cached = tuple(_requirements(version, override))
+        published_cache.remember(published_cache.version_requirements, [(key, cached)])
+    return list(cached)
+
+
+@dataclass(frozen=True)
+class RequirementVersionContent:
+    """The fields of a vehicle item requirement version a resolution uses (append-only row)."""
+
+    version_id: str
+    requirement_id: str
+    kind: str
+    instructions: str
+    expected_quantity: int | None
+    unit: str | None
+    allowed_outcomes: tuple[str, ...]
+    compartment_id: str | None
+    system_id: str | None
+    expiration_tracked: bool
+
+
+def _requirement_owners(definition_ids):
+    """Item definition id -> its item requirement id, for rows mapped to one (CHK-11).
+
+    Map rows are append-only and one per definition, so a row once read is cached. A definition
+    with no map row yet (before its organization's cutover) is read again every time.
+    """
+    from cya.checklists.models import ItemRequirementMap
+
+    owner, missing = {}, []
+    for definition_id in definition_ids:
+        cached = published_cache.lookup(published_cache.item_requirement_map, definition_id)
+        if cached is None:
+            missing.append(definition_id)
+        elif cached:
+            owner[definition_id] = cached
+    if missing:
+        found = [
+            (str(definition_id), str(requirement_id) if requirement_id else "")
+            for definition_id, requirement_id in ItemRequirementMap.objects.filter(
+                item_def_id__in=missing
+            ).values_list("item_def_id", "requirement_id")
+        ]
+        published_cache.remember(published_cache.item_requirement_map, found)
+        owner.update(
+            (definition_id, requirement) for definition_id, requirement in found if requirement
+        )
+    return owner
+
+
+def _requirement_version_contents(version_ids):
+    """Requirement version id -> RequirementVersionContent (append-only rows, cached)."""
+    from cya.checklists.models import VehicleItemRequirementVersion
+
+    contents, missing = {}, []
+    for version_id in version_ids:
+        cached = published_cache.lookup(published_cache.requirement_versions, version_id)
+        if cached is None:
+            missing.append(version_id)
+        else:
+            contents[version_id] = cached
+    if missing:
+        found = []
+        for row in VehicleItemRequirementVersion.objects.filter(pk__in=missing).values_list(
+            "pk",
+            "requirement_id",
+            "kind",
+            "instructions",
+            "expected_quantity",
+            "unit",
+            "allowed_outcomes",
+            "compartment_id",
+            "system_id",
+            "expiration_tracked",
+        ):
+            content = RequirementVersionContent(
+                version_id=str(row[0]),
+                requirement_id=str(row[1]),
+                kind=row[2],
+                instructions=row[3],
+                expected_quantity=row[4],
+                unit=row[5],
+                allowed_outcomes=tuple(row[6]),
+                compartment_id=str(row[7]) if row[7] else None,
+                system_id=str(row[8]) if row[8] else None,
+                expiration_tracked=row[9],
+            )
+            found.append((content.version_id, content))
+        published_cache.remember(published_cache.requirement_versions, found)
+        contents.update(found)
+    return contents
+
+
 def _with_item_requirements(requirements, as_of, recorded_before=None):
     """Each row outside a kit with the vehicle item requirement version in force at as_of.
 
@@ -315,33 +421,34 @@ def _with_item_requirements(requirements, as_of, recorded_before=None):
     """
     from dataclasses import replace
 
-    from cya.checklists.models import ItemRequirementMap, VehicleItemRequirementVersion
+    from cya.checklists.models import VehicleItemRequirementVersion
 
     ids = [str(r.definition_id) for r in requirements if r.definition_id and not r.kit_id]
     if not ids:
         return requirements
-    owner = {
-        str(pk): str(requirement)
-        for pk, requirement in ItemRequirementMap.objects.filter(
-            item_def_id__in=ids, requirement__isnull=False
-        ).values_list("item_def_id", "requirement_id")
-    }
+    owner = _requirement_owners(ids)
     if not owner:
         return requirements
+    # Which version is in force at as_of is never cached: only ids are read here, in the same
+    # order as before, and each chosen version's content comes from the append-only row cache.
     versions = VehicleItemRequirementVersion.objects.filter(
         requirement_id__in=set(owner.values()), effective_at__lte=as_of
     )
     if recorded_before is not None:
         versions = versions.filter(recorded_at__lt=recorded_before)
     current = {}
-    for version in versions.order_by("effective_at"):
-        current[str(version.requirement_id)] = version
+    for requirement_id, version_id in versions.order_by("effective_at").values_list(
+        "requirement_id", "pk"
+    ):
+        current[str(requirement_id)] = str(version_id)
+    contents = _requirement_version_contents(set(current.values()))
     result = []
     for requirement in requirements:
-        version = current.get(owner.get(str(requirement.definition_id)))
-        if version is None:
+        version_id = current.get(owner.get(str(requirement.definition_id)))
+        if version_id is None:
             result.append(requirement)
             continue
+        version = contents[version_id]
         result.append(
             replace(
                 requirement,
@@ -349,12 +456,12 @@ def _with_item_requirements(requirements, as_of, recorded_before=None):
                 instructions=version.instructions,
                 expected_quantity=version.expected_quantity,
                 unit=version.unit,
-                allowed_outcomes=tuple(version.allowed_outcomes),
-                compartment_id=str(version.compartment_id) if version.compartment_id else None,
-                system_id=str(version.system_id) if version.system_id else None,
+                allowed_outcomes=version.allowed_outcomes,
+                compartment_id=version.compartment_id,
+                system_id=version.system_id,
                 expiration_tracked=version.expiration_tracked,
-                item_requirement_id=str(version.requirement_id),
-                item_requirement_version_id=str(version.pk),
+                item_requirement_id=version.requirement_id,
+                item_requirement_version_id=version.version_id,
             )
         )
     return result
@@ -446,16 +553,27 @@ def _resolved_placements(organization_id, vehicle_id, template_version_id, as_of
         VehicleKitRequirement,
     )
 
-    placements = list(
-        ChecklistKitPlacement.objects.filter(checklist_version_id=template_version_id).order_by(
-            "display_order", "id"
+    # A published version's placements are frozen with it (kits migration 0007): cached per
+    # version as (placement id, definition id, display order).
+    key = str(template_version_id)
+    placements = published_cache.lookup(published_cache.version_placements, key)
+    if placements is None:
+        placements = tuple(
+            (str(pk), str(definition_id), display_order)
+            for pk, definition_id, display_order in ChecklistKitPlacement.objects.filter(
+                checklist_version_id=template_version_id
+            )
+            .order_by("display_order", "id")
+            .values_list("pk", "definition_id", "display_order")
         )
-    )
+        published_cache.remember(published_cache.version_placements, [(key, placements)])
     if not placements:
         return ()
     definitions = {
         str(d.pk): d
-        for d in KitDefinition.objects.filter(pk__in={p.definition_id for p in placements})
+        for d in KitDefinition.objects.filter(
+            pk__in={definition for _, definition, _ in placements}
+        )
     }
     kit_list = kit_list_effective_at(organization_id, vehicle_id, as_of, recorded_before)
     lines = (
@@ -483,8 +601,8 @@ def _resolved_placements(organization_id, vehicle_id, template_version_id, as_of
     ).order_by("stable_slot_id", "-revision"):
         by_slot.setdefault(str(row.stable_slot_id), row)
     resolved = []
-    for placement in placements:
-        definition = definitions[str(placement.definition_id)]
+    for placement_id, definition_id, display_order in placements:
+        definition = definitions[definition_id]
         own_lines = []
         for line in lines:
             if str(line.definition_id) != str(definition.pk):
@@ -510,11 +628,11 @@ def _resolved_placements(organization_id, vehicle_id, template_version_id, as_of
         )
         resolved.append(
             ResolvedPlacement(
-                placement_id=str(placement.pk),
+                placement_id=placement_id,
                 definition_id=str(definition.pk),
                 definition_key=definition.key,
                 definition_label=definition.label,
-                display_order=placement.display_order,
+                display_order=display_order,
                 lines=tuple(own_lines),
                 kits=tuple((kit_id, label, row) for label, kit_id, row in kits),
             )
@@ -544,7 +662,9 @@ def resolve_checklist(
     version, override = governing_versions(
         organization_id, vehicle_id, template_id, as_of, recorded_before, template_version_id
     )
-    requirements = _with_item_requirements(_requirements(version, override), as_of, recorded_before)
+    requirements = _with_item_requirements(
+        _published_requirements(version, override), as_of, recorded_before
+    )
     compartments = vehicle_slots(
         "compartment",
         vehicle_id,
