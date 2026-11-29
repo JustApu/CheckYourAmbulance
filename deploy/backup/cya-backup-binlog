@@ -13,7 +13,17 @@ state=${CYA_BACKUP_STATE:-/var/lib/cya-backup}
 # shellcheck source=/dev/null
 . "$conf/backup.conf"
 : "${STORE:?}" "${RECIPIENT:?}"
-ssh_cmd="ssh -i $conf/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$conf/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
+case ${STORE_TYPE:-ssh} in
+  ssh) ;;
+  rclone)
+    : "${RCLONE_CONFIG:?}"
+    [ -r "$RCLONE_CONFIG" ] && command -v rclone >/dev/null 2>&1 || {
+      echo "cya-backup-binlog: rclone or its configuration is unavailable" >&2
+      exit 1
+    }
+    ;;
+  *) echo "cya-backup-binlog: STORE_TYPE must be ssh or rclone" >&2; exit 2 ;;
+esac
 exec 9>"$state/lock"
 flock 9
 [ -s "$state/binlog-from" ] || { echo "cya-backup-binlog: no full backup yet" >&2; exit 1; }
@@ -29,12 +39,19 @@ for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
   # Binary log names share a prefix and a zero-padded number, so they sort as text.
   [[ "$file" < "$from" || "$file" == "$current" ]] && continue
   grep -qxF "$file" "$state/shipped" && continue
+  if [ "${STORE_TYPE:-ssh}" = rclone ]; then
+    stamp="$(date -u +%Y%m%dT%H%M%S%N)Z-$(cat /proc/sys/kernel/random/uuid)"
+    object_name="binlog-$file--$stamp.gz.gpg"
+  else
+    object_name="binlog-$file.gz.gpg"
+  fi
   gzip -c "$dir/$file" |
     gpg --homedir "$conf/gnupg" --batch --trust-model always --encrypt --recipient "$RECIPIENT" \
-      -o "$spool/binlog-$file.gz.gpg"
-  rsync -a -e "$ssh_cmd" "$spool/binlog-$file.gz.gpg" "$STORE"
+      -o "$spool/$object_name"
+  bash "$(dirname "$0")/cya-backup-upload" "$spool/$object_name" "$object_name"
   echo "$file" >>"$state/shipped"
-  rm -f "$spool/binlog-$file.gz.gpg"
+  rm -f "$spool/$object_name"
   shipped=$((shipped + 1))
 done
 echo "cya-backup-binlog: shipped=$shipped current=$current"
+
