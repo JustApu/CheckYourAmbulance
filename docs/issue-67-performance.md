@@ -128,7 +128,7 @@ Back on the **NFS-backed disk**, with the same warm snapshot, at 3 workers. Two 
 
 Every run saved 750 checks with 0 errors.
 
-**Quiet gate.** Each run waits up to 10 minutes for 30 s in a row of I/O wait under 5% and no swap. Four runs started without passing it: XBC1, XB1, XM3 and XC2r. Memory on the 7 GB VM was tight, and a little swap (about 2 MB) was in use. Each agrees with its gated repeat (XBC2, XB2, XM1/XM2, XC1r), except XM3, which read 20,188 pages from disk against about 8,300 for the other main runs; its latency still matched them. The conclusions hold on the gated runs alone: main 83.6–84.1%, C 96.4%, B+C 97.9% and B 85.3% under 1 s.
+**Quiet gate.** Each run waits up to 10 minutes for 30 s in a row of I/O wait under 5% and no swap. Four runs started without passing it: XBC1, XB1, XM3 and XC2r. Memory was not short: a run uses about 4 GB of the VM's 7.4 GB, leaving about 3 GB free. But each restore streams the 4.6 GB snapshot through the page cache, and with `swappiness=60` the kernel had moved a few idle pages to swap (36 KB to 6.9 MB); that amount never changed during any run. The gate's zero-swap rule, not I/O, is what failed. Each agrees with its gated repeat (XBC2, XB2, XM1/XM2, XC1r), except XM3, which read 20,188 pages from disk against about 8,300 for the other main runs; its latency still matched them. The conclusions hold on the gated runs alone: main 83.6–84.1%, C 96.4%, B+C 97.9% and B 85.3% under 1 s.
 
 **Reading the results**
 - **C meets both targets on the NFS disk, without faster storage.** 96.4–98.2% under 1 s, against 83.6–85.6% for main. Pool disk reads during a run fell from about 8,300 to under 150.
