@@ -1418,6 +1418,11 @@ CI tests both. The application suite's version check accepts exactly those two v
    enabled = true
    ```
 
+   Keep this override in the `jail.d/*.local` file: on the rehearsed Ubuntu host, a full
+   `/etc/fail2ban/jail.local` overrode the distribution's `jail.d/*.conf`, while this later-loaded
+   `.local` override took effect. After restarting Fail2ban, verify the effective SSH jail action
+   with `fail2ban-client get sshd actions`; it should include `nftables`.
+
    Validate the configuration with `fail2ban-client -t`, then enable and start Fail2ban with
    `systemctl enable --now fail2ban`; verify its SSH jail with `fail2ban-client status sshd`.
    Test that the nftables action is active with a temporary reserved test address, confirm
