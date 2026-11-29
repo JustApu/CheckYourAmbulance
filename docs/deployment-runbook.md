@@ -1165,6 +1165,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
    ```
 
    - **Chain check:** before creating anything, it checks that the shipped logs from the backup's starting log on are consecutive, and stops naming the first missing log.
+   - **Full-backup integrity:** it completely decrypts the selected full backup and checks the gzip stream before creating the target database. A decryption or compressed-data integrity failure stops without creating the target; database load or replay failures can still leave a partial target.
    - **Load:** it loads the newest full backup whose recorded completion time is at or before the requested stop instant into a new database (`utf8mb4_unicode_ci`). A restore refuses to use a later full backup because it would include state from after the requested point.
    - **Replay:** it replays the shipped logs from the backup's recorded position, applying nothing at or after the stop instant (UTC).
    - **Logging:** restored writes are not binary-logged.
