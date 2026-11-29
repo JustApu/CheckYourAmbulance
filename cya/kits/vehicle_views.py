@@ -209,5 +209,8 @@ def export(request, vehicle_id, fmt):
         return HttpResponse(
             "The export is unavailable; try again.", status=503, content_type="text/plain"
         )
-    vin = Vehicle.objects.values_list("key", flat=True).get(pk=vehicle_id)
+    # The export above already refused another organization's vehicle; scope this read too.
+    vin = Vehicle.objects.values_list("key", flat=True).get(
+        organization_id=user.organization_id, pk=vehicle_id
+    )
     return _download(data, fmt, f"vehicle-{vin}")

@@ -60,6 +60,19 @@ class RoleAdministrationHttpTests(TransactionTestCase):
         )
         self.assertEqual(found.content.decode().count('tabindex="-1" data-focus-on-load'), 1)
 
+    def test_the_user_list_states_the_agency_age_responsibility(self):
+        # Issue #333 / privacy policy: users must be at least 16; the agency enforces it, and
+        # the page must not claim that CheckYour verifies age.
+        admin_client, _admin = self.make_administrator("admin-eligibility")
+        page = admin_client.get(URL)
+        self.assertContains(
+            page,
+            '<p class="role-eligibility" data-role-eligibility>Everyone who uses CheckYour must '
+            "be at least 16. Your agency is responsible for this when it gives people access; "
+            "CheckYour does not check anyone's age.</p>",
+            html=True,
+        )
+
     def test_staged_role_status_is_a_persistent_live_region(self):
         admin_client, _admin = self.make_administrator("admin-role-status")
         self.sign_in("crew-role-status")
