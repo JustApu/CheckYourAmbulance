@@ -403,10 +403,15 @@ lists what it reads and sends. Code: `cya/inspections/workflows.py` (`check_hist
   the server `recorded_at`) is at or before the obligation's grace deadline G, and "Late
   completion" otherwise. A link exists only for an eligible check, so t_c is never before E or
   after L. The source ("Source: Paper entry") is a separate line.
-- **Paper entries list.** The vehicle's batches entered in the last 14 days, newest entry first,
-  at most 20, with their checklist and revision, both times, performers, entry actor, the number
-  of check entries, and any invalidation (when, by whom, explanation). "Continue copying" is
-  offered only to the entry actor of a batch not invalidated (only they add records, Part B2).
+- **Paper entries list.** The vehicle's batches entered in the last 14 days (at most 20), plus
+  every batch referenced by a check on the current results page, whenever it was entered, newest
+  entry first; a referenced batch outside the window is marked as listed because of that check.
+  The detail view lists only the batches of its chain's rows. So each check's "About this paper
+  entry" link is a same-page anchor with a target, and the batch invalidation form is reachable
+  for any batch a shown check came from (issue #319). Each batch is listed with its checklist
+  and revision, both times, performers, entry actor, the number of check entries, and any
+  invalidation (when, by whom, explanation). "Continue copying" is offered only to the entry actor
+  of a batch not invalidated (only they add records, Part B2).
 - **Batch invalidation form.** Offered when `invalidate_paper_entry_batch` is permitted with
   `ResourceContext(author_id=<batch entry actor>)` and the batch is not invalidated, so the
   entry actor never gets it (the server would answer `403 SELF_INVALIDATION_FORBIDDEN`); a

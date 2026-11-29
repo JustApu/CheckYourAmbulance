@@ -366,25 +366,44 @@ def _batch_entry(batch, performers):
     }
 
 
-def paper_batches(user, vehicle, roles, instant):
+def paper_batches(user, vehicle, roles, instant, *, recent=True, referenced=()):
     """The vehicle's paper entries for the check-history page (SPEC 8.0.0 LATE-6, INV-8).
 
-    Batches entered in the last RECENT_PAPER_DAYS days, newest entry first, at most
-    MAX_PAPER_BATCHES. Only the entry actor continues copying a batch (Part B2). A Supervisor or
-    Administrator other than the entry actor may invalidate it (the matrix's other_only rule
-    with the entry actor as author), so the entry actor is offered no form: the server would
-    answer SELF_INVALIDATION_FORBIDDEN.
+    With recent, the batches entered in the last RECENT_PAPER_DAYS days, at most
+    MAX_PAPER_BATCHES; plus every batch in referenced (the batches of the checks the page shows,
+    issue #319), whenever it was entered, so each check's "About this paper entry" link and the
+    batch's invalidation form are always on the page. Newest entry first; an entry outside the
+    recent window is marked referenced_only. The page bounds referenced (one results page or one
+    chain).
+
+    Only the entry actor continues copying a batch (Part B2). A Supervisor or Administrator
+    other than the entry actor may invalidate it (the matrix's other_only rule with the entry
+    actor as author), so the entry actor is offered no form: the server would answer
+    SELF_INVALIDATION_FORBIDDEN.
     """
     organization_id = user.organization_id
-    batches = list(
-        PaperEntryBatch.objects.filter(
-            organization_id=organization_id,
-            vehicle_id=vehicle.pk,
-            recorded_at__lte=instant,
-            recorded_at__gte=instant - timedelta(days=RECENT_PAPER_DAYS),
+    scope = PaperEntryBatch.objects.filter(
+        organization_id=organization_id, vehicle_id=vehicle.pk, recorded_at__lte=instant
+    )
+    window = (
+        {
+            str(pk)
+            for pk in scope.filter(recorded_at__gte=instant - timedelta(days=RECENT_PAPER_DAYS))
+            .order_by("-recorded_at", "-pk")
+            .values_list("pk", flat=True)[:MAX_PAPER_BATCHES]
+        }
+        if recent
+        else set()
+    )
+    wanted = window | {str(batch_id) for batch_id in referenced if batch_id}
+    batches = (
+        list(
+            scope.filter(pk__in=sorted(wanted))
+            .select_related("checklist_version__template", "actor_user")
+            .order_by("-recorded_at", "-pk")
         )
-        .select_related("checklist_version__template", "actor_user")
-        .order_by("-recorded_at", "-pk")[:MAX_PAPER_BATCHES]
+        if wanted
+        else []
     )
     ids = [str(batch.pk) for batch in batches]
     performers = _performer_names(organization_id, ids)
@@ -413,6 +432,7 @@ def paper_batches(user, vehicle, roles, instant):
             {
                 **_batch_entry(batch, performers),
                 "anchor": f"paper-{batch.pk}",
+                "referenced_only": recent and str(batch.pk) not in window,
                 "check_entries": counts.get(str(batch.pk), 0),
                 "invalidation": invalidation,
                 "own": own,
