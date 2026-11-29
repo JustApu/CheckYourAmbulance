@@ -12,7 +12,9 @@ from datetime import time, timedelta
 from cya.odometer.commands import record_odometer
 from cya.paper.invalidation import invalidate_paper_entry_batch
 from cya.paper.tests.support import ENTRY, JUNE_2
+from cya.paper.tests.test_paper_seals import PaperSealCase
 
+from ..workflows import paper_batch_rows, vehicle_paper_batches
 from .test_paper_entry_ui import PaperUiCase
 
 
@@ -263,6 +265,31 @@ class AllPaperEntriesTests(PaperHistoryCase):
             client.get("/inspection/vehicles/not-a-vehicle/paper-entries/").status_code, 404
         )
         self.assertIn("No paper entries for this vehicle.", self.all_entries(client))
+
+
+class PaperSealCountTests(PaperSealCase):
+    """Issue #322 review: a sheet's seal records are its seal events and its substitutions."""
+
+    def rows(self):
+        instant = self.at(hours=7)
+        batches = list(vehicle_paper_batches(self.org.pk, self.vehicle.pk, instant))
+        return {
+            row["batch_id"]: row
+            for row in paper_batch_rows(self.supervisor, ["SUPERVISOR"], instant, batches)
+        }
+
+    def counts(self, row):
+        return (row["check_entries"], row["readings"], row["seal_records"])
+
+    def test_a_sheet_holding_only_a_seal_intact_record_counts_it(self):
+        batch_id = self.batch()
+        self.verify(batch_id)  # a SealSubstitution, no SealEvent
+        self.assertEqual(self.counts(self.rows()[batch_id]), (0, 0, 1))
+
+    def test_a_sheet_holding_only_a_seal_break_counts_it(self):
+        batch_id = self.batch()
+        self.break_(batch_id)  # a SealEvent
+        self.assertEqual(self.counts(self.rows()[batch_id]), (0, 0, 1))
 
 
 class MistakenNormalTests(PaperHistoryCase):

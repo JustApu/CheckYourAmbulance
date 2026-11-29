@@ -20,7 +20,7 @@ from cya.deficiencies.models import (
 from cya.odometer.models import EngineHoursEntry, OdometerEntry
 from cya.paper.invalidation import ACTION as PAPER_BATCH_ACTION
 from cya.paper.models import PaperEntryBatch, PaperEntryInvalidationEvent, PaperEntryPerformer
-from cya.seals.models import SealEvent
+from cya.seals.models import SealEvent, SealSubstitution
 
 MAX_EVIDENCE = 10000
 MAX_RECENT_CHECKS = 200
@@ -446,7 +446,9 @@ def paper_batch_rows(user, roles, instant, batches, *, window=None):
 
     window, when given, is the set of recent batch ids; a batch outside it is marked
     referenced_only. Each row counts the batch's check entries, readings (odometer and engine
-    hours) and seal records, so an entry that holds no check is recognisable (issue #322).
+    hours) and seal records, so an entry that holds no check is recognisable (issue #322). Seal
+    records are the batch's seal events (breaks, reseals) and its seal substitutions ("Seal
+    intact on the sheet", which add no seal event).
     """
     organization_id = user.organization_id
     ids = [str(batch.pk) for batch in batches]
@@ -455,7 +457,8 @@ def paper_batch_rows(user, roles, instant, batches, *, window=None):
     counts = _record_counts(CheckRecord, organization_id, ids, instant)
     odometer = _record_counts(OdometerEntry, organization_id, ids, instant)
     engine_hours = _record_counts(EngineHoursEntry, organization_id, ids, instant)
-    seals = _record_counts(SealEvent, organization_id, ids, instant)
+    seal_events = _record_counts(SealEvent, organization_id, ids, instant)
+    substitutions = _record_counts(SealSubstitution, organization_id, ids, instant)
     supervising = bool({"SUPERVISOR", "ADMINISTRATOR"} & set(roles))
     result = []
     for batch in batches:
@@ -468,7 +471,8 @@ def paper_batch_rows(user, roles, instant, batches, *, window=None):
                 "referenced_only": window is not None and str(batch.pk) not in window,
                 "check_entries": counts.get(str(batch.pk), 0),
                 "readings": odometer.get(str(batch.pk), 0) + engine_hours.get(str(batch.pk), 0),
-                "seal_records": seals.get(str(batch.pk), 0),
+                "seal_records": seal_events.get(str(batch.pk), 0)
+                + substitutions.get(str(batch.pk), 0),
                 "invalidation": invalidation,
                 "own": own,
                 "continue_url": reverse("inspection-paper-entry", args=[batch.pk])
