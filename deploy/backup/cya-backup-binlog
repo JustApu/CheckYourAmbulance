@@ -14,8 +14,18 @@ state=${CYA_BACKUP_STATE:-/var/lib/cya-backup}
 . "$conf/backup.conf"
 : "${STORE:?}" "${RECIPIENT:?}"
 case ${STORE_TYPE:-ssh} in
-  ssh) ;;
+  ssh)
+    chain_state=$state
+    source_prefix=
+    ;;
   rclone)
+    : "${BACKUP_SOURCE_ID:?}"
+    [[ "$BACKUP_SOURCE_ID" =~ ^[0-9a-f]{32}$ ]] || {
+      echo "cya-backup-binlog: BACKUP_SOURCE_ID must be 32 lowercase hexadecimal characters" >&2
+      exit 2
+    }
+    chain_state="$state/$BACKUP_SOURCE_ID"
+    source_prefix="$BACKUP_SOURCE_ID:"
     : "${RCLONE_CONFIG:?}"
     [ -r "$RCLONE_CONFIG" ] && command -v rclone >/dev/null 2>&1 || {
       echo "cya-backup-binlog: rclone or its configuration is unavailable" >&2
@@ -26,9 +36,16 @@ case ${STORE_TYPE:-ssh} in
 esac
 exec 9>"$state/lock"
 flock 9
-[ -s "$state/binlog-from" ] || { echo "cya-backup-binlog: no full backup yet" >&2; exit 1; }
-from=$(cat "$state/binlog-from")
-touch "$state/shipped"
+if [ ! -s "$chain_state/binlog-from" ]; then
+  if [ "${STORE_TYPE:-ssh}" = rclone ]; then
+    echo "cya-backup-binlog: no full backup yet for this source ID" >&2
+  else
+    echo "cya-backup-binlog: no full backup yet" >&2
+  fi
+  exit 1
+fi
+from=$(cat "$chain_state/binlog-from")
+touch "$chain_state/shipped"
 spool=$(mktemp -d "$state/binlog.XXXXXX")
 trap 'rm -rf "$spool"' EXIT
 mariadb -e "FLUSH BINARY LOGS"
@@ -38,10 +55,10 @@ shipped=0
 for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
   # Binary log names share a prefix and a zero-padded number, so they sort as text.
   [[ "$file" < "$from" || "$file" == "$current" ]] && continue
-  grep -qxF "$file" "$state/shipped" && continue
+  grep -qxF "$source_prefix$file" "$chain_state/shipped" && continue
   if [ "${STORE_TYPE:-ssh}" = rclone ]; then
     stamp="$(date -u +%Y%m%dT%H%M%S%N)Z-$(cat /proc/sys/kernel/random/uuid)"
-    object_name="binlog-$file--$stamp.gz.gpg"
+    object_name="binlog-${source_prefix%:}-$file--$stamp.gz.gpg"
   else
     object_name="binlog-$file.gz.gpg"
   fi
@@ -49,7 +66,7 @@ for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
     gpg --homedir "$conf/gnupg" --batch --trust-model always --encrypt --recipient "$RECIPIENT" \
       -o "$spool/$object_name"
   bash "$(dirname "$0")/cya-backup-upload" "$spool/$object_name" "$object_name"
-  echo "$file" >>"$state/shipped"
+  echo "$source_prefix$file" >>"$chain_state/shipped"
   rm -f "$spool/$object_name"
   shipped=$((shipped + 1))
 done

@@ -24,7 +24,33 @@ work=$(mktemp -d "${CYA_RESTORE_TMP:-/var/tmp}/cya-restore.XXXXXX")  # override:
 trap 'rm -rf "$work"' EXIT
 store=$store_arg
 remote_store=
-declare -A remote_log_key=()
+declare -A remote_log_key=() local_log_path=()
+stop_rank="${stop:0:4}${stop:5:2}${stop:8:2}T${stop:11:2}${stop:14:2}${stop:17:2}000000000"
+selected_rank=
+selected_source_id=
+selected_full_key=
+selected_full_base=
+consider_full() {
+  local key=$1 base=$2 rank source_id
+  if [[ "$base" =~ ^full-$source_db-([0-9a-f]{32})-([0-9]{8}T[0-9]{6})([0-9]{9})?Z(-[0-9a-f-]{36})?\.sql\.gz\.gpg$ ]]; then
+    source_id=${BASH_REMATCH[1]}
+    rank="${BASH_REMATCH[2]}${BASH_REMATCH[3]:-000000000}"
+  elif [[ "$base" =~ ^full-$source_db-([0-9]{8}T[0-9]{6})([0-9]{9})?Z(-[0-9a-f-]{36})?\.sql\.gz\.gpg$ ]]; then
+    # Backups made before source IDs were introduced remain a separate legacy chain.
+    source_id=legacy
+    rank="${BASH_REMATCH[1]}${BASH_REMATCH[2]:-000000000}"
+  else
+    return 0
+  fi
+  if [[ "$rank" < "$stop_rank" || "$rank" == "$stop_rank" ]]; then
+    if [[ -z "$selected_rank" || "$rank" > "$selected_rank" ]]; then
+      selected_rank=$rank
+      selected_source_id=$source_id
+      selected_full_key=$key
+      selected_full_base=$base
+    fi
+  fi
+}
 if [ ! -d "$store_arg" ]; then
   [[ "$store_arg" =~ ^[a-zA-Z0-9_-]+:.+ ]] || {
     echo "cya-restore: store directory does not exist and is not an rclone remote" >&2
@@ -43,46 +69,44 @@ if [ ! -d "$store_arg" ]; then
   mkdir -m 0700 "$store"
   objects_file="$work/objects"
   rclone --config "$rclone_config" lsf --files-only --recursive "$remote_store" >"$objects_file"
-  full_key=
-  full_base=
-  full_rank=
   while IFS= read -r key; do
-    [[ "$key" =~ ^[a-zA-Z0-9._/-]+$ && "$key" != *".."* ]] || {
-      echo "cya-restore: unexpected object key in remote listing" >&2
-      exit 1
-    }
+    # Never use an untrusted listing entry as a download path. Ignore unrelated
+    # malformed names; a required full or log that cannot be matched fails below.
+    [[ "$key" =~ ^[a-zA-Z0-9._/-]+$ && "$key" != *".."* ]] || continue
     base=${key##*/}
-    if [[ "$base" =~ ^full-$source_db-([0-9]{8}T[0-9]{6})([0-9]{9})?Z(-[0-9a-f-]{36})?\.sql\.gz\.gpg$ ]]; then
-      rank=${BASH_REMATCH[1]}${BASH_REMATCH[2]:-000000000}${BASH_REMATCH[3]:-}
-      if [[ -z "$full_rank" || "$rank" > "$full_rank" ]]; then
-        full_key=$key
-        full_base=$base
-        full_rank=$rank
-      fi
-    fi
-    if [[ "$base" =~ ^binlog-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+    consider_full "$key" "$base"
+  done <"$objects_file"
+  [ -n "$selected_full_key" ] || { echo "cya-restore: no full backup of $source_db at or before '$stop' UTC in $remote_store" >&2; exit 1; }
+  # Map only the selected full backup's log generation; another host may reuse log names.
+  while IFS= read -r key; do
+    base=${key##*/}
+    log_source_id=legacy
+    if [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; logical=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; logical=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
       logical=${BASH_REMATCH[1]}
     elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
       logical=${BASH_REMATCH[1]}
-    elif [[ "$base" == binlog-* ]]; then
-      echo "cya-restore: unexpected binary-log object name $base" >&2
-      exit 1
     else
       continue
     fi
-    # Closed binary logs are immutable. Repeated attempts after an ambiguous
-    # upload response have unique keys, and any copy decrypts to the same log.
+    [ "$log_source_id" = "$selected_source_id" ] || continue
     if [[ -z "${remote_log_key[$logical]:-}" || "$key" > "${remote_log_key[$logical]}" ]]; then
       remote_log_key[$logical]=$key
     fi
   done <"$objects_file"
-  [ -n "$full_key" ] || { echo "cya-restore: no full backup of $source_db in $remote_store" >&2; exit 1; }
-  rclone --config "$rclone_config" copyto "$remote_store/$full_key" "$store/$full_base"
-  full="$store/$full_base"
+  rclone --config "$rclone_config" copyto "$remote_store/$selected_full_key" "$store/$selected_full_base"
+  full="$store/$selected_full_base"
 else
-  # No match is not an error here: the check below reports it.
-  full=$(ls "$store"/full-"$source_db"-*.sql.gz.gpg 2>/dev/null | sort | tail -1 || true)
-  [ -n "$full" ] || { echo "cya-restore: no full backup of $source_db in $store" >&2; exit 1; }
+  for candidate in "$store"/full-"$source_db"-*.sql.gz.gpg; do
+    [ -f "$candidate" ] || continue
+    candidate_base=${candidate##*/}
+    consider_full "$candidate" "$candidate_base"
+  done
+  [ -n "$selected_full_key" ] || { echo "cya-restore: no full backup of $source_db at or before '$stop' UTC in $store" >&2; exit 1; }
+  full=$selected_full_key
 fi
 decrypt() { gpg --homedir "$gnupg" --batch --quiet --decrypt "$1"; }
 t0=$(date +%s)
@@ -100,11 +124,22 @@ if [ -n "$remote_store" ]; then
   all_names=($(printf '%s\n' "${!remote_log_key[@]}" | sort))
 else
   for encrypted in $(ls "$store"/binlog-*.gz.gpg 2>/dev/null | sort || true); do
-    name=$(basename "$encrypted" .gz.gpg); name=${name#binlog-}
-    if [[ "$name" =~ ^(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}$ ]]; then
+    base=$(basename "$encrypted")
+    log_source_id=legacy
+    if [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
       name=${BASH_REMATCH[1]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      name=${BASH_REMATCH[1]}
+    else
+      continue
     fi
+    [ "$log_source_id" = "$selected_source_id" ] || continue
     all_names+=("$name")
+    local_log_path[$name]=$encrypted
   done
   all_names=($(printf '%s\n' "${all_names[@]}" | sort -u))
 fi
@@ -131,11 +166,8 @@ for name in "${names[@]}"; do
     encrypted="$work/binlog-$name.gz.gpg"
     rclone --config "$rclone_config" copyto \
       "$remote_store/${remote_log_key[$name]}" "$encrypted"
-  elif [ -f "$store/binlog-$name.gz.gpg" ]; then
-    encrypted="$store/binlog-$name.gz.gpg"
   else
-    # A local copy may contain multiple uniquely named attempts for one log.
-    encrypted=$(ls "$store"/binlog-"$name"--*.gz.gpg 2>/dev/null | sort | tail -1 || true)
+    encrypted=${local_log_path[$name]:-}
   fi
   [ -n "$encrypted" ] && [ -f "$encrypted" ] || {
     echo "cya-restore: binary log $name was not downloaded" >&2
