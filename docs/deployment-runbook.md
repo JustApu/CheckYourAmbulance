@@ -288,6 +288,8 @@ stays enforced by its organization-pair foreign key and indexed by its
 does not copy the table. Reversal re-creates the four keys and indexes, which reads the
 whole table to build each index and check each key. Keep traffic stopped as for every
 schema change, and record the apply and reversal times from a rehearsal on a copy.
+`cya_checks.0025` and `cya_core.0007` change only the ID defaults of the rows a check save
+writes (time-ordered version 7 UUIDs) and run no SQL.
 
 After the DBA creates the runtime account, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic

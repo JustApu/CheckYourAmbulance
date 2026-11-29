@@ -11,7 +11,7 @@ the correction decision; the check row itself remains an immutable snapshot.
 
 from django.db import models
 
-from cya.accounts.fields import IdentityIDField, new_id
+from cya.accounts.fields import IdentityIDField, new_id, new_ordered_id
 from cya.checklists.models import (
     ChecklistItemDef,
     ChecklistVersion,
@@ -28,7 +28,7 @@ PURPOSES = ("ROUTINE", "VERIFICATION")
 
 
 class CheckRecord(Evidence):
-    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     organization = organization_fk()
     operation_id = IdentityIDField()
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="+")
@@ -327,7 +327,7 @@ class ItemLock(models.Model):
 class CheckObligationLink(Evidence):
     """Immutable evidence that a check was applied to one selected obligation."""
 
-    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     organization = organization_fk()
     # Issue #278 option B pilot (cya_checks 0024): command, actor_user, obligation and
     # shared_rule are enforced in the database only by the organization-pair foreign keys

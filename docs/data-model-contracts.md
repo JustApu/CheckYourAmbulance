@@ -10,7 +10,15 @@ neither application code nor a migration. SPEC wins if the documents disagree.
 
 Use MariaDB InnoDB tables (10.11 or 11.8, SPEC §17.5). Every organization-owned table has a non-null
 `organization_id`. IDs are server-generated UUIDs stored as `CHAR(36)` with
-ASCII binary collation; wire IDs use canonical lowercase UUID strings. User
+ASCII binary collation; wire IDs use canonical lowercase UUID strings. Server
+IDs are random version 4 UUIDs, except the rows a check save writes
+(`check_record`, `check_obligation_link`, `command_receipt`, `audit_event`), whose
+IDs are time-ordered version 7 UUIDs (RFC 9562) so that each new row lands at the end
+of the indexes holding its ID ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278)).
+A version 7 ID reveals its creation time to the millisecond, which the row already
+records as `recorded_at`; its other 74 bits are random. Never order, compare or
+classify rows by an ID's version or embedded time; client and worker operation IDs
+keep their own version rules (below). User
 identity is unique on `(organization_id, idp_issuer, idp_subject)`, never email.
 Foreign keys include organization: each referenced table has a unique
 `(organization_id, id)` key and children reference that pair. This prevents
