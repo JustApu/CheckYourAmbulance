@@ -18,6 +18,8 @@ The re-run with issue #278 Parts F–H is recorded in
 [its own section](#issue-278-parts-fh-1-re-run-2026-11-26); the targets are still **not met**.
 The runs with the readiness floor, several processes and pushed rows are recorded in
 [their own section](#issue-278-several-processes-the-readiness-floor-and-pushed-rows-2026-11-26); the targets are still **not met**.
+The issue #278 Part E re-measurement after the published-content cache, on the Ubuntu test host with cold and warm buffer pools, is recorded in
+[its own section](#issue-278-part-e-re-measure-after-the-published-content-cache-2026-11-29); the under-2-s target was met in one warm 3-worker step and the under-1-s target is still **not met**.
 The local synthetic measurements below do not establish the owner targets.
 
 After review, the rehearsal operator should deploy the reviewed head with traffic
@@ -29,6 +31,59 @@ readiness. Record request counts, failures, p50/p90/p95, proportions below one
 and two seconds, single-process CPU and MariaDB CPU. Retain the owner's p90 >3 s
 cutoff before trying higher load steps. Record any remaining bottleneck instead
 of treating a faster isolated query as a passing shift-change result.
+
+## Issue #278 Part E: re-measure after the published-content cache (2026-11-29)
+
+Claude ran issue #10's 1× scenario on the **Ubuntu test host** on 2026-11-29, at the owner's request. The setup matched the earlier Rocky runs:
+- **Hardware:** 4 cores and about 7 GB of memory, with MariaDB 11.8 and a 3 GB buffer pool.
+- **Data:** the Rocky rehearsal database, copied across as a logical dump into its own database and migrated to `main`. It holds synthetic data only.
+- **Scenario:** 5 vehicles × 150 items, 15 crew and 2 supervisors, seed 10, and live reloads acknowledged.
+
+Two releases ran **on the same day, from the same base snapshot**, each restored before every step:
+- `main` at `31b638d`, with the [published-content cache](https://github.com/JustApu/CheckYourAmbulance/pull/316) (issue #278 Part K step 3);
+- a control at `f47d72b`, which is `main` just before the cache.
+
+There are no migrations between the two. 3-worker steps used the Valkey shared layer.
+
+**The two hosts share storage.** Both test hosts are VMs on the same physical server, with their disks on the same NFS storage. Rocky was kept idle during these runs, but an Ubuntu result doesn't isolate storage effects from Rocky's runs, or Rocky's from these.
+
+Every step was run twice in ABAB order:
+- **Cold:** the snapshot carried only a partial buffer-pool list, about 16,000 pages, so each step started mostly cold.
+- **Warm:** each table and index of the rehearsal database was read once, MariaDB saved its full buffer-pool list (`innodb_buffer_pool_dump_pct = 100`, as on Rocky), and the snapshot was retaken. Each step then started by reloading about 171,000 pages.
+
+**Results** (seconds, client-side wall time; pages and saves together):
+
+| Step | Start | Release | Workers | p50 / p95 | Under 1 s / under 2 s | Save p50 / p95 | Saves (retried) | Pool disk reads | Mean / max I/O wait | App / DB cores |
+|---|---|---|---|---|---|---|---|---:|---|---|
+| M1 | cold | `main` | 1 | 1.12 / 4.48 | 42.3% / 78.0% | 1.15 / 4.43 | 750 (0) | 46,383 | 19.3% / 69% | 0.75 / 0.45 |
+| C1 | cold | control | 1 | 3.04 / 5.85 | 7.5% / 22.2% | 3.12 / 5.86 | 750 (14) | 46,480 | 12.4% / 42% | 1.04 / 0.51 |
+| M3a | cold | `main` | 3 | 0.69 / 3.17 | 66.5% / 85.8% | 0.72 / 3.20 | 750 (0) | 46,744 | 18.3% / 56% | 0.84 / 0.48 |
+| C3 | cold | control | 3 | 1.05 / 4.39 | 48.8% / 76.7% | 1.10 / 4.48 | 750 (0) | 46,719 | 22.6% / 52% | 0.97 / 0.50 |
+| M3b | cold | `main` | 3 | 0.70 / 3.10 | 66.4% / 86.5% | 0.72 / 3.10 | 750 (0) | 46,781 | 19.0% / 58% | 0.86 / 0.52 |
+| W1 | warm | `main` | 1 | **0.66 / 1.96** | **75.0% / 95.2%** | 0.68 / 1.98 | 750 (0) | 7,774 | 7.8% / 26% | 0.72 / 0.43 |
+| V1 | warm | control | 1 | 2.79 / 5.31 | 12.7% / 29.8% | 2.85 / 5.38 | 750 (16) | 10,299 | 6.7% / 33% | 1.04 / 0.49 |
+| W3a | warm | `main` | 3 | 0.47 / 1.77 | 82.6% / 97.1% | 0.48 / 1.73 | 750 (0) | 8,400 | 9.4% / 30% | 0.83 / 0.46 |
+| V3 | warm | control | 3 | 0.51 / 1.71 | 83.4% / 97.6% | 0.52 / 1.69 | 750 (0) | 8,542 | 6.9% / 26% | 0.98 / 0.48 |
+| W3b | warm | `main` | 3 | **0.46 / 1.50** | **84.6% / 98.1%** | 0.47 / 1.49 | 750 (0) | 8,729 | 8.0% / 23% | 0.86 / 0.47 |
+
+Every step saved all 750 checks. "Retried" counts saves whose first answer timed out at the client and were resent with the same operation id. They all landed, and only the control's 1-worker steps had any.
+
+**Reading the results.**
+- **The cache matters most when CPU is the limit.**
+  - At 1 worker, `main` against the control was 42.3% against 7.5% under 1 s cold, and 75.0% against 12.7% warm. The save median fell from about 3 s to 0.7–1.2 s.
+  - Warm, a single process came close to the under-2-s target: 95.2% under 2 s (target 98%), with a p95 of 1.96 s.
+- **At 3 workers and warm, the cache no longer changes latency.** `main` (82.6% and 84.6% under 1 s) and the control (83.4%) are within run-to-run noise. `main` used about 13% less application CPU (0.83–0.86 against 0.98 cores), but with three processes the application is not the bottleneck. This matches Rocky, where 3-worker `main` gave 82–87% under 1 s.
+- **Against the targets, warm at 3 workers:**
+  - **Under 2 s:** 97.1–98.1%. W3b met the 98% target; W3a missed it by 0.9 points.
+  - **Under 1 s:** 82.6–84.6%, against 95%. Still **not met**.
+- **The remaining time is in the database write path.** Saves still have a median of about 0.47 s. The [step 2 profile](https://github.com/JustApu/CheckYourAmbulance/issues/278) put most of a warm save's time in single-row inserts into `audit_event` and `command_receipt` and in `COMMIT`, not in Python. More application caching is unlikely to move the under-1-s figure.
+- **A cold buffer pool alone costs about 18 points at 3 workers.** M3a and M3b against W3a and W3b were 66% against 83–85% under 1 s. Cold steps read about 46,000 pages from disk during the run and averaged 18–23% I/O wait, against 8,000–10,000 pages and 7–9% warm.
+
+**Working set (issue #278 E).** The InnoDB hit rate was 99.74–99.82% cold and 99.95–99.96% warm, measured from `Innodb_buffer_pool_read_requests` and `Innodb_buffer_pool_reads` over each step. In every warm step the 3 GB pool was full by the end: 193,100–193,200 of 194,688 pages. So the everyday working set of this synthetic year (about 3.4 GB of data and indexes) is about the whole pool. A 3 GB pool is enough for it, with little headroom.
+
+The runbook's rule ("at least the database's size") remains the safe rule. A rule based on the working set ("the measured working set plus headroom") would need a run over a longer history to show that old history stays cold. This run doesn't show that.
+
+**Not claimed:** a production worker count or pool size, any 4×/10× step, the effect of separate storage, or any statistical statement. Ubuntu's figures are not directly comparable with the Rocky runs: different MariaDB version, a logical copy of the data, and a buffer-pool list built by reading every index rather than by use.
 
 ## Issue #278: several processes, the readiness floor and pushed rows (2026-11-26)
 
