@@ -260,7 +260,15 @@ async function testTapFeedback(viewport) {
     assert.equal(await page.locator("#mark").evaluate((node) => getComputedStyle(node).animationName), "cya-saved-pop");
     await page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(await page.locator("#mark").evaluate((node) => getComputedStyle(node).animationName), "none", `${viewport.name}: the check mark animates under reduced motion`);
-    console.log(`${viewport.name}: pressed state, Saved toast and reduced-motion check mark passed`);
+    // Issue #317: urgent outcomes go to one visually hidden role="alert" region created at load;
+    // messages sent in the same moment are joined, and focus never moves.
+    await page.evaluate(() => { window.cyaShell.alert("Signed out."); window.cyaShell.alert("Not saved: Pass for Oxygen."); });
+    const alertRegion = page.locator('#cya-alert');
+    assert.equal(await alertRegion.count(), 1, `${viewport.name}: the shell has one alert region`);
+    await page.waitForFunction(() => document.querySelector('#cya-alert').textContent !== "", null, { timeout: 1000 });
+    assert.equal(await alertRegion.textContent(), "Signed out. Not saved: Pass for Oxygen.", `${viewport.name}: alerts in one moment are joined`);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "pass", `${viewport.name}: an alert took focus`);
+    console.log(`${viewport.name}: pressed state, Saved toast, urgent alert and reduced-motion check mark passed`);
   } finally {
     await page.close();
   }
@@ -1376,9 +1384,10 @@ try {
         window.dispatchEvent(new Event("offline"));
       });
       assert.match(await page.locator("#save-state").innerText(), /Unconfirmed\. It may or may not be recorded\./);
-      assert.equal(await page.getByRole("alert").isVisible(), true);
+      // The connection banner itself; the shell's hidden #cya-alert announcer is also an alert (issue #317).
+      assert.equal(await page.getByRole("alert").and(page.locator("#connection-banner")).isVisible(), true);
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
-      assert.equal(await page.getByRole("alert").isVisible(), false);
+      assert.equal(await page.getByRole("alert").and(page.locator("#connection-banner")).isVisible(), false);
       // Half width approximates 200% zoom where possible; never test below 320 CSS px.
       const zoomWidth = Math.max(320, Math.floor(viewport.width / 2));
       await page.setViewportSize({ width: zoomWidth, height: viewport.height });

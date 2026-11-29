@@ -58,6 +58,13 @@
     if (text !== undefined) { e.textContent = text; }
     return e;
   }
+  // "Sign in again" as an action (issue #317): sign-in returns to this page (?next=, issue #52).
+  // The person follows it when ready; the page never requests /auth/login/ by itself.
+  function signInLink() {
+    var link = el("a", "sign-in-again", "Sign in again");
+    link.href = "/auth/login/?next=" + encodeURIComponent(location.pathname + (location.search || ""));
+    return link;
+  }
   var timezoneDisplayWarningLogged = false;
   function when(iso) {
     try {
@@ -145,7 +152,7 @@
     INVALID_OBSERVATION: "That value is not accepted for this item.",
     INVALID_OUTCOME: "That result is not allowed for this item.",
     FORBIDDEN: "You are not permitted to record this.",
-    AUTHENTICATION_REQUIRED: "Your sign-in has ended. Sign in again.",
+    AUTHENTICATION_REQUIRED: "Your sign-in has ended.",  // the item and the banner offer Sign in again
     NOT_FOUND: "This item or session is no longer available.",
     SESSION_MISMATCH: "This session does not match the checklist. Start a new session.",
     SESSION_IN_PROGRESS: "Another inspection of this checklist is in progress. Join it from the vehicle page.",
@@ -171,6 +178,8 @@
   function say(code) { return MESSAGES[code] || ("Not accepted (" + code + ")."); }
   // The shell's Saved toast (issue #194); absent when the shell script is not on the page.
   function toast(text, options) { if (window.cyaShell && window.cyaShell.toast) { window.cyaShell.toast(text, options); } }
+  // An urgent announcement (issue #317): the shell's role="alert" region; absent without the shell.
+  function alertNow(text) { if (window.cyaShell && window.cyaShell.alert) { window.cyaShell.alert(text); } }
   // ---- sending ---------------------------------------------------------------------------
   // Outcome of one POST: {kind: "committed"|"conflict"|"rejected"|"unconfirmed", ...}.
   // Anything that is not a definite answer from the server is "unconfirmed": the write may or
@@ -303,7 +312,8 @@
         entry.status = "idle"; entry.text = "";
         askConflict(row, entry, answer.body.newest_check);
       } else if (answer.kind === "rejected") {
-        entry.status = "failed"; entry.text = say(answer.code);
+        entry.status = "failed"; entry.text = say(answer.code); entry.code = answer.code;
+        if (answer.code === "AUTHENTICATION_REQUIRED") { signedOut(); }
         if (answer.code === "CHECKLIST_VERSION_NOT_CURRENT" || answer.code === "SESSION_NOT_OPEN" ||
             answer.code === "SESSION_DEADLINE_PASSED" || answer.code === "PAPER_BATCH_INVALIDATED") {
           scheduleReload(0);
@@ -319,8 +329,19 @@
   }
   // A row that has left the list (Needs Attention Only, after a live reload) cannot show its own
   // indicator, so the outcome is said in the screen's status line instead.
+  // A row still shown says it in its own indicator, but that line is rebuilt with its text already
+  // in it, so screen readers never hear it: a save that was not recorded, or may not have been, is
+  // also said once through the shell's alert region (issue #317). Saved is the toast's.
   function announceHidden(row, entry) {
     var shown = rows.some(function (r) { return key(r) === key(row) && (config.verification_for_deficiency_id || r.checklist_version_id === config.checklist_version_id); });
+    if (shown && (entry.status === "failed" || entry.status === "unconfirmed")) {
+      var what = (entry.outcome ? outcomeWords[entry.outcome] :
+        row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "reading" : "Pass") +
+        " for " + row.item_label + (row.kit_label ? " (" + row.kit_label + ")" : "");
+      alertNow(entry.status === "failed" ? "Not saved: " + what + ". " + (entry.text || "") :
+        "Unconfirmed: " + what + " may or may not have been recorded. Use its Retry button, not a new tap.");
+      return;
+    }
     if (shown || entry.status === "pending" || entry.status === "idle") { return; }
     var words = {saved: "was saved", failed: "was not saved", unconfirmed: "is unconfirmed: it may or may not have been recorded"};
     $("session-message").textContent = "Your check of \"" + row.item_label + "\" " + words[entry.status] + "." +
@@ -568,6 +589,10 @@
     var icon = el("span", "indicator-icon", icons[entry.status]); icon.setAttribute("aria-hidden", "true");
     p.appendChild(icon);
     p.appendChild(el("span", "save-state-text", words[entry.status] + (entry.text && entry.status !== "pending" ? ". " + entry.text : "")));
+    if (entry.status === "failed" && entry.code === "AUTHENTICATION_REQUIRED") {
+      p.appendChild(document.createTextNode(" "));
+      p.appendChild(signInLink());
+    }
     return p;
   }
   function controls(row, li) {
@@ -1299,8 +1324,11 @@
     if (!loadedOnce) { clearLoading("The checklist could not be loaded because you are signed out."); }
     if (socket) { socket.retired = true; if (socket.close) { socket.close(); } }
     liveBanner.hidden = false;
-    $("live-detail").textContent = "You are signed out, so updates have stopped. Sign in again and reload. " +
-      "An item marked Unconfirmed may have been recorded: use its Retry button, not a new tap.";
+    $("live-detail").textContent = "You are signed out, so updates have stopped. " +
+      "An item marked Unconfirmed may have been recorded: check it before tapping it again. ";
+    $("live-detail").appendChild(signInLink());
+    // Unhiding a role="alert" banner is not reliably announced (issue #317): say it once.
+    alertNow("Signed out. " + $("live-detail").textContent + ".");
   }
   // The server's group progress (cya/attention/checklist.py _group_progress), recounted here after
   // an item read patches rows (issue #278 B). Only for the whole, unfiltered Normal list, which is
@@ -1537,14 +1565,19 @@
       Object.keys(ownWaits).forEach(function (id) {
         clearTimeout(ownWaits[id].timer); scheduleItemRead(ownWaits[id].itemId, 0); delete ownWaits[id];
       });
+      var wasShown = !liveBanner.hidden;
       liveBanner.hidden = false;
       if (event.code === 4401 || event.code === 4403) {
         // No further attempts will be made, so do not promise any.
         stopped = true;
         $("live-detail").textContent = "Your sign-in has ended or your access changed, so updates will not resume. " +
-          "Sign in again and reload. An item marked Unconfirmed may have been recorded: use its Retry button, not a new tap.";
+          "An item marked Unconfirmed may have been recorded: check it before tapping it again. ";
+        $("live-detail").appendChild(signInLink());
+        alertNow("Live updates stopped. " + $("live-detail").textContent + ".");
         return;
       }
+      // Said once when updates are first lost, not on every failed reconnect (issue #317).
+      if (!wasShown) { alertNow("Live updates lost. " + $("live-detail").textContent); }
       setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 30000);
     };
   }
