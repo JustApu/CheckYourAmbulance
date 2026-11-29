@@ -6,10 +6,11 @@ the 06:00 obligation's on-time window) is entered on 2026-06-03 (PaperCheckCase)
 client behavior is exercised by workflow_script_harness.js.
 """
 
-from datetime import time
+import re
+from datetime import time, timedelta
 
 from cya.paper.invalidation import invalidate_paper_entry_batch
-from cya.paper.tests.support import JUNE_2
+from cya.paper.tests.support import ENTRY, JUNE_2
 
 from .test_paper_entry_ui import PaperUiCase
 
@@ -47,13 +48,11 @@ class PaperMarkTests(PaperHistoryCase):
         self.assertIn('<h2 id="paper-entries-heading">Paper entries</h2>', page)
         self.assertIn("1 check entry", page)
         detail = self.history(client, check_id)
-        self.assertIn(
-            f'href="/inspection/vehicles/{self.vehicle.pk}/check-history/#paper-{batch_id}"',
-            detail,
-        )
+        self.assertIn(f'href="#paper-{batch_id}"', detail, "the entry is on the same page")
+        self.assertIn(f'<li class="paper-batch" id="paper-{batch_id}">', detail)
+        self.assertIn('<h2 id="paper-entries-heading">Paper entries of this check</h2>', detail)
         self.assertIn("<p>Source: Paper entry</p>", detail)
         self.assertIn("<p>Timing: On time</p>", detail)
-        self.assertNotIn("Paper entries</h2>", detail, "the list section is on the list view")
 
     def test_a_paper_check_after_g_is_a_late_completion_shown_apart_from_the_source(self):
         client, user = self.sign_in("history-crew")
@@ -69,6 +68,7 @@ class PaperMarkTests(PaperHistoryCase):
         self.assertIn("<p>Timing: On time</p>", detail)
         self.assertNotIn("Source: Paper entry", detail)
         self.assertNotIn('class="pill pill-paper"', detail)
+        self.assertNotIn('id="paper-entries-heading"', detail, "no paper entry to list")
 
     def test_a_live_check_after_g_is_a_late_completion(self):
         client, _user = self.sign_in("history-crew")
@@ -140,6 +140,54 @@ class BatchFormTests(PaperHistoryCase):
         self.assertIn("Synthetic wrong time.", page)
         self.assertNotIn("Continue copying", page)
         self.assertNotIn(self.FORM, page)
+
+
+class OlderPaperEntryTests(PaperHistoryCase):
+    """Issue #319: a check's paper entry is listed however old, so its link and form are reachable."""
+
+    FORM = 'data-kind="paper-batch"'
+    OLDER = "listed because a check on this page was copied from it"
+
+    def test_a_recent_check_of_a_sheet_entered_before_the_window_reaches_its_entry(self):
+        batch_id = self.sheet(self.supervisor, performers=[self.crew])
+        self.clock.set(ENTRY + timedelta(days=20))  # the batch is now outside the 14 days
+        check_id = self.paper(batch_id, actor=self.supervisor).body["check_id"]
+        client, _user = self.sign_in("history-sup", role="SUPERVISOR")
+        page = self.history(client)
+        self.assertIn(f'href="#paper-{batch_id}"', page)
+        entry = page.split(f'<li class="paper-batch" id="paper-{batch_id}">')[1].split("</li>")[0]
+        self.assertIn(self.OLDER, entry)
+        self.assertIn(f'<form class="workflow-write" {self.FORM} data-batch="{batch_id}">', entry)
+        self.assertIn("1 check entry", entry)
+        detail = self.history(client, check_id)
+        self.assertIn(f'href="#paper-{batch_id}"', detail)
+        self.assertIn(f'<form class="workflow-write" {self.FORM} data-batch="{batch_id}">', detail)
+        self.assertNotIn(self.OLDER, detail, "the detail lists only this check's entries")
+
+    def test_an_old_sheet_with_no_check_on_the_page_is_not_listed(self):
+        batch_id = self.sheet(self.supervisor, performers=[self.crew])
+        self.clock.set(ENTRY + timedelta(days=20))
+        client, _user = self.sign_in("history-sup", role="SUPERVISOR")
+        page = self.history(client)
+        self.assertNotIn(f'id="paper-{batch_id}"', page)
+        self.assertIn("No paper entries in the last 14 days.", page)
+
+    def test_a_sheet_beyond_the_newest_20_is_listed_when_its_check_is_shown(self):
+        batches = []
+        for minute in range(22):
+            self.clock.set(ENTRY + timedelta(minutes=minute))
+            batches.append(self.sheet(self.supervisor, performers=[self.crew]))
+        oldest, second, *newest = batches
+        self.paper(oldest, actor=self.supervisor)
+        client, _user = self.sign_in("history-sup", role="SUPERVISOR")
+        page = self.history(client)
+        listed = re.findall(r'<li class="paper-batch" id="paper-([^"]+)">', page)
+        self.assertEqual(listed, newest[::-1] + [oldest], "newest entry first")
+        self.assertNotIn(second, listed, "beyond 20 and no check on the page")
+        entry = page.split(f'id="paper-{oldest}">')[1].split("</li>")[0]
+        self.assertIn(self.OLDER, entry)
+        self.assertIn(f'data-batch="{oldest}"', entry)
+        self.assertNotIn(self.OLDER, page.split(f'id="paper-{newest[0]}">')[1].split("</li>")[0])
 
 
 class MistakenNormalTests(PaperHistoryCase):

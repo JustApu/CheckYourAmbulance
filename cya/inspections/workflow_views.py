@@ -929,15 +929,12 @@ def checks(request, user, vehicle_id):
         root_ids={selected.root_check_id} if detail_id else None,
         include_obligations=bool(detail_id),
     )
-    batches = []
     if detail_id:
         checks_for_page = all_checks
         actors = []
         filter_query = urlencode({k: v for k, v in params.items() if v})
         page_context = {}
     else:
-        # SPEC 8.0.0 LATE-6, INV-8 (issue #9 B6b): the vehicle's recent paper entries.
-        batches = paper_batches(user, vehicle, roles, instant)
         # One compact row per immutable chain. Its newest recorded entry is the list summary.
         summaries = []
         seen = set()
@@ -995,6 +992,17 @@ def checks(request, user, vehicle_id):
         filter_query = urlencode({k: v for k, v in params.items() if v})
         page_context = _paginated_page(request, summaries, filter_query=filter_query, key="history")
         checks_for_page = page_context.pop("rows")
+    # SPEC 8.0.0 LATE-6, INV-8 (issue #9 B6b, #319): the summary lists the vehicle's recent paper
+    # entries; both views also list the entry of every paper check they show, however old, so
+    # each "About this paper entry" link has a target and its invalidation form is reachable.
+    batches = paper_batches(
+        user,
+        vehicle,
+        roles,
+        instant,
+        recent=not detail_id,
+        referenced={entry["paper"]["batch_id"] for entry in checks_for_page if entry["paper"]},
+    )
     return render(
         request,
         "inspections/check_history.html",
