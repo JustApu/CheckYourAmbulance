@@ -21,7 +21,7 @@ The runs with the readiness floor, several processes and pushed rows are recorde
 The issue #278 Part E re-measurement after the published-content cache, on the Ubuntu test host with cold and warm buffer pools, is recorded in
 [its own section](#issue-278-part-e-re-measure-after-the-published-content-cache-2026-11-29); the under-2-s target was met in one warm 3-worker step and the under-1-s target is still **not met**.
 With MariaDB's data directory on a local disk instead of the NFS-backed one, the same warm scenario **met both targets** in both 3-worker steps and in the 1-worker step; see
-[storage and Python build](#issue-278-storage-and-python-build-2026-11-29), which also records the Python interpreter comparison.
+[storage, Python build and write-path options](#issue-278-storage-python-build-and-write-path-options-2026-11-29), which also records the Python interpreter comparison. On the NFS disk, time-ordered ids for the rows a check save writes ([PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), option C) also **met both targets** at 3 workers.
 The local synthetic measurements below do not establish the owner targets.
 
 After review, the rehearsal operator should deploy the reviewed head with traffic
@@ -34,7 +34,7 @@ and two seconds, single-process CPU and MariaDB CPU. Retain the owner's p90 >3 s
 cutoff before trying higher load steps. Record any remaining bottleneck instead
 of treating a faster isolated query as a passing shift-change result.
 
-## Issue #278: storage and Python build (2026-11-29)
+## Issue #278: storage, Python build and write-path options (2026-11-29)
 
 Claude ran both comparisons on the **Ubuntu test host** on 2026-11-29, at the owner's request. The setup was the warm setup of [Part E](#issue-278-part-e-re-measure-after-the-published-content-cache-2026-11-29), unchanged:
 - `main` at `31b638d`;
@@ -102,6 +102,47 @@ Every release had an identical `pip freeze`, and all linked the same system `lib
   - The gap therefore followed the disk reads, most likely contention on the shared storage at the time, not the interpreter.
   - Ubuntu's recorded build configuration (`CONFIG_ARGS`) lacks the PGO, LTO and tail-call options the standalone build has, but no effect of that was measured here.
 - **What it means for the distribution choice:** Python 3.12 and later all suffice. Choose the distribution on its support period and MariaDB version, not on its Python.
+
+### Write-path options B and C ([PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330))
+
+Back on the **NFS-backed disk**, with the same warm snapshot, at 3 workers. Two changes from the [write-path profile](https://github.com/JustApu/CheckYourAmbulance/issues/278) were measured alone and together:
+- **B pilot:** drop `check_obligation_link`'s four duplicate single-column foreign keys and indexes (`cya_checks.0024`).
+- **C:** time-ordered version 7 ids for the rows a check save writes: `check_record`, `check_obligation_link`, `command_receipt` and `audit_event`.
+
+**How the runs were set up**
+- B and B+C ran on a copy of the snapshot migrated to 0024. The C-only build is main plus the C code; C changes no schema.
+- After each run, the link table showed 13 indexes for main and C and 9 for B and B+C. The C and B+C runs wrote 750 version 7 check ids each.
+- The first two C-only runs failed before starting, because the release directory was unreadable by the app user (a packaging error). They were rerun around an extra main run.
+
+| Run | Build | p50 / p95 | Under 1 s / under 2 s | Save p50 / p95 | Mean / max I/O wait | App / DB cores | Pool disk reads |
+|---|---|---|---|---|---|---|---:|
+| XM1 | main | 0.46 / 1.88 | 83.6% / 96.1% | 0.47 / 1.88 | 9.0% / 33% | 0.80 / 0.43 | 8,323 |
+| XBC1 | B+C | 0.28 / 0.47 | **99.5% / 99.9%** | 0.28 / 0.46 | 0.3% / 5% | 0.84 / 0.43 | 120 |
+| XB1 | B | 0.38 / 1.29 | 90.3% / 99.0% | 0.39 / 1.29 | 5.6% / 26% | 0.82 / 0.44 | 5,450 |
+| XC1r | C | 0.29 / 0.79 | **96.4% / 99.2%** | 0.29 / 0.73 | 2.0% / 29% | 0.84 / 0.44 | 85 |
+| XM3 | main | 0.47 / 1.74 | 85.6% / 96.4% | 0.48 / 1.76 | 9.7% / 30% | 0.78 / 0.45 | 20,188 |
+| XC2r | C | 0.28 / 0.55 | **98.2% / 99.9%** | 0.28 / 0.55 | 0.5% / 9% | 0.83 / 0.42 | 87 |
+| XB2 | B | 0.44 / 1.64 | 85.3% / 97.1% | 0.45 / 1.54 | 8.5% / 31% | 0.84 / 0.45 | 5,423 |
+| XBC2 | B+C | 0.29 / 0.70 | **97.9% / 99.6%** | 0.29 / 0.69 | 1.3% / 12% | 0.84 / 0.43 | 135 |
+| XM2 | main | 0.46 / 1.55 | 84.1% / 98.8% | 0.46 / 1.51 | 8.8% / 25% | 0.83 / 0.45 | 8,273 |
+
+Every run saved 750 checks with 0 errors.
+
+**Quiet gate.** Each run waits up to 10 minutes for 30 s in a row of I/O wait under 5% and no swap. Four runs started without passing it: XBC1, XB1, XM3 and XC2r. Memory on the 7 GB VM was tight, and a little swap (about 2 MB) was in use. Each agrees with its gated repeat (XBC2, XB2, XM1/XM2, XC1r), except XM3, which read 20,188 pages from disk against about 8,300 for the other main runs; its latency still matched them. The conclusions hold on the gated runs alone: main 83.6–84.1%, C 96.4%, B+C 97.9% and B 85.3% under 1 s.
+
+**Reading the results**
+- **C meets both targets on the NFS disk, without faster storage.** 96.4–98.2% under 1 s, against 83.6–85.6% for main. Pool disk reads during a run fell from about 8,300 to under 150.
+  - **Why:** with random ids, every insert went to a random leaf of each index holding the new id: the primary keys and the `check_id`, `command_id` and `root_check_id` references. That leaf usually had to be read from disk first. Time-ordered ids put those inserts on each index's last page, which stays in memory.
+- **B alone gives a modest gain:** about 5,400 disk reads and 85–90% under 1 s. With C in place it adds nothing measurable to latency.
+  - It does remove 25% of the link table's index: 186.9 → 139.5 MB, with data at 31.6 MB. That saves memory.
+- **CPU did not change** between builds. The gain is time no longer spent waiting on storage.
+- **Combined with the local-disk result above:** this workload meets the targets on NFS with C, and on local storage without it. Production would have both margins.
+
+**Not claimed:**
+- MariaDB 10.11;
+- any 4×/10× step;
+- a database whose existing rows have time-ordered ids (here only new rows do; that can only help);
+- any statistical statement.
 
 **Not claimed:**
 - any 4×/10× step, or a production worker count;
