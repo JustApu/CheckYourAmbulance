@@ -81,6 +81,7 @@ done
 if [ "$command" = lsf ]; then
   [ -z "${RCLONE_LIST_FAIL:-}" ] || { echo "synthetic list failure" >&2; exit 3; }
   for path in "$STUB_DIR/remote-store"/*; do [ -f "$path" ] && basename "$path"; done
+  [ -z "${RCLONE_LIST_EXTRA:-}" ] || printf '%s\n' "$RCLONE_LIST_EXTRA"
   exit 0
 fi
 src=${remaining[0]} dest=${remaining[1]}
@@ -542,7 +543,7 @@ class RestoreTests(BackupScriptCase):
         self.remote_object(log5, "log mariadb-bin.000005")
         self.remote_object(log6, "log mariadb-bin.000006")
 
-        result = self.remote_restore()
+        result = self.remote_restore(RCLONE_LIST_EXTRA=f"zz/../{log4}")
         self.assertEqual(result.returncode, 0, result.stderr)
         loaded = sorted(p for p in self.dir.iterdir() if p.name.startswith("loaded.cya_restored"))
         self.assertIn("latest_dump", loaded[0].read_text())
@@ -559,6 +560,7 @@ class RestoreTests(BackupScriptCase):
         self.assertTrue(any(log6 in line for line in copied))
         self.assertFalse(any(log3 in line for line in copied))
         self.assertFalse(any(log4 in line for line in copied))
+        self.assertFalse(any("zz/../" in line for line in copied))
 
     def test_remote_config_and_transfer_failures_do_not_create_target(self):
         self.remote_object("full-cya_synthetic-20260601T020000Z.sql.gz.gpg", POSITION)

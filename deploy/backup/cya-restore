@@ -79,6 +79,7 @@ if [ ! -d "$store_arg" ]; then
   [ -n "$selected_full_key" ] || { echo "cya-restore: no full backup of $source_db at or before '$stop' UTC in $remote_store" >&2; exit 1; }
   # Map only the selected full backup's log generation; another host may reuse log names.
   while IFS= read -r key; do
+    [[ "$key" =~ ^[a-zA-Z0-9._/-]+$ && "$key" != *".."* ]] || continue
     base=${key##*/}
     log_source_id=legacy
     if [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
