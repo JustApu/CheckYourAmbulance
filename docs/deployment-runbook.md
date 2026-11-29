@@ -156,11 +156,13 @@ Register the callback and verify managed-account behavior using the
 Do not substitute offline identity stubs for real-Workspace verification.
 
 Rotate secrets yearly, on operator change and on suspected exposure (DEP-10).
-Privately inventory OAuth, database, session-signing, DNS, backup and selected
-notification-transport credentials. `CYA_NOTIFICATION_SENDER` selects a factory;
-it is not itself a credential. The repository defines no provider-specific email
-credential variables, so document the chosen sender's exact settings and put its
-credentials in the protected runtime configuration. Stage new values through
+Privately inventory OAuth, database, session-signing, DNS, backup-store and selected
+notification-transport credentials. Include the shared-store password (`CYA_SHARED_STORE_PASSWORD`),
+the relay encryption key (`CYA_MAIL_RELAY_KEY`), and the provider-issued off-host backup-store
+access key/secret wherever each is held. `CYA_NOTIFICATION_SENDER` selects a factory; it is not
+itself a credential. The repository defines no provider-specific email credential variables, so
+document the chosen sender's exact settings and put its credentials in the protected runtime
+configuration. Stage new values through
 their owning service, update the protected files,
 restart affected services to clear old connections, verify sign-in and audited
 writes, then revoke superseded credentials. Never log values to prove rotation.
@@ -544,7 +546,7 @@ authorization headers, cookies, tokens and request bodies from logs and error
 reports; verify at both proxy and app server, including errors. Do not publish
 raw logs. [issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8) must test alerts for unreachable site, certificate expiry
 within 14 days, disk space, stale backup/log shipping, refused DB connections
-and repeated 5xx errors, delivered to both operator and deputy.
+and repeated 5xx errors, delivered to the operator and deputy-role recipient. Until a human deputy is appointed in M7, the configured synthetic deputy mailbox satisfies DEP-12 and AC-38(4)’s deputy-recipient requirement. After appointment, alerts must reach the operator and appointed human deputy. The synthetic mailbox is not the human deputy and must not be represented as one.
 
 ### Several application processes (SPEC DEP-2, amendment 8.2.0)
 
@@ -619,7 +621,7 @@ service, and confirm the store's command count rises during use.
 
 ## Operations alerts (SPEC DEP-13, issue #8)
 
-Alerts go by email to the operator and deputy addresses set on **Administration → Outgoing mail**
+Alerts go by email to the operator and deputy-role addresses set on **Administration → Outgoing mail**. Until a human deputy is appointed in M7, the configured synthetic deputy mailbox satisfies DEP-12 and AC-38(4)’s deputy-recipient requirement. After appointment, alerts must reach the operator and appointed human deputy. The synthetic mailbox is not the human deputy and must not be represented as one.
 (see [notifications](notifications.md#outgoing-mail-relay-spec-420-dep-13-issue-8)). The host side
 is `deploy/monitoring/`. It uses the standard library only, so it keeps working while the
 application, its virtual environment or the database is down.
@@ -642,7 +644,7 @@ application, its virtual environment or the database is down.
    - copy the relay host copy, root-owned and mode 0600, to the path in its `monitor.json`;
    - re-copy it after any relay change;
    - enable `cya-probe.timer`.
-7. Set up the hosted uptime monitor as well. The owner holds the account and sets its recipients to the operator and deputy addresses. Set its re-notification interval to no less than 6 hours. It counts toward the DEP-12 delivery gate (owner decision 2026-11-16).
+7. Set up the hosted uptime monitor as well. The owner holds the account and sets its recipients to the operator and deputy-role recipient described above. Until a human deputy is appointed in M7, use the configured synthetic deputy mailbox; after appointment, use the appointed human deputy. Set its re-notification interval to no less than 6 hours. It counts toward the DEP-12 delivery gate (owner decision 2026-11-16).
 
 **What alerts** (DEP-10 and DEP-13):
 - a certificate expiring within 14 days, or one that cannot be read;
@@ -662,8 +664,11 @@ and once when it clears. A send that fails is retried on the next run. The state
 Output goes only to the journal, as short lines without addresses. Keep the journal's retention
 short and separate from audit records.
 
-**Before the pilot (DEP-12):** induce each condition on a throwaway server, then record that both
-recipients received the start and the clear. Suggested ways to induce each one:
+**Before the pilot (DEP-12):** induce each condition on a throwaway server, then record that the
+operator and configured deputy-role recipient received the start and the clear. Until a human deputy
+is appointed in M7, the configured synthetic deputy mailbox satisfies the deputy-recipient requirement;
+after appointment, alerts must reach the operator and appointed human deputy. The synthetic mailbox is
+not the human deputy and must not be represented as one. Suggested ways to induce each one:
 - a short-lived certificate in `certificates`;
 - a disk-fill file;
 - stopping a backup timer;
@@ -671,7 +676,7 @@ recipients received the start and the clear. Suggested ways to induce each one:
 - a burst of requests to a route that returns 502;
 - a failing job;
 - deleting the host copy;
-- stopping the proxy, as seen from both the probe host and the hosted monitor; confirm both deliver the outage and the recovery to the operator and the deputy.
+- stopping the proxy, as seen from both the probe host and the hosted monitor; confirm both deliver the outage and recovery to the operator and the configured deputy-role recipient defined above.
 
 ## Upgrade, failure and recovery
 
@@ -1204,6 +1209,7 @@ synthetic data and release `036d45c`. The installed files are in
 2. **SSH, firewall and logs.** Ensure each administrator has a working key and a
    separate recovery-console path before changing SSH. Create
    `/etc/ssh/sshd_config.d/00-cya-hardening.conf` with `PubkeyAuthentication yes`,
+   `PermitRootLogin no`,
    `PasswordAuthentication no` and `KbdInteractiveAuthentication no`; validate with
    `sshd -t`, inspect the effective values with `sshd -T`, reload `sshd`, then verify a
    fresh key login and a refused password login. Keep a second session open until both
@@ -1219,9 +1225,15 @@ synthetic data and release `036d45c`. The installed files are in
    jail with `fail2ban-client status sshd`. Keep the firewalld-provided rich-rule action
    active so repeated SSH authentication failures are blocked. Source-IP, VPN or bastion
    restrictions are optional under DEP-10 and should be reconsidered periodically; they
-   are not a release blocker. Remove `cockpit`, keep `https` and `ssh`, and keep `http`
-   only for ACME HTTP-01 (DEP-10; remove it when using DNS-01):
-   `firewall-cmd --permanent --remove-service=cockpit; firewall-cmd --reload`. Make the
+   are not a release blocker. Confirm the public interface uses the expected public zone
+   with `firewall-cmd --get-active-zones`. Remove `cockpit` and `dhcpv6-client` from that
+   zone. Keep `ssh` and `https`, and keep `http` only for ACME HTTP-01 (DEP-10; remove it
+   when using DNS-01): `firewall-cmd --permanent --remove-service=cockpit;
+   firewall-cmd --permanent --remove-service=dhcpv6-client; firewall-cmd --reload`.
+   Confirm `firewall-cmd --list-all` shows only intended inbound services. If the provider
+   requires DHCPv6 client traffic, replace the broad service with a provider-specific rule
+   restricted to the DHCPv6 server and verify it; do not leave the service broadly exposed.
+   Make the
    journal persistent (Rocky keeps it in memory by default):
    `install -d -m 2755 -g systemd-journal /var/log/journal; systemctl restart systemd-journald`.
 3. **Service identity and release.** `useradd --system --no-create-home --home-dir /srv/cya --shell /sbin/nologin cya`.
@@ -1384,6 +1396,7 @@ CI tests both. The application suite's version check accepts exactly those two v
 
    The stock image allowed password logins (cloud-init drop-in `50-cloud-init.conf`). Create
    `/etc/ssh/sshd_config.d/00-cya-hardening.conf` with `PubkeyAuthentication yes`,
+   `PermitRootLogin no`,
    `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. Validate with `sshd -t`,
    inspect effective values with `sshd -T`, reload `ssh`, then verify a fresh key login and a
    refused password login. Keep a second session open until the checks pass.
@@ -1398,16 +1411,26 @@ CI tests both. The application suite's version check accepts exactly those two v
 
    ```ini
    [DEFAULT]
-   banaction = ufw
-   banaction_allports = ufw
+   banaction = nftables
+   banaction_allports = nftables[type=allports]
 
    [sshd]
    enabled = true
    ```
 
-   Enable and start Fail2ban with `systemctl enable --now fail2ban`; verify its SSH jail
-   with `fail2ban-client status sshd`. The UFW action ensures bans are applied through the
-   host firewall. Python is 3.14 (the project supports 3.12 or later; CI uses 3.13). The
+   Validate the configuration with `fail2ban-client -t`, then enable and start Fail2ban with
+   `systemctl enable --now fail2ban`; verify its SSH jail with `fail2ban-client status sshd`.
+   Test that the nftables action is active with a temporary reserved test address, confirm
+   the address appears in the jail and nftables rules, then unban it immediately:
+
+   ```sh
+   fail2ban-client set sshd banip 192.0.2.1
+   fail2ban-client status sshd
+   nft list ruleset
+   fail2ban-client set sshd unbanip 192.0.2.1
+   ```
+
+   Never use an administrator or probe address for this test. Python is 3.14 (the project supports 3.12 or later; CI uses 3.13). The
    journal is already persistent, and Certbot's `certbot.timer` is enabled by the package.
 
    *2026-11-09:* on a new image run `apt-get update` and `apt-get upgrade` first. `upgrade` holds back
@@ -1475,7 +1498,7 @@ listed there, with the same results.
 | Check | Required evidence | Status |
 |---|---|---|
 | Build and dependency installation | Hash-checked install and selected server command/unit verified against installed help; one app process after reboot | Passed (2026-11-02) |
-| SSH/firewall | Key-only SSH works with password and keyboard-interactive authentication disabled; fail2ban or equivalent blocks repeated attempts; only HTTPS and SSH (and HTTP only for ACME HTTP-01) are exposed; DB/upstream denied externally over IPv4/IPv6 | Partial: password authentication was disabled and fail2ban was active on the Ubuntu image; confirm the configured sshd settings and fail2ban jail and test enforcement on the selected M6 provider profile. Only 22/80/443 answered; database/upstream were unreachable. The rehearsal host has no global IPv6, so external IPv6 exposure is unverified and is an M6 provider check. DEP-10 source-network restrictions are optional and periodically reconsidered. The accountable operator must be named before the pilot; deputy appointment may follow the pilot in M7 and is not a pilot or M6 release gate. |
+| SSH/firewall | Key-only SSH works, root SSH login is disabled, and password and keyboard-interactive authentication are disabled; fail2ban or equivalent blocks repeated attempts; only HTTPS and SSH (and HTTP only for ACME HTTP-01) are exposed; DB/upstream denied externally over IPv4/IPv6 | Partial: password authentication was disabled and fail2ban was active on the Ubuntu image; confirm the configured sshd settings and fail2ban jail and test enforcement on the selected M6 provider profile. Only 22/80/443 answered; database/upstream were unreachable. The rehearsal host has no global IPv6, so external IPv6 exposure is unverified and is an M6 provider check. DEP-10 source-network restrictions are optional and periodically reconsidered. The accountable operator must be named before the pilot; deputy appointment may follow the pilot in M7 and is not a pilot or M6 release gate. |
 | TLS/renewal | Trusted certificate, host rejection, staging renewal and timer/failure handling; port 80 closed, or serving only ACME HTTP-01 and redirecting everything else (DEP-10) | Partial: trusted certificate, unknown-name rejection, staging issuance, renewal dry run and timer passed; port 80 serves only ACME challenges and redirects the rest; renewal-failure alert waits for issue #8 |
 | Proxy trust/CSRF | Spoofed forwarding headers do not change trust; HTTPS POST works, missing/invalid CSRF refused; secure cookie flags and HSTS observed | Passed (2026-11-02): spoofed headers overwritten; a signed-in HTTPS form POST (role change) succeeded; missing token and `http` Origin refused; HSTS observed; session cookie Secure, HttpOnly and SameSite=Strict confirmed in the owner's browser |
 | Secrets/rotation | Root-only files, runtime identity cannot read owner file, no secret-bearing logs; rotation/restart/reauthentication tested | Partial: root-only files, no secrets in logs, database password rotation with restart passed (Rocky). Signing-key rotation and reauthentication passed on Ubuntu (2026-11-03): the new key was generated on the host and written to the three root-only files, the application restarted, the existing session was refused at once and a new Google sign-in succeeded and was audited. Google's silent re-sign-in made it invisible to the user, so do not rely on users noticing a rotation. Rocky's key was not rotated |
