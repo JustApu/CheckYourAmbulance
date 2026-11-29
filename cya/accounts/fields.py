@@ -23,9 +23,12 @@ def new_id():
 def new_ordered_id():
     """A time-ordered UUID, version 7 (RFC 9562 section 5.7), for rows written on the save path.
 
-    Issue #278 option C. The first 48 bits are Unix time in milliseconds, so ids created later
-    sort later and a new row lands at the end of each index that holds the id, instead of on a
-    random page that must first be read from disk. The other 74 bits (12 rand_a, 62 rand_b) are
+    Issue #278 option C. The first 48 bits are Unix time in milliseconds, so ids created close
+    together sort next to each other: consecutive new rows go to the same few recently used pages
+    of each index that holds the id, instead of each to a random page that must first be read from
+    disk. Where every id in the index is time-ordered, that is the end of the index; where older
+    rows keep random version 4 ids, it is the narrow range the recent ids occupy, which is not
+    necessarily the end. The other 74 bits (12 rand_a, 62 rand_b) are
     random, so ids stay unguessable; the id reveals its creation time, which every row using it
     already records (recorded_at). Python 3.14 has uuid.uuid7(), but the project supports 3.12.
     """

@@ -13,8 +13,10 @@ Use MariaDB InnoDB tables (10.11 or 11.8, SPEC §17.5). Every organization-owned
 ASCII binary collation; wire IDs use canonical lowercase UUID strings. Server
 IDs are random version 4 UUIDs, except the rows a check save writes
 (`check_record`, `check_obligation_link`, `command_receipt`, `audit_event`), whose
-IDs are time-ordered version 7 UUIDs (RFC 9562) so that each new row lands at the end
-of the indexes holding its ID ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278)).
+IDs are time-ordered version 7 UUIDs (RFC 9562), so that IDs created close together sort
+together and consecutive new rows go to the same few recently used pages of the indexes
+holding those IDs, not to random pages ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278)).
+Where older rows keep random version 4 IDs, that range is not necessarily the end of the index.
 A version 7 ID reveals its creation time to the millisecond, which the row already
 records as `recorded_at`; its other 74 bits are random. Never order, compare or
 classify rows by an ID's version or embedded time; client and worker operation IDs
