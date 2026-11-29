@@ -1,0 +1,43 @@
+#!/bin/bash
+# Upload one already-encrypted backup object. The database host can only write to
+# object storage; recovery uses a separate rclone configuration with read access.
+set -euo pipefail
+
+[ $# -eq 2 ] || { echo "usage: cya-backup-upload <file> <object name>" >&2; exit 2; }
+source_file=$1
+object_name=$2
+[[ -f "$source_file" ]] || { echo "cya-backup-upload: source file is missing" >&2; exit 1; }
+[[ "$object_name" =~ ^[a-zA-Z0-9._-]+$ ]] || {
+  echo "cya-backup-upload: invalid object name" >&2
+  exit 2
+}
+
+conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
+# shellcheck source=/dev/null
+. "$conf/backup.conf"
+: "${STORE:?}" "${RECIPIENT:?}"
+
+case ${STORE_TYPE:-ssh} in
+  ssh)
+    ssh_cmd="ssh -i $conf/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$conf/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
+    rsync -a -e "$ssh_cmd" "$source_file" "$STORE"
+    ;;
+  rclone)
+    : "${RCLONE_CONFIG:?}"
+    [ -r "$RCLONE_CONFIG" ] || {
+      echo "cya-backup-upload: rclone configuration is not readable" >&2
+      exit 1
+    }
+    # The remote is S3-compatible with no_check_bucket and no_head enabled in
+    # rclone.conf. Avoid destination listing so a write-only key is sufficient.
+    # A failed call is retried by the next backup timer with a new object name.
+    # retries=1 disables whole-transfer retries for this attempt.
+    rclone --config "$RCLONE_CONFIG" copyto --no-check-dest --retries 1 \
+      "$source_file" "${STORE%/}/$object_name"
+    ;;
+  *)
+    echo "cya-backup-upload: STORE_TYPE must be ssh or rclone" >&2
+    exit 2
+    ;;
+esac
+
