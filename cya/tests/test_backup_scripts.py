@@ -415,11 +415,13 @@ class RestoreTests(BackupScriptCase):
     def test_remote_restore_chooses_newest_full_and_downloads_only_required_chain(self):
         old = "full-cya_synthetic-20260601T020000Z.sql.gz.gpg"
         latest = "full-cya_synthetic-20260601T020000000000001Z-00000000-0000-4000-8000-000000000001.sql.gz.gpg"
+        log3 = "binlog-mariadb-bin.000003--20260601T020000000000000Z-00000000-0000-4000-8000-000000000000.gz.gpg"
         log4 = "binlog-mariadb-bin.000004--20260601T020000000000002Z-00000000-0000-4000-8000-000000000002.gz.gpg"
         log5 = "binlog-mariadb-bin.000005--20260601T020000000000003Z-00000000-0000-4000-8000-000000000003.gz.gpg"
         log6 = "binlog-mariadb-bin.000006--20260601T020000000000004Z-00000000-0000-4000-8000-000000000004.gz.gpg"
         self.remote_object(old, POSITION + "CREATE TABLE old_dump (id int);\n")
         self.remote_object(latest, POSITION + "CREATE TABLE latest_dump (id int);\n")
+        self.remote_object(log3, "log mariadb-bin.000003")
         self.remote_object(log4, "log mariadb-bin.000004")
         self.remote_object(log5, "log mariadb-bin.000005")
         self.remote_object(log6, "log mariadb-bin.000006")
@@ -432,12 +434,13 @@ class RestoreTests(BackupScriptCase):
         replay = self.args("binlog-args")
         self.assertEqual(
             [Path(path).name for path in replay if not path.startswith("--")],
-            ["mariadb-bin.000004", "mariadb-bin.000005"],
+            ["mariadb-bin.000004", "mariadb-bin.000005", "mariadb-bin.000006"],
         )
         copied = self.lines("rclone-calls")
-        self.assertEqual(len(copied), 4)  # listing, full, and exactly the two required logs
+        self.assertEqual(len(copied), 5)  # listing, full, and exactly the post-full log chain
         self.assertTrue(any(latest in line for line in copied))
-        self.assertFalse(any(log6 in line for line in copied))
+        self.assertTrue(any(log6 in line for line in copied))
+        self.assertFalse(any(log3 in line for line in copied))
 
     def test_remote_config_and_transfer_failures_do_not_create_target(self):
         self.remote_object("full-cya_synthetic-20260601T020000Z.sql.gz.gpg", POSITION)
