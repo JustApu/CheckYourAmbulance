@@ -1,4 +1,4 @@
-"""deploy/backup scripts, run offline against stand-ins for MariaDB, GnuPG and rsync (issue #7).
+"""deploy/backup scripts, run offline against stand-ins for MariaDB, GnuPG, rsync and rclone.
 
 The real scripts run under bash with mariadb, mariadb-dump, mariadb-binlog, gpg and rsync replaced
 on PATH by small scripts that record their arguments. "Encryption" is a copy, so the tests can
@@ -58,6 +58,44 @@ echo "$src -> $dest" >> "$STUB_DIR/uploads"
 [ -n "${RSYNC_FAIL:-}" ] && { echo "synthetic upload failure" >&2; exit 12; }
 mkdir -p "$STUB_DIR/store"; cp "$src" "$STUB_DIR/store/"
 """,
+    "rclone": r"""#!/bin/bash
+args=("$@"); i=0
+printf '%s\n' "$*" >> "$STUB_DIR/rclone-calls"
+while [ "$i" -lt "${#args[@]}" ]; do
+  case "${args[$i]}" in
+    --config) i=$((i + 2)) ;;
+    copyto|lsf) command=${args[$i]}; i=$((i + 1)); break ;;
+    *) i=$((i + 1)) ;;
+  esac
+done
+remaining=()
+while [ "$i" -lt "${#args[@]}" ]; do
+  case "${args[$i]}" in
+    --no-check-dest) i=$((i + 1)) ;;
+    --retries) i=$((i + 2)) ;;
+    --files-only|--recursive) i=$((i + 1)) ;;
+    *) remaining+=("${args[$i]}"); i=$((i + 1)) ;;
+  esac
+done
+if [ "$command" = lsf ]; then
+  [ -z "${RCLONE_LIST_FAIL:-}" ] || { echo "synthetic list failure" >&2; exit 3; }
+  for path in "$STUB_DIR/remote-store"/*; do [ -f "$path" ] && basename "$path"; done
+  exit 0
+fi
+src=${remaining[0]} dest=${remaining[1]}
+[ -z "${RCLONE_FAIL:-}" ] || [ -n "${RCLONE_FAIL_AFTER_WRITE:-}" ] || {
+  echo "synthetic transfer failure" >&2; exit 4;
+}
+mkdir -p "$STUB_DIR/remote-store"
+if [[ "$src" == backup:* ]]; then
+  cp "$STUB_DIR/remote-store/${src##*/}" "$dest"
+elif [[ "$dest" == backup:* ]]; then
+  cp "$src" "$STUB_DIR/remote-store/${dest##*/}"
+else
+  echo "unexpected synthetic rclone path" >&2; exit 5
+fi
+[ -z "${RCLONE_FAIL_AFTER_WRITE:-}" ] || { echo "synthetic lost transfer response" >&2; exit 4; }
+""",
     "mariadb-binlog": r"""#!/bin/bash
 echo "TZ=$TZ" > "$STUB_DIR/binlog-env"
 printf '%s\0' "$@" > "$STUB_DIR/binlog-args"
@@ -78,6 +116,7 @@ class BackupScriptCase(SimpleTestCase):
             (bin_dir / name).chmod(0o700)
         self.conf = self.dir / "conf"
         self.conf.mkdir()
+        (self.conf / "rclone.conf").write_text("synthetic config\n")
         (self.conf / "backup.conf").write_text(
             "DATABASE=cya_synthetic\nSTORE=backup@store.example.test:\nRECIPIENT=SYNTHETICKEY\n"
         )
@@ -169,6 +208,43 @@ class FullBackupTests(BackupScriptCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.dir / "dump-args").exists())
 
+    def test_rclone_upload_uses_unique_object_name_and_advances_state_on_success(self):
+        (self.conf / "backup.conf").write_text(
+            "DATABASE=cya_synthetic\nSTORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
+            f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
+        )
+        result = self.run_script("cya-backup-full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+        (uploaded,) = list((self.dir / "remote-store").iterdir())
+        self.assertRegex(
+            uploaded.name,
+            r"^full-cya_synthetic-\d{8}T\d{15}Z-[0-9a-f-]{36}\.sql\.gz\.gpg$",
+        )
+        self.assertIn("--no-check-dest --retries 1", self.lines("rclone-calls")[0])
+        self.assertTrue(gzip.decompress(uploaded.read_bytes()).decode().startswith(POSITION))
+
+    def test_rclone_failure_does_not_advance_full_backup_marker(self):
+        self.state.mkdir()
+        (self.state / "binlog-from").write_text("mariadb-bin.000003\n")
+        (self.conf / "backup.conf").write_text(
+            "DATABASE=cya_synthetic\nSTORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
+            f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
+        )
+        result = self.run_script("cya-backup-full", RCLONE_FAIL=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.state / "binlog-from").read_text(), "mariadb-bin.000003\n")
+        self.assertFalse((self.state / "binlog-from.new").exists())
+
+    def test_rclone_configuration_error_stops_before_dump(self):
+        (self.conf / "backup.conf").write_text(
+            "DATABASE=cya_synthetic\nSTORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
+            "RECIPIENT=SYNTHETICKEY\n"
+        )
+        result = self.run_script("cya-backup-full")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.dir / "dump-args").exists())
+
 
 class BinlogShippingTests(BackupScriptCase):
     def test_closed_logs_from_the_full_backup_are_shipped_once(self):
@@ -199,6 +275,31 @@ class BinlogShippingTests(BackupScriptCase):
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.assertEqual(self.lines("state/shipped"), ["mariadb-bin.000004"])
 
+    def test_rclone_binlog_attempts_are_unique_and_failure_does_not_mark_shipped(self):
+        self.binlog("mariadb-bin.000004")
+        self.state.mkdir()
+        (self.state / "binlog-from").write_text("mariadb-bin.000004\n")
+        (self.conf / "backup.conf").write_text(
+            "DATABASE=cya_synthetic\nSTORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
+            f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
+        )
+        failed = self.run_script("cya-backup-binlog", RCLONE_FAIL=1, RCLONE_FAIL_AFTER_WRITE=1)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.lines("state/shipped"), [])
+        (first_attempt,) = list((self.dir / "remote-store").iterdir())
+        retried = self.run_script("cya-backup-binlog")
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertEqual(self.lines("state/shipped"), ["mariadb-bin.000004"])
+        attempts = list((self.dir / "remote-store").iterdir())
+        self.assertEqual(len(attempts), 2)  # uncertain first response did not overwrite its object
+        self.assertNotEqual(attempts[0].name, attempts[1].name)
+        uploaded = next(path for path in attempts if path != first_attempt)
+        self.assertRegex(
+            uploaded.name,
+            r"^binlog-mariadb-bin\.000004--\d{8}T\d{15}Z-[0-9a-f-]{36}\.gz\.gpg$",
+        )
+        self.assertEqual(len(self.lines("rclone-calls")), 2)
+
     def test_no_full_backup_yet_ships_nothing(self):
         self.state.mkdir()
         result = self.run_script("cya-backup-binlog")
@@ -224,6 +325,22 @@ class RestoreTests(BackupScriptCase):
     def restore(self, store, *args):
         args = args or ("cya_synthetic", "cya_restored", self.STOP)
         return self.run_script("cya-restore", str(store), str(self.dir / "gnupg"), *args)
+
+    def remote_object(self, name, content):
+        remote = self.dir / "remote-store"
+        remote.mkdir(exist_ok=True)
+        (remote / name).write_bytes(gzip.compress(content.encode()))
+
+    def remote_restore(self, *args, **extra):
+        args = args or ("cya_synthetic", "cya_restored", self.STOP)
+        return self.run_script(
+            "cya-restore",
+            "backup:synthetic/agency",
+            str(self.dir / "gnupg"),
+            *args,
+            str(self.conf / "rclone.conf"),
+            **extra,
+        )
 
     def test_a_restore_loads_the_dump_and_replays_from_its_position_to_the_stop(self):
         store = self.store("mariadb-bin.000003", "mariadb-bin.000004", "mariadb-bin.000005")
@@ -294,3 +411,46 @@ class RestoreTests(BackupScriptCase):
         result = self.restore(unbroken)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("(mariadb-bin.000004 to mariadb-bin.000006)", result.stdout)
+
+    def test_remote_restore_chooses_newest_full_and_downloads_only_required_chain(self):
+        old = "full-cya_synthetic-20260601T020000Z.sql.gz.gpg"
+        latest = "full-cya_synthetic-20260601T020000000000001Z-00000000-0000-4000-8000-000000000001.sql.gz.gpg"
+        log4 = "binlog-mariadb-bin.000004--20260601T020000000000002Z-00000000-0000-4000-8000-000000000002.gz.gpg"
+        log5 = "binlog-mariadb-bin.000005--20260601T020000000000003Z-00000000-0000-4000-8000-000000000003.gz.gpg"
+        log6 = "binlog-mariadb-bin.000006--20260601T020000000000004Z-00000000-0000-4000-8000-000000000004.gz.gpg"
+        self.remote_object(old, POSITION + "CREATE TABLE old_dump (id int);\n")
+        self.remote_object(latest, POSITION + "CREATE TABLE latest_dump (id int);\n")
+        self.remote_object(log4, "log mariadb-bin.000004")
+        self.remote_object(log5, "log mariadb-bin.000005")
+        self.remote_object(log6, "log mariadb-bin.000006")
+
+        result = self.remote_restore()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = sorted(p for p in self.dir.iterdir() if p.name.startswith("loaded.cya_restored"))
+        self.assertIn("latest_dump", loaded[0].read_text())
+        self.assertNotIn("old_dump", loaded[0].read_text())
+        replay = self.args("binlog-args")
+        self.assertEqual(
+            [Path(path).name for path in replay if not path.startswith("--")],
+            ["mariadb-bin.000004", "mariadb-bin.000005"],
+        )
+        copied = self.lines("rclone-calls")
+        self.assertEqual(len(copied), 4)  # listing, full, and exactly the two required logs
+        self.assertTrue(any(latest in line for line in copied))
+        self.assertFalse(any(log6 in line for line in copied))
+
+    def test_remote_config_and_transfer_failures_do_not_create_target(self):
+        self.remote_object("full-cya_synthetic-20260601T020000Z.sql.gz.gpg", POSITION)
+        self.remote_object("binlog-mariadb-bin.000004.gz.gpg", "log 4")
+        no_config = self.run_script(
+            "cya-restore", "backup:synthetic/agency", "gnupg", "cya_synthetic", "cya_restored", self.STOP
+        )
+        self.assertNotEqual(no_config.returncode, 0)
+        self.assertIn("recovery rclone config is required", no_config.stderr)
+        listing_failure = self.remote_restore(RCLONE_LIST_FAIL=1)
+        self.assertNotEqual(listing_failure.returncode, 0)
+        self.assertEqual(self.lines("created"), [])
+        transfer_failure = self.remote_restore(RCLONE_FAIL=1)
+        self.assertNotEqual(transfer_failure.returncode, 0)
+        self.assertEqual(self.lines("created"), [])
+
