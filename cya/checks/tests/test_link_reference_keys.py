@@ -1,0 +1,61 @@
+"""check_obligation_link keeps only its organization-pair foreign keys (issue #278 option B pilot)."""
+
+from importlib import import_module
+
+from django.db import connection
+from django.test import TransactionTestCase
+
+pilot = import_module("cya.checks.migrations.0024_link_drop_single_column_fks")
+TABLE = pilot.TABLE
+COLUMNS = tuple(pilot.SINGLE_COLUMN_KEYS)
+
+
+def foreign_keys():
+    """{constraint name: (columns...)} for TABLE."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT CONSTRAINT_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) "
+            "FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = %s AND REFERENCED_TABLE_NAME IS NOT NULL GROUP BY CONSTRAINT_NAME",
+            [TABLE],
+        )
+        return {name: tuple(columns.split(",")) for name, columns in cursor.fetchall()}
+
+
+def indexes():
+    """{index name: (columns...)} for TABLE."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) "
+            "FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = %s GROUP BY INDEX_NAME",
+            [TABLE],
+        )
+        return {name: tuple(columns.split(",")) for name, columns in cursor.fetchall()}
+
+
+class LinkReferenceKeyTests(TransactionTestCase):
+    def assert_pilot_shape(self):
+        keys, idx = foreign_keys(), indexes()
+        for column in COLUMNS:
+            self.assertNotIn((column,), keys.values(), f"single-column key on {column}")
+            self.assertNotIn((column,), idx.values(), f"single-column index on {column}")
+            # Still enforced by the organization-pair key, with an index that leads with it.
+            self.assertIn(("organization_id", column), keys.values(), column)
+            self.assertIn(("organization_id", column), idx.values(), column)
+
+    def test_only_organization_pair_keys_reference_the_four_columns(self):
+        self.assert_pilot_shape()
+        # check_id keeps its own key, served by the unique (check_id, ...) indexes.
+        self.assertIn(("check_id",), foreign_keys().values())
+
+    def test_migration_reverses_and_reapplies(self):
+        with connection.schema_editor() as editor:
+            pilot.restore_single_column_keys(None, editor)
+        keys, idx = foreign_keys(), indexes()
+        for column, (name, _parent) in pilot.SINGLE_COLUMN_KEYS.items():
+            self.assertEqual(keys.get(name), (column,))
+            self.assertEqual(idx.get(name), (column,))
+        with connection.schema_editor() as editor:
+            pilot.drop_single_column_keys(None, editor)
+        self.assert_pilot_shape()

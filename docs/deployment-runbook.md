@@ -280,6 +280,15 @@ reapply 27 s; every row's digest matched `SHA2(facts, 256)`. It was not rehearse
 scale on 11.8; CI applies and reverses it on both versions. Keep traffic stopped as for
 every schema change. No projection rebuild is needed afterwards.
 
+Migration `cya_checks.0024_link_drop_single_column_fks` ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278),
+option B pilot) drops `check_obligation_link`'s four single-column foreign keys and their
+indexes (`command_id`, `actor_user_id`, `obligation_id`, `shared_rule_id`). Each column
+stays enforced by its organization-pair foreign key and indexed by its
+`(organization_id, column)` index. It changes no rows: dropping a foreign key and an index
+does not copy the table. Reversal re-creates the four keys and indexes, which reads the
+whole table to build each index and check each key. Keep traffic stopped as for every
+schema change, and record the apply and reversal times from a rehearsal on a copy.
+
 After the DBA creates the runtime account, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
 examples assume the DBA created exactly this account; the host is the MariaDB

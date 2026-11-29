@@ -329,8 +329,26 @@ class CheckObligationLink(Evidence):
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
+    # Issue #278 option B pilot (cya_checks 0024): command, actor_user, obligation and
+    # shared_rule are enforced in the database only by the organization-pair foreign keys
+    # (cya_check_link_*_fk, cya_checks 0004), whose (organization_id, column) indexes serve
+    # every lookup. Their single-column foreign keys and indexes were duplicates that each
+    # insert had to update, so they are not created (db_constraint=False, db_index=False).
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
     # Check links inherit attribution data, but this user-only command has no service actor.
-    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_user = models.ForeignKey(
+        "cya_accounts.User",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
     service_identity = None
     job_key = None
     check_record = models.ForeignKey(
@@ -340,7 +358,11 @@ class CheckObligationLink(Evidence):
         related_name="obligation_links",
     )
     obligation = models.ForeignKey(
-        "cya_obligations.Obligation", on_delete=models.PROTECT, related_name="check_links"
+        "cya_obligations.Obligation",
+        on_delete=models.PROTECT,
+        related_name="check_links",
+        db_constraint=False,
+        db_index=False,
     )
     ordinal = models.PositiveIntegerField()
     shared_rule = models.ForeignKey(
@@ -348,6 +370,8 @@ class CheckObligationLink(Evidence):
         null=True,
         on_delete=models.PROTECT,
         related_name="+",
+        db_constraint=False,
+        db_index=False,
     )
 
     class Meta:
