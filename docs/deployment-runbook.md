@@ -18,7 +18,7 @@ changes this runbook needed are built; each still needs its host check:
 | Production application server | Built ([issue #24](https://github.com/JustApu/CheckYourAmbulance/issues/24)): uvicorn 0.54.0 with its pure-Python `wsproto` WebSocket protocol is pinned in `requirements/base.txt`, and [Proxy and application service](#proxy-and-application-service) gives the one-process launch command. Do not use Django `runserver` publicly. Rehearsed on Rocky Linux 9 (2026-11-02): one process after restart and reboot, socket reachable only by the proxy. |
 | HTTPS recognition | Built ([issue #25](https://github.com/JustApu/CheckYourAmbulance/issues/25)): `CYA_TRUST_PROXY_SSL_HEADER`, `CYA_SSL_REDIRECT` and `CYA_HSTS_SECONDS` (below) recognize HTTPS behind the proxy, redirect to it and send HSTS. All are off by default; enable them only with the proxy rule in [Proxy and application service](#proxy-and-application-service). Rehearsed on Rocky Linux 9 (2026-11-02): HTTPS recognized behind nginx, spoofed forwarding headers overwritten, HSTS observed. |
 | Application rate limits | Built for sign-in ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): `/auth/login/` and `/auth/callback/` are limited in the application per client address (`CYA_SIGNIN_RATE_LIMIT`, `CYA_SIGNIN_RATE_WINDOW_SECONDS`), in addition to the proxy. Export routes do not exist yet; every future export route must apply the same application limiter and a proxy limit before it ships. Rehearsed on Rocky Linux 9 (2026-11-02): both layers answer 429 and spoofed client-address headers do not reset the count. |
-| Rehearsal | A Rocky Linux 9 throwaway-host rehearsal ran on 2026-11-02 ([host profile](#rocky-linux-9-host-profile-rehearsed-2026-11-02), [verification record](#throwaway-server-verification-record)). Rows that need agency rules and checklists or alert delivery remain pending. SSH source restriction is deferred by owner decision and is not a release blocker. An Ubuntu 26.04 rehearsal with MariaDB 11.8 followed on 2026-11-03 (11.8 is allowed since SPEC 1.25.0, issue #56) ([host profile](#ubuntu-2604-host-profile-rehearsed-2026-11-03-and-on-a-rebuilt-host-2026-11-09), [evidence](#ubuntu-2604-rehearsal-evidence-2026-11-03-utc)). The profile was repeated on a freshly reinstalled Ubuntu 26.04 host on 2026-11-09 with synthetic vehicles, an authorized WebSocket check, a synthetic deputy, interrupted-migration recovery, prior-code compatibility and a reboot ([evidence](#ubuntu-2604-rebuilt-host-rehearsal-evidence-2026-11-09-utc)). A real certificate renewal remains pending. The human deputy appointment is deferred to M7; production-provider selection and IPv6 exposure verification are M6 work. |
+| Rehearsal | Rocky Linux 9 and Ubuntu 26.04 throwaway-host rehearsals are recorded in the linked [profiles and evidence](#rocky-linux-9-host-profile-rehearsed-2026-11-02). Still pending are the named accountable operator required before pilot (DEP-3), agency rules and checklists, alert delivery, and a real certificate renewal. The owner has decided that key-only SSH with password and keyboard-interactive authentication disabled plus active fail2ban/equivalent repeated-attempt blocking satisfies DEP-10 “restricted SSH” for now; source-network restrictions are optional, periodically reconsidered, and not a release blocker. The deputy may be appointed after the pilot in M7 and is not a pilot or M6 release gate. Production-provider selection and external IPv6 exposure verification remain M6 work. The rehearsal host is intentionally retained by owner decision; teardown is deferred. |
 
 This issue's runbook scope does not include changing application files; the
 application changes above were made under their own issues. Backup jobs and restore measurements
@@ -30,11 +30,12 @@ and load/hot-backup/high-availability evaluation to [issue #10](https://github.c
 M5 keeps the general procedure provider-neutral. Provider selection and production
 deployment approval are deferred to M6; record the selected host as a replaceable
 profile so the provider can change without redesigning the application or rewriting
-the general procedure. Keep operator and deputy identities private. The human deputy
-appointment is deferred to M7 and is not an M6 release blocker. Use a supported Linux release
-with security updates, MariaDB 10.11 or 11.8 (SPEC §17.5), Python compatible with the pinned Django
-release, a reverse proxy and a service manager. Record exact versions privately
-and sanitized version/build evidence in the rehearsal result.
+the general procedure. Keep operator and deputy identities private. Name the accountable
+operator before the pilot. The deputy may be appointed after the pilot in M7; it is not
+a pilot or M6 release gate. Use a supported Linux release with security updates, MariaDB
+10.11 or 11.8 (SPEC §17.5), Python compatible with the pinned Django release, a reverse
+proxy and a service manager. Record exact versions privately and sanitized version/build
+evidence in the rehearsal result.
 
 DEP-4 is a **planning figure, not a ceiling**. Initial allocation for evaluating
 quotes: VPS USD 15/month, off-host storage USD 7/month, monitoring USD 3/month,
@@ -1186,8 +1187,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 Verified on a throwaway Rocky Linux 9.8 (x86_64) host with SELinux enforcing, using
 synthetic data and release `036d45c`. The installed files are in
 [`deploy/rocky9/`](../deploy/rocky9/); replace `__HOST__` with the public host name and
-`__ORG_ID__` with the organization id. Run as root (or with sudo) unless stated. Every
-package comes from Rocky's own repositories except Certbot (EPEL).
+`__ORG_ID__` with the organization id. Run as root (or with sudo) unless stated. Packages come from Rocky's repositories except Certbot and fail2ban (EPEL).
 
 1. **Packages.** MariaDB 10.11 and nginx 1.26 are AppStream module streams. Python 3.12
    comes from AppStream with vendor security updates; Django 6.1 and the project support
@@ -1195,20 +1195,35 @@ package comes from Rocky's own repositories except Certbot (EPEL).
 
    ```sh
    dnf module enable -y mariadb:10.11 nginx:1.26
+   dnf install -y epel-release
    dnf install -y mariadb-server nginx python3.12 python3.12-devel python3.12-pip gcc \
-       mariadb-connector-c-devel pkgconf-pkg-config policycoreutils-python-utils tar certbot
+       mariadb-connector-c-devel pkgconf-pkg-config policycoreutils-python-utils tar certbot \
+       fail2ban fail2ban-firewalld fail2ban-systemd
    ```
 
-2. **SSH, firewall and logs.** Use key-based SSH only; disable password and
-   keyboard-interactive authentication, and install and verify fail2ban or an
-   equivalent repeated-login control. Source-IP/VPN/bastion restrictions are
-   deferred and not a release blocker; do not describe them as configured. Remove
-   `cockpit`, keep `https` and `ssh`, and keep `http` only for ACME HTTP-01 (DEP-10;
-   remove it when using DNS-01):
+2. **SSH, firewall and logs.** Ensure each administrator has a working key and a
+   separate recovery-console path before changing SSH. Create
+   `/etc/ssh/sshd_config.d/00-cya-hardening.conf` with `PubkeyAuthentication yes`,
+   `PasswordAuthentication no` and `KbdInteractiveAuthentication no`; validate with
+   `sshd -t`, inspect the effective values with `sshd -T`, reload `sshd`, then verify a
+   fresh key login and a refused password login. Keep a second session open until both
+   checks pass. Create `/etc/fail2ban/jail.d/00-cya-sshd.local` with:
+
+   ```ini
+   [sshd]
+   enabled = true
+   banaction = firewallcmd-rich-rules
+   ```
+
+   Enable and start the service with `systemctl enable --now fail2ban`; verify the SSH
+   jail with `fail2ban-client status sshd`. Keep the firewalld-provided rich-rule action
+   active so repeated SSH authentication failures are blocked. Source-IP, VPN or bastion
+   restrictions are optional under DEP-10 and should be reconsidered periodically; they
+   are not a release blocker. Remove `cockpit`, keep `https` and `ssh`, and keep `http`
+   only for ACME HTTP-01 (DEP-10; remove it when using DNS-01):
    `firewall-cmd --permanent --remove-service=cockpit; firewall-cmd --reload`. Make the
    journal persistent (Rocky keeps it in memory by default):
    `install -d -m 2755 -g systemd-journal /var/log/journal; systemctl restart systemd-journald`.
-
 3. **Service identity and release.** `useradd --system --no-create-home --home-dir /srv/cya --shell /sbin/nologin cya`.
    Unpack the reviewed release (`git archive`) into a root-owned
    `/srv/cya/releases/<sha>/`, create `local/venv` with `python3.12 -m venv`, run
@@ -1356,32 +1371,44 @@ notes marked *2026-11-09* come from that run.
 compatibility test (2026-11-03); SPEC 1.25.0 ([issue #56](https://github.com/JustApu/CheckYourAmbulance/issues/56)) then allowed 11.8 alongside 10.11, and
 CI tests both. The application suite's version check accepts exactly those two versions.
 
-1. **Firewall first.** The image has no firewall tool. Install `ufw`, then, with console
-   access or a scheduled rollback (`systemd-run --on-active=300 /usr/sbin/ufw disable`) in
-   case SSH is cut off: `ufw default deny incoming`, `ufw default allow outgoing`,
-   `ufw allow OpenSSH`, `ufw allow 443/tcp`, `ufw allow 80/tcp` (ACME HTTP-01 only, DEP-10;
-   omit with DNS-01) and `ufw --force enable`. Confirm a fresh SSH login, then stop the
-   rollback timer. Rules apply to IPv4 and IPv6. SSH source restrictions remain deferred; periodically reconsider them and
-   record the decision in a security review. Before M6 production release, verify
-   IPv6 exposure and firewall behavior from outside on the selected provider.
+1. **Firewall and SSH first.** The image has no firewall tool. Run `apt-get update`,
+   then `apt-get install -y ufw`. Ensure every administrator has a working key and a
+   recovery-console path before applying firewall rules. With console access or
+   a scheduled rollback (`systemd-run --on-active=300 /usr/sbin/ufw disable`) in case SSH is
+   cut off, set `ufw default deny incoming`, `ufw default allow outgoing`, `ufw allow OpenSSH`,
+   `ufw allow 443/tcp`, and `ufw allow 80/tcp` (ACME HTTP-01 only, DEP-10; omit with DNS-01),
+   then run `ufw --force enable`. Confirm a fresh key-based SSH login and stop the rollback
+   timer. Rules apply to IPv4 and IPv6; before M6 production release, verify IPv6 exposure and
+   firewall behavior from outside on the selected provider. Source-network restrictions are
+   optional under DEP-10 and should be reconsidered periodically.
 
-   *2026-11-09:* `ufw --force enable` loads the rules at once, but the `ufw` unit stays inactive until the next
-   boot, so check with `ufw status`, not `systemctl is-active ufw` (a reboot made the unit active with the same
-   rules). The stock image allowed SSH password logins (its cloud-init drop-in `50-cloud-init.conf` sets
-   `PasswordAuthentication yes`). Turn them off with a drop-in that sorts first, because sshd keeps the first value
-   it reads: `/etc/ssh/sshd_config.d/00-cya-hardening.conf` containing `PasswordAuthentication no` and
-   `KbdInteractiveAuthentication no`. Check with `sshd -t`, reload, confirm a fresh key login, and confirm a
-   password attempt is refused. Make sure every account that needs SSH has a key first.
-
+   The stock image allowed password logins (cloud-init drop-in `50-cloud-init.conf`). Create
+   `/etc/ssh/sshd_config.d/00-cya-hardening.conf` with `PubkeyAuthentication yes`,
+   `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. Validate with `sshd -t`,
+   inspect effective values with `sshd -T`, reload `ssh`, then verify a fresh key login and a
+   refused password login. Keep a second session open until the checks pass.
 2. **Packages.** No module streams or EPEL:
 
    ```sh
    apt-get install -y mariadb-server nginx python3-venv python3-dev build-essential \
-       libmariadb-dev pkg-config certbot
+       libmariadb-dev pkg-config certbot fail2ban
    ```
 
-   Python is 3.14 (the project supports 3.12 or later; CI uses 3.13). The journal is
-   already persistent, and Certbot's `certbot.timer` is enabled by the package.
+   Create `/etc/fail2ban/jail.d/00-cya-sshd.local` with:
+
+   ```ini
+   [DEFAULT]
+   banaction = ufw
+   banaction_allports = ufw
+
+   [sshd]
+   enabled = true
+   ```
+
+   Enable and start Fail2ban with `systemctl enable --now fail2ban`; verify its SSH jail
+   with `fail2ban-client status sshd`. The UFW action ensures bans are applied through the
+   host firewall. Python is 3.14 (the project supports 3.12 or later; CI uses 3.13). The
+   journal is already persistent, and Certbot's `certbot.timer` is enabled by the package.
 
    *2026-11-09:* on a new image run `apt-get update` and `apt-get upgrade` first. `upgrade` holds back
    `ubuntu-server-minimal`, which needs one new package (`xxd`); a simulated `apt-get dist-upgrade` showed only that
@@ -1448,7 +1475,7 @@ listed there, with the same results.
 | Check | Required evidence | Status |
 |---|---|---|
 | Build and dependency installation | Hash-checked install and selected server command/unit verified against installed help; one app process after reboot | Passed (2026-11-02) |
-| SSH/firewall | Key-only SSH works with password and keyboard-interactive authentication disabled; fail2ban or equivalent blocks repeated attempts; only HTTPS and SSH (and HTTP only for ACME HTTP-01) are exposed; DB/upstream denied externally over IPv4/IPv6 | Partial: password authentication was disabled and fail2ban was active on the Ubuntu image; confirm the control remains active and test enforcement on the selected M5 profile. Only 22/80/443 answered; database/upstream were unreachable. The rehearsal host has no global IPv6, so external IPv6 exposure is unverified and is an M6 provider check. SSH source restriction is deferred, not a release blocker. Human deputy appointment is deferred to M7. |
+| SSH/firewall | Key-only SSH works with password and keyboard-interactive authentication disabled; fail2ban or equivalent blocks repeated attempts; only HTTPS and SSH (and HTTP only for ACME HTTP-01) are exposed; DB/upstream denied externally over IPv4/IPv6 | Partial: password authentication was disabled and fail2ban was active on the Ubuntu image; confirm the configured sshd settings and fail2ban jail and test enforcement on the selected M6 provider profile. Only 22/80/443 answered; database/upstream were unreachable. The rehearsal host has no global IPv6, so external IPv6 exposure is unverified and is an M6 provider check. DEP-10 source-network restrictions are optional and periodically reconsidered. The accountable operator must be named before the pilot; deputy appointment may follow the pilot in M7 and is not a pilot or M6 release gate. |
 | TLS/renewal | Trusted certificate, host rejection, staging renewal and timer/failure handling; port 80 closed, or serving only ACME HTTP-01 and redirecting everything else (DEP-10) | Partial: trusted certificate, unknown-name rejection, staging issuance, renewal dry run and timer passed; port 80 serves only ACME challenges and redirects the rest; renewal-failure alert waits for issue #8 |
 | Proxy trust/CSRF | Spoofed forwarding headers do not change trust; HTTPS POST works, missing/invalid CSRF refused; secure cookie flags and HSTS observed | Passed (2026-11-02): spoofed headers overwritten; a signed-in HTTPS form POST (role change) succeeded; missing token and `http` Origin refused; HSTS observed; session cookie Secure, HttpOnly and SameSite=Strict confirmed in the owner's browser |
 | Secrets/rotation | Root-only files, runtime identity cannot read owner file, no secret-bearing logs; rotation/restart/reauthentication tested | Partial: root-only files, no secrets in logs, database password rotation with restart passed (Rocky). Signing-key rotation and reauthentication passed on Ubuntu (2026-11-03): the new key was generated on the host and written to the three root-only files, the application restarted, the existing session was refused at once and a new Google sign-in succeeded and was audited. Google's silent re-sign-in made it invisible to the user, so do not rely on users noticing a rotation. Rocky's key was not rotated |
@@ -1463,9 +1490,7 @@ listed there, with the same results.
 | Data/log hygiene | Reviewed logs omit tokens, callback query and cookies; synthetic host artifacts/credentials destroyed at completion | Partial: a marked callback code and session cookie appeared in no application or nginx log; the throwaway host is not yet destroyed |
 
 [issue #6](https://github.com/JustApu/CheckYourAmbulance/issues/6) cannot close until its server checks and independent security review
-pass. DEP-12 additionally requires named operators and [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7)'s restore
-rehearsal, including chosen-timestamp recovery and realistic-size timing.
-Monitoring, paper readiness and load evidence retain their own issue gates.
+pass. DEP-12 requires the accountable operator to be named before the pilot; deputy appointment may follow the pilot in M7 and is not a pilot or M6 release gate. The pilot also requires [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7)'s restore rehearsal, including chosen-timestamp recovery and realistic-size timing. Monitoring, paper readiness and load evidence retain their own issue gates.
 
 ## Rocky Linux 9 rehearsal evidence, 2026-11-02 UTC
 
@@ -1656,7 +1681,7 @@ Tester: Claude (Anthropic), as operator, on an Ubuntu 26.04 host that the owner 
 **Not done or not verified here.**
 - **A real certificate renewal.** The owner reconfigured the renewal and ran a plain dry run (all simulated renewals succeeded); I read the renewal file back (authenticator `webroot`, web root `/var/lib/cya-acme`, `renew_hook = systemctl reload nginx`). A plain `renew --dry-run` skips deploy hooks, so with the owner's authorization I then ran `certbot renew --dry-run --run-deploy-hooks` (Certbot 4.0.0's help: it runs the saved hooks only if the dry run succeeds, with the current certificate): the simulation succeeded in 127 s, the reload ran afterwards (the nginx master process kept its process ID, all four workers were replaced, the journal shows the reload, `nginx -t` passes), the certificate serial was unchanged, and HTTPS from outside still returned the sign-in redirect with a valid chain on the same certificate. What remains untested is a real renewal: certbot starts about 30 days before the certificate expires, and nginx picking up a new certificate has not been seen.
 - **Google client secret.** Keep the current rehearsal OAuth client secret until the sign-in process switches to an External OAuth audience. Remove the old secret only after that switch is complete; issue [#325](https://github.com/JustApu/CheckYourAmbulance/issues/325) tracks the M6 audience and agency-mapping work. Do not put secret values in GitHub or repository files.
-- **Current owner dispositions (2026-11-29).** Production-provider selection and deployment approval are deferred to M6; keep this runbook provider-neutral and host details replaceable. Verify external IPv6 exposure and firewall rules on the selected provider before M6 production release. Human deputy appointment is deferred to M7 and is not a release blocker. SSH source restrictions remain deferred and are not a release blocker; periodically reconsider them and record the decision. Key-only SSH, disabled password/keyboard-interactive authentication, and fail2ban or equivalent remain required.
+- **Current owner dispositions (2026-11-29).** Production-provider selection and deployment approval are deferred to M6; keep this runbook provider-neutral and host details replaceable. Verify external IPv6 exposure and firewall rules on the selected provider before M6 production release. Name the accountable operator before the pilot. The deputy may be appointed after the pilot in M7 and is not a pilot or M6 release gate. DEP-10 restricted SSH is satisfied by key-only access, disabled password/keyboard-interactive authentication and active fail2ban or equivalent repeated-attempt blocking. Source-IP, VPN or bastion restrictions are optional and should be reconsidered periodically. The owner chose to retain the rehearsal host so its first real certificate renewal can be observed; teardown is deferred.
 - **Other pending evidence/work:** a real certificate renewal has not yet been observed; alert delivery is tracked in [issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8); load testing is tracked in [issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10); backup rehearsal results are in [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7).
 
 ## Backup and restore rehearsal evidence, 2026-11-03 UTC
