@@ -18,7 +18,7 @@ changes this runbook needed are built; each still needs its host check:
 | Production application server | Built ([issue #24](https://github.com/JustApu/CheckYourAmbulance/issues/24)): uvicorn 0.54.0 with its pure-Python `wsproto` WebSocket protocol is pinned in `requirements/base.txt`, and [Proxy and application service](#proxy-and-application-service) gives the one-process launch command. Do not use Django `runserver` publicly. Rehearsed on Rocky Linux 9 (2026-11-02): one process after restart and reboot, socket reachable only by the proxy. |
 | HTTPS recognition | Built ([issue #25](https://github.com/JustApu/CheckYourAmbulance/issues/25)): `CYA_TRUST_PROXY_SSL_HEADER`, `CYA_SSL_REDIRECT` and `CYA_HSTS_SECONDS` (below) recognize HTTPS behind the proxy, redirect to it and send HSTS. All are off by default; enable them only with the proxy rule in [Proxy and application service](#proxy-and-application-service). Rehearsed on Rocky Linux 9 (2026-11-02): HTTPS recognized behind nginx, spoofed forwarding headers overwritten, HSTS observed. |
 | Application rate limits | Built for sign-in ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): `/auth/login/` and `/auth/callback/` are limited in the application per client address (`CYA_SIGNIN_RATE_LIMIT`, `CYA_SIGNIN_RATE_WINDOW_SECONDS`), in addition to the proxy. Export routes do not exist yet; every future export route must apply the same application limiter and a proxy limit before it ships. Rehearsed on Rocky Linux 9 (2026-11-02): both layers answer 429 and spoofed client-address headers do not reset the count. |
-| Rehearsal | A Rocky Linux 9 throwaway-host rehearsal ran on 2026-11-02 ([host profile](#rocky-linux-9-host-profile-rehearsed-2026-11-02), [verification record](#throwaway-server-verification-record)). Rows that need vehicles and real checklists, alert delivery or named operators remain pending; SSH source restriction is deferred by owner decision. An Ubuntu 26.04 rehearsal with MariaDB 11.8 followed on 2026-11-03 (11.8 is allowed since SPEC 1.25.0, issue #56) ([host profile](#ubuntu-2604-host-profile-rehearsed-2026-11-03-and-on-a-rebuilt-host-2026-11-09), [evidence](#ubuntu-2604-rehearsal-evidence-2026-11-03-utc)). The profile was repeated on a freshly reinstalled Ubuntu 26.04 host on 2026-11-09 with synthetic vehicles, an authorized WebSocket check, a synthetic deputy, interrupted-migration recovery, prior-code compatibility and a reboot ([evidence](#ubuntu-2604-rebuilt-host-rehearsal-evidence-2026-11-09-utc)); a real certificate renewal, alert delivery, a named human deputy and teardown remain pending. |
+| Rehearsal | A Rocky Linux 9 throwaway-host rehearsal ran on 2026-11-02 ([host profile](#rocky-linux-9-host-profile-rehearsed-2026-11-02), [verification record](#throwaway-server-verification-record)). Rows that need agency rules and checklists or alert delivery remain pending. SSH source restriction is deferred by owner decision and is not a release blocker. An Ubuntu 26.04 rehearsal with MariaDB 11.8 followed on 2026-11-03 (11.8 is allowed since SPEC 1.25.0, issue #56) ([host profile](#ubuntu-2604-host-profile-rehearsed-2026-11-03-and-on-a-rebuilt-host-2026-11-09), [evidence](#ubuntu-2604-rehearsal-evidence-2026-11-03-utc)). The profile was repeated on a freshly reinstalled Ubuntu 26.04 host on 2026-11-09 with synthetic vehicles, an authorized WebSocket check, a synthetic deputy, interrupted-migration recovery, prior-code compatibility and a reboot ([evidence](#ubuntu-2604-rebuilt-host-rehearsal-evidence-2026-11-09-utc)). A real certificate renewal remains pending. The human deputy appointment is deferred to M7; production-provider selection and IPv6 exposure verification are M6 work. |
 
 This issue's runbook scope does not include changing application files; the
 application changes above were made under their own issues. Backup jobs and restore measurements
@@ -27,10 +27,11 @@ and load/hot-backup/high-availability evaluation to [issue #10](https://github.c
 
 ## Operator preparation and cost envelope
 
-The owner chooses the provider and privately names the accountable operator
-and deputy. Their roles may be filled by volunteers, paid staff, or a mix. Both
-need tested administrative recovery access; hold names, hosts, keys and account
-identifiers outside GitHub. Use a supported Linux release
+M5 keeps the general procedure provider-neutral. Provider selection and production
+deployment approval are deferred to M6; record the selected host as a replaceable
+profile so the provider can change without redesigning the application or rewriting
+the general procedure. Keep operator and deputy identities private. The human deputy
+appointment is deferred to M7 and is not an M6 release blocker. Use a supported Linux release
 with security updates, MariaDB 10.11 or 11.8 (SPEC §17.5), Python compatible with the pinned Django
 release, a reverse proxy and a service manager. Record exact versions privately
 and sanitized version/build evidence in the rehearsal result.
@@ -51,9 +52,14 @@ Perform the first installation only on an isolated throwaway host with
 synthetic data. Host package installation and firewall/service changes are
 operator actions; this draft has not performed them on the developer machine.
 
-1. Establish restricted, key-based administrative SSH for operator and deputy.
-   Verify a second login and provider recovery console before changing access.
-   Use individually attributable administrative access; do not share private keys.
+1. Establish individually attributable, key-based administrative SSH. Disable
+   password and keyboard-interactive authentication. Require fail2ban or an
+   equivalent control against repeated authentication attempts, and verify it is
+   active. Do not share private keys. Source-IP, VPN or bastion restrictions are
+   deferred by owner decision, are not a release blocker, and should be reconsidered
+   periodically. Use a separate synthetic deputy account for rehearsal; appointment
+   of a human deputy is deferred to M7. Verify a second key login and provider
+   recovery console before changing access.
 2. Apply supported OS security updates before deploying. Schedule subsequent
    patch review, reboot windows and a deputy check. Rehearse updates before
    production, retaining the prior release and an owner-authorized recovery path.
@@ -66,10 +72,13 @@ operator actions; this draft has not performed them on the developer machine.
    MariaDB to `127.0.0.1`. Deny remote database/app ports, including IPv6. When
    containers are eventually selected, verify actual published ports and firewall
    behavior; the development compose file is not a production deployment.
-6. Permit inbound HTTPS (443) and SSH only from the approved administration
-   sources, on both host and provider firewalls. Verify from outside the host;
-   retain console access while testing. DEP-10 permits only HTTPS and restricted
-   SSH, plus port 80 only for ACME HTTP-01 challenges (step 7).
+6. Permit inbound HTTPS (443) and SSH (22) only, on both host and provider
+   firewalls; allow port 80 only for ACME HTTP-01 challenges (step 7). Apply the
+   SSH key-only, no-password and fail2ban/equivalent requirements above. Source
+   network restrictions are deferred and are not a release blocker. Verify the
+   actual allowed ports from outside the host and retain console access while
+   testing. Before M6 production release, verify IPv6 exposure and firewall rules
+   on the selected provider; a rehearsal host without global IPv6 is not evidence.
 7. Use automated certificate renewal. DEP-10 (SPEC 1.23.0, [issue #48](https://github.com/JustApu/CheckYourAmbulance/issues/48)) admits
    port 80 solely for ACME HTTP-01: the proxy answers only
    `/.well-known/acme-challenge/` there and permanently redirects every other request
@@ -1190,9 +1199,12 @@ package comes from Rocky's own repositories except Certbot (EPEL).
        mariadb-connector-c-devel pkgconf-pkg-config policycoreutils-python-utils tar certbot
    ```
 
-2. **Firewall and logs.** Remove `cockpit`, keep `https` and `ssh`, keep `http` only for
-   ACME HTTP-01 (DEP-10; remove it when using DNS-01), then restrict SSH to the approved
-   administration sources:
+2. **SSH, firewall and logs.** Use key-based SSH only; disable password and
+   keyboard-interactive authentication, and install and verify fail2ban or an
+   equivalent repeated-login control. Source-IP/VPN/bastion restrictions are
+   deferred and not a release blocker; do not describe them as configured. Remove
+   `cockpit`, keep `https` and `ssh`, and keep `http` only for ACME HTTP-01 (DEP-10;
+   remove it when using DNS-01):
    `firewall-cmd --permanent --remove-service=cockpit; firewall-cmd --reload`. Make the
    journal persistent (Rocky keeps it in memory by default):
    `install -d -m 2755 -g systemd-journal /var/log/journal; systemctl restart systemd-journald`.
@@ -1349,8 +1361,9 @@ CI tests both. The application suite's version check accepts exactly those two v
    case SSH is cut off: `ufw default deny incoming`, `ufw default allow outgoing`,
    `ufw allow OpenSSH`, `ufw allow 443/tcp`, `ufw allow 80/tcp` (ACME HTTP-01 only, DEP-10;
    omit with DNS-01) and `ufw --force enable`. Confirm a fresh SSH login, then stop the
-   rollback timer. Rules apply to IPv4 and IPv6. Restrict SSH sources as on Rocky when the
-   owner lifts the deferral.
+   rollback timer. Rules apply to IPv4 and IPv6. SSH source restrictions remain deferred; periodically reconsider them and
+   record the decision in a security review. Before M6 production release, verify
+   IPv6 exposure and firewall behavior from outside on the selected provider.
 
    *2026-11-09:* `ufw --force enable` loads the rules at once, but the `ufw` unit stays inactive until the next
    boot, so check with `ufw status`, not `systemctl is-active ufw` (a reboot made the unit active with the same
@@ -1435,7 +1448,7 @@ listed there, with the same results.
 | Check | Required evidence | Status |
 |---|---|---|
 | Build and dependency installation | Hash-checked install and selected server command/unit verified against installed help; one app process after reboot | Passed (2026-11-02) |
-| SSH/firewall | Operator and deputy access survives policy reload; only HTTPS and restricted SSH exposed; DB/upstream denied externally over IPv4/IPv6 | Partial: only 22/80/443 answer, database and upstream unreachable, no global IPv6. SSH source restriction deferred by owner decision (2026-11-02; compensating controls in place); deputy access untested |
+| SSH/firewall | Key-only SSH works with password and keyboard-interactive authentication disabled; fail2ban or equivalent blocks repeated attempts; only HTTPS and SSH (and HTTP only for ACME HTTP-01) are exposed; DB/upstream denied externally over IPv4/IPv6 | Partial: password authentication was disabled and fail2ban was active on the Ubuntu image; confirm the control remains active and test enforcement on the selected M5 profile. Only 22/80/443 answered; database/upstream were unreachable. The rehearsal host has no global IPv6, so external IPv6 exposure is unverified and is an M6 provider check. SSH source restriction is deferred, not a release blocker. Human deputy appointment is deferred to M7. |
 | TLS/renewal | Trusted certificate, host rejection, staging renewal and timer/failure handling; port 80 closed, or serving only ACME HTTP-01 and redirecting everything else (DEP-10) | Partial: trusted certificate, unknown-name rejection, staging issuance, renewal dry run and timer passed; port 80 serves only ACME challenges and redirects the rest; renewal-failure alert waits for issue #8 |
 | Proxy trust/CSRF | Spoofed forwarding headers do not change trust; HTTPS POST works, missing/invalid CSRF refused; secure cookie flags and HSTS observed | Passed (2026-11-02): spoofed headers overwritten; a signed-in HTTPS form POST (role change) succeeded; missing token and `http` Origin refused; HSTS observed; session cookie Secure, HttpOnly and SameSite=Strict confirmed in the owner's browser |
 | Secrets/rotation | Root-only files, runtime identity cannot read owner file, no secret-bearing logs; rotation/restart/reauthentication tested | Partial: root-only files, no secrets in logs, database password rotation with restart passed (Rocky). Signing-key rotation and reauthentication passed on Ubuntu (2026-11-03): the new key was generated on the host and written to the three root-only files, the application restarted, the existing session was refused at once and a new Google sign-in succeeded and was audited. Google's silent re-sign-in made it invisible to the user, so do not rely on users noticing a rotation. Rocky's key was not rotated |
@@ -1642,8 +1655,9 @@ Tester: Claude (Anthropic), as operator, on an Ubuntu 26.04 host that the owner 
 
 **Not done or not verified here.**
 - **A real certificate renewal.** The owner reconfigured the renewal and ran a plain dry run (all simulated renewals succeeded); I read the renewal file back (authenticator `webroot`, web root `/var/lib/cya-acme`, `renew_hook = systemctl reload nginx`). A plain `renew --dry-run` skips deploy hooks, so with the owner's authorization I then ran `certbot renew --dry-run --run-deploy-hooks` (Certbot 4.0.0's help: it runs the saved hooks only if the dry run succeeds, with the current certificate): the simulation succeeded in 127 s, the reload ran afterwards (the nginx master process kept its process ID, all four workers were replaced, the journal shows the reload, `nginx -t` passes), the certificate serial was unchanged, and HTTPS from outside still returned the sign-in redirect with a valid chain on the same certificate. What remains untested is a real renewal: certbot starts about 30 days before the certificate expires, and nginx picking up a new certificate has not been seen.
-- **Google client secret.** The load client and the WebSocket checks used sessions minted with the application's signed-cookie store; real Workspace sign-in was verified separately (see the table). Rotating or deleting the test client secret afterwards is the owner's step and is not recorded here.
-- **Alert delivery** ([issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8)); a named human deputy (DEP-3); SSH source restriction for the operator (the owner's deferral stands; the restriction was tested on the deputy key only); IPv6 exposure from outside; the load targets of [issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10); the backup path (rehearsed under [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7)); and teardown, which waits for the owner's confirmation.
+- **Google client secret.** Keep the current rehearsal OAuth client secret until the sign-in process switches to an External OAuth audience. Remove the old secret only after that switch is complete; issue [#325](https://github.com/JustApu/CheckYourAmbulance/issues/325) tracks the M6 audience and agency-mapping work. Do not put secret values in GitHub or repository files.
+- **Current owner dispositions (2026-11-29).** Production-provider selection and deployment approval are deferred to M6; keep this runbook provider-neutral and host details replaceable. Verify external IPv6 exposure and firewall rules on the selected provider before M6 production release. Human deputy appointment is deferred to M7 and is not a release blocker. SSH source restrictions remain deferred and are not a release blocker; periodically reconsider them and record the decision. Key-only SSH, disabled password/keyboard-interactive authentication, and fail2ban or equivalent remain required.
+- **Other pending evidence/work:** a real certificate renewal has not yet been observed; alert delivery is tracked in [issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8); load testing is tracked in [issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10); backup rehearsal results are in [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7).
 
 ## Backup and restore rehearsal evidence, 2026-11-03 UTC
 
