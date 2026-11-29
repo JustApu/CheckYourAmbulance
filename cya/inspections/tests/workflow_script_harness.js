@@ -136,7 +136,8 @@ function environment(config, forms = []) {
       toUtc(text) { return new Date(text + "Z").toISOString(); },
       formatUtc(text) { const date = new Date(text); return isNaN(date) ? "" : date.toISOString(); },
     },
-    cyaShell: {toasts: [], toast(text, options) { this.toasts.push({text, announce: !(options && options.announce === false)}); }},
+    cyaShell: {toasts: [], alerts: [], toast(text, options) { this.toasts.push({text, announce: !(options && options.announce === false)}); },
+      alert(text) { this.alerts.push(text); }},
     localStorage: {getItem(key) { return key.endsWith(":user:session") ? JSON.stringify(config.saved_navigation || {version: 1, mode: "FLAT"}) : null; }, setItem() {}},
     scrollBy(_x, y) { this.scrollY += y; }};
   const document = {
@@ -178,7 +179,7 @@ function environment(config, forms = []) {
   body._document = document; shellRoots.forEach(node => { node._document = document; });
   const context = {
     document, window, crypto: crypto.webcrypto, Uint8Array,
-    location: {protocol: "https:", host: "example.invalid"},
+    location: {protocol: "https:", host: "example.invalid", pathname: "/inspection/sessions/session/", search: ""},
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {},
     WebSocket: class { constructor() { sockets.push(this); } },
     fetch(url, options = {}) {
@@ -673,6 +674,43 @@ function generic(kind) {
     assert(state.className.includes(outcome === "unconfirmed" ? "save-state-unconfirmed" : "save-state-failed"));
     assert(state.textContent.startsWith(outcome === "unconfirmed" ? "?Unconfirmed" : "✕Not saved"), state.textContent);
     assert(!state.textContent.includes("Saved"), "an unsaved Fail is never called saved");
+    // Issue #317: the rebuilt indicator is not announced, so the outcome is said once as an alert.
+    assert.deepEqual(run.window.cyaShell.alerts, [outcome === "unconfirmed" ?
+      "Unconfirmed: Fail for Portable suction unit (Airway response kit A) may or may not have been recorded. Use its Retry button, not a new tap." :
+      "Not saved: Fail for Portable suction unit (Airway response kit A). That result is not allowed for this item."]);
+    assert.equal(run.window.cyaShell.toasts.length, 0, "an unsaved Fail is never toasted as saved");
+  }
+  {
+    // Issue #317: a save refused because the sign-in ended is the signed-out state. It is said once,
+    // and the banner and the item both offer Sign in again, returning to this page.
+    const run = checklist(), item = () => run.elements.items.children[0];
+    run.context.testUI.setRows([{...row, obligation_state: "DUE"}]); run.context.testUI.render();
+    findAction(item(), "pass").fire("click");
+    response(run.posts()[0], 401, {status: "REJECTED", code: "AUTHENTICATION_REQUIRED"}); await tick();
+    assert.equal(run.get("live-banner").hidden, false);
+    const links = node => { const found = []; const visit = n => n.children.forEach(c => { if (c.className === "sign-in-again") found.push(c); visit(c); }); visit(node); return found; };
+    const [bannerLink] = links(run.get("live-detail"));
+    assert.equal(bannerLink.textContent, "Sign in again");
+    assert.equal(bannerLink.href, "/auth/login/?next=%2Finspection%2Fsessions%2Fsession%2F");
+    const [rowLink] = links(findClass(item(), "save-state"));
+    assert.equal(rowLink.href, bannerLink.href, "the refused item offers the same action");
+    assert.equal(findClass(item(), "save-state-text").textContent, "Not saved. Your sign-in has ended.");
+    assert.equal(run.window.cyaShell.alerts.length, 2);
+    assert(run.window.cyaShell.alerts[0].startsWith("Signed out. You are signed out, so updates have stopped."));
+    assert.equal(run.window.cyaShell.alerts[1], "Not saved: Pass for Portable suction unit (Airway response kit A). Your sign-in has ended.");
+    assert(!run.requests.some(r => String(r.url).startsWith("/auth/")), "the page never requests sign-in by itself");
+  }
+  {
+    // Issue #317: lost live updates are said once, not on every reconnect; an ended sign-in on the
+    // socket says so and offers Sign in again.
+    const run = checklist();
+    run.get("live-banner").hidden = true;  // as session.html renders it
+    run.sockets[0].onclose({code: 1006}); run.sockets[0].onclose({code: 1006});
+    assert.equal(run.window.cyaShell.alerts.filter(text => text.startsWith("Live updates lost.")).length, 1);
+    run.sockets[0].onclose({code: 4401});
+    assert(run.window.cyaShell.alerts.at(-1).startsWith("Live updates stopped. Your sign-in has ended"));
+    const detail = run.get("live-detail");
+    assert(detail.children.some(c => c.className === "sign-in-again"), "the ended socket offers Sign in again");
   }
   for (const state of ["CLOSED", "INCOMPLETE"]) {
     const run = checklist(state); assert.equal(run.sockets.length, 1); assert(run.timers.length);
@@ -1112,6 +1150,7 @@ function generic(kind) {
     response(read, 401, {status: "REJECTED", code: "AUTHENTICATION_REQUIRED"}); await tick(); await tick();
     assert(run.get("live-detail").textContent.includes("signed out"));
     assert.equal(run.get("live-banner").hidden, false);
+    assert.equal(run.window.cyaShell.alerts.filter(text => text.startsWith("Signed out.")).length, 1, "signed out is said once");
     const count = run.requests.length;
     run.context.testUI.reload();
     run.sockets[0].onmessage({data: "{}"});

@@ -157,6 +157,22 @@
   toastNode.className = "toast";
   toastNode.setAttribute("role", "status");
   document.body.appendChild(toastNode);
+  // Urgent announcements: a save that was not recorded or may not have been, and a signed-out or
+  // lost connection (issue #317). One visually hidden role="alert" region, created at load like the
+  // toast's, so screen readers announce what is put in it later. A status line rebuilt inside the
+  // checklist is not announced: it arrives with its text already in it. The text is cleared first
+  // and set on the next tick, so the same message is announced again; messages sent in the same
+  // moment (a refused save and the sign-out it reveals) are joined, not lost.
+  var alertNode = document.createElement("div"), alertTimer = null, alertPending = "";
+  alertNode.className = "visually-hidden";
+  alertNode.setAttribute("role", "alert");
+  document.body.appendChild(alertNode);
+  function announceAlert(text) {
+    clearTimeout(alertTimer);
+    alertPending = alertPending ? alertPending + " " + text : text;
+    alertNode.textContent = "";
+    alertTimer = setTimeout(function () { alertNode.textContent = alertPending; alertPending = ""; }, 50);
+  }
   function showToast(text, options) {
     if (options && options.announce === false) { toastNode.setAttribute("aria-hidden", "true"); }
     else { toastNode.removeAttribute("aria-hidden"); }
@@ -245,6 +261,7 @@
   // Unknown states are shown as failed: an unconfirmed entry is never shown as saved.
   window.cyaShell = {
     toast: showToast,
+    alert: announceAlert,
     setSaveState: function (el, state) {
       if (!labels[state]) { state = "failed"; }
       el.className = "save-state save-state-" + state;
