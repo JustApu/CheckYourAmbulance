@@ -27,6 +27,7 @@ Read `AGENTS.md` at the start of each task and after updating your checkout. Use
 - Read engineering standards before writing, reviewing, debugging, or modifying code or automation, or conducting a documentation audit (including documentation-only changes).
 - Read the CI routing record before changing lane selection, browser-smoke coverage, or test-host validation policy.
 - Read the non-normative deployment runbook before planning or performing host deployment, hardening or its server rehearsal; its draft status and pending checks do not authorize deployment.
+- Read the non-normative [crew inspection UI guide](docs/crew-inspection-ui.md) before changing or reviewing crew inspection/checklist screens, especially save announcements, focus behavior, dialogs, or screen-reader behavior.
 - Read the non-normative model-efficiency guide when tier examples, escalation guidance, or provider mappings are needed. The mandatory tier rules below suffice for routine choices.
 - `CONTRIBUTING.md` is a non-normative entry point; agents that have read this file and the applicable procedures need not read it too.
 
@@ -45,6 +46,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `19686957a368d938f53c6818e58c65fc9fe11092` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `d1d98d27db2fc9b181f3faa02796c03d1a1453a1` | Non-normative |
+| [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `5a64b63b3e73b1041bf3158bc8b085a9b2bd1b45` | Non-normative |
 
 ## Model and reasoning efficiency
 
