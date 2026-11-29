@@ -453,4 +453,3 @@ class RestoreTests(BackupScriptCase):
         transfer_failure = self.remote_restore(RCLONE_FAIL=1)
         self.assertNotEqual(transfer_failure.returncode, 0)
         self.assertEqual(self.lines("created"), [])
-
