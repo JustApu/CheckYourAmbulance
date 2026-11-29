@@ -40,4 +40,3 @@ case ${STORE_TYPE:-ssh} in
     exit 2
     ;;
 esac
-
