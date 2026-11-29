@@ -79,9 +79,12 @@ Every step saved all 750 checks. "Retried" counts saves whose first answer timed
 - **The remaining time is in the database write path.** Saves still have a median of about 0.47 s. The [step 2 profile](https://github.com/JustApu/CheckYourAmbulance/issues/278) put most of a warm save's time in single-row inserts into `audit_event` and `command_receipt` and in `COMMIT`, not in Python. More application caching is unlikely to move the under-1-s figure.
 - **A cold buffer pool alone costs about 18 points at 3 workers.** M3a and M3b against W3a and W3b were 66% against 83–85% under 1 s. Cold steps read about 46,000 pages from disk during the run and averaged 18–23% I/O wait, against 8,000–10,000 pages and 7–9% warm.
 
-**Working set (issue #278 E).** The InnoDB hit rate was 99.74–99.82% cold and 99.95–99.96% warm, measured from `Innodb_buffer_pool_read_requests` and `Innodb_buffer_pool_reads` over each step. In every warm step the 3 GB pool was full by the end: 193,100–193,200 of 194,688 pages. So the everyday working set of this synthetic year (about 3.4 GB of data and indexes) is about the whole pool. A 3 GB pool is enough for it, with little headroom.
+**Buffer pool and working set (issue #278 E).**
+- **Hit rate:** 99.74–99.82% cold and 99.95–99.96% warm, measured from `Innodb_buffer_pool_read_requests` and `Innodb_buffer_pool_reads` over each step.
+- **Warm steps:** the 3 GB pool was full by the end of every one, at 193,100–193,200 of 194,688 pages. But the warm-up itself read every table and index before saving the pool's list. A full pool therefore shows that this scan fills the pool, not that ordinary traffic needs the whole database resident.
+- **Cold steps, the only figure that comes from traffic:** each started at about 16,000 pages and ended at 166,000–167,000. So one 6-minute step brought in about 150,000 pages (about 2.3 GB), read-ahead included, and the pool was still filling. That is an upper bound on what one step touched, not a steady working set.
 
-The runbook's rule ("at least the database's size") remains the safe rule. A rule based on the working set ("the measured working set plus headroom") would need a run over a longer history to show that old history stays cold. This run doesn't show that.
+The everyday working set of this synthetic year (about 3.4 GB of data and indexes) is therefore **undetermined**. Measuring it needs a workload-derived run, for example a cold start run long enough for the pool to reach a steady size. Until then the runbook's rule ("at least the database's size") stands, and this record does not support a smaller pool.
 
 **Not claimed:** a production worker count or pool size, any 4×/10× step, the effect of separate storage, or any statistical statement. Ubuntu's figures are not directly comparable with the Rocky runs: different MariaDB version, a logical copy of the data, and a buffer-pool list built by reading every index rather than by use.
 
