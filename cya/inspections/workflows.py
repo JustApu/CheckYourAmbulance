@@ -17,8 +17,10 @@ from cya.deficiencies.models import (
     DeficiencyLink,
     DeficiencySeverity,
 )
+from cya.odometer.models import EngineHoursEntry, OdometerEntry
 from cya.paper.invalidation import ACTION as PAPER_BATCH_ACTION
 from cya.paper.models import PaperEntryBatch, PaperEntryInvalidationEvent, PaperEntryPerformer
+from cya.seals.models import SealEvent, SealSubstitution
 
 MAX_EVIDENCE = 10000
 MAX_RECENT_CHECKS = 200
@@ -405,24 +407,58 @@ def paper_batches(user, vehicle, roles, instant, *, recent=True, referenced=()):
         if wanted
         else []
     )
+    return paper_batch_rows(user, roles, instant, batches, window=window if recent else None)
+
+
+def vehicle_paper_batches(organization_id, vehicle_id, instant):
+    """Every paper entry of the vehicle known at instant, newest entry first (issue #322).
+
+    A queryset for the "All paper entries" page to paginate; paper_batch_rows describes a page.
+    """
+    return (
+        PaperEntryBatch.objects.filter(
+            organization_id=organization_id, vehicle_id=vehicle_id, recorded_at__lte=instant
+        )
+        .select_related("checklist_version__template", "actor_user")
+        .order_by("-recorded_at", "-pk")
+    )
+
+
+def _record_counts(model, organization_id, ids, instant):
+    """{batch id: number of model rows naming the batch, known at instant}, in one read."""
+    if not ids:
+        return {}
+    return {
+        str(batch_id): count
+        for batch_id, count in model.objects.filter(
+            organization_id=organization_id,
+            paper_entry_batch_id__in=ids,
+            recorded_at__lte=instant,
+        )
+        .order_by()
+        .values_list("paper_entry_batch_id")
+        .annotate(count=Count("pk"))
+    }
+
+
+def paper_batch_rows(user, roles, instant, batches, *, window=None):
+    """The check-history description of each batch in batches, in their order (LATE-6, INV-8).
+
+    window, when given, is the set of recent batch ids; a batch outside it is marked
+    referenced_only. Each row counts the batch's check entries, readings (odometer and engine
+    hours) and seal records, so an entry that holds no check is recognisable (issue #322). Seal
+    records are the batch's seal events (breaks, reseals) and its seal substitutions ("Seal
+    intact on the sheet", which add no seal event).
+    """
+    organization_id = user.organization_id
     ids = [str(batch.pk) for batch in batches]
     performers = _performer_names(organization_id, ids)
     invalidations = _batch_invalidations(organization_id, ids, instant)
-    counts = (
-        {
-            str(batch_id): count
-            for batch_id, count in CheckRecord.objects.filter(
-                organization_id=organization_id,
-                paper_entry_batch_id__in=ids,
-                recorded_at__lte=instant,
-            )
-            .order_by()
-            .values_list("paper_entry_batch_id")
-            .annotate(count=Count("pk"))
-        }
-        if ids
-        else {}
-    )
+    counts = _record_counts(CheckRecord, organization_id, ids, instant)
+    odometer = _record_counts(OdometerEntry, organization_id, ids, instant)
+    engine_hours = _record_counts(EngineHoursEntry, organization_id, ids, instant)
+    seal_events = _record_counts(SealEvent, organization_id, ids, instant)
+    substitutions = _record_counts(SealSubstitution, organization_id, ids, instant)
     supervising = bool({"SUPERVISOR", "ADMINISTRATOR"} & set(roles))
     result = []
     for batch in batches:
@@ -432,8 +468,11 @@ def paper_batches(user, vehicle, roles, instant, *, recent=True, referenced=()):
             {
                 **_batch_entry(batch, performers),
                 "anchor": f"paper-{batch.pk}",
-                "referenced_only": recent and str(batch.pk) not in window,
+                "referenced_only": window is not None and str(batch.pk) not in window,
                 "check_entries": counts.get(str(batch.pk), 0),
+                "readings": odometer.get(str(batch.pk), 0) + engine_hours.get(str(batch.pk), 0),
+                "seal_records": seal_events.get(str(batch.pk), 0)
+                + substitutions.get(str(batch.pk), 0),
                 "invalidation": invalidation,
                 "own": own,
                 "continue_url": reverse("inspection-paper-entry", args=[batch.pk])

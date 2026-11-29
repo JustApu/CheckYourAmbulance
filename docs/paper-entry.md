@@ -412,6 +412,15 @@ lists what it reads and sends. Code: `cya/inspections/workflows.py` (`check_hist
   and revision, both times, performers, entry actor, the number of check entries, and any
   invalidation (when, by whom, explanation). "Continue copying" is offered only to the entry actor
   of a batch not invalidated (only they add records, Part B2).
+- **All paper entries page (issue #322).** `/inspection/vehicles/{id}/paper-entries/`
+  (`workflow_views.paper_entries`) paginates `vehicle_paper_batches` (every batch of the vehicle
+  recorded by now, `-recorded_at, -pk`, 25 per page, `paper_page`) and describes each page with
+  `paper_batch_rows`, the same reader check history uses. Each row also counts the batch's
+  readings (odometer and engine-hours entries) and seal records (seal events, such as breaks and
+  reseals, plus seal substitutions, such as "Seal intact on the sheet", which add no seal event),
+  one grouped read per table, so a batch holding only readings or seal records is recognisable and
+  its invalidation form is reachable however old it is. Check history's Paper entries section
+  links to it.
 - **Batch invalidation form.** Offered when `invalidate_paper_entry_batch` is permitted with
   `ResourceContext(author_id=<batch entry actor>)` and the batch is not invalidated, so the
   entry actor never gets it (the server would answer `403 SELF_INVALIDATION_FORBIDDEN`); a

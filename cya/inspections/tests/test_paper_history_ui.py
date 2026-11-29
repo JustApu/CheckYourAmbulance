@@ -9,9 +9,12 @@ client behavior is exercised by workflow_script_harness.js.
 import re
 from datetime import time, timedelta
 
+from cya.odometer.commands import record_odometer
 from cya.paper.invalidation import invalidate_paper_entry_batch
 from cya.paper.tests.support import ENTRY, JUNE_2
+from cya.paper.tests.test_paper_seals import PaperSealCase
 
+from ..workflows import paper_batch_rows, vehicle_paper_batches
 from .test_paper_entry_ui import PaperUiCase
 
 
@@ -188,6 +191,105 @@ class OlderPaperEntryTests(PaperHistoryCase):
         self.assertIn(self.OLDER, entry)
         self.assertIn(f'data-batch="{oldest}"', entry)
         self.assertNotIn(self.OLDER, page.split(f'id="paper-{newest[0]}">')[1].split("</li>")[0])
+
+
+class AllPaperEntriesTests(PaperHistoryCase):
+    """Issue #322: every paper entry, including one holding only readings, is reachable."""
+
+    FORM = 'data-kind="paper-batch"'
+
+    def all_entries(self, client, query=""):
+        response = client.get(f"/inspection/vehicles/{self.vehicle.pk}/paper-entries/{query}")
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def reading_only_sheet(self):
+        batch_id = self.sheet(self.supervisor, performers=[self.crew])
+        record_odometer(
+            vehicle_id=str(self.vehicle.pk),
+            value=12345,
+            unit="mi",
+            paper_entry_batch_id=batch_id,
+            **self.context(self.supervisor),
+        )
+        return batch_id
+
+    def test_an_old_sheet_holding_only_a_reading_is_reached_with_its_form(self):
+        batch_id = self.reading_only_sheet()
+        self.clock.set(ENTRY + timedelta(days=20))
+        client, _user = self.sign_in("history-sup", role="SUPERVISOR")
+        history = self.history(client)
+        self.assertNotIn(f'id="paper-{batch_id}"', history, "no check pulls it into history")
+        self.assertIn(
+            f'<a href="/inspection/vehicles/{self.vehicle.pk}/paper-entries/">'
+            "All paper entries for this vehicle</a>",
+            history,
+        )
+        page = self.all_entries(client)
+        self.assertIn('<h2 id="paper-entries-heading">Paper entries, newest entry first</h2>', page)
+        entry = page.split(f'<li class="paper-batch" id="paper-{batch_id}">')[1].split("</li>")[0]
+        self.assertIn("0 check entries · 1 reading · 0 seal records", entry)
+        self.assertIn(f'<form class="workflow-write" {self.FORM} data-batch="{batch_id}">', entry)
+        self.assertNotIn("listed because a check on this page", entry)
+        self.assertIn("<p>1 paper entry</p>", page)
+
+    def test_crew_see_entries_without_the_form_and_the_entry_actor_continues(self):
+        client, user = self.sign_in("history-crew")
+        own = self.sheet(user)
+        other = self.reading_only_sheet()
+        page = self.all_entries(client)
+        self.assertIn(f'id="paper-{other}"', page)
+        self.assertIn(f'href="/inspection/paper-entry/{own}/">Continue copying', page)
+        self.assertNotIn(self.FORM, page)
+
+    def test_entries_are_paged_newest_entry_first(self):
+        batches = []
+        for minute in range(26):
+            self.clock.set(ENTRY + timedelta(minutes=minute))
+            batches.append(self.sheet(self.supervisor, performers=[self.crew]))
+        client, _user = self.sign_in("history-sup", role="SUPERVISOR")
+        first = self.all_entries(client)
+        listed = re.findall(r'<li class="paper-batch" id="paper-([^"]+)">', first)
+        self.assertEqual(listed, batches[::-1][:25])
+        self.assertIn("<p>26 paper entries</p>", first)
+        self.assertIn('href="/inspection/vehicles/', first)
+        self.assertIn('?paper_page=2">Older results</a>', first)
+        second = self.all_entries(client, "?paper_page=2")
+        self.assertEqual(
+            re.findall(r'<li class="paper-batch" id="paper-([^"]+)">', second), [batches[0]]
+        )
+
+    def test_an_unknown_vehicle_is_404_and_an_empty_vehicle_says_so(self):
+        client, _user = self.sign_in("history-sup", role="SUPERVISOR")
+        self.assertEqual(
+            client.get("/inspection/vehicles/not-a-vehicle/paper-entries/").status_code, 404
+        )
+        self.assertIn("No paper entries for this vehicle.", self.all_entries(client))
+
+
+class PaperSealCountTests(PaperSealCase):
+    """Issue #322 review: a sheet's seal records are its seal events and its substitutions."""
+
+    def rows(self):
+        instant = self.at(hours=7)
+        batches = list(vehicle_paper_batches(self.org.pk, self.vehicle.pk, instant))
+        return {
+            row["batch_id"]: row
+            for row in paper_batch_rows(self.supervisor, ["SUPERVISOR"], instant, batches)
+        }
+
+    def counts(self, row):
+        return (row["check_entries"], row["readings"], row["seal_records"])
+
+    def test_a_sheet_holding_only_a_seal_intact_record_counts_it(self):
+        batch_id = self.batch()
+        self.verify(batch_id)  # a SealSubstitution, no SealEvent
+        self.assertEqual(self.counts(self.rows()[batch_id]), (0, 0, 1))
+
+    def test_a_sheet_holding_only_a_seal_break_counts_it(self):
+        batch_id = self.batch()
+        self.break_(batch_id)  # a SealEvent
+        self.assertEqual(self.counts(self.rows()[batch_id]), (0, 0, 1))
 
 
 class MistakenNormalTests(PaperHistoryCase):
