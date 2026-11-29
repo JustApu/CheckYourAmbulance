@@ -19,20 +19,31 @@
   var PUSH_FLOOR_MS = 10000, floorTimer = null, cooling = false, pending = false;
   // Signed out (a 401 from the panel, issue 37): stop every timer and socket and say so. The page
   // never requests /auth/login/ by itself; the person follows the link when they are ready.
+  // "Sign in again" is an action (issue #317): sign-in returns to this page (?next=, issue #52).
+  // The state line is a role="status" region updated in place, so its new text is announced.
+  function signInLink() {
+    var link = document.createElement("a");
+    link.className = "sign-in-again"; link.textContent = "Sign in again";
+    link.href = "/auth/login/?next=" + encodeURIComponent(location.pathname + (location.search || ""));
+    return link;
+  }
   function stop() {
     if (signedOut) { return; }
     signedOut = true; ended = true;
     clearInterval(interval); clearTimeout(timer); clearTimeout(pushTimer); clearTimeout(floorTimer);
     sockets.forEach(function (s) { s.retired = true; if (s.close) { s.close(); } });
     state.textContent = "Signed out. ";
-    var link = document.createElement("a");
-    link.href = "/auth/login/"; link.textContent = "Sign in again";
-    state.appendChild(link);
+    state.appendChild(signInLink());
     stale.hidden = true;  // its "keeps trying" no longer holds
   }
   function describe() {
     if (signedOut) { return; }
-    if (ended) { state.textContent = "Live updates stopped: sign in again to resume."; return; }
+    if (ended) {
+      // A socket closed because the sign-in or access changed (4401/4403).
+      state.textContent = "Live updates stopped: your sign-in or access changed. ";
+      state.appendChild(signInLink());
+      return;
+    }
     // Plain words (issue #235 C3): every vehicle re-reads on the timer; at most a few also get
     // instant updates, because each browser may hold only a few sockets.
     var n = config.sockets.length;

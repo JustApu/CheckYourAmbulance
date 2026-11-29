@@ -40,7 +40,7 @@ function run(config) {
   let nextTimeout = 0;
   class FakeSocket { constructor(url) { this.url = url; sockets.push(this); } close() { this.closed = true; } }
   const context = {
-    document, location: {protocol: "https:", host: "example.invalid"}, JSON,
+    document, location: {protocol: "https:", host: "example.invalid", pathname: "/fleet/readiness/", search: "?station=North"}, JSON,
     WebSocket: FakeSocket,
     setTimeout(fn, ms) { const t = {fn, ms, id: ++nextTimeout}; timeouts.push(t); return t.id; },
     clearTimeout(id) { const t = timeouts.find(x => x.id === id); if (t) { t.cancelled = true; } },
@@ -101,9 +101,17 @@ const config = {panel_url: "/fleet/readiness/panel/", sockets: ["/ws/a/", "/ws/b
     assert.equal(page.requests.length, 3);
     page.requests[2].resolve({ok: true, text: async () => "<p>newer</p>"}); await tick(); await tick();
     assert.equal(page.nodes["readiness-stale"].hidden, true);
-    // Sign-in ended: stop promising live updates.
+    // Sign-in ended: stop promising live updates, and offer Sign in again as an action that
+    // returns to this page (issue #317), not as an instruction. The state line is a role="status"
+    // region rewritten in place, so its new text is announced.
     page.sockets[1].onclose({code: 4401});
-    assert.match(page.nodes["readiness-live-state"].textContent, /sign in again/);
+    const state = page.nodes["readiness-live-state"];
+    assert.equal(state.textContent, "Live updates stopped: your sign-in or access changed. ");
+    assert.doesNotMatch(state.textContent, /sign in again/i);
+    const link = state.children.at(-1);
+    assert.equal(link.textContent, "Sign in again");
+    assert.equal(link.href, "/auth/login/?next=%2Ffleet%2Freadiness%2F%3Fstation%3DNorth");
+    assert.equal(page.requests.some(r => r.url.startsWith("/auth/")), false);
   }
   {
     const page = run({...config, sockets: ["/ws/a/"], vehicle_count: 1});  // every vehicle instant
@@ -134,7 +142,8 @@ const config = {panel_url: "/fleet/readiness/panel/", sockets: ["/ws/a/", "/ws/b
     page.requests[0].resolve({ok: false, status: 401, text: async () => ""}); await tick(); await tick();
     const state = page.nodes["readiness-live-state"];
     assert.equal(state.textContent, "Signed out. ");
-    assert.equal(state.children[0].href, "/auth/login/");
+    assert.equal(state.children[0].textContent, "Sign in again");
+    assert.equal(state.children[0].href, "/auth/login/?next=%2Ffleet%2Freadiness%2F%3Fstation%3DNorth");
     assert.equal(page.nodes["readiness-stale"].hidden, true);
     assert.equal(page.nodes["readiness-panel"].innerHTML, "initial");
     assert(page.sockets.every(s => s.closed));
