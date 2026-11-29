@@ -54,4 +54,3 @@ for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
   shipped=$((shipped + 1))
 done
 echo "cya-backup-binlog: shipped=$shipped current=$current"
-
