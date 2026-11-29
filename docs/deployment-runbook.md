@@ -286,8 +286,13 @@ indexes (`command_id`, `actor_user_id`, `obligation_id`, `shared_rule_id`). Each
 stays enforced by its organization-pair foreign key and indexed by its
 `(organization_id, column)` index. It changes no rows: dropping a foreign key and an index
 does not copy the table. Reversal re-creates the four keys and indexes, which reads the
-whole table to build each index and check each key. Keep traffic stopped as for every
-schema change, and record the apply and reversal times from a rehearsal on a copy.
+whole table to build each index and check each key. In the Ubuntu rehearsal on MariaDB
+11.8.6 with about 114,600 links (a copy of the synthetic rehearsal data on a local disk):
+apply 9.6 s (4.9 s when repeated), reversal to 0023 22.3 s; the table went from 13 indexes
+to 9 and its index size from 186.9 MB to 139.5 MB, with data unchanged at 31.6 MB. It was
+not rehearsed at that scale on 10.11; on both versions CI builds the schema with it and
+`test_link_reference_keys` reverses and reapplies it on an empty table. Keep
+traffic stopped as for every schema change, and record the times from a rehearsal on a copy.
 `cya_checks.0025` and `cya_core.0007` change only the ID defaults of the rows a check save
 writes (time-ordered version 7 UUIDs) and run no SQL.
 
