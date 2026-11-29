@@ -87,104 +87,9 @@
     status.tabIndex = -1;
     if (document.activeElement !== status) { status.focus({preventScroll: true}); }
   }
-  var inertPageChildren = [], pendingDialogClose = null;
-  function restorePendingFocusState() {
-    var pending = pendingDialogClose;
-    if (!pending) { return; }
-    pendingDialogClose = null;
-    if (pending.cancel) { pending.cancel(); }
-    pending.finish();
-  }
-  function focusableIn(dialog) {
-    var candidates = Array.prototype.slice.call(dialog.querySelectorAll("a[href], button, input, select, textarea, [tabindex]"));
-    return candidates.filter(function (node) {
-      if (node.disabled || node.hidden || node.getAttribute("aria-hidden") === "true") { return false; }
-      if (node.tabIndex < 0 || node.getAttribute("tabindex") === "-1") { return false; }
-      for (var parent = node; parent && parent !== dialog; parent = parent.parentNode) {
-        if (parent.hidden || parent.inert) { return false; }
-      }
-      return true;
-    });
-  }
-  function bindFocusDialog(dialog, cancel) {
-    dialog.setAttribute("role", "dialog");
-    dialog.setAttribute("tabindex", "-1");
-    dialog.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (event.stopPropagation) { event.stopPropagation(); }
-        cancel();
-        return;
-      }
-      if (event.key !== "Tab") { return; }
-      var controls = focusableIn(dialog), current = document.activeElement;
-      if (!controls.length) {
-        event.preventDefault();
-        dialog.focus({preventScroll: true});
-        return;
-      }
-      var index = controls.indexOf(current);
-      if (event.shiftKey && index <= 0) {
-        event.preventDefault();
-        controls[controls.length - 1].focus({preventScroll: true});
-      } else if (!event.shiftKey && (index < 0 || index === controls.length - 1)) {
-        event.preventDefault();
-        controls[0].focus({preventScroll: true});
-      }
-    });
-    dialog.addEventListener("cancel", function (event) { event.preventDefault(); cancel(); });
-  }
-  function openFocusDialog(dialog) {
-    restorePendingFocusState();
-    dialog.closeScheduled = false;
-    dialog.className = String(dialog.className || "").replace(/\s*cya-dialog-closing\b/g, "");
-    dialog.hidden = false;
-    dialog.setAttribute("aria-modal", "true");
-    if (typeof dialog.show === "function") { dialog.show(); }
-    else { dialog.setAttribute("open", ""); }
-    var controls = focusableIn(dialog);
-    (controls[0] || dialog).focus({preventScroll: true});
-    inertPageChildren = [];
-    Array.prototype.forEach.call(document.body.children, function (child) {
-      if (child === dialog || child.tagName === "SCRIPT") { return; }
-      inertPageChildren.push({node: child, wasInert: child.inert});
-      child.inert = true;
-    });
-  }
-  function closeFocusDialog(dialog, target, afterClose) {
-    if (dialog.closeScheduled) { return; }
-    dialog.closeScheduled = true;
-    var canRestoreTarget = target && document.contains(target), restoreStates = inertPageChildren.slice();
-    inertPageChildren = [];
-    // Restore the complete page tree before moving focus. Keeping the target's list ancestry
-    // stable avoids a second NVDA focus report when inert siblings are exposed again.
-    restoreStates.forEach(function (entry) { entry.node.inert = entry.wasInert; });
-    dialog.removeAttribute("aria-modal");
-    if (canRestoreTarget) { target.focus({preventScroll: true}); }
-    function finishClose() {
-      if (pendingDialogClose && pendingDialogClose.dialog === dialog) { pendingDialogClose = null; }
-      if (typeof dialog.close === "function") { dialog.close(); }
-      else { dialog.removeAttribute("open"); }
-      dialog.hidden = true;
-      dialog.className = String(dialog.className || "").replace(/\s*cya-dialog-closing\b/g, "");
-      dialog.closeScheduled = false;
-      if (afterClose) { afterClose(); }
-    }
-    dialog.className = (String(dialog.className || "").replace(/\s*cya-dialog-closing\b/g, "") + " cya-dialog-closing").trim();
-    // Keep the still-open dialog in the accessibility tree long enough for NVDA to process
-    // focus on the restored action, while removing its visual overlay and pointer target.
-    var pending = {dialog: dialog, finish: finishClose, cancel: function () { pendingDialogClose = null; }};
-    pendingDialogClose = pending;
-    var frames = 30;
-    function waitForScreenReader() {
-      if (pendingDialogClose !== pending) { return; }
-      frames -= 1;
-      if (frames <= 0) { finishClose(); }
-      else if (typeof window.requestAnimationFrame === "function") { window.requestAnimationFrame(waitForScreenReader); }
-      else { setTimeout(waitForScreenReader, 16); }
-    }
-    waitForScreenReader();
-  }
+  // Focus-managed dialogs (issue #314): the shell's CyaDialogs keeps the accepted NVDA focus
+  // return of issue #283 (page restored before focus returns, dialog settled before close()).
+  var dialogs = window.CyaDialogs;
   function restoreFocusIntent(afterRender) {
     if (!focusIntent) { return; }
     var item = itemForKey(focusIntent.key), target = item && actionIn(item, focusIntent.action);
@@ -442,7 +347,7 @@
     var intent = focusIntent && focusIntent.key === key(row) ? focusIntent : null;
     var invokerItem = itemForKey(key(row));
     dialog.invoker = intent && invokerItem ? actionIn(invokerItem, intent.action) : document.activeElement;
-    openFocusDialog(dialog);
+    dialogs.open(dialog);
   }
   function closeDialog(keepFocusIntent, afterClose) {
     var invoker = dialog.invoker;
@@ -455,7 +360,7 @@
       focusIntent = null;
     } else if (!keepFocusIntent) { focusIntent = null; }
     dialog.invoker = null;
-    closeFocusDialog(dialog, target, function () {
+    dialogs.close(dialog, target, function () {
       conflictShowing = false;
       if (deferredListRender) { deferredListRender = false; render(); }
       if (afterClose) { afterClose(); }
@@ -470,7 +375,7 @@
     closeDialog(false, function () { render(); nextConflict(); });
   }
   $("conflict-cancel").addEventListener("click", cancelConflict);
-  bindFocusDialog(dialog, cancelConflict);
+  dialogs.bind(dialog, cancelConflict);
   $("conflict-proceed").addEventListener("click", function () {
     var k = dialog.dataset.key, row = dialog.row, previous = dialog.entry, warned = dialog.newest;
     // Proceed is a new decision, preserving the full Failed/Unable report and the warning basis.
@@ -529,7 +434,7 @@
     var invokerItem = itemForKey(key(row));
     outcomeDialog.invoker = invokerItem && actionIn(invokerItem, outcome.toLowerCase());
     if (!outcomeDialog.invoker) { outcomeDialog.invoker = document.activeElement; }
-    openFocusDialog(outcomeDialog);
+    dialogs.open(outcomeDialog);
   }
   function closeOutcome(keepFocusIntent, afterClose) {
     outcomeGeneration += 1;
@@ -545,7 +450,7 @@
       focusIntent = null;
     }
     outcomeDialog.invoker = null;
-    closeFocusDialog(outcomeDialog, target, function () {
+    dialogs.close(outcomeDialog, target, function () {
       if (deferredListRender) { deferredListRender = false; render(); }
       outcomeDialog.decision = null;
       if (afterClose) { afterClose(); }
@@ -554,7 +459,7 @@
   }
   function cancelOutcome() { closeOutcome(false); }
   $("outcome-cancel").addEventListener("click", cancelOutcome);
-  bindFocusDialog(outcomeDialog, cancelOutcome);
+  dialogs.bind(outcomeDialog, cancelOutcome);
   outcomeChoice.addEventListener("change", function () { $("outcome-create-fields").hidden = !!outcomeChoice.value; });
   outcomeForm.addEventListener("submit", function (event) {
     event.preventDefault();

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if cya_debug %} data-cya-debug{% endif %}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -16,6 +16,7 @@
 <script>{% include "shell/theme_bootstrap.js" %}</script>
 <style>{% include "shell/shell.css" %}</style>
 <script>{% include "shell/timezone.js" %}</script>
+<script>{% include "shell/dialogs.js" %}</script>
 {% block head %}{% endblock %}
 </head>
 <body{% if cya_nav %} class="has-app-nav"{% endif %}>
