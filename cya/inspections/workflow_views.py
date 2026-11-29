@@ -51,8 +51,10 @@ from cya.inspections.workflows import (
     OUTCOME_LABELS,
     check_history,
     deficiency_history,
+    paper_batch_rows,
     paper_batches,
     report_options,
+    vehicle_paper_batches,
     verification_scope,
 )
 from cya.shell.navigation import roles_for
@@ -1021,6 +1023,42 @@ def checks(request, user, vehicle_id):
             "detail_return": f"{request.path}?{urlencode({**{k: v for k, v in params.items() if v}, 'history_page': request.GET.get('history_page', '1')})}#check-{selected.root_check_id}"
             if detail_id
             else "",
+            "config": {},
+        },
+    )
+
+
+@page
+def paper_entries(request, user, vehicle_id):
+    """Every paper entry of a vehicle, newest entry first, one bounded page at a time (#322).
+
+    Check history lists only recent entries and those of the checks it shows, so an older entry
+    holding only readings or seal records is reached here, with its invalidation form (SPEC
+    8.0.0 LATE-6, INV-8). Same access as check history.
+    """
+    vehicle = Vehicle.objects.filter(
+        organization_id=user.organization_id, pk=_identity(vehicle_id)
+    ).first()
+    if vehicle is None:
+        raise Http404
+    instant = timezone.now()
+    page_context = _paginated_page(
+        request,
+        vehicle_paper_batches(user.organization_id, vehicle.pk, instant),
+        filter_query="",
+        key="paper",
+    )
+    return render(
+        request,
+        "inspections/paper_entries_page.html",
+        {
+            "title": "All paper entries",
+            "vehicle": vehicle,
+            "paper_batches": paper_batch_rows(
+                user, roles_for(user), instant, page_context.pop("rows")
+            ),
+            "all_entries": True,
+            "page": page_context,
             "config": {},
         },
     )

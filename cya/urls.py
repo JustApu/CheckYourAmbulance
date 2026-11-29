@@ -114,6 +114,11 @@ urlpatterns = [
         workflow_views.checks,
         name="inspection-check-history",
     ),
+    path(
+        "inspection/vehicles/<str:vehicle_id>/paper-entries/",
+        workflow_views.paper_entries,
+        name="inspection-paper-entries",
+    ),
     path("status/", operations_views.vehicles, name="status"),
     path("status/crew/", crew_views.crew, name="vehicle-crew"),
     path(

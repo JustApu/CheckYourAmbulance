@@ -1,0 +1,10 @@
+{% extends "inspections/workflow_base.html" %}
+{# All paper entries of a vehicle (issue #322): every batch, paginated, with its invalidation form. #}
+{% block content %}
+<p>
+<a href="{% url 'inspection-vehicle' vehicle.pk %}">{{ vehicle.display_name }} inspections</a> · <a href="{% url 'inspection-check-history' vehicle.pk %}">Check history</a>
+</p>
+<p>{{ page.total }} paper entr{{ page.total|pluralize:"y,ies" }}</p>
+{% include "inspections/paper_entries.html" %}
+{% include "inspections/deficiency_pagination.html" with pagination_label="Paper entry pages" %}
+{% endblock %}

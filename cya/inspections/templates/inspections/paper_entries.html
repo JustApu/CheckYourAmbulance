@@ -1,16 +1,18 @@
-{% load station_time %}{# Paper entries section of check history (issue #9 B6b, #319); context: detail, paper_batches. #}
+{% load station_time %}{# Paper entries section of check history (issue #9 B6b, #319); context: detail or all_entries, paper_batches, vehicle. #}
 <section class="panel paper-entries" aria-labelledby="paper-entries-heading">
 {% if detail %}<h2 id="paper-entries-heading">Paper entries of this check</h2>
 <p>The outage sheets this check's entries were copied from. The people who did the checks are credited with them; the person who entered the sheet is shown only as entering it.</p>
+{% elif all_entries %}<h2 id="paper-entries-heading">Paper entries, newest entry first</h2>
+<p>Every outage sheet copied into the app for this vehicle, including sheets that hold only readings or seal records. The people who did the checks are credited with them; the person who entered the sheet is shown only as entering it.</p>
 {% else %}<h2 id="paper-entries-heading">Paper entries</h2>
-<p>Outage sheets copied into the app in the last 14 days, newest entry first (at most 20), and the sheet of any check on this page, however old. Records copied from a sheet are marked Paper entry above. The people who did the checks are credited with them; the person who entered the sheet is shown only as entering it.</p>
+<p>Outage sheets copied into the app in the last 14 days, newest entry first (at most 20), and the sheet of any check on this page, however old. Records copied from a sheet are marked Paper entry above. The people who did the checks are credited with them; the person who entered the sheet is shown only as entering it. <a href="{% url 'inspection-paper-entries' vehicle.pk %}">All paper entries for this vehicle</a>, including older ones.</p>
 {% endif %}
 {% if paper_batches %}
 <ul class="plain">
 {% for b in paper_batches %}
 <li class="paper-batch" id="{{ b.anchor }}">
 <h3><span class="pill pill-paper">Paper entry</span> {{ b.template_label }}, revision {{ b.revision }}</h3>
-<p>performed <time datetime="{{ b.performed_at.isoformat }}">{{ b.performed_at|station_time }}</time> by {{ b.performers|join:", " }} · entered <time datetime="{{ b.recorded_at.isoformat }}">{{ b.recorded_at|station_time }}</time> by {{ b.entered_by }} · {{ b.check_entries }} check entr{{ b.check_entries|pluralize:"y,ies" }}</p>
+<p>performed <time datetime="{{ b.performed_at.isoformat }}">{{ b.performed_at|station_time }}</time> by {{ b.performers|join:", " }} · entered <time datetime="{{ b.recorded_at.isoformat }}">{{ b.recorded_at|station_time }}</time> by {{ b.entered_by }} · {{ b.check_entries }} check entr{{ b.check_entries|pluralize:"y,ies" }} · {{ b.readings }} reading{{ b.readings|pluralize }} · {{ b.seal_records }} seal record{{ b.seal_records|pluralize }}</p>
 {% if b.referenced_only %}<p>Entered before the last 14 days or beyond the newest 20; listed because a check on this page was copied from it.</p>{% endif %}
 {% if b.invalidation %}
 <p><strong>Invalidated</strong> {{ b.invalidation.recorded_at|station_time }} by {{ b.invalidation.actor_user.display_name }}. Its records stay in history but no longer count.</p>
@@ -40,6 +42,6 @@
 {% endfor %}
 </ul>
 {% else %}
-<p>No paper entries in the last 14 days.</p>
+<p>{% if all_entries %}No paper entries for this vehicle.{% else %}No paper entries in the last 14 days.{% endif %}</p>
 {% endif %}
 </section>
