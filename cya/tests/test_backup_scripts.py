@@ -128,8 +128,7 @@ class BackupScriptCase(SimpleTestCase):
         self.conf.mkdir()
         (self.conf / "rclone.conf").write_text("synthetic config\n")
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nSTORE=backup@store.example.test:\n"
-            "RECIPIENT=SYNTHETICKEY\n"
+            "DATABASE=cya_synthetic\nSTORE=backup@store.example.test:\nRECIPIENT=SYNTHETICKEY\n"
         )
         self.state = self.dir / "state"
         self.state.mkdir()
@@ -244,9 +243,7 @@ class FullBackupTests(BackupScriptCase):
         )
         result = self.run_script("cya-backup-full")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(
-            "BACKUP_SOURCE_ID must be 32 lowercase hexadecimal characters", result.stderr
-        )
+        self.assertIn("BACKUP_SOURCE_ID must be 32 lowercase hexadecimal characters", result.stderr)
         self.assertFalse((self.dir / "dump-args").exists())
 
     def test_rclone_upload_uses_unique_object_name_and_advances_state_on_success(self):
@@ -317,9 +314,7 @@ class BinlogShippingTests(BackupScriptCase):
         result = self.run_script("cya-backup-binlog")
         self.assertEqual(result.returncode, 0, result.stderr)
         # 000003 predates the full backup; 000005 is still being written.
-        self.assertEqual(
-            self.lines("state/shipped"), ["mariadb-bin.000004"]
-        )
+        self.assertEqual(self.lines("state/shipped"), ["mariadb-bin.000004"])
         (uploaded,) = list((self.dir / "store").iterdir())
         self.assertEqual(
             uploaded.name,
@@ -340,9 +335,7 @@ class BinlogShippingTests(BackupScriptCase):
         self.assertEqual(self.lines("state/shipped"), [])
         retried = self.run_script("cya-backup-binlog")
         self.assertEqual(retried.returncode, 0, retried.stderr)
-        self.assertEqual(
-            self.lines("state/shipped"), ["mariadb-bin.000004"]
-        )
+        self.assertEqual(self.lines("state/shipped"), ["mariadb-bin.000004"])
 
     def test_rclone_binlog_attempts_are_unique_and_failure_does_not_mark_shipped(self):
         self.binlog("mariadb-bin.000004")
