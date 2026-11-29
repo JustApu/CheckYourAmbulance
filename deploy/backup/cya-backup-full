@@ -53,4 +53,3 @@ bash "$(dirname "$0")/cya-backup-upload" "$spool/$name" "$name"
 printf '%s\n' "$from" >"$state/binlog-from.new"
 mv "$state/binlog-from.new" "$state/binlog-from"
 echo "cya-backup-full: uploaded $name bytes=$(stat -c %s "$spool/$name") seconds=$(($(date +%s) - start)) binlog-from=$from"
-
