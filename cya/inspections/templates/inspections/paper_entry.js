@@ -29,6 +29,13 @@
     return e;
   }
   function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  // "Sign in again" as an action (issue #317): sign-in returns to this page (?next=, issue #52).
+  // The person follows it when ready; the page never requests /auth/login/ by itself.
+  function signInLink() {
+    var link = el("a", "sign-in-again", "Sign in again");
+    link.href = "/auth/login/?next=" + encodeURIComponent(location.pathname + (location.search || ""));
+    return link;
+  }
 
   // The paper screen's path: a constant, not text read from the page, so nothing in the DOM can
   // shape where the browser goes (issue 27). test_workflow_scripts.py pins it to the server's
@@ -189,7 +196,7 @@
     VEHICLE_INACTIVE: "This vehicle is inactive, so its paper records cannot be entered.",
     NOT_FOUND: "A checklist version, kit version or person was not found. Reload the page and choose again.",
     FORBIDDEN: "You are not permitted to enter these paper records. Only a Supervisor or Administrator can name other people.",
-    AUTHENTICATION_REQUIRED: "Your sign-in has ended. Sign in again.",
+    AUTHENTICATION_REQUIRED: "Your sign-in has ended.",  // followed by a Sign in again link
     OPERATION_REUSED: "This request changed after it was sent. Select Start paper entry again.",
     OPERATION_OWNED_BY_ANOTHER_ACTOR: "This request belongs to another user. Select Start paper entry again.",
     MALFORMED_REQUEST: "Some answers are not in the expected form. Check the highlighted fields."
@@ -201,10 +208,16 @@
       if (field) { field.removeAttribute("aria-invalid"); }
     });
   }
-  function showErrors(messages, paths) {
+  // The summary is role="alert" and takes focus, so it is announced as it stands: an action that
+  // goes with the last message is added before the focus moves.
+  function showErrors(messages, paths, action) {
     var list = $("paper-error-list");
     clear(list);
-    messages.forEach(function (text) { list.appendChild(el("li", "", text)); });
+    messages.forEach(function (text, index) {
+      var last = index === messages.length - 1, item = el("li", "", action && last ? text + " " : text);
+      if (action && last) { item.appendChild(action); }
+      list.appendChild(item);
+    });
     (paths || []).forEach(function (path) {
       var field = FIELD_IDS[path] && $(FIELD_IDS[path]);
       if (field) { field.setAttribute("aria-invalid", "true"); }
@@ -272,7 +285,8 @@
         if (request === sent) { request = null; }
         setBusy(false); state("failed", "Not started.");
         showErrors([MESSAGES[a.body.code] || "Not accepted (" + a.body.code + ")."],
-          (a.body.field_errors || []).map(function (e) { return e.path; }));
+          (a.body.field_errors || []).map(function (e) { return e.path; }),
+          a.body.code === "AUTHENTICATION_REQUIRED" ? signInLink() : null);
         return;
       }
       throw new Error("unconfirmed");

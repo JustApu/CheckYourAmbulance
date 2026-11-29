@@ -819,6 +819,26 @@ function generic(kind) {
     run.form.fields.explanation.value = "Synthetic administrator reason."; run.form.fire("submit");
     response(run.posts()[0], 403, {status: "REJECTED", code: "FORBIDDEN"}); await tick();
     assert(run.form.querySelector(".workflow-result").textContent.includes("not permitted")); assert(!run.button.disabled);
+    assert.equal(run.form.querySelector(".workflow-result").children.length, 0, "only an ended sign-in offers Sign in again");
+  }
+  {
+    // Issue #317: a write refused because the sign-in ended offers Sign in again, returning to this
+    // page, instead of telling the person to. The result takes focus with the link already in it,
+    // so it is announced as it stands; the page never requests sign-in by itself.
+    const run = generic("explanation"); field(run.form, "explanation", "Synthetic administrator reason.");
+    const message = run.form.querySelector(".workflow-result"), linkWhenFocused = [];
+    message.focus = () => { linkWhenFocused.push(message.children.length); };
+    run.form.fire("submit");
+    response(run.posts()[0], 401, {status: "REJECTED", code: "AUTHENTICATION_REQUIRED"}); await tick();
+    assert.equal(message.textContent, "Not saved. Your sign-in has ended. ");
+    assert.doesNotMatch(message.textContent, /sign in again/i);
+    assert.equal(message.children.length, 1);
+    assert.equal(message.children[0].className, "sign-in-again");
+    assert.equal(message.children[0].textContent, "Sign in again");
+    assert.equal(message.children[0].href, "/auth/login/?next=%2Finspection%2Fsessions%2Fsession%2F");
+    assert.deepEqual(linkWhenFocused, [1], "focused once, with the link already in it");
+    assert(!run.button.disabled);
+    assert(!run.requests.some(r => String(r.url).startsWith("/auth/")), "the page never requests sign-in by itself");
   }
   {
     const form = new Element(); form.dataset.kind = "report"; form.dataset.url = "/reports";
@@ -1752,6 +1772,17 @@ function generic(kind) {
       response(refused.posts()[0], 422, {status: "REJECTED", code: "EXPLANATION_REQUIRED", field_errors: [{path: "explanation", code: "EXPLANATION_REQUIRED"}]}); await tick();
       assert.equal(refused.summary.textContent, "Not saved. An explanation is required.");
       assert.equal(refused.form.fields.explanation.getAttribute("aria-invalid"), "true");
+    }
+    {
+      // Issue #317: the error summary offers Sign in again when the sign-in has ended.
+      const refused = paperForm({batch: "batch-1"}), linkWhenFocused = [];
+      refused.summary.focus = () => { linkWhenFocused.push(refused.summary.children.length); };
+      refused.form.fields.explanation.value = "Synthetic reason."; refused.form.fire("submit");
+      response(refused.posts()[0], 401, {status: "REJECTED", code: "AUTHENTICATION_REQUIRED"}); await tick();
+      assert.equal(refused.summary.textContent, "Not saved. Your sign-in has ended. ");
+      assert.equal(refused.summary.children[0].className, "sign-in-again");
+      assert.equal(refused.summary.children[0].href, "/auth/login/?next=%2Finspection%2Fsessions%2Fsession%2F");
+      assert.deepEqual(linkWhenFocused, [1], "the summary is focused once, with the link already in it");
     }
     for (const unsafe of ["", ".", ".."]) {
       const refused = paperForm({batch: unsafe});

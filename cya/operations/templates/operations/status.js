@@ -2,6 +2,16 @@
   "use strict";
   // The shell's Saved toast (issue #194); absent when the shell script is not on the page.
   function toast(text, options) { if (window.cyaShell && window.cyaShell.toast) { window.cyaShell.toast(text, options); } }
+  // The shell's alert region (issue #317): a banner that is only unhidden is not reliably announced.
+  function alertNow(text) { if (window.cyaShell && window.cyaShell.alert) { window.cyaShell.alert(text); } }
+  // "Sign in again" as an action (issue #317): sign-in returns to this page (?next=, issue #52).
+  // The person follows it when ready; the page never requests /auth/login/ by itself.
+  function signInLink() {
+    var link = document.createElement("a");
+    link.className = "sign-in-again"; link.textContent = "Sign in again";
+    link.href = "/auth/login/?next=" + encodeURIComponent(location.pathname + (location.search || ""));
+    return link;
+  }
   var config = JSON.parse(document.getElementById("status-config").textContent);
   var live = document.getElementById("status-live");
   var banner = document.getElementById("status-live-banner");
@@ -14,7 +24,7 @@
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
   }
   var errors = {
-    FORBIDDEN: "You are not permitted to do this.", AUTHENTICATION_REQUIRED: "Sign in again.",
+    FORBIDDEN: "You are not permitted to do this.", AUTHENTICATION_REQUIRED: "Your sign-in has ended.",
     NOT_FOUND: "That vehicle or request is no longer available.",
     NO_CHANGE: "The vehicle already has that status. Refresh to see the current status.",
     ALREADY_DECIDED: "Someone already decided this request. Refresh to see the outcome.",
@@ -89,15 +99,16 @@
   var refreshing = false, again = false, deferred = false, timer = null, signedOut = false;
   // Signed out (a 401 from the panel, issue 37): stop re-reading and reconnecting and say so. The
   // page never requests /auth/login/ by itself. Forms keep their own Retry for unconfirmed saves.
+  // A save refused because the sign-in ended reveals the same state. The banner is only unhidden,
+  // so it is said once through the shell's alert region.
   function signOut() {
     if (signedOut) { return; }
     signedOut = true; clearTimeout(timer);
     if (socket) { socket.retired = true; if (socket.close) { socket.close(); } }
     banner.textContent = "Signed out. ";
-    var link = document.createElement("a");
-    link.href = "/auth/login/"; link.textContent = "Sign in again";
-    banner.appendChild(link);
+    banner.appendChild(signInLink());
     banner.hidden = false; stale.hidden = true; update.hidden = true;
+    alertNow("Signed out. You are signed out, so this screen has stopped updating. Use Sign in again to return here.");
   }
   function refresh(force) {
     if (signedOut) { return; }
@@ -152,7 +163,13 @@
             refresh(true);
           } else if (answer.kind === "failed") {
             request = null; form.unsettled = false; controls(form, false, false); button.textContent = original;
-            message.textContent = "Not saved. " + (errors[answer.code] || ("Not accepted (" + answer.code + ")."));
+            var refused = "Not saved. " + (errors[answer.code] || ("Not accepted (" + answer.code + ")."));
+            message.textContent = refused;
+            if (answer.code === "AUTHENTICATION_REQUIRED") {
+              // The sign-in ended: the form offers Sign in again and the screen stops updating.
+              message.textContent = refused + " "; message.appendChild(signInLink());
+              signOut(); return;
+            }
             settled();
           } else {
             controls(form, false, true); button.textContent = "Retry same request";

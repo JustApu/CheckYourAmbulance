@@ -79,7 +79,8 @@ function page(extra = {}) {
   };
   const context = {
     document, crypto: crypto.webcrypto, Uint8Array,
-    location: {assign(url) { assigned.push(url); }},
+    location: {pathname: "/inspection/vehicles/synthetic-vehicle/paper-entry/", search: "?from=vehicle",
+      assign(url) { assigned.push(url); }},
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout(id) { if (id) timers[id - 1] = null; },
     fetch(url, options = {}) {
       const request = {url, body: options.body ? JSON.parse(options.body) : null, options};
@@ -198,6 +199,28 @@ function person(id, name, active = true) { return {user_id: id, display_name: na
     assert.equal(run.document.activeElement, run.get("paper-errors"));
     run.submit();
     assert.notEqual(run.posts()[1].body.operation_id, run.posts()[0].body.operation_id);
+  }
+  {
+    // Issue #317: a refusal because the sign-in ended offers Sign in again, returning to this page,
+    // instead of telling the person to. The summary is role="alert" and takes focus with the link
+    // already in it, so it is announced as it stands; the page never requests sign-in itself.
+    const run = page();
+    run.fill(); run.submit();
+    answer(run.posts()[0], 401, {status: "REJECTED", code: "AUTHENTICATION_REQUIRED"});
+    await tick(); await tick();
+    const [item] = run.get("paper-error-list").children;
+    assert.equal(item.textContent, "Your sign-in has ended. Sign in again");
+    const link = item.children[0];
+    assert.equal(link.className, "sign-in-again");
+    assert.equal(link.href, "/auth/login/?next=%2Finspection%2Fvehicles%2Fsynthetic-vehicle%2Fpaper-entry%2F%3Ffrom%3Dvehicle");
+    assert.equal(run.document.activeElement, run.get("paper-errors"));
+    assert.equal(run.get("paper-state").textContent, "Not started.");
+    assert.deepEqual(run.assigned, []);
+    assert.equal(run.requests.some(r => r.url.startsWith("/auth/")), false);
+    // Another refusal carries no link.
+    run.submit();
+    answer(run.posts()[1], 403, {status: "REJECTED", code: "FORBIDDEN"}); await tick(); await tick();
+    assert.equal(run.get("paper-error-list").children[0].children.length, 0);
   }
   for (const id of ["../../administration/roles", "a/b", "/absolute", "javascript:alert(1)",
     "https://elsewhere.invalid/", "<img src=x onerror=alert(1)>", "a?b#c", "%2e%2e", "..."]) {

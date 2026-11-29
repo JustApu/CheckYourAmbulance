@@ -51,8 +51,9 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     querySelector() { return {value: "synthetic-csrf"}; },
     addEventListener() {},
   };
-  const context = {document, crypto: crypto.webcrypto, Uint8Array, encodeURIComponent,
-    location: {protocol: "https:", host: "example.test"},
+  const window = {cyaShell: {alerts: [], alert(text) { this.alerts.push(text); }}};
+  const context = {document, window, crypto: crypto.webcrypto, Uint8Array, encodeURIComponent,
+    location: {protocol: "https:", host: "example.test", pathname: "/seals/vehicles/vehicle/", search: "?paper=batch"},
     WebSocket: class { constructor(url) { this.url = url; sockets.push(this); } },
     setTimeout: callback => { callback(); return 1; }, clearTimeout() {},
     fetch(url, options) {
@@ -62,7 +63,7 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
       return new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
     }};
   vm.createContext(context); vm.runInContext(fs.readFileSync(script, "utf8"), context);
-  return {elements, requests, sockets};
+  return {elements, requests, sockets, window};
 }
 
 (async () => {
@@ -94,7 +95,15 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     assert.equal(p.requests.filter(request => request.url === "/subjects").length, 2,
       "a vehicle update refreshes authoritative seal state");
     p.sockets[0].onclose({code: 4401});
-    assert.match(p.elements["seal-message"].textContent, /sign-in or access changed/);
+    // Issue #317: Sign in again is an action returning to this page, not an instruction. The
+    // message line is role="status", rewritten in place, so it needs no separate alert.
+    const message = p.elements["seal-message"];
+    assert.equal(message.textContent, "Live updates stopped: your sign-in or access changed. ");
+    assert.equal(message.children.length, 1);
+    assert.equal(message.children[0].textContent, "Sign in again");
+    assert.equal(message.children[0].href, "/auth/login/?next=%2Fseals%2Fvehicles%2Fvehicle%2F%3Fpaper%3Dbatch");
+    assert.deepEqual(p.window.cyaShell.alerts, []);
+    assert.equal(p.requests.some(request => request.url.startsWith("/auth/")), false);
   }
   {
     const p = page({kind: "kit", id: "kit", label: "Sample", state: "SEALED", tip_id: "tip"});
@@ -319,6 +328,34 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
       assert.equal(p.elements["seal-error"].hidden, false, code);
       text(p.elements["seal-subjects"], "Seal intact on the sheet").fire("click");
       assert.equal(p.elements["seal-error"].hidden, true, "a refusal is definite: the next record may start");
+    }
+  }
+  {
+    // Issue #317: the error summary is only unhidden, so a refusal is said once as an alert; a
+    // refusal because the sign-in ended offers Sign in again, returning to this page.
+    for (const code of ["SEAL_CHANGED", "AUTHENTICATION_REQUIRED"]) {
+      const p = page({kind: "kit", id: "kit", label: "Sample", state: "SEALED", tip_id: "tip"}, false, false, {});
+      await tick(); await tick();
+      text(p.elements["seal-subjects"], "Seal intact on the sheet").fire("click");
+      const form = find(p.elements["seal-form"], n => n.tag === "form");
+      find(form, n => n.tag === "input" && n.type === "text").value = "sample-id";
+      find(form, n => n.tag === "input" && n.type === "checkbox").checked = true;
+      form.fire("submit");
+      p.requests[1].resolve({status: code === "AUTHENTICATION_REQUIRED" ? 401 : 409, json: async () => ({status: "REJECTED", code})});
+      await tick(); await tick();
+      const error = p.elements["seal-error"];
+      assert.equal(error.hidden, false, code);
+      assert.equal(p.window.cyaShell.alerts.length, 1, code + ": said once");
+      if (code === "AUTHENTICATION_REQUIRED") {
+        assert.equal(error.textContent, "Not saved. Your sign-in has ended. ");
+        assert.equal(error.children[0].className, "sign-in-again");
+        assert.equal(error.children[0].href, "/auth/login/?next=%2Fseals%2Fvehicles%2Fvehicle%2F%3Fpaper%3Dbatch");
+        assert.equal(p.window.cyaShell.alerts[0], "Not saved. Your sign-in has ended.");
+      } else {
+        assert.equal(error.children.length, 0, "only an ended sign-in offers Sign in again");
+        assert.equal(p.window.cyaShell.alerts[0], "The seal changed. Refresh and try again.");
+      }
+      assert.equal(p.requests.some(request => request.url.startsWith("/auth/")), false);
     }
   }
   {

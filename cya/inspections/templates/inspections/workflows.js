@@ -20,6 +20,20 @@
       window.history.replaceState(null, "", config.page_url);
     }
   })();
+  // "Sign in again" as an action (issue #317): sign-in returns to this page (?next=, issue #52).
+  // The person follows it when ready; the page never requests /auth/login/ by itself.
+  function signInLink() {
+    var link = document.createElement("a");
+    link.className = "sign-in-again"; link.textContent = "Sign in again";
+    link.href = "/auth/login/?next=" + encodeURIComponent(location.pathname + (location.search || ""));
+    return link;
+  }
+  // A refusal's text, followed by Sign in again when the sign-in has ended. The node is focused
+  // afterwards, so it is announced with the action already in it.
+  function refusal(node, text, code) {
+    if (code !== "AUTHENTICATION_REQUIRED") { node.textContent = text; return; }
+    node.textContent = text + " "; node.appendChild(signInLink());
+  }
   function uuid4() {
     var bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
     bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
@@ -33,7 +47,7 @@
     CHAIN_CHANGED: "The check changed. Refresh history before making a new decision.",
     CHAIN_INVALIDATED: "This chain was invalidated. Record a fresh check instead.",
     SESSION_NOT_OPEN: "Reopen the inspection session before correcting its checks.",
-    NOT_FOUND: "This record is no longer available.", AUTHENTICATION_REQUIRED: "Sign in again.",
+    NOT_FOUND: "This record is no longer available.", AUTHENTICATION_REQUIRED: "Your sign-in has ended.",
     UNKNOWN_CATEGORY: "Report choices changed. Refresh and choose a current category.",
     INVALID_SEVERITY: "Report choices changed. Refresh and choose a current severity.",
     EMPTY_SCOPE: "That scope has no current checklist items. Refresh the report or contact a supervisor before recording a repair.",
@@ -311,8 +325,8 @@
       });
     }
     // The error summary takes focus; each named field is marked aria-invalid.
-    function showErrors(text, names) {
-      summary.textContent = text; summary.hidden = false;
+    function showErrors(text, names, code) {
+      refusal(summary, text, code); summary.hidden = false;
       names.forEach(function (name) {
         var input = name ? field(form, name) : null; if (input) { input.setAttribute("aria-invalid", "true"); }
       });
@@ -349,10 +363,10 @@
           request = null; url = null; controls(form, false, false); button.textContent = original;
           if (summary) {
             var names = (answer.paths || []).concat([CODE_FIELDS[answer.code]]);
-            showErrors("Not saved. " + errorText(form, answer.code), names);
+            showErrors("Not saved. " + errorText(form, answer.code), names, answer.code);
             return;
           }
-          message.textContent = "Not saved. " + errorText(form, answer.code);
+          refusal(message, "Not saved. " + errorText(form, answer.code), answer.code);
           focusMessage(message);
         } else {
           controls(form, false, true); button.textContent = "Retry same request";

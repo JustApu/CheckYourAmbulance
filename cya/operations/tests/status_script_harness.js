@@ -49,9 +49,12 @@ function run(forms, replies) {
     querySelectorAll: (s) => (s === ".status-write" ? forms : []),
   };
   ids["status-live"].querySelectorAll = (s) => (s === ".status-write" ? ids["status-live"].forms || [] : []);
+  const window = {CyaTimezones: {toUtc(text) { return new Date(text + "Z").toISOString(); }},
+    cyaShell: {alerts: [], toast() {}, alert(text) { this.alerts.push(text); }}};
   const context = {
-    document, crypto, window: {CyaTimezones: {toUtc(text) { return new Date(text + "Z").toISOString(); }}},
-    location: {protocol: "https:", host: "example.test"}, console, Uint8Array, JSON, Promise,
+    document, crypto, window,
+    location: {protocol: "https:", host: "example.test", pathname: "/operations/vehicles/v1/", search: "?view=status"},
+    console, Uint8Array, JSON, Promise,
     WebSocket: function (url) { sockets.push(this); this.url = url; this.close = () => { this.closed = true; }; },
     setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout: () => {},
     fetch: (url, options = {}) => {
@@ -66,7 +69,7 @@ function run(forms, replies) {
     },
   };
   vm.runInNewContext(source, context);
-  return {ids, sockets, calls, timers, document};
+  return {ids, sockets, calls, timers, document, window};
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -257,7 +260,11 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     const banner = page.ids["status-live-banner"];
     assert.equal(banner.hidden, false);
     assert.equal(banner.textContent, "Signed out. ");
-    assert.equal(banner.children[0].href, "/auth/login/");
+    // Issue #317: Sign in again returns to this page, and the unhidden banner is said once.
+    assert.equal(banner.children[0].textContent, "Sign in again");
+    assert.equal(banner.children[0].href, "/auth/login/?next=%2Foperations%2Fvehicles%2Fv1%2F%3Fview%3Dstatus");
+    assert.deepEqual(page.window.cyaShell.alerts,
+      ["Signed out. You are signed out, so this screen has stopped updating. Use Sign in again to return here."]);
     assert.equal(page.ids["status-stale"].hidden, true);
     assert.equal(page.sockets[0].closed, true);
     const calls = page.calls.length, timers = page.timers.length, sockets = page.sockets.length;
@@ -265,6 +272,27 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     page.sockets[0].onclose({code: 1006});
     page.ids["status-update"].querySelector("button").fire("click"); await settle();
     assert.deepEqual([page.calls.length, page.timers.length, page.sockets.length], [calls, timers, sockets]);
+    assert.equal(page.calls.some((c) => c.url.startsWith("/auth/")), false);
+    assert.equal(page.window.cyaShell.alerts.length, 1, "signed out is said once");
+  }
+  // Issue #317: a save refused because the sign-in ended offers Sign in again on the form, with no
+  // "sign in again" instruction, and the screen shows the signed-out state once.
+  {
+    const f = form("request", {requested_status: "OUT_OF_SERVICE", reason: "Leak"});
+    const page = run([f], [{ok: false, status: 401, body: {status: "REJECTED", code: "AUTHENTICATION_REQUIRED"}}]);
+    f.fire("submit"); await settle(); await settle();
+    const message = f.querySelector(".status-result");
+    assert.equal(message.textContent, "Not saved. Your sign-in has ended. ");
+    assert.equal(message.children.length, 1);
+    assert.equal(message.children[0].className, "sign-in-again");
+    assert.equal(message.children[0].href, "/auth/login/?next=%2Foperations%2Fvehicles%2Fv1%2F%3Fview%3Dstatus");
+    const banner = page.ids["status-live-banner"];
+    assert.equal(banner.hidden, false);
+    assert.equal(banner.children[0].href, message.children[0].href, "the banner offers the same action");
+    assert.equal(page.window.cyaShell.alerts.length, 1);
+    assert(page.window.cyaShell.alerts[0].startsWith("Signed out."));
+    assert.equal(page.sockets[0].closed, true);
+    assert.equal(page.calls.length, 1, "no panel re-read once signed out");
     assert.equal(page.calls.some((c) => c.url.startsWith("/auth/")), false);
   }
   console.log("status script scenarios passed");

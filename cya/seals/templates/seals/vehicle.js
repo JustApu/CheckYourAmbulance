@@ -14,7 +14,8 @@
   var MESSAGES = {
     SEAL_CHANGED: "The seal changed. Refresh and try again.",
     FORBIDDEN: "You are not permitted to perform this action.",
-    AUDIT_REQUIRES_SEAL: "The open seal already needs a full inspection before resealing."
+    AUDIT_REQUIRES_SEAL: "The open seal already needs a full inspection before resealing.",
+    AUTHENTICATION_REQUIRED: "Not saved. Your sign-in has ended."  // followed by Sign in again
   };
   var PAPER_MESSAGES = {
     SEAL_NOT_INTACT_AT_PERFORMANCE: "There was no intact seal on this at the sheet's time, so it cannot be copied as intact. Check the sheet and the order of its seal records.",
@@ -38,17 +39,28 @@
     return node;
   }
   function show(text) { message.textContent = text; }
+  // "Sign in again" as an action (issue #317): sign-in returns to this page (?next=, issue #52).
+  // The person follows it when ready; the page never requests /auth/login/ by itself.
+  function signInLink() {
+    var link = element("a", "Sign in again");
+    link.className = "sign-in-again";
+    link.href = "/auth/login/?next=" + encodeURIComponent(location.pathname + (location.search || ""));
+    return link;
+  }
+  function withSignIn(node, text) { node.textContent = text + " "; node.appendChild(signInLink()); }
   // A refusal or a missing entry: announced in the alert summary, with the inputs to fix marked.
   function clearErrors() {
     invalidInputs.forEach(function (input) { input.removeAttribute("aria-invalid"); });
     invalidInputs = [];
     if (errorBox) { errorBox.textContent = ""; errorBox.hidden = true; }
   }
-  function fail(text, inputs) {
+  function fail(text, inputs, signIn) {
     clearErrors();
     (inputs || []).forEach(function (input) { input.setAttribute("aria-invalid", "true"); invalidInputs.push(input); });
-    if (!errorBox) { show(text); return; }
-    show(""); errorBox.textContent = text; errorBox.hidden = false;
+    if (!errorBox) { if (signIn) { withSignIn(message, text); } else { show(text); } return; }
+    show("");
+    if (signIn) { withSignIn(errorBox, text); } else { errorBox.textContent = text; }
+    errorBox.hidden = false;
   }
   function refusal(code) {
     if (paper && PAPER_MESSAGES[code]) { return PAPER_MESSAGES[code]; }
@@ -134,7 +146,12 @@
       }
       if (answer.body.status === "REJECTED" && answer.status < 500) {
         pending = null; removeRetry();
-        fail(refusal(answer.body.code));
+        var refused = refusal(answer.body.code);
+        fail(refused, [], answer.body.code === "AUTHENTICATION_REQUIRED");
+        // The error summary is only unhidden, not focused, so it is not reliably announced
+        // (issue #317): a refusal from the server is said once through the shell's alert region.
+        // Without the summary the refusal is in the role="status" message line, announced as is.
+        if (errorBox && window.cyaShell && window.cyaShell.alert) { window.cyaShell.alert(refused); }
         return;
       }
       throw new Error("unconfirmed");
@@ -490,7 +507,8 @@
     socket.onclose = function (event) {
       if (event.code === 4401 || event.code === 4403) {
         socketStopped = true;
-        show("Your sign-in or access changed. Sign in again and reload to see updates."); return;
+        // The message line is role="status", updated in place, so this is announced as it stands.
+        withSignIn(message, "Live updates stopped: your sign-in or access changed."); return;
       }
       if (!pending) { show("Live updates are unavailable; reconnecting."); }
       setTimeout(connect, socketBackoff); socketBackoff = Math.min(socketBackoff * 2, 30000);
