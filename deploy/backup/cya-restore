@@ -155,4 +155,3 @@ echo "cya-restore: full $(basename "$full") loaded seconds=$((t1 - t0)) position
     --start-position="$log_pos" --stop-datetime="$stop" "${files[@]}"; } | mariadb "$target"
 t2=$(date +%s)
 echo "cya-restore: replayed ${#files[@]} binary logs (${names[0]} to ${names[-1]}) to '$stop' UTC seconds=$((t2 - t1)) total_seconds=$((t2 - t0))"
-
