@@ -49,6 +49,26 @@ class LinkReferenceKeyTests(TransactionTestCase):
         # check_id keeps its own key, served by the unique (check_id, ...) indexes.
         self.assertIn(("check_id",), foreign_keys().values())
 
+    def test_unexpected_schema_is_refused_before_any_key_is_dropped(self):
+        # Drift: a second single-column index on one column. The migration must refuse before
+        # dropping anything, so that the schema is unchanged and the run can be retried.
+        with connection.schema_editor() as editor:
+            pilot.restore_single_column_keys(None, editor)
+        with connection.cursor() as cursor:
+            cursor.execute(f"ALTER TABLE `{TABLE}` ADD INDEX `cya_278_drift` (`obligation_id`)")
+        before = foreign_keys()
+        try:
+            with connection.schema_editor() as editor:
+                with self.assertRaisesRegex(RuntimeError, "expected one single-column index"):
+                    pilot.drop_single_column_keys(None, editor)
+            self.assertEqual(foreign_keys(), before, "no foreign key was dropped")
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(f"ALTER TABLE `{TABLE}` DROP INDEX `cya_278_drift`")
+            with connection.schema_editor() as editor:
+                pilot.drop_single_column_keys(None, editor)
+        self.assert_pilot_shape()
+
     def test_migration_reverses_and_reapplies(self):
         with connection.schema_editor() as editor:
             pilot.restore_single_column_keys(None, editor)

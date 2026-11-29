@@ -66,25 +66,26 @@ def _single_column_indexes(cursor, column):
 
 def drop_single_column_keys(apps, schema_editor):
     with schema_editor.connection.cursor() as cursor:
-        drops = []
+        # Find and check every key and index first, so that a schema that differs from what this
+        # migration expects is refused before anything is dropped (MariaDB DDL is not
+        # transactional, and a partly applied drop could not simply be retried).
+        key_drops, index_drops = [], []
         for column in SINGLE_COLUMN_KEYS:
             keys = _single_column_keys(cursor, column)
             if len(keys) != 1:
                 raise RuntimeError(
                     f"{TABLE}.{column}: expected one single-column foreign key, found {keys}"
                 )
-            drops.append(f"DROP FOREIGN KEY `{keys[0]}`")
-        cursor.execute(f"ALTER TABLE `{TABLE}` " + ", ".join(drops))
-        drops = []
-        for column in SINGLE_COLUMN_KEYS:
             indexes = _single_column_indexes(cursor, column)
             if len(indexes) != 1:
                 raise RuntimeError(
                     f"{TABLE}.{column}: expected one single-column index, found {indexes}"
                 )
-            drops.append(f"DROP INDEX `{indexes[0]}`")
+            key_drops.append(f"DROP FOREIGN KEY `{keys[0]}`")
+            index_drops.append(f"DROP INDEX `{indexes[0]}`")
+        cursor.execute(f"ALTER TABLE `{TABLE}` " + ", ".join(key_drops))
         cursor.execute(
-            f"ALTER TABLE `{TABLE}` " + ", ".join(drops) + ", ALGORITHM=INPLACE, LOCK=NONE"
+            f"ALTER TABLE `{TABLE}` " + ", ".join(index_drops) + ", ALGORITHM=INPLACE, LOCK=NONE"
         )
 
 
