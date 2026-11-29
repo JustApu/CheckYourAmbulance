@@ -164,6 +164,7 @@
   // and set on the next tick, so the same message is announced again; messages sent in the same
   // moment (a refused save and the sign-out it reveals) are joined, not lost.
   var alertNode = document.createElement("div"), alertTimer = null, alertPending = "";
+  alertNode.id = "cya-alert";
   alertNode.className = "visually-hidden";
   alertNode.setAttribute("role", "alert");
   document.body.appendChild(alertNode);
