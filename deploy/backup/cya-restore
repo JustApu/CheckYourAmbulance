@@ -6,9 +6,10 @@
 #   cya-restore <store directory|rclone remote:path> <GnuPG home> <source database> <target database> '<stop UTC>' [rclone config]
 #
 # The stop instant is UTC ('YYYY-MM-DD HH:MM:SS'): events at or after it are not applied. The
-# target must not exist, and the shipped logs from the dump's log on must be consecutive; both are
-# checked before anything is created. Restored writes are not binary-logged. Timings are reported
-# per step, with the last log replayed (the replay cannot reach past it).
+# full backup is completely decrypted and its gzip integrity checked before the target is created.
+# The target must not exist, and the shipped logs from the dump's log on must be consecutive;
+# those checks also happen before creation. Restored writes are not binary-logged. Timings are
+# reported per step, with the last log replayed (the replay cannot reach past it).
 set -euo pipefail
 [ $# -ge 5 ] && [ $# -le 6 ] || {
   echo "usage: cya-restore <store dir|rclone remote:path> <gnupg home> <source db> <target db> '<stop UTC>' [rclone config]" >&2
@@ -111,10 +112,19 @@ else
 fi
 decrypt() { gpg --homedir "$gnupg" --batch --quiet --decrypt "$1"; }
 t0=$(date +%s)
+full_gzip="$work/full.sql.gz"
+if ! decrypt "$full" >"$full_gzip"; then
+  echo "cya-restore: unable to decrypt full backup $full; target not created" >&2
+  exit 1
+fi
+if ! gunzip -t "$full_gzip"; then
+  echo "cya-restore: invalid compressed full backup $full; target not created" >&2
+  exit 1
+fi
 # The dump's binary-log position: CHANGE MASTER TO MASTER_LOG_FILE='...', MASTER_LOG_POS=...;
-# Only the head is read, so gpg and gunzip see a closed pipe; that is expected and silenced. A
-# real decryption failure leaves no position, which the check below reports.
-position=$({ decrypt "$full" | gunzip | head -n 60; } 2>/dev/null | grep -m1 "CHANGE MASTER TO" || true)
+# The full gpg and gzip streams have already been checked to completion above. Reading only the
+# header here may close gunzip early; that expected pipe close is silenced.
+position=$(gunzip -c "$full_gzip" 2>/dev/null | head -n 60 | grep -m1 "CHANGE MASTER TO" || true)
 log_file=$(sed -nE "s/.*MASTER_LOG_FILE='([^']+)'.*/\1/p" <<<"$position")
 log_pos=$(sed -nE "s/.*MASTER_LOG_POS=([0-9]+).*/\1/p" <<<"$position")
 [ -n "$log_file" ] && [ -n "$log_pos" ] || { echo "cya-restore: no binary-log position in $full" >&2; exit 1; }
@@ -177,9 +187,10 @@ for name in "${names[@]}"; do
   decrypt "$encrypted" | gunzip >"$work/$name"
   files+=("$work/$name")
 done
-# Finish all remote reads, decryption, and chain validation before creating the target.
+# Finish all remote reads, full-backup integrity checks, log decryption, and chain validation
+# before creating the target. The subsequent database load or replay can still fail after creation.
 mariadb -e "CREATE DATABASE \`$target\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-{ echo "SET SESSION sql_log_bin=0;"; decrypt "$full" | gunzip; } | mariadb "$target"
+{ echo "SET SESSION sql_log_bin=0;"; gunzip -c "$full_gzip"; } | mariadb "$target"
 t1=$(date +%s)
 echo "cya-restore: full $(basename "$full") loaded seconds=$((t1 - t0)) position=$log_file:$log_pos"
 # --database names the source: mariadb-binlog filters before it rewrites (checked on 11.8).

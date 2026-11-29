@@ -51,7 +51,15 @@ while [ $# -gt 0 ]; do
     --homedir) shift ;; -*) ;; *) file=$1 ;; esac
   shift
 done
-if [ -n "$decrypt" ]; then cat "$file"; else cat > "$out"; fi
+if [ -n "$decrypt" ]; then
+  cat "$file"
+  [ -z "${GPG_FAIL_AFTER_OUTPUT:-}" ] || {
+    echo "synthetic late decryption failure" >&2
+    exit 13
+  }
+else
+  cat > "$out"
+fi
 """,
     "rsync": r"""#!/bin/bash
 args=("$@"); dest=${args[-1]}; src=${args[-2]}
@@ -461,6 +469,30 @@ class RestoreTests(BackupScriptCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("mariadb-bin.000004 was not shipped", result.stderr)
         self.assertEqual(self.lines("created"), [])  # checked before anything is created
+
+    def test_truncated_full_backup_stops_before_target_creation(self):
+        store = self.store("mariadb-bin.000004", name="truncated-full")
+        full = next(store.glob("full-cya_synthetic-*.sql.gz.gpg"))
+        full.write_bytes(full.read_bytes()[:-8])  # preserve the header, remove the gzip trailer
+        result = self.restore(store)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid compressed full backup", result.stderr)
+        self.assertEqual(self.lines("created"), [])
+
+    def test_late_gpg_failure_stops_before_target_creation(self):
+        store = self.store("mariadb-bin.000004", name="late-gpg-failure")
+        result = self.run_script(
+            "cya-restore",
+            str(store),
+            str(self.dir / "gnupg"),
+            "cya_synthetic",
+            "cya_restored",
+            self.STOP,
+            GPG_FAIL_AFTER_OUTPUT=1,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unable to decrypt full backup", result.stderr)
+        self.assertEqual(self.lines("created"), [])
 
     def test_restore_selects_the_newest_full_at_or_before_the_stop(self):
         store = self.store("mariadb-bin.000004", name="timed")
