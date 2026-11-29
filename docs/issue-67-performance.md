@@ -132,19 +132,19 @@ Every run saved 750 checks with 0 errors.
 
 **Reading the results**
 - **C meets both targets on the NFS disk, without faster storage.** 96.4–98.2% under 1 s, against 83.6–85.6% for main. Pool disk reads during a run fell from about 8,300 to under 150.
-  - **Why:** with random ids, every insert went to a random leaf of each index holding the new id: the primary keys and the `check_id`, `command_id` and `root_check_id` references. That leaf usually had to be read from disk first. Time-ordered ids put those inserts on each index's last page, which stays in memory.
+  - **Why:** with random ids, every insert went to a random leaf of each index holding the new id: the primary keys and the `check_id`, `command_id` and `root_check_id` references. That leaf usually had to be read from disk first. Time-ordered ids created close together sort next to each other, so consecutive inserts go to the same few recently used pages, which stay in memory. Here only new rows have version 7 ids and the existing rows keep random version 4 ids, so those pages lie in the narrow range the recent ids occupy, not necessarily at the end of each index.
 - **B alone gives a modest gain:** about 5,400 disk reads and 85–90% under 1 s. With C in place it adds nothing measurable to latency.
   - It does remove 25% of the link table's index: 186.9 → 139.5 MB, with data at 31.6 MB. That saves memory.
 - **CPU did not change** between builds. The gain is time no longer spent waiting on storage.
 - **Combined with the local-disk result above:** this workload meets the targets on NFS with C, and on local storage without it. Production would have both margins.
 
-**Not claimed:**
+**Not claimed (B and C runs):**
 - MariaDB 10.11;
 - any 4×/10× step;
-- a database whose existing rows have time-ordered ids (here only new rows do; that can only help);
+- a database whose existing rows also have time-ordered ids: here only new rows do, and that case was not measured;
 - any statistical statement.
 
-**Not claimed:**
+**Not claimed (storage and Python comparisons):**
 - any 4×/10× step, or a production worker count;
 - MariaDB 10.11 on local storage;
 - that the local disk here matches any provider's storage;
