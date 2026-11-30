@@ -23,7 +23,8 @@ The issue #278 Part E re-measurement after the published-content cache, on the U
 With MariaDB's data directory on a local disk instead of the NFS-backed one, the same warm scenario **met both targets** in both 3-worker steps and in the 1-worker step; see
 [storage, Python build and write-path options](#issue-278-storage-python-build-and-write-path-options-2026-11-29), which also records the Python interpreter comparison. On the NFS disk, time-ordered ids for the rows a check save writes ([PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), option C) also **met both targets** at 3 workers.
 [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), merged and deployed, **met both targets** on the NFS disk. The pool-size runs show that a warm 2 GB buffer pool is enough at 1×; see [buffer pool size and the deployed build](#issue-278-buffer-pool-size-and-the-deployed-build-2026-11-29-and-2026-11-30). No 4× result is claimed.
-These runs meet the 1× thresholds on the Ubuntu test host with synthetic data. They do not qualify the production host's final configuration, such as the data directory's disk or the pool size, and they establish no long-term capacity as the database grows.
+On 2026-11-30 the Ubuntu host, chosen as the initial production server, was put in its final configuration (data directory on its local disk, 3 GB pool) and the deployed build **met both targets** there; see [final configuration](#issue-10-final-configuration-on-the-ubuntu-host-2026-11-30).
+These runs meet the 1× thresholds with synthetic data. They establish no long-term capacity as the database grows, and no 4× result.
 The local synthetic measurements below (on developer machines) do not establish the owner targets.
 
 After review, the rehearsal operator should deploy the reviewed head with traffic
@@ -35,6 +36,30 @@ readiness. Record request counts, failures, p50/p90/p95, proportions below one
 and two seconds, single-process CPU and MariaDB CPU. Retain the owner's p90 >3 s
 cutoff before trying higher load steps. Record any remaining bottleneck instead
 of treating a faster isolated query as a passing shift-change result.
+
+## Issue #10: final configuration on the Ubuntu host (2026-11-30)
+
+The owner chose the Ubuntu test host as the initial production server ([issue #6](https://github.com/JustApu/CheckYourAmbulance/issues/6)), with MariaDB 11.8, the data directory on local storage and no standby until after R1 ([issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10)). With the owner's go-ahead the host was then changed to that configuration:
+- **Data directory:** moved to the host's local disk and bind-mounted at its usual path. A systemd `RequiresMountsFor` drop-in keeps MariaDB from starting without the mount. Counts and checksums matched before and after; downtime was about 2 minutes.
+- **Buffer pool:** raised from 1 GB to 3 GB in the server configuration. On MariaDB 11.8 growing the pool past its startup size needs a restart.
+- **Storage layout:** only the data directory (with its binary logs) is on the local disk. Backups, snapshots and copies stay on the NFS-backed volume, and low-disk alerts watch both file systems ([issue #348](https://github.com/JustApu/CheckYourAmbulance/issues/348) tracks the alert template's gaps).
+
+Claude then repeated issue #10's 1× scenario (seed 10) on deployed `main` `d9170bd` with 3 workers and the shared store, as in D330a/b below. The live data was copied aside first, restored afterwards and checked against its counts and checksums.
+
+| Run | Pool state at start | p50 / p95 | Under 1 s / under 2 s | Save p50 / p95 | Mean / max I/O wait | App / DB cores | Pool disk reads |
+|---|---|---|---|---|---|---|---:|
+| F1a | restored snapshot (partly cold) | 0.27 / 0.49 | **99.6% / 100.0%** | 0.27 / 0.49 | 0.0% / 1% | 0.82 / 0.44 | 187 |
+| F1b | warm (no restore) | 0.28 / 0.50 | **99.2% / 100.0%** | 0.29 / 0.50 | 0.0% / 1% | 0.87 / 0.44 | 205 |
+
+Both runs saved 750 checks, all 15 crew started a session, and there were 0 errors. Columns are as in the next section's table.
+
+**Reading the results**
+- **Both 1× targets are met on the final configuration,** with a wider margin than the same build on the NFS-backed disk (D330a/b: 97.5–97.7% under 1 s, 99.6% under 2 s).
+- **The vehicle page no longer shows the slow outliers** seen on the NFS disk (up to about 5 s in D330a; at most 1.8 s here).
+- **The checklist live reload remains the slowest request kind.** In F1b 90% were under 2 s and the slowest took 2.5 s. Live reloads are reported separately from pages and saves.
+- **The host stayed idle on storage:** I/O wait peaked at 1%, with no swap.
+
+**Not claimed:** any 4×/10× step; long-term capacity as the database grows; MariaDB 10.11; any statistical statement (one run of each arm).
 
 ## Issue #278: buffer pool size and the deployed build (2026-11-29 and 2026-11-30)
 
