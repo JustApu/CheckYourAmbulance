@@ -7,6 +7,7 @@
 {% if show %}
 <div class="role-administration">
 <h2>Organization users</h2>
+<p class="role-eligibility" data-role-eligibility>Everyone who uses CheckYour must be at least 16. Your agency is responsible for this when it gives people access; CheckYour does not check anyone's age.</p>
 <form method="get" action="{% url 'administration-roles' %}" role="search" data-role-search-form>
   <p><label for="role-user-search">Find an active user by name or email</label></p>
   <p><input id="role-user-search" name="q" type="search" maxlength="100" value="{{ target_search_query }}" autocomplete="off" aria-describedby="role-search-result" data-role-search>

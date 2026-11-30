@@ -182,7 +182,10 @@ def _outcome(error_code, attempt, max_attempts):
 
 def _send(sender, outbox, base_url):
     """None on success, else a safe error code; never raises."""
-    user = User.objects.filter(pk=outbox.recipient_user_id, active=True).first()
+    # The outbox row was organization-scoped when it was written; check the recipient again.
+    user = User.objects.filter(
+        organization_id=outbox.organization_id, pk=outbox.recipient_user_id, active=True
+    ).first()
     if user is None or not user.email:
         return "INVALID_ADDRESS"
     try:

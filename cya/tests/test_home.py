@@ -56,6 +56,17 @@ class HomeScreenTests(CrewUiCase):
             self.assertIn(f">{heading}</h2>", html)
         self.assertNotIn("Needs you", html, "the supervisor sections are for supervisors")
 
+    def test_home_warns_against_confidential_information(self):
+        # Issue #333 (owner, 2026-11-29): one warning on the home screen covers every free-text
+        # field; no per-field hints.
+        html = self.page()
+        self.assertEqual(html.count("data-home-privacy"), 1)
+        self.assertIn(
+            "Do not enter patient information, payment details or other confidential "
+            "information anywhere in CheckYour. Describe equipment and vehicle problems only.",
+            html,
+        )
+
     def test_an_open_session_shows_in_progress_with_continue(self):
         opened = self.open()
         self.assertEqual(opened.status_code, 200, opened.content)
