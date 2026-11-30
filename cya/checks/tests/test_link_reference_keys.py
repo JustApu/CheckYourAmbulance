@@ -69,6 +69,35 @@ class LinkReferenceKeyTests(TransactionTestCase):
                 pilot.drop_single_column_keys(None, editor)
         self.assert_pilot_shape()
 
+    def test_key_to_an_unexpected_parent_is_refused_before_any_key_is_dropped(self):
+        # Drift: obligation_id's one single-column key references the wrong parent. The count is
+        # right, so only the referenced-table check can refuse it.
+        name, _parent = pilot.SINGLE_COLUMN_KEYS["obligation_id"]
+        with connection.schema_editor() as editor:
+            pilot.restore_single_column_keys(None, editor)
+        with connection.cursor() as cursor:
+            cursor.execute(f"ALTER TABLE `{TABLE}` DROP FOREIGN KEY `{name}`")
+            cursor.execute(
+                f"ALTER TABLE `{TABLE}` ADD CONSTRAINT `cya_278_drift_fk` "
+                "FOREIGN KEY (`obligation_id`) REFERENCES `command_receipt` (`id`)"
+            )
+        before = foreign_keys()
+        try:
+            with connection.schema_editor() as editor:
+                with self.assertRaisesRegex(RuntimeError, "to reference obligation.id"):
+                    pilot.drop_single_column_keys(None, editor)
+            self.assertEqual(foreign_keys(), before, "no foreign key was dropped")
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(f"ALTER TABLE `{TABLE}` DROP FOREIGN KEY `cya_278_drift_fk`")
+                cursor.execute(
+                    f"ALTER TABLE `{TABLE}` ADD CONSTRAINT `{name}` "
+                    "FOREIGN KEY (`obligation_id`) REFERENCES `obligation` (`id`)"
+                )
+            with connection.schema_editor() as editor:
+                pilot.drop_single_column_keys(None, editor)
+        self.assert_pilot_shape()
+
     def test_migration_reverses_and_reapplies(self):
         with connection.schema_editor() as editor:
             pilot.restore_single_column_keys(None, editor)

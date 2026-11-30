@@ -39,9 +39,11 @@ SINGLE_COLUMN_KEYS = {
 
 
 def _single_column_keys(cursor, column):
-    """Names of the foreign keys on TABLE whose only column is `column`."""
+    """(name, referenced table, referenced column) of each foreign key on TABLE whose only column
+    is `column`."""
     cursor.execute(
-        "SELECT k.CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE k "
+        "SELECT k.CONSTRAINT_NAME, MAX(k.REFERENCED_TABLE_NAME), MAX(k.REFERENCED_COLUMN_NAME) "
+        "FROM information_schema.KEY_COLUMN_USAGE k "
         "JOIN information_schema.REFERENTIAL_CONSTRAINTS r "
         "ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME "
         "AND r.TABLE_NAME = k.TABLE_NAME "
@@ -50,7 +52,7 @@ def _single_column_keys(cursor, column):
         "HAVING COUNT(*) = 1 AND MAX(k.COLUMN_NAME) = %s",
         [TABLE, column],
     )
-    return [row[0] for row in cursor.fetchall()]
+    return [tuple(row) for row in cursor.fetchall()]
 
 
 def _single_column_indexes(cursor, column):
@@ -70,18 +72,23 @@ def drop_single_column_keys(apps, schema_editor):
         # migration expects is refused before anything is dropped (MariaDB DDL is not
         # transactional, and a partly applied drop could not simply be retried).
         key_drops, index_drops = [], []
-        for column in SINGLE_COLUMN_KEYS:
+        for column, (_name, parent) in SINGLE_COLUMN_KEYS.items():
             keys = _single_column_keys(cursor, column)
             if len(keys) != 1:
                 raise RuntimeError(
                     f"{TABLE}.{column}: expected one single-column foreign key, found {keys}"
+                )
+            if keys[0][1:] != (parent, "id"):
+                raise RuntimeError(
+                    f"{TABLE}.{column}: expected its single-column foreign key to reference "
+                    f"{parent}.id, found {keys[0]}"
                 )
             indexes = _single_column_indexes(cursor, column)
             if len(indexes) != 1:
                 raise RuntimeError(
                     f"{TABLE}.{column}: expected one single-column index, found {indexes}"
                 )
-            key_drops.append(f"DROP FOREIGN KEY `{keys[0]}`")
+            key_drops.append(f"DROP FOREIGN KEY `{keys[0][0]}`")
             index_drops.append(f"DROP INDEX `{indexes[0]}`")
         cursor.execute(f"ALTER TABLE `{TABLE}` " + ", ".join(key_drops))
         cursor.execute(
