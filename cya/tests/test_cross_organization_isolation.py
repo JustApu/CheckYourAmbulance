@@ -13,12 +13,13 @@ automatically; a route whose parameter this test cannot fill with a real object 
 
 import json
 import time
+from io import StringIO
 from uuid import uuid4
 
 from django.apps import apps
 from django.conf import settings
 from django.contrib.sessions.backends.signed_cookies import SessionStore
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import transaction
 from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver
@@ -75,6 +76,11 @@ BODY_FIRST_WRITES = {
         )
     ),
 }
+
+
+# Routes without an object id that are not organization views: sign-in and sign-out, the web
+# manifest, and the parameterless POST-only writes (a GET answers 405 and does nothing).
+NOT_ORGANIZATION_VIEWS = {"sign-in", "sign-in-callback", "sign-out", "web-manifest"}
 
 
 def write_bodies(assignee_id):
@@ -236,6 +242,19 @@ class CrossOrganizationIsolationTests(CrewUiCase):
                 path = path.replace(f"<{converter}:{parameter}>", value)
         return "/" + path
 
+    def parameterless_routes(self):
+        for route, name, parameters in routes():
+            if not set(parameters) - LITERAL_PARAMETERS and name not in NOT_ORGANIZATION_VIEWS:
+                yield route, name, parameters
+
+    def markers_of_a(self):
+        """Strings that appear only in agency A's data: its object ids and its names."""
+        return {
+            *self.objects_of_a.values(),
+            self.vehicle.display_name,
+            self.org.name,
+        } - {""}
+
     # Tests -------------------------------------------------------------------------------------
 
     def test_every_path_parameter_is_known(self):
@@ -306,4 +325,55 @@ class CrossOrganizationIsolationTests(CrewUiCase):
             with self.subTest(route=name, answers=answers):
                 self.assertEqual(answers[0], answers[1], "A's id answers like an unknown id")
                 self.assertEqual(answers[0], (404, "NOT_FOUND"), "the lookup was reached")
+        self.assertEqual(organization_rows(self.org.pk), before, "agency A's rows are unchanged")
+
+    def test_lists_panels_and_exports_show_none_of_another_agencys_data(self):
+        """Every route without an object id (lists, queues, panels, live-update fragments, API
+        lists, exports) answers B's user without any of A's ids or names."""
+        markers = self.markers_of_a()
+        self.assertGreater(len(markers), 10, "the markers are not vacuous")
+        # The markers are detectable: A's own crew user sees A's vehicle on the vehicle list.
+        self.assertContains(self.client.get("/inspection/"), self.vehicle.display_name)
+        visited = 0
+        for route, name, parameters in self.parameterless_routes():
+            response = self.foreign.get(self.path(route, parameters))
+            if response.status_code == 405:
+                continue
+            visited += 1
+            body = b"".join(response) if response.streaming else response.content
+            text = body.decode("utf-8", "replace")
+            with self.subTest(route=name, status=response.status_code):
+                self.assertLess(response.status_code, 500)
+                self.assertEqual([m for m in markers if m in text], [], "A's data is shown to B")
+        self.assertGreater(visited, 20, "the list walk is not vacuous")
+
+    def test_commands_given_the_other_agency_touch_none_of_this_agencys_rows(self):
+        """Management commands take the organization explicitly. Run with B's organization and
+        A's objects, each refuses or does nothing to A."""
+        before = organization_rows(self.org.pk)
+        other, actor = str(self.foreign_user.organization_id), str(self.foreign_user.pk)
+        vehicle, template = self.objects_of_a["vehicle_id"], self.objects_of_a["template_id"]
+
+        def run(*args, **options):
+            call_command(*args, stdout=StringIO(), stderr=StringIO(), **options)
+
+        with self.subTest(command="rebuild_obligation_projection"):
+            with self.assertRaisesRegex(CommandError, "vehicle not found in organization"):
+                run("rebuild_obligation_projection", organization=other, vehicle=vehicle)
+        with self.subTest(command="bind_requirement"):
+            with self.assertRaises(CommandError):
+                run(
+                    "bind_requirement",
+                    organization=other,
+                    actor=actor,
+                    vehicle=vehicle,
+                    template=template,
+                    slot="DAILY",
+                    operation_id=str(uuid4()),
+                )
+        with self.subTest(command="generate_obligations"):
+            # A's vehicle is outside B's organization, so it is skipped, not generated.
+            run("generate_obligations", organization=other, vehicle=[vehicle])
+        with self.subTest(command="record_vehicle_activity_baseline"):
+            run("record_vehicle_activity_baseline", organization=other)
         self.assertEqual(organization_rows(self.org.pk), before, "agency A's rows are unchanged")

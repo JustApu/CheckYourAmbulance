@@ -23,7 +23,7 @@ There are no analytics, advertising, tracking or third-party scripts: the templa
 
 ## Prohibited information
 
-The SPEC forbids patient-identifying data (§1.3, §16.5; NOT-4 for email bodies; OQ-23 for attachments, which do not exist yet). No form asks for patient, patient-care, billing or payment-card data, and the application makes no HIPAA or PCI DSS claim and offers no business associate agreement.
+The SPEC forbids patient-identifying data (§1.3, §16.5; NOT-4 for email bodies; OQ-23 for attachments, which do not exist yet). No form asks for patient, patient-care, billing or payment-card data. The application makes no HIPAA or PCI DSS claim and offers no business associate agreement. **Verified by** `cya/tests/test_privacy_text.py`, which scans every template, script and application string for such a claim.
 
 **Free-text fields** where a person could still type such data:
 
@@ -39,6 +39,17 @@ The SPEC forbids patient-identifying data (§1.3, §16.5; NOT-4 for email bodies
 | Checklist and requirement administration (`operations/admin_template_item.html`, `operations/admin_item_requirements.html`, `kits/admin_definition_content.html`) | item instructions |
 | Outgoing mail (`notifications/mail_relay.html`) | operator and deputy addresses (operational contacts, not free text) |
 
+**Every other input and output path** (audited 2026-11-30):
+
+| Path | What exists | Can it carry typed text? |
+|---|---|---|
+| Imports | Two administrator uploads, previewed before they are confirmed: the kit library (CSV or JSON, `kits/views.py`, `kits/library_import.py`) and the vehicle file (`kits/vehicle_views.py`, `kits/vehicle_import.py`). Both are parsed into structured rows; the uploaded file is not kept. No management command imports data. | Only in the names and labels of the structured rows (kits, items, vehicles). The home-screen warning covers these. |
+| Uploads and attachments | None besides the two imports above. There is no `FileField` or `ImageField`, and no attachment feature (OQ-23). | No |
+| Paper entries | Structured: date, time, performers and kit versions (`paper/api.py`). | Only the invalidation explanation, listed in the table above. |
+| Support, contact or feedback | None in the application. | No |
+| Email notifications | Every email has a fixed subject and a body of one fixed sentence and a link (`notifications/senders.py`). The relay test email is also fixed (`notifications/relay.py`). | No; nothing a person typed is put in an email (NOT-4). |
+| In-app notifications | Each notice's payload holds ids and enum values only (the builders in `deficiencies/notices.py`, `deficiencies/overdue.py`, `operations/check_due.py`, `operations/commands.py`, `operations/assignments.py`, `checks/commands.py` and `inspections/commands.py`). | No. No builder passes an explanation, description or reason; note that the payload validator (`notifications/rules.py`) would accept a short string, so a new builder must keep to this. |
+
 **The warning (owner decision, 2026-11-29):** one notice on the home screen, shown to every signed-in user: "Do not enter patient information, payment details or other confidential information anywhere in CheckYour. Describe equipment and vehicle problems only." The free-text fields carry no per-field hints, which keeps screen-reader announcements short. **Verified by** `HomeScreenTests.test_home_warns_against_confidential_information`.
 
 Removing such data after it was saved by mistake is not possible today: these records are append-only. That is tracked in #337.
@@ -49,17 +60,26 @@ Users must be at least 16. The agency enforces this, because it decides who has 
 
 ## Agency isolation
 
-Each agency's data is visible and changeable only by that agency's own users. Every view and command takes the organization from the signed-in user (`user.organization_id`), never from the request, and looks objects up within that organization; composite organization foreign keys enforce the same boundary in the database. Another agency's id therefore gets exactly the answer an id that does not exist gets (usually 404 `NOT_FOUND`; session reopen and end answer 403 for both).
+Each agency's data is visible and changeable only by that agency's own users. Requests take the organization from the signed-in user (`user.organization_id`), never from the request, and look objects up within that organization. Composite organization foreign keys enforce the same boundary in the database. Another agency's id therefore gets exactly the answer an id that does not exist gets: usually 404 `NOT_FOUND`, while session reopen and end answer 403 for both.
 
-**Verified by** `cya/tests/test_cross_organization_isolation.py`, in which a user of a second agency holding every role calls the application with the first agency's ids:
+`cya/tests/test_cross_organization_isolation.py` (below, "the isolation suite") signs in a user of a second agency who holds every role, and has them try to reach the first agency's data.
 
-| What | How it is checked |
-|---|---|
-| Every route with an id in its path (more than 70, read from the URL resolver, so new routes are covered automatically) | A's real id answers exactly like a random id, the answer is a refusal (status 400 or higher), and none of A's organization-owned rows change |
-| Writes that validate the body before the lookup | 13 deficiency writes are sent well-formed bodies and must answer 404 `NOT_FOUND` for A's id and for an unknown id alike |
-| Path parameters | Every id parameter must be filled with a real object of A, or be listed as a known gap |
+| Service | How it is scoped | Cross-organization denial test |
+|---|---|---|
+| Pages and administration screens | Organization from the signed-in user; objects looked up within it | Isolation suite: every route with an id (more than 70, read from the URL resolver) answers A's id exactly like a random id, refuses it, and changes none of A's rows; every route without an id shows none of A's ids or names |
+| JSON API, reads and writes | The same; commands receive the user's organization | Isolation suite: the same two walks; 13 writes that validate their body first get well-formed bodies and must answer `NOT_FOUND` |
+| Reports and exports (vehicle print, check history, paper entries, role history, kit library export, vehicle file export, fleet readiness) | The same; exports are audited in the user's organization | Isolation suite: the id walk covers print, histories and the vehicle file export; the no-id walk covers the kit library export, the templates and readiness |
+| Live updates: polled panels | Ordinary routes, scoped as above | Isolation suite (readiness panel, status panel, checklist, verification items, seal reads) |
+| Live updates: WebSocket (`ws/v1/vehicles/<id>/live/`) | The vehicle must be active and in the user's organization, checked again periodically; groups are keyed by organization; joining a session group requires being a participant | `live_updates/tests.py`: `test_inactive_and_cross_organization_vehicles_are_denied` |
+| Shared readiness cache | Keyed by organization | `attention/tests/test_shared_picture.py`: `test_another_organization_never_gets_the_picture` |
+| Notifications | Recipients only from the notice's organization; delivery checks the recipient's organization again (`notifications/delivery.py`, tightened in this change); the inbox shows the user's own notices | `notifications/tests/test_enqueue.py`: `test_foreign_organization_users_are_not_recipients`; the isolation suite's no-id walk covers the inbox and failure lists |
+| Management commands that take `--organization` | Every query filters by that organization; actors must belong to it | Isolation suite: `rebuild_obligation_projection` and `bind_requirement` refuse A's vehicle under B's organization; `generate_obligations` and `record_vehicle_activity_baseline` leave A unchanged. `bootstrap_administrator`: `authorization/tests/test_interfaces.py` |
+| Timer commands over every organization (`deliver_notifications`, `notify_check_due`, `notify_overdue`, `close_inactive_sessions`) | One organization at a time, or the organization taken from each row (code review, 2026-11-30) | None yet (gap below) |
+| Database | Composite organization foreign keys | `checklists/tests/test_tenancy_constraints.py`, `obligations/tests/test_guards.py`, `operations/tests/test_guards.py` and the other guard suites |
 
-Remaining gaps, each still covered by the route walk (no disclosure, no change) but not yet by a real object or a well-formed body:
+**Remaining gaps.** Issue #333 stays open for these:
 
-- No real object of A yet for `batch_id`, `reading_id`, `request_id` and `determination_id`; these routes are probed with random ids.
-- No well-formed body yet for 17 body-first writes: ad hoc inspections, check corrections and invalidations, paper-entry batch invalidations, reading corrections and invalidations, status-request decisions, vehicle status changes and requests, obligation determination invalidations and unable completions, and the deficiency added verifications, check-suspension ends, dependency revisions, empty-scope closures, escalation acknowledgements and scope expansions. The code review found these organization-scoped; a body-specific test would prove it.
+- **Timer commands.** The four commands that process every organization have no test with two organizations. Code review found them correctly scoped. One configuration note: if `CYA_NOTIFICATION_SENDER` is set, that one sender serves every organization.
+- **Other `--organization` commands.** These have no cross-organization test: `export_mail_relay`, `publish_schedule`, `seed_default_schedules`, `migrate_vehicle_checklists` and `migrate_item_requirements`. Code review found each one filtered by its organization. `seed_synthetic_fleet` refuses to run when more than one organization exists.
+- **Fixtures.** The first agency's fixture has no real object yet for `batch_id`, `reading_id`, `request_id` and `determination_id`. These routes are probed only with random ids, which proves "unknown is not found".
+- **Body-first writes.** 17 of these have no well-formed body yet, so the route walk proves only that they disclose and change nothing. They are ad hoc inspections, check corrections and invalidations, paper-entry batch invalidations, reading corrections and invalidations, status-request decisions, vehicle status changes and requests, and obligation determination invalidations and unable completions. The deficiency ones are added verifications, check-suspension ends, dependency revisions, empty-scope closures, escalation acknowledgements and scope expansions.
