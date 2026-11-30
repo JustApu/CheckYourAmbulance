@@ -56,7 +56,7 @@ class PaperBatchIsolationTests(PaperCheckCase):
             unknown = self.answer(route, str(uuid4()))
             with self.subTest(route=route, foreign=foreign, unknown=unknown):
                 self.assertEqual(foreign, unknown, "A's batch answers like an unknown id")
-                self.assertGreaterEqual(foreign[0], 400)
-                if route.startswith("api/"):
-                    self.assertEqual(foreign, (404, "NOT_FOUND"), "the lookup was reached")
+                # A not-found denial, never an error that would hide what was reached.
+                expected = (404, "NOT_FOUND") if route.startswith("api/") else (404, None)
+                self.assertEqual(foreign, expected)
         self.assertEqual(organization_rows(self.org.pk), before, "agency A's rows are unchanged")

@@ -421,8 +421,10 @@ class CrossOrganizationIsolationTests(CrewUiCase):
             with self.subTest(route=name, foreign=foreign, unknown=unknown):
                 # Never disclosed: A's real id gets exactly the answer a random id gets ...
                 self.assertEqual(foreign, unknown)
-                # ... and that answer is a refusal, never content or a committed write.
+                # ... and that answer is a refusal, never content or a committed write, and never a
+                # server error (two equal 500s would otherwise pass).
                 self.assertGreaterEqual(foreign[0], 400)
+                self.assertLess(foreign[0], 500)
                 if foreign[0] == 400:
                     body_first.add(name)
         self.assertGreater(visited, 70, "the route walk is not vacuous")
