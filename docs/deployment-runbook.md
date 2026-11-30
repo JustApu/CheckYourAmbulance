@@ -720,10 +720,18 @@ safe. A database restore can lose accepted writes and requires owner approval
 audit history and binary logs; do not prune or recreate tables to recover.
 The RPO is 15 minutes, RTO 24 hours; provider snapshots alone do not prove either.
 
-**An interrupted `migrate`** (a dropped session, a killed process, a reboot). MariaDB DDL is not transactional, so each migration step is either fully applied or not applied, but a step can be applied without Django recording it. Keep traffic closed, take a backup if none is current, and run `migrate` again:
-- **If it completes,** run the usual post-migration checks (`migrate --check`, `verify_audit_schema`, runtime grants, `verify_audit_runtime`).
-- **If a migration refuses because the schema already looks migrated,** its change committed before it was recorded. For example, `cya_checks 0024` stops with `expected one single-column foreign key, found []`. Compare the schema with what that migration does (here, `check_obligation_link` has only its organization-pair foreign keys). Then mark only that migration applied with `migrate <app> <migration> --fake`, and run `migrate` again. Never fake a migration whose change you have not confirmed in the schema, and never fake one that failed partway for another reason.
-- **Tested 2026-11-30** on a throwaway database (MariaDB 10.11, synthetic schema) with the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) migrations. Nine `migrate` runs killed with `kill -9` at different moments had applied none, two or all three migrations. Each rerun completed, and `migrate --check` and `verify_audit_schema` were clean. The applied-but-unrecorded case was simulated by removing `0024`'s record after it ran. The rerun refused as described above, and `--fake` followed by `migrate` recovered it.
+**An interrupted `migrate`** (a dropped session, a killed process, a reboot). MariaDB makes some single DDL statements atomic, but others are only crash-safe, and a Django migration can run several statements and data steps. So an interrupted migration can leave **some of its operations applied** and the migration itself unrecorded. Keep traffic closed, take a backup if none is current, and:
+1. **Find where it stopped:** `migrate --plan` (or `showmigrations`) shows the first unrecorded migration. Read that migration's operations and compare each one with the schema (`SHOW CREATE TABLE`, `information_schema`).
+2. **If none of its operations is present,** run `migrate` again.
+3. **If some are present,** don't rerun blindly and don't fake it. Recover that migration operation by operation: finish or undo the remaining operations as the migration and its release notes describe, then rerun. Ask for review when unsure. A migration's own checks may refuse to run on a partly changed schema, which is intended.
+4. **Fake only when every operation is confirmed present** (`migrate <app> <migration> --fake`), then run `migrate` again.
+5. **When it completes,** run the usual post-migration checks: `migrate --check`, `verify_audit_schema`, runtime grants, `verify_audit_runtime`.
+
+**What was tested.** This covers only the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) chain (`cya_checks 0024`, `0025`, `cya_core 0007`), on 2026-11-30, on a throwaway database (MariaDB 10.11, synthetic schema). `0024` drops its keys and indexes in **one** `ALTER TABLE` statement, and `0025` and `cya_core 0007` change no SQL, so each of these is applied whole or not at all.
+- Nine `migrate` runs were killed with `kill -9` at different moments. They had applied none, two or all three migrations. Each rerun completed, and `migrate --check` and `verify_audit_schema` were clean.
+- I simulated `0024` applied but unrecorded by removing its record after it ran. The rerun refused with `expected one single-column foreign key, found []`. After confirming that `check_obligation_link` had only its organization-pair foreign keys, `migrate cya_checks 0024 --fake` and then `migrate` recovered it.
+
+Other migrations need their own check before release.
 
 **Running the previous release on the new schema.** Reverting code without reversing the schema is the normal rollback. The release notes must say whether the previous release runs on the new schema. For the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) migrations (`cya_checks 0024`, `0025`, `cya_core 0007`), the previous release `34ba743` was checked on the new schema (2026-11-30, throwaway database on MariaDB 10.11): `check`, `migrate --check` and `verify_audit_schema` were clean, and its check-save and obligation-link tests passed (64 tests).
 
@@ -757,7 +765,11 @@ Run only one live copy at a time. The application, its timers and the alert chec
    - set the new address's reverse DNS (PTR) to the mail host name at the new provider, and check that the provider allows outbound port 25;
    - make sure the SPF record will cover the new address. An `a:` mechanism follows the A record automatically; an `ip4:`/`ip6:` literal or a provider `include:` needs editing;
    - either copy the DKIM private key (same selector, root-only, `0600`), or publish a new selector's public key now and switch the signer to it at cutover;
-   - **certificate:** HTTP-01 cannot validate the name until DNS points at the new host. Either copy the certificate lineage (`/etc/letsencrypt/{live,archive,renewal}/<name>`, root-only) so the new host serves a valid certificate from the first request and renews it itself afterwards, or use DNS-01, or accept a short certificate gap after the switch. Copying the lineage is the simplest.
+   - **certificate:** HTTP-01 cannot validate the name until DNS points at the new host. Choose one, and record which:
+     - **Copy Certbot's whole state:** the entire `/etc/letsencrypt` directory, root-only, with its symlinks (`tar` or `rsync -a`). That includes `accounts/` (the ACME account key that the renewal file's `account =` names), `archive/`, `live/` and `renewal/`. Copying only the certificate's own directories serves the certificate but leaves renewal pointing at an account the new host does not have. Copy it close to the window, after the last renewal on the old host, and keep the old host's Certbot timer stopped from then on.
+     - **Issue anew on the new host after the switch:** with `certbot certonly --webroot` (staging first) and the reload hook, accepting a short gap; or use DNS-01 before the switch.
+
+     Either way, renewal on the new host is not relied on until `certbot renew --dry-run --run-deploy-hooks` has succeeded there after the switch (cutover step 7).
 6. **OAuth.** The Google callback is `https://<name>/auth/callback/`. If the name stays the same, nothing changes at Google. If the name changes, add the new exact callback to the OAuth client before the window, set `CYA_GOOGLE_REDIRECT_URI` on the new host, and remove the old callback only after the old name is retired.
 
 ### 2. Cutover (downtime window, owner-approved)
@@ -768,7 +780,7 @@ Run only one live copy at a time. The application, its timers and the alert chec
 4. **New host:** install runtime grants and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
 5. **Switch the name:** change the A/AAAA records to the new address. Point the hosted uptime monitor and the probe host at the new address if they use it directly.
 6. **Start on the new host only:** the application, then the timers. For the rclone backup store, set a new `BACKUP_SOURCE_ID` (a new binary-log history) and run the first full backup at once, so log shipping has a chain to follow.
-7. **Verify from outside:** HTTPS with a valid chain, port 80 serving only ACME challenges, a real sign-in, an application write, `cya-alerts send-test` delivered to the operator and deputy, an application notice delivered with SPF, DKIM and DMARC passing, `certbot renew --dry-run --run-deploy-hooks`, and a successful backup and log-shipping run. Repeat the network exposure checks (listeners, IPv4 and IPv6 firewall, key-only SSH, fail2ban).
+7. **Verify from outside:** HTTPS with a valid chain, port 80 serving only ACME challenges, a real sign-in, an application write, `cya-alerts send-test` delivered to the operator and deputy, an application notice delivered with SPF, DKIM and DMARC passing, `certbot renew --dry-run --run-deploy-hooks` succeeding on the new host (if it fails, fix the account or re-issue before the certificate's renewal window), and a successful backup and log-shipping run. Repeat the network exposure checks (listeners, IPv4 and IPv6 firewall, key-only SSH, fail2ban).
 
 ### 3. Rollback
 
