@@ -62,7 +62,9 @@ class RelayDeliveryTests(NotificationCase):
     def test_without_a_relay_email_uses_the_default_sender(self):
         from django.core import mail
 
-        output = self.run_command()
+        # Django resolves the host name for Message-ID; the network guard blocks that lookup.
+        with mock.patch("django.core.mail.message.DNS_NAME", "cya.example.test"):
+            output = self.run_command()
         self.assertIn("sent=1", output)
         self.assertEqual(StubTransport.sent, [])
         self.assertEqual(len(mail.outbox), 1)
