@@ -5,11 +5,11 @@ SenderError(code) for a failure it understands, and any other exception is recor
 no exception text, address or provider detail reaches the database. The message carries a fixed
 subject and a deep link, never payload text: patient data cannot leak through an email body.
 
-RelaySender sends through the organization's Outgoing-mail relay (SPEC DEP-13: "Email
-notifications (§13) use the same relay"; issue #224). SmtpSender sends through Django's configured
-email backend and remains available as the CYA_NOTIFICATION_SENDER override. SMTP has no idempotency
-key, so a message handed to the server whose attempt row was never written can be sent again
-(at-least-once); see docs/notifications.md.
+RelaySender sends through the organization's Outgoing-mail relay (SPEC DEP-13; issue #224).
+SmtpSender sends through Django's configured email backend, which production points to the local
+sending-only MTA. The CYA_NOTIFICATION_SENDER override remains available for tests and deployments.
+SMTP has no idempotency key, so a message handed to the server whose attempt row was never written
+can be sent again (at-least-once); see docs/notifications.md.
 """
 
 from dataclasses import dataclass
@@ -107,14 +107,14 @@ class RelaySender:
 
 
 def sender_for(organization_id):
-    """The override named by CYA_NOTIFICATION_SENDER, else the organization's relay, else None."""
+    """The override, else the organization's relay, else the app-host default MTA."""
     override = configured_sender()
     if override is not None:
         return override
     from cya.notifications.models import MailRelay
 
     relay = MailRelay.objects.filter(organization_id=organization_id).first()
-    return RelaySender(relay) if relay is not None else None
+    return RelaySender(relay) if relay is not None else SmtpSender()
 
 
 def configured_sender():

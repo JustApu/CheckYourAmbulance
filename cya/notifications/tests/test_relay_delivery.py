@@ -58,11 +58,22 @@ class RelayDeliveryTests(NotificationCase):
         self.run_command()
         self.assertEqual(StubTransport.sent[0]["password"], "")
 
-    def test_without_a_relay_email_stays_queued_and_the_job_succeeds(self):
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_without_a_relay_email_uses_the_default_sender(self):
+        from django.core import mail
+
         output = self.run_command()
-        self.assertIn("no outgoing-mail relay configured; email stays queued", output)
+        self.assertIn("sent=1", output)
         self.assertEqual(StubTransport.sent, [])
-        self.assertFalse(NotificationDeliveryEvent.objects.exists())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.crew.email])
+        self.assertEqual(mail.outbox[0].from_email, senders.settings.CYA_MAIL_DEFAULT_FROM)
+        self.assertEqual(self.outcomes(), [("SENT", None)])
+
+    def test_the_organizations_relay_overrides_the_default_sender(self):
+        self.configure()
+        sender = senders.sender_for(self.org_id)
+        self.assertIsInstance(sender, senders.RelaySender)
 
     def test_relay_failures_map_to_retry_or_give_up(self):
         self.configure()

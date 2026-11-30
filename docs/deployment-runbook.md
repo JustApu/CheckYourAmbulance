@@ -139,7 +139,8 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_CURRENT_STATES_CACHE_ROWS` | Evaluated states of those rows each worker process keeps for the readiness picture (issue #278 Part I); default 50000, allowed 0–1000000 (0 turns it off). An entry is used only while its state cannot change, so the setting bounds memory, never correctness. Entries share the facts cache's evidence objects; on the Rocky rehearsal set (about 24,000 rows per picture) the application's peak memory under 1× load did not grow with the cache (issue #278 Part I) |
 | `CYA_READINESS_SHARED_PICTURE_SECONDS` | How old a shared fleet-readiness picture a live panel re-read may show (SPEC 8.4.0 §17.3, issue #278 Part J); default 15, allowed 0–15 (0 turns sharing off). With `CYA_SHARED_STORE_URL` set, the picture lives in the shared store, so every process shares it; otherwise each process keeps its own. A shared-store failure only means each read computes its own picture |
 | `CYA_PUBLIC_BASE_URL` | Public HTTPS base URL used for email deep links; unset sends a bare path |
-| `CYA_NOTIFICATION_SENDER` | Optional override for the email sender (a dotted path to a factory). Unset: each organization's email goes through its Outgoing-mail relay (Administration → Outgoing mail, DEP-13); an organization without a relay keeps its email queued |
+| `CYA_NOTIFICATION_SENDER` | Optional override for the email sender (a dotted path to a factory). Unset: an organization's saved Outgoing-mail relay takes precedence; otherwise email uses the app host's loopback MTA (DEP-13, issue #338) |
+| `CYA_MAIL_DEFAULT_FROM` | From address used by the default MTA path; set to an address in the authenticated sending domain before production |
 | `CYA_NOTIFICATION_MAX_ATTEMPTS` | Attempts before `GAVE_UP`; default 5, allowed 1–20 |
 | `CYA_NOTIFICATION_RETRY_SECONDS` | Base retry delay, doubled per attempt; default 60 seconds, allowed 1–86400 |
 | `CYA_MAIL_RELAY_KEY` | Fernet key for the outgoing-mail relay password (SPEC DEP-10 exception, DEP-13). Generate privately with `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` and keep it only in the root-owned runtime file. Rotating it means re-entering the relay password on **Administration → Outgoing mail**. Not needed when the relay authenticates by IP address |
@@ -425,16 +426,16 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   idempotent, and locks/replans each vehicle and due instant; failures produce a
   nonzero exit after reporting the failed units. If a run is missed longer than
   the configured lookback, increase `--lookback-hours` for the recovery run.
-- **Notification delivery:** when a sender is configured, run
+- **Notification delivery:** run
   `manage.py deliver_notifications --limit 50`; each pass covers every active
   organization. The host profiles run it every minute (`cya-notify-delivery`); the
   product rules set no delivery cadence. Prevent
   overlapping delivery runs: SMTP can accept a message before its attempt row is
   written, so an overlapping/repeated attempt can send a duplicate. Check the
   printed `errors` and `collisions` counts even if the process exits successfully.
-  Email goes through each organization's Outgoing-mail relay (issue #224); an
-  organization without a relay is skipped and its email stays queued (in-app
-  notices still appear), so set the relay and send its test email first. See
+  Email goes through the organization's Outgoing-mail relay when configured;
+  otherwise it goes through the app host's local sending-only MTA. In-app
+  notices continue to appear regardless of email delivery. See
   [notification delivery](notifications.md).
 - **Overdue problem notices:** run `manage.py notify_overdue --limit 50` every
   5 minutes (`cya-notify-overdue`). Each pass covers every active organization and
@@ -1474,9 +1475,10 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-notify-overdue.timer cya-notify-check-due.timer
    ```
 
-   Enable delivery once the organization's Outgoing-mail relay is saved in Administration and
-   its test email arrives (issue #224); until then the command skips that organization and
-   exits normally. Then run one pass by hand, read its counts and enable the timer:
+   The delivery job can run before an agency configures its own Outgoing-mail relay: the app host's
+   default sending-only MTA is used. An agency relay, when configured, overrides that default.
+   Confirm local MTA delivery with the host verification steps below. Then run one pass by hand,
+   read its counts and enable the timer:
 
    ```sh
    systemctl start cya-notify-delivery.service
@@ -1606,7 +1608,65 @@ CI tests both. The application suite's version check accepts exactly those two v
    browser, check that `/auth/login/` answers a redirect to Google (code flow, PKCE `S256`, scope `openid email profile`,
    the domain hint and the exact callback) and that Google accepts that request without a client or callback error.
 
-9. **Recurring jobs and teardown.** As on Rocky.
+9. **Recurring jobs.** As on Rocky.
+10. **Default outbound email (issue #338).** Configure this while building a new production host,
+    after its provider, hostname and sending domain are chosen. Do not repurpose the retained
+    rehearsal machine. Install Postfix, OpenDKIM and `opendkim-tools` from Ubuntu's repositories.
+    The package prompt may ask for the system mail name; use the selected mail FQDN.
+
+    ```sh
+    apt-get install -y postfix opendkim opendkim-tools
+    ```
+
+    `opendkim-tools` supplies `opendkim-genkey` and `opendkim-testkey`.
+
+    1. Before enabling mail, confirm with the provider that outbound TCP port 25 is permitted.
+       Choose a mail FQDN and a sending domain. Set the provider's PTR for the public sending IP
+       to the mail FQDN, and ensure the FQDN resolves back to that IP. Confirm IPv4 and IPv6
+       behavior separately; do not publish an IPv6 SPF address until the host sends over IPv6.
+    2. Set `CYA_MAIL_DEFAULT_FROM` in the root-owned runtime file to a monitored address in the
+       sending domain. The application uses this sender only when an organization has no saved
+       relay. The application relay setting still overrides it. Bounces go to this address; route
+       it to a mailbox monitored by the operator. The host itself does not accept inbound SMTP.
+    3. Install [`deploy/mail/main.cf.example`](../deploy/mail/main.cf.example) as
+       `/etc/postfix/main.cf`, replacing `__MAIL_FQDN__` and `__SENDING_DOMAIN__`. It binds the
+       SMTP listener to loopback, authorizes only loopback clients, requires TLS for outbound
+       delivery, limits local submission to 60 messages per 60 seconds, and expires queued mail
+       after five days. The TLS mode defers mail to a remote server that does not offer STARTTLS;
+       check the queue and defer/reject counts during verification. Keep inbound TCP port 25
+       closed in both the provider firewall and host firewall.
+    4. Generate a 2048-bit DKIM key on the host with selector `cya1` and the chosen sending domain.
+       Keep its private source at `/etc/check-your-ambulance/dkim/cya1.private`, owned by root,
+       mode 0600. Configure OpenDKIM from
+       [`deploy/mail/opendkim.conf.example`](../deploy/mail/opendkim.conf.example). Add
+       [`deploy/mail/opendkim-credentials.conf.example`](../deploy/mail/opendkim-credentials.conf.example)
+       as a drop-in for the installed `opendkim.service`; systemd `LoadCredential` supplies a
+       read-only runtime copy accessible only to the service. Confirm the actual unit name and
+       credential path with `systemctl cat opendkim.service`. Add the milter lines from
+       `main.cf.example`; `milter_default_action=tempfail` prevents unsigned mail when the signer
+       is unavailable. OpenDKIM and Postfix may log envelope addresses and delivery status, but
+       must not log message bodies. Apply issue #339's 90-day maximum log retention to this host.
+    5. In DNS, merge the sending IP into the domain's existing SPF record; publish only one SPF
+       TXT record for the domain. Publish the generated public key at
+       `cya1._domainkey.<sending-domain>`. Add a DMARC TXT record at
+       `_dmarc.<sending-domain>` with `p=none` and a monitored `rua` report mailbox for the initial
+       observation period. Do not move to `quarantine` or `reject` until reports confirm every
+       legitimate sender for the domain and the owner approves that policy.
+    6. Validate both files before enabling/restarting the services: `postfix check`,
+       `opendkim-testkey -d <sending-domain> -s cya1 -k /run/credentials/opendkim.service/dkim.key`,
+       `systemctl status postfix opendkim`, and `ss -ltnp` showing SMTP bound only to loopback.
+       Confirm port 25 is closed from outside, and that OpenDKIM and Postfix both start after a
+       reboot. Use one synthetic test notification and verify receipt, SPF, DKIM and DMARC results
+       in the receiver's message headers. Also send to the configured external mail test service,
+       verify a report arrives at `rua`, and confirm no body text appears in the journal. Never
+       paste message headers, DNS account details, public IPs or operational output into GitHub.
+    7. Rotate DKIM by generating a new selector while the old selector remains published, update
+       the OpenDKIM key and DNS record, restart the signer, verify a newly signed message, then
+       retain the old public record until its DNS TTL and the five-day maximum queue lifetime have
+       both elapsed. Keep each private key source root-owned mode 0600 and remove retired private
+       keys after that window. Record external delivery checks and blocklist status in the
+       sanitized host-rehearsal evidence; fix reputation or authentication failures before
+       enabling production notification delivery.
 
 ## Throwaway-server verification record
 
@@ -2059,3 +2119,12 @@ turning this draft into an executable host profile:
 - uvicorn 0.54.0: the installed `uvicorn --help` and package source, checked
   2026-11-02, for every launch flag and the Unix-socket mode.
 - [systemd environment and execution](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
+- [Postfix basic configuration](https://www.postfix.org/BASIC_CONFIGURATION_README.html),
+  [configuration parameters](https://www.postfix.org/postconf.5.html) and
+  [TLS support](https://www.postfix.org/TLS_README.html) (checked 2026-11-30).
+- [OpenDKIM upstream setup guide](https://github.com/trusteddomainproject/OpenDKIM/blob/master/opendkim/README)
+  and [sample configuration](https://github.com/trusteddomainproject/OpenDKIM/blob/master/opendkim/opendkim.conf.sample)
+  (checked 2026-11-30).
+- [Ubuntu 26.04 OpenDKIM packages](https://packages.ubuntu.com/resolute/opendkim) and
+  [EPEL 9 OpenDKIM packages](https://packages.fedoraproject.org/pkgs/opendkim/opendkim-tools/epel-9.html)
+  (checked 2026-11-30).

@@ -152,6 +152,14 @@ CYA_GOOGLE_REDIRECT_URI = env("GOOGLE_REDIRECT_URI", "")
 # to administrators; nothing is hard-coded. SENDER is a dotted path to a zero-argument factory.
 CYA_PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", "")
 CYA_NOTIFICATION_SENDER = env("NOTIFICATION_SENDER", "")
+CYA_MAIL_DEFAULT_FROM = env("MAIL_DEFAULT_FROM", "webmaster@localhost")
+DEFAULT_FROM_EMAIL = CYA_MAIL_DEFAULT_FROM
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = "127.0.0.1"
+EMAIL_PORT = 25
+EMAIL_USE_TLS = False  # app-to-MTA stays on loopback; Postfix enforces TLS to remote MTAs
+EMAIL_USE_SSL = False
+EMAIL_TIMEOUT = 10
 CYA_NOTIFICATION_MAX_ATTEMPTS = env_int("NOTIFICATION_MAX_ATTEMPTS", 5, 1, 20)
 CYA_NOTIFICATION_RETRY_SECONDS = env_int("NOTIFICATION_RETRY_SECONDS", 60, 1, 86400)
 

@@ -1,0 +1,36 @@
+# Check Your Ambulance app-host sending-only MTA (issue #338).
+# Review the replacement values and validate with `postfix check` before reload.
+
+myhostname = __MAIL_FQDN__
+myorigin = __SENDING_DOMAIN__
+mydestination = localhost
+
+# The app submits on this host only. Never expose SMTP on a public interface.
+inet_interfaces = loopback-only
+inet_protocols = all
+mynetworks = 127.0.0.0/8, [::1]/128
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+disable_vrfy_command = yes
+smtpd_helo_required = yes
+
+# External SMTP delivery must be encrypted. Destinations without STARTTLS remain
+# queued and are returned as undeliverable after maximal_queue_lifetime.
+smtp_tls_security_level = encrypt
+smtp_tls_loglevel = 1
+
+# Sign mail with OpenDKIM. Fail closed while the signer is unavailable.
+smtpd_milters = inet:localhost:8891
+non_smtpd_milters = $smtpd_milters
+milter_default_action = tempfail
+milter_protocol = 6
+
+# Bounded local submission rate and queue lifetime. Tune the local rate after pilot
+# observation; keep the queue lifetime finite and review failures in the journal.
+anvil_rate_time_unit = 60s
+smtpd_client_connection_rate_limit = 30
+smtpd_client_message_rate_limit = 60
+maximal_queue_lifetime = 5d
+bounce_queue_lifetime = 5d
+
+# DKIM signing is added through the distribution's OpenDKIM milter configuration.
+# Do not enable outbound mail before DKIM and the matching DNS record are verified.
