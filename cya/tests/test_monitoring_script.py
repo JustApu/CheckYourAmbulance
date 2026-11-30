@@ -35,6 +35,7 @@ def load_script():
 
 
 alerts = load_script()
+GIB = 1024**3
 HOUR = 3600
 
 
@@ -262,12 +263,104 @@ class ConditionTests(AlertsCase):
         self.assertEqual(set(found), {f"certificate:{paths['soon']}", "certificate:/missing.pem"})
         self.assertIn("expires in", found[f"certificate:{paths['soon']}"])
 
+    def disks(self, layout, query=None, **config):
+        """disk_conditions with fake file systems: layout maps path -> (device, total, free)."""
+
+        def stat(path):
+            if path not in layout:
+                raise FileNotFoundError(path)
+            return mock.Mock(st_dev=layout[path][0])
+
+        def usage(path):
+            if path not in layout:
+                raise FileNotFoundError(path)
+            _device, total, free = layout[path]
+            return mock.Mock(total=total, used=total - free, free=free)
+
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if isinstance(query, Exception):
+                raise query
+            if query is None:
+                return mock.Mock(returncode=1, stdout="")
+            return mock.Mock(returncode=0, stdout=query)
+
+        config = {**self.config, "database_disks": True, **config}
+        with (
+            mock.patch.object(alerts.os, "stat", side_effect=stat),
+            mock.patch.object(alerts.shutil, "disk_usage", side_effect=usage),
+        ):
+            return alerts.disk_conditions(config, 0, run=run), calls
+
     def test_low_disk_space(self):
-        usage = mock.Mock(total=100, used=95, free=5)
-        with mock.patch.object(alerts.shutil, "disk_usage", return_value=usage):
-            self.assertEqual(
-                list(alerts.disk_conditions(self.config, 0)), ["disk:/", "disk:/var/lib/mysql"]
-            )
+        found, _ = self.disks({"/": (1, 100 * GIB, 5 * GIB)}, disks=["/"])
+        self.assertEqual(list(found), ["disk:/"])
+        self.assertIn("5.0% free (5.0 GB)", found["disk:/"])
+
+    def test_enough_space_is_quiet(self):
+        found, _ = self.disks({"/": (1, 100 * GIB, 50 * GIB)}, disks=["/"])
+        self.assertEqual(found, {})
+
+    def test_the_absolute_floor_catches_a_small_disk(self):
+        # 15% free is above the 10% line, but 1.5 GB is under the default 2 GB floor.
+        found, _ = self.disks({"/": (1, 10 * GIB, int(1.5 * GIB))}, disks=["/"])
+        self.assertEqual(list(found), ["disk:/"])
+        found, _ = self.disks({"/": (1, 10 * GIB, int(1.5 * GIB))}, disks=["/"], disk_min_free_gb=0)
+        self.assertEqual(found, {})
+
+    def test_a_missing_listed_path_is_a_condition_not_skipped(self):
+        found, _ = self.disks({"/": (1, 100 * GIB, 50 * GIB)}, disks=["/", "/var/lib/mysql"])
+        self.assertEqual(list(found), ["disk-missing:/var/lib/mysql"])
+        self.assertIn("does not exist", found["disk-missing:/var/lib/mysql"])
+
+    def test_the_database_directories_come_from_mariadb(self):
+        layout = {
+            "/": (1, 100 * GIB, 50 * GIB),
+            "/var/lib/mariadb": (2, 20 * GIB, 1 * GIB),
+            "/srv/binlog": (3, 20 * GIB, 1 * GIB),
+        }
+        found, calls = self.disks(
+            layout, query="/var/lib/mariadb/\t/srv/binlog/mariadb-bin\n", disks=["/"]
+        )
+        self.assertEqual(calls, [alerts.DEFAULTS["database_dirs_query"]])
+        self.assertEqual(list(found), ["disk:/var/lib/mariadb", "disk:/srv/binlog"])
+
+    def test_no_binary_log_and_a_failed_lookup_add_nothing(self):
+        layout = {"/": (1, 100 * GIB, 50 * GIB), "/var/lib/mysql": (2, 20 * GIB, 1 * GIB)}
+        found, _ = self.disks(layout, query="/var/lib/mysql/\tNULL\n", disks=["/"])
+        self.assertEqual(list(found), ["disk:/var/lib/mysql"])
+        for query in (None, OSError("no client"), alerts.subprocess.TimeoutExpired("m", 20)):
+            with self.subTest(query=query):
+                found, _ = self.disks(layout, query=query, disks=["/"])
+                self.assertEqual(found, {})
+        found, calls = self.disks(
+            layout, query="/var/lib/mysql/\tNULL\n", disks=["/"], database_disks=False
+        )
+        self.assertEqual((found, calls), ({}, []))
+
+    def test_one_file_system_is_reported_once_with_the_strictest_thresholds(self):
+        # The data directory is on the root file system: one alert, under the listed path.
+        layout = {"/": (1, 100 * GIB, 8 * GIB), "/var/lib/mysql": (1, 100 * GIB, 8 * GIB)}
+        found, _ = self.disks(layout, query="/var/lib/mysql/\tNULL\n", disks=["/"])
+        self.assertEqual(list(found), ["disk:/"])
+        # A per-path entry raises the floor for that file system only.
+        layout = {"/": (1, 100 * GIB, 50 * GIB), "/data": (2, 100 * GIB, 30 * GIB)}
+        found, _ = self.disks(
+            layout, disks=["/", {"path": "/data", "min_free_percent": 40}], database_disks=False
+        )
+        self.assertEqual(list(found), ["disk:/data"])
+        found, _ = self.disks(
+            layout, disks=["/", {"path": "/data", "min_free_gb": 40}], database_disks=False
+        )
+        self.assertEqual(list(found), ["disk:/data"])
+
+    def test_the_example_configuration_matches_the_new_keys(self):
+        example = json.loads((SCRIPT.parent / "monitor.json.example").read_text())
+        self.assertEqual(example["disks"], ["/"])
+        self.assertIs(example["database_disks"], True)
+        self.assertEqual(example["disk_min_free_gb"], 2)
 
     def test_probe_alerts_after_two_failures_in_a_row(self):
         url = "https://cya.example.test/"
