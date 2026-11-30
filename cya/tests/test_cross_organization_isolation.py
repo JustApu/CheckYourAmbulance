@@ -13,7 +13,10 @@ automatically; a route whose parameter this test cannot fill with a real object 
 
 import hashlib
 import json
+import os
+import tempfile
 import time
+from datetime import timedelta
 from io import StringIO
 from uuid import uuid4
 
@@ -29,16 +32,18 @@ from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.accounts.models import Organization, User
 from cya.authorization.commands import change_role
 from cya.authorization.roles import grant_initial_crew
+from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.kits.definitions import create_kit_definition
+from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
 from cya.testing.role_http import real_collaborator_settings
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "name", "action"}
 LITERAL_VALUES = {"fmt": "json", "kind": "odometer", "name": "icon-192.png", "action": "inspect"}
-# Parameters for which agency A's fixture has no real object yet; they are exercised with a random
-# id instead, which proves only "unknown is not found". Shrink this as fixtures are added.
-KNOWN_GAPS = {"batch_id", "reading_id", "request_id", "determination_id"}
+# Parameters this fixture cannot fill, each covered by its own test with a real object. A paper-entry
+# batch needs a vehicle-owned checklist, which this shared-template fixture predates.
+COVERED_ELSEWHERE = {"batch_id": "cya.tests.test_cross_organization_paper"}
 # Writes whose request body is validated before the target is looked up (400 for a minimal body).
 BODY_FIRST_WRITES = {
     "api-ad-hoc-inspections",
@@ -87,9 +92,9 @@ NOT_ORGANIZATION_VIEWS = {"sign-in", "sign-in-callback", "sign-out", "web-manife
 def write_bodies(assignee_id):
     """Well-formed bodies for writes that validate the body before the lookup (fresh ids each call).
 
-    Each must reach the organization-scoped lookup, so another agency's id gets NOT_FOUND. Routes in
-    BODY_FIRST_WRITES that are missing here are still covered by the route walk (no disclosure, no
-    change) and are listed in docs/privacy-commitments.md as needing a body-specific case.
+    Each must reach the organization-scoped lookup, so another agency's id gets NOT_FOUND (except
+    REFUSED_BEFORE_LOOKUP). The paper-entry batch invalidation is covered with its own body in
+    cya.tests.test_cross_organization_paper.
     """
     later = "2026-12-31T12:00:00Z"
     text = "Synthetic cross-agency probe."
@@ -124,7 +129,91 @@ def write_bodies(assignee_id):
             "explanation": text,
             "expected_event_id": stale,
         },
+        "api-deficiency-added-verifications": {
+            "expected_event_id": stale,
+            "explanation": text,
+            "items": [{"item_id": str(uuid4())}],
+            "deadline": later,
+        },
+        "api-deficiency-check-suspension-ends": {
+            "expected_event_id": stale,
+            "suspension_id": str(uuid4()),
+        },
+        "api-deficiency-dependency-revisions": {"expected_event_id": stale, "explanation": text},
+        "api-deficiency-empty-scope-closures": {"expected_event_id": stale, "explanation": text},
+        "api-deficiency-escalation-acknowledgements": {
+            "expected_event_id": stale,
+            "explanation": text,
+            "action_plan": text,
+            "period_days": 1,
+        },
+        "api-deficiency-scope-expansions": {
+            "expected_event_id": stale,
+            "explanation": text,
+            "items": [{"item_id": str(uuid4())}],
+        },
+        "api-ad-hoc-inspections": {
+            "items": [{"item_id": str(uuid4()), "kit_instance_id": None}],
+            "due_at": later,
+            "explanation": text,
+        },
+        "api-check-corrections": {"expected_tip_check_id": str(uuid4()), "outcome": "PASSED"},
+        "api-check-invalidations": {"explanation": text},
+        "api-reading-corrections": {"expected_tip_entry_id": str(uuid4()), "value": "12345"},
+        "api-reading-invalidations": {"explanation": text},
+        "api-status-request-decisions": {"decision": "DENY", "explanation": text},
+        "api-vehicle-status-changes": {"status": "OUT_OF_SERVICE", "explanation": text},
+        "api-vehicle-status-requests": {"requested_status": "OUT_OF_SERVICE", "reason": text},
+        "api-obligation-determination-invalidations": {"explanation": text},
+        "api-obligation-unable-completions": {"check_id": str(uuid4()), "explanation": text},
     }
+
+
+# The answer each write gives a reading or object it cannot see, when that is not NOT_FOUND.
+# Correcting a reading is "own readings only" for every role, and the authorizer reads the author
+# within the caller's organization, so another agency's reading (like an unknown one) is refused
+# as FORBIDDEN before any lookup: nothing is disclosed, but the answer is not NOT_FOUND.
+REFUSED_BEFORE_LOOKUP = {"api-reading-corrections": (403, "FORBIDDEN")}
+
+
+def other_agency(name="Synthetic other agency", subject="other-agency-admin"):
+    """A second organization and its one user, who holds every role: (organization, user)."""
+    other = Organization.objects.create(name=name, station_zone="UTC")
+    user = User.objects.create(
+        organization=other,
+        idp_issuer="https://accounts.google.com",
+        idp_subject=subject,
+        email=f"{subject}@example.test",
+        display_name="Other agency admin",
+    )
+    with transaction.atomic():
+        grant_initial_crew(user=user, command_id=str(uuid4()))
+    call_command("bootstrap_administrator", organization=other.pk, user=user.pk, stdout=StringIO())
+    for role in ("SUPERVISOR", "SUPPLY_OFFICER"):
+        change_role(
+            organization_id=str(other.pk),
+            actor_id=str(user.pk),
+            target_id=str(user.pk),
+            role=role,
+            action="GRANT",
+            operation_id=str(uuid4()),
+            correlation_id=str(uuid4()),
+            request_attempt_id=str(uuid4()),
+        )
+    return other, user
+
+
+def signed_in_client(user):
+    """A CSRF-enforcing client signed in as `user` (its first GET sets the CSRF cookie)."""
+    store = SessionStore()
+    store[SESSION_USER_KEY] = str(user.pk)
+    # The middleware ages the session with the real clock (time.time()), not a fixture's mocked
+    # timezone.now(), so stamp it with real time.
+    store[SESSION_AUTH_TIME_KEY] = int(time.time())
+    store.save()
+    client = Client(enforce_csrf_checks=True)
+    client.cookies[settings.SESSION_COOKIE_NAME] = store.session_key
+    return client
 
 
 def routes(resolver=None, prefix=""):
@@ -180,6 +269,7 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         ).body["definition_id"]
         obligation = Obligation.objects.filter(organization=self.org).first()
         notice = NotificationOutbox.objects.filter(organization=self.org).first()
+        more = self.more_objects_of_a()
         found = {
             "vehicle_id": self.vehicle.pk,
             "template_id": self.template.pk,
@@ -194,41 +284,54 @@ class CrossOrganizationIsolationTests(CrewUiCase):
             "subject_id": self.reference,
             "obligation_id": obligation.pk if obligation else None,
             "notification_id": notice.pk if notice else None,
+            **more,
         }
         return {name: str(value) for name, value in found.items() if value is not None}
 
+    def more_objects_of_a(self):
+        """An Unable determination, an odometer reading and a status request."""
+        from cya.checks.models import CheckObligationLink
+        from cya.conditions.uti import complete_unable_obligation
+        from cya.obligations.models import Obligation
+        from cya.odometer.commands import record_odometer
+        from cya.operations.commands import request_status_change
+
+        item = self.masks
+        # Inside the first obligation's early window, so the Unable check links to it.
+        first = Obligation.objects.filter(organization=self.org, item=item).order_by("due_at")[0]
+        self.clock.set(first.early_at + timedelta(minutes=1))
+        unable = self.failed(
+            item=item, outcome="UNABLE_TO_INSPECT", explanation="Synthetic access blocked."
+        )
+        determination = complete_unable_obligation(
+            obligation_id=str(
+                CheckObligationLink.objects.filter(check_record_id=unable.body["check_id"])
+                .values_list("obligation_id", flat=True)
+                .first()
+            ),
+            check_id=unable.body["check_id"],
+            explanation="Synthetic supervisor review.",
+            **self.context(self.supervisor),
+        )
+        reading = record_odometer(
+            vehicle_id=str(self.vehicle.pk), value=5000, unit="mi", **self.context(self.crew)
+        )
+        request = request_status_change(
+            vehicle_id=str(self.vehicle.pk),
+            requested_status="OUT_OF_SERVICE",
+            reason="Synthetic request.",
+            **self.context(self.crew),
+        )
+        return {
+            "determination_id": determination.pk,
+            "reading_id": reading.body["entry_id"],
+            "request_id": request.body["request_id"],
+        }
+
     def agency_b_client(self):
         """A signed-in client for one user of a second organization who holds every role."""
-        other = Organization.objects.create(name="Synthetic other agency", station_zone="UTC")
-        user = User.objects.create(
-            organization=other,
-            idp_issuer="https://accounts.google.com",
-            idp_subject="other-agency-admin",
-            email="other-agency-admin@example.test",
-            display_name="Other agency admin",
-        )
-        with transaction.atomic():
-            grant_initial_crew(user=user, command_id=str(uuid4()))
-        call_command("bootstrap_administrator", organization=other.pk, user=user.pk, stdout=None)
-        for role in ("SUPERVISOR", "SUPPLY_OFFICER"):
-            change_role(
-                organization_id=str(other.pk),
-                actor_id=str(user.pk),
-                target_id=str(user.pk),
-                role=role,
-                action="GRANT",
-                operation_id=str(uuid4()),
-                correlation_id=str(uuid4()),
-                request_attempt_id=str(uuid4()),
-            )
-        store = SessionStore()
-        store[SESSION_USER_KEY] = str(user.pk)
-        # The middleware ages the session with the real clock (time.time()), not the fixture's
-        # mocked timezone.now(), so stamp it with real time.
-        store[SESSION_AUTH_TIME_KEY] = int(time.time())
-        store.save()
-        client = Client(enforce_csrf_checks=True)
-        client.cookies[settings.SESSION_COOKIE_NAME] = store.session_key
+        _other, user = other_agency()
+        client = signed_in_client(user)
         self.assertEqual(client.get("/").status_code, 200, "the other agency's user is signed in")
         return client, client.cookies["csrftoken"].value, user
 
@@ -272,8 +375,8 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         unfilled = names - set(self.objects_of_a)
         self.assertEqual(
             unfilled,
-            KNOWN_GAPS,
-            "every id parameter needs a real object of agency A (or an entry in KNOWN_GAPS)",
+            set(COVERED_ELSEWHERE),
+            "every id parameter needs a real object of agency A (or a test in COVERED_ELSEWHERE)",
         )
 
     def call(self, path):
@@ -290,6 +393,12 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         if response.get("Content-Type", "").startswith("application/json"):
             code = response.json().get("code")
         return response.status_code, code
+
+    def assert_rows_unchanged(self, before, message="agency A's rows are unchanged"):
+        """Fail naming the tables whose rows for agency A differ from the snapshot."""
+        after = organization_rows(self.org.pk)
+        changed = sorted(t for t in before.keys() | after.keys() if before.get(t) != after.get(t))
+        self.assertEqual(changed, [], message)
 
     def test_the_row_snapshot_detects_an_in_place_update(self):
         """The "changes nothing" checks would catch an update that keeps the row count."""
@@ -312,12 +421,14 @@ class CrossOrganizationIsolationTests(CrewUiCase):
             with self.subTest(route=name, foreign=foreign, unknown=unknown):
                 # Never disclosed: A's real id gets exactly the answer a random id gets ...
                 self.assertEqual(foreign, unknown)
-                # ... and that answer is a refusal, never content or a committed write.
+                # ... and that answer is a refusal, never content or a committed write, and never a
+                # server error (two equal 500s would otherwise pass).
                 self.assertGreaterEqual(foreign[0], 400)
+                self.assertLess(foreign[0], 500)
                 if foreign[0] == 400:
                     body_first.add(name)
         self.assertGreater(visited, 70, "the route walk is not vacuous")
-        self.assertEqual(organization_rows(self.org.pk), before, "agency A's rows are unchanged")
+        self.assert_rows_unchanged(before)
         # These writes reject the minimal body before looking anything up, so this walk proves
         # only that they disclose and change nothing; test_writes_with_real_bodies_are_not_found
         # proves their organization check with well-formed bodies.
@@ -330,7 +441,7 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         # deficiency lookup decides.
         assignee = str(self.foreign_user.pk)
         bodies = write_bodies(assignee)
-        self.assertLessEqual(set(bodies), BODY_FIRST_WRITES)
+        self.assertEqual(set(bodies), BODY_FIRST_WRITES - {"api-paper-entry-batch-invalidations"})
         for name in sorted(bodies):
             route, parameters = by_name[name]
             answers = []
@@ -345,8 +456,9 @@ class CrossOrganizationIsolationTests(CrewUiCase):
                 answers.append((response.status_code, response.json().get("code")))
             with self.subTest(route=name, answers=answers):
                 self.assertEqual(answers[0], answers[1], "A's id answers like an unknown id")
-                self.assertEqual(answers[0], (404, "NOT_FOUND"), "the lookup was reached")
-        self.assertEqual(organization_rows(self.org.pk), before, "agency A's rows are unchanged")
+                expected = REFUSED_BEFORE_LOOKUP.get(name, (404, "NOT_FOUND"))
+                self.assertEqual(answers[0], expected, "the lookup (or the refusal) was reached")
+        self.assert_rows_unchanged(before)
 
     def test_lists_panels_and_exports_show_none_of_another_agencys_data(self):
         """Every route without an object id (lists, queues, panels, live-update fragments, API
@@ -376,7 +488,10 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         vehicle, template = self.objects_of_a["vehicle_id"], self.objects_of_a["template_id"]
 
         def run(*args, **options):
-            call_command(*args, stdout=StringIO(), stderr=StringIO(), **options)
+            try:
+                call_command(*args, stdout=StringIO(), stderr=StringIO(), **options)
+            finally:
+                self.assert_rows_unchanged(before, f"{args[0]} changed agency A's rows")
 
         with self.subTest(command="rebuild_obligation_projection"):
             with self.assertRaisesRegex(CommandError, "vehicle not found in organization"):
@@ -397,4 +512,110 @@ class CrossOrganizationIsolationTests(CrewUiCase):
             run("generate_obligations", organization=other, vehicle=[vehicle])
         with self.subTest(command="record_vehicle_activity_baseline"):
             run("record_vehicle_activity_baseline", organization=other)
-        self.assertEqual(organization_rows(self.org.pk), before, "agency A's rows are unchanged")
+        mine = str(self.org.pk)
+        for command in ("migrate_vehicle_checklists", "migrate_item_requirements"):
+            with self.subTest(command=command, run="B's administrator names A"):
+                with self.assertRaisesRegex(CommandError, "not a user of that organization"):
+                    run(command, organization=mine, actor_user_id=actor)
+            with self.subTest(command=command, run="B's own organization"):
+                # Whatever B's own run does (B has nothing to migrate), it is confined to B.
+                try:
+                    run(command, organization=other, actor_user_id=actor)
+                except CommandError:
+                    pass
+        schedule = {
+            "slot": "isolation-0600",
+            "zone": "UTC",
+            "wall_time": "06:00",
+            "effective_at": "2026-12-01T00:00:00+00:00",
+            "recurrence": "DAILY",
+        }
+        with self.subTest(command="publish_schedule", run="B's administrator names A"):
+            from cya.core.models import AuditEvent
+
+            seen = set(AuditEvent.objects.filter(organization_id=mine).values_list("pk", flat=True))
+            with self.assertRaises(CommandError):
+                call_command(
+                    "publish_schedule",
+                    organization=mine,
+                    actor=actor,
+                    operation_id=str(uuid4()),
+                    stdout=StringIO(),
+                    stderr=StringIO(),
+                    **schedule,
+                )
+            # A refused command is audited in the organization it named: one FAILED row that
+            # records nothing of B (no actor, roles, target or snapshot). Nothing else changes.
+            new = AuditEvent.objects.filter(organization_id=mine).exclude(pk__in=seen)
+            fields = (
+                "action",
+                "outcome",
+                "actor_user_id",
+                "roles_at_time",
+                "target_id",
+                "prior_snapshot",
+                "new_snapshot",
+            )
+            self.assertEqual(
+                list(new.values_list(*fields)),
+                [("SCHEDULE_PUBLISH", "FAILED", None, [], None, None, None)],
+            )
+            changed = organization_rows(self.org.pk)
+            self.assertEqual(
+                {t for t in before | changed if before.get(t) != changed.get(t)}, {"audit_event"}
+            )
+            before = changed
+        with self.subTest(command="publish_schedule", run="B's own organization"):
+            run(
+                "publish_schedule",
+                organization=other,
+                actor=actor,
+                operation_id=str(uuid4()),
+                **schedule,
+            )
+        with self.subTest(command="seed_default_schedules"):
+            with override_settings(CYA_DATABASE_ROLE="schema_owner"):
+                run(
+                    "seed_default_schedules",
+                    organization=other,
+                    effective_at="2026-12-01T00:00:00+00:00",
+                )
+        self.assert_rows_unchanged(before)
+
+    @override_settings(CYA_MAIL_RELAY_KEY=RELAY_KEY, CYA_NOTIFICATION_SENDER="")
+    def test_the_relay_export_for_one_agency_never_carries_anothers_relay(self):
+        """export_mail_relay writes the named organization's relay only, or nothing."""
+        from cya.notifications.commands import configure_mail_relay
+        from cya.notifications.tests.test_mail_relay import settings_for
+
+        other, actor = str(self.foreign_user.organization_id), str(self.foreign_user.pk)
+        with tempfile.TemporaryDirectory() as directory:
+            output = os.path.join(directory, "relay.json")
+            with self.assertRaisesRegex(CommandError, "no relay is configured"):
+                call_command(
+                    "export_mail_relay", organization=other, output=output, stdout=StringIO()
+                )
+            self.assertFalse(os.path.exists(output), "nothing is written for B")
+            configure_mail_relay(
+                **settings_for(host="relay-a.example.test", username="agency-a-relay"),
+                organization_id=str(self.org.pk),
+                actor_id=str(self.admin.pk),
+                **ids(),
+            )
+            with self.assertRaisesRegex(CommandError, "no relay is configured"):
+                call_command(
+                    "export_mail_relay", organization=other, output=output, stdout=StringIO()
+                )
+            self.assertFalse(os.path.exists(output), "A's relay is not B's")
+            configure_mail_relay(
+                **settings_for(host="relay-b.example.test", username="agency-b-relay"),
+                organization_id=other,
+                actor_id=actor,
+                **ids(),
+            )
+            call_command("export_mail_relay", organization=other, output=output, stdout=StringIO())
+            with open(output) as handle:
+                written = handle.read()
+        self.assertIn("relay-b.example.test", written)
+        for marker in ("relay-a.example.test", "agency-a-relay", str(self.org.pk)):
+            self.assertNotIn(marker, written)
