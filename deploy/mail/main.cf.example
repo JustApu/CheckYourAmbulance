@@ -25,10 +25,10 @@ non_smtpd_milters = $smtpd_milters
 milter_default_action = tempfail
 milter_protocol = 6
 
-# Bounded local submission rate and queue lifetime. Tune the local rate after pilot
-# observation; keep the queue lifetime finite and review failures in the journal.
+# Allow one 50-message app pass while retaining the 60-message per-client cap.
+# Keep the queue lifetime finite and review failures in the journal.
 anvil_rate_time_unit = 60s
-smtpd_client_connection_rate_limit = 30
+smtpd_client_connection_rate_limit = 100
 smtpd_client_message_rate_limit = 60
 maximal_queue_lifetime = 5d
 bounce_queue_lifetime = 5d

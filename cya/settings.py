@@ -8,7 +8,8 @@ stops startup with ImproperlyConfigured instead of falling back to a default.
 import os
 from pathlib import Path
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import validate_email
 
 from cya.core.shared_store import channel_layers
 
@@ -148,16 +149,23 @@ CYA_GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", "")
 CYA_GOOGLE_HOSTED_DOMAIN = env("GOOGLE_HOSTED_DOMAIN", "")
 CYA_GOOGLE_REDIRECT_URI = env("GOOGLE_REDIRECT_URI", "")
 
-# Notification email (cya.notifications). Unset values leave email intents queued and visible
-# to administrators; nothing is hard-coded. SENDER is a dotted path to a zero-argument factory.
+# Notification email (cya.notifications). An empty default From leaves relay-less email queued;
+# nothing is hard-coded. SENDER is a dotted path to a zero-argument factory.
 CYA_PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", "")
 CYA_NOTIFICATION_SENDER = env("NOTIFICATION_SENDER", "")
-CYA_MAIL_DEFAULT_FROM = env("MAIL_DEFAULT_FROM", "webmaster@localhost")
+CYA_MAIL_DEFAULT_FROM = env("MAIL_DEFAULT_FROM", "").strip()
+if CYA_MAIL_DEFAULT_FROM:
+    try:
+        validate_email(CYA_MAIL_DEFAULT_FROM)
+    except ValidationError:
+        raise ImproperlyConfigured(
+            "CYA_MAIL_DEFAULT_FROM must be a valid email address."
+        ) from None
 DEFAULT_FROM_EMAIL = CYA_MAIL_DEFAULT_FROM
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = "127.0.0.1"
 EMAIL_PORT = 25
-EMAIL_USE_TLS = False  # app-to-MTA stays on loopback; Postfix enforces TLS to remote MTAs
+EMAIL_USE_TLS = False  # app-to-MTA stays on loopback; Postfix uses opportunistic outbound TLS
 EMAIL_USE_SSL = False
 EMAIL_TIMEOUT = 10
 CYA_NOTIFICATION_MAX_ATTEMPTS = env_int("NOTIFICATION_MAX_ATTEMPTS", 5, 1, 20)

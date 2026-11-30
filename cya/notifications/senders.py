@@ -12,6 +12,8 @@ SMTP has no idempotency key, so a message handed to the server whose attempt row
 can be sent again (at-least-once); see docs/notifications.md.
 """
 
+import smtplib
+import ssl
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -66,7 +68,27 @@ class SmtpSender:
         except SenderError:
             raise
         except Exception as error:
-            raise SenderError("UNAVAILABLE") from error
+            raise SenderError(_smtp_error_code(error)) from error
+
+
+def _smtp_error_code(error):
+    """Map standard SMTP replies to permanent/retryable delivery outcomes."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        codes = [reply[0] for reply in error.recipients.values()]
+        if codes and all(isinstance(code, int) and 400 <= code < 500 for code in codes):
+            return "TRANSIENT"
+        return "REJECTED"
+    if isinstance(error, smtplib.SMTPResponseException):
+        code = error.smtp_code
+        if 400 <= code < 500:
+            return "TRANSIENT"
+        if 500 <= code < 600:
+            return "REJECTED"
+    if isinstance(error, ssl.SSLError):
+        return "UNAVAILABLE"
+    if isinstance(error, (OSError, smtplib.SMTPServerDisconnected)):
+        return "TRANSIENT"
+    return "UNAVAILABLE"
 
 
 # Relay outcomes (relay.SEND_CODES) as delivery error codes: a 5xx refusal is permanent; a 4xx
@@ -107,14 +129,16 @@ class RelaySender:
 
 
 def sender_for(organization_id):
-    """The override, else the organization's relay, else the app-host default MTA."""
+    """The override, else the organization's relay, else a configured app-host default MTA."""
     override = configured_sender()
     if override is not None:
         return override
     from cya.notifications.models import MailRelay
 
     relay = MailRelay.objects.filter(organization_id=organization_id).first()
-    return RelaySender(relay) if relay is not None else SmtpSender()
+    if relay is not None:
+        return RelaySender(relay)
+    return SmtpSender() if settings.CYA_MAIL_DEFAULT_FROM else None
 
 
 def configured_sender():

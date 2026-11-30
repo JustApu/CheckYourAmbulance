@@ -218,14 +218,16 @@ The settings live in `mail_relay`, one row per organization:
   [deployment runbook](deployment-runbook.md)), so host alerts still send while the app or database
   is down.
 
-**Notification email uses the app-host MTA by default** (DEP-13, issue #338). `deliver_notifications`
-picks each organization's sender with `senders.sender_for`: the `CYA_NOTIFICATION_SENDER` override
-when set, otherwise a `RelaySender` for that organization's saved relay, otherwise Django's SMTP
-backend connected to the app host's local MTA. The organization relay therefore overrides the
-default. Production config points Django only at loopback; the MTA is sending-only and applies TLS
-to outbound SMTP. The app submits locally without SMTP credentials, and the MTA accepts relay
+**Notification email uses the app-host MTA when configured** (DEP-13, issue #338).
+`deliver_notifications` picks each organization's sender with `senders.sender_for`: the
+`CYA_NOTIFICATION_SENDER` override when set, otherwise a `RelaySender` for that organization's
+saved relay, otherwise Django's SMTP backend connected to the app host's local MTA when
+`CYA_MAIL_DEFAULT_FROM` is non-empty. A relay-less organization with no configured default sender
+is skipped and its email stays queued. The organization relay therefore overrides the default.
+Production config points Django only at loopback; the MTA is sending-only and applies opportunistic
+TLS to outbound SMTP. The app submits locally without SMTP credentials, and the MTA accepts relay
 submission only from the local host. It sends one message per recipient with the `X-CYA-Reference`
-header. SMTP is at-least-once: if the message is accepted but its attempt record is not committed,
+header. SMTP is at-least-once: if the message is accepted but its attempt row is not committed,
 the next run may send it again. Relay outcomes map to delivery codes as follows:
 - `REJECTED` (a 5xx reply in any phase) is permanent: the email gives up at once and waits on
   "Email not sent" until an Administrator sends it again;
@@ -234,18 +236,20 @@ the next run may send it again. Relay outcomes map to delivery codes as follows:
   the relay or the attempts run out;
 - anything else is `UNKNOWN`.
 
-The default Django SMTP backend maps a transport exception to `UNAVAILABLE`; its notification is
-retried on the same bounded schedule. The MTA's own queue is separate from the application outbox
-and expires after five days in the production profile. A successful SMTP submission means Postfix
-accepted the message into its queue, not that the recipient mailbox delivered it.
+The default Django SMTP backend maps SMTP 4xx replies and connection failures to `TRANSIENT`, 5xx
+replies to `REJECTED`, and other errors to `UNAVAILABLE`. A `REJECTED` email waits for an
+Administrator to send it again; retryable failures use the bounded schedule. The MTA's own queue
+is separate from the application outbox and expires after five days in the production profile. A
+successful SMTP submission means Postfix accepted the message into its queue, not that the recipient
+mailbox delivered it.
 
 ## Settings
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CYA_NOTIFICATION_SENDER` | unset | Optional override: dotted path to a zero-argument factory returning a sender, used instead of agency or default transport (for example in tests). Unset: a saved agency relay is used; otherwise mail goes through the app host's local MTA. |
+| `CYA_NOTIFICATION_SENDER` | unset | Optional override: dotted path to a zero-argument factory returning a sender, used instead of agency or default transport (for example in tests). Unset: a saved agency relay is used; otherwise mail goes through the app host's local MTA only if `CYA_MAIL_DEFAULT_FROM` is configured. |
 | `CYA_PUBLIC_BASE_URL` | unset | Prefix for email deep links, e.g. `https://cya.example`. Unset sends the bare path. |
-| `CYA_MAIL_DEFAULT_FROM` | `webmaster@localhost` | Default From address for the app-host MTA path. Set to an address in the authenticated sending domain before enabling production mail. |
+| `CYA_MAIL_DEFAULT_FROM` | empty | Default From address for the app-host MTA path. Empty disables that route and leaves relay-less email queued; set only after the MTA is verified and the queued-email dry run has been reviewed. |
 | `CYA_NOTIFICATION_MAX_ATTEMPTS` | 5 | Attempts before `GAVE_UP` (1 to 20). |
 | `CYA_NOTIFICATION_RETRY_SECONDS` | 60 | Base retry delay, doubled per attempt (1 to 86400). |
 | `CYA_MAIL_RELAY_KEY` | unset | Fernet key for the relay password (root-owned secrets file). Unset: a password cannot be saved or used; IP authentication still works. |

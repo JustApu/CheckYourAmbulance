@@ -26,7 +26,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, Min, OuterRef, Q
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
@@ -125,6 +125,17 @@ def _unresolved(organization_id, page, after=None):
     if after is not None:
         rows = rows.filter(Q(recorded_at__gt=after[0]) | Q(recorded_at=after[0], id__gt=after[1]))
     return list(rows.order_by("recorded_at", "id")[:page])
+
+
+def pending_summary(organization_id):
+    """Return the count and oldest timestamp of unresolved email intents, without sending."""
+    final = _final_events().filter(outbox=OuterRef("pk"))
+    result = (
+        NotificationOutbox.objects.filter(organization_id=organization_id, channel="EMAIL")
+        .filter(~Exists(final))
+        .aggregate(count=Count("pk"), oldest=Min("recorded_at"))
+    )
+    return result["count"], result["oldest"]
 
 
 def _due_rows(organization_id, now, retry_base, limit):
