@@ -3,39 +3,159 @@
 # chosen instant (SPEC DEP-6, DEP-9; issue #7). Run as root by authorized personnel on the
 # throwaway restore host, which holds the custodian's private key; never on the database host.
 #
-#   cya-restore <store directory> <GnuPG home> <source database> <target database> '<stop UTC>'
+#   cya-restore <store directory|rclone remote:path> <GnuPG home> <source database> <target database> '<stop UTC>' [rclone config]
 #
 # The stop instant is UTC ('YYYY-MM-DD HH:MM:SS'): events at or after it are not applied. The
-# target must not exist, and the shipped logs from the dump's log on must be consecutive; both are
-# checked before anything is created. Restored writes are not binary-logged. Timings are reported
-# per step, with the last log replayed (the replay cannot reach past it).
+# full backup is completely decrypted and its gzip integrity checked before the target is created.
+# The target must not exist, and the shipped logs from the dump's log on must be consecutive;
+# those checks also happen before creation. Restored writes are not binary-logged. Timings are
+# reported per step, with the last log replayed (the replay cannot reach past it).
 set -euo pipefail
-[ $# -eq 5 ] || { echo "usage: cya-restore <store dir> <gnupg home> <source db> <target db> '<stop UTC>'" >&2; exit 2; }
-store=$1 gnupg=$2 source_db=$3 target=$4 stop=$5
+[ $# -ge 5 ] && [ $# -le 6 ] || {
+  echo "usage: cya-restore <store dir|rclone remote:path> <gnupg home> <source db> <target db> '<stop UTC>' [rclone config]" >&2
+  exit 2
+}
+store_arg=$1 gnupg=$2 source_db=$3 target=$4 stop=$5 rclone_config=${6:-}
 [[ "$target" =~ ^[a-z][a-z0-9_]{0,63}$ && "$source_db" =~ ^[a-z][a-z0-9_]{0,63}$ ]] || { echo "cya-restore: bad database name" >&2; exit 2; }
 [[ "$stop" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || { echo "cya-restore: stop must be 'YYYY-MM-DD HH:MM:SS' UTC" >&2; exit 2; }
 if [ -n "$(mariadb -N -e "SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$target'")" ]; then
   echo "cya-restore: database $target already exists" >&2; exit 1
 fi
-# No match is not an error here: the check below reports it.
-full=$(ls "$store"/full-"$source_db"-*.sql.gz.gpg 2>/dev/null | sort | tail -1 || true)
-[ -n "$full" ] || { echo "cya-restore: no full backup of $source_db in $store" >&2; exit 1; }
 work=$(mktemp -d "${CYA_RESTORE_TMP:-/var/tmp}/cya-restore.XXXXXX")  # override: tests only
 trap 'rm -rf "$work"' EXIT
+store=$store_arg
+remote_store=
+declare -A remote_log_key=() local_log_path=()
+stop_rank="${stop:0:4}${stop:5:2}${stop:8:2}T${stop:11:2}${stop:14:2}${stop:17:2}000000000"
+selected_rank=
+selected_source_id=
+selected_full_key=
+selected_full_base=
+consider_full() {
+  local key=$1 base=$2 rank source_id
+  if [[ "$base" =~ ^full-$source_db-([0-9a-f]{32})-([0-9]{8}T[0-9]{6})([0-9]{9})?Z(-[0-9a-f-]{36})?\.sql\.gz\.gpg$ ]]; then
+    source_id=${BASH_REMATCH[1]}
+    rank="${BASH_REMATCH[2]}${BASH_REMATCH[3]:-000000000}"
+  elif [[ "$base" =~ ^full-$source_db-([0-9]{8}T[0-9]{6})([0-9]{9})?Z(-[0-9a-f-]{36})?\.sql\.gz\.gpg$ ]]; then
+    # Backups made before source IDs were introduced remain a separate legacy chain.
+    source_id=legacy
+    rank="${BASH_REMATCH[1]}${BASH_REMATCH[2]:-000000000}"
+  else
+    return 0
+  fi
+  if [[ "$rank" < "$stop_rank" || "$rank" == "$stop_rank" ]]; then
+    if [[ -z "$selected_rank" || "$rank" > "$selected_rank" ]]; then
+      selected_rank=$rank
+      selected_source_id=$source_id
+      selected_full_key=$key
+      selected_full_base=$base
+    fi
+  fi
+}
+if [ ! -d "$store_arg" ]; then
+  [[ "$store_arg" =~ ^[a-zA-Z0-9_-]+:.+ ]] || {
+    echo "cya-restore: store directory does not exist and is not an rclone remote" >&2
+    exit 1
+  }
+  [ -n "$rclone_config" ] && [ -r "$rclone_config" ] || {
+    echo "cya-restore: a readable recovery rclone config is required for a remote store" >&2
+    exit 1
+  }
+  command -v rclone >/dev/null 2>&1 || {
+    echo "cya-restore: rclone is required for a remote store" >&2
+    exit 1
+  }
+  remote_store=$store_arg
+  store="$work/store"
+  mkdir -m 0700 "$store"
+  objects_file="$work/objects"
+  rclone --config "$rclone_config" lsf --files-only --recursive "$remote_store" >"$objects_file"
+  while IFS= read -r key; do
+    # Never use an untrusted listing entry as a download path. Ignore unrelated
+    # malformed names; a required full or log that cannot be matched fails below.
+    [[ "$key" =~ ^[a-zA-Z0-9._/-]+$ && "$key" != *".."* ]] || continue
+    base=${key##*/}
+    consider_full "$key" "$base"
+  done <"$objects_file"
+  [ -n "$selected_full_key" ] || { echo "cya-restore: no full backup of $source_db at or before '$stop' UTC in $remote_store" >&2; exit 1; }
+  # Map only the selected full backup's log generation; another host may reuse log names.
+  while IFS= read -r key; do
+    [[ "$key" =~ ^[a-zA-Z0-9._/-]+$ && "$key" != *".."* ]] || continue
+    base=${key##*/}
+    log_source_id=legacy
+    if [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; logical=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; logical=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+      logical=${BASH_REMATCH[1]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      logical=${BASH_REMATCH[1]}
+    else
+      continue
+    fi
+    [ "$log_source_id" = "$selected_source_id" ] || continue
+    if [[ -z "${remote_log_key[$logical]:-}" || "$key" > "${remote_log_key[$logical]}" ]]; then
+      remote_log_key[$logical]=$key
+    fi
+  done <"$objects_file"
+  rclone --config "$rclone_config" copyto "$remote_store/$selected_full_key" "$store/$selected_full_base"
+  full="$store/$selected_full_base"
+else
+  for candidate in "$store"/full-"$source_db"-*.sql.gz.gpg; do
+    [ -f "$candidate" ] || continue
+    candidate_base=${candidate##*/}
+    consider_full "$candidate" "$candidate_base"
+  done
+  [ -n "$selected_full_key" ] || { echo "cya-restore: no full backup of $source_db at or before '$stop' UTC in $store" >&2; exit 1; }
+  full=$selected_full_key
+fi
 decrypt() { gpg --homedir "$gnupg" --batch --quiet --decrypt "$1"; }
 t0=$(date +%s)
+full_gzip="$work/full.sql.gz"
+if ! decrypt "$full" >"$full_gzip"; then
+  echo "cya-restore: unable to decrypt full backup $full; target not created" >&2
+  exit 1
+fi
+if ! gunzip -t "$full_gzip"; then
+  echo "cya-restore: invalid compressed full backup $full; target not created" >&2
+  exit 1
+fi
 # The dump's binary-log position: CHANGE MASTER TO MASTER_LOG_FILE='...', MASTER_LOG_POS=...;
-# Only the head is read, so gpg and gunzip see a closed pipe; that is expected and silenced. A
-# real decryption failure leaves no position, which the check below reports.
-position=$({ decrypt "$full" | gunzip | head -n 60; } 2>/dev/null | grep -m1 "CHANGE MASTER TO" || true)
+# The full gpg and gzip streams have already been checked to completion above. Reading only the
+# header here may close gunzip early; that expected pipe close is silenced.
+position=$(gunzip -c "$full_gzip" 2>/dev/null | head -n 60 | grep -m1 "CHANGE MASTER TO" || true)
 log_file=$(sed -nE "s/.*MASTER_LOG_FILE='([^']+)'.*/\1/p" <<<"$position")
 log_pos=$(sed -nE "s/.*MASTER_LOG_POS=([0-9]+).*/\1/p" <<<"$position")
 [ -n "$log_file" ] && [ -n "$log_pos" ] || { echo "cya-restore: no binary-log position in $full" >&2; exit 1; }
 # The shipped logs from the dump's log on must form an unbroken chain, checked before anything is
 # created: a missing log would silently drop its transactions from the replay.
+all_names=()
+if [ -n "$remote_store" ]; then
+  all_names=($(printf '%s\n' "${!remote_log_key[@]}" | sort))
+else
+  for encrypted in $(ls "$store"/binlog-*.gz.gpg 2>/dev/null | sort || true); do
+    base=$(basename "$encrypted")
+    log_source_id=legacy
+    if [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-([0-9a-f]{32})-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      log_source_id=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)--[0-9]{8}T[0-9]{6}[0-9]{9}Z-[0-9a-f-]{36}\.gz\.gpg$ ]]; then
+      name=${BASH_REMATCH[1]}
+    elif [[ "$base" =~ ^binlog-(.+\.[0-9]+)\.gz\.gpg$ ]]; then
+      name=${BASH_REMATCH[1]}
+    else
+      continue
+    fi
+    [ "$log_source_id" = "$selected_source_id" ] || continue
+    all_names+=("$name")
+    local_log_path[$name]=$encrypted
+  done
+  all_names=($(printf '%s\n' "${all_names[@]}" | sort -u))
+fi
 names=()
-for encrypted in $(ls "$store"/binlog-*.gz.gpg 2>/dev/null | sort || true); do
-  name=$(basename "$encrypted" .gz.gpg); name=${name#binlog-}
+for name in "${all_names[@]}"; do
   [[ "$name" < "$log_file" ]] || names+=("$name")
 done
 [ "${names[0]:-}" = "$log_file" ] || { echo "cya-restore: binary log $log_file was not shipped" >&2; exit 1; }
@@ -51,15 +171,28 @@ for name in "${names[@]}"; do
   fi
   expected=$((expected + 1))
 done
-mariadb -e "CREATE DATABASE \`$target\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-{ echo "SET SESSION sql_log_bin=0;"; decrypt "$full" | gunzip; } | mariadb "$target"
-t1=$(date +%s)
-echo "cya-restore: full $(basename "$full") loaded seconds=$((t1 - t0)) position=$log_file:$log_pos"
 files=()
 for name in "${names[@]}"; do
-  decrypt "$store/binlog-$name.gz.gpg" | gunzip >"$work/$name"
+  if [ -n "$remote_store" ]; then
+    encrypted="$work/binlog-$name.gz.gpg"
+    rclone --config "$rclone_config" copyto \
+      "$remote_store/${remote_log_key[$name]}" "$encrypted"
+  else
+    encrypted=${local_log_path[$name]:-}
+  fi
+  [ -n "$encrypted" ] && [ -f "$encrypted" ] || {
+    echo "cya-restore: binary log $name was not downloaded" >&2
+    exit 1
+  }
+  decrypt "$encrypted" | gunzip >"$work/$name"
   files+=("$work/$name")
 done
+# Finish all remote reads, full-backup integrity checks, log decryption, and chain validation
+# before creating the target. The subsequent database load or replay can still fail after creation.
+mariadb -e "CREATE DATABASE \`$target\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+{ echo "SET SESSION sql_log_bin=0;"; gunzip -c "$full_gzip"; } | mariadb "$target"
+t1=$(date +%s)
+echo "cya-restore: full $(basename "$full") loaded seconds=$((t1 - t0)) position=$log_file:$log_pos"
 # --database names the source: mariadb-binlog filters before it rewrites (checked on 11.8).
 { echo "SET SESSION sql_log_bin=0;"
   TZ=UTC mariadb-binlog --rewrite-db="$source_db->$target" --database="$source_db" \

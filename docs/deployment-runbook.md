@@ -1144,13 +1144,12 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 - **Retention (DEP-8):** the custodian applies it on the store: 30 daily and 12 monthly full backups, plus binary logs back to the oldest retained full backup. The host cannot prune, and no store-side pruning job exists yet; record how the custodian does it.
 
 **Setup on the database host** (root):
-1. **Programs:** install `cya-backup-full` and `cya-backup-binlog` into `/usr/local/sbin`. Install their `.service` and `.timer` units, then `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`.
+1. **Programs:** install `cya-backup-full`, `cya-backup-binlog`, and `cya-backup-upload` into `/usr/local/sbin`. For `STORE_TYPE=rclone`, install rclone on both the database host (upload) and restore host (download). Install the `.service` and `.timer` units, then `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`.
 2. **Configuration:** `/etc/check-your-ambulance/backup/` (root, `0700`) holds:
-   - `backup.conf` (`0600`): `DATABASE=`, `STORE=<user>@<host>:` and `RECIPIENT=<key id>`;
-   - `id_ed25519`, the write-only store key;
-   - `known_hosts`, with the store's host key recorded after checking it out of band;
+   - `backup.conf` (`0600`): `DATABASE=`, `STORE_TYPE=ssh|rclone`, `STORE=` (SSH destination or rclone remote path), `BACKUP_SOURCE_ID=` (required for rclone; a unique 32-character lowercase hexadecimal ID for this binary-log history), `RCLONE_CONFIG=` when using rclone, and `RECIPIENT=<key id>`;
+   - for SSH transport only: `id_ed25519`, the write-only store key, and `known_hosts`, with the store's host key recorded after checking it out of band;
    - `gnupg/`, holding only the custodian's public key.
-3. **Binary logging:** must already be on (DEP-5). Keep the host's binary logs at least until they are shipped. Shipping state is in `/var/lib/cya-backup` (root, `0700`).
+3. **Binary logging:** must already be on (DEP-5). Keep the host's binary logs at least until they are shipped. Shared locking state is in `/var/lib/cya-backup` (root, `0700`). SSH keeps the existing marker and shipped-log list there; rclone stores those files in `/var/lib/cya-backup/<BACKUP_SOURCE_ID>` so a new binary-log history cannot inherit an old history's state. Run the first full backup successfully before expecting the five-minute log-shipping job to have a chain to ship.
 
 **Schedule:**
 - **Full backup:** `cya-backup-full` runs nightly at 02:30. It starts a new binary log and streams `mariadb-dump --single-transaction --master-data=2 --routines --triggers --events --hex-blob` through gzip and GnuPG to the store. Only after the upload succeeds does it record that log as where shipping begins, so a failed backup leaves shipping on the previous backup's complete log chain.
@@ -1166,7 +1165,8 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
    ```
 
    - **Chain check:** before creating anything, it checks that the shipped logs from the backup's starting log on are consecutive, and stops naming the first missing log.
-   - **Load:** it loads the newest full backup into a new database (`utf8mb4_unicode_ci`).
+   - **Full-backup integrity:** it completely decrypts the selected full backup and checks the gzip stream before creating the target database. A decryption or compressed-data integrity failure stops without creating the target; database load or replay failures can still leave a partial target.
+   - **Load:** it loads the newest full backup whose recorded completion time is at or before the requested stop instant into a new database (`utf8mb4_unicode_ci`). A restore refuses to use a later full backup because it would include state from after the requested point.
    - **Replay:** it replays the shipped logs from the backup's recorded position, applying nothing at or after the stop instant (UTC).
    - **Logging:** restored writes are not binary-logged.
    - **Timings:** it reports the load and replay times and the last log replayed. The replay cannot reach past that log: compare its time with the stop instant.
@@ -1185,6 +1185,26 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 - **Hot or physical backup tools were not evaluated.** The logical restore met the 24-hour RTO with a wide margin (270 s for 129,000 obligations and 2.07 GB; a linear estimate is about 9.5 minutes for a year of that agency and about 38 minutes for four times the agency). Re-evaluate them if a restore ever approaches the RTO.
 - **The restore time does not call for a warm spare.** Not covered by those figures: a recovery also needs a new host, its certificate and its configuration (the rebuilt-host rehearsal built one from a fresh image but was not timed as a recovery), and the projection comparison, estimated at about 103 minutes for a year of that agency and about 7 hours for four times that. On these estimates the whole recovery fits in 24 hours, but it has not been timed end to end.
 - **The 15-minute RPO** rests on the five-minute shipping interval; the 2026-11-03 run timed a write reaching the store in 3.5 minutes, and the scheduled-timer timing was not repeated on 2026-11-09 (see the evidence above).
+
+**Backblaze B2 profile (implementation in progress; not live-rehearsed).** The current rehearsed SSH transport remains available. For B2, set `STORE_TYPE=rclone`, `STORE=backup:<bucket>/<agency-prefix>`, and `RCLONE_CONFIG=/etc/check-your-ambulance/backup/rclone.conf` in `backup.conf`. Install and pin a reviewed rclone release on the backup and restore hosts. The config file is root-owned mode `0600`; define an S3-compatible rclone remote named `backup` with `type=s3`, `provider=Other`, the B2 regional endpoint, region, access key ID, and application key. Its basic shape is:
+
+```ini
+[backup]
+type = s3
+provider = Other
+access_key_id = <B2 key ID>
+secret_access_key = <B2 application key>
+endpoint = https://s3.<region>.backblazeb2.com
+region = <region>
+no_check_bucket = true
+no_head = true
+```
+
+Set `no_check_bucket=true` and `no_head=true`: the upload key is scoped to the bucket/prefix with B2's `writeFiles` capability and cannot list, read, or delete objects. `no_head=true` means rclone does not issue a post-upload HEAD request to verify the stored object; this is the integrity-check trade-off for an upload-only key. rclone uploads each encrypted artifact directly with `copyto`; no mounted filesystem or asynchronous cache is used. `cya-backup-upload` waits for the transfer command to succeed before the full-backup or shipped-log state advances. Rclone object names include a source ID, timestamp and UUID, so separate backup histories and retry attempts do not replace or mix objects.
+
+For rclone, assign `BACKUP_SOURCE_ID` once for each database binary-log history. Keep it unchanged across routine restarts and upgrades. Generate a new ID whenever a rebuilt database host starts a new binary-log sequence; full backups, their logs and local shipped-state markers then remain grouped into separate histories. SSH keeps its existing naming and state behavior. Restore chooses the newest full backup completed by the requested stop time and replays only logs carrying that full backup's source ID. Backups made before source IDs were introduced remain in a separate legacy chain.
+
+For recovery, copy a separate rclone config with bucket/prefix-scoped list and read access to the restore host. Do not install that config on the database host. Restore directly from `backup:<bucket>/<agency-prefix>` by passing the recovery config as the final `cya-restore` argument; the restore downloads the latest eligible full backup and only the consecutive, same-source-ID binary-log chain it needs into its temporary work directory. The rclone upload-only configuration, remote restore path, transfer failures, and retention behavior still require offline coverage and a live rehearsal against the owner-controlled B2 account before DEP-12 can be claimed. Configure separate B2-side retention/pruning as custodian work; this profile does not enable deletion from the backup host.
 - **Capacity is a separate question.** The worker-count test in the [performance record](issue-67-performance.md#net-benchmark-and-worker-count-test-after-issues-73-to-75-2026-11-09) kept 3.1 to 3.3 of a 4-vCPU host's cores busy with three workers. I have not priced such a server against the DEP-4 planning budget (about USD 25 a month for server, off-host storage and monitoring together). Whether to fund more capacity or a spare is the owner's decision.
 
 ## Rocky Linux 9 host profile (rehearsed 2026-11-02)
