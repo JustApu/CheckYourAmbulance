@@ -140,7 +140,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_READINESS_SHARED_PICTURE_SECONDS` | How old a shared fleet-readiness picture a live panel re-read may show (SPEC 8.4.0 §17.3, issue #278 Part J); default 15, allowed 0–15 (0 turns sharing off). With `CYA_SHARED_STORE_URL` set, the picture lives in the shared store, so every process shares it; otherwise each process keeps its own. A shared-store failure only means each read computes its own picture |
 | `CYA_PUBLIC_BASE_URL` | Public HTTPS base URL used for email deep links; unset sends a bare path |
 | `CYA_NOTIFICATION_SENDER` | Optional override for the email sender (a dotted path to a factory). Unset: an organization's saved Outgoing-mail relay takes precedence; otherwise email uses the app host's loopback MTA (DEP-13, issue #338) |
-| `CYA_MAIL_DEFAULT_FROM` | From address used by the default MTA path; set to an address in the authenticated sending domain before production |
+| `CYA_MAIL_DEFAULT_FROM` | From address used by the default MTA path; set to the owner-selected monitored address in the authenticated sending domain |
 | `CYA_NOTIFICATION_MAX_ATTEMPTS` | Attempts before `GAVE_UP`; default 5, allowed 1–20 |
 | `CYA_NOTIFICATION_RETRY_SECONDS` | Base retry delay, doubled per attempt; default 60 seconds, allowed 1–86400 |
 | `CYA_MAIL_RELAY_KEY` | Fernet key for the outgoing-mail relay password (SPEC DEP-10 exception, DEP-13). Generate privately with `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` and keep it only in the root-owned runtime file. Rotating it means re-entering the relay password on **Administration → Outgoing mail**. Not needed when the relay authenticates by IP address |
@@ -1609,10 +1609,12 @@ CI tests both. The application suite's version check accepts exactly those two v
    the domain hint and the exact callback) and that Google accepts that request without a client or callback error.
 
 9. **Recurring jobs.** As on Rocky.
-10. **Default outbound email (issue #338).** Configure this while building a new production host,
-    after its provider, hostname and sending domain are chosen. Do not repurpose the retained
-    rehearsal machine. Install Postfix, OpenDKIM and `opendkim-tools` from Ubuntu's repositories.
-    The package prompt may ask for the system mail name; use the selected mail FQDN.
+10. **Default outbound email (issue #338).** The retained Ubuntu host is the initial production
+    server. Its Postfix/OpenDKIM and DNS profile has been externally checked; the application
+    default sender and no-agency-relay delivery path still need deployment and verification.
+    Repeat this procedure when moving to a replacement host. Install Postfix, OpenDKIM and
+    `opendkim-tools` from Ubuntu's repositories. The package prompt may ask for the system mail
+    name; use the selected mail FQDN.
 
     ```sh
     apt-get install -y postfix opendkim opendkim-tools
@@ -1623,18 +1625,18 @@ CI tests both. The application suite's version check accepts exactly those two v
     1. Before enabling mail, confirm with the provider that outbound TCP port 25 is permitted.
        Choose a mail FQDN and a sending domain. Set the provider's PTR for the public sending IP
        to the mail FQDN, and ensure the FQDN resolves back to that IP. Confirm IPv4 and IPv6
-       behavior separately; do not publish an IPv6 SPF address until the host sends over IPv6.
-    2. Set `CYA_MAIL_DEFAULT_FROM` in the root-owned runtime file to a monitored address in the
-       sending domain. The application uses this sender only when an organization has no saved
-       relay. The application relay setting still overrides it. Bounces go to this address; route
-       it to a mailbox monitored by the operator. The host itself does not accept inbound SMTP.
+       behavior separately; the current Ubuntu profile is IPv4-only. Do not publish an IPv6 SPF
+       address unless a later host is configured and verified to send over IPv6.
+    2. Set `CYA_MAIL_DEFAULT_FROM=notifications@checkyour.org` in the root-owned runtime file.
+       This owner-selected address must route to a mailbox monitored by the operator because it
+       receives bounces. The application uses it only when an organization has no saved relay;
+       the agency relay still overrides it. The host itself does not accept inbound SMTP.
     3. Install [`deploy/mail/main.cf.example`](../deploy/mail/main.cf.example) as
        `/etc/postfix/main.cf`, replacing `__MAIL_FQDN__` and `__SENDING_DOMAIN__`. It binds the
-       SMTP listener to loopback, authorizes only loopback clients, requires TLS for outbound
-       delivery, limits local submission to 60 messages per 60 seconds, and expires queued mail
-       after five days. The TLS mode defers mail to a remote server that does not offer STARTTLS;
-       check the queue and defer/reject counts during verification. Keep inbound TCP port 25
-       closed in both the provider firewall and host firewall.
+       SMTP listener to IPv4 loopback, authorizes only loopback clients, uses opportunistic TLS
+       for outbound delivery, limits local submission to 60 messages per 60 seconds, and expires
+       queued mail after five days. Empty `smtpd_client_event_limit_exceptions` so loopback app
+       submissions remain rate-limited. Keep inbound TCP port 25 closed in both firewalls.
     4. Generate a 2048-bit DKIM key on the host with selector `cya1` and the chosen sending domain.
        Keep its private source at `/etc/check-your-ambulance/dkim/cya1.private`, owned by root,
        mode 0600. Configure OpenDKIM from
