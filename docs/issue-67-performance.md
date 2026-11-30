@@ -22,7 +22,9 @@ The issue #278 Part E re-measurement after the published-content cache, on the U
 [its own section](#issue-278-part-e-re-measure-after-the-published-content-cache-2026-11-29); the under-2-s target was met in one warm 3-worker step and the under-1-s target is still **not met**.
 With MariaDB's data directory on a local disk instead of the NFS-backed one, the same warm scenario **met both targets** in both 3-worker steps and in the 1-worker step; see
 [storage, Python build and write-path options](#issue-278-storage-python-build-and-write-path-options-2026-11-29), which also records the Python interpreter comparison. On the NFS disk, time-ordered ids for the rows a check save writes ([PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), option C) also **met both targets** at 3 workers.
-The local synthetic measurements below do not establish the owner targets.
+[PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), merged and deployed, **met both targets** on the NFS disk. The pool-size runs show that a warm 2 GB buffer pool is enough at 1×; see [buffer pool size and the deployed build](#issue-278-buffer-pool-size-and-the-deployed-build-2026-11-29-and-2026-11-30). No 4× result is claimed.
+These runs meet the 1× thresholds on the Ubuntu test host with synthetic data. They do not qualify the production host's final configuration, such as the data directory's disk or the pool size, and they establish no long-term capacity as the database grows.
+The local synthetic measurements below (on developer machines) do not establish the owner targets.
 
 After review, the rehearsal operator should deploy the reviewed head with traffic
 closed, migrate, refresh runtime grants, run the documented projection rebuild
@@ -33,6 +35,49 @@ readiness. Record request counts, failures, p50/p90/p95, proportions below one
 and two seconds, single-process CPU and MariaDB CPU. Retain the owner's p90 >3 s
 cutoff before trying higher load steps. Record any remaining bottleneck instead
 of treating a faster isolated query as a passing shift-change result.
+
+## Issue #278: buffer pool size and the deployed build (2026-11-29 and 2026-11-30)
+
+Claude ran these on the **Ubuntu test host**, on the NFS-backed disk. Every run used:
+- the B+C build: [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330)'s code as a branch build `d9f7148`, then as deployed `main` `d9170bd`;
+- 3 workers with the shared store;
+- the snapshot migrated to `cya_checks.0024` (about 4.7 GB of data directory);
+- issue #10's 1× scenario, seed 10.
+
+Every run saved 750 checks, every crew member started a session, and there were 0 errors in any request group. Columns are as in the tables below (pages and saves together; seconds).
+
+| Run | Pool | Pool state at start | p50 / p95 | Under 1 s / under 2 s | Save p50 / p95 | Mean / max I/O wait | App / DB cores | Pool disk reads |
+|---|---|---|---|---|---|---|---|---:|
+| PBC3a | 3 GB | restored snapshot (partly cold) | 0.29 / 0.58 | 98.6% / 99.8% | 0.29 / 0.57 | 0.6% / 6% | 0.82 / 0.42 | 147 |
+| PBC2a | 2 GB | restored snapshot (partly cold) | 0.54 / 2.72 | 78.2% / 92.2% | 0.54 / 2.49 | 15.7% / 52% | 0.91 / 0.50 | 28,501 |
+| PBC15a | 1.5 GB | restored snapshot (partly cold) | 0.54 / 2.04 | 81.3% / 94.7% | 0.55 / 2.03 | 15.2% / 56% | 0.94 / 0.52 | 37,651 |
+| PBC1a | 1 GB | restored snapshot (partly cold) | 0.62 / 2.10 | 79.4% / 94.2% | 0.62 / 2.05 | 17.2% / 43% | 0.96 / 0.54 | 53,965 |
+| W2 | 2 GB | after a 750-save warm-up run | 0.33 / 0.74 | **97.7% / 100.0%** | 0.33 / 0.72 | 1.8% / 18% | 0.86 / 0.45 | 1,595 |
+| W3 | 3 GB | after a 750-save warm-up run | 0.30 / 0.61 | **99.0% / 100.0%** | 0.30 / 0.61 | 0.7% / 8% | 0.84 / 0.44 | 181 |
+| D330a | 3 GB | deployed `d9170bd`, restored snapshot | 0.30 / 0.81 | **97.5% / 99.6%** | 0.31 / 0.70 | 2.0% / 19% | 0.86 / 0.46 | 327 |
+| D330b | 3 GB | deployed `d9170bd`, warm (no restore) | 0.31 / 0.67 | **97.7% / 99.6%** | 0.31 / 0.66 | 0.7% / 8% | 0.89 / 0.45 | 398 |
+
+**How the pool states differ**
+- The restored snapshot carries a buffer-pool dump. MariaDB loads back only as much of it as the pool holds, so a smaller pool starts with less of the working set.
+- Each warm-up run (W2w at 2 GB, W3w at 3 GB) was the same 1× scenario, not measured as a result. W2w kept 86.7% under 1 s while it filled the pool.
+- D330b ran straight after D330a without a restore.
+
+**Reading the results**
+- **The poor 1–2 GB results from a restored snapshot were a cold-start effect, not a working set too large for the pool.**
+  - Once warmed by one shift-change's worth of traffic, a 2 GB pool met both targets with about 1,600 disk reads. 3 GB met them with under 200.
+  - 1 GB and 1.5 GB were not rerun warm, so nothing is claimed below 2 GB.
+- **The deployed build meets both 1× targets.** That's [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) merged into `main` and deployed with migrations 0024, 0025 and core 0007 (8 s with traffic stopped). It agrees with the branch-build B+C runs above (97.9–99.5% under 1 s).
+- **CPU stayed under one core** for the application (0.82–0.96) and about half a core for MariaDB, at every pool size.
+- **What it means for configuration:** size the pool to the warm working set with headroom, not to the database. For issue #10's 1× agency that is at least 2 GB, and 3 GB gave the larger margin. After a restart the pool is partly cold until traffic or MariaDB's saved buffer-pool list refills it, and latency is worse meanwhile. See the [deployment runbook](deployment-runbook.md).
+
+**A 4× attempt is not a result.** Two runs with 15 extra vehicles made by the duplicate-and-activate commands (20 vehicles, 60 crew, 8 supervisors) were first reported on issues #10 and #278 as meeting the targets. Re-reading the raw reports showed that 45 of the 60 crew could not start a session in either run: exactly the duplicated vehicles' crews. The runs therefore applied about 1× save load, and the claim was withdrawn on both issues. Why those starts were refused is not yet known.
+
+**Not claimed:**
+- any 4×/10× step;
+- a pool size below 2 GB;
+- MariaDB 10.11 (all of these ran on 11.8);
+- that a 2 GB pool stays enough as the database grows (not measured);
+- any statistical statement (one run of each step).
 
 ## Issue #278: storage, Python build and write-path options (2026-11-29)
 

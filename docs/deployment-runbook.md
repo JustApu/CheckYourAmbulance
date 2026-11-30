@@ -185,10 +185,16 @@ Do not use development passwords or CI's root account. The schema owner needs
 schema migration privileges and the authorized grant-installation capability;
 the runtime account must have no broad grants, roles, delegation, SUPER or DDL.
 
-Size `innodb_buffer_pool_size` to the host in the same configuration (`mariadb-cya.cnf`
-sets 1G for a host of about 4 GB): at least the database's size where memory allows,
-and no more than about half of memory. The 128 MiB default made the issue #7 rehearsal's
-year of history wait on disk for about half of its time. `SET GLOBAL innodb_buffer_pool_size` grows it
+Size `innodb_buffer_pool_size` in the same configuration to the **measured warm working
+set plus headroom**, not to the database's size, and keep it to no more than about half of memory.
+- **For issue #10's 1× agency, use at least 2 GB.** That's 5 vehicles of 150 items, 15 crew and 2 supervisors, with a database of about 4.7 GB. Once warm, a 2 GB pool kept 97.7% of pages and saves under 1 s, and 3 GB gave 99.0%.
+- **Smaller pools are not shown to suffice.** 1 GB and 1.5 GB were measured only partly cold, at 79–81%. See [the performance record](issue-67-performance.md#issue-278-buffer-pool-size-and-the-deployed-build-2026-11-29-and-2026-11-30).
+- **The template default is too small for that agency.** `mariadb-cya.cnf`'s 1G suits a host of about 4 GB. Under the half-of-memory rule, a 1× agency's database host needs at least about 4 GB, and 6 GB for a 3 GB pool.
+- **The 128 MiB server default is far too small:** it made the issue #7 rehearsal's year of history wait on disk for about half of its time.
+- **After a restart, the pool is partly cold.** Latency stays worse until traffic, or MariaDB's saved buffer-pool list (`innodb_buffer_pool_dump_at_shutdown` and `innodb_buffer_pool_load_at_startup`, on by default), refills it.
+- **Re-measure as the database grows.** Only one database size was measured.
+
+`SET GLOBAL innodb_buffer_pool_size` grows it
 online only up to the read-only `innodb_buffer_pool_size_max`, which before MariaDB
 10.11.17 and 11.8.7 defaults to the startup size; Ubuntu 26.04's 11.8.6 needed a restart
 to grow it, Rocky's 10.11.18 grew online.
