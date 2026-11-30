@@ -92,9 +92,9 @@ NOT_ORGANIZATION_VIEWS = {"sign-in", "sign-in-callback", "sign-out", "web-manife
 def write_bodies(assignee_id):
     """Well-formed bodies for writes that validate the body before the lookup (fresh ids each call).
 
-    Each must reach the organization-scoped lookup, so another agency's id gets NOT_FOUND. Routes in
-    BODY_FIRST_WRITES that are missing here are still covered by the route walk (no disclosure, no
-    change) and are listed in docs/privacy-commitments.md as needing a body-specific case.
+    Each must reach the organization-scoped lookup, so another agency's id gets NOT_FOUND (except
+    REFUSED_BEFORE_LOOKUP). The paper-entry batch invalidation is covered with its own body in
+    cya.tests.test_cross_organization_paper.
     """
     later = "2026-12-31T12:00:00Z"
     text = "Synthetic cross-agency probe."
@@ -129,7 +129,51 @@ def write_bodies(assignee_id):
             "explanation": text,
             "expected_event_id": stale,
         },
+        "api-deficiency-added-verifications": {
+            "expected_event_id": stale,
+            "explanation": text,
+            "items": [{"item_id": str(uuid4())}],
+            "deadline": later,
+        },
+        "api-deficiency-check-suspension-ends": {
+            "expected_event_id": stale,
+            "suspension_id": str(uuid4()),
+        },
+        "api-deficiency-dependency-revisions": {"expected_event_id": stale, "explanation": text},
+        "api-deficiency-empty-scope-closures": {"expected_event_id": stale, "explanation": text},
+        "api-deficiency-escalation-acknowledgements": {
+            "expected_event_id": stale,
+            "explanation": text,
+            "action_plan": text,
+            "period_days": 1,
+        },
+        "api-deficiency-scope-expansions": {
+            "expected_event_id": stale,
+            "explanation": text,
+            "items": [{"item_id": str(uuid4())}],
+        },
+        "api-ad-hoc-inspections": {
+            "items": [{"item_id": str(uuid4()), "kit_instance_id": None}],
+            "due_at": later,
+            "explanation": text,
+        },
+        "api-check-corrections": {"expected_tip_check_id": str(uuid4()), "outcome": "PASSED"},
+        "api-check-invalidations": {"explanation": text},
+        "api-reading-corrections": {"expected_tip_entry_id": str(uuid4()), "value": "12345"},
+        "api-reading-invalidations": {"explanation": text},
+        "api-status-request-decisions": {"decision": "DENY", "explanation": text},
+        "api-vehicle-status-changes": {"status": "OUT_OF_SERVICE", "explanation": text},
+        "api-vehicle-status-requests": {"requested_status": "OUT_OF_SERVICE", "reason": text},
+        "api-obligation-determination-invalidations": {"explanation": text},
+        "api-obligation-unable-completions": {"check_id": str(uuid4()), "explanation": text},
     }
+
+
+# The answer each write gives a reading or object it cannot see, when that is not NOT_FOUND.
+# Correcting a reading is "own readings only" for every role, and the authorizer reads the author
+# within the caller's organization, so another agency's reading (like an unknown one) is refused
+# as FORBIDDEN before any lookup: nothing is disclosed, but the answer is not NOT_FOUND.
+REFUSED_BEFORE_LOOKUP = {"api-reading-corrections": (403, "FORBIDDEN")}
 
 
 def other_agency(name="Synthetic other agency", subject="other-agency-admin"):
@@ -395,7 +439,7 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         # deficiency lookup decides.
         assignee = str(self.foreign_user.pk)
         bodies = write_bodies(assignee)
-        self.assertLessEqual(set(bodies), BODY_FIRST_WRITES)
+        self.assertEqual(set(bodies), BODY_FIRST_WRITES - {"api-paper-entry-batch-invalidations"})
         for name in sorted(bodies):
             route, parameters = by_name[name]
             answers = []
@@ -410,7 +454,8 @@ class CrossOrganizationIsolationTests(CrewUiCase):
                 answers.append((response.status_code, response.json().get("code")))
             with self.subTest(route=name, answers=answers):
                 self.assertEqual(answers[0], answers[1], "A's id answers like an unknown id")
-                self.assertEqual(answers[0], (404, "NOT_FOUND"), "the lookup was reached")
+                expected = REFUSED_BEFORE_LOOKUP.get(name, (404, "NOT_FOUND"))
+                self.assertEqual(answers[0], expected, "the lookup (or the refusal) was reached")
         self.assert_rows_unchanged(before)
 
     def test_lists_panels_and_exports_show_none_of_another_agencys_data(self):
