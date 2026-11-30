@@ -21,7 +21,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.db.models import Exists, F, OuterRef, Q, Subquery
 
-from cya.accounts.fields import new_id
+from cya.accounts.fields import new_ordered_id
 from cya.checks.models import CheckEvent, CheckObligationLink
 from cya.kits.presence import line_unit_keys
 from cya.obligations.models import (
@@ -475,7 +475,7 @@ def _links(check, scope, on_time, late):
         key = _requirement_key(anchor.requirement_version)
         chosen = [(o, t) for o, t in candidates if _requirement_key(o.requirement_version) == key]
     return [
-        {"id": new_id(), "obligation": o, "ordinal": n, "shared_rule": None, "timing": t}
+        {"id": new_ordered_id(), "obligation": o, "ordinal": n, "shared_rule": None, "timing": t}
         for n, (o, t) in enumerate(chosen)
     ]
 
@@ -505,7 +505,7 @@ def choose_seal_links(check, *, recorded_at, known_at=None, ignore_root_check_id
     primary = candidates[0]
     links = [
         {
-            "id": new_id(),
+            "id": new_ordered_id(),
             "obligation": primary,
             "ordinal": 0,
             "shared_rule": None,
@@ -529,7 +529,7 @@ def choose_seal_links(check, *, recorded_at, known_at=None, ignore_root_check_id
         ordinal = len(links)
         links.append(
             {
-                "id": new_id(),
+                "id": new_ordered_id(),
                 "obligation": obligation,
                 "ordinal": ordinal,
                 "shared_rule": rule,

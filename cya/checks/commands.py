@@ -32,7 +32,7 @@ from uuid import UUID
 from django.db.models import Exists, Max, OuterRef
 from django.utils import timezone
 
-from cya.accounts.fields import new_id
+from cya.accounts.fields import new_id, new_ordered_id
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.guard import PermissionDenied, Principal, require_permission
 from cya.authorization.locking import locked_identities
@@ -1290,7 +1290,7 @@ def record_check(
                 status=409,
                 path="kit_id",
             )
-        check_id = new_id()
+        check_id = new_ordered_id()
         # SPEC 6.0.0 CHK-11, 7.2: the requirement version of the row shown, for an item
         # outside a kit after the item-requirement cutover (None otherwise).
         item_version = (
@@ -1893,7 +1893,7 @@ def correct_check(
         elif tip.outcome == "FAILED":
             effects = _planned(deficiency_effects.plan_correction_effects, organization_id, root.pk)
         completions = _completion_effects(organization_id, root.pk)
-        replacement_id, event_id = new_id(), new_id()
+        replacement_id, event_id = new_ordered_id(), new_id()
         replacement = CheckRecord(
             id=replacement_id,
             organization_id=organization_id,

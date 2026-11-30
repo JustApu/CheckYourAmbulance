@@ -2,13 +2,13 @@
 
 from django.db import models
 
-from cya.accounts.fields import IdentityIDField, new_id
+from cya.accounts.fields import IdentityIDField, new_ordered_id
 
 
 class CommandReceipt(models.Model):
     """Immutable outcome reserved before command business writes."""
 
-    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
     operation_id = IdentityIDField()
     actor_user = models.ForeignKey(
@@ -56,7 +56,7 @@ class CommandReceipt(models.Model):
 class AuditEvent(models.Model):
     """Append-only, sanitized audit evidence; no raw request or secret payloads."""
 
-    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
     command = models.ForeignKey(CommandReceipt, null=True, blank=True, on_delete=models.PROTECT)
     request_attempt_id = IdentityIDField()

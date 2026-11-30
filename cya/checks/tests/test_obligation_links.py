@@ -5,7 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, time, timedelta
 from unittest import mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.db import DatabaseError, connection
 from django.db.models.query import QuerySet
@@ -29,7 +29,7 @@ from cya.conditions.uti import (
     invalidate_supervisor_completion,
 )
 from cya.core.audit_commands import CommandDenied
-from cya.core.models import CommandReceipt
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies.models import (
     DeficiencyCategory,
     DeficiencyEvent,
@@ -811,6 +811,20 @@ class CheckObligationLinkTests(ObligationLinkCleanupMixin, ObligationCase):
             {self.crew.pk, second_crew.pk},
         )
         self.assertFalse(CheckRecord.objects.filter(session__isnull=False).exists())
+
+    def test_save_path_rows_get_time_ordered_ids(self):
+        # Issue #278 option C: the check, its link, its receipt and its audit events use UUIDv7.
+        self.clock.set(self.at(hours=5, minutes=15))
+        response = self.record_suction()
+        check = CheckRecord.objects.get(pk=response.body["check_id"])
+        link = CheckObligationLink.objects.get(check_record=check)
+        receipt = CommandReceipt.objects.get(pk=check.command_id)
+        audit = list(AuditEvent.objects.filter(command=receipt).values_list("pk", flat=True))
+        self.assertTrue(audit, "a recorded check writes an audit event")
+        ids = [check.pk, link.pk, receipt.pk, *audit]
+        self.assertEqual({UUID(str(value)).version for value in ids}, {7})
+        # The client's operation id stays version 4 (contracts: client keyspace).
+        self.assertEqual(UUID(str(receipt.operation_id)).version, 4)
 
     def test_on_time_link_is_written_with_check_and_visible_as_of_T(self):
         self.clock.set(self.at(hours=5, minutes=15))
