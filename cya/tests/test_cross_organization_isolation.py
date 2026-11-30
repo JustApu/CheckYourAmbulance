@@ -16,6 +16,7 @@ import json
 import os
 import tempfile
 import time
+from datetime import timedelta
 from io import StringIO
 from uuid import uuid4
 
@@ -40,9 +41,9 @@ from cya.testing.role_http import real_collaborator_settings
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "name", "action"}
 LITERAL_VALUES = {"fmt": "json", "kind": "odometer", "name": "icon-192.png", "action": "inspect"}
-# Parameters for which agency A's fixture has no real object yet; they are exercised with a random
-# id instead, which proves only "unknown is not found". Shrink this as fixtures are added.
-KNOWN_GAPS = {"batch_id", "reading_id", "request_id", "determination_id"}
+# Parameters this fixture cannot fill, each covered by its own test with a real object. A paper-entry
+# batch needs a vehicle-owned checklist, which this shared-template fixture predates.
+COVERED_ELSEWHERE = {"batch_id": "cya.tests.test_cross_organization_paper"}
 # Writes whose request body is validated before the target is looked up (400 for a minimal body).
 BODY_FIRST_WRITES = {
     "api-ad-hoc-inspections",
@@ -158,6 +159,19 @@ def other_agency(name="Synthetic other agency", subject="other-agency-admin"):
     return other, user
 
 
+def signed_in_client(user):
+    """A CSRF-enforcing client signed in as `user` (its first GET sets the CSRF cookie)."""
+    store = SessionStore()
+    store[SESSION_USER_KEY] = str(user.pk)
+    # The middleware ages the session with the real clock (time.time()), not a fixture's mocked
+    # timezone.now(), so stamp it with real time.
+    store[SESSION_AUTH_TIME_KEY] = int(time.time())
+    store.save()
+    client = Client(enforce_csrf_checks=True)
+    client.cookies[settings.SESSION_COOKIE_NAME] = store.session_key
+    return client
+
+
 def routes(resolver=None, prefix=""):
     """(route string, name, parameter names) for every URL pattern, flattened."""
     for entry in (resolver or get_resolver()).url_patterns:
@@ -211,6 +225,7 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         ).body["definition_id"]
         obligation = Obligation.objects.filter(organization=self.org).first()
         notice = NotificationOutbox.objects.filter(organization=self.org).first()
+        more = self.more_objects_of_a()
         found = {
             "vehicle_id": self.vehicle.pk,
             "template_id": self.template.pk,
@@ -225,20 +240,54 @@ class CrossOrganizationIsolationTests(CrewUiCase):
             "subject_id": self.reference,
             "obligation_id": obligation.pk if obligation else None,
             "notification_id": notice.pk if notice else None,
+            **more,
         }
         return {name: str(value) for name, value in found.items() if value is not None}
+
+    def more_objects_of_a(self):
+        """An Unable determination, an odometer reading and a status request."""
+        from cya.checks.models import CheckObligationLink
+        from cya.conditions.uti import complete_unable_obligation
+        from cya.obligations.models import Obligation
+        from cya.odometer.commands import record_odometer
+        from cya.operations.commands import request_status_change
+
+        item = self.masks
+        # Inside the first obligation's early window, so the Unable check links to it.
+        first = Obligation.objects.filter(organization=self.org, item=item).order_by("due_at")[0]
+        self.clock.set(first.early_at + timedelta(minutes=1))
+        unable = self.failed(
+            item=item, outcome="UNABLE_TO_INSPECT", explanation="Synthetic access blocked."
+        )
+        determination = complete_unable_obligation(
+            obligation_id=str(
+                CheckObligationLink.objects.filter(check_record_id=unable.body["check_id"])
+                .values_list("obligation_id", flat=True)
+                .first()
+            ),
+            check_id=unable.body["check_id"],
+            explanation="Synthetic supervisor review.",
+            **self.context(self.supervisor),
+        )
+        reading = record_odometer(
+            vehicle_id=str(self.vehicle.pk), value=5000, unit="mi", **self.context(self.crew)
+        )
+        request = request_status_change(
+            vehicle_id=str(self.vehicle.pk),
+            requested_status="OUT_OF_SERVICE",
+            reason="Synthetic request.",
+            **self.context(self.crew),
+        )
+        return {
+            "determination_id": determination.pk,
+            "reading_id": reading.body["entry_id"],
+            "request_id": request.body["request_id"],
+        }
 
     def agency_b_client(self):
         """A signed-in client for one user of a second organization who holds every role."""
         _other, user = other_agency()
-        store = SessionStore()
-        store[SESSION_USER_KEY] = str(user.pk)
-        # The middleware ages the session with the real clock (time.time()), not the fixture's
-        # mocked timezone.now(), so stamp it with real time.
-        store[SESSION_AUTH_TIME_KEY] = int(time.time())
-        store.save()
-        client = Client(enforce_csrf_checks=True)
-        client.cookies[settings.SESSION_COOKIE_NAME] = store.session_key
+        client = signed_in_client(user)
         self.assertEqual(client.get("/").status_code, 200, "the other agency's user is signed in")
         return client, client.cookies["csrftoken"].value, user
 
@@ -282,8 +331,8 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         unfilled = names - set(self.objects_of_a)
         self.assertEqual(
             unfilled,
-            KNOWN_GAPS,
-            "every id parameter needs a real object of agency A (or an entry in KNOWN_GAPS)",
+            set(COVERED_ELSEWHERE),
+            "every id parameter needs a real object of agency A (or a test in COVERED_ELSEWHERE)",
         )
 
     def call(self, path):
