@@ -23,7 +23,8 @@ The issue #278 Part E re-measurement after the published-content cache, on the U
 With MariaDB's data directory on a local disk instead of the NFS-backed one, the same warm scenario **met both targets** in both 3-worker steps and in the 1-worker step; see
 [storage, Python build and write-path options](#issue-278-storage-python-build-and-write-path-options-2026-11-29), which also records the Python interpreter comparison. On the NFS disk, time-ordered ids for the rows a check save writes ([PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), option C) also **met both targets** at 3 workers.
 [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330), merged and deployed, **met both targets** on the NFS disk. The pool-size runs show that a warm 2 GB buffer pool is enough at 1×; see [buffer pool size and the deployed build](#issue-278-buffer-pool-size-and-the-deployed-build-2026-11-29-and-2026-11-30). No 4× result is claimed.
-The local synthetic measurements below do not establish the owner targets.
+These runs meet the 1× thresholds on the Ubuntu test host with synthetic data. They do not qualify the production host's final configuration, such as the data directory's disk or the pool size, and they establish no long-term capacity as the database grows.
+The local synthetic measurements below (on developer machines) do not establish the owner targets.
 
 After review, the rehearsal operator should deploy the reviewed head with traffic
 closed, migrate, refresh runtime grants, run the documented projection rebuild
