@@ -6,11 +6,22 @@ may name an override. The delivery pass remains bounded and retries transient fa
 run.
 """
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from cya.accounts.models import Organization
 from cya.notifications.delivery import deliver_pending, pending_summary
-from cya.notifications.senders import RelaySender, SmtpSender, sender_for
+from cya.notifications.models import MailRelay
+from cya.notifications.senders import sender_for
+
+
+def dry_run_route(organization_id):
+    """Describe the route without instantiating a sender or submitting email."""
+    if settings.CYA_NOTIFICATION_SENDER:
+        return "override"
+    if MailRelay.objects.filter(organization_id=organization_id).exists():
+        return "agency-relay"
+    return "local-mta" if settings.CYA_MAIL_DEFAULT_FROM else "unconfigured"
 
 
 class Command(BaseCommand):
@@ -26,22 +37,15 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         for org in Organization.objects.filter(active=True).order_by("id"):
-            sender = sender_for(str(org.pk))
             if options["dry_run"]:
                 pending, oldest = pending_summary(str(org.pk))
                 oldest_value = oldest.isoformat() if oldest is not None else "-"
-                if isinstance(sender, RelaySender):
-                    route = "agency-relay"
-                elif isinstance(sender, SmtpSender):
-                    route = "local-mta"
-                elif sender is None:
-                    route = "unconfigured"
-                else:
-                    route = "override"
+                route = dry_run_route(str(org.pk))
                 self.stdout.write(
                     f"{org.pk}: route={route} pending_emails={pending} oldest={oldest_value} dry_run=1"
                 )
                 continue
+            sender = sender_for(str(org.pk))
             if sender is None:
                 self.stdout.write(f"{org.pk}: skipped=no_sender_configured")
                 continue

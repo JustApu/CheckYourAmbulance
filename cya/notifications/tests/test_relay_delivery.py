@@ -88,6 +88,17 @@ class RelayDeliveryTests(NotificationCase):
         self.assertIn("skipped=no_sender_configured", output)
         self.assertEqual(self.outcomes(), [])
 
+    @override_settings(CYA_NOTIFICATION_SENDER="cya.testing.notifications.StubSender")
+    def test_dry_run_does_not_instantiate_sender_override(self):
+        output = StringIO()
+        with mock.patch(
+            "cya.notifications.management.commands.deliver_notifications.sender_for"
+        ) as resolve_sender:
+            call_command("deliver_notifications", "--dry-run", stdout=output)
+        resolve_sender.assert_not_called()
+        self.assertIn("route=override", output.getvalue())
+        self.assertIn("dry_run=1", output.getvalue())
+
     def deliver_default_smtp_error(self, error):
         with (
             override_settings(
