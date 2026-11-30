@@ -2,7 +2,7 @@
 
 from importlib import import_module
 
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test import TransactionTestCase
 
 pilot = import_module("cya.checks.migrations.0024_link_drop_single_column_fks")
@@ -96,6 +96,31 @@ class LinkReferenceKeyTests(TransactionTestCase):
                 )
             with connection.schema_editor() as editor:
                 pilot.drop_single_column_keys(None, editor)
+        self.assert_pilot_shape()
+
+    def test_a_failed_drop_changes_nothing_and_can_be_retried(self):
+        # The keys and indexes are dropped in one ALTER. Make that statement fail on its last
+        # clause (an index that does not exist): no key may be gone, so a retry passes the
+        # preflight and completes.
+        with connection.schema_editor() as editor:
+            pilot.restore_single_column_keys(None, editor)
+        before = foreign_keys()
+        real = pilot._single_column_indexes
+
+        def one_missing(cursor, column):
+            found = real(cursor, column)
+            return ["cya_278_missing"] if column == "shared_rule_id" else found
+
+        pilot._single_column_indexes = one_missing
+        try:
+            with connection.schema_editor() as editor:
+                with self.assertRaises(DatabaseError):
+                    pilot.drop_single_column_keys(None, editor)
+        finally:
+            pilot._single_column_indexes = real
+        self.assertEqual(foreign_keys(), before, "no foreign key was dropped")
+        with connection.schema_editor() as editor:
+            pilot.drop_single_column_keys(None, editor)
         self.assert_pilot_shape()
 
     def test_migration_reverses_and_reapplies(self):

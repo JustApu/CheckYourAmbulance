@@ -285,9 +285,13 @@ option B pilot) drops `check_obligation_link`'s four single-column foreign keys 
 indexes (`command_id`, `actor_user_id`, `obligation_id`, `shared_rule_id`). Each column
 stays enforced by its organization-pair foreign key and indexed by its
 `(organization_id, column)` index. It changes no rows: dropping a foreign key and an index
-does not copy the table. Reversal re-creates the four keys and indexes, which reads the
+does not copy the table. It checks the whole expected shape first (one single-column key per
+column, referencing the expected table, and one single-column index) and refuses any other
+schema before dropping anything. It then drops all eight in one `ALTER TABLE`, so a failure
+leaves the schema unchanged and the migration can be run again. Reversal re-creates the four keys and indexes, which reads the
 whole table to build each index and check each key. In the Ubuntu rehearsal on MariaDB
-11.8.6 with about 114,600 links (a copy of the synthetic rehearsal data on a local disk):
+11.8.6 with about 114,600 links (a copy of the synthetic rehearsal data on a local disk; measured
+when the keys and the indexes were dropped in two statements):
 apply 9.6 s (4.9 s when repeated), reversal to 0023 22.3 s; the table went from 13 indexes
 to 9 and its index size from 186.9 MB to 139.5 MB, with data unchanged at 31.6 MB. It was
 not rehearsed at that scale on 10.11; on both versions CI builds the schema with it and

@@ -71,7 +71,7 @@ def drop_single_column_keys(apps, schema_editor):
         # Find and check every key and index first, so that a schema that differs from what this
         # migration expects is refused before anything is dropped (MariaDB DDL is not
         # transactional, and a partly applied drop could not simply be retried).
-        key_drops, index_drops = [], []
+        drops = []
         for column, (_name, parent) in SINGLE_COLUMN_KEYS.items():
             keys = _single_column_keys(cursor, column)
             if len(keys) != 1:
@@ -88,11 +88,12 @@ def drop_single_column_keys(apps, schema_editor):
                 raise RuntimeError(
                     f"{TABLE}.{column}: expected one single-column index, found {indexes}"
                 )
-            key_drops.append(f"DROP FOREIGN KEY `{keys[0][0]}`")
-            index_drops.append(f"DROP INDEX `{indexes[0]}`")
-        cursor.execute(f"ALTER TABLE `{TABLE}` " + ", ".join(key_drops))
+            drops.append(f"DROP FOREIGN KEY `{keys[0][0]}`")
+            drops.append(f"DROP INDEX `{indexes[0]}`")
+        # One statement, so the keys and indexes go together or not at all: if it fails, the
+        # schema is unchanged and the migration can simply be run again.
         cursor.execute(
-            f"ALTER TABLE `{TABLE}` " + ", ".join(index_drops) + ", ALGORITHM=INPLACE, LOCK=NONE"
+            f"ALTER TABLE `{TABLE}` " + ", ".join(drops) + ", ALGORITHM=INPLACE, LOCK=NONE"
         )
 
 
