@@ -39,7 +39,7 @@ The SPEC forbids patient-identifying data (§1.3, §16.5; NOT-4 for email bodies
 | Checklist and requirement administration (`operations/admin_template_item.html`, `operations/admin_item_requirements.html`, `kits/admin_definition_content.html`) | item instructions |
 | Outgoing mail (`notifications/mail_relay.html`) | operator and deputy addresses (operational contacts, not free text) |
 
-{WARNINGS}
+**The warning (owner decision, 2026-11-29):** one notice on the home screen, shown to every signed-in user: "Do not enter patient information, payment details or other confidential information anywhere in CheckYour. Describe equipment and vehicle problems only." The free-text fields carry no per-field hints, which keeps screen-reader announcements short. **Verified by** `HomeScreenTests.test_home_warns_against_confidential_information`.
 
 Removing such data after it was saved by mistake is not possible today: these records are append-only. That is tracked in #337.
 
@@ -49,4 +49,17 @@ Users must be at least 16. The agency enforces this, because it decides who has 
 
 ## Agency isolation
 
-{ISOLATION}
+Each agency's data is visible and changeable only by that agency's own users. Every view and command takes the organization from the signed-in user (`user.organization_id`), never from the request, and looks objects up within that organization; composite organization foreign keys enforce the same boundary in the database. Another agency's id therefore gets exactly the answer an id that does not exist gets (usually 404 `NOT_FOUND`; session reopen and end answer 403 for both).
+
+**Verified by** `cya/tests/test_cross_organization_isolation.py`, in which a user of a second agency holding every role calls the application with the first agency's ids:
+
+| What | How it is checked |
+|---|---|
+| Every route with an id in its path (more than 70, read from the URL resolver, so new routes are covered automatically) | A's real id answers exactly like a random id, the answer is a refusal (status 400 or higher), and none of A's organization-owned rows change |
+| Writes that validate the body before the lookup | 13 deficiency writes are sent well-formed bodies and must answer 404 `NOT_FOUND` for A's id and for an unknown id alike |
+| Path parameters | Every id parameter must be filled with a real object of A, or be listed as a known gap |
+
+Remaining gaps, each still covered by the route walk (no disclosure, no change) but not yet by a real object or a well-formed body:
+
+- No real object of A yet for `batch_id`, `reading_id`, `request_id` and `determination_id`; these routes are probed with random ids.
+- No well-formed body yet for 17 body-first writes: ad hoc inspections, check corrections and invalidations, paper-entry batch invalidations, reading corrections and invalidations, status-request decisions, vehicle status changes and requests, obligation determination invalidations and unable completions, and the deficiency added verifications, check-suspension ends, dependency revisions, empty-scope closures, escalation acknowledgements and scope expansions. The code review found these organization-scoped; a body-specific test would prove it.
