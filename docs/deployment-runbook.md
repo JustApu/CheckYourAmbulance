@@ -657,7 +657,7 @@ application, its virtual environment or the database is down.
 | `cya-alerts` | `/usr/local/sbin/cya-alerts`, root, mode 0755 | `check`, `probe URL` and `send-test` |
 | `cya-mail-relay-export.service` and `.timer` | `/etc/systemd/system/` (replace `__ORG_ID__`) | Root runs `manage.py export_mail_relay` every 5 minutes. It writes `/etc/check-your-ambulance/mail-relay.json` (root, 0600), the host copy |
 | `cya-monitor.service` and `.timer` | `/etc/systemd/system/` | Root runs `cya-alerts check` every 5 minutes. No dependency on MariaDB or the application |
-| `monitor.json.example` | `/etc/check-your-ambulance/monitor.json` (root, 0644; no secrets) | Certificate paths (replace `__HOSTNAME__`), disks, thresholds, the jobs to watch |
+| `monitor.json.example` | `/etc/check-your-ambulance/monitor.json` (root, 0644; no secrets) | Certificate paths (replace `__HOSTNAME__`), disks and their thresholds, the jobs to watch |
 | `cya-probe.service` and `.timer` | On **another** host the agency controls (replace `__SITE_URL__`) | `cya-alerts probe https://…` every 5 minutes. It alerts after 2 failures in a row |
 
 **Setup:**
@@ -674,13 +674,24 @@ application, its virtual environment or the database is down.
 
 **What alerts** (DEP-10 and DEP-13):
 - a certificate expiring within 14 days, or one that cannot be read;
-- free disk space under 10%;
+- low free space, under 10% or under 2 GB, on each watched file system (see **Disks** below);
 - a full backup not completed within 26 hours, or binary-log shipping not completed within 20 minutes;
 - `mariadb-admin ping` failing;
 - 20 or more 5xx responses in the last 10 minutes of the nginx access log. Only the last 4 MB is read;
 - a watched job whose last run failed: obligations, sessions, the three notification jobs, both backups, the relay export, and the certificate renewal (`certbot.service` on Ubuntu, `certbot-renew.service` on Rocky; a unit that isn't installed is skipped). Without the renewal job, a failed renewal is reported only by the 14-day expiry alert, about 16 days after renewal first fails;
 - a missing host copy, or one more than 2 hours old;
 - from the probe host, the site unreachable.
+
+**Disks** ([issue #348](https://github.com/JustApu/CheckYourAmbulance/issues/348)):
+- **What is watched:**
+  - each path in `disks` (the example lists `/`);
+  - with `database_disks` on (the default), also the file systems holding MariaDB's data directory and binary logs, as MariaDB reports them (`@@datadir`, `@@log_bin_basename`).
+
+  The database's directories are found whatever the distribution calls them (`/var/lib/mysql` on Rocky, `/var/lib/mariadb` on Ubuntu 26.04), and also when they are on a separate disk or bind mount. If MariaDB can't be queried, the database alert covers it and those directories are skipped for that run.
+- **A listed path that doesn't exist is a condition** ("The watched disk path … does not exist"), not skipped. When upgrading from an older `monitor.json`, remove paths that don't exist on the host, such as `/var/lib/mysql` on Ubuntu. The database lookup now covers them.
+- **Thresholds:** a file system is low when its free space is under `disk_min_free_percent` (10) **or** under `disk_min_free_gb` (2). A percentage alone is too little on a small data disk; size the floor to at least what a restore copy, snapshot or dump would need there. A `disks` entry can instead be an object with its own thresholds, for example `{"path": "/srv/backups", "min_free_gb": 20}`.
+- **Each file system is reported once,** under the first path that reaches it, using the strictest thresholds of the paths that reach it.
+- **After a storage change** (a new disk, a moved data directory or binary logs, a bind mount), check where each directory really lives with `findmnt -T <path>`. Run `cya-alerts check` once and read the journal.
 
 **Timing.** Each condition is emailed once when it starts, at most every 6 hours while it lasts,
 and once when it clears. A send that fails is retried on the next run. The state is kept in
@@ -696,7 +707,7 @@ is appointed in M7, the configured synthetic deputy mailbox satisfies the deputy
 after appointment, alerts must reach the operator and appointed human deputy. The synthetic mailbox is
 not the human deputy and must not be represented as one. Suggested ways to induce each one:
 - a short-lived certificate in `certificates`;
-- a disk-fill file;
+- a disk-fill file, or a temporary configuration copy with a raised `disk_min_free_gb` and its own `state_file` (on the database's file system too);
 - stopping a backup timer;
 - stopping MariaDB;
 - a burst of requests to a route that returns 502;

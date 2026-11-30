@@ -42,8 +42,18 @@ DEFAULTS = {
     "state_file": "/var/lib/cya-monitor/state.json",
     "certificates": [],  # PEM certificate paths, e.g. the live certbot fullchain
     "certificate_days": 14,
-    "disks": ["/", "/var/lib/mysql"],
+    # Paths whose file systems are watched. An entry is a path, or an object with "path" and its own
+    # "min_free_percent" and/or "min_free_gb". A listed path that does not exist is itself a
+    # condition, so a wrong path never turns the check off silently.
+    "disks": ["/"],
+    # Also watch the file systems holding MariaDB's data directory and binary logs, as MariaDB
+    # reports them (`@@datadir`, `@@log_bin_basename`), whatever the distribution calls them.
+    "database_disks": True,
+    "database_dirs_query": ["mariadb", "--connect-timeout=5", "-N", "-B", "-e",
+                            "SELECT @@datadir, @@log_bin_basename"],
+    # Low when free space is under either threshold: a percentage alone scales badly to small disks.
     "disk_min_free_percent": 10,
+    "disk_min_free_gb": 2,
     # A service whose last successful run is older than this is stale (seconds).
     "stale_after": {"cya-backup-full.service": 26 * 3600, "cya-backup-binlog.service": 20 * 60},
     # A recurring job whose last run failed alerts until a run succeeds.
@@ -116,16 +126,79 @@ def certificate_conditions(config, at):
     return found
 
 
-def disk_conditions(config, at):
+def database_dirs(config, run=subprocess.run):
+    """The directories holding MariaDB's data and binary logs, as MariaDB reports them.
+
+    Empty when the lookup is off or fails: a database that cannot be queried is already its own
+    condition (`database`), so it is not reported twice.
+    """
+    if not config.get("database_disks"):
+        return []
+    try:
+        result = run(config["database_dirs_query"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    fields = result.stdout.strip().splitlines()[0].split("\t")
+    dirs = []
+    if fields and fields[0] and fields[0] != "NULL":
+        dirs.append(fields[0].rstrip("/") or "/")
+    if len(fields) > 1 and fields[1] and fields[1] != "NULL":
+        dirs.append(os.path.dirname(fields[1]) or "/")
+    return dirs
+
+
+def disk_entries(config, run=subprocess.run):
+    """(path, min percent, min GB) for each configured path, then the database's directories."""
+    entries = []
+    for item in config["disks"]:
+        if isinstance(item, dict):
+            entries.append(
+                (
+                    item["path"],
+                    item.get("min_free_percent", config["disk_min_free_percent"]),
+                    item.get("min_free_gb", config["disk_min_free_gb"]),
+                )
+            )
+        else:
+            entries.append((item, config["disk_min_free_percent"], config["disk_min_free_gb"]))
+    for path in database_dirs(config, run):
+        entries.append((path, config["disk_min_free_percent"], config["disk_min_free_gb"]))
+    return entries
+
+
+def disk_conditions(config, at, run=subprocess.run):
+    """{key: title} for each watched file system low on space, and each listed path that is missing.
+
+    A file system is reported once, under the first path that reaches it, with the strictest
+    thresholds of the paths that reach it.
+    """
     found = {}
-    for path in config["disks"]:
+    by_device = {}
+    configured = len(config["disks"])
+    for index, (path, min_percent, min_gb) in enumerate(disk_entries(config, run)):
         try:
+            device = os.stat(path).st_dev
             usage = shutil.disk_usage(path)
         except OSError:
-            continue  # a path not present on this host is not a condition
-        free = 100 * usage.free / usage.total
-        if free < config["disk_min_free_percent"]:
-            found[f"disk:{path}"] = f"Low disk space on {path}: {free:.1f}% free"
+            if index < configured:
+                found[f"disk-missing:{path}"] = (
+                    f"The watched disk path {path} does not exist, so its free space is not checked"
+                )
+            continue
+        if device in by_device:
+            first, percent, gb, _usage = by_device[device]
+            by_device[device] = (first, max(percent, min_percent), max(gb, min_gb), usage)
+        else:
+            by_device[device] = (path, min_percent, min_gb, usage)
+    for path, min_percent, min_gb, usage in by_device.values():
+        free_percent = 100 * usage.free / usage.total
+        free_gb = usage.free / 1024**3
+        if free_percent < min_percent or free_gb < min_gb:
+            found[f"disk:{path}"] = (
+                f"Low disk space on {path}: {free_percent:.1f}% free ({free_gb:.1f} GB)"
+            )
     return found
 
 
