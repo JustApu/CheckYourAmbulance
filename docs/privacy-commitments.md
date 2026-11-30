@@ -66,7 +66,7 @@ Each agency's data is visible and changeable only by that agency's own users. Re
 
 | Service | How it is scoped | Cross-organization denial test |
 |---|---|---|
-| Pages and administration screens | Organization from the signed-in user; objects looked up within it | Isolation suite: every route with an id (more than 70, read from the URL resolver) answers A's id exactly like a random id, refuses it, and changes none of A's rows; every route without an id shows none of A's ids or names |
+| Pages and administration screens | Organization from the signed-in user; objects looked up within it | Isolation suite: every route with an id (more than 70, read from the URL resolver) answers A's id exactly like a random id, refuses it, and changes none of A's rows (every organization-owned row's contents are compared before and after, not just counted); every route without an id shows none of A's ids or names |
 | JSON API, reads and writes | The same; commands receive the user's organization | Isolation suite: the same two walks; 13 writes that validate their body first get well-formed bodies and must answer `NOT_FOUND` |
 | Reports and exports (vehicle print, check history, paper entries, role history, kit library export, vehicle file export, fleet readiness) | The same; exports are audited in the user's organization | Isolation suite: the id walk covers print, histories and the vehicle file export; the no-id walk covers the kit library export, the templates and readiness |
 | Live updates: polled panels | Ordinary routes, scoped as above | Isolation suite (readiness panel, status panel, checklist, verification items, seal reads) |

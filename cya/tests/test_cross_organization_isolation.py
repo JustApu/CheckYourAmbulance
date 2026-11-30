@@ -11,6 +11,7 @@ automatically; a route whose parameter this test cannot fill with a real object 
 `test_every_path_parameter_is_known` until it is added here.
 """
 
+import hashlib
 import json
 import time
 from io import StringIO
@@ -137,14 +138,23 @@ def routes(resolver=None, prefix=""):
 
 
 def organization_rows(organization_id):
-    """Row counts of every organization-owned table, for one organization."""
-    counts = {}
+    """Every organization-owned table's rows for one organization: (count, digest of contents).
+
+    The digest covers every concrete field of every row, ordered by primary key, so an insert, a
+    delete or an in-place update of any of the organization's rows changes the snapshot.
+    """
+    snapshot = {}
     for model in apps.get_models():
         if any(f.name == "organization" for f in model._meta.get_fields()):
-            counts[model._meta.db_table] = model.objects.filter(
-                organization_id=organization_id
-            ).count()
-    return counts
+            fields = [f.attname for f in model._meta.concrete_fields]
+            rows = list(
+                model.objects.filter(organization_id=organization_id)
+                .order_by("pk")
+                .values_list(*fields)
+            )
+            digest = hashlib.sha256(repr(rows).encode()).hexdigest()
+            snapshot[model._meta.db_table] = (len(rows), digest)
+    return snapshot
 
 
 @override_settings(**real_collaborator_settings())
@@ -280,6 +290,17 @@ class CrossOrganizationIsolationTests(CrewUiCase):
         if response.get("Content-Type", "").startswith("application/json"):
             code = response.json().get("code")
         return response.status_code, code
+
+    def test_the_row_snapshot_detects_an_in_place_update(self):
+        """The "changes nothing" checks would catch an update that keeps the row count."""
+        from cya.checklists.models import Vehicle
+
+        before = organization_rows(self.org.pk)
+        Vehicle.objects.filter(pk=self.vehicle.pk).update(display_name="Synthetic changed name")
+        after = organization_rows(self.org.pk)
+        table = Vehicle._meta.db_table
+        self.assertEqual(after[table][0], before[table][0], "the count alone is unchanged")
+        self.assertNotEqual(after[table], before[table], "the snapshot sees the update")
 
     def test_another_agencys_ids_look_unknown_on_every_route_and_change_nothing(self):
         before = organization_rows(self.org.pk)
