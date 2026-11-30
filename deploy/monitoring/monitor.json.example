@@ -14,7 +14,9 @@
     "cya-notify-check-due.service",
     "cya-backup-full.service",
     "cya-backup-binlog.service",
-    "cya-mail-relay-export.service"
+    "cya-mail-relay-export.service",
+    "certbot.service",
+    "certbot-renew.service"
   ],
   "relay_max_age": 7200,
   "database_ping": ["mariadb-admin", "--connect-timeout=5", "ping"],
