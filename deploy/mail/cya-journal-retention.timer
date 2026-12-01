@@ -1,0 +1,12 @@
+# /etc/systemd/system/cya-journal-retention.timer (root, 0644)
+# Issue #339: daily forced rotation and vacuum (see cya-journal-retention.service).
+# Persistent=true runs a missed day's pass at the next boot.
+[Unit]
+Description=Daily journal rotation and vacuum (issue #339)
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

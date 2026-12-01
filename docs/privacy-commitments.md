@@ -1,6 +1,6 @@
 # Privacy commitments: what is in place and how it is verified
 
-Non-normative. Records, for [issue #333](https://github.com/JustApu/CheckYourAmbulance/issues/333), how the application meets the privacy commitments in the CheckYour Privacy Policy and Terms (CheckYourWebsite PR #13) that the current design already intends. The commitments that conflict with the approved SPEC or need new features are tracked separately (see [#324](https://github.com/JustApu/CheckYourAmbulance/issues/324)): offboarding (#335), backup expiry (#336), redaction (#337), the default mail relay (#338), and privacy operations (#339). `SPEC.md` remains authoritative.
+Non-normative. Records, for [issue #333](https://github.com/JustApu/CheckYourAmbulance/issues/333), how the application meets the privacy commitments in the CheckYour Privacy Policy and Terms (CheckYourWebsite PR #13) that the current design already intends. The commitments that conflict with the approved SPEC or need new features are tracked separately (see [#324](https://github.com/JustApu/CheckYourAmbulance/issues/324)): offboarding (#335), backup expiry (#336), redaction (#337), the default mail relay (#338), and privacy operations (#339, recorded in [privacy operations](privacy-operations.md)). `SPEC.md` remains authoritative.
 
 ## Google identity data
 

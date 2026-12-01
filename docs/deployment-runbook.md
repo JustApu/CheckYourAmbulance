@@ -716,6 +716,17 @@ not the human deputy and must not be represented as one. Suggested ways to induc
 - deleting the host copy;
 - stopping the proxy, as seen from both the probe host and the hosted monitor; confirm both deliver the outage and recovery to the operator and the configured deputy-role recipient defined above.
 
+## Mail-host log retention (issue #339)
+
+Every NOC-run mail host keeps no journal or rotated syslog entry older than 90 days (owner decision, 2026-11-30), with a size cap that preserves free space. That means the application host, which is also the default relay, and the website contact-form host. Mail logs hold envelope addresses and delivery status only, never message bodies. The policy and the privacy-request workflow are in [privacy operations](privacy-operations.md).
+
+1. Install [`deploy/mail/60-cya-retention.conf`](../deploy/mail/60-cya-retention.conf) as `/etc/systemd/journald.conf.d/60-cya-retention.conf` (root, 0644), then `systemctl restart systemd-journald`. Confirm with `systemd-analyze cat-config systemd/journald.conf`: the effective values are `Storage=persistent`, `MaxRetentionSec=87day`, `MaxFileSec=1day`, `SystemMaxUse=1G` and `SystemKeepFree=15%`.
+   Then install [`cya-journal-retention.service`](../deploy/mail/cya-journal-retention.service) and [`.timer`](../deploy/mail/cya-journal-retention.timer) in `/etc/systemd/system/` (root, 0644), run `systemctl daemon-reload` and `systemctl enable --now cya-journal-retention.timer`, then `systemctl start cya-journal-retention.service` once and check that it succeeded (`systemctl status`). journald rotates only when it writes and vacuums only archived files, so the timer's daily forced rotation and 87-day vacuum are what keep a quiet host's oldest entry under 90 days.
+2. Where rsyslog writes files (Rocky: `/var/log/maillog`, `/var/log/messages` and the others in `/etc/logrotate.d/rsyslog`), confirm `/etc/logrotate.conf` keeps `weekly` and `rotate 4` (about 5 weeks of files), add `maxage 82` to that block as a backstop, and check it with `logrotate -d /etc/logrotate.d/rsyslog`. Ubuntu 26.04 hosts are journal-only and need no logrotate change.
+3. Confirm the queue lifetimes: `postconf maximal_queue_lifetime bounce_queue_lifetime` prints `5d` for both.
+4. Confirm nothing logs content: `postconf -h header_checks body_checks always_bcc debug_peer_list` prints four empty lines, and OpenDKIM has no debug options. Then send one synthetic message and check that its journal lines (`journalctl -t postfix/cleanup -t postfix/smtp -t postfix/qmgr -t opendkim --since -10min`) hold only envelope keys (`from=`, `to=`, `relay=`, `status=`, `dsn=`, `size=`, `delay=`) and no subject or body.
+5. Record the check in the host evidence: the date, the effective values, and the oldest journal entry (`journalctl -q -o short-iso | head -1`), which must be less than 90 days old. Never paste addresses or log lines into GitHub. `systemctl list-timers cya-journal-retention.timer` shows the next run.
+
 ## Upgrade, failure and recovery
 
 Rehearse OS/database/app updates on the synthetic host first, review dependency
@@ -1366,6 +1377,8 @@ synthetic data and release `036d45c`. The installed files are in
    Make the
    journal persistent (Rocky keeps it in memory by default):
    `install -d -m 2755 -g systemd-journal /var/log/journal; systemctl restart systemd-journald`.
+   Then apply the [mail-host log retention](#mail-host-log-retention-issue-339) steps: this host
+   runs Postfix for operations alerts and the default relay.
 3. **Service identity and release.** `useradd --system --no-create-home --home-dir /srv/cya --shell /sbin/nologin cya`.
    Unpack the reviewed release (`git archive`) into a root-owned
    `/srv/cya/releases/<sha>/`, create `local/venv` with `python3.12 -m venv`, run
@@ -1670,7 +1683,8 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
        `main.cf.example`; its milter endpoint is `127.0.0.1:8891`, and
        `milter_default_action=tempfail` prevents unsigned mail when the signer
        is unavailable. OpenDKIM and Postfix may log envelope addresses and delivery status, but
-       must not log message bodies. Apply issue #339's 90-day maximum log retention to this host.
+       must not log message bodies. Apply the [mail-host log retention](#mail-host-log-retention-issue-339)
+       steps to this host.
     4. In DNS, merge the sending IP into the domain's existing SPF record; publish only one SPF
        TXT record for the domain. Publish the generated public key at
        `cya1._domainkey.<sending-domain>`. Add a DMARC TXT record at
