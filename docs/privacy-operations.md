@@ -18,18 +18,18 @@ Mailboxes that receive mail (the team inbox for the contact form, operator and d
 **What is logged.** Postfix logs, per message: a queue id, sender and recipient addresses, size, relay, delay and delivery status (`from=`, `to=`, `relay=`, `status=`, `dsn=`, `size=`, `delay=`). OpenDKIM logs signing results. Neither logs subjects or bodies. Keep it that way: never set `header_checks` or `body_checks` actions that log content (`WARN`, `INFO`), `always_bcc`, `debug_peer_list`, or OpenDKIM debug options on these hosts. The contact handler does not log the form contents or the sender's address (CheckYourWebsite PR #9).
 
 **Retention (owner decision, 2026-11-30).**
-- Persistent systemd journal: at most **90 days**, plus a size cap that preserves free space. Install [`deploy/mail/60-cya-retention.conf`](../deploy/mail/60-cya-retention.conf) as `/etc/systemd/journald.conf.d/60-cya-retention.conf`.
-- Rotated syslog files, where the host writes them (Rocky writes `/var/log/maillog` and `/var/log/messages` through rsyslog; Ubuntu 26.04 is journal-only): at most **90 days**, with `maxage 90` in the rsyslog logrotate block.
+- Persistent systemd journal: no entry older than **90 days**, plus a size cap that preserves free space. Install [`deploy/mail/60-cya-retention.conf`](../deploy/mail/60-cya-retention.conf) as `/etc/systemd/journald.conf.d/60-cya-retention.conf`. journald deletes whole archived files and checks when it rotates, so an entry can outlive `MaxRetentionSec` by up to a file period plus one rotation; the drop-in uses `MaxRetentionSec=88day` with daily files (`MaxFileSec=1day`) so the oldest entry stays under 90 days ([journald.conf](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html#MaxRetentionSec=)).
+- Rotated syslog files, where the host writes them (Rocky writes `/var/log/maillog` and `/var/log/messages` through rsyslog; Ubuntu 26.04 is journal-only): no entry older than **90 days**. Rocky rotates these weekly and keeps 4 old files (`weekly`, `rotate 4` in `/etc/logrotate.conf`), so the oldest entry is about 5 weeks old. `maxage 82` in the rsyslog logrotate block is a backstop if the rotation count is raised: a rotated file is removed 82 days after its last write, and it holds at most a week of entries.
 - Mail queue: undelivered mail and bounces expire after **5 days** (`maximal_queue_lifetime` and `bounce_queue_lifetime`, already in [`main.cf.example`](../deploy/mail/main.cf.example)).
 - This is separate from the five-year default discussed for agency records, and from backup retention (SPEC DEP-8).
 
 Steps and verification commands: the runbook's [mail-host log retention](deployment-runbook.md#mail-host-log-retention-issue-339).
 
-**Verified on the test hosts, 2026-12-01 UTC.** Both hosts had persistent journals of about 240 MB, no retention limit, and Postfix queue lifetimes of 5 days. After the change, `systemd-analyze cat-config systemd/journald.conf` shows `Storage=persistent`, `MaxRetentionSec=90day`, `MaxFileSec=1week`, `SystemMaxUse=1G` and `SystemKeepFree=15%` on both. On the Rocky host, `logrotate -d` accepts `maxage 90` for the rsyslog files. In the last 30 days of Postfix, OpenDKIM and contact-handler logs on both hosts, only envelope keys appear, and no line contains a subject or body. Neither host has `header_checks`, `body_checks`, `always_bcc` or `debug_peer_list` set. The oldest journal entries (2026-11-02 and 2026-11-09) were still inside 90 days, so nothing was deleted yet.
+**Verified on the test hosts, 2026-12-01 UTC.** Both hosts had persistent journals of about 240 MB, no retention limit, and Postfix queue lifetimes of 5 days. After the change, `systemd-analyze cat-config systemd/journald.conf` shows `Storage=persistent`, `MaxRetentionSec=88day`, `MaxFileSec=1day`, `SystemMaxUse=1G` and `SystemKeepFree=15%` on both (first applied with 90 days and weekly files, tightened the same day after review). On the Rocky host, `logrotate -d` accepts `maxage 82` for the rsyslog files, and `/etc/logrotate.conf` has `weekly` and `rotate 4`. In the last 30 days of Postfix, OpenDKIM and contact-handler logs on both hosts, only envelope keys appear, and no line contains a subject or body. Neither host has `header_checks`, `body_checks`, `always_bcc` or `debug_peer_list` set. The oldest journal entries (2026-11-02 and 2026-11-09) were still inside 90 days, so nothing was deleted yet.
 
 ## Privacy requests
 
-The Privacy Policy says that agency users direct requests about agency records to their agency administrator, that anyone may send a privacy request to NOC Services through the CheckYour contact form, and that NOC Services verifies and responds to requests and provides an appeal process as required by law.
+**What the Privacy Policy commits to.** Agency users direct requests about agency records to their agency administrator. Anyone may send a privacy request to NOC Services through the CheckYour contact form. NOC Services will "verify and respond to requests and provide an appeal process as required by law". In attributed agency history, corrections are new entries and the originals remain. Nothing below adds to those commitments.
 
 **Roles.**
 
@@ -39,7 +39,7 @@ The Privacy Policy says that agency users direct requests about agency records t
 | Agency administrator | Each agency's designated administrator | Decides requests about that agency's records, and acts on them with the agency's own tools (user and role administration, reports) |
 | Operator | Whoever runs the hosts | Carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
 
-**Steps.**
+**Proposed working procedure (not yet approved by the owner; see [open questions](#open-questions-saved-for-later)).** The steps below are a proposal for how to meet the Policy. They are not adopted practice and not a commitment to requesters.
 1. **Receive.** A request arrives through the contact form (email to the team inbox), or an agency administrator forwards one. Log it the same day: date received, requester, channel, request type, and the agency if one is involved. Keep the log outside the application and outside GitHub.
 2. **Sort.** Decide whose data it is:
    - *Agency records* (vehicles, checks, deficiencies, explanations, audit history, and the user's role history within an agency): the agency controls these. Refer the requester to their agency administrator and tell the administrator, unless the request is the administrator's own. NOC Services acts on agency records only at the agency's direction or as required by law.
@@ -56,7 +56,7 @@ The Privacy Policy says that agency users direct requests about agency records t
 6. **Appeal.** The requester replies to say they disagree. Someone other than the person who made the first decision reviews it where possible, and replies with the result and, where the law requires, how to contact the relevant authority.
 7. **Close.** Record the outcome and dates in the request log. Keep the log only as long as needed to show the request was handled.
 
-**Response times and appeals.** The Privacy Policy sets no fixed deadline: NOC Services verifies and responds to requests and provides an appeal process "as required by law". Answer each request within the period set by the law that applies to that requester, and offer the appeal in every refusal. For prohibited information entered by mistake, the Policy and Terms say there is no promised response deadline.
+**Response times and appeals.** The Privacy Policy sets no fixed deadline. NOC Services verifies, responds and provides an appeal process "as required by law", so the deadline and the appeal follow the law that applies to each requester. For prohibited information entered by mistake, the Policy and Terms promise no response deadline.
 
 ## Provider inventory
 
@@ -78,6 +78,7 @@ The Privacy Policy names providers by function only and says provider identities
 ## Open questions (saved for later)
 
 Not answered by the Privacy Policy or Terms; to be settled with the owner later:
+- Whether to adopt the proposed working procedure above as written. That covers same-day logging, verifying by replying to the address involved, appeal review by a second person where possible, and deleting correspondence unless a lawful retention need applies.
 - Who at NOC Services handles privacy requests day to day, and who reviews appeals.
 - Internal targets for acknowledging and answering a request, within what the law requires.
 - Where the request log is kept.
