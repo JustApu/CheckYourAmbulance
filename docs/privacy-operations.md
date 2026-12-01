@@ -2,7 +2,7 @@
 
 Non-normative. Records, for [issue #339](https://github.com/JustApu/CheckYourAmbulance/issues/339), how NOC Services operates the privacy commitments in the CheckYour Privacy Policy (CheckYourWebsite `privacy.html`, last updated December 1, 2026) that are operational rather than application features. `SPEC.md` remains authoritative; application-side commitments are in [privacy commitments](privacy-commitments.md).
 
-Items marked **Owner decision needed** are not decided. Do not fill them in from this document's wording.
+Where the Privacy Policy or Terms of Service answer a question, this document follows them (owner direction, 2026-12-01). What they leave open is listed under [open questions](#open-questions-saved-for-later); do not fill those in from this document's wording.
 
 ## Mail logs and queues
 
@@ -35,7 +35,7 @@ The Privacy Policy says that agency users direct requests about agency records t
 
 | Role | Who | Does |
 |---|---|---|
-| Privacy contact | NOC Services (the owner, or whoever the owner names) | Receives requests from the contact form, verifies the requester, decides and replies, keeps the request log |
+| Privacy contact | NOC Services Corp., reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Receives requests from the contact form, verifies the requester, decides and replies, keeps the request log |
 | Agency administrator | Each agency's designated administrator | Decides requests about that agency's records, and acts on them with the agency's own tools (user and role administration, reports) |
 | Operator | Whoever runs the hosts | Carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
 
@@ -56,10 +56,7 @@ The Privacy Policy says that agency users direct requests about agency records t
 6. **Appeal.** The requester replies to say they disagree. Someone other than the person who made the first decision reviews it where possible, and replies with the result and, where the law requires, how to contact the relevant authority.
 7. **Close.** Record the outcome and dates in the request log. Keep the log only as long as needed to show the request was handled.
 
-**Owner decision needed.**
-- Who the privacy contact is (a named person or role), and who reviews appeals.
-- Response-time targets: when a request is acknowledged and when it is answered. The Privacy Policy promises only "as required by law"; the targets must meet the laws that apply to each requester.
-- Where the request log is kept.
+**Response times and appeals.** The Privacy Policy sets no fixed deadline: NOC Services verifies and responds to requests and provides an appeal process "as required by law". Answer each request within the period set by the law that applies to that requester, and offer the appeal in every refusal. For prohibited information entered by mistake, the Policy and Terms say there is no promised response deadline.
 
 ## Provider inventory
 
@@ -68,12 +65,20 @@ The Privacy Policy names these provider functions: identity and authentication, 
 | Function | Provider | Data it handles | Where | Status |
 |---|---|---|---|---|
 | Sign-in (identity) | Google (OpenID Connect) | Stable account id, email, display name, hosted domain at sign-in; scopes `openid email profile` only | Google's infrastructure | In use |
-| Application hosting | Not chosen (M6) | Everything the application stores, its logs, mail logs and queue (the app host is also the default relay) | **Owner decision needed** (M6 host choice) | Test hosts only |
-| Website hosting | Interim host run by NOC Services; Cloudflare Pages is the intended later host | Website access logs; contact-form messages in transit | **Owner decision needed** (record the interim host's provider and region) | Interim |
-| Backup storage | Backblaze B2 (#328) | Encrypted database backups and binary logs (DEP-7: separate account, write-only operator key) | **Owner decision needed** (bucket region) | Not yet in use; bucket not created |
-| Uptime monitoring | A hosted uptime monitor (runbook, operations alerts) plus the probe on an agency-controlled host | The site address, response status and timing; operator and deputy alert addresses | **Owner decision needed** (which service) | Not chosen |
+| Application hosting | Not chosen (M6) | Everything the application stores, its logs, mail logs and queue (the app host is also the default relay) | United States, and wherever the provider operates (Privacy Policy) | Test hosts only; provider not chosen |
+| Website hosting | Interim host run by NOC Services; Cloudflare Pages is the intended later host | Website access logs; contact-form messages in transit | United States, and wherever the provider operates (Privacy Policy) | Interim |
+| Backup storage | Backblaze B2 (#328) | Encrypted database backups and binary logs (DEP-7: separate account, write-only operator key) | United States, and wherever the provider operates (Privacy Policy) | Not yet in use; bucket not created |
+| Uptime monitoring | A hosted uptime monitor (runbook, operations alerts) plus the probe on an agency-controlled host | The site address, response status and timing; operator and deputy alert addresses | United States, and wherever the provider operates (Privacy Policy) | Not chosen |
 | Email delivery (application) | NOC Services' own MTA on the app host (default, #338); an agency's own relay if it saves one | Recipient addresses and the fixed notification text; mail logs as above | The app host; the agency's relay where it chose one | Default path on test host |
-| Email delivery and mailboxes (team inbox, contact form, alert mailboxes) | **Owner decision needed** (record the mailbox provider) | Contact-form messages and replies; alert mail | Provider's infrastructure | In use |
+| Email delivery and mailboxes (team inbox, contact form, alert mailboxes) | Not named here (the Privacy Policy describes providers by function) | Contact-form messages and replies; alert mail | United States, and wherever the provider operates (Privacy Policy) | In use |
 | DNS | Cloudflare | Domain names and mail-authentication records (SPF, DKIM, DMARC); no personal data | Cloudflare's network | In use |
 
-**Owner decision needed.** Name the hosting provider and region when M6 chooses it; the uptime monitor; the B2 bucket region; and the mailbox provider. Then confirm the Privacy Policy's provider paragraph still matches.
+The Privacy Policy names providers by function only and says provider identities and processing locations may change, so a provider change needs no Policy edit unless it adds a new function or a new kind of data.
+
+## Open questions (saved for later)
+
+Not answered by the Privacy Policy or Terms; to be settled with the owner later:
+- Who at NOC Services handles privacy requests day to day, and who reviews appeals.
+- Internal targets for acknowledging and answering a request, within what the law requires.
+- Where the request log is kept.
+- Provider names to record here: the M6 application host and its region, the interim website host, the uptime monitor, the B2 bucket region, and the mailbox provider.
