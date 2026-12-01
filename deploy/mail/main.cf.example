@@ -1,5 +1,6 @@
 # Check Your Ambulance app-host sending-only MTA (issue #338).
-# Review the replacement values and validate with `postfix check` before reload.
+# Reference settings to apply to Ubuntu's package-installed main.cf with
+# `postconf -e`; do not replace the package file with this snippet.
 
 myhostname = __MAIL_FQDN__
 myorigin = __SENDING_DOMAIN__
@@ -20,7 +21,7 @@ smtp_tls_security_level = may
 smtp_tls_loglevel = 1
 
 # Sign mail with OpenDKIM. Fail closed while the signer is unavailable.
-smtpd_milters = inet:localhost:8891
+smtpd_milters = inet:127.0.0.1:8891
 non_smtpd_milters = $smtpd_milters
 milter_default_action = tempfail
 milter_protocol = 6

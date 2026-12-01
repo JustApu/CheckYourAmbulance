@@ -9,12 +9,15 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 
-
 SETTINGS_FILE = Path(settings.BASE_DIR) / "cya" / "settings.py"
 
 
 def load_settings(mail_default_from):
-    environment = {"CYA_SECRET_KEY": "synthetic-test-secret"}
+    environment = {
+        "CYA_SECRET_KEY": "synthetic-test-secret",
+        "CYA_DB_USER": "synthetic-test-user",
+        "CYA_DB_PASSWORD": "synthetic-test-password",
+    }
     if mail_default_from is not None:
         environment["CYA_MAIL_DEFAULT_FROM"] = mail_default_from
     with mock.patch.dict(os.environ, environment, clear=True):

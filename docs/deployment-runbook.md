@@ -1632,11 +1632,15 @@ CI tests both. The application suite's version check accepts exactly those two v
        to the mail FQDN, and ensure the FQDN resolves back to that IP. Confirm IPv4 and IPv6
        behavior separately; the current Ubuntu profile is IPv4-only. Do not publish an IPv6 SPF
        address unless a later host is configured and verified to send over IPv6.
-    2. Install [`deploy/mail/main.cf.example`](../deploy/mail/main.cf.example) as
-       `/etc/postfix/main.cf`, replacing `__MAIL_FQDN__` and `__SENDING_DOMAIN__`. It binds the
-       SMTP listener to IPv4 loopback, authorizes only loopback clients, uses opportunistic TLS
-       for outbound delivery and permits up to 100 client connections and 60 messages per 60
-       seconds. The message limit is shared across all loopback app submissions; the app's
+    2. Preserve Ubuntu's package-installed `/etc/postfix/main.cf`; do not replace it with the
+       example, because the package file contains useful defaults such as `smtp_tls_CAfile`.
+       Back it up, then apply each setting in
+       [`deploy/mail/main.cf.example`](../deploy/mail/main.cf.example) with
+       `postconf -e 'name = value'`, replacing `__MAIL_FQDN__` and `__SENDING_DOMAIN__`.
+       This binds the SMTP listener to IPv4 loopback, authorizes only loopback clients, uses
+       opportunistic TLS for outbound delivery and permits up to 100 client connections and 60
+       messages per 60 seconds. The message limit is shared across all loopback app
+       submissions; the app's
        `--limit 50` applies separately to each active organization, so a multi-organization pass
        can exceed this Postfix cap. Tune the cap to expected per-minute delivery volume and monitor
        deferred submissions. The queue expires after five days. Empty
@@ -1656,7 +1660,8 @@ CI tests both. The application suite's version check accepts exactly those two v
        `opendkim:opendkim`. Configure OpenDKIM from
        [`deploy/mail/opendkim.conf.example`](../deploy/mail/opendkim.conf.example), verifying the
        key path and `UserID` against the installed package. Add the milter lines from
-       `main.cf.example`; `milter_default_action=tempfail` prevents unsigned mail when the signer
+       `main.cf.example`; its milter endpoint is `127.0.0.1:8891`, and
+       `milter_default_action=tempfail` prevents unsigned mail when the signer
        is unavailable. OpenDKIM and Postfix may log envelope addresses and delivery status, but
        must not log message bodies. Apply issue #339's 90-day maximum log retention to this host.
     4. In DNS, merge the sending IP into the domain's existing SPF record; publish only one SPF
