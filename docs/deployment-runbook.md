@@ -284,7 +284,7 @@ computes it for existing rows while adding the column, which rebuilds that table
 table or data changes. In the Rocky rehearsal on MariaDB 10.11.18 with 160,500 projection
 rows (NFS-backed disk): apply 33 s (27–30 s without command start-up), reversal to 0013 4 s,
 reapply 27 s; every row's digest matched `SHA2(facts, 256)`. It was not rehearsed at that
-scale on 11.8; CI applies and reverses it on both versions. Keep traffic stopped as for
+scale on 11.8; CI applied and reversed it on both versions while both were supported, and does so on 11.8 now. Keep traffic stopped as for
 every schema change. No projection rebuild is needed afterwards.
 
 Migration `cya_checks.0024_link_drop_single_column_fks` ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278),
@@ -301,7 +301,7 @@ whole table to build each index and check each key. In the Ubuntu rehearsal on M
 when the keys and the indexes were dropped in two statements):
 apply 9.6 s (4.9 s when repeated), reversal to 0023 22.3 s; the table went from 13 indexes
 to 9 and its index size from 186.9 MB to 139.5 MB, with data unchanged at 31.6 MB. It was
-not rehearsed at that scale on 10.11; on both versions CI builds the schema with it and
+not rehearsed at that scale on 10.11, which is no longer supported; CI builds the schema with it on 11.8 and
 `test_link_reference_keys` reverses and reapplies it on an empty table. Keep
 traffic stopped as for every schema change, and record the times from a rehearsal on a copy.
 `cya_checks.0025` and `cya_core.0007` change only the ID defaults of the rows a check save
