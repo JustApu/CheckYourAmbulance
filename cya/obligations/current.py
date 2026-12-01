@@ -804,7 +804,7 @@ def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=Fa
     return result
 
 
-def current_states(organization_id, vehicle_ids, instant):
+def current_states(organization_id, vehicle_ids, instant, *, item_ids=None):
     """{vehicle id: [(facts, state at instant), ...]} for the window, or None like current_rows.
 
     The rows, their order and every fallback are current_rows' own; each state equals
@@ -814,10 +814,10 @@ def current_states(organization_id, vehicle_ids, instant):
     and the status and activity events that apply to it, until the next instant of its evidence
     (state_validity). The facts given back are the stored ones, without the read's status and
     activity attached; replayed rows are evaluated as current_rows would give them, and are
-    never cached.
+    never cached. With item_ids, only those items' rows, as for current_rows (issue #347).
     """
     vehicle_ids = [str(v) for v in vehicle_ids]
-    read = _current_read(organization_id, vehicle_ids, instant)
+    read = _current_read(organization_id, vehicle_ids, instant, item_ids=item_ids)
     if read is None:
         return None
     rows, selected, newer, stored, replayed, timelines, activity_timelines = read

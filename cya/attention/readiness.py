@@ -17,7 +17,10 @@ Bounds (owner decision 2026-11-01: a small fleet first): at most VEHICLE_LIMIT v
 DEFICIENCY_LIMIT deficiencies per vehicle, each with an explicit `truncated` flag. The obligation
 evidence of every listed vehicle comes from one page read (current_rows now, or
 load_projection_histories for explicit as_of and missing-cache fallback), whose query count does
-not depend on the number of vehicles; past its row bound the picture is refused rather than cut. The status, the bounded deficiency list and the bounded list of
+not depend on the number of vehicles. Past its row bound the page is read vehicle by vehicle,
+and a vehicle still past it in parts of its items (issue #347), so nothing is cut and an
+accepted configuration is not refused; only one item that alone passes the bound still is.
+The status, the bounded deficiency list and the bounded list of
 suspensions in force are still read per vehicle (a few queries each); the listed deficiencies'
 events, the age rule and the suspension labels are read once for the page, so the query count does
 not grow with the number of deficiencies or with the suspension history.
@@ -37,8 +40,14 @@ from cya.deficiencies.acknowledgement import acknowledgement_status
 from cya.deficiencies.models import CheckSuspension, Deficiency, DeficiencyEvent
 from cya.deficiencies.service import DeficiencyError
 from cya.deficiencies.transitions import ACTIVE_STATUSES, AWAITING_EXTERNAL_DEPENDENCY
+from cya.obligations.current import current_states, window_item_ids
 from cya.obligations.history import replay_checks
-from cya.obligations.projections import load_projection_histories
+from cya.obligations.projections import (
+    ProjectionBoundExceeded,
+    load_projection_histories,
+    load_projection_history,
+    read_in_parts,
+)
 from cya.obligations.requirements import CARRY_OVER
 from cya.obligations.state import State, aware, rebuild_vehicle_projection
 from cya.operations.status import status_at
@@ -186,23 +195,20 @@ def _current_obligations(organization_id, at, facts, collect=None, states=None):
     return counts, progress
 
 
-def _obligations(organization_id, vehicle_id, at, history, collect=None):
-    """RPT-7 counts and inspection progress for one vehicle's window, from its history."""
+def _history_part(vehicle_id, at, history):
+    """What one history of a vehicle (all of its window, or some items) adds to its counts.
+
+    (states, waiver rule per determination, Unable obligations, {chain root: (invalidated,
+    superseded)}, (invalidated, superseded) determinations). Chains are keyed by root so that a
+    chain two parts both link is counted once (issue #347).
+    """
     start, end = at - WINDOW_BACK, at + WINDOW_AHEAD
     states = rebuild_vehicle_projection(history, vehicle_id, at, start, end)
-    if collect is not None:
-        collect.extend(states)
-    counts = dict.fromkeys((key for key, _label in CATEGORIES), 0)
     window = {s.obligation.id for s in states}
-
     waived = {s.evidence_id for s in states if s.state == State.WAIVED}
     rule_of = {d.id: d.rule.id for d in history.determinations if d.id in waived and d.rule}
-    carry = _carry_over_rules(organization_id, set(rule_of.values()))
     linked, _facts = replay_checks(history, at)
     unable = {c.obligation_id for c in linked if c.outcome == "UNABLE_TO_INSPECT"}
-
-    counts, progress = _count_states(states, unable, rule_of, carry)
-
     # Invalidated and superseded checks linked to this window's obligations (a whole chain
     # withdrawn, or entries a correction replaced), and withdrawn or replaced determinations.
     root_of = {r.snapshot.id: r.snapshot.root_id for r in history.check_records}
@@ -211,19 +217,127 @@ def _obligations(organization_id, vehicle_id, at, history, collect=None):
         for link in history.check_links
         if link.obligation_id in window and aware(link.recorded_at) <= at
     }
-    for chain in effective_checks(
-        (r.snapshot for r in history.check_records), history.check_decisions, as_of=at
-    ):
-        if chain.root_id in roots:
-            counts["INVALIDATED"] += int(chain.invalidated)
-            counts["SUPERSEDED"] += len(chain.superseded_ids)
+    chains = {
+        chain.root_id: (int(chain.invalidated), len(chain.superseded_ids))
+        for chain in effective_checks(
+            (r.snapshot for r in history.check_records), history.check_decisions, as_of=at
+        )
+        if chain.root_id in roots
+    }
+    invalidated = superseded = 0
     for determination in history.determinations:
         if determination.obligation_id in window and determination.recorded_at <= at:
             if determination.determination_type == "INVALIDATED":
-                counts["INVALIDATED"] += 1
+                invalidated += 1
             elif determination.determination_type == "SUPERSEDED":
-                counts["SUPERSEDED"] += 1
+                superseded += 1
+    return states, rule_of, unable, chains, (invalidated, superseded)
+
+
+def _obligations(organization_id, vehicle_id, at, history, collect=None):
+    """RPT-7 counts and inspection progress for one vehicle's window, from its history."""
+    return _obligations_in_parts(organization_id, vehicle_id, at, [history], collect)
+
+
+def _obligations_in_parts(organization_id, vehicle_id, at, histories, collect=None):
+    """_obligations over several histories of one vehicle, one per part of its items.
+
+    For a window past the row bound (issue #347): the parts' obligations are disjoint, and a
+    check chain is counted once however many parts link it.
+    """
+    states, rule_of, unable, chains = [], {}, set(), {}
+    invalidated = superseded = 0
+    for history in histories:
+        part = _history_part(vehicle_id, at, history)
+        states.extend(part[0])
+        rule_of.update(part[1])
+        unable |= part[2]
+        chains.update(part[3])
+        invalidated += part[4][0]
+        superseded += part[4][1]
+    if collect is not None:
+        collect.extend(states)
+    carry = _carry_over_rules(organization_id, set(rule_of.values()))
+    counts, progress = _count_states(states, unable, rule_of, carry)
+    counts["INVALIDATED"] += sum(v[0] for v in chains.values()) + invalidated
+    counts["SUPERSEDED"] += sum(v[1] for v in chains.values()) + superseded
     return counts, progress
+
+
+class _NotCurrent(Exception):
+    """The current projection cannot serve a read: the page falls back to the histories."""
+
+
+def _read(organization_id, vehicle_ids, at, current, item_ids=None):
+    """{vehicle id: [(facts, state), ...]} from the current projection, or {vehicle id: history}.
+
+    Raises _NotCurrent when the current projection cannot serve the read, and
+    ProjectionBoundExceeded past the row bound. item_ids is for one vehicle only.
+    """
+    if current:
+        found = current_states(organization_id, vehicle_ids, at, item_ids=item_ids)
+        if found is None:
+            raise _NotCurrent
+        return found
+    if item_ids is None:
+        return load_projection_histories(
+            vehicle_ids,
+            at,
+            organization_id=organization_id,
+            start=at - WINDOW_BACK,
+            end=at + WINDOW_AHEAD,
+        )
+    (vehicle_id,) = vehicle_ids
+    return {
+        vehicle_id: load_projection_history(
+            vehicle_id,
+            at,
+            organization_id=organization_id,
+            start=at - WINDOW_BACK,
+            end=at + WINDOW_AHEAD,
+            item_ids=item_ids,
+        )
+    }
+
+
+def _parts_by_vehicle(organization_id, vehicle_ids, at, current):
+    """{vehicle id: [part, ...]}: one page read, or past the row bound smaller reads (#347).
+
+    The page is read in one go (its query count does not grow with the vehicles). If that
+    passes the bound, each vehicle is read alone, and a vehicle that still passes it is read in
+    parts of its window's items (read_in_parts). Each part is a current read's [(facts, state)]
+    or a history.
+    """
+    try:
+        found = _read(organization_id, vehicle_ids, at, current)
+        return {v: [found[v]] for v in vehicle_ids}
+    except ProjectionBoundExceeded:
+        pass
+    result = {}
+    for vehicle_id in vehicle_ids:
+        try:
+            result[vehicle_id] = [_read(organization_id, [vehicle_id], at, current)[vehicle_id]]
+            continue
+        except ProjectionBoundExceeded:
+            pass
+
+        def read(part, vehicle_id=vehicle_id):
+            return _read(organization_id, [vehicle_id], at, current, item_ids=part)[vehicle_id]
+
+        items = window_item_ids(organization_id, vehicle_id, at)
+        result[vehicle_id] = list(read_in_parts(read, items))
+    return result
+
+
+def _page_obligations(organization_id, vehicle_ids, at, current):
+    """(parts by vehicle, whether they are current reads): the current projection when it serves
+    every read, else the immutable histories, as before issue #347."""
+    if current:
+        try:
+            return _parts_by_vehicle(organization_id, vehicle_ids, at, True), True
+        except _NotCurrent:
+            pass
+    return _parts_by_vehicle(organization_id, vehicle_ids, at, False), False
 
 
 def _active_deficiencies(organization_id, vehicle_id, at):
@@ -381,38 +495,31 @@ def fleet_readiness(organization_id, *, as_of=None, now):
     suspensions = _suspension_rows(
         organization_id, [row for rows in in_force.values() for row in rows[:SUSPENSION_LIMIT]]
     )
-    cached = None
-    if as_of is None:
-        from cya.obligations.current import current_states
-
-        # Each row's facts with its state at `at`; unchanged rows reuse their evaluated state
-        # while it cannot change (issue #278 Part I).
-        cached = current_states(organization_id, [str(v.pk) for v in listed], at)
-    histories = None
-    if cached is None:
-        histories = load_projection_histories(
-            [str(v.pk) for v in listed],
-            at,
-            organization_id=organization_id,
-            start=at - WINDOW_BACK,
-            end=at + WINDOW_AHEAD,
-        )
+    # Now: each row's facts with its state at `at` from the current projection; unchanged rows
+    # reuse their evaluated state while it cannot change (issue #278 Part I). As of an instant,
+    # or when that projection cannot serve the page: the immutable histories. Past the row
+    # bound, smaller reads (issue #347).
+    parts, current = _page_obligations(
+        organization_id, [str(v.pk) for v in listed], at, as_of is None
+    )
     result, visible = [], []
     for vehicle in listed:
         vehicle_id = str(vehicle.pk)
         status = status_at(organization_id, vehicle_id, at)
         states = []
-        counts, progress = (
-            _current_obligations(
+        if current:
+            pairs = [pair for part in parts[vehicle_id] for pair in part]
+            counts, progress = _current_obligations(
                 organization_id,
                 at,
-                [facts for facts, _state in cached[vehicle_id]],
+                [row_facts for row_facts, _state in pairs],
                 states,
-                [state for _facts, state in cached[vehicle_id]],
+                [state for _row_facts, state in pairs],
             )
-            if cached is not None
-            else _obligations(organization_id, vehicle_id, at, histories[vehicle_id], states)
-        )
+        else:
+            counts, progress = _obligations_in_parts(
+                organization_id, vehicle_id, at, parts[vehicle_id], states
+            )
         visible.append((states, counts))
         rows = listed_rows[vehicle_id]
         shown = [facts[str(row.pk)] for row in rows[:DEFICIENCY_LIMIT]]
@@ -440,6 +547,6 @@ def fleet_readiness(organization_id, *, as_of=None, now):
         )
     # RPT-5a (issue #80): one page-wide read for the later-satisfaction source, then Overdue
     # and Missed are adjusted in each vehicle's counts (the same dict the picture holds).
-    apply_rpt5a(organization_id, at, visible, current=cached is not None)
+    apply_rpt5a(organization_id, at, visible, current=current)
     totals = {code: sum(v.counts[code] for v in result) for code, _label in CATEGORIES}
     return FleetReadiness(at, at - WINDOW_BACK, at + WINDOW_AHEAD, result, truncated, totals)

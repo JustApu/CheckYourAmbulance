@@ -419,6 +419,94 @@ class BoundsAndHistoryTests(ReadinessCase):
             self.picture(as_of=self.clock.now.replace(tzinfo=None))
 
 
+class RowBoundTests(ReadinessCase):
+    """Issue #347: past the row bound the picture is read in smaller reads and is the same."""
+
+    def setUp(self):
+        super().setUp()
+        self.into_window()
+        self.record(self.suction)
+        bad = self.record(self.masks, quantity=6).body["check_id"]
+        invalidate_chain(check_id=bad, explanation="Synthetic reason.", **self.context(self.admin))
+        self.failed(self.kit_item, kit_id=self.reference)
+        # The next day's window: yesterday's unrecorded rows are Overdue (RPT-5a reads them).
+        self.clock.set(self.clock.now + timedelta(days=1, hours=2))
+
+    def bound(self, rows):
+        from contextlib import ExitStack
+
+        from cya.attention import readiness_counts
+        from cya.obligations import current, projections
+
+        stack = ExitStack()
+        for module in (projections, current, readiness_counts):
+            stack.enter_context(mock.patch.object(module, "MAX_ROWS", rows))
+        return stack
+
+    def smallest(self, **kw):
+        """(the smallest bound the picture fits, that picture), below the page read's need."""
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        for rows in range(1, 400):
+            with self.bound(rows):
+                try:
+                    picture = self.picture(**kw)
+                except ProjectionBoundExceeded:
+                    continue
+                ids = [v.vehicle_id for v in picture.vehicles]
+                with self.assertRaises(ProjectionBoundExceeded, msg="the page must pass it"):
+                    readiness._read(str(self.org.pk), ids, self.clock.now, "as_of" not in kw)
+            return rows, picture
+        self.fail("no bound below 400 rows fits the picture")
+
+    def test_a_page_past_the_bound_gives_the_same_picture(self):
+        expected = self.picture()
+        self.assertGreater(expected.totals["OVERDUE"] + expected.totals["MISSED"], 0)
+        self.assertGreater(expected.totals["INVALIDATED"], 0)
+        _rows, picture = self.smallest()
+        self.assertEqual(picture, expected)
+
+    def test_an_as_of_page_past_the_bound_gives_the_same_picture(self):
+        now = self.clock.now
+        expected = self.picture(as_of=now)
+        _rows, picture = self.smallest(as_of=now)
+        self.assertEqual(picture, expected)
+
+    def test_without_the_current_projection_the_page_reads_histories_in_parts(self):
+        expected = self.picture(as_of=self.clock.now)
+        rows, _picture = self.smallest(as_of=self.clock.now)
+        with self.bound(rows), mock.patch.object(readiness, "current_states", return_value=None):
+            picture = self.picture()
+        self.assertEqual(picture.vehicles, expected.vehicles)
+
+    def test_one_item_past_the_bound_is_still_refused(self):
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        rows, _picture = self.smallest()
+        with self.bound(rows - 1), self.assertRaises(ProjectionBoundExceeded):
+            self.picture()
+
+    def test_rpt5a_candidates_past_the_bound_are_read_per_vehicle_then_per_item(self):
+        from cya.attention import readiness_counts
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        expected = self.picture()
+        self.assertGreater(expected.totals["OVERDUE"] + expected.totals["MISSED"], 0)
+        real = readiness_counts._ids_after
+        calls = []
+
+        def capped(organization_id, at, vehicles, after, item_ids=None):
+            calls.append((len(vehicles), item_ids))
+            if item_ids is None or len(item_ids) > 1:
+                raise ProjectionBoundExceeded("synthetic")
+            return real(organization_id, at, vehicles, after, item_ids=item_ids)
+
+        with mock.patch.object(readiness_counts, "_ids_after", side_effect=capped):
+            self.assertEqual(self.picture(), expected)
+        self.assertTrue(any(n == 1 and items is None for n, items in calls))
+        self.assertTrue(any(items is not None and len(items) == 1 for _n, items in calls))
+
+
 class ReadinessHttpTests(CrewUiCase):
     URL = "/api/v1/fleet-readiness"
 

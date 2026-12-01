@@ -79,6 +79,28 @@ def _bounded(rows, limit=None):
     return result
 
 
+def read_in_parts(read, items):
+    """read(part) for parts of `items`, halving any part that passes the row bound (issue #347).
+
+    For readers whose result for some items is the whole read's for those items (each key's
+    state depends on its own obligations alone, issue #278): the caller combines the parts.
+    The parts are disjoint and together cover `items`. One item that alone passes the bound is
+    refused as the whole read was.
+    """
+    pending = [list(items)]
+    while pending:
+        part = pending.pop()
+        try:
+            result = read(frozenset(part))
+        except ProjectionBoundExceeded:
+            if len(part) < 2:
+                raise
+            half = len(part) // 2
+            pending.extend((part[half:], part[:half]))
+            continue
+        yield result
+
+
 def stored_seal_substitutions(organization_id, obligation_ids, instant, *, limit=None):
     """Read attributed substitution links known at an instant, refusing excess rows."""
     limit = MAX_ROWS if limit is None else limit
