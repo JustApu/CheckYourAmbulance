@@ -495,11 +495,21 @@ class RowBoundTests(ReadinessCase):
         real = readiness_counts._ids_after
         calls = []
 
-        def capped(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
+        def capped(
+            organization_id, at, vehicles, after, item_ids=None, kit_keys=None, due_range=None
+        ):
             calls.append((len(vehicles), item_ids))
             if item_ids is None or len(item_ids) > 1:
                 raise ProjectionBoundExceeded("synthetic")
-            return real(organization_id, at, vehicles, after, item_ids=item_ids, kit_keys=kit_keys)
+            return real(
+                organization_id,
+                at,
+                vehicles,
+                after,
+                item_ids=item_ids,
+                kit_keys=kit_keys,
+                due_range=due_range,
+            )
 
         with mock.patch.object(readiness_counts, "_ids_after", side_effect=capped):
             self.assertEqual(self.picture(), expected)
@@ -514,7 +524,9 @@ class RowBoundTests(ReadinessCase):
         real = readiness_counts._ids_after
         kit_item, units = str(self.kit_item.pk), []
 
-        def capped(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
+        def capped(
+            organization_id, at, vehicles, after, item_ids=None, kit_keys=None, due_range=None
+        ):
             # The page, a whole vehicle, several items, or the kit item with all its units
             # pass the "bound"; one item outside it, or one kit unit, fits.
             whole_kit_item = item_ids == frozenset({kit_item}) and kit_keys is None
@@ -523,7 +535,15 @@ class RowBoundTests(ReadinessCase):
                 raise ProjectionBoundExceeded("synthetic")
             if kit_keys is not None:
                 units.append(next(iter(kit_keys)))
-            return real(organization_id, at, vehicles, after, item_ids=item_ids, kit_keys=kit_keys)
+            return real(
+                organization_id,
+                at,
+                vehicles,
+                after,
+                item_ids=item_ids,
+                kit_keys=kit_keys,
+                due_range=due_range,
+            )
 
         with mock.patch.object(readiness_counts, "_ids_after", side_effect=capped):
             self.assertEqual(self.picture(), expected)

@@ -107,9 +107,7 @@ def clearing_determination(obligation, determinations, retired_ids, at):
     raise ValueError("determination history has a cycle")
 
 
-def _ids_after(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
-    """Ids of these vehicles' obligations due after `after`, early window opened and recorded by
-    T (one bounded range read; at most MAX_ROWS per vehicle)."""
+def _after_rows(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
     rows = Obligation.objects.filter(
         organization_id=organization_id,
         vehicle_id__in=vehicles,
@@ -121,6 +119,16 @@ def _ids_after(organization_id, at, vehicles, after, item_ids=None, kit_keys=Non
         rows = rows.filter(item_id__in=sorted(item_ids))
     if kit_keys is not None:
         rows = rows.filter(kit_key__in=sorted(kit_keys))
+    return rows
+
+
+def _ids_after(organization_id, at, vehicles, after, item_ids=None, kit_keys=None, due_range=None):
+    """Ids of these vehicles' obligations due after `after`, early window opened and recorded by
+    T (one bounded range read; at most MAX_ROWS per vehicle); with due_range, only those due
+    in that half-open span (issue #347 Part D)."""
+    rows = _after_rows(organization_id, at, vehicles, after, item_ids, kit_keys)
+    if due_range is not None:
+        rows = rows.filter(due_at__gte=due_range[0], due_at__lt=due_range[1])
     limit = MAX_ROWS * len(vehicles)
     return _bounded(rows.values_list("pk", flat=True)[: limit + 1], limit)
 
@@ -148,21 +156,66 @@ def _candidate_ids(organization_id, at, floor):
         except ProjectionBoundExceeded:
             pass
 
-        def read(part, kit_keys=None, vehicle=vehicle, keys=keys):
-            after = min(
+        def floor_of(part, kit_keys, keys=keys):
+            return min(
                 due
                 for key, due in keys.items()
                 if str(key[1]) in part and (kit_keys is None or str(key[2]) in kit_keys)
             )
+
+        def read(part, kit_keys=None, due_range=None, obligation_ids=None, vehicle=vehicle):
+            if obligation_ids is not None:
+                return tuple(obligation_ids)  # the ids are the result itself
             return _ids_after(
-                organization_id, at, [vehicle], after, item_ids=part, kit_keys=kit_keys
+                organization_id,
+                at,
+                [vehicle],
+                floor_of(part, kit_keys),
+                item_ids=part,
+                kit_keys=kit_keys,
+                due_range=due_range,
             )
 
         def units_of(item_id, keys=keys):
             # Only the units with a visible OVERDUE row have candidates worth keeping.
             return sorted({str(key[2]) for key in keys if str(key[1]) == item_id})
 
-        for part in read_in_parts(read, sorted({str(key[1]) for key in keys}), units_of):
+        def ranges_of(item_id, kit_key, vehicle=vehicle):
+            # The key's candidates: due after its floor, through the last of them.
+            last = (
+                _after_rows(
+                    organization_id,
+                    at,
+                    [vehicle],
+                    floor_of({item_id}, {kit_key}),
+                    {item_id},
+                    {kit_key},
+                )
+                .order_by("-due_at")
+                .values_list("due_at", flat=True)
+                .first()
+            )
+            return floor_of({item_id}, {kit_key}), last + timedelta(microseconds=1)
+
+        def ids_of(item_id, kit_key, due_range, vehicle=vehicle):
+            # Ids only, never rows: the read's own filter over one key and span.
+            return [
+                str(pk)
+                for pk in _after_rows(
+                    organization_id,
+                    at,
+                    [vehicle],
+                    floor_of({item_id}, {kit_key}),
+                    {item_id},
+                    {kit_key},
+                )
+                .filter(due_at__gte=due_range[0], due_at__lt=due_range[1])
+                .order_by()
+                .values_list("pk", flat=True)
+            ]
+
+        items = sorted({str(key[1]) for key in keys})
+        for part in read_in_parts(read, items, units_of, ranges_of, ids_of):
             ids.extend(part)
     return ids
 

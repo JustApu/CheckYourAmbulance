@@ -40,7 +40,13 @@ from cya.deficiencies.acknowledgement import acknowledgement_status
 from cya.deficiencies.models import CheckSuspension, Deficiency, DeficiencyEvent
 from cya.deficiencies.service import DeficiencyError
 from cya.deficiencies.transitions import ACTIVE_STATUSES, AWAITING_EXTERNAL_DEPENDENCY
-from cya.obligations.current import current_states, window_item_ids, window_kit_keys
+from cya.obligations.current import (
+    current_states,
+    window_due_span,
+    window_item_ids,
+    window_kit_keys,
+    window_obligation_ids,
+)
 from cya.obligations.history import replay_checks
 from cya.obligations.projections import (
     ProjectionBoundExceeded,
@@ -268,15 +274,31 @@ class _NotCurrent(Exception):
     """The current projection cannot serve a read: the page falls back to the histories."""
 
 
-def _read(organization_id, vehicle_ids, at, current, item_ids=None, kit_keys=None):
+def _read(
+    organization_id,
+    vehicle_ids,
+    at,
+    current,
+    item_ids=None,
+    kit_keys=None,
+    due_range=None,
+    obligation_ids=None,
+):
     """{vehicle id: [(facts, state), ...]} from the current projection, or {vehicle id: history}.
 
     Raises _NotCurrent when the current projection cannot serve the read, and
-    ProjectionBoundExceeded past the row bound. item_ids (and kit_keys) are for one vehicle.
+    ProjectionBoundExceeded past the row bound. item_ids (kit_keys, due_range) are for one
+    vehicle.
     """
     if current:
         found = current_states(
-            organization_id, vehicle_ids, at, item_ids=item_ids, kit_keys=kit_keys
+            organization_id,
+            vehicle_ids,
+            at,
+            item_ids=item_ids,
+            kit_keys=kit_keys,
+            due_range=due_range,
+            obligation_ids=obligation_ids,
         )
         if found is None:
             raise _NotCurrent
@@ -299,6 +321,8 @@ def _read(organization_id, vehicle_ids, at, current, item_ids=None, kit_keys=Non
             end=at + WINDOW_AHEAD,
             item_ids=item_ids,
             kit_keys=kit_keys,
+            due_range=due_range,
+            obligation_ids=obligation_ids,
         )
     }
 
@@ -324,16 +348,32 @@ def _parts_by_vehicle(organization_id, vehicle_ids, at, current):
         except ProjectionBoundExceeded:
             pass
 
-        def read(part, kit_keys=None, vehicle_id=vehicle_id):
+        def read(part, kit_keys=None, due_range=None, obligation_ids=None, vehicle_id=vehicle_id):
             return _read(
-                organization_id, [vehicle_id], at, current, item_ids=part, kit_keys=kit_keys
+                organization_id,
+                [vehicle_id],
+                at,
+                current,
+                item_ids=part,
+                kit_keys=kit_keys,
+                due_range=due_range,
+                obligation_ids=obligation_ids,
             )[vehicle_id]
 
         def units_of(item_id, vehicle_id=vehicle_id):
             return window_kit_keys(organization_id, vehicle_id, item_id, at)
 
+        def ranges_of(item_id, kit_key, vehicle_id=vehicle_id):
+            return window_due_span(organization_id, vehicle_id, item_id, kit_key, at)
+
         items = window_item_ids(organization_id, vehicle_id, at)
-        result[vehicle_id] = list(read_in_parts(read, items, units_of))
+
+        def ids_of(item_id, kit_key, due_range, vehicle_id=vehicle_id):
+            return window_obligation_ids(
+                organization_id, vehicle_id, item_id, kit_key, due_range, at
+            )
+
+        result[vehicle_id] = list(read_in_parts(read, items, units_of, ranges_of, ids_of))
     return result
 
 

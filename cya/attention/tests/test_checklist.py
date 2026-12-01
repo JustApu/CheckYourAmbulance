@@ -276,12 +276,160 @@ class RowBoundTests(AttentionCase):
         ):
             latest_effective_checks(org, vehicle, keys[:1], now)  # one key alone is refused
 
-    def test_one_key_past_the_bound_is_still_refused(self):
+    def ad_hoc_orders(self, count):
+        """Explicit orders for one key (suction, outside a kit), all due later: ad hoc orders
+        have no lifetime cap, and the checklist reads every one of them."""
+        from cya.obligations.adhoc import request_inspection
+
+        for day in range(count):
+            request_inspection(
+                vehicle_id=str(self.vehicle.pk),
+                due_at=self.clock.now + timedelta(days=10 + day),
+                items=[{"item_id": str(self.suction.pk), "kit_instance_id": None}],
+                explanation="Synthetic explicit order.",
+                **self.context(self.supervisor),
+            )
+
+    def smallest_fitting(self, read):
         from cya.obligations.projections import ProjectionBoundExceeded
 
-        first, second = self.bound(max(self.per_key().values()) - 1)
-        with first, second, self.assertRaises(ProjectionBoundExceeded):
-            self.rows()
+        for rows in range(1, 500):
+            first, second = self.bound(rows)
+            with first, second:
+                try:
+                    return rows, read()
+                except ProjectionBoundExceeded:
+                    continue
+        self.fail("no bound below 500 rows fits")
+
+    def suction_key(self):
+        from cya.obligations.state import NO_KIT
+
+        return frozenset({str(self.suction.pk)}), frozenset({str(NO_KIT)})
+
+    def test_an_ad_hoc_key_past_the_bound_is_read_in_due_spans(self):  # Part D
+        from cya.obligations.current import current_rows
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        self.ad_hoc_orders(8)
+        expected = self.rows()
+        rows, found = self.smallest_fitting(self.rows)
+        self.assertEqual(found, expected)
+        item_ids, kit_keys = self.suction_key()
+        first, second = self.bound(rows)
+        with first, second, self.assertRaises(ProjectionBoundExceeded, msg="the key alone"):
+            current_rows(
+                str(self.org.pk),
+                [str(self.vehicle.pk)],
+                self.clock.now,
+                include_all_ad_hoc=True,
+                item_ids=item_ids,
+                kit_keys=kit_keys,
+            )
+
+    def test_without_the_current_projection_an_ad_hoc_key_is_read_in_due_spans(self):
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        self.ad_hoc_orders(8)
+        expected = self.rows()
+        no_cache = mock.patch("cya.obligations.current.current_rows", return_value=None)
+        with no_cache:
+            rows, found = self.smallest_fitting(self.rows)
+        self.assertEqual(found, expected)
+        item_ids, kit_keys = self.suction_key()
+        first, second = self.bound(rows)
+        with first, second, self.assertRaises(ProjectionBoundExceeded, msg="the key alone"):
+            self.item_states(item_ids)  # suction has only the NO_KIT unit
+
+    def test_effective_check_rows_past_the_bound_are_read_in_parts_of_the_keys(self):
+        from cya.attention import facts
+        from cya.attention.facts import _latest_effective_checks, latest_effective_checks
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        org, vehicle, now = str(self.org.pk), str(self.vehicle.pk), self.clock.now
+        keys = list(self.per_key())
+        whole = sorted(
+            latest_effective_checks(org, vehicle, keys, now), key=lambda f: (f.item_id, f.kit_key)
+        )
+        for rows in range(1, 200):
+            with mock.patch.object(facts, "MAX_ROWS", rows):
+                try:
+                    found = latest_effective_checks(org, vehicle, keys, now)
+                except ProjectionBoundExceeded:
+                    continue
+                # The roots read fits (its bound is unchanged); the chains and events of all
+                # keys at once do not, so the keys were split.
+                with self.assertRaises(ProjectionBoundExceeded):
+                    _latest_effective_checks(org, vehicle, keys, now)
+            break
+        else:
+            self.fail("no limit below 200 rows fits one key's check rows")
+        self.assertEqual(sorted(found, key=lambda f: (f.item_id, f.kit_key)), whole)
+
+    def test_only_one_obligation_alone_past_the_bound_is_still_refused(self):
+        from cya.obligations.projections import ProjectionBoundExceeded, read_in_parts
+
+        now, reads = self.clock.now, []
+
+        def read(items, kit_keys, span, ids):
+            reads.append((span, ids))
+            if ids is not None and len(ids) == 1 and "c" not in ids:
+                return ids  # every obligation but "c" fits on its own
+            raise ProjectionBoundExceeded("synthetic")
+
+        def units_of(_item):
+            return ["unit"]
+
+        def ranges_of(_item, _unit):
+            return now, now + timedelta(microseconds=4)
+
+        def ids_of(_item, _unit, span):
+            return ["a", "b", "c"] if span[0] == now else []
+
+        with self.assertRaises(ProjectionBoundExceeded):
+            list(read_in_parts(read, ["item"], units_of, ranges_of, ids_of))
+        spans = [span for span, _ids in reads if span is not None]
+        # The span is halved to one microsecond, then that instant's obligations are read in
+        # halves down to one; "a" and "b" are read, and only "c", which alone passes the bound,
+        # is refused.
+        self.assertIn((now, now + timedelta(microseconds=1)), spans)
+        read_ids = [ids for _span, ids in reads]
+        self.assertIn(frozenset({"a"}), read_ids)
+        self.assertIn(frozenset({"b"}), read_ids)
+        self.assertEqual(read_ids[-1], frozenset({"c"}))
+
+    def test_ad_hoc_orders_due_at_one_instant_are_read_in_parts_of_the_ids(self):  # Part D
+        from cya.obligations.adhoc import request_inspection
+        from cya.obligations.current import current_rows
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        due = self.clock.now + timedelta(days=10)
+        for _ in range(8):  # distinct operations, one caller-supplied due instant
+            request_inspection(
+                vehicle_id=str(self.vehicle.pk),
+                due_at=due,
+                items=[{"item_id": str(self.suction.pk), "kit_instance_id": None}],
+                explanation="Synthetic explicit order.",
+                **self.context(self.supervisor),
+            )
+        expected = self.rows()
+        rows, found = self.smallest_fitting(self.rows)
+        self.assertEqual(found, expected)
+        item_ids, kit_keys = self.suction_key()
+        first, second = self.bound(rows)
+        with first, second, self.assertRaises(ProjectionBoundExceeded, msg="the instant alone"):
+            current_rows(
+                str(self.org.pk),
+                [str(self.vehicle.pk)],
+                self.clock.now,
+                include_all_ad_hoc=True,
+                item_ids=item_ids,
+                kit_keys=kit_keys,
+                due_range=(due, due + timedelta(microseconds=1)),
+            )
+        with mock.patch("cya.obligations.current.current_rows", return_value=None):
+            rows, found = self.smallest_fitting(self.rows)  # the history path too
+        self.assertEqual(found, expected)
 
     def test_below_the_bound_the_read_is_not_split(self):
         from cya.obligations import current

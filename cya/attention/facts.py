@@ -41,18 +41,22 @@ def _aware(value, field):
 
 
 def _effective_by_root(organization_id, roots, as_of):
+    from cya.obligations.projections import ProjectionBoundExceeded
+
+    # Limited in SQL, then refused as one bound: a ProjectionBoundExceeded, so a reader that
+    # can split its keys (latest_effective_checks, issue #347) reads them in parts.
     chain = list(
         CheckRecord.objects.filter(
             organization_id=organization_id, root_check_id__in=roots, recorded_at__lte=as_of
-        )
+        )[: MAX_ROWS + 1]
     )
     events = list(
         CheckEvent.objects.filter(
             organization_id=organization_id, root_check_id__in=roots, recorded_at__lte=as_of
-        )
+        )[: MAX_ROWS + 1]
     )
     if len(chain) + len(events) > MAX_ROWS:
-        raise ValueError("check history exceeds the row limit")
+        raise ProjectionBoundExceeded("check history exceeds the row limit")
     by_id = {str(row.pk): row for row in chain}
     effective = effective_checks(
         [

@@ -79,35 +79,68 @@ def _bounded(rows, limit=None):
     return result
 
 
-def read_in_parts(read, items, units_of=None):
-    """read(items, kit_keys) for parts of `items`, halving any part past the row bound (#347).
+def read_in_parts(read, items, units_of=None, ranges_of=None, ids_of=None):
+    """read(items, kit_keys, due_range, obligation_ids) for parts of `items`, halving any part
+    that passes the row bound (issue #347).
 
-    For readers whose result for some (item, kit) keys is the whole read's for those keys: each
-    key's state depends on its own obligations alone (issue #278), so the caller combines the
-    parts. A part is a set of items with kit_keys None (all their units), or one item with a
-    set of its kit keys. An item that alone passes the bound is read in parts of its units,
-    listed by units_of(item) (Part D). The parts are disjoint and together cover `items`. Only
-    one (item, kit) key that alone passes the bound is still refused; per key a window holds
-    about one obligation per schedule slot and day.
+    For readers whose result is combined per obligation: each obligation's state depends on its
+    own evidence (issue #278), so the caller combines the parts (the best state per key, or
+    counts). The levels, each tried when the one before cannot split further:
+    - a set of items;
+    - one item's kit units, listed by units_of(item);
+    - one (item, kit) key's due-time span, a half-open (start, end) given by
+      ranges_of(item, kit_key), halved (ad hoc orders accumulate without a lifetime cap);
+    - the obligations of one key in a span that cannot be halved (orders may share one due
+      instant), listed by ids_of(item, kit_key, span) and read in halves of the list.
+    The parts are disjoint and together cover `items`. Only one obligation that alone passes
+    the bound is still refused.
     """
-    pending = [(list(items), None)]
+    pending = [(list(items), None, None, None)]
     while pending:
-        part, units = pending.pop()
+        part, units, span, ids = pending.pop()
         try:
-            result = read(frozenset(part), None if units is None else frozenset(units))
+            result = read(
+                frozenset(part),
+                None if units is None else frozenset(units),
+                span,
+                None if ids is None else frozenset(ids),
+            )
         except ProjectionBoundExceeded:
             if len(part) > 1:
                 half = len(part) // 2
-                pending.extend(((part[half:], None), (part[:half], None)))
+                pending.extend(((part[half:], None, None, None), (part[:half], None, None, None)))
                 continue
             if units is None and units_of is not None:
                 found = list(units_of(part[0]))
                 if len(found) > 1:
-                    pending.append((part, found))
+                    pending.append((part, found, None, None))
                     continue
+                units = found
             if units is not None and len(units) > 1:
                 half = len(units) // 2
-                pending.extend(((part, units[half:]), (part, units[:half])))
+                pending.extend(((part, units[half:], None, None), (part, units[:half], None, None)))
+                continue
+            if units and ranges_of is not None and ids is None:
+                if span is None:
+                    span = ranges_of(part[0], units[0])
+                start, end = span
+                middle = start + (end - start) / 2
+                if start < middle < end:
+                    pending.extend(
+                        (
+                            (part, units, (middle, end), None),
+                            (part, units, (start, middle), None),
+                        )
+                    )
+                    continue
+                if ids_of is not None:
+                    ids = sorted(ids_of(part[0], units[0], span))
+                    if len(ids) > 1:
+                        pending.append((part, units, span, ids))
+                        continue
+            if ids is not None and len(ids) > 1:
+                half = len(ids) // 2
+                pending.extend(((part, units, span, ids[half:]), (part, units, span, ids[:half])))
                 continue
             raise
         yield result
@@ -1056,6 +1089,8 @@ def load_projection_history(
     include_all_ad_hoc=False,
     item_ids=None,
     kit_keys=None,
+    due_range=None,
+    obligation_ids=None,
 ):
     """Read evidence recorded by T. Empty adapters fail closed to unsatisfied, never Pass.
 
@@ -1067,8 +1102,8 @@ def load_projection_history(
     With item_ids, only those items' obligations are read (issue #347): every other read
     follows from the obligations, so the history is the whole one's for those items, and a
     reader past the row bound can read a vehicle in parts. With kit_keys as well, only those
-    kit units of the items (Part D). The vehicle's status and activity events are read in
-    full either way.
+    kit units of the items, and with due_range (a half-open (start, end)) only obligations due
+    in it (Part D). The vehicle's status and activity events are read in full either way.
     """
     start, end = _bounds(instant_T, start, end)
     organization_id, vehicle_id = str(organization_id), str(vehicle_id)
@@ -1092,6 +1127,12 @@ def load_projection_history(
     if kit_keys is not None:
         selections = selections.filter(kit_key__in=sorted(kit_keys))
         adhoc_rows = adhoc_rows.filter(kit_key__in=sorted(kit_keys))
+    if due_range is not None:
+        selections = selections.filter(due_at__gte=due_range[0], due_at__lt=due_range[1])
+        adhoc_rows = adhoc_rows.filter(due_at__gte=due_range[0], due_at__lt=due_range[1])
+    if obligation_ids is not None:
+        selections = selections.filter(selected_obligation_id__in=sorted(obligation_ids))
+        adhoc_rows = adhoc_rows.filter(pk__in=sorted(obligation_ids))
     events = _bounded(
         selections.select_related("selected_obligation__requirement_version").order_by(
             "sequence", "id"
@@ -1418,6 +1459,8 @@ def get_vehicle_obligations_as_of(
     include_all_ad_hoc=False,
     item_ids=None,
     kit_keys=None,
+    due_range=None,
+    obligation_ids=None,
 ):
     """Derive states at T, using immutable selection/requirement pins and evidence known at T.
 
@@ -1437,6 +1480,8 @@ def get_vehicle_obligations_as_of(
         include_all_ad_hoc=include_all_ad_hoc,
         item_ids=item_ids,
         kit_keys=kit_keys,
+        due_range=due_range,
+        obligation_ids=obligation_ids,
     )
     return rebuild_vehicle_projection(
         history, str(vehicle_id), instant_T, start, end, include_all_ad_hoc=include_all_ad_hoc
