@@ -1,13 +1,15 @@
-# Local development database only: MariaDB 10.11 (SPEC 17.5 allows 10.11 or 11.8), pinned by digest.
+# Local development database only: MariaDB 11.8 (SPEC 17.5, amendment 8.8.0), pinned by digest.
 # All values are synthetic development defaults, never production settings.
 # Usage: CONTRIBUTING.md#python-and-django.
 name: cya-dev
 services:
   db:
-    # mariadb:10.11, multi-platform index digest recorded 2026-10-20.
-    image: mariadb:10.11@sha256:0d0945c57f75b3a3b9ebe71aedaaad005fa5305054e8fca3d2e42a8c92b43b5e
+    # mariadb:11.8, the same multi-platform index digest as CI (recorded 2026-11-03).
+    image: mariadb:11.8@sha256:c4124d1afa875e47f2892edf26b482fa54f796e2f342d3717a04ca091a22a9bd
     environment:
       MARIADB_ROOT_PASSWORD: dev-only-root-password
+      # Upgrades a data volume created by the earlier 10.11 image on first start (issue #352).
+      MARIADB_AUTO_UPGRADE: "1"
     ports:
       # Loopback only: the development database is never exposed to the network.
       - "127.0.0.1:${CYA_DB_PORT:-3306}:3306"
@@ -26,8 +28,8 @@ services:
   # development data in db.
   db-fast:
     profiles: ["fast-tests"]
-    # mariadb:10.11, the same digest as db.
-    image: mariadb:10.11@sha256:0d0945c57f75b3a3b9ebe71aedaaad005fa5305054e8fca3d2e42a8c92b43b5e
+    # mariadb:11.8, the same digest as db.
+    image: mariadb:11.8@sha256:c4124d1afa875e47f2892edf26b482fa54f796e2f342d3717a04ca091a22a9bd
     environment:
       MARIADB_ROOT_PASSWORD: dev-only-root-password
     ports:

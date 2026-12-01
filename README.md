@@ -42,7 +42,7 @@ The roadmap is tracked in GitHub as `milestone`-labeled tracking issues (M0 onwa
 4. Create narrowly scoped GitHub implementation issues, following [AGENTS.md](AGENTS.md) and the [coordination rules](docs/coordination.md).
 5. Prototype the inspection experience using **synthetic** data, then implement in reviewable increments.
 
-**Stack:** Python with Django and MariaDB (10.11 or 11.8) on Linux, decided by the owner on 2026-10-20 ([SPEC §17.5](SPEC.md#175-hosting-database-engine-backup-oq-24); evidence in [the architecture spike report](docs/spikes/oq24-architecture-spike.md)). Hosting, secrets and recovery are decided in [SPEC §17.8](SPEC.md#178-deployment-secrets-and-recovery-oq-24-issue-16) (one organization-operated Linux VPS, RPO 15 minutes and RTO 24 hours, an off-host encrypted backup held by an authorized operator, and a paper outage fallback). **Still pending:** the provider choice, production setup and the pilot gates in DEP-12, verification of the spike's remaining gaps, actual checklists and external API credentials.
+**Stack:** Python with Django and MariaDB 11.8 on Linux, decided by the owner on 2026-10-20 ([SPEC §17.5](SPEC.md#175-hosting-database-engine-backup-oq-24); evidence in [the architecture spike report](docs/spikes/oq24-architecture-spike.md)). Hosting, secrets and recovery are decided in [SPEC §17.8](SPEC.md#178-deployment-secrets-and-recovery-oq-24-issue-16) (one organization-operated Linux VPS, RPO 15 minutes and RTO 24 hours, an off-host encrypted backup held by an authorized operator, and a paper outage fallback). **Still pending:** the provider choice, production setup and the pilot gates in DEP-12, verification of the spike's remaining gaps, actual checklists and external API credentials.
 
 ## Development
 
@@ -97,7 +97,7 @@ explicit sample schedule seeding, station-calendar recurrence and UTC windows wi
 
 [issue #88](https://github.com/JustApu/CheckYourAmbulance-archive/issues/88) adds the [offline M3 inspection and deficiency integration scenario](docs/inspection-integration.md): concurrent attributed checks, conflict/retry and Pass/Fail races, correction/invalidation effects, Unable completion, odometer, per-kit obligations, session inactivity/reopen, in-process live delivery and exact T1/T2/T3 replay.
 
-Verified commands (Python 3.12+, Docker for the development MariaDB 10.11; prerequisites and details in [CONTRIBUTING.md](CONTRIBUTING.md#python-and-django)):
+Verified commands (Python 3.12+, Docker for the development MariaDB 11.8; prerequisites and details in [CONTRIBUTING.md](CONTRIBUTING.md#python-and-django)):
 
 ```sh
 python3 -m venv local/venv && local/venv/bin/pip install --require-hashes -r requirements/dev.txt

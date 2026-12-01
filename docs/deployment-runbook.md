@@ -33,7 +33,7 @@ profile so the provider can change without redesigning the application or rewrit
 the general procedure. Keep operator and deputy identities private. Name the accountable
 operator before the pilot. The deputy may be appointed after the pilot in M7; it is not
 a pilot or M6 release gate. Use a supported Linux release with security updates, MariaDB
-10.11 or 11.8 (SPEC §17.5), Python compatible with the pinned Django release, a reverse
+11.8 (SPEC §17.5, amendment 8.8.0), Python compatible with the pinned Django release, a reverse
 proxy and a service manager. Record exact versions privately and sanitized version/build
 evidence in the rehearsal result.
 
@@ -284,7 +284,7 @@ computes it for existing rows while adding the column, which rebuilds that table
 table or data changes. In the Rocky rehearsal on MariaDB 10.11.18 with 160,500 projection
 rows (NFS-backed disk): apply 33 s (27–30 s without command start-up), reversal to 0013 4 s,
 reapply 27 s; every row's digest matched `SHA2(facts, 256)`. It was not rehearsed at that
-scale on 11.8; CI applies and reverses it on both versions. Keep traffic stopped as for
+scale on 11.8; CI applied and reversed it on both versions while both were supported, and does so on 11.8 now. Keep traffic stopped as for
 every schema change. No projection rebuild is needed afterwards.
 
 Migration `cya_checks.0024_link_drop_single_column_fks` ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278),
@@ -301,7 +301,7 @@ whole table to build each index and check each key. In the Ubuntu rehearsal on M
 when the keys and the indexes were dropped in two statements):
 apply 9.6 s (4.9 s when repeated), reversal to 0023 22.3 s; the table went from 13 indexes
 to 9 and its index size from 186.9 MB to 139.5 MB, with data unchanged at 31.6 MB. It was
-not rehearsed at that scale on 10.11; on both versions CI builds the schema with it and
+not rehearsed at that scale on 10.11, which is no longer supported; CI builds the schema with it on 11.8 and
 `test_link_reference_keys` reverses and reapplies it on an empty table. Keep
 traffic stopped as for every schema change, and record the times from a rehearsal on a copy.
 `cya_checks.0025` and `cya_core.0007` change only the ID defaults of the rows a check save
@@ -1312,6 +1312,13 @@ For recovery, copy a separate rclone config with bucket/prefix-scoped list and r
 
 ## Rocky Linux 9 host profile (rehearsed 2026-11-02)
 
+> **Not a supported app-host profile until re-rehearsed on MariaDB 11.8 (SPEC amendment 8.8.0,
+> [issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/352)).** This profile was
+> rehearsed with MariaDB 10.11, which is no longer supported. Rocky Linux 9 AppStream now offers a
+> `mariadb:11.8` module stream, and Rocky Linux 10 AppStream offers a `mariadb11.8-server` package;
+> neither has been rehearsed. Keep the steps below as the record of the 10.11 rehearsal; adapt and
+> rehearse them on 11.8 before using Rocky for the application.
+
 Verified on a throwaway Rocky Linux 9.8 (x86_64) host with SELinux enforcing, using
 synthetic data and release `036d45c`. The installed files are in
 [`deploy/rocky9/`](../deploy/rocky9/); replace `__HOST__` with the public host name and
@@ -1510,7 +1517,7 @@ notes marked *2026-11-09* come from that run.
 
 **MariaDB version.** Ubuntu 26.04 ships MariaDB 11.8. This profile was first rehearsed as a
 compatibility test (2026-11-03); SPEC 1.25.0 ([issue #56](https://github.com/JustApu/CheckYourAmbulance/issues/56)) then allowed 11.8 alongside 10.11, and
-CI tests both. The application suite's version check accepts exactly those two versions.
+SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/352)) made 11.8 the only supported version. The application suite's version check accepts only 11.8.
 
 1. **Firewall and SSH first.** The image has no firewall tool. Run `apt-get update`,
    then `apt-get install -y ufw`. Ensure every administrator has a working key and a

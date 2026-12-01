@@ -163,7 +163,7 @@ the management commands below.
 
 1. With separate schema-owner credentials, explicitly set
    `CYA_DATABASE_ROLE=schema_owner`. **Before migrating a binary-log-enabled
-   MariaDB server (10.11 or 11.8)**, the DBA sets `log_bin_trust_function_creators=1` in
+   MariaDB server (11.8)**, the DBA sets `log_bin_trust_function_creators=1` in
    the production server configuration (SPEC §17.8 DEP-5; owner decision on
    [issue #16](https://github.com/JustApu/CheckYourAmbulance-archive/issues/16),
    2026-10-21). Schema-level privileges alone are insufficient: without it,

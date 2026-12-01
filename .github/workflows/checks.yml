@@ -339,17 +339,14 @@ jobs:
     # and the cap keeps a margin. MariaDB 11.8 ran about 30% slower on the rehearsal hosts (issue
     # 56), so the cap is 30 minutes.
     timeout-minutes: 30
-    # SPEC 17.5 (1.25.0, issue 56): both allowed MariaDB versions run the same job. A full run
+    # SPEC 17.5 (8.8.0, issue 352): MariaDB 11.8 is the only supported version. A full run
     # splits the suite into shards by test class (issue #158); a focused run has one shard.
     strategy:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.stack-neutral.outputs.django-shards || '[1]') }}
         mariadb:
-          # mariadb:10.11; same digest as compose.yaml.
-          - version: "10.11"
-            image: mariadb:10.11@sha256:0d0945c57f75b3a3b9ebe71aedaaad005fa5305054e8fca3d2e42a8c92b43b5e
-          # mariadb:11.8, multi-platform index digest recorded 2026-11-03.
+          # mariadb:11.8, multi-platform index digest recorded 2026-11-03; same digest as compose.yaml.
           - version: "11.8"
             image: mariadb:11.8@sha256:c4124d1afa875e47f2892edf26b482fa54f796e2f342d3717a04ca091a22a9bd
     # python:3.13-bookworm includes a C compiler and the MariaDB Connector/C
@@ -393,7 +390,7 @@ jobs:
           local/venv/bin/pip install --require-hashes -r requirements/dev.txt
 
       - name: Lint and format check
-        if: matrix.mariadb.version == '10.11' && matrix.shard == 1
+        if: matrix.shard == 1
         run: |
           local/venv/bin/ruff check .
           local/venv/bin/ruff format --check .
@@ -469,7 +466,7 @@ jobs:
         run: local/venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
 
       # Formerly the separate authorization-policy workflow; the server lane runs it once.
-      # No database is involved, so one matrix entry runs it.
+      # No database is involved, so only the first shard runs it.
       - name: Offline authorization policy tests
-        if: needs.stack-neutral.outputs.django-mode == 'full' && matrix.mariadb.version == '10.11' && matrix.shard == 1
+        if: needs.stack-neutral.outputs.django-mode == 'full' && matrix.shard == 1
         run: python3 -m unittest discover -s tests/authorization -v

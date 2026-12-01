@@ -11,7 +11,7 @@ Check Your Ambulance is an early implementation of a responsive web application 
 1. **One issue at a time.** Work from the GitHub issue tracker. GitHub Issues are the source of truth for implementation scope, dependencies, acceptance criteria, and status. The roadmap is a set of `milestone`-labeled tracking issues whose child issues list `Depends on` and `Parallelism`; `status: ready` issues are available (for a partly startable issue, only the parts whose prerequisites are met) and `status: blocked` ones are not. Read [roadmap, milestones and dependencies](docs/coordination.md#roadmap-milestones-and-dependencies) before choosing work. Before starting, inspect the issue and open PRs so work is not duplicated. Do not start later issues, and do not do "while I'm here" refactors.
 2. **Read first.** Read the issue, `AGENTS.md`, applicable linked procedures and existing files/code before editing. `SPEC.md` (current approved version: see its §25.6 approval record and §27 change log) is the authoritative product behavior/architecture source and an issue must not override it. `REQUIREMENTS.md`, `OPEN_QUESTIONS.md` and `PROJECT_HANDOFF.md` are the historical discovery record and rationale; where they differ from `SPEC.md`, `SPEC.md` wins. Use the spec's §24 decision register to see what is decided; do not treat an open or merely proposed item as owner-approved.
 3. **Smallest safe change.** Preserve existing behavior and conventions unless the issue requires otherwise. No unrelated rewrites, renames, or cosmetic restructuring.
-4. **Do not invent interfaces.** Never guess commands, APIs, framework methods or database capabilities. Verify against installed or official documentation; if verification is unavailable, disclose it and choose a documented alternative. The approved stack is Python with Django and MariaDB 10.11 (SPEC §17.5); verify framework and database behavior against installed or official documentation, not memory.
+4. **Do not invent interfaces.** Never guess commands, APIs, framework methods or database capabilities. Verify against installed or official documentation; if verification is unavailable, disclose it and choose a documented alternative. The approved stack is Python with Django and MariaDB 11.8 (SPEC §17.5); verify framework and database behavior against installed or official documentation, not memory.
 5. **Resolve ordinary ambiguity; escalate only when required.** For reversible implementation details, choose the smallest safe option consistent with approved requirements. Record non-obvious assumptions and unresolved product choices in the specification's decision register through its amendment process (`SPEC.md` §24–§25). If material requirements conflict or the decision meets owner-escalation criteria, use the structured `OWNER INPUT REQUIRED` process instead of guessing.
 6. **No network in automated tests.** Use synthetic local fixtures and injected stubs for external services, including Google Workspace and Humanity. The fixture directory is `tests/fixtures/`; stubs and the network-blocking test runner are in `cya/testing/`; test commands are in [CONTRIBUTING.md](CONTRIBUTING.md#python-and-django).
 7. **Don't touch runtime data.** Never read, modify, or commit anything under `data/` (database, real config, secrets, backups, logs).
@@ -41,12 +41,12 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 |---|---|---|
 | [/docs/coordination.md](docs/coordination.md) | `9669305478d2565740d270a41093a7e27c5fe1bf` | Normative |
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
-| [/docs/engineering-standards.md](docs/engineering-standards.md) | `6a257f572234461e028004ef6865525a97ff3f1e` | Normative |
-| [/docs/ci-routing.md](docs/ci-routing.md) | `44aaea23e0db4d882b99c48ad264d92cfa8ee724` | Non-normative |
+| [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
+| [/docs/ci-routing.md](docs/ci-routing.md) | `1153a5f2ac8d6908e7e322670c5b88801f86ac3e` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
-| [/CONTRIBUTING.md](CONTRIBUTING.md) | `19686957a368d938f53c6818e58c65fc9fe11092` | Non-normative |
+| [/CONTRIBUTING.md](CONTRIBUTING.md) | `6ae08cad3f13720568d88113e99900a5075479cd` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `5a64b63b3e73b1041bf3158bc8b085a9b2bd1b45` | Non-normative |
-| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `9d36d91a409c1fbd48e737ac1af8e512cd00778f` | Non-normative |
+| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `3bd07e6059353e6b2277b12255dc7172aeea5772` | Non-normative |
 
 ## Model and reasoning efficiency
 
