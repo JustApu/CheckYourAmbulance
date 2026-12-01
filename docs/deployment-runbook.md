@@ -2067,7 +2067,7 @@ Tester: Claude (Anthropic), as operator and as stand-in custodian, on the two ow
 Tester: Claude (Anthropic), owner-authorized one-off rehearsal for [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7), synthetic data and throwaway credentials only ([record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7312748151)). It measures the data lost when the database host is lost just before a shipping run, the worst case for the five-minute interval.
 
 **Setup.**
-- **Primary:** a throwaway MariaDB 11.8.6 instance on the Ubuntu 26.04 test host, separate from the application's database, which was not touched. Binary logging on, socket only, run as a transient unit.
+- **Primary:** a throwaway MariaDB 11.8.6 instance on the Ubuntu 26.04 host (the host the owner selected as the initial production server, [#6](https://github.com/JustApu/CheckYourAmbulance/issues/6)), separate from the application's database, which was not touched. Binary logging on, socket only, run as a transient unit.
 - **Scripts:** this repository's `cya-backup-full` and `cya-backup-binlog`, unchanged, pointed at a throwaway configuration.
 - **Store:** a scratch directory on the Rocky Linux 9 test host, reached with a throwaway key that `rrsync` restricted to write-only with no deletes. The store host key was verified out of band.
 - **Encryption:** a throwaway custodian GnuPG key; the primary held only its public key.
@@ -2081,7 +2081,7 @@ Tester: Claude (Anthropic), owner-authorized one-off rehearsal for [issue #7](ht
 | Host lost (SIGKILL of the primary, 4.5 minutes after ship 2) | 13:29:36.6 | last committed row: 172, at 13:29:35.407 |
 | `cya-restore` into a second throwaway instance, stop instant 13:29:37 | 1 s (load 1 s, replay of 2 logs) | rows 1 to 118 present and contiguous; the last written at 13:24:59.956 |
 
-- **RPO 15 minutes: met for this case.** Rows 119 to 172 existed only in the unshipped log and were lost with the host. The data-loss window was **4 min 35 s** (13:24:59.956 to 13:29:35.407). The worst case is one shipping interval plus upload time, about 1.6 s here.
+- **RPO 15 minutes: met for this case.** Rows 119 to 172 existed only in the unshipped log and were lost with the host. The data-loss window was **4 min 35 s** (13:24:59.956 to 13:29:35.407). If the five-minute schedule runs on time, the worst case is one shipping interval plus upload time (about 1.6 s here). This run did not exercise `cya-backup-binlog.timer`, so it does not show the timer keeping that schedule.
 - **`cya-restore`** reported "Did not reach stop datetime … before end of input": the store held no log past the crash, as expected.
 
 **Deviations from production.**
