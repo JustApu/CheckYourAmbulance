@@ -32,7 +32,12 @@ from cya.obligations.current import (
     stored_facts,
 )
 from cya.obligations.models import Obligation, ObligationProjection, ObligationSelection
-from cya.obligations.projections import MAX_ROWS, _bounded
+from cya.obligations.projections import (
+    MAX_ROWS,
+    ProjectionBoundExceeded,
+    _bounded,
+    read_in_parts,
+)
 from cya.obligations.state import (
     CheckEvidence,
     DeterminationEvidence,
@@ -102,6 +107,54 @@ def clearing_determination(obligation, determinations, retired_ids, at):
     raise ValueError("determination history has a cycle")
 
 
+def _ids_after(organization_id, at, vehicles, after, item_ids=None):
+    """Ids of these vehicles' obligations due after `after`, early window opened and recorded by
+    T (one bounded range read; at most MAX_ROWS per vehicle)."""
+    rows = Obligation.objects.filter(
+        organization_id=organization_id,
+        vehicle_id__in=vehicles,
+        due_at__gt=after,
+        early_at__lte=at,
+        recorded_at__lte=at,
+    )
+    if item_ids is not None:
+        rows = rows.filter(item_id__in=sorted(item_ids))
+    limit = MAX_ROWS * len(vehicles)
+    return _bounded(rows.values_list("pk", flat=True)[: limit + 1], limit)
+
+
+def _candidate_ids(organization_id, at, floor):
+    """The later-obligation ids _candidates filters: one page read, or past the row bound
+    smaller ones (issue #347).
+
+    Past the bound, each vehicle is read alone from its own earliest floor, and a vehicle that
+    still passes it is read in parts of its floor keys' items, each from those items' earliest
+    floor (read_in_parts). Every id the page read would keep (due after its own key's floor)
+    is still read, since that floor is never earlier than the range a smaller read starts at.
+    """
+    vehicles = sorted({key[0] for key in floor})
+    try:
+        return list(_ids_after(organization_id, at, vehicles, min(floor.values())))
+    except ProjectionBoundExceeded:
+        pass
+    ids = []
+    for vehicle in vehicles:
+        keys = {key: due for key, due in floor.items() if key[0] == vehicle}
+        try:
+            ids.extend(_ids_after(organization_id, at, [vehicle], min(keys.values())))
+            continue
+        except ProjectionBoundExceeded:
+            pass
+
+        def read(part, vehicle=vehicle, keys=keys):
+            after = min(due for key, due in keys.items() if str(key[1]) in part)
+            return _ids_after(organization_id, at, [vehicle], after, item_ids=part)
+
+        for part in read_in_parts(read, sorted({str(key[1]) for key in keys})):
+            ids.extend(part)
+    return ids
+
+
 def _candidates(organization_id, at, floor, visible=None):
     """{key: [(due_at, obligation id), ...] newest first}: later obligations that could clear.
 
@@ -113,18 +166,7 @@ def _candidates(organization_id, at, floor, visible=None):
     of other keys or not after their key's floor are dropped here.
     """
     visible = visible or {}
-    vehicles = sorted({key[0] for key in floor})
-    limit = MAX_ROWS * len(vehicles)
-    ids = _bounded(
-        Obligation.objects.filter(
-            organization_id=organization_id,
-            vehicle_id__in=vehicles,
-            due_at__gt=min(floor.values()),
-            early_at__lte=at,
-            recorded_at__lte=at,
-        ).values_list("pk", flat=True)[: limit + 1],
-        limit,
-    )
+    ids = _candidate_ids(organization_id, at, floor)
     rows, unseen = [], []
     for oid in ids:
         state = visible.get(str(oid))

@@ -57,7 +57,11 @@ from cya.kits.presence import (
     presence_resolved_item,
 )
 from cya.obligations.models import Obligation, RequirementVersion
-from cya.obligations.projections import ProjectionBoundExceeded, get_vehicle_obligations_as_of
+from cya.obligations.projections import (
+    ProjectionBoundExceeded,
+    get_vehicle_obligations_as_of,
+    read_in_parts,
+)
 from cya.obligations.requirements import bound_template_ids
 from cya.obligations.state import NO_KIT, State
 from cya.operations.status import status_at
@@ -611,7 +615,7 @@ def _obligation_by_key(
             if item_ids is not None
             else window_item_ids(organization_id, vehicle_id, as_of, include_all_ad_hoc=True)
         )
-        for part in _parts(read, items):
+        for part in read_in_parts(read, items):
             _keep_best(best, part, as_of, item_ids)
         return best
     _keep_best(best, states, as_of, item_ids)
@@ -639,27 +643,6 @@ def _current_states(organization_id, vehicle_id, as_of, item_ids):
             s.obligation.id,
         ),
     )
-
-
-def _parts(read, items):
-    """read(part) for parts of items, halving any part that passes the row bound (issue #347).
-
-    The items are disjoint across parts, so keeping the best state per key over the parts gives
-    the whole read's result. One item that alone passes the bound is refused as the whole read
-    was.
-    """
-    pending = [list(items)]
-    while pending:
-        part = pending.pop()
-        try:
-            states = read(frozenset(part))
-        except ProjectionBoundExceeded:
-            if len(part) < 2:
-                raise
-            half = len(part) // 2
-            pending.extend((part[half:], part[:half]))
-            continue
-        yield states
 
 
 def _keep_best(best, states, as_of, item_ids):
