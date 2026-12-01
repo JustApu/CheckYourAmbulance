@@ -1020,6 +1020,7 @@ def load_projection_history(
     check_lookup=None,
     suspension_lookup=None,
     include_all_ad_hoc=False,
+    item_ids=None,
 ):
     """Read evidence recorded by T. Empty adapters fail closed to unsatisfied, never Pass.
 
@@ -1027,28 +1028,37 @@ def load_projection_history(
     suspension_lookup adapter is supplied in its place.
     No mutable Vehicle.active filter is used: deactivation cannot erase historical answers.
     The caller supplies trusted organization scope and performs request authorization.
+
+    With item_ids, only those items' obligations are read (issue #347): every other read
+    follows from the obligations, so the history is the whole one's for those items, and a
+    reader past the row bound can read a vehicle in parts. The vehicle's status and activity
+    events are read in full either way.
     """
     start, end = _bounds(instant_T, start, end)
     organization_id, vehicle_id = str(organization_id), str(vehicle_id)
     Vehicle.objects.get(pk=vehicle_id, organization_id=organization_id)
-    events = _bounded(
-        ObligationSelection.objects.filter(
-            organization_id=organization_id,
-            vehicle_id=vehicle_id,
-            due_at__gte=start,
-            due_at__lte=end,
-            recorded_at__lte=instant_T,
-        )
-        .select_related("selected_obligation__requirement_version")
-        .order_by("sequence", "id")[: MAX_ROWS + 1]
+    selections = ObligationSelection.objects.filter(
+        organization_id=organization_id,
+        vehicle_id=vehicle_id,
+        due_at__gte=start,
+        due_at__lte=end,
+        recorded_at__lte=instant_T,
     )
-    selected = [e.selected_obligation for e in events if e.selected_obligation_id is not None]
     adhoc_rows = Obligation.objects.filter(
         organization_id=organization_id,
         vehicle_id=vehicle_id,
         routine=False,
         recorded_at__lte=instant_T,
     )
+    if item_ids is not None:
+        selections = selections.filter(item_id__in=sorted(item_ids))
+        adhoc_rows = adhoc_rows.filter(item_id__in=sorted(item_ids))
+    events = _bounded(
+        selections.select_related("selected_obligation__requirement_version").order_by(
+            "sequence", "id"
+        )[: MAX_ROWS + 1]
+    )
+    selected = [e.selected_obligation for e in events if e.selected_obligation_id is not None]
     if not include_all_ad_hoc:
         adhoc_rows = adhoc_rows.filter(due_at__gte=start, due_at__lte=end)
     adhoc = _bounded(
@@ -1367,11 +1377,13 @@ def get_vehicle_obligations_as_of(
     check_lookup=None,
     suspension_lookup=None,
     include_all_ad_hoc=False,
+    item_ids=None,
 ):
     """Derive states at T, using immutable selection/requirement pins and evidence known at T.
 
     Defaults to due instants T-7 days through T+48 hours. Supply bounds for older history.
     Does not regenerate obligations or evaluate/write fresh carry-over determinations.
+    With item_ids, only those items' states (see load_projection_history; issue #347).
     """
     start, end = _bounds(instant_T, start, end)
     history = load_projection_history(
@@ -1383,6 +1395,7 @@ def get_vehicle_obligations_as_of(
         check_lookup=check_lookup,
         suspension_lookup=suspension_lookup,
         include_all_ad_hoc=include_all_ad_hoc,
+        item_ids=item_ids,
     )
     return rebuild_vehicle_projection(
         history, str(vehicle_id), instant_T, start, end, include_all_ad_hoc=include_all_ad_hoc
