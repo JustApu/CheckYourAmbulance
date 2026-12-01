@@ -1477,11 +1477,12 @@ synthetic data and release `036d45c`. The installed files are in
 
    An agency relay, when configured, takes precedence. A relay-less agency uses the app host's
    default sending-only MTA only when `CYA_MAIL_DEFAULT_FROM` is configured; otherwise its email
-   stays queued and the job reports that no sender is configured. Install and verify the MTA before
-   setting the default sender or enabling delivery for relay-less agencies. Review the pending
-   queue before activation with the read-only dry run below; decide whether its oldest messages
-   should be delivered before enabling the local route. Then run one pass by hand, read its counts
-   and enable the timer:
+   stays queued and the job reports that no sender is configured. **This Rocky profile does not
+   install or verify an MTA. Keep `CYA_MAIL_DEFAULT_FROM` empty here; relay-less agency email stays
+   queued until the MTA procedure has been adapted and rehearsed for Rocky.** Install and verify
+   the MTA before setting the default sender or enabling delivery for relay-less agencies. Use the
+   read-only dry run below to review the pending queue and decide with the owner whether to deliver
+   its oldest messages. Run one pass by hand, read its counts and enable the timer:
 
    ```sh
    /usr/local/sbin/cya-manage runtime deliver_notifications --dry-run
@@ -1634,14 +1635,25 @@ CI tests both. The application suite's version check accepts exactly those two v
     2. Install [`deploy/mail/main.cf.example`](../deploy/mail/main.cf.example) as
        `/etc/postfix/main.cf`, replacing `__MAIL_FQDN__` and `__SENDING_DOMAIN__`. It binds the
        SMTP listener to IPv4 loopback, authorizes only loopback clients, uses opportunistic TLS
-       for outbound delivery, permits up to 100 client connections and 60 messages per 60 seconds,
-       covering one `--limit 50` delivery pass, and expires queued mail after five days. Empty
+       for outbound delivery and permits up to 100 client connections and 60 messages per 60
+       seconds. The message limit is shared across all loopback app submissions; the app's
+       `--limit 50` applies separately to each active organization, so a multi-organization pass
+       can exceed this Postfix cap. Tune the cap to expected per-minute delivery volume and monitor
+       deferred submissions. The queue expires after five days. Empty
        `smtpd_client_event_limit_exceptions` so loopback app submissions remain rate-limited.
        Keep inbound TCP port 25 closed in both firewalls.
     3. Generate a 2048-bit DKIM key on the host with selector `cya1` and the chosen sending domain.
-       Keep its private source at `/etc/check-your-ambulance/dkim/cya1.private`, owned by the
-       `opendkim` service account, mode 0600; the parent directory must allow that account to
-       traverse it and must not be writable by the account. Configure OpenDKIM from
+       Ubuntu's OpenDKIM package provides `/etc/dkimkeys` for private keys. Keep that directory
+       owned by `opendkim:opendkim`, mode 0700, and generate the key as the service account so the
+       key and directory permissions are correct:
+
+       ```sh
+       install -d -o opendkim -g opendkim -m 0700 /etc/dkimkeys
+       sudo -u opendkim -- sh -c 'umask 077; opendkim-genkey -b 2048 -d <sending-domain> -D /etc/dkimkeys -s cya1'
+       ```
+
+       The private key is `/etc/dkimkeys/cya1.private`; keep it mode 0600 and owned by
+       `opendkim:opendkim`. Configure OpenDKIM from
        [`deploy/mail/opendkim.conf.example`](../deploy/mail/opendkim.conf.example), verifying the
        key path and `UserID` against the installed package. Add the milter lines from
        `main.cf.example`; `milter_default_action=tempfail` prevents unsigned mail when the signer
@@ -1654,7 +1666,7 @@ CI tests both. The application suite's version check accepts exactly those two v
        observation period. Do not move to `quarantine` or `reject` until reports confirm every
        legitimate sender for the domain and the owner approves that policy.
     5. Validate both files before enabling/restarting the services: `postfix check`,
-       `opendkim-testkey -d <sending-domain> -s cya1 -k /etc/check-your-ambulance/dkim/cya1.private`,
+       `opendkim-testkey -d <sending-domain> -s cya1 -k /etc/dkimkeys/cya1.private`,
        `systemctl status postfix opendkim`, and `ss -ltnp` showing SMTP bound only to loopback.
        Confirm port 25 is closed from outside, and that OpenDKIM and Postfix both start after a
        reboot. Submit a synthetic message through the local MTA and verify receipt, SPF, DKIM and
@@ -1674,11 +1686,12 @@ CI tests both. The application suite's version check accepts exactly those two v
        files. A saved agency relay still overrides it. On hosts without a verified local MTA, keep
        this setting empty; relay-less email will remain queued. Finally, send one synthetic app
        notification through the default path, confirm delivery, then enable the delivery timer.
-    7. Rotate DKIM by generating a new selector while the old selector remains published, update
-       the OpenDKIM key and DNS record, restart the signer, verify a newly signed message, then
-       retain the old public record until its DNS TTL and the five-day maximum queue lifetime have
-       both elapsed. Keep each private key source owned by the OpenDKIM service account, mode 0600,
-       and remove retired private keys after that window. Record external delivery checks and
+    7. Rotate DKIM by generating a new selector in `/etc/dkimkeys` while the old selector remains
+       published, update the OpenDKIM key path and DNS record, restart the signer, verify a newly
+       signed message, then retain the old public record until its DNS TTL and the five-day maximum
+       queue lifetime have both elapsed. Keep each private key source owned by the OpenDKIM service
+       account, mode 0600, and remove retired private keys after that window. Record external
+       delivery checks and
        blocklist status in the sanitized host-rehearsal evidence; fix reputation or authentication
        failures before enabling production notification delivery.
 
@@ -2139,6 +2152,9 @@ turning this draft into an executable host profile:
 - [OpenDKIM upstream setup guide](https://github.com/trusteddomainproject/OpenDKIM/blob/master/opendkim/README)
   and [sample configuration](https://github.com/trusteddomainproject/OpenDKIM/blob/master/opendkim/opendkim.conf.sample)
   (checked 2026-11-30).
-- [Ubuntu 26.04 OpenDKIM packages](https://packages.ubuntu.com/resolute/opendkim) and
-  [EPEL 9 OpenDKIM packages](https://packages.fedoraproject.org/pkgs/opendkim/opendkim-tools/epel-9.html)
+- Ubuntu 26.04 [OpenDKIM package](https://packages.ubuntu.com/resolute/opendkim),
+  [installed file list](https://packages.ubuntu.com/resolute/all/opendkim/filelist), and
+  [`opendkim-genkey` manual](https://manpages.ubuntu.com/manpages/resolute/man8/opendkim-genkey.8.html)
+  (checked 2026-11-30); EPEL 9
+  [OpenDKIM tools package](https://packages.fedoraproject.org/pkgs/opendkim/opendkim-tools/epel-9.html)
   (checked 2026-11-30).

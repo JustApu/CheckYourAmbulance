@@ -120,10 +120,13 @@ class RelayDeliveryTests(NotificationCase):
         [(outcome, code)] = self.deliver_default_smtp_error(error)
         self.assertEqual((outcome, code), ("GAVE_UP", "REJECTED"))
 
+    def test_default_smtp_recipient_5xx_is_permanent(self):
+        error = smtplib.SMTPRecipientsRefused({self.crew.email: (550, b"no such user")})
+        [(outcome, code)] = self.deliver_default_smtp_error(error)
+        self.assertEqual((outcome, code), ("GAVE_UP", "REJECTED"))
+
     def test_default_smtp_recipient_4xx_is_retryable(self):
-        error = smtplib.SMTPRecipientsRefused(
-            {self.crew.email: (451, b"try again later")}
-        )
+        error = smtplib.SMTPRecipientsRefused({self.crew.email: (451, b"try again later")})
         [(outcome, code)] = self.deliver_default_smtp_error(error)
         self.assertEqual((outcome, code), ("RETRY", "TRANSIENT"))
 

@@ -158,9 +158,7 @@ if CYA_MAIL_DEFAULT_FROM:
     try:
         validate_email(CYA_MAIL_DEFAULT_FROM)
     except ValidationError:
-        raise ImproperlyConfigured(
-            "CYA_MAIL_DEFAULT_FROM must be a valid email address."
-        ) from None
+        raise ImproperlyConfigured("CYA_MAIL_DEFAULT_FROM must be a valid email address.") from None
 DEFAULT_FROM_EMAIL = CYA_MAIL_DEFAULT_FROM
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = "127.0.0.1"
