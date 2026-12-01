@@ -60,11 +60,22 @@ MAX_INTERVAL = timedelta(days=31)
 LATEST_SPAN = timedelta(days=2)  # the first window of the attention search (issue #63)
 
 
+class ProjectionBoundExceeded(ValueError):
+    """One read found more rows than its bound (issue #347).
+
+    A ValueError, so every existing handler still answers as before; readers that can split
+    their work (the checklist reads its items in parts) catch this type alone, never another
+    ValueError.
+    """
+
+
 def _bounded(rows, limit=None):
     limit = MAX_ROWS if limit is None else limit  # read at call time, so tests can lower it
     result = tuple(islice(iter(rows), limit + 1))
     if len(result) > limit:
-        raise ValueError("projection evidence exceeds 10000 rows; narrow the due interval")
+        raise ProjectionBoundExceeded(
+            "projection evidence exceeds 10000 rows; narrow the due interval"
+        )
     return result
 
 

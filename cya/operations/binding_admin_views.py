@@ -33,6 +33,7 @@ from cya.kits import admin_pages
 from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.obligations.commands import BIND_ACTION, BindingError, PreviewChanged, bind_requirement
 from cya.obligations.models import RequirementBinding
+from cya.obligations.projections import ProjectionBoundExceeded
 from cya.obligations.unbinding import PreviewTooLarge, unbind_preview
 from cya.schedules.models import ScheduleRule
 
@@ -276,6 +277,16 @@ def bindings(request, vehicle_id):
             preview = _preview(user, vehicle, template, slot)
         except PreviewTooLarge as error:
             return render_error(400, [str(error)])
+        except ProjectionBoundExceeded:
+            # Issue #347: the vehicle's evidence in the preview window passes the row bound.
+            # Answered like a preview that lists too many obligations, not with a 500.
+            return render_error(
+                400,
+                [
+                    "this vehicle has too many obligations in the preview window to show a "
+                    "preview; unbind from the command line"
+                ],
+            )
         except UNAVAILABLE as error:
             logger.error("unbinding preview unavailable (%s)", type(error).__name__)
             return render_error(503, ["the preview could not be prepared. Try again."])
@@ -329,7 +340,7 @@ def bindings(request, vehicle_id):
     except PreviewChanged:
         try:
             fresh = _preview(user, vehicle, template, slot)
-        except (PreviewTooLarge, *UNAVAILABLE):
+        except (PreviewTooLarge, ProjectionBoundExceeded, *UNAVAILABLE):
             fresh = None
         if fresh is not None and fresh["result"].bound:
             return render_error(409, [CHANGED], preview=fresh)

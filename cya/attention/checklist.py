@@ -57,7 +57,7 @@ from cya.kits.presence import (
     presence_resolved_item,
 )
 from cya.obligations.models import Obligation, RequirementVersion
-from cya.obligations.projections import get_vehicle_obligations_as_of
+from cya.obligations.projections import ProjectionBoundExceeded, get_vehicle_obligations_as_of
 from cya.obligations.requirements import bound_template_ids
 from cya.obligations.state import NO_KIT, State
 from cya.operations.status import status_at
@@ -582,24 +582,22 @@ def _obligation_by_key(
     best = {}
     states = None
     if current and suspension_lookup is None:
-        from cya.obligations.current import current_rows, evaluate_facts
+        try:
+            states = _current_states(organization_id, vehicle_id, as_of, item_ids)
+        except ProjectionBoundExceeded:
+            # Issue #347: the window passed the row bound. Each key's state depends on its own
+            # obligations alone, so read the items in parts and keep only each part's best
+            # states; no part holds more rows than the bound.
+            from cya.obligations.current import window_item_ids
 
-        cached = current_rows(
-            organization_id, [vehicle_id], as_of, include_all_ad_hoc=True, item_ids=item_ids
-        )
-        if cached is not None:
-            facts = cached[vehicle_id]
-            if item_ids is not None:
-                facts = [f for f in facts if _fact_item_id(f) in item_ids]
-            states = sorted(
-                (evaluate_facts(f, as_of) for f in facts),
-                key=lambda s: (
-                    s.obligation.due_at,
-                    s.obligation.item_id,
-                    s.obligation.unit_key,
-                    s.obligation.id,
-                ),
+            items = (
+                sorted(item_ids)
+                if item_ids is not None
+                else window_item_ids(organization_id, vehicle_id, as_of, include_all_ad_hoc=True)
             )
+            for part in _parts(organization_id, vehicle_id, as_of, items):
+                _keep_best(best, part, as_of, item_ids)
+            return best
     if states is None:
         states = get_vehicle_obligations_as_of(
             vehicle_id,
@@ -608,6 +606,60 @@ def _obligation_by_key(
             suspension_lookup=suspension_lookup,
             include_all_ad_hoc=True,
         )
+    _keep_best(best, states, as_of, item_ids)
+    return best
+
+
+def _current_states(organization_id, vehicle_id, as_of, item_ids):
+    """The current projection's states for the vehicle (or those items), sorted; None if none."""
+    from cya.obligations.current import current_rows, evaluate_facts
+
+    cached = current_rows(
+        organization_id, [vehicle_id], as_of, include_all_ad_hoc=True, item_ids=item_ids
+    )
+    if cached is None:
+        return None
+    facts = cached[vehicle_id]
+    if item_ids is not None:
+        facts = [f for f in facts if _fact_item_id(f) in item_ids]
+    return sorted(
+        (evaluate_facts(f, as_of) for f in facts),
+        key=lambda s: (
+            s.obligation.due_at,
+            s.obligation.item_id,
+            s.obligation.unit_key,
+            s.obligation.id,
+        ),
+    )
+
+
+def _parts(organization_id, vehicle_id, as_of, items):
+    """Each part's states, halving any part that passes the row bound (issue #347).
+
+    The items are disjoint across parts, so keeping the best state per key over the parts gives
+    the whole read's result. One item that alone passes the bound, or a part the current
+    projection cannot serve, is refused as the whole read was.
+    """
+    pending = [list(items)]
+    while pending:
+        part = pending.pop()
+        try:
+            states = _current_states(organization_id, vehicle_id, as_of, frozenset(part))
+        except ProjectionBoundExceeded:
+            if len(part) < 2:
+                raise
+            half = len(part) // 2
+            pending.extend((part[half:], part[:half]))
+            continue
+        if states is None:
+            raise ProjectionBoundExceeded(
+                "projection evidence exceeds 10000 rows and the current projection is incomplete"
+            )
+        yield states
+
+
+def _keep_best(best, states, as_of, item_ids):
+    """Fold states into best: the most urgent state per (item_id, kit_key), not missed."""
     for state in states:
         if _missed(state, as_of):
             continue
@@ -620,7 +672,6 @@ def _obligation_by_key(
             current.obligation.due_at,
         ):
             best[key] = state
-    return best
 
 
 def _vehicle_status(organization_id, vehicle_id, as_of):

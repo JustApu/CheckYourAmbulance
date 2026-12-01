@@ -196,6 +196,21 @@ class BindingPagesTests(AttentionCase):
         self.assertContains(bad, "malformed", status_code=400)
         self.assertEqual(self.actions(), ["BIND"])
 
+    def test_a_preview_past_the_row_bound_is_refused_not_failed(self):  # issue #347
+        from unittest import mock
+
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        self.clock.set(self.at(hours=5, minutes=30))  # the 06:00 window is open: continuing
+        with mock.patch(
+            "cya.obligations.unbinding.get_vehicle_obligations_as_of",
+            side_effect=ProjectionBoundExceeded("projection evidence exceeds 10000 rows"),
+        ) as read:
+            response = self.preview()
+        self.assertTrue(read.called)
+        self.assertContains(response, "too many obligations in the preview window", status_code=400)
+        self.assertEqual(self.actions(), ["BIND"])
+
     def test_a_binding_that_has_not_started_cannot_be_unbound_here(self):
         # PR #183 review: unbinding now would precede the binding's start, which the command
         # refuses, so the page neither offers it nor previews it.
