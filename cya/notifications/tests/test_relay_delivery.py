@@ -58,11 +58,86 @@ class RelayDeliveryTests(NotificationCase):
         self.run_command()
         self.assertEqual(StubTransport.sent[0]["password"], "")
 
-    def test_without_a_relay_email_stays_queued_and_the_job_succeeds(self):
-        output = self.run_command()
-        self.assertIn("no outgoing-mail relay configured; email stays queued", output)
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        CYA_MAIL_DEFAULT_FROM="notifications@example.test",
+        DEFAULT_FROM_EMAIL="notifications@example.test",
+    )
+    def test_without_a_relay_email_uses_the_default_sender(self):
+        from django.core import mail
+
+        # Django resolves the host name for Message-ID; the network guard blocks that lookup.
+        with mock.patch("django.core.mail.message.DNS_NAME", "cya.example.test"):
+            output = self.run_command()
+        self.assertIn("sent=1", output)
         self.assertEqual(StubTransport.sent, [])
-        self.assertFalse(NotificationDeliveryEvent.objects.exists())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.crew.email])
+        self.assertEqual(mail.outbox[0].from_email, senders.settings.CYA_MAIL_DEFAULT_FROM)
+        self.assertEqual(self.outcomes(), [("SENT", None)])
+
+    @override_settings(CYA_MAIL_DEFAULT_FROM="")
+    def test_unconfigured_default_sender_leaves_email_queued(self):
+        dry_run = StringIO()
+        call_command("deliver_notifications", "--dry-run", stdout=dry_run)
+        self.assertIn("route=unconfigured pending_emails=1", dry_run.getvalue())
+        self.assertIn("dry_run=1", dry_run.getvalue())
+        self.assertEqual(self.outcomes(), [])
+
+        output = self.run_command()
+        self.assertIn("skipped=no_sender_configured", output)
+        self.assertEqual(self.outcomes(), [])
+
+    @override_settings(CYA_NOTIFICATION_SENDER="cya.testing.notifications.StubSender")
+    def test_dry_run_does_not_instantiate_sender_override(self):
+        output = StringIO()
+        with mock.patch(
+            "cya.notifications.management.commands.deliver_notifications.sender_for"
+        ) as resolve_sender:
+            call_command("deliver_notifications", "--dry-run", stdout=output)
+        resolve_sender.assert_not_called()
+        self.assertIn("route=override", output.getvalue())
+        self.assertIn("dry_run=1", output.getvalue())
+
+    def deliver_default_smtp_error(self, error):
+        with (
+            override_settings(
+                CYA_MAIL_DEFAULT_FROM="notifications@example.test",
+                DEFAULT_FROM_EMAIL="notifications@example.test",
+            ),
+            mock.patch("cya.notifications.senders.EmailMessage.send", side_effect=error),
+        ):
+            self.run_command()
+        return self.outcomes()
+
+    def test_default_smtp_4xx_refusal_is_retryable(self):
+        error = smtplib.SMTPResponseException(451, b"try again later")
+        [(outcome, code)] = self.deliver_default_smtp_error(error)
+        self.assertEqual((outcome, code), ("RETRY", "TRANSIENT"))
+
+    def test_default_smtp_5xx_refusal_is_permanent(self):
+        error = smtplib.SMTPResponseException(550, b"no such user")
+        [(outcome, code)] = self.deliver_default_smtp_error(error)
+        self.assertEqual((outcome, code), ("GAVE_UP", "REJECTED"))
+
+    def test_default_smtp_recipient_5xx_is_permanent(self):
+        error = smtplib.SMTPRecipientsRefused({self.crew.email: (550, b"no such user")})
+        [(outcome, code)] = self.deliver_default_smtp_error(error)
+        self.assertEqual((outcome, code), ("GAVE_UP", "REJECTED"))
+
+    def test_default_smtp_recipient_4xx_is_retryable(self):
+        error = smtplib.SMTPRecipientsRefused({self.crew.email: (451, b"try again later")})
+        [(outcome, code)] = self.deliver_default_smtp_error(error)
+        self.assertEqual((outcome, code), ("RETRY", "TRANSIENT"))
+
+    def test_default_smtp_connection_error_is_retryable(self):
+        [(outcome, code)] = self.deliver_default_smtp_error(ConnectionRefusedError())
+        self.assertEqual((outcome, code), ("RETRY", "TRANSIENT"))
+
+    def test_the_organizations_relay_overrides_the_default_sender(self):
+        self.configure()
+        sender = senders.sender_for(self.org_id)
+        self.assertIsInstance(sender, senders.RelaySender)
 
     def test_relay_failures_map_to_retry_or_give_up(self):
         self.configure()

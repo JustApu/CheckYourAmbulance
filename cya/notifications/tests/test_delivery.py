@@ -172,7 +172,7 @@ class DeliveryTests(NotificationCase):
         with mock.patch("django.core.mail.EmailMessage.send", side_effect=OSError("down")):
             self.emit(user_ids=[str(self.crew.pk)])
             self.assertEqual(self.run_job(senders.SmtpSender(), hours=1).retrying, 1)
-        self.assertEqual(self.attempts()[-1].error_code, "UNAVAILABLE")
+        self.assertEqual(self.attempts()[-1].error_code, "TRANSIENT")
 
     def test_unconfigured_sender_is_none(self):
         self.assertIsNone(senders.configured_sender())

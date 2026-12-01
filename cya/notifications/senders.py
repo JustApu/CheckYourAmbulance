@@ -5,13 +5,15 @@ SenderError(code) for a failure it understands, and any other exception is recor
 no exception text, address or provider detail reaches the database. The message carries a fixed
 subject and a deep link, never payload text: patient data cannot leak through an email body.
 
-RelaySender sends through the organization's Outgoing-mail relay (SPEC DEP-13: "Email
-notifications (§13) use the same relay"; issue #224). SmtpSender sends through Django's configured
-email backend and remains available as the CYA_NOTIFICATION_SENDER override. SMTP has no idempotency
-key, so a message handed to the server whose attempt row was never written can be sent again
-(at-least-once); see docs/notifications.md.
+RelaySender sends through the organization's Outgoing-mail relay (SPEC DEP-13; issue #224).
+SmtpSender sends through Django's configured email backend, which production points to the local
+sending-only MTA. The CYA_NOTIFICATION_SENDER override remains available for tests and deployments.
+SMTP has no idempotency key, so a message handed to the server whose attempt row was never written
+can be sent again (at-least-once); see docs/notifications.md.
 """
 
+import smtplib
+import ssl
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -66,7 +68,27 @@ class SmtpSender:
         except SenderError:
             raise
         except Exception as error:
-            raise SenderError("UNAVAILABLE") from error
+            raise SenderError(_smtp_error_code(error)) from error
+
+
+def _smtp_error_code(error):
+    """Map standard SMTP replies to permanent/retryable delivery outcomes."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        codes = [reply[0] for reply in error.recipients.values()]
+        if codes and all(isinstance(code, int) and 400 <= code < 500 for code in codes):
+            return "TRANSIENT"
+        return "REJECTED"
+    if isinstance(error, smtplib.SMTPResponseException):
+        code = error.smtp_code
+        if 400 <= code < 500:
+            return "TRANSIENT"
+        if 500 <= code < 600:
+            return "REJECTED"
+    if isinstance(error, ssl.SSLError):
+        return "UNAVAILABLE"
+    if isinstance(error, (OSError, smtplib.SMTPServerDisconnected)):
+        return "TRANSIENT"
+    return "UNAVAILABLE"
 
 
 # Relay outcomes (relay.SEND_CODES) as delivery error codes: a 5xx refusal is permanent; a 4xx
@@ -107,14 +129,16 @@ class RelaySender:
 
 
 def sender_for(organization_id):
-    """The override named by CYA_NOTIFICATION_SENDER, else the organization's relay, else None."""
+    """The override, else the organization's relay, else a configured app-host default MTA."""
     override = configured_sender()
     if override is not None:
         return override
     from cya.notifications.models import MailRelay
 
     relay = MailRelay.objects.filter(organization_id=organization_id).first()
-    return RelaySender(relay) if relay is not None else None
+    if relay is not None:
+        return RelaySender(relay)
+    return SmtpSender() if settings.CYA_MAIL_DEFAULT_FROM else None
 
 
 def configured_sender():

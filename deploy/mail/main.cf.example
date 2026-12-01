@@ -1,0 +1,39 @@
+# Check Your Ambulance app-host sending-only MTA (issue #338).
+# Reference settings to apply to Ubuntu's package-installed main.cf with
+# `postconf -e`; do not replace the package file with this snippet.
+
+myhostname = __MAIL_FQDN__
+myorigin = __SENDING_DOMAIN__
+mydestination = localhost
+
+# The app submits on this host only. Never expose SMTP on a public interface.
+inet_interfaces = loopback-only
+inet_protocols = ipv4
+mynetworks = 127.0.0.0/8
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+disable_vrfy_command = yes
+smtpd_helo_required = yes
+smtpd_client_event_limit_exceptions =
+
+# Use opportunistic TLS for external SMTP delivery, matching the initial Ubuntu
+# host profile. Postfix may use plaintext when a remote server does not offer TLS.
+smtp_tls_security_level = may
+smtp_tls_loglevel = 1
+
+# Sign mail with OpenDKIM. Fail closed while the signer is unavailable.
+smtpd_milters = inet:127.0.0.1:8891
+non_smtpd_milters = $smtpd_milters
+milter_default_action = tempfail
+milter_protocol = 6
+
+# Bound traffic from each SMTP client. The app delivery limit is per organization,
+# while this Postfix limit is shared across all app submissions from loopback.
+# Keep the queue lifetime finite and review failures in the journal.
+anvil_rate_time_unit = 60s
+smtpd_client_connection_rate_limit = 100
+smtpd_client_message_rate_limit = 60
+maximal_queue_lifetime = 5d
+bounce_queue_lifetime = 5d
+
+# DKIM signing is added through the distribution's OpenDKIM milter configuration.
+# Do not enable outbound mail before DKIM and the matching DNS record are verified.

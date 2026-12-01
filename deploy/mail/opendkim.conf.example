@@ -1,0 +1,10 @@
+# Check Your Ambulance app-host DKIM signer (issue #338).
+Mode s
+Canonicalization relaxed/simple
+Domain __SENDING_DOMAIN__
+Selector cya1
+KeyFile /etc/dkimkeys/cya1.private
+Socket inet:8891@127.0.0.1
+UserID opendkim:opendkim
+InternalHosts 127.0.0.1
+OversignHeaders From
