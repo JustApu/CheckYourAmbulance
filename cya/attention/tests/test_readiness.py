@@ -479,7 +479,7 @@ class RowBoundTests(ReadinessCase):
             picture = self.picture()
         self.assertEqual(picture.vehicles, expected.vehicles)
 
-    def test_one_item_past_the_bound_is_still_refused(self):
+    def test_one_key_past_the_bound_is_still_refused(self):
         from cya.obligations.projections import ProjectionBoundExceeded
 
         rows, _picture = self.smallest()
@@ -495,16 +495,65 @@ class RowBoundTests(ReadinessCase):
         real = readiness_counts._ids_after
         calls = []
 
-        def capped(organization_id, at, vehicles, after, item_ids=None):
+        def capped(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
             calls.append((len(vehicles), item_ids))
             if item_ids is None or len(item_ids) > 1:
                 raise ProjectionBoundExceeded("synthetic")
-            return real(organization_id, at, vehicles, after, item_ids=item_ids)
+            return real(organization_id, at, vehicles, after, item_ids=item_ids, kit_keys=kit_keys)
 
         with mock.patch.object(readiness_counts, "_ids_after", side_effect=capped):
             self.assertEqual(self.picture(), expected)
         self.assertTrue(any(n == 1 and items is None for n, items in calls))
         self.assertTrue(any(items is not None and len(items) == 1 for _n, items in calls))
+
+    def test_rpt5a_candidates_of_an_item_past_the_bound_are_read_per_kit_unit(self):  # Part D
+        from cya.attention import readiness_counts
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        expected = self.picture()
+        real = readiness_counts._ids_after
+        kit_item, units = str(self.kit_item.pk), []
+
+        def capped(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
+            # The page, a whole vehicle, several items, or the kit item with all its units
+            # pass the "bound"; one item outside it, or one kit unit, fits.
+            whole_kit_item = item_ids == frozenset({kit_item}) and kit_keys is None
+            several_units = kit_keys is not None and len(kit_keys) > 1
+            if item_ids is None or len(item_ids) > 1 or whole_kit_item or several_units:
+                raise ProjectionBoundExceeded("synthetic")
+            if kit_keys is not None:
+                units.append(next(iter(kit_keys)))
+            return real(organization_id, at, vehicles, after, item_ids=item_ids, kit_keys=kit_keys)
+
+        with mock.patch.object(readiness_counts, "_ids_after", side_effect=capped):
+            self.assertEqual(self.picture(), expected)
+        self.assertGreater(len(set(units)), 1, "the kit item was read per kit unit")
+
+    def assert_an_item_needed_its_kit_units(self, rows, current):
+        """At this bound, the kit item read alone (all its units) passes it: Part D split it."""
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        with self.bound(rows), self.assertRaises(ProjectionBoundExceeded):
+            readiness._read(
+                str(self.org.pk),
+                [str(self.vehicle.pk)],
+                self.clock.now,
+                current,
+                item_ids=frozenset({str(self.kit_item.pk)}),
+            )
+
+    def test_a_page_past_the_bound_reads_an_item_by_kit_unit(self):  # Part D
+        expected = self.picture()
+        rows, picture = self.smallest()
+        self.assert_an_item_needed_its_kit_units(rows, current=True)
+        self.assertEqual(picture, expected)
+
+    def test_an_as_of_page_past_the_bound_reads_an_item_by_kit_unit(self):  # Part D
+        now = self.clock.now
+        expected = self.picture(as_of=now)
+        rows, picture = self.smallest(as_of=now)
+        self.assert_an_item_needed_its_kit_units(rows, current=False)
+        self.assertEqual(picture, expected)
 
 
 class ReadinessHttpTests(CrewUiCase):

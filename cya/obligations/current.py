@@ -659,8 +659,36 @@ def window_item_ids(organization_id, vehicle_id, instant, *, include_all_ad_hoc=
     )
 
 
+def window_kit_keys(organization_id, vehicle_id, item_id, instant, *, include_all_ad_hoc=False):
+    """One item's kit units with source obligations in the vehicle's current window, sorted.
+
+    For an item that alone passes the row bound (issue #347 Part D): its units are read in
+    parts, each (item, kit) key's state depending on its own obligations alone.
+    """
+    aware(instant)
+    return sorted(
+        str(kit_key)
+        for kit_key in Obligation.objects.filter(
+            _scope(instant, include_all_ad_hoc),
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            item_id=item_id,
+            recorded_at__lte=instant,
+        )
+        .order_by()
+        .values_list("kit_key", flat=True)
+        .distinct()
+    )
+
+
 def _current_read(
-    organization_id, vehicle_ids, instant, *, include_all_ad_hoc=False, item_ids=None
+    organization_id,
+    vehicle_ids,
+    instant,
+    *,
+    include_all_ad_hoc=False,
+    item_ids=None,
+    kit_keys=None,
 ):
     """The reads behind current_rows and current_states (see current_rows), or None.
 
@@ -684,6 +712,9 @@ def _current_read(
     if item_ids is not None:
         sources = sources.filter(item_id__in=sorted(item_ids))
         projections = projections.filter(obligation__item_id__in=sorted(item_ids))
+    if kit_keys is not None:
+        sources = sources.filter(kit_key__in=sorted(kit_keys))
+        projections = projections.filter(obligation__kit_key__in=sorted(kit_keys))
     page_limit = MAX_ROWS * max(1, len(vehicle_ids))
     # Limit in SQL before QuerySet iteration, which otherwise buffers every matching row.
     source_rows = _bounded(sources.values_list("pk", "routine")[: page_limit + 1], page_limit)
@@ -764,7 +795,15 @@ def _current_read(
     return rows, selected, newer, stored, replayed, timelines, activity_timelines
 
 
-def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=False, item_ids=None):
+def current_rows(
+    organization_id,
+    vehicle_ids,
+    instant,
+    *,
+    include_all_ad_hoc=False,
+    item_ids=None,
+    kit_keys=None,
+):
     """Read current facts, or return None for a missing, partially selected or outdated cache.
 
     Comparing all in-scope source IDs protects first deployment/recovery from a partial
@@ -785,6 +824,7 @@ def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=Fa
         instant,
         include_all_ad_hoc=include_all_ad_hoc,
         item_ids=item_ids,
+        kit_keys=kit_keys,
     )
     if read is None:
         return None
@@ -804,7 +844,7 @@ def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=Fa
     return result
 
 
-def current_states(organization_id, vehicle_ids, instant, *, item_ids=None):
+def current_states(organization_id, vehicle_ids, instant, *, item_ids=None, kit_keys=None):
     """{vehicle id: [(facts, state at instant), ...]} for the window, or None like current_rows.
 
     The rows, their order and every fallback are current_rows' own; each state equals
@@ -817,7 +857,9 @@ def current_states(organization_id, vehicle_ids, instant, *, item_ids=None):
     never cached. With item_ids, only those items' rows, as for current_rows (issue #347).
     """
     vehicle_ids = [str(v) for v in vehicle_ids]
-    read = _current_read(organization_id, vehicle_ids, instant, item_ids=item_ids)
+    read = _current_read(
+        organization_id, vehicle_ids, instant, item_ids=item_ids, kit_keys=kit_keys
+    )
     if read is None:
         return None
     rows, selected, newer, stored, replayed, timelines, activity_timelines = read

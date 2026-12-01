@@ -584,12 +584,12 @@ def _obligation_by_key(
     depends on its own obligations alone, so the result for those keys is the same.
     """
 
-    def read(part):
-        """States of the vehicle's window, or of those items: the current projection when it
-        serves the request, else the immutable history (issue #347 Part B)."""
+    def read(part, kit_keys=None):
+        """States of the vehicle's window, or of those items (and kit units): the current
+        projection when it serves the request, else the immutable history (issue #347)."""
         states = None
         if current and suspension_lookup is None:
-            states = _current_states(organization_id, vehicle_id, as_of, part)
+            states = _current_states(organization_id, vehicle_id, as_of, part, kit_keys)
         if states is None:
             states = get_vehicle_obligations_as_of(
                 vehicle_id,
@@ -598,6 +598,7 @@ def _obligation_by_key(
                 suspension_lookup=suspension_lookup,
                 include_all_ad_hoc=True,
                 item_ids=part,
+                kit_keys=kit_keys,
             )
         return states
 
@@ -605,29 +606,40 @@ def _obligation_by_key(
     try:
         states = read(item_ids)
     except ProjectionBoundExceeded:
-        # Issue #347: the window passed the row bound. Each key's state depends on its own
-        # obligations alone, so read the items in parts and keep only each part's best
-        # states; no part holds more rows than the bound.
-        from cya.obligations.current import window_item_ids
+        # Issue #347: the window passed the row bound. Each (item, kit) key's state depends on
+        # its own obligations alone, so read the items in parts, and an item still past the
+        # bound in parts of its kit units, keeping only each part's best states.
+        from cya.obligations.current import window_item_ids, window_kit_keys
 
         items = (
             sorted(item_ids)
             if item_ids is not None
             else window_item_ids(organization_id, vehicle_id, as_of, include_all_ad_hoc=True)
         )
-        for part in read_in_parts(read, items):
+
+        def units_of(item_id):
+            return window_kit_keys(
+                organization_id, vehicle_id, item_id, as_of, include_all_ad_hoc=True
+            )
+
+        for part in read_in_parts(read, items, units_of):
             _keep_best(best, part, as_of, item_ids)
         return best
     _keep_best(best, states, as_of, item_ids)
     return best
 
 
-def _current_states(organization_id, vehicle_id, as_of, item_ids):
+def _current_states(organization_id, vehicle_id, as_of, item_ids, kit_keys=None):
     """The current projection's states for the vehicle (or those items), sorted; None if none."""
     from cya.obligations.current import current_rows, evaluate_facts
 
     cached = current_rows(
-        organization_id, [vehicle_id], as_of, include_all_ad_hoc=True, item_ids=item_ids
+        organization_id,
+        [vehicle_id],
+        as_of,
+        include_all_ad_hoc=True,
+        item_ids=item_ids,
+        kit_keys=kit_keys,
     )
     if cached is None:
         return None

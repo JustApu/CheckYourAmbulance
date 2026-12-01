@@ -85,8 +85,35 @@ def latest_effective_checks(organization_id, vehicle_id, keys, as_of):
     """CheckFact per requested (item_id, kit_key) that has a non-invalidated chain by as_of.
 
     Reads only each key's chains from its newest down to its latest valid one, never its older
-    history (issue #63; projections.latest_check_roots).
+    history (issue #63; projections.latest_check_roots). Each key's fact depends on its own
+    chains alone, so when the read passes the row bound the keys are read in halves and the
+    facts combined (issue #347); only one key that alone passes the bound is refused.
     """
+    from cya.obligations.projections import ProjectionBoundExceeded
+
+    keys = sorted({(str(item_id), str(kit_key)) for item_id, kit_key in keys})
+    pending, facts = [keys], {}
+    while pending:
+        part = pending.pop()
+        try:
+            found = _latest_effective_checks(organization_id, vehicle_id, part, as_of)
+        except ProjectionBoundExceeded:
+            if len(part) < 2:
+                raise
+            half = len(part) // 2
+            pending.extend((part[half:], part[:half]))
+            continue
+        # Both reads (roots, then their effective rows) are split with the keys. A part keeps
+        # only its own keys' facts, so parts do not overlap; the newest fact per key is kept
+        # all the same, as within one read.
+        for fact in found:
+            key = (fact.item_id, fact.kit_key)
+            if key not in facts or fact.order_key > facts[key].order_key:
+                facts[key] = fact
+    return list(facts.values())
+
+
+def _latest_effective_checks(organization_id, vehicle_id, keys, as_of):
     from cya.kits.presence import line_unit_keys
     from cya.obligations.projections import check_unit_key, latest_check_roots
 

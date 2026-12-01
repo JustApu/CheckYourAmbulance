@@ -79,25 +79,37 @@ def _bounded(rows, limit=None):
     return result
 
 
-def read_in_parts(read, items):
-    """read(part) for parts of `items`, halving any part that passes the row bound (issue #347).
+def read_in_parts(read, items, units_of=None):
+    """read(items, kit_keys) for parts of `items`, halving any part past the row bound (#347).
 
-    For readers whose result for some items is the whole read's for those items (each key's
-    state depends on its own obligations alone, issue #278): the caller combines the parts.
-    The parts are disjoint and together cover `items`. One item that alone passes the bound is
-    refused as the whole read was.
+    For readers whose result for some (item, kit) keys is the whole read's for those keys: each
+    key's state depends on its own obligations alone (issue #278), so the caller combines the
+    parts. A part is a set of items with kit_keys None (all their units), or one item with a
+    set of its kit keys. An item that alone passes the bound is read in parts of its units,
+    listed by units_of(item) (Part D). The parts are disjoint and together cover `items`. Only
+    one (item, kit) key that alone passes the bound is still refused; per key a window holds
+    about one obligation per schedule slot and day.
     """
-    pending = [list(items)]
+    pending = [(list(items), None)]
     while pending:
-        part = pending.pop()
+        part, units = pending.pop()
         try:
-            result = read(frozenset(part))
+            result = read(frozenset(part), None if units is None else frozenset(units))
         except ProjectionBoundExceeded:
-            if len(part) < 2:
-                raise
-            half = len(part) // 2
-            pending.extend((part[half:], part[:half]))
-            continue
+            if len(part) > 1:
+                half = len(part) // 2
+                pending.extend(((part[half:], None), (part[:half], None)))
+                continue
+            if units is None and units_of is not None:
+                found = list(units_of(part[0]))
+                if len(found) > 1:
+                    pending.append((part, found))
+                    continue
+            if units is not None and len(units) > 1:
+                half = len(units) // 2
+                pending.extend(((part, units[half:]), (part, units[:half])))
+                continue
+            raise
         yield result
 
 
@@ -1043,6 +1055,7 @@ def load_projection_history(
     suspension_lookup=None,
     include_all_ad_hoc=False,
     item_ids=None,
+    kit_keys=None,
 ):
     """Read evidence recorded by T. Empty adapters fail closed to unsatisfied, never Pass.
 
@@ -1053,8 +1066,9 @@ def load_projection_history(
 
     With item_ids, only those items' obligations are read (issue #347): every other read
     follows from the obligations, so the history is the whole one's for those items, and a
-    reader past the row bound can read a vehicle in parts. The vehicle's status and activity
-    events are read in full either way.
+    reader past the row bound can read a vehicle in parts. With kit_keys as well, only those
+    kit units of the items (Part D). The vehicle's status and activity events are read in
+    full either way.
     """
     start, end = _bounds(instant_T, start, end)
     organization_id, vehicle_id = str(organization_id), str(vehicle_id)
@@ -1075,6 +1089,9 @@ def load_projection_history(
     if item_ids is not None:
         selections = selections.filter(item_id__in=sorted(item_ids))
         adhoc_rows = adhoc_rows.filter(item_id__in=sorted(item_ids))
+    if kit_keys is not None:
+        selections = selections.filter(kit_key__in=sorted(kit_keys))
+        adhoc_rows = adhoc_rows.filter(kit_key__in=sorted(kit_keys))
     events = _bounded(
         selections.select_related("selected_obligation__requirement_version").order_by(
             "sequence", "id"
@@ -1400,12 +1417,13 @@ def get_vehicle_obligations_as_of(
     suspension_lookup=None,
     include_all_ad_hoc=False,
     item_ids=None,
+    kit_keys=None,
 ):
     """Derive states at T, using immutable selection/requirement pins and evidence known at T.
 
     Defaults to due instants T-7 days through T+48 hours. Supply bounds for older history.
     Does not regenerate obligations or evaluate/write fresh carry-over determinations.
-    With item_ids, only those items' states (see load_projection_history; issue #347).
+    With item_ids (and kit_keys), only those keys' states (see load_projection_history; #347).
     """
     start, end = _bounds(instant_T, start, end)
     history = load_projection_history(
@@ -1418,6 +1436,7 @@ def get_vehicle_obligations_as_of(
         suspension_lookup=suspension_lookup,
         include_all_ad_hoc=include_all_ad_hoc,
         item_ids=item_ids,
+        kit_keys=kit_keys,
     )
     return rebuild_vehicle_projection(
         history, str(vehicle_id), instant_T, start, end, include_all_ad_hoc=include_all_ad_hoc

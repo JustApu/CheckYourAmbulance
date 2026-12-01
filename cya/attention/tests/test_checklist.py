@@ -161,10 +161,125 @@ class RowBoundTests(AttentionCase):
                 part = vehicle_checklist(str(self.org.pk), str(self.vehicle.pk), item_ids=[item_id])
                 self.assertEqual(list(part.rows), [r for r in expected[0] if r.item_id == item_id])
 
-    def test_one_item_past_the_bound_is_still_refused(self):
+    def per_key(self):
+        from collections import Counter
+
+        from cya.obligations.current import current_rows, evaluate_facts
+
+        vehicle, now = str(self.vehicle.pk), self.clock.now
+        whole = current_rows(str(self.org.pk), [vehicle], now, include_all_ad_hoc=True)
+        return Counter(
+            (str(s.obligation.item_id), str(s.obligation.unit_key))
+            for s in (evaluate_facts(f, now) for f in whole[vehicle])
+        )
+
+    def test_an_item_past_the_bound_is_read_in_parts_of_its_kit_units(self):  # Part D
+        items, keys = self.per_item(), self.per_key()
+        bound = max(keys.values())
+        self.assertTrue(
+            any(count > bound for count in items.values()),
+            "some item must pass the bound on its own",
+        )
+        expected = self.rows()
+        first, second = self.bound(bound)
+        with first, second:
+            self.assertEqual(self.rows(), expected)
+
+    def test_without_the_current_projection_an_item_is_read_by_kit_unit(self):  # Part D
         from cya.obligations.projections import ProjectionBoundExceeded
 
-        first, second = self.bound(max(self.per_item().values()) - 1)
+        expected = self.rows()
+        no_cache = mock.patch("cya.obligations.current.current_rows", return_value=None)
+        for rows in range(1, 500):
+            first, second = self.bound(rows)
+            with first, second, no_cache:
+                try:
+                    found = self.rows()
+                except ProjectionBoundExceeded:
+                    continue
+                with self.assertRaises(ProjectionBoundExceeded, msg="the item alone passes it"):
+                    self.item_states(frozenset({str(self.kit_item.pk)}))
+            break
+        else:
+            self.fail("no bound below 500 rows fits the history read")
+        self.assertEqual(found, expected)
+
+    def test_a_history_read_of_one_kit_unit_is_the_whole_reads_for_it(self):  # Part D
+        from cya.obligations.projections import get_vehicle_obligations_as_of
+
+        def states(**kw):
+            return list(
+                get_vehicle_obligations_as_of(
+                    str(self.vehicle.pk),
+                    self.clock.now,
+                    organization_id=str(self.org.pk),
+                    include_all_ad_hoc=True,
+                    **kw,
+                )
+            )
+
+        from cya.obligations.state import NO_KIT
+
+        whole = states()
+        keys = self.per_key()
+        self.assertGreater(len({unit for item, unit in keys if item == str(self.kit_item.pk)}), 1)
+        self.assertIn(str(NO_KIT), {unit for _item, unit in keys})  # and items outside a kit
+        for item_id, unit in keys:
+            part = states(item_ids=frozenset({item_id}), kit_keys=frozenset({unit}))
+            self.assertTrue(part)
+            self.assertEqual(
+                part,
+                [
+                    s
+                    for s in whole
+                    if (str(s.obligation.item_id), str(s.obligation.unit_key)) == (item_id, unit)
+                ],
+            )
+
+    def test_latest_checks_past_the_bound_are_read_in_parts_of_their_keys(self):  # Part D
+        from cya.attention.facts import latest_effective_checks
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        org, vehicle, now = str(self.org.pk), str(self.vehicle.pk), self.clock.now
+        keys = list(self.per_key())
+
+        def by_key(facts):
+            return sorted(facts, key=lambda f: (f.item_id, f.kit_key))
+
+        whole = by_key(latest_effective_checks(org, vehicle, keys, now))
+        self.assertGreater(len(whole), 1)
+        for rows in range(1, 200):
+            first, second = self.bound(rows)
+            with first, second:
+                try:
+                    found = by_key(latest_effective_checks(org, vehicle, keys, now))
+                except ProjectionBoundExceeded:
+                    continue
+            break
+        else:
+            self.fail("no bound below 200 rows fits one key's latest checks")
+        self.assertEqual(found, whole)
+        from cya.attention.facts import _latest_effective_checks
+
+        first, second = self.bound(rows)
+        with first, second, self.assertRaises(ProjectionBoundExceeded, msg="the whole read"):
+            _latest_effective_checks(org, vehicle, keys, now)  # all keys at once pass it
+        first, second = self.bound(rows)
+        with (
+            first,
+            second,
+            mock.patch(
+                "cya.attention.facts._latest_effective_checks",
+                side_effect=ProjectionBoundExceeded("synthetic"),
+            ),
+            self.assertRaises(ProjectionBoundExceeded),
+        ):
+            latest_effective_checks(org, vehicle, keys[:1], now)  # one key alone is refused
+
+    def test_one_key_past_the_bound_is_still_refused(self):
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        first, second = self.bound(max(self.per_key().values()) - 1)
         with first, second, self.assertRaises(ProjectionBoundExceeded):
             self.rows()
 

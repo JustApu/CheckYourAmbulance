@@ -107,7 +107,7 @@ def clearing_determination(obligation, determinations, retired_ids, at):
     raise ValueError("determination history has a cycle")
 
 
-def _ids_after(organization_id, at, vehicles, after, item_ids=None):
+def _ids_after(organization_id, at, vehicles, after, item_ids=None, kit_keys=None):
     """Ids of these vehicles' obligations due after `after`, early window opened and recorded by
     T (one bounded range read; at most MAX_ROWS per vehicle)."""
     rows = Obligation.objects.filter(
@@ -119,6 +119,8 @@ def _ids_after(organization_id, at, vehicles, after, item_ids=None):
     )
     if item_ids is not None:
         rows = rows.filter(item_id__in=sorted(item_ids))
+    if kit_keys is not None:
+        rows = rows.filter(kit_key__in=sorted(kit_keys))
     limit = MAX_ROWS * len(vehicles)
     return _bounded(rows.values_list("pk", flat=True)[: limit + 1], limit)
 
@@ -146,11 +148,21 @@ def _candidate_ids(organization_id, at, floor):
         except ProjectionBoundExceeded:
             pass
 
-        def read(part, vehicle=vehicle, keys=keys):
-            after = min(due for key, due in keys.items() if str(key[1]) in part)
-            return _ids_after(organization_id, at, [vehicle], after, item_ids=part)
+        def read(part, kit_keys=None, vehicle=vehicle, keys=keys):
+            after = min(
+                due
+                for key, due in keys.items()
+                if str(key[1]) in part and (kit_keys is None or str(key[2]) in kit_keys)
+            )
+            return _ids_after(
+                organization_id, at, [vehicle], after, item_ids=part, kit_keys=kit_keys
+            )
 
-        for part in read_in_parts(read, sorted({str(key[1]) for key in keys})):
+        def units_of(item_id, keys=keys):
+            # Only the units with a visible OVERDUE row have candidates worth keeping.
+            return sorted({str(key[2]) for key in keys if str(key[1]) == item_id})
+
+        for part in read_in_parts(read, sorted({str(key[1]) for key in keys}), units_of):
             ids.extend(part)
     return ids
 
