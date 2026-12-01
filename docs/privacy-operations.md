@@ -11,33 +11,35 @@ Where the Privacy Policy or Terms of Service answer a question, this document fo
 | Host | Mail software | Status |
 |---|---|---|
 | Website contact-form host (www.checkyour.org) | Postfix, loopback only, plus the contact handler | Interim host; limits applied 2026-12-01 |
-| Application host, which is also the default relay (#338, SPEC 8.7.0 DEP-13) | Postfix and OpenDKIM, loopback only | Test host; limits applied 2026-12-01. Apply them to the production host when M6 chooses it |
+| Application host, which is also the default relay (#338, SPEC 8.7.0 DEP-13) | Postfix and OpenDKIM, loopback only | The Ubuntu host the owner selected as the initial production server ([#6](https://github.com/JustApu/CheckYourAmbulance/issues/6), 2026-11-30); limits applied 2026-12-01. Apply them again on any replacement host (runbook, "Moving to a replacement host") |
 
 Mailboxes that receive mail (the team inbox for the contact form, operator and deputy mailboxes) are run by an email provider, not by NOC Services; see the provider inventory below.
 
 **What is logged.** Postfix logs, per message: a queue id, sender and recipient addresses, size, relay, delay and delivery status (`from=`, `to=`, `relay=`, `status=`, `dsn=`, `size=`, `delay=`). OpenDKIM logs signing results. Neither logs subjects or bodies. Keep it that way: never set `header_checks` or `body_checks` actions that log content (`WARN`, `INFO`), `always_bcc`, `debug_peer_list`, or OpenDKIM debug options on these hosts. The contact handler does not log the form contents or the sender's address (CheckYourWebsite PR #9).
 
 **Retention (owner decision, 2026-11-30).**
-- Persistent systemd journal: no entry older than **90 days**, plus a size cap that preserves free space. Install [`deploy/mail/60-cya-retention.conf`](../deploy/mail/60-cya-retention.conf) as `/etc/systemd/journald.conf.d/60-cya-retention.conf`. journald deletes whole archived files and checks when it rotates, so an entry can outlive `MaxRetentionSec` by up to a file period plus one rotation; the drop-in uses `MaxRetentionSec=88day` with daily files (`MaxFileSec=1day`) so the oldest entry stays under 90 days ([journald.conf](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html#MaxRetentionSec=)).
+- Persistent systemd journal: no entry older than **90 days**, plus a size cap that preserves free space. journald removes only archived files and rotates only when it writes, so its own settings cannot bound a quiet host ([journald.conf](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html#MaxRetentionSec=)). Two pieces together give the bound:
+  - [`deploy/mail/cya-journal-retention.service`](../deploy/mail/cya-journal-retention.service) and its [timer](../deploy/mail/cya-journal-retention.timer) force a rotation every day and then remove archived files older than 87 days. Daily files mean the oldest entry stays under 90 days, with a day's margin. `Persistent=true` runs a missed pass at the next boot.
+  - [`deploy/mail/60-cya-retention.conf`](../deploy/mail/60-cya-retention.conf), installed as `/etc/systemd/journald.conf.d/60-cya-retention.conf`, applies the same 87-day limit and daily files whenever journald rotates on its own, and caps disk use.
 - Rotated syslog files, where the host writes them (Rocky writes `/var/log/maillog` and `/var/log/messages` through rsyslog; Ubuntu 26.04 is journal-only): no entry older than **90 days**. Rocky rotates these weekly and keeps 4 old files (`weekly`, `rotate 4` in `/etc/logrotate.conf`), so the oldest entry is about 5 weeks old. `maxage 82` in the rsyslog logrotate block is a backstop if the rotation count is raised: a rotated file is removed 82 days after its last write, and it holds at most a week of entries.
 - Mail queue: undelivered mail and bounces expire after **5 days** (`maximal_queue_lifetime` and `bounce_queue_lifetime`, already in [`main.cf.example`](../deploy/mail/main.cf.example)).
 - This is separate from the five-year default discussed for agency records, and from backup retention (SPEC DEP-8).
 
 Steps and verification commands: the runbook's [mail-host log retention](deployment-runbook.md#mail-host-log-retention-issue-339).
 
-**Verified on the test hosts, 2026-12-01 UTC.** Both hosts had persistent journals of about 240 MB, no retention limit, and Postfix queue lifetimes of 5 days. After the change, `systemd-analyze cat-config systemd/journald.conf` shows `Storage=persistent`, `MaxRetentionSec=88day`, `MaxFileSec=1day`, `SystemMaxUse=1G` and `SystemKeepFree=15%` on both (first applied with 90 days and weekly files, tightened the same day after review). On the Rocky host, `logrotate -d` accepts `maxage 82` for the rsyslog files, and `/etc/logrotate.conf` has `weekly` and `rotate 4`. In the last 30 days of Postfix, OpenDKIM and contact-handler logs on both hosts, only envelope keys appear, and no line contains a subject or body. Neither host has `header_checks`, `body_checks`, `always_bcc` or `debug_peer_list` set. The oldest journal entries (2026-11-02 and 2026-11-09) were still inside 90 days, so nothing was deleted yet.
+**Verified on the test hosts, 2026-12-01 UTC.** Both hosts had persistent journals of about 240 MB, no retention limit, and Postfix queue lifetimes of 5 days. After the change, `systemd-analyze cat-config systemd/journald.conf` shows `Storage=persistent`, `MaxRetentionSec=87day`, `MaxFileSec=1day`, `SystemMaxUse=1G` and `SystemKeepFree=15%` on both (first applied with 90 days and weekly files, tightened the same day after review). `cya-journal-retention.timer` is enabled on both, and a manual run of its service rotated the journal and completed successfully. On the Rocky host, `logrotate -d` accepts `maxage 82` for the rsyslog files, and `/etc/logrotate.conf` has `weekly` and `rotate 4`. In the last 30 days of Postfix, OpenDKIM and contact-handler logs on both hosts, only envelope keys appear, and no line contains a subject or body. Neither host has `header_checks`, `body_checks`, `always_bcc` or `debug_peer_list` set. The oldest journal entries (2026-11-02 and 2026-11-09) were still inside 90 days, so nothing was deleted yet.
 
 ## Privacy requests
 
 **What the Privacy Policy commits to.** Agency users direct requests about agency records to their agency administrator. Anyone may send a privacy request to NOC Services through the CheckYour contact form. NOC Services will "verify and respond to requests and provide an appeal process as required by law". In attributed agency history, corrections are new entries and the originals remain. Nothing below adds to those commitments.
 
-**Roles.**
+**Roles.** Duties marked *proposed* are part of the proposed working procedure below and are not approved yet.
 
 | Role | Who | Does |
 |---|---|---|
-| Privacy contact | NOC Services Corp., reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Receives requests from the contact form, verifies the requester, decides and replies, keeps the request log |
-| Agency administrator | Each agency's designated administrator | Decides requests about that agency's records, and acts on them with the agency's own tools (user and role administration, reports) |
-| Operator | Whoever runs the hosts | Carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
+| Privacy contact | NOC Services Corp., reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Receives privacy requests sent through the contact form, and verifies, responds and provides an appeal process as required by law (Privacy Policy). *Proposed:* who does this day to day, and keeping a request log |
+| Agency administrator | Each agency's designated administrator | Receives requests about that agency's records (Privacy Policy) and manages the agency's users, roles and records (Terms). *Proposed:* how such requests are forwarded to or from NOC Services |
+| Operator | Whoever runs the hosts | *Proposed:* carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
 
 **Proposed working procedure (not yet approved by the owner; see [open questions](#open-questions-saved-for-later)).** The steps below are a proposal for how to meet the Policy. They are not adopted practice and not a commitment to requesters.
 1. **Receive.** A request arrives through the contact form (email to the team inbox), or an agency administrator forwards one. Log it the same day: date received, requester, channel, request type, and the agency if one is involved. Keep the log outside the application and outside GitHub.
@@ -65,7 +67,7 @@ The Privacy Policy names these provider functions: identity and authentication, 
 | Function | Provider | Data it handles | Where | Status |
 |---|---|---|---|---|
 | Sign-in (identity) | Google (OpenID Connect) | Stable account id, email, display name, hosted domain at sign-in; scopes `openid email profile` only | Google's infrastructure | In use |
-| Application hosting | Not chosen (M6) | Everything the application stores, its logs, mail logs and queue (the app host is also the default relay) | United States, and wherever the provider operates (Privacy Policy) | Test hosts only; provider not chosen |
+| Application hosting | The Ubuntu host selected as the initial production server ([#6](https://github.com/JustApu/CheckYourAmbulance/issues/6), owner, 2026-11-30); vendor not recorded here | Everything the application stores, its logs, mail logs and queue (the app host is also the default relay) | United States, and wherever the provider operates (Privacy Policy) | Selected; production use begins at M6 launch |
 | Website hosting | Interim host run by NOC Services; Cloudflare Pages is the intended later host | Website access logs; contact-form messages in transit | United States, and wherever the provider operates (Privacy Policy) | Interim |
 | Backup storage | Backblaze B2 (#328) | Encrypted database backups and binary logs (DEP-7: separate account, write-only operator key) | United States, and wherever the provider operates (Privacy Policy) | Not yet in use; bucket not created |
 | Uptime monitoring | A hosted uptime monitor (runbook, operations alerts) plus the probe on an agency-controlled host | The site address, response status and timing; operator and deputy alert addresses | United States, and wherever the provider operates (Privacy Policy) | Not chosen |
@@ -82,4 +84,4 @@ Not answered by the Privacy Policy or Terms; to be settled with the owner later:
 - Who at NOC Services handles privacy requests day to day, and who reviews appeals.
 - Internal targets for acknowledging and answering a request, within what the law requires.
 - Where the request log is kept.
-- Provider names to record here: the M6 application host and its region, the interim website host, the uptime monitor, the B2 bucket region, and the mailbox provider.
+- Provider names to record here: the application host's vendor and region, the interim website host, the uptime monitor, the B2 bucket region, and the mailbox provider.
