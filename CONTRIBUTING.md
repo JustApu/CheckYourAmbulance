@@ -34,7 +34,7 @@ Each check exits 0 on success, 1 when it finds problems (listed as `file:line: m
 
 ## Python and Django
 
-The approved stack is Python with Django and MariaDB 10.11 or 11.8 on Linux ([SPEC §17.5](SPEC.md#175-hosting-database-engine-backup-oq-24); CI tests both, and the development container uses 10.11). The Django project lives in `manage.py` and package `cya/`; its incremental backend foundations are summarized in [README.md](README.md). The inherited Perl, Mojolicious and SQLite examples in older guidance do not apply.
+The approved stack is Python with Django and MariaDB 11.8 on Linux ([SPEC §17.5](SPEC.md#175-hosting-database-engine-backup-oq-24); CI and the development container use the same pinned 11.8 image). A development volume created by the earlier 10.11 image is upgraded in place when the container first starts; to start clean instead, remove the `cya-dev-db` volume. The Django project lives in `manage.py` and package `cya/`; its incremental backend foundations are summarized in [README.md](README.md). The inherited Perl, Mojolicious and SQLite examples in older guidance do not apply.
 
 **Prerequisites.** Python 3.12 or later (CI uses 3.13; the suite has been run on 3.12 and 3.13). Building the `mysqlclient` driver needs a C compiler, `pkg-config` and the MariaDB Connector/C headers (on Debian/Ubuntu: `build-essential pkg-config libmariadb-dev`). Those are host/system packages, so agents need owner approval to install them; the alternative is to run the commands inside the same pinned `python:3.13-bookworm` image CI uses, which already contains them. The development database runs in Docker with Compose v2.
 
@@ -43,7 +43,7 @@ Run from the repository root:
 ```sh
 python3 -m venv local/venv                                         # project-local, gitignored
 local/venv/bin/pip install --require-hashes -r requirements/dev.txt
-docker compose up -d --wait db                                     # MariaDB 10.11 on 127.0.0.1:3306
+docker compose up -d --wait db                                     # MariaDB 11.8 on 127.0.0.1:3306
 export CYA_SECRET_KEY=dev-only-not-a-secret CYA_DB_USER=cya_owner CYA_DB_PASSWORD=dev-only-owner-password CYA_DATABASE_ROLE=schema_owner
 
 local/venv/bin/ruff check .                                         # lint
@@ -65,14 +65,14 @@ docker compose exec db mariadb -uroot -pdev-only-root-password -e "GRANT ALL PRI
 **Faster full local runs** ([issue #57](https://github.com/JustApu/CheckYourAmbulance/issues/57)). A full `manage.py test cya --parallel 8` run takes over an hour, mostly in a few migration-reversal and seeded-history classes whose schema changes are bound by the database's disk writes. For a full run you can use an opt-in test database kept in memory, which ran those classes about 30% faster in a measured comparison (starting them first instead made the run slower, so the order is unchanged):
 
 ```sh
-docker compose --profile fast-tests up -d --wait db-fast           # MariaDB 10.11 in memory on 127.0.0.1:3307
+docker compose --profile fast-tests up -d --wait db-fast           # MariaDB 11.8 in memory on 127.0.0.1:3307
 CYA_DB_PORT=3307 local/venv/bin/python manage.py test cya --noinput --parallel 8
 docker compose --profile fast-tests rm --stop --force db-fast       # removes only db-fast; its data is gone
 ```
 
 It uses the same pinned image and development accounts as `db`, holds no development data and is lost when it stops; never point development work at it. Stop it with the service-targeted `rm` above: `docker compose --profile fast-tests down` would also stop and remove the `db` container, because `db` has no profile (its named volume survives without `-v`). For ordinary changes, run only the affected apps.
 
-The `django` job in the [`checks` workflow](.github/workflows/checks.yml) runs the same lint, check, migration and test commands in the pinned Python image against MariaDB service containers, once for each allowed version (10.11 and 11.8; the check names are `django (MariaDB 10.11, shard K/N)` and `django (MariaDB 11.8, shard K/N)`, with `shard 1/1` for a focused run). Its stack-neutral job runs `tools/ci_lanes.py` on the PR's changed files (both names of a rename) and picks lanes in one pass:
+The `django` job in the [`checks` workflow](.github/workflows/checks.yml) runs the same lint, check, migration and test commands in the pinned Python image against a MariaDB 11.8 service container (the check names are `django (MariaDB 11.8, shard K/N)`, with `shard 1/1` for a focused run; 10.11 was retired by SPEC amendment 8.8.0). Its stack-neutral job runs `tools/ci_lanes.py` on the PR's changed files (both names of a rename) and picks lanes in one pass:
 
 - **Server lane** (Python, migrations, dependencies, `tests/`, `tools/`, and the documents tests read: `docs/data-model-contracts.md` and `docs/deployment-runbook.md`): the `django` job in full mode runs the whole suite, the helper tests in `tests/` and the authorization policy tests. The suite is split by test class into three shards per MariaDB version (`manage.py test --shard K/N`), and a PR that changes no migration input leaves out the `migration_rollback` tests ([issue #158](https://github.com/JustApu/CheckYourAmbulance/issues/158)).
 - **Server-rendered HTML templates** with a focused map run the owning Django tests on both MariaDB versions and the browser smoke. Only shell leaf templates use `cya.tests.test_shell`; shared `base.html`, `save_state.html`, and unmapped shell templates run the full suite because other apps extend/include them. Other mappings are in `UI_TESTS` in `tools/ci_lanes.py`.
