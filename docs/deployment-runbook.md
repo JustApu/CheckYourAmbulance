@@ -1298,7 +1298,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 **Hot or physical backup tools and a warm spare** ([issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10); synthetic data, single runs, read from the rehearsals above):
 - **Hot or physical backup tools were not evaluated.** The logical restore met the 24-hour RTO with a wide margin (270 s for 129,000 obligations and 2.07 GB; a linear estimate is about 9.5 minutes for a year of that agency and about 38 minutes for four times the agency). Re-evaluate them if a restore ever approaches the RTO.
 - **The restore time does not call for a warm spare.** Not covered by those figures: a recovery also needs a new host, its certificate and its configuration (the rebuilt-host rehearsal built one from a fresh image but was not timed as a recovery), and the projection comparison, estimated at about 103 minutes for a year of that agency and about 7 hours for four times that. On these estimates the whole recovery fits in 24 hours, but it has not been timed end to end.
-- **The 15-minute RPO** rests on the five-minute shipping interval; the 2026-11-03 run timed a write reaching the store in 3.5 minutes, and the scheduled-timer timing was not repeated on 2026-11-09 (see the evidence above).
+- **The 15-minute RPO** rests on the five-minute shipping interval; the 2026-11-03 run timed a write reaching the store in 3.5 minutes, and the scheduled-timer timing was not repeated on 2026-11-09. A targeted rehearsal on 2026-12-01 lost the host 4.5 minutes after a ship and measured a 4 min 35 s data-loss window ([evidence](#rpo-timing-rehearsal-evidence-2026-12-01-utc)).
 
 **Backblaze B2 profile (implementation in progress; not live-rehearsed).** The current rehearsed SSH transport remains available. For B2, set `STORE_TYPE=rclone`, `STORE=backup:<bucket>/<agency-prefix>`, and `RCLONE_CONFIG=/etc/check-your-ambulance/backup/rclone.conf` in `backup.conf`. Install and pin a reviewed rclone release on the backup and restore hosts. The config file is root-owned mode `0600`; define an S3-compatible rclone remote named `backup` with `type=s3`, `provider=Other`, the B2 regional endpoint, region, access key ID, and application key. Its basic shape is:
 
@@ -2061,6 +2061,37 @@ Tester: Claude (Anthropic), as operator and as stand-in custodian, on the two ow
 **Not done here.** Custodian-side retention pruning (DEP-8); stale-backup alerts ([issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8)); real custodian and operator roles and the real off-host account (the rehearsal must be repeated against them before the DEP-12 gate); the production 02:30 time and the timer's catch-up after downtime (the nightly timer ran only at a temporary time); a restore after loss of the whole host; hot or physical backup tools (not needed, the logical restore met the RTO).
 
 **Teardown (DEP-9).** On both hosts the restored databases, runtime accounts, the encrypted store, both temporary key pairs, the environment files, the scripts and units, and the scratch release were deleted, and binary logs were purged. The synthetic source database stays on the Rocky host, migrated to the current schema and with about 305 additional synthetic checks.
+
+## RPO timing rehearsal evidence, 2026-12-01 UTC
+
+Tester: Claude (Anthropic), owner-authorized one-off rehearsal for [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7), synthetic data and throwaway credentials only ([record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7312748151)). It measures the data lost when the database host is lost just before a shipping run, the worst case for the five-minute interval.
+
+**Setup.**
+- **Primary:** a throwaway MariaDB 11.8.6 instance on the Ubuntu 26.04 host (the host the owner selected as the initial production server, [#6](https://github.com/JustApu/CheckYourAmbulance/issues/6)), separate from the application's database, which was not touched. Binary logging on, socket only, run as a transient unit.
+- **Scripts:** this repository's `cya-backup-full` and `cya-backup-binlog`, unchanged, pointed at a throwaway configuration.
+- **Store:** a scratch directory on the Rocky Linux 9 test host, reached with a throwaway key that `rrsync` restricted to write-only with no deletes. The store host key was verified out of band.
+- **Encryption:** a throwaway custodian GnuPG key; the primary held only its public key.
+- **Writes:** one synthetic row committed every 5 seconds.
+
+| Event (UTC) | Time | Result |
+|---|---|---|
+| Full backup | 13:15:02.1 to 13:15:03.4 | uploaded; shipping starts at log 000002 |
+| Ship 1 | 13:20:03.4 to 13:20:04.8 (1.3 s) | log 000002 shipped |
+| Ship 2 | 13:25:04.8 to 13:25:06.4 (1.6 s) | log 000003 shipped |
+| Host lost (SIGKILL of the primary, 4.5 minutes after ship 2) | 13:29:36.6 | last committed row: 172, at 13:29:35.407 |
+| `cya-restore` into a second throwaway instance, stop instant 13:29:37 | 1 s (load 1 s, replay of 2 logs) | rows 1 to 118 present and contiguous; the last written at 13:24:59.956 |
+
+- **RPO 15 minutes: met for this case.** Rows 119 to 172 existed only in the unshipped log and were lost with the host. The data-loss window was **4 min 35 s** (13:24:59.956 to 13:29:35.407). If the five-minute schedule runs on time, the worst case is one shipping interval plus upload time (about 1.6 s here). This run did not exercise `cya-backup-binlog.timer`, so it does not show the timer keeping that schedule.
+- **`cya-restore`** reported "Did not reach stop datetime … before end of input": the store held no log past the crash, as expected.
+
+**Deviations from production.**
+- The restore instance and the custodian's private key were on the same host as the primary, not on a separate custodian host.
+- Shipping ran from a one-off loop at the five-minute interval, not from `cya-backup-binlog.timer`.
+- The Rocky host's `rrsync` (rsync 3.2.7) has no `-no-overwrite`, so the store key used `-wo -no-del` only.
+
+**Not covered:** the Backblaze B2 transport, the real custodian and operator roles, stale-backup alerts, and the live DEP-12 gate.
+
+**Clean-up:** both throwaway instances, their data, the keys, the configuration and the store were deleted after the run. The temporary store key was removed, and the store account's authorized keys file was byte-identical to before. No unit, timer or service remained on either host.
 
 ## Docker diagnostic evidence, 2026-10-22 UTC
 
