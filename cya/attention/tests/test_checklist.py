@@ -118,6 +118,65 @@ class ItemReadTests(AttentionCase):
             self.assertEqual(raised.exception.code, "INVALID_ITEMS")
 
 
+class RowBoundTests(AttentionCase):
+    """Issue #347: past the row bound, the checklist reads its items in parts, with the same rows."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock.set(self.at(hours=5, minutes=30))
+        self.failed(self.suction)
+        self.record(self.masks, quantity=6)
+        self.failed(self.kit_item, kit_id=self.kit_b)
+        self.clock.set(self.at(days=1, hours=7))
+
+    def bound(self, rows):
+        from cya.obligations import current, projections
+
+        return mock.patch.multiple(projections, MAX_ROWS=rows), mock.patch.multiple(
+            current, MAX_ROWS=rows
+        )
+
+    def per_item(self):
+        from collections import Counter
+
+        from cya.attention.checklist import _fact_item_id
+        from cya.obligations.current import current_rows
+
+        vehicle = str(self.vehicle.pk)
+        whole = current_rows(str(self.org.pk), [vehicle], self.clock.now, include_all_ad_hoc=True)
+        return Counter(_fact_item_id(f) for f in whole[vehicle])
+
+    def test_a_vehicle_past_the_bound_gets_the_whole_lists_rows(self):
+        counts = self.per_item()
+        self.assertGreater(len(counts), 2)
+        views = ({}, {"view": "PRIORITY"}, {"needs_attention_only": True})
+        expected = [self.rows(**kw) for kw in views]
+        bound = max(counts.values())
+        self.assertLess(bound, sum(counts.values()), "the whole window must pass the bound")
+        first, second = self.bound(bound)
+        with first, second:
+            for kw, rows in zip(views, expected, strict=True):
+                self.assertEqual(self.rows(**kw), rows, kw)
+            for item_id in counts:
+                part = vehicle_checklist(str(self.org.pk), str(self.vehicle.pk), item_ids=[item_id])
+                self.assertEqual(list(part.rows), [r for r in expected[0] if r.item_id == item_id])
+
+    def test_one_item_past_the_bound_is_still_refused(self):
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        first, second = self.bound(max(self.per_item().values()) - 1)
+        with first, second, self.assertRaises(ProjectionBoundExceeded):
+            self.rows()
+
+    def test_below_the_bound_the_read_is_not_split(self):
+        from cya.obligations import current
+
+        real = current.current_rows
+        with mock.patch.object(current, "current_rows", side_effect=real) as read:
+            self.rows()
+        self.assertEqual(read.call_count, 1)
+
+
 class AttentionTests(AttentionCase):
     def test_check_adapter_replaces_satisfaction_but_not_stored_attention_evidence(self):
         self.clock.set(self.at(hours=5, minutes=30))

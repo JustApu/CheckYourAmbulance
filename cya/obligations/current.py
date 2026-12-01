@@ -628,6 +628,37 @@ def attach_status_fact(facts, vehicle_id, due_at, instant, timelines, activity_t
     return result
 
 
+def _scope(instant, include_all_ad_hoc):
+    """The current read's window: due T-7 days through T+48 hours, plus every ad hoc order."""
+    start, end = instant - timedelta(days=7), instant + timedelta(hours=48)
+    scope = Q(due_at__gte=start, due_at__lte=end)
+    if include_all_ad_hoc:
+        scope |= Q(routine=False)
+    return scope
+
+
+def window_item_ids(organization_id, vehicle_id, instant, *, include_all_ad_hoc=False):
+    """The items with source obligations in one vehicle's current window, sorted (issue #347).
+
+    A reader whose whole window passes the row bound splits these items into parts and reads
+    each part with current_rows(item_ids=...), whose result for those items is the whole
+    read's. One id per item, so far fewer rows than the window's obligations.
+    """
+    aware(instant)
+    return sorted(
+        str(item_id)
+        for item_id in Obligation.objects.filter(
+            _scope(instant, include_all_ad_hoc),
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            recorded_at__lte=instant,
+        )
+        .order_by()
+        .values_list("item_id", flat=True)
+        .distinct()
+    )
+
+
 def _current_read(
     organization_id, vehicle_ids, instant, *, include_all_ad_hoc=False, item_ids=None
 ):
@@ -638,10 +669,7 @@ def _current_read(
     aware(instant)
     if len(vehicle_ids) > 50:
         raise ValueError("current projection accepts at most 50 vehicles")
-    start, end = instant - timedelta(days=7), instant + timedelta(hours=48)
-    scope = Q(due_at__gte=start, due_at__lte=end)
-    if include_all_ad_hoc:
-        scope |= Q(routine=False)
+    scope = _scope(instant, include_all_ad_hoc)
     sources = Obligation.objects.filter(
         scope,
         organization_id=organization_id,
