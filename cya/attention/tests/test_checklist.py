@@ -176,6 +176,59 @@ class RowBoundTests(AttentionCase):
             self.rows()
         self.assertEqual(read.call_count, 1)
 
+    def item_states(self, item_ids=None):
+        from cya.obligations.projections import get_vehicle_obligations_as_of
+
+        return get_vehicle_obligations_as_of(
+            str(self.vehicle.pk),
+            self.clock.now,
+            organization_id=str(self.org.pk),
+            include_all_ad_hoc=True,
+            item_ids=item_ids,
+        )
+
+    def history_bound(self):
+        """The smallest bound every one-item history read fits in, below the whole read's."""
+        from cya.obligations.projections import ProjectionBoundExceeded
+
+        items = list(self.per_item())
+        bound = 1
+        while True:
+            first, second = self.bound(bound)
+            try:
+                with first, second:
+                    for item_id in items:
+                        self.item_states(frozenset({item_id}))
+            except ProjectionBoundExceeded:
+                bound += 1
+                self.assertLess(bound, 500, "a one-item read should fit a small bound")
+                continue
+            break
+        first, second = self.bound(bound)
+        with first, second, self.assertRaises(ProjectionBoundExceeded):
+            self.item_states()  # the whole window passes it
+        return bound
+
+    def test_a_history_read_of_some_items_is_the_whole_reads_for_them(self):  # Part B
+        whole = self.item_states()
+        for item_id in self.per_item():
+            part = self.item_states(frozenset({item_id}))
+            self.assertTrue(part)
+            self.assertEqual(list(part), [s for s in whole if str(s.obligation.item_id) == item_id])
+
+    def test_without_the_current_projection_a_vehicle_past_the_bound_reads_in_parts(self):
+        expected = self.rows()
+        first, second = self.bound(self.history_bound())
+        with first, second, mock.patch("cya.obligations.current.current_rows", return_value=None):
+            self.assertEqual(self.rows(), expected)
+
+    def test_an_explicit_instant_past_the_bound_reads_in_parts(self):
+        instant = self.clock.now
+        expected = self.rows(as_of=instant)
+        first, second = self.bound(self.history_bound())
+        with first, second:
+            self.assertEqual(self.rows(as_of=instant), expected)
+
 
 class AttentionTests(AttentionCase):
     def test_check_adapter_replaces_satisfaction_but_not_stored_attention_evidence(self):

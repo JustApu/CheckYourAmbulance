@@ -579,33 +579,41 @@ def _obligation_by_key(
     With item_ids, only those items' obligations are evaluated (issue #278): each key's state
     depends on its own obligations alone, so the result for those keys is the same.
     """
-    best = {}
-    states = None
-    if current and suspension_lookup is None:
-        try:
-            states = _current_states(organization_id, vehicle_id, as_of, item_ids)
-        except ProjectionBoundExceeded:
-            # Issue #347: the window passed the row bound. Each key's state depends on its own
-            # obligations alone, so read the items in parts and keep only each part's best
-            # states; no part holds more rows than the bound.
-            from cya.obligations.current import window_item_ids
 
-            items = (
-                sorted(item_ids)
-                if item_ids is not None
-                else window_item_ids(organization_id, vehicle_id, as_of, include_all_ad_hoc=True)
+    def read(part):
+        """States of the vehicle's window, or of those items: the current projection when it
+        serves the request, else the immutable history (issue #347 Part B)."""
+        states = None
+        if current and suspension_lookup is None:
+            states = _current_states(organization_id, vehicle_id, as_of, part)
+        if states is None:
+            states = get_vehicle_obligations_as_of(
+                vehicle_id,
+                as_of,
+                organization_id=organization_id,
+                suspension_lookup=suspension_lookup,
+                include_all_ad_hoc=True,
+                item_ids=part,
             )
-            for part in _parts(organization_id, vehicle_id, as_of, items):
-                _keep_best(best, part, as_of, item_ids)
-            return best
-    if states is None:
-        states = get_vehicle_obligations_as_of(
-            vehicle_id,
-            as_of,
-            organization_id=organization_id,
-            suspension_lookup=suspension_lookup,
-            include_all_ad_hoc=True,
+        return states
+
+    best = {}
+    try:
+        states = read(item_ids)
+    except ProjectionBoundExceeded:
+        # Issue #347: the window passed the row bound. Each key's state depends on its own
+        # obligations alone, so read the items in parts and keep only each part's best
+        # states; no part holds more rows than the bound.
+        from cya.obligations.current import window_item_ids
+
+        items = (
+            sorted(item_ids)
+            if item_ids is not None
+            else window_item_ids(organization_id, vehicle_id, as_of, include_all_ad_hoc=True)
         )
+        for part in _parts(read, items):
+            _keep_best(best, part, as_of, item_ids)
+        return best
     _keep_best(best, states, as_of, item_ids)
     return best
 
@@ -633,28 +641,24 @@ def _current_states(organization_id, vehicle_id, as_of, item_ids):
     )
 
 
-def _parts(organization_id, vehicle_id, as_of, items):
-    """Each part's states, halving any part that passes the row bound (issue #347).
+def _parts(read, items):
+    """read(part) for parts of items, halving any part that passes the row bound (issue #347).
 
     The items are disjoint across parts, so keeping the best state per key over the parts gives
-    the whole read's result. One item that alone passes the bound, or a part the current
-    projection cannot serve, is refused as the whole read was.
+    the whole read's result. One item that alone passes the bound is refused as the whole read
+    was.
     """
     pending = [list(items)]
     while pending:
         part = pending.pop()
         try:
-            states = _current_states(organization_id, vehicle_id, as_of, frozenset(part))
+            states = read(frozenset(part))
         except ProjectionBoundExceeded:
             if len(part) < 2:
                 raise
             half = len(part) // 2
             pending.extend((part[half:], part[:half]))
             continue
-        if states is None:
-            raise ProjectionBoundExceeded(
-                "projection evidence exceeds 10000 rows and the current projection is incomplete"
-            )
         yield states
 
 
