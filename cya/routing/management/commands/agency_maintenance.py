@@ -1,0 +1,30 @@
+"""Turn an agency's TEN-11 fence on or off (issue #363).
+
+    manage.py agency_maintenance --agency <id> (--on | --off)
+
+Turn it on before restoring an agency's database, so every application process refuses that
+agency. After the restore, run "for_agencies --agency <id> -- migrate", which brings the schema
+current and turns the fence off only when it succeeds. Each change bumps the agency's
+schema_generation, so no process keeps an earlier "schema current" result (cya.routing.schema).
+"""
+
+from django.core.management.base import BaseCommand, CommandError
+
+from cya.routing.schema import set_maintenance
+
+
+class Command(BaseCommand):
+    help = "Turn an agency's maintenance fence on or off."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--agency", required=True)
+        state = parser.add_mutually_exclusive_group(required=True)
+        state.add_argument("--on", action="store_true")
+        state.add_argument("--off", action="store_true")
+
+    def handle(self, *args, agency, on, off, **options):
+        try:
+            set_maintenance(agency, bool(on))
+        except LookupError as error:
+            raise CommandError("no such agency") from error
+        self.stdout.write(f"agency {agency}: maintenance {'on' if on else 'off'}")

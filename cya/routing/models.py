@@ -18,6 +18,11 @@ class Agency(models.Model):
     name = models.CharField(max_length=200)
     state = models.CharField(max_length=10, choices=STATES, default=ACTIVE)
     database_name = models.CharField(max_length=64, unique=True, db_collation="ascii_bin")
+    # TEN-11 fence, seen by every worker: while on, the agency is refused (migration or restore in
+    # progress). Every change bumps schema_generation, which keys the per-process "schema current"
+    # cache, so no worker keeps serving from a check made before the change.
+    maintenance = models.BooleanField(default=False)
+    schema_generation = models.PositiveIntegerField(default=0)
 
     class Meta:
         db_table = "routing_agency"
