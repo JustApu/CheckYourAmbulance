@@ -15,14 +15,23 @@ type, never its details.
 import argparse
 import time
 
-from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
 from cya.routing import names
 from cya.routing.context import use_agency
 from cya.routing.models import Agency
-from cya.routing.schema import require_current_schema, set_maintenance
+from cya.routing.schema import (
+    agency_lock,
+    drain_seconds,
+    fence_of,
+    require_current_schema,
+    set_maintenance,
+)
+
+# A job waits briefly for the agency's lock; a migration waits for running jobs to finish.
+JOB_LOCK_TIMEOUT = 60
+MIGRATE_LOCK_TIMEOUT = 900
 
 
 def selected_agencies(agency_id, all_agencies, include_suspended):
@@ -66,18 +75,25 @@ class Command(BaseCommand):
             try:
                 if name == "migrate":
                     # TEN-11: every worker refuses this agency until its migration succeeds; a
-                    # failure leaves the fence on.
+                    # failure leaves the fence on. Requests, sockets and jobs that passed the
+                    # fence check before it went up finish first: the drain covers the proxy
+                    # timeout and one socket reauthorization, and the agency lock waits for any
+                    # job still running there.
                     set_maintenance(agency_id, True)
-                    # Requests that passed the gate before the fence went up finish first: every
-                    # request checks the fence, and none outlives the proxy timeout.
-                    time.sleep(settings.CYA_MIGRATION_DRAIN_SECONDS)
-                    with use_agency(agency_id, row.database_name):
+                    time.sleep(drain_seconds())
+                    with (
+                        agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT),
+                        use_agency(agency_id, row.database_name),
+                    ):
                         call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
                     set_maintenance(agency_id, False)
                 else:
-                    with use_agency(agency_id, row.database_name):
-                        require_current_schema(agency_id, row.maintenance, row.schema_generation)
-                        call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
+                    with agency_lock(agency_id, JOB_LOCK_TIMEOUT):
+                        # Re-read under the lock: a migration may have raised the fence meanwhile.
+                        maintenance, generation = fence_of(agency_id)
+                        with use_agency(agency_id, row.database_name):
+                            require_current_schema(agency_id, maintenance, generation)
+                            call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
             except Exception as error:  # reported below; the other agencies still run
                 failures.append((agency_id, type(error).__name__))
                 self.stderr.write(f"agency {agency_id}: {name} failed ({type(error).__name__})")

@@ -38,6 +38,9 @@ def run(*argv):
 @override_settings(CYA_MIGRATION_DRAIN_SECONDS=0)
 class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
     def setUp(self):
+        sleep = mock.patch("cya.routing.management.commands.for_agencies.time.sleep")
+        self.sleeps = sleep.start()
+        self.addCleanup(sleep.stop)
         schema.forget()
         self.addCleanup(schema.forget)
         self.register_agencies()
@@ -140,21 +143,51 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
         from cya.routing.management.commands import for_agencies
 
         order = []
+        self.sleeps.side_effect = lambda seconds: order.append(("sleep", seconds))
+
+        def migrate(*args, **kwargs):
+            order.append(("migrate", Agency.objects.get(pk=selected().agency_id).maintenance))
+
         with (
-            override_settings(CYA_MIGRATION_DRAIN_SECONDS=7),
-            mock.patch.object(
-                for_agencies.time, "sleep", side_effect=lambda s: order.append(("sleep", s))
-            ),
-            mock.patch.object(
-                for_agencies,
-                "call_command",
-                side_effect=lambda *a, **k: order.append(
-                    ("migrate", Agency.objects.get(pk=selected().agency_id).maintenance)
-                ),
-            ),
+            override_settings(CYA_MIGRATION_DRAIN_SECONDS=7, CYA_LIVE_AUTH_RECHECK_SECONDS=60),
+            mock.patch.object(for_agencies, "call_command", side_effect=migrate),
         ):
             run("--agency", OTHER_AGENCY_ID, "--", "migrate", "--noinput")
-        self.assertEqual(order, [("sleep", 7), ("migrate", True)])
+        # The drain is at least one socket reauthorization interval plus a margin.
+        self.assertEqual(order, [("sleep", 65), ("migrate", True)])
+
+    def test_the_drain_cannot_be_configured_away(self):
+        with override_settings(CYA_MIGRATION_DRAIN_SECONDS=0, CYA_LIVE_AUTH_RECHECK_SECONDS=300):
+            self.assertEqual(schema.drain_seconds(), 305)
+
+    def test_a_job_does_not_run_while_the_agency_lock_is_held(self):
+        import threading
+
+        from django.db import connections
+
+        from cya.routing.management.commands import for_agencies
+
+        held, release = threading.Event(), threading.Event()
+
+        def holder():
+            try:
+                with schema.agency_lock(OTHER_AGENCY_ID, 5):
+                    held.set()
+                    release.wait(30)
+            finally:
+                connections.close_all()
+
+        thread = threading.Thread(target=holder)
+        thread.start()
+        try:
+            self.assertTrue(held.wait(30))
+            with mock.patch.object(for_agencies, "JOB_LOCK_TIMEOUT", 1):
+                printed, _log, error = run("--all-agencies", "--", "shell", "-c", PROBE)
+            self.assertEqual(printed.count("NAMES"), 1)  # agency A ran; B waited, then gave up
+            self.assertIn("AgencyBusy", str(error))
+        finally:
+            release.set()
+            thread.join(30)
 
     def test_requests_are_refused_while_fenced_and_served_after(self):
         with override_settings(ALLOWED_HOSTS=["testserver"]):

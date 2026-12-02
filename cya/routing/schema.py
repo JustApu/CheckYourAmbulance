@@ -12,9 +12,12 @@ Two parts, both seen by every application process:
 """
 
 import threading
+from contextlib import contextmanager
 
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.models import F
+
+from cya.routing.context import ROUTING_ALIAS
 
 _current = set()
 _lock = threading.Lock()
@@ -61,6 +64,50 @@ def fenced(agency_id):
     from cya.routing.models import Agency
 
     return Agency.objects.filter(pk=agency_id, maintenance=True).exists()
+
+
+class AgencyBusy(RuntimeError):
+    """Another job or migration holds the agency's lock."""
+
+
+@contextmanager
+def agency_lock(agency_id, timeout):
+    """Hold the agency's MariaDB named lock (on the routing connection) for the block.
+
+    Wrapped jobs hold it while they run and a migration waits for it after raising the fence, so a
+    migration never starts while a job is still working in that agency. MariaDB frees the lock if
+    the connection ends.
+    """
+    name = "cya:agency:" + str(agency_id)
+    with connections[ROUTING_ALIAS].cursor() as cursor:
+        cursor.execute("SELECT GET_LOCK(%s, %s)", [name, timeout])
+        (got,) = cursor.fetchone()
+    if got != 1:
+        raise AgencyBusy("agency is busy with another job or migration")
+    try:
+        yield
+    finally:
+        with connections[ROUTING_ALIAS].cursor() as cursor:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
+
+
+def drain_seconds():
+    """How long a migration waits after raising the fence (TEN-11).
+
+    At least the configured drain (which covers proxied requests) and at least one live-update
+    reauthorization interval plus a margin, so every open socket rechecks the fence first. It
+    cannot be configured away.
+    """
+    from django.conf import settings
+
+    return max(settings.CYA_MIGRATION_DRAIN_SECONDS, settings.CYA_LIVE_AUTH_RECHECK_SECONDS + 5)
+
+
+def fence_of(agency_id):
+    """(maintenance, schema_generation), read now from the routing database."""
+    from cya.routing.models import Agency
+
+    return Agency.objects.values_list("maintenance", "schema_generation").get(pk=agency_id)
 
 
 def forget():

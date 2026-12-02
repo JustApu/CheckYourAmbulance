@@ -438,7 +438,7 @@ database is selected, and `{agency}` in the arguments becomes the agency id (the
 passes `--organization {agency}`). An agency that is fenced or behind on migrations is skipped,
 and the job exits non-zero naming it; the other agencies still run. Run without the wrapper, a job
 touching agency data fails closed. Migrate agencies with `manage.py migrate_agencies` (each agency
-is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success. The wait covers proxied requests, which time out at 60 s. Live-update callbacks re-read the fence and refuse or close a fenced agency's sockets. A scheduled job reads it when it starts, and jobs are bounded. Beyond that, MariaDB's metadata locks make each schema change wait for any open transaction on its table),
+is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success. The wait is the larger of `CYA_MIGRATION_DRAIN_SECONDS`, which covers proxied requests that time out at 60 s, and one live-update reauthorization interval plus 5 s, so it cannot be configured away. Live-update callbacks re-read the fence and refuse or close a fenced agency's sockets. Each wrapped job holds the agency's MariaDB named lock while it runs, and re-reads the fence once it has the lock; the migration waits for that lock before it starts. MariaDB's metadata locks also make each schema change wait for any open transaction on its table),
 and the routing database with `manage.py migrate --database routing`. Before restoring an agency's
 database, fence it with `manage.py agency_maintenance --agency <id> --on`. Afterwards, run
 `for_agencies --agency <id> -- migrate`, which unfences it when it succeeds. The command lines
