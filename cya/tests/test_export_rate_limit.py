@@ -61,8 +61,9 @@ class ExportRateLimitTests(TestCase):
             client.get(ROUTES[0])
         self.assertNotEqual(client.get("/auth/login/").status_code, 429)
 
-    def test_two_processes_sharing_the_store_share_one_export_count(self):
-        """The count is shared across processes through the shared store (DEP-2)."""
+    def test_two_limiter_instances_sharing_the_store_share_one_export_count(self):
+        """Two limiter instances, each standing in for a worker process, share one count
+        through the shared store (DEP-2). Both run in this test process."""
         store = FakeStore()
         processes = [SharedWindowLimiter(store, FixedWindowLimiter()) for _ in range(2)]
         turns = cycle(processes)
@@ -77,8 +78,9 @@ class ExportRateLimitTests(TestCase):
         self.assertEqual(statuses, [302, 302, 429])
 
     def test_a_store_failure_falls_back_to_counting_in_each_process(self):
-        """Store down: each process counts on its own, as sign-in does, so two processes together
-        let through up to twice the limit before both refuse. The proxy's cya_export zone still
+        """Store down: each limiter instance (standing in for a worker process) counts on its
+        own, as sign-in does, so two together let through up to twice the limit before both
+        refuse. The proxy's cya_export zone still
         caps the address across processes (docs/deployment-runbook.md)."""
         processes = []
         for _ in range(2):
