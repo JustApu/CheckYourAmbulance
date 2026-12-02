@@ -172,6 +172,25 @@ plan reauthentication. Rotate the schema-owner **password**, never drop or
 rename the trigger DEFINER account. On suspected compromise, contain access
 first and involve the owner; do not retain a compromised signing key for comfort.
 
+### Agency runtime credentials (SPEC 9.0.0 TEN-10, issue #363)
+
+Not in use until agencies are provisioned (#364) and the synthetic database is moved (#371). Each
+agency database has its own runtime account, so the application reads that account's login per
+agency instead of from `runtime.env`. Set `CYA_AGENCY_CREDENTIALS_DIR` in the runtime environment
+file to a directory such as `/etc/check-your-ambulance/agencies`. For each agency database, put
+the file `<database name>.env` in it, for example `cyaa<32 hex>.env`. The file holds exactly two
+lines, `CYA_DB_USER=<account>` and `CYA_DB_PASSWORD=<password>`.
+
+- **Directory:** a real directory owned by `root` (or the service user), with no group or other
+  write permission. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
+- **Each file:** a regular file (not a symlink), owned by the **service user**, mode `0400` or
+  `0600`. For example: `install -o <service user> -g <service group> -m 0400 <file> <dir>/`.
+- **Fails closed:** the application refuses the agency's connection if the directory or the file
+  is missing, a symlink, owned by anyone else, writable by group or others, or holds anything
+  other than those two keys (`cya.routing.context.runtime_credentials`).
+- **Separation:** the schema-owner environment keeps its single login, used only for migrations.
+  Credentials never go in the routing database.
+
 ## Database setup and migrations
 
 Use the [audit operator procedure](audit-implementation-notes.md#operator-procedure)

@@ -91,6 +91,7 @@ The routing has offline tests in `tools/tests/test_ci_lanes.py`, including a che
 | `CYA_DATABASE_ROLE` | `runtime` | Runtime privilege checks on every new connection; explicitly use `schema_owner` only for operator migrations/tests/setup |
 | `CYA_DB_HOST`, `CYA_DB_PORT` | `127.0.0.1`, `3306` | Database server |
 | `CYA_ROUTING_DB_NAME`, `CYA_DB_TEST_NAME` | `cya_routing`, `test_cya` | The routing database (SPEC 9.0.0 §17.9; agency databases are selected per request), and the test agency database the test runner creates and destroys (it also creates `<test name>_routing`) |
+| `CYA_AGENCY_CREDENTIALS_DIR` | (unset) | Runtime role only: the directory of per-agency runtime logins, `<agency database name>.env`. Not needed for development or tests, which use the schema-owner role. See the runbook, "Agency runtime credentials" |
 | `CYA_DEBUG` | `0` | `1`/`true` enables Django debug mode; never in production |
 | `CYA_ALLOWED_HOSTS` | `localhost` | Comma-separated host names; `*` is rejected |
 | `CYA_SESSION_MAX_AGE` | `28800` | Session lifetime in seconds (300 to 86400); bounds Workspace revocation |

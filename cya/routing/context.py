@@ -88,9 +88,13 @@ def runtime_credentials(name):
 
     Each agency has its own runtime account, with privileges on its database only, so one
     login cannot serve two agencies. Its credentials live outside the repository and the routing
-    database, in <CYA_AGENCY_CREDENTIALS_DIR>/<database name>.env. That file is owned by the
-    service, not readable by others, and holds exactly CYA_DB_USER and CYA_DB_PASSWORD. Anything
-    else fails closed.
+    database, in <CYA_AGENCY_CREDENTIALS_DIR>/<database name>.env, read directly by the
+    application process. Required, or the connection is refused:
+    - the directory is a real directory owned by root or the service user, and not writable by
+      group or others;
+    - the file is a regular file, not a symlink, owned by the service user (the process's
+      effective uid), with no group or other permissions (0400 or 0600);
+    - it holds exactly CYA_DB_USER and CYA_DB_PASSWORD, once each.
     """
     import os
     import stat
@@ -100,15 +104,29 @@ def runtime_credentials(name):
     directory = getattr(settings, "CYA_AGENCY_CREDENTIALS_DIR", "")
     if not directory:
         raise AgencyCredentialsMissing("CYA_AGENCY_CREDENTIALS_DIR is not configured")
+    service_uid = os.geteuid()
+    try:
+        folder = os.lstat(directory)
+    except FileNotFoundError as error:
+        raise AgencyCredentialsMissing("agency credentials directory is missing") from error
+    if not stat.S_ISDIR(folder.st_mode):
+        raise AgencyCredentialsMissing("agency credentials directory is not a directory")
+    if folder.st_uid not in (0, service_uid) or folder.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise AgencyCredentialsMissing("agency credentials directory is not protected")
     path = os.path.join(directory, names.checked(name) + ".env")
     try:
-        status = os.stat(path)
+        status = os.lstat(path)
     except FileNotFoundError as error:
         raise AgencyCredentialsMissing("no runtime credentials for this agency") from error
+    if not stat.S_ISREG(status.st_mode):
+        raise AgencyCredentialsMissing("agency credentials file is not a regular file")
+    if status.st_uid != service_uid:
+        raise AgencyCredentialsMissing("agency credentials file is not owned by the service")
     if status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise AgencyCredentialsMissing("agency credentials file is readable by others")
     values = {}
-    with open(path, encoding="utf-8") as handle:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
             if not line or line.startswith("#"):

@@ -227,6 +227,47 @@ class RuntimeCredentialTests(SimpleTestCase):
                 with self.assertRaises(context.AgencyCredentialsMissing):
                     self._settings_for(name)
 
+    def test_symlinks_foreign_owners_and_open_directories_fail_closed(self):
+        import os
+        from unittest.mock import patch
+
+        name = names.database_name(uuid.uuid4())
+        good = "CYA_DB_USER=rt\nCYA_DB_PASSWORD=pw\n"
+        self._write(name, good)
+        self.assertEqual(self._settings_for(name)["USER"], "rt")
+        path = os.path.join(self.directory, name + ".env")
+
+        # A symlink to an otherwise valid file.
+        target = path + ".target"
+        os.rename(path, target)
+        os.symlink(target, path)
+        with self.assertRaises(context.AgencyCredentialsMissing):
+            self._settings_for(name)
+        os.remove(path)
+        os.rename(target, path)
+
+        # Not a regular file.
+        other = names.database_name(uuid.uuid4())
+        os.mkdir(os.path.join(self.directory, other + ".env"), 0o700)
+        with self.assertRaises(context.AgencyCredentialsMissing):
+            self._settings_for(other)
+
+        # Owned by someone other than the service.
+        with (
+            patch("os.geteuid", return_value=os.geteuid() + 1),
+            self.assertRaises(context.AgencyCredentialsMissing),
+        ):
+            self._settings_for(name)
+
+        # A directory that group or others can write to.
+        os.chmod(self.directory, 0o777)
+        try:
+            with self.assertRaises(context.AgencyCredentialsMissing):
+                self._settings_for(name)
+        finally:
+            os.chmod(self.directory, 0o700)
+        self.assertEqual(self._settings_for(name)["USER"], "rt")
+
     def test_no_directory_configured_fails_closed(self):
         with (
             override_settings(CYA_DATABASE_ROLE="runtime", CYA_AGENCY_CREDENTIALS_DIR=""),
