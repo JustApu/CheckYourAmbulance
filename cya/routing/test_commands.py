@@ -35,6 +35,7 @@ def run(*argv):
     return printed.getvalue(), out.getvalue() + err.getvalue(), error
 
 
+@override_settings(CYA_MIGRATION_DRAIN_SECONDS=0)
 class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
     def setUp(self):
         schema.forget()
@@ -134,6 +135,26 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
         self.assertTrue(rows[OTHER_AGENCY_ID].maintenance)  # failed: fence stays on
         self.assertEqual(rows[TEST_AGENCY_ID].schema_generation, before[TEST_AGENCY_ID] + 2)
         self.assertEqual(rows[OTHER_AGENCY_ID].schema_generation, before[OTHER_AGENCY_ID] + 1)
+
+    def test_migrate_waits_for_the_drain_period_after_fencing(self):
+        from cya.routing.management.commands import for_agencies
+
+        order = []
+        with (
+            override_settings(CYA_MIGRATION_DRAIN_SECONDS=7),
+            mock.patch.object(
+                for_agencies.time, "sleep", side_effect=lambda s: order.append(("sleep", s))
+            ),
+            mock.patch.object(
+                for_agencies,
+                "call_command",
+                side_effect=lambda *a, **k: order.append(
+                    ("migrate", Agency.objects.get(pk=selected().agency_id).maintenance)
+                ),
+            ),
+        ):
+            run("--agency", OTHER_AGENCY_ID, "--", "migrate", "--noinput")
+        self.assertEqual(order, [("sleep", 7), ("migrate", True)])
 
     def test_requests_are_refused_while_fenced_and_served_after(self):
         with override_settings(ALLOWED_HOSTS=["testserver"]):

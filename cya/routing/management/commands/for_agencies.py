@@ -13,7 +13,9 @@ type, never its details.
 """
 
 import argparse
+import time
 
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
@@ -66,6 +68,9 @@ class Command(BaseCommand):
                     # TEN-11: every worker refuses this agency until its migration succeeds; a
                     # failure leaves the fence on.
                     set_maintenance(agency_id, True)
+                    # Requests that passed the gate before the fence went up finish first: every
+                    # request checks the fence, and none outlives the proxy timeout.
+                    time.sleep(settings.CYA_MIGRATION_DRAIN_SECONDS)
                     with use_agency(agency_id, row.database_name):
                         call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
                     set_maintenance(agency_id, False)
