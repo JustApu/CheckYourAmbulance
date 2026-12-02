@@ -9,6 +9,10 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 
+# A synthetic agency holds only synthetic data and test accounts (SPEC 10.0.0 TEN-12), and its
+# name says so. It does not count as a production agency for the launch gate (#372).
+SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
+
 
 class Agency(models.Model):
     ACTIVE, SUSPENDED, CLOSED = "ACTIVE", "SUSPENDED", "CLOSED"
@@ -23,6 +27,7 @@ class Agency(models.Model):
     # cache, so no worker keeps serving from a check made before the change.
     maintenance = models.BooleanField(default=False)
     schema_generation = models.PositiveIntegerField(default=0)
+    synthetic = models.BooleanField(default=False)
 
     class Meta:
         db_table = "routing_agency"
@@ -34,6 +39,14 @@ class Agency(models.Model):
             models.CheckConstraint(
                 condition=models.Q(database_name__regex=r"^cyaa[0-9a-f]{32}$"),
                 name="routing_agency_database_name",
+            ),
+            # The name marks a synthetic agency, and only a synthetic one.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(synthetic=True, name__startswith=SYNTHETIC_NAME_PREFIX)
+                    | (models.Q(synthetic=False) & ~models.Q(name__startswith=SYNTHETIC_NAME_PREFIX))
+                ),
+                name="routing_agency_synthetic_name",
             ),
         ]
 

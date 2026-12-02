@@ -1,0 +1,410 @@
+"""Agency provisioning (SPEC 9.0.0 TEN-10; issue #364).
+
+The database tests create databases, accounts and grants, so they need a disposable DBA
+principal: CI opts in with CYA_DB_SECURITY_TESTS=1, as for cya.tests.test_audit_runtime_db.
+"""
+
+import io
+import os
+import shutil
+import tempfile
+import uuid
+from unittest import mock, skipUnless
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
+
+from cya.accounts.models import Organization
+from cya.routing import context, launch_gate, names, provisioning
+from cya.routing.context import physical_name, use_agency
+from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+
+HOST = "%"
+# The class below replaces migrate with a schema clone; one test runs the real one.
+REAL_MIGRATE = provisioning.migrate_database
+
+
+class GrantDatabaseTests(SimpleTestCase):
+    def test_wildcards_are_escaped_for_database_level_grants(self):
+        self.assertEqual(provisioning.grant_database("test_cya%x"), "test\\_cya\\%x")
+
+    def test_a_tenant_name_needs_no_escaping(self):
+        name = names.database_name(uuid.uuid4())
+        self.assertEqual(provisioning.grant_database(name), name)
+
+    def test_unsafe_names_are_refused(self):
+        for bad in ["", "a\\b", "a`b", None]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                provisioning.grant_database(bad)
+
+    def test_runtime_account_name(self):
+        agency_id = uuid.uuid4()
+        self.assertEqual(provisioning.runtime_username(agency_id), "cyar" + agency_id.hex)
+
+
+@override_settings(CYA_DATABASE_ROLE="schema_owner")
+class RequestTests(SimpleTestCase):
+    def request(self, **changes):
+        values = dict(name="Example Agency", time_zone="America/New_York", runtime_host="localhost")
+        values.update(changes)
+        return provisioning.Request(**values)
+
+    def test_a_valid_request_passes(self):
+        self.assertEqual(provisioning.check_request(self.request(name=" Example ")), "Example")
+
+    def test_refusals(self):
+        cases = {
+            "role": (self.request(), {"CYA_DATABASE_ROLE": "runtime"}),
+            "empty name": (self.request(name="  "), {}),
+            "long name": (self.request(name="x" * 201), {}),
+            "zone": (self.request(time_zone="Mars/Base"), {}),
+            "host": (self.request(runtime_host="local'host"), {}),
+            "unmarked synthetic": (self.request(synthetic=True), {}),
+            "marked production": (self.request(name=SYNTHETIC_NAME_PREFIX + " A"), {}),
+        }
+        for label, (request, overrides) in cases.items():
+            with (
+                self.subTest(label),
+                override_settings(**overrides),
+                self.assertRaises(provisioning.ProvisioningRefused),
+            ):
+                provisioning.check_request(request)
+
+
+def _clone_schema(the_plan, stdout=None):
+    """Stand-in for migrate: load the test agency's migrated schema into the new database."""
+    creation = connections[DEFAULT_DB_ALIAS].creation
+    creation._clone_db(connections.settings[DEFAULT_DB_ALIAS]["NAME"], the_plan.physical_name)
+
+
+@skipUnless(os.environ.get("CYA_DB_SECURITY_TESTS") == "1", "requires disposable DBA principal")
+class ProvisioningTests(TransactionTestCase):
+    databases = {"default", "routing"}
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp()
+        os.chmod(self.directory, 0o700)
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        settings = override_settings(
+            CYA_DATABASE_ROLE="schema_owner", CYA_AGENCY_CREDENTIALS_DIR=self.directory
+        )
+        settings.enable()
+        self.addCleanup(settings.disable)
+        clone = mock.patch.object(provisioning, "migrate_database", _clone_schema)
+        clone.start()
+        self.addCleanup(clone.stop)
+        self.agency_id = str(uuid.uuid4())
+        self.name = names.database_name(self.agency_id)
+        self.physical = physical_name(self.name)
+        self.user = provisioning.runtime_username(self.agency_id)
+        self.addCleanup(self.remove_everything)
+
+    def owner(self):
+        """The service user to name, and whether this process can read the file back."""
+        if os.geteuid() == 0:
+            return "nobody", False
+        return None, True
+
+    def request(self, **changes):
+        service_user, _readable = self.owner()
+        values = dict(
+            name="Example Agency",
+            time_zone="America/New_York",
+            runtime_host=HOST,
+            service_user=service_user,
+        )
+        values.update(changes)
+        return provisioning.Request(**values)
+
+    def provision(self, **changes):
+        return provisioning.provision(self.request(**changes), agency_id=self.agency_id)
+
+    def sql(self, statement, params=None, alias="routing"):
+        with connections[alias].cursor() as cursor:
+            cursor.execute(statement, params)
+            return cursor.fetchall() if cursor.description else None
+
+    def database_exists(self, name):
+        rows = self.sql(
+            "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s", [name]
+        )
+        return rows[0][0] == 1
+
+    def account_exists(self):
+        return self.sql("SELECT COUNT(*) FROM mysql.user WHERE User = %s", [self.user])[0][0] > 0
+
+    def remove_everything(self):
+        self.sql(f"DROP DATABASE IF EXISTS `{self.physical}`")
+        self.sql("DROP USER IF EXISTS %s@%s", [self.user, HOST])
+        Agency.objects.filter(pk=self.agency_id).delete()
+
+    def assert_nothing_left(self):
+        self.assertFalse(self.database_exists(self.physical))
+        self.assertFalse(self.account_exists())
+        self.assertFalse(os.path.lexists(os.path.join(self.directory, self.name + ".env")))
+        self.assertFalse(Agency.objects.filter(pk=self.agency_id).exists())
+
+    def runtime_cursor_settings(self, password):
+        return provisioning._runtime_connection(
+            provisioning.Plan(self.agency_id, self.name, self.physical, self.user, "", 0, 0),
+            password,
+        )
+
+    def password(self):
+        path = os.path.join(self.directory, self.name + ".env")
+        with open(path, encoding="ascii") as handle:
+            return dict(line.strip().split("=", 1) for line in handle)["CYA_DB_PASSWORD"]
+
+    # The whole path.
+
+    def test_provisioning_with_real_migrations_serves_the_agency_as_its_runtime_login(self):
+        with mock.patch.object(provisioning, "migrate_database", REAL_MIGRATE):
+            the_plan = self.provision()
+        agency = Agency.objects.get(pk=self.agency_id)
+        self.assertEqual(
+            (agency.state, agency.database_name, agency.synthetic, agency.maintenance),
+            (Agency.ACTIVE, self.name, False, False),
+        )
+        self.assertEqual(the_plan.runtime_user, self.user)
+        status = os.lstat(the_plan.credentials_path)
+        self.assertEqual(status.st_mode & 0o777, 0o600)
+        charset = self.sql(
+            "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME "
+            "FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s",
+            [self.physical],
+        )
+        self.assertEqual(list(charset), [("utf8mb4", "utf8mb4_unicode_ci")])
+        _service_user, readable = self.owner()
+        if not readable:
+            return
+        with (
+            override_settings(CYA_DATABASE_ROLE="runtime"),
+            mock.patch.object(context, "_test_shared_credentials", False),
+            use_agency(self.agency_id),
+        ):
+            organization = Organization.objects.get()
+            with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+                cursor.execute("SELECT CURRENT_USER()")
+                current = cursor.fetchone()[0]
+        self.assertEqual(organization.pk, self.agency_id)
+        self.assertEqual(organization.station_zone, "America/New_York")
+        self.assertEqual(current.rpartition("@")[0], self.user)
+
+    # TEN-10: the sibling-database negative control.
+
+    def test_the_runtime_account_cannot_reach_a_sibling_the_unescaped_name_would_match(self):
+        self.assertIn("_", self.physical, "the control needs a name with a wildcard character")
+        sibling = self.physical.replace("_", "x", 1)
+        self.sql(f"CREATE DATABASE `{sibling}`")
+        self.addCleanup(self.sql, f"DROP DATABASE IF EXISTS `{sibling}`")
+        self.sql(f"CREATE TABLE `{sibling}`.`probe` (id INT)")
+        the_plan = self.provision()
+        password = self.password()
+        account = f"'{self.user}'@'{HOST}'"
+
+        def visible():
+            wrapper = self.runtime_cursor_settings(password)
+            try:
+                with wrapper.cursor() as cursor:
+                    cursor.execute("SHOW DATABASES")
+                    return {row[0] for row in cursor.fetchall()}
+            finally:
+                wrapper.close()
+
+        self.assertNotIn(sibling, visible())
+        wrapper = self.runtime_cursor_settings(password)
+        try:
+            with self.assertRaises(DatabaseError) as caught, wrapper.cursor() as cursor:
+                cursor.execute(f"SELECT * FROM `{sibling}`.`probe`")
+            self.assertIn(caught.exception.args[0], (1044, 1142))
+        finally:
+            wrapper.close()
+        # The control is real: an unescaped database-level grant does reach the sibling, and
+        # the provisioning check refuses it. The escaped grant does not.
+        self.sql(f"GRANT SELECT ON `{self.physical}`.* TO {account}")
+        try:
+            self.assertIn(sibling, visible())
+            with self.assertRaises(provisioning.RuntimeReachesOtherDatabase):
+                provisioning.check_effective_access(the_plan, password, set())
+        finally:
+            self.sql(f"REVOKE SELECT ON `{self.physical}`.* FROM {account}")
+        escaped = provisioning.grant_database(self.physical)
+        self.sql(f"GRANT SELECT ON `{escaped}`.* TO {account}")
+        try:
+            self.assertNotIn(sibling, visible())
+        finally:
+            self.sql(f"REVOKE SELECT ON `{escaped}`.* FROM {account}")
+
+    # Any privilege outside the agency database refuses the provisioning and removes it all.
+
+    def test_extra_privileges_refuse_and_leave_nothing(self):
+        routing = connections["routing"].settings_dict["NAME"]
+        prefix = provisioning.grant_database(self.physical[:-1])
+        role = "cya_test_role_" + uuid.uuid4().hex[:12]
+        self.addCleanup(self.sql, f"DROP ROLE IF EXISTS `{role}`")
+        cases = {
+            "another database": ([f"GRANT SELECT ON `{routing}`.* TO {{account}}"], []),
+            "a wildcard database grant": ([f"GRANT SELECT ON `{prefix}%`.* TO {{account}}"], []),
+            "a global grant": (["GRANT SELECT ON *.* TO {account}"], []),
+            "a role": (
+                [
+                    f"CREATE ROLE `{role}`",
+                    f"GRANT SELECT ON `{routing}`.* TO `{role}`",
+                    f"GRANT `{role}` TO {{account}}",
+                ],
+                [f"DROP ROLE IF EXISTS `{role}`"],
+            ),
+            "the PUBLIC role": (
+                [f"GRANT SELECT ON `{routing}`.* TO PUBLIC"],
+                [f"REVOKE SELECT ON `{routing}`.* FROM PUBLIC"],
+            ),
+        }
+        real_grants = provisioning.grant_runtime_privileges
+        for label, (extra, undo) in cases.items():
+            with self.subTest(label):
+
+                def with_extra(the_plan, host, extra=extra):
+                    present = real_grants(the_plan, host)
+                    account = f"'{the_plan.runtime_user}'@'{host}'"
+                    for statement in extra:
+                        self.sql(statement.format(account=account))
+                    return present
+
+                try:
+                    with (
+                        mock.patch.object(provisioning, "grant_runtime_privileges", with_extra),
+                        self.assertRaises(provisioning.ProvisioningFailed) as caught,
+                    ):
+                        self.provision()
+                finally:
+                    for statement in undo:
+                        self.sql(statement)
+                self.assertIsInstance(caught.exception.cause, provisioning.RuntimeReachesOtherDatabase)
+                self.assertIn("check", caught.exception.step)
+                self.assertEqual(caught.exception.leftovers, [])
+                self.assert_nothing_left()
+
+    # A failure at any step leaves nothing.
+
+    def test_a_failure_at_each_step_leaves_nothing(self):
+        steps = [
+            "migrate_database",
+            "write_organization",
+            "create_runtime_account",
+            "grant_runtime_privileges",
+            "check_declared_grants",
+            "check_effective_access",
+            "write_credentials",
+            "register_agency",
+        ]
+        for step in steps:
+            with self.subTest(step):
+                original = getattr(provisioning, step)
+                # The routing entry commits in its own transaction as the last step, so its
+                # failure is injected before it; every other step fails after doing its work.
+                before = step == "register_agency"
+
+                def failing(*args, original=original, before=before, **kwargs):
+                    if not before:
+                        original(*args, **kwargs)
+                    raise RuntimeError("injected")
+
+                with (
+                    mock.patch.object(provisioning, step, failing),
+                    self.assertRaises(provisioning.ProvisioningFailed) as caught,
+                ):
+                    self.provision()
+                self.assertIsInstance(caught.exception.cause, RuntimeError)
+                self.assertEqual(caught.exception.leftovers, [])
+                self.assert_nothing_left()
+
+    def test_an_existing_database_is_never_adopted_or_dropped(self):
+        self.sql(f"CREATE DATABASE `{self.physical}`")
+        with self.assertRaises(provisioning.ProvisioningFailed) as caught:
+            self.provision()
+        self.assertEqual(caught.exception.step, "create database")
+        self.assertTrue(self.database_exists(self.physical))
+        self.assertFalse(self.account_exists())
+        self.assertFalse(Agency.objects.filter(pk=self.agency_id).exists())
+
+    def test_an_existing_runtime_account_is_never_adopted_or_dropped(self):
+        self.sql("CREATE USER %s@%s IDENTIFIED BY %s", [self.user, HOST, uuid.uuid4().hex])
+        with self.assertRaises(provisioning.ProvisioningFailed) as caught:
+            self.provision()
+        self.assertEqual(caught.exception.step, "runtime account")
+        self.assertTrue(self.account_exists())
+        self.assertFalse(self.database_exists(self.physical))
+        self.assertFalse(Agency.objects.filter(pk=self.agency_id).exists())
+
+    # The launch gate (#372).
+
+    def existing_agency(self, *, synthetic=False, state=Agency.ACTIVE):
+        agency_id = uuid.uuid4()
+        prefix = SYNTHETIC_NAME_PREFIX + " " if synthetic else ""
+        return Agency.objects.create(
+            id=str(agency_id),
+            name=prefix + "Existing",
+            state=state,
+            database_name=names.database_name(agency_id),
+            synthetic=synthetic,
+        )
+
+    def test_a_second_production_agency_is_refused_while_the_gate_is_closed(self):
+        self.existing_agency(state=Agency.SUSPENDED)
+        with self.assertRaisesRegex(provisioning.ProvisioningRefused, "#372"):
+            self.provision()
+        self.assert_nothing_left()
+
+    def test_synthetic_and_closed_agencies_do_not_count(self):
+        self.existing_agency(synthetic=True)
+        self.existing_agency(state=Agency.CLOSED)
+        self.provision()
+        self.assertTrue(Agency.objects.filter(pk=self.agency_id, synthetic=False).exists())
+
+    def test_a_synthetic_agency_is_allowed_beside_a_production_one(self):
+        self.existing_agency()
+        self.provision(name=SYNTHETIC_NAME_PREFIX + " (copy)", synthetic=True)
+        self.assertTrue(Agency.objects.get(pk=self.agency_id).synthetic)
+
+    def test_an_open_gate_allows_a_second_production_agency(self):
+        self.existing_agency()
+        with mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", True):
+            self.provision()
+        self.assertTrue(Agency.objects.filter(pk=self.agency_id).exists())
+
+    # The command.
+
+    def test_dry_run_writes_nothing(self):
+        out = io.StringIO()
+        before = set(row[0] for row in self.sql("SHOW DATABASES"))
+        service_user, _readable = self.owner()
+        options = {"service_user": service_user} if service_user else {}
+        call_command(
+            "provision_agency",
+            name="Example Agency",
+            time_zone="UTC",
+            runtime_host=HOST,
+            dry_run=True,
+            stdout=out,
+            **options,
+        )
+        self.assertIn("Dry run", out.getvalue())
+        self.assertEqual(set(row[0] for row in self.sql("SHOW DATABASES")), before)
+        self.assertFalse(Agency.objects.exists())
+        self.assertEqual(os.listdir(self.directory), [])
+
+    def test_the_command_reports_a_refusal_without_details(self):
+        self.existing_agency()
+        service_user, _readable = self.owner()
+        options = {"service_user": service_user} if service_user else {}
+        with self.assertRaisesRegex(CommandError, "Refused: .*#372.*Nothing was created"):
+            call_command(
+                "provision_agency",
+                name="Example Agency",
+                time_zone="UTC",
+                runtime_host=HOST,
+                stdout=io.StringIO(),
+                **options,
+            )

@@ -82,6 +82,12 @@ def _physical(name):
     return _test_physical_name(name) if _test_physical_name else name
 
 
+def physical_name(name):
+    """The server's name for an agency database: the checked TEN-4 name, or under the test
+    runner the test database that stands for it."""
+    return _physical(names.checked(name))
+
+
 class AgencyCredentialsMissing(RuntimeError):
     """The runtime credentials file for an agency database is missing or unsafe."""
 
