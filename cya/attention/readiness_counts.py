@@ -36,6 +36,7 @@ from cya.obligations.projections import (
     MAX_ROWS,
     ProjectionBoundExceeded,
     _bounded,
+    id_pages,
     read_in_parts,
 )
 from cya.obligations.state import (
@@ -198,21 +199,17 @@ def _candidate_ids(organization_id, at, floor):
             return floor_of({item_id}, {kit_key}), last + timedelta(microseconds=1)
 
         def ids_of(item_id, kit_key, due_range, vehicle=vehicle):
-            # Ids only, never rows: the read's own filter over one key and span.
-            return [
-                str(pk)
-                for pk in _after_rows(
+            # Ids only, in pages: the read's own filter over one key and span.
+            return id_pages(
+                _after_rows(
                     organization_id,
                     at,
                     [vehicle],
                     floor_of({item_id}, {kit_key}),
                     {item_id},
                     {kit_key},
-                )
-                .filter(due_at__gte=due_range[0], due_at__lt=due_range[1])
-                .order_by()
-                .values_list("pk", flat=True)
-            ]
+                ).filter(due_at__gte=due_range[0], due_at__lt=due_range[1])
+            )
 
         items = sorted({str(key[1]) for key in keys})
         for part in read_in_parts(read, items, units_of, ranges_of, ids_of):

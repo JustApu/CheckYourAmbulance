@@ -91,7 +91,12 @@ def latest_effective_checks(organization_id, vehicle_id, keys, as_of):
     Reads only each key's chains from its newest down to its latest valid one, never its older
     history (issue #63; projections.latest_check_roots). Each key's fact depends on its own
     chains alone, so when the read passes the row bound the keys are read in halves and the
-    facts combined (issue #347); only one key that alone passes the bound is refused.
+    facts combined (issue #347).
+
+    Accepted limit (owner decision, 2026-12-01, issue #347): one key that alone passes the
+    bound is still refused. That needs more than MAX_ROWS (10,000) checks of one (item, kit)
+    key recorded within one LATEST_SPAN window (2 days) of the attention search, each a person
+    recording an inspection; it is not split further.
     """
     from cya.obligations.projections import ProjectionBoundExceeded
 

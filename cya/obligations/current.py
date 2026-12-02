@@ -704,16 +704,17 @@ def window_due_span(
 def window_obligation_ids(
     organization_id, vehicle_id, item_id, kit_key, due_range, instant, *, include_all_ad_hoc=False
 ):
-    """The ids of one (item, kit) key's source obligations due in a half-open span, sorted.
+    """The ids of one (item, kit) key's source obligations due in a half-open span, in pages.
 
     The last level of a read past the row bound (issue #347 Part D): ad hoc orders may share
-    one due instant, so a span that cannot be halved is read in halves of this id list. Ids
-    only, never the rows' content.
+    one due instant, so a span that cannot be halved is read one page of ids at a time
+    (projections.id_pages: a keyset cursor, each page one bounded query). Ids only.
     """
+    from cya.obligations.projections import id_pages
+
     aware(instant)
-    return sorted(
-        str(pk)
-        for pk in _due_span(
+    return id_pages(
+        _due_span(
             Obligation.objects.filter(
                 _scope(instant, include_all_ad_hoc),
                 organization_id=organization_id,
@@ -724,8 +725,6 @@ def window_obligation_ids(
             ),
             due_range,
         )
-        .order_by()
-        .values_list("pk", flat=True)
     )
 
 

@@ -384,7 +384,8 @@ class RowBoundTests(AttentionCase):
             return now, now + timedelta(microseconds=4)
 
         def ids_of(_item, _unit, span):
-            return ["a", "b", "c"] if span[0] == now else []
+            # Pages, as id_pages yields them: here "a", "b" on the first and "c" on the second.
+            return iter([["a", "b"], ["c"]]) if span[0] == now else iter([])
 
         with self.assertRaises(ProjectionBoundExceeded):
             list(read_in_parts(read, ["item"], units_of, ranges_of, ids_of))
@@ -397,6 +398,23 @@ class RowBoundTests(AttentionCase):
         self.assertIn(frozenset({"a"}), read_ids)
         self.assertIn(frozenset({"b"}), read_ids)
         self.assertEqual(read_ids[-1], frozenset({"c"}))
+
+    def test_obligation_ids_are_discovered_in_bounded_pages(self):  # Part D
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from cya.obligations.models import Obligation
+        from cya.obligations.projections import id_pages
+
+        rows = Obligation.objects.filter(organization_id=str(self.org.pk))
+        every = sorted(str(pk) for pk in rows.values_list("pk", flat=True))
+        self.assertGreater(len(every), 5)
+        with CaptureQueriesContext(connection) as queries:
+            pages = list(id_pages(rows, page=2))
+        self.assertTrue(all(len(page) <= 2 for page in pages))
+        self.assertEqual(sorted(pk for page in pages for pk in page), every)  # each id once
+        self.assertEqual(len(queries.captured_queries), len(pages) + 1)  # one per page, + end
+        self.assertTrue(all("LIMIT 2" in q["sql"] for q in queries.captured_queries))
 
     def test_ad_hoc_orders_due_at_one_instant_are_read_in_parts_of_the_ids(self):  # Part D
         from cya.obligations.adhoc import request_inspection

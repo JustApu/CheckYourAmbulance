@@ -91,7 +91,8 @@ def read_in_parts(read, items, units_of=None, ranges_of=None, ids_of=None):
     - one (item, kit) key's due-time span, a half-open (start, end) given by
       ranges_of(item, kit_key), halved (ad hoc orders accumulate without a lifetime cap);
     - the obligations of one key in a span that cannot be halved (orders may share one due
-      instant), listed by ids_of(item, kit_key, span) and read in halves of the list.
+      instant): ids_of(item, kit_key, span) yields their ids in pages (id_pages), each read
+      on its own and halved within the page while a part passes the bound.
     The parts are disjoint and together cover `items`. Only one obligation that alone passes
     the bound is still refused.
     """
@@ -134,16 +135,50 @@ def read_in_parts(read, items, units_of=None, ranges_of=None, ids_of=None):
                     )
                     continue
                 if ids_of is not None:
-                    ids = sorted(ids_of(part[0], units[0], span))
-                    if len(ids) > 1:
-                        pending.append((part, units, span, ids))
-                        continue
-            if ids is not None and len(ids) > 1:
-                half = len(ids) // 2
-                pending.extend(((part, units, span, ids[half:]), (part, units, span, ids[:half])))
-                continue
+                    # One page of ids at a time (a keyset cursor, id_pages), never all of them.
+                    for page in ids_of(part[0], units[0], span):
+                        yield from _read_ids(read, part, units, span, page)
+                    continue
             raise
         yield result
+
+
+def _read_ids(read, part, units, span, page):
+    """read() for one page of obligation ids, halving it while a part passes the bound."""
+    pending = [list(page)]
+    while pending:
+        ids = pending.pop()
+        try:
+            result = read(frozenset(part), frozenset(units), span, frozenset(ids))
+        except ProjectionBoundExceeded:
+            if len(ids) < 2:
+                raise
+            half = len(ids) // 2
+            pending.extend((ids[half:], ids[:half]))
+            continue
+        yield result
+
+
+ID_PAGE = 1000  # obligation ids one page of the last split level names (issue #347)
+
+
+def id_pages(rows, page=None):
+    """The ids of `rows` in pages of at most ID_PAGE, by a keyset cursor on the primary key.
+
+    Each page is one bounded query, so discovering the ids of a very large set never reads
+    them all at once, and each page's pk__in filter stays small (issue #347 Part D).
+    """
+    page = ID_PAGE if page is None else page
+    last = None
+    while True:
+        query = rows.order_by("pk")
+        if last is not None:
+            query = query.filter(pk__gt=last)
+        found = [str(pk) for pk in query.values_list("pk", flat=True)[:page]]
+        if not found:
+            return
+        yield found
+        last = found[-1]
 
 
 def stored_seal_substitutions(organization_id, obligation_ids, instant, *, limit=None):
