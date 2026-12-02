@@ -24,6 +24,7 @@ from cya.live_updates.auth import (
     socket_agency,
 )
 from cya.live_updates.events import EVENT_KINDS
+from cya.live_updates.groups import session_group, vehicle_group
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,9 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             return
         self.user_id, self.organization_id = access
         self.auth_time = session.get(SESSION_AUTH_TIME_KEY)
-        self.group_name = f"vehicle.{self.organization_id}.{self.vehicle_id}"
+        self.group_name = vehicle_group(
+            self.agency.agency_id, self.organization_id, self.vehicle_id
+        )
         self.reserved = False
         self.joined = False
         self.auth_task = None
@@ -101,7 +104,9 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             if self.session_id is not None and await session_participant(
                 self.agency, self.user_id, self.organization_id, self.vehicle_id, self.session_id
             ):
-                self.session_group = f"session.{self.organization_id}.{self.session_id}"
+                self.session_group = session_group(
+                    self.agency.agency_id, self.organization_id, self.session_id
+                )
                 await self.channel_layer.group_add(self.session_group, self.channel_name)
             await self.accept()
             await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})

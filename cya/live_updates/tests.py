@@ -28,8 +28,9 @@ from cya.live_updates.consumer import (
     _release_connection,
     _reserve_connection,
 )
+from cya.live_updates.groups import vehicle_group
 from cya.live_updates.publish import publish_vehicle_update
-from cya.testing.agency import TEST_SELECTION
+from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
 
 
 class SocketHandshakeTests(SimpleTestCase):
@@ -213,7 +214,7 @@ class PublishAfterCommitTests(TransactionTestCase):
         layer = self.RecordingLayer()
         organization_id, vehicle_id, event_id = (str(uuid4()) for _ in range(3))
         channel = async_to_sync(layer.new_channel)()
-        group = f"vehicle.{organization_id}.{vehicle_id}"
+        group = vehicle_group(TEST_AGENCY_ID, organization_id, vehicle_id)
         async_to_sync(layer.group_add)(group, channel)
         with patch("cya.live_updates.publish.get_channel_layer", return_value=layer):
             with transaction.atomic():
@@ -475,7 +476,7 @@ class CheckPublicationTests(CheckCase):
 
     def test_recorded_check_hint_is_scheduled_in_its_command_transaction(self):
         layer = PublishAfterCommitTests.RecordingLayer()
-        group = f"vehicle.{self.org.pk}.{self.vehicle.pk}"
+        group = vehicle_group(TEST_AGENCY_ID, self.org.pk, self.vehicle.pk)
         channel = async_to_sync(layer.new_channel)()
         async_to_sync(layer.group_add)(group, channel)
 

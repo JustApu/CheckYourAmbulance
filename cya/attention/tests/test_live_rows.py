@@ -24,7 +24,9 @@ from cya.attention.tests.support import AttentionCase
 from cya.inspections.tests.test_pinned_rows import PinnedVersionMixin
 from cya.live_updates.auth import _session_participant
 from cya.live_updates.consumer import VehicleLiveConsumer
+from cya.live_updates.groups import session_group, vehicle_group
 from cya.live_updates.publish import publish_vehicle_update
+from cya.testing.agency import TEST_AGENCY_ID
 
 
 class RowMessageTests(PinnedVersionMixin, AttentionCase):
@@ -39,7 +41,7 @@ class RowMessageTests(PinnedVersionMixin, AttentionCase):
         messages = live_rows.row_messages(self.org_id, self.vehicle_id, self.item_id, event_id)
         self.assertEqual(len(messages), 1)
         group, message = messages[0]
-        self.assertEqual(group, f"session.{self.org_id}.{self.session.pk}")
+        self.assertEqual(group, session_group(TEST_AGENCY_ID, self.org_id, self.session.pk))
         result = vehicle_checklist(
             self.org_id,
             self.vehicle_id,
@@ -213,7 +215,11 @@ class PublishRowsTests(TestCase):
                 rows=rows,
             )
             self.assertEqual(layer.sent, [], "nothing before the commit")
-        return [group for group, _m in layer.sent], submitted, f"vehicle.{org}.{vehicle}"
+        return (
+            [group for group, _m in layer.sent],
+            submitted,
+            vehicle_group(TEST_AGENCY_ID, org, vehicle),
+        )
 
     def test_rows_go_out_before_the_hint_and_a_failure_keeps_the_hint(self):
         sent, _s, hint = self.publish(lambda: [("session.g", {"type": "live.rows"})])
@@ -342,5 +348,5 @@ class SubmitFailureFallbackTests(TestCase):
                 kind="check.recorded",
                 rows=lambda: read.append(1) or [],
             )
-        self.assertEqual([g for g, _m in layer.sent], [f"vehicle.{org}.{vehicle}"])
+        self.assertEqual([g for g, _m in layer.sent], [vehicle_group(TEST_AGENCY_ID, org, vehicle)])
         self.assertEqual(read, [], "no rows were read")

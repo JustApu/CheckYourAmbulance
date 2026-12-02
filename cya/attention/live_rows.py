@@ -26,7 +26,11 @@ MAX_BYTES = 48 * 1024  # under the socket's 64 KiB frame bound (CYA_LIVE_MAX_MES
 
 
 def session_group(organization_id, session_id):
-    return f"session.{organization_id}.{session_id}"
+    """The session's group in the selected agency (cya.live_updates.groups)."""
+    from cya.live_updates.groups import session_group as agency_session_group
+    from cya.routing.context import current
+
+    return agency_session_group(current().agency_id, organization_id, session_id)
 
 
 def open_sessions(organization_id, vehicle_id):

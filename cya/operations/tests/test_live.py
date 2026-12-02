@@ -7,11 +7,13 @@ from asgiref.sync import async_to_sync
 from cya.core.audit_commands import CommandDenied
 from cya.deficiencies.tests.support import DeficiencyCase
 from cya.live_updates import tests as live_tests
+from cya.live_updates.groups import vehicle_group
 from cya.operations import commands
 from cya.operations.commands import StatusError
 from cya.operations.models import StatusRequest, VehicleStatusEvent
 from cya.operations.status import current_status
 from cya.operations.tests.support import StatusCase
+from cya.testing.agency import TEST_AGENCY_ID
 
 
 class HintCase(StatusCase):
@@ -20,7 +22,7 @@ class HintCase(StatusCase):
         self.layer = live_tests.PublishAfterCommitTests.RecordingLayer()
         self.channel = async_to_sync(self.layer.new_channel)()
         async_to_sync(self.layer.group_add)(
-            f"vehicle.{self.org.pk}.{self.vehicle.pk}", self.channel
+            vehicle_group(TEST_AGENCY_ID, self.org.pk, self.vehicle.pk), self.channel
         )
         patcher = patch("cya.live_updates.publish.get_channel_layer", return_value=self.layer)
         patcher.start()
