@@ -229,6 +229,58 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
             )
         )
 
+    def test_raising_the_fence_waits_for_a_request_already_running(self):
+        """A request paused inside its view holds its lease; the fence (and so any migration)
+        waits until it finishes, and a request after that is refused."""
+        import threading
+
+        from django.db import connections
+
+        from cya.routing import test_urls_lease
+
+        test_urls_lease.ENTERED.clear()
+        test_urls_lease.RELEASE.clear()
+        results, fenced_at = {}, {}
+
+        def request():
+            try:
+                client = Client()
+                client.cookies["cya_session"] = _session_cookie(
+                    {SESSION_AGENCY_KEY: OTHER_AGENCY_ID}
+                )
+                with override_settings(
+                    ROOT_URLCONF="cya.routing.test_urls_lease", ALLOWED_HOSTS=["testserver"]
+                ):
+                    results["status"] = client.get("/slow/").status_code
+                results["finished"] = len(fenced_at)
+            finally:
+                connections.close_all()
+
+        def fence():
+            try:
+                schema.set_maintenance(OTHER_AGENCY_ID, True)
+                fenced_at["done"] = True
+            finally:
+                connections.close_all()
+
+        worker = threading.Thread(target=request)
+        worker.start()
+        self.assertTrue(test_urls_lease.ENTERED.wait(30))
+        fencer = threading.Thread(target=fence)
+        fencer.start()
+        fencer.join(2)
+        self.assertTrue(fencer.is_alive(), "the fence must wait for the running request")
+        test_urls_lease.RELEASE.set()
+        worker.join(30)
+        fencer.join(30)
+        self.assertEqual(results["status"], 200)
+        self.assertEqual(results["finished"], 0)  # the request ended before the fence went up
+        self.assertTrue(fenced_at.get("done"))
+        with override_settings(ALLOWED_HOSTS=["testserver"]):
+            client = Client()
+            client.cookies["cya_session"] = _session_cookie({SESSION_AGENCY_KEY: OTHER_AGENCY_ID})
+            self.assertEqual(client.get("/manifest.webmanifest").status_code, 503)
+
     def test_migrate_agencies_brings_each_agency_up_to_date(self):
         out = io.StringIO()
         call_command("migrate_agencies", stdout=out, stderr=out)

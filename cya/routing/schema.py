@@ -48,15 +48,56 @@ def require_current_schema(agency_id, maintenance=False, generation=0):
         _current.add(key)
 
 
+# How long raising or lowering the fence waits for in-flight requests to release their leases.
+FENCE_LOCK_WAIT_SECONDS = 900
+
+
 def set_maintenance(agency_id, on):
-    """Turn an agency's fence on or off in the routing database; every change bumps the generation."""
+    """Turn an agency's fence on or off in the routing database; every change bumps the generation.
+
+    The UPDATE needs the agency row's exclusive lock, so it waits until every in-flight request of
+    that agency has released its shared lease (request_lease): when it returns, no request that
+    passed the fence check before it is still running. If the wait times out, the fence is not
+    changed and the error propagates, so a migration never starts.
+    """
+    from django.db import transaction
+
     from cya.routing.models import Agency
 
-    updated = Agency.objects.filter(pk=agency_id).update(
-        maintenance=on, schema_generation=F("schema_generation") + 1
-    )
+    with transaction.atomic(using=ROUTING_ALIAS):
+        with connections[ROUTING_ALIAS].cursor() as cursor:
+            cursor.execute("SET SESSION innodb_lock_wait_timeout = %s", [FENCE_LOCK_WAIT_SECONDS])
+        try:
+            updated = Agency.objects.filter(pk=agency_id).update(
+                maintenance=on, schema_generation=F("schema_generation") + 1
+            )
+        finally:
+            with connections[ROUTING_ALIAS].cursor() as cursor:
+                cursor.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT")
     if updated != 1:
         raise LookupError("no such agency")
+
+
+@contextmanager
+def request_lease(agency_id):
+    """Hold a shared lock on the agency's routing row for one request (TEN-11).
+
+    Yields (maintenance, schema_generation) read under the lock, or None when the agency has no
+    routing row (only the test runner's agency). Raising the fence waits for every such lease, so
+    a migration never overlaps a request that was already running; a request that takes its lease
+    after the fence went up reads it and is refused.
+    """
+    from django.db import transaction
+
+    with transaction.atomic(using=ROUTING_ALIAS):
+        with connections[ROUTING_ALIAS].cursor() as cursor:
+            cursor.execute(
+                "SELECT maintenance, schema_generation FROM routing_agency WHERE id = %s"
+                " LOCK IN SHARE MODE",
+                [str(agency_id)],
+            )
+            row = cursor.fetchone()
+        yield (bool(row[0]), int(row[1])) if row else None
 
 
 def fenced(agency_id):

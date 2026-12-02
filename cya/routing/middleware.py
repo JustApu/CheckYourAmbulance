@@ -19,7 +19,7 @@ from django.http import HttpResponse
 from cya.routing import names
 from cya.routing.context import Selection, selected, use_agency
 from cya.routing.models import Agency
-from cya.routing.schema import SchemaBehind, require_current_schema
+from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 
 SESSION_AGENCY_KEY = "cya_agency_id"
 
@@ -77,6 +77,14 @@ def agency_for_session(session):
     ), False
 
 
+def _upgrading():
+    return HttpResponse(
+        "Agency being upgraded. Try again shortly.",
+        status=503,
+        content_type="text/plain; charset=utf-8",
+    )
+
+
 class AgencyMiddleware:
     sync_capable = True
     async_capable = False
@@ -95,17 +103,19 @@ class AgencyMiddleware:
             return HttpResponse(
                 "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
             )
-        with use_agency(selection.agency_id, selection.database_name):
-            try:
-                require_current_schema(
-                    selection.agency_id, selection.maintenance, selection.schema_generation
-                )
-            except SchemaBehind:
-                # TEN-11: this agency waits for its migration; other agencies are unaffected.
-                return HttpResponse(
-                    "Agency being upgraded. Try again shortly.",
-                    status=503,
-                    content_type="text/plain; charset=utf-8",
-                )
-            request.cya_agency_id = selection.agency_id
-            return self.get_response(request)
+        if selection.maintenance:
+            return _upgrading()
+        # TEN-11: the request holds a shared lease on its agency's routing row until it ends, so
+        # raising the fence waits for it; the fence is read again under the lease.
+        with request_lease(selection.agency_id) as live:
+            maintenance, generation = (
+                live if live is not None else (selection.maintenance, selection.schema_generation)
+            )
+            with use_agency(selection.agency_id, selection.database_name):
+                try:
+                    require_current_schema(selection.agency_id, maintenance, generation)
+                except SchemaBehind:
+                    # This agency waits for its migration; other agencies are unaffected.
+                    return _upgrading()
+                request.cya_agency_id = selection.agency_id
+                return self.get_response(request)
