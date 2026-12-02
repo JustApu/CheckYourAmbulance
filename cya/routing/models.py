@@ -44,7 +44,10 @@ class Agency(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(synthetic=True, name__startswith=SYNTHETIC_NAME_PREFIX)
-                    | (models.Q(synthetic=False) & ~models.Q(name__startswith=SYNTHETIC_NAME_PREFIX))
+                    | (
+                        models.Q(synthetic=False)
+                        & ~models.Q(name__startswith=SYNTHETIC_NAME_PREFIX)
+                    )
                 ),
                 name="routing_agency_synthetic_name",
             ),

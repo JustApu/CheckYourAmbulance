@@ -299,7 +299,9 @@ class ProvisioningTests(TransactionTestCase):
                 finally:
                     for statement in undo:
                         self.sql(statement)
-                self.assertIsInstance(caught.exception.cause, provisioning.RuntimeReachesOtherDatabase)
+                self.assertIsInstance(
+                    caught.exception.cause, provisioning.RuntimeReachesOtherDatabase
+                )
                 self.assertIn("check", caught.exception.step)
                 self.assertEqual(caught.exception.leftovers, [])
                 self.assert_nothing_left()

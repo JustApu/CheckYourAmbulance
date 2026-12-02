@@ -41,7 +41,9 @@ class Command(BaseCommand):
             help=f"A synthetic test agency; its name must start with "
             f"{provisioning.SYNTHETIC_NAME_PREFIX!r}.",
         )
-        parser.add_argument("--dry-run", action="store_true", help="Check and report; write nothing.")
+        parser.add_argument(
+            "--dry-run", action="store_true", help="Check and report; write nothing."
+        )
 
     def handle(
         self,

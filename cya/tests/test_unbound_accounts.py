@@ -1,6 +1,6 @@
 """Unbound accounts and the bind-once identity guard (accounts migration 0003; issue #364)."""
 
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import TestCase
 
 from cya.accounts.models import Organization, User
@@ -64,6 +64,19 @@ class UnboundAccountTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.display_name, "Synthetic Admin")
         self.assertIsNone(user.idp_subject)
+
+    def test_the_identity_columns_keep_their_binary_collation(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COLUMN_NAME, COLLATION_NAME, IS_NULLABLE FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' "
+                "AND COLUMN_NAME IN ('idp_issuer', 'idp_subject') ORDER BY COLUMN_NAME"
+            )
+            rows = cursor.fetchall()
+        self.assertEqual(
+            list(rows),
+            [("idp_issuer", "utf8mb4_bin", "YES"), ("idp_subject", "utf8mb4_bin", "YES")],
+        )
 
     def test_several_unbound_accounts_may_exist(self):
         self.unbound("a@example.test")

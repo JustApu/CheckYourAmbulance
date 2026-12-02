@@ -283,7 +283,9 @@ def check_declared_grants(the_plan, host, present):
         try:
             validate_runtime_grants(lines, database=the_plan.physical_name, required_tables=present)
         except ValueError as error:
-            raise RuntimeReachesOtherDatabase("the runtime account's grants are too broad") from error
+            raise RuntimeReachesOtherDatabase(
+                "the runtime account's grants are too broad"
+            ) from error
         try:
             cursor.execute("SHOW GRANTS FOR PUBLIC")
             public = [row[0] for row in cursor.fetchall()]
@@ -320,7 +322,9 @@ def check_effective_access(the_plan, password, present):
                     database=the_plan.physical_name, cursor=cursor, required_tables=present
                 )
             except ValueError as error:
-                raise RuntimeReachesOtherDatabase("the runtime login's grants are too broad") from error
+                raise RuntimeReachesOtherDatabase(
+                    "the runtime login's grants are too broad"
+                ) from error
             cursor.execute("SHOW DATABASES")
             visible = {row[0] for row in cursor.fetchall()}
     finally:

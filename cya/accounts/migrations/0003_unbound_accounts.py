@@ -15,12 +15,29 @@ OLD_CHECK = (
     "ALTER TABLE `user` ADD CONSTRAINT user_identity_nonempty CHECK "
     "(CHAR_LENGTH(TRIM(idp_issuer)) > 0 AND CHAR_LENGTH(TRIM(idp_subject)) > 0)"
 )
+# Every branch is TRUE or FALSE, never NULL: a CHECK passes on NULL, so a half identity such as
+# (issuer, NULL) must make the expression FALSE, not unknown.
 NEW_CHECK = (
     "ALTER TABLE `user` ADD CONSTRAINT user_identity_nonempty CHECK "
     "((idp_issuer IS NULL AND idp_subject IS NULL) OR "
-    "(CHAR_LENGTH(TRIM(idp_issuer)) > 0 AND CHAR_LENGTH(TRIM(idp_subject)) > 0))"
+    "(idp_issuer IS NOT NULL AND idp_subject IS NOT NULL "
+    "AND CHAR_LENGTH(TRIM(idp_issuer)) > 0 AND CHAR_LENGTH(TRIM(idp_subject)) > 0))"
 )
 DROP_CHECK = "ALTER TABLE `user` DROP CONSTRAINT user_identity_nonempty"
+
+# Spelled out so the columns keep their binary collation: Django's null-only alter emits MODIFY
+# without COLLATE, which resets them to the table default and makes the identity index
+# case-insensitive (AUTH-3 compares the identity case-sensitively).
+NULLABLE_COLUMNS = (
+    "ALTER TABLE `user` "
+    "MODIFY idp_issuer varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL, "
+    "MODIFY idp_subject varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL"
+)
+REQUIRED_COLUMNS = (
+    "ALTER TABLE `user` "
+    "MODIFY idp_issuer varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, "
+    "MODIFY idp_subject varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL"
+)
 
 OLD_TRIGGER = """
 CREATE TRIGGER user_identity_immutable BEFORE UPDATE ON `user` FOR EACH ROW
@@ -56,15 +73,22 @@ class Migration(migrations.Migration):
     operations = [
         migrations.RunSQL([DROP_CHECK], reverse_sql=[OLD_CHECK]),
         migrations.RunSQL([DROP_TRIGGER], reverse_sql=[OLD_TRIGGER]),
-        migrations.AlterField(
-            model_name="user",
-            name="idp_issuer",
-            field=models.CharField(db_collation="utf8mb4_bin", max_length=255, null=True),
-        ),
-        migrations.AlterField(
-            model_name="user",
-            name="idp_subject",
-            field=models.CharField(db_collation="utf8mb4_bin", max_length=255, null=True),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL([NULLABLE_COLUMNS], reverse_sql=[REQUIRED_COLUMNS]),
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    model_name="user",
+                    name="idp_issuer",
+                    field=models.CharField(db_collation="utf8mb4_bin", max_length=255, null=True),
+                ),
+                migrations.AlterField(
+                    model_name="user",
+                    name="idp_subject",
+                    field=models.CharField(db_collation="utf8mb4_bin", max_length=255, null=True),
+                ),
+            ],
         ),
         migrations.RunSQL([NEW_CHECK], reverse_sql=[DROP_CHECK]),
         migrations.RunSQL([NEW_TRIGGER], reverse_sql=[DROP_TRIGGER]),
