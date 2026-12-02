@@ -147,6 +147,10 @@ SECURE_HSTS_PRELOAD = False
 # from one shared station address in the same minute while bounding scripted attempts.
 CYA_SIGNIN_RATE_LIMIT = env_int("SIGNIN_RATE_LIMIT", 30, 1, 1000)
 CYA_SIGNIN_RATE_WINDOW_SECONDS = env_int("SIGNIN_RATE_WINDOW_SECONDS", 60, 1, 3600)
+# Application-level limit on configuration export and template downloads (issue #378), per
+# route and client address, matching the proxy's cya_export zone (12 a minute, burst 10).
+CYA_EXPORT_RATE_LIMIT = env_int("EXPORT_RATE_LIMIT", 12, 1, 1000)
+CYA_EXPORT_RATE_WINDOW_SECONDS = env_int("EXPORT_RATE_WINDOW_SECONDS", 60, 1, 3600)
 
 # Google Workspace sign-in (cya.accounts.oidc). Unset values make sign-in
 # unavailable (fail closed); the rest of the application still starts.
