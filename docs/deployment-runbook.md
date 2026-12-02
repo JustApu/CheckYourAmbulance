@@ -1300,7 +1300,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 - **The restore time does not call for a warm spare.** Not covered by those figures: a recovery also needs a new host, its certificate and its configuration (the rebuilt-host rehearsal built one from a fresh image but was not timed as a recovery), and the projection comparison, estimated at about 103 minutes for a year of that agency and about 7 hours for four times that. On these estimates the whole recovery fits in 24 hours, but it has not been timed end to end.
 - **The 15-minute RPO** rests on the five-minute shipping interval; the 2026-11-03 run timed a write reaching the store in 3.5 minutes, and the scheduled-timer timing was not repeated on 2026-11-09. A targeted rehearsal on 2026-12-01 lost the host 4.5 minutes after a ship and measured a 4 min 35 s data-loss window ([evidence](#rpo-timing-rehearsal-evidence-2026-12-01-utc)). A separate 2026-12-01 scheduled-timer run exercised the production five-minute binlog timer and missed-full catch-up using a temporary two-minute full schedule; the loss window was 4 min 50 s ([evidence](#scheduled-timer-rehearsal-evidence-2026-12-01-utc)). The exact production timer schedule was exercised on 2026-12-02; its 02:30 full, timed loss window and restore are recorded in [the exact-schedule rehearsal](#exact-schedule-timer-and-rpo-rehearsal-evidence-2026-12-02-utc).
 
-**Backblaze B2 profile (implementation in progress; not live-rehearsed).** The current rehearsed SSH transport remains available. For B2, set `STORE_TYPE=rclone`, `STORE=backup:<bucket>/<agency-prefix>`, and `RCLONE_CONFIG=/etc/check-your-ambulance/backup/rclone.conf` in `backup.conf`. Install and pin a reviewed rclone release on the backup and restore hosts. The config file is root-owned mode `0600`; define an S3-compatible rclone remote named `backup` with `type=s3`, `provider=Other`, the B2 regional endpoint, region, access key ID, and application key. Its basic shape is:
+**Backblaze B2 profile (transport rehearsed 2026-12-02; production not enabled).** The current rehearsed SSH transport remains available. For B2, set `STORE_TYPE=rclone`, `STORE=backup:<bucket>/<agency-prefix>`, and `RCLONE_CONFIG=/etc/check-your-ambulance/backup/rclone.conf` in `backup.conf`. Install and pin a reviewed rclone release on the backup and restore hosts. The config file is root-owned mode `0600`; define an S3-compatible rclone remote named `backup` with `type=s3`, `provider=Other`, the B2 regional endpoint, region, access key ID, and application key. Its basic shape is:
 
 ```ini
 [backup]
@@ -1318,7 +1318,7 @@ Set `no_check_bucket=true` and `no_head=true`: the upload key is scoped to the b
 
 For rclone, assign `BACKUP_SOURCE_ID` once for each database binary-log history. Keep it unchanged across routine restarts and upgrades. Generate a new ID whenever a rebuilt database host starts a new binary-log sequence; full backups, their logs and local shipped-state markers then remain grouped into separate histories. SSH keeps its existing naming and state behavior. Restore chooses the newest full backup completed by the requested stop time and replays only logs carrying that full backup's source ID. Backups made before source IDs were introduced remain in a separate legacy chain.
 
-For recovery, copy a separate rclone config with bucket/prefix-scoped list and read access to the restore host. Do not install that config on the database host. Restore directly from `backup:<bucket>/<agency-prefix>` by passing the recovery config as the final `cya-restore` argument; the restore downloads the latest eligible full backup and only the consecutive, same-source-ID binary-log chain it needs into its temporary work directory. The rclone upload-only configuration, remote restore path, transfer failures, and retention behavior still require offline coverage and a live rehearsal against the owner-controlled B2 account before DEP-12 can be claimed. Configure separate B2-side retention/pruning as custodian work; this profile does not enable deletion from the backup host.
+For recovery, copy a separate rclone config with bucket/prefix-scoped list and read access to the restore host. Do not install that config on the database host. Restore directly from `backup:<bucket>/<agency-prefix>` by passing the recovery config as the final `cya-restore` argument; the restore downloads the latest eligible full backup and only the consecutive, same-source-ID binary-log chain it needs into its temporary work directory. The first live B2 transport rehearsal is recorded in [B2 transport rehearsal evidence, 2026-12-02 UTC](#b2-transport-rehearsal-evidence-2026-12-02-utc). It demonstrated full and binlog uploads, a restore to a chosen stop instant, and the tested access separation of the two keys on a one-table synthetic database. That is transport evidence only: failures, realistic-volume RTO, restore on an independent host, real custodian/operator roles, B2-side retention/pruning (DEP-8), and production stale-backup alerts were not tested; DEP-12 remains open. The rehearsal used rclone 1.60.1 from Ubuntu's repository. The production rclone release still needs review and pinning before backups are enabled. Configure separate B2-side retention/pruning as custodian work; this profile does not enable deletion from the backup host.
 - **Capacity is a separate question.** The worker-count test in the [performance record](issue-67-performance.md#net-benchmark-and-worker-count-test-after-issues-73-to-75-2026-11-09) kept 3.1 to 3.3 of a 4-vCPU host's cores busy with three workers. I have not priced such a server against the DEP-4 planning budget (about USD 25 a month for server, off-host storage and monitoring together). Whether to fund more capacity or a spare is the owner's decision.
 
 ## Rocky Linux 9 host profile (rehearsed 2026-11-02)
@@ -2142,6 +2142,63 @@ Tester: Claude (Anthropic), owner-authorized, synthetic data and throwaway crede
 **Deviations and limits.** The timer units were transient, not installed unit files. The restore instance and custodian private key were on the primary's host. This did not test B2, real custodian/operator roles, custodian-side retention pruning (DEP-8), or loss of the entire host; the live DEP-12 gate still requires the owner-controlled store and real roles.
 
 **Cleanup.** Both instances, all synthetic data, keys, configuration, timer stamps and the scratch store were removed. No rehearsal units or timers remained; the store host's `authorized_keys` was byte-identical to its pre-run contents. The application database stayed active.
+
+## Current-schema application restore rehearsal evidence, 2026-12-02 UTC
+
+Tester: Claude (Anthropic), owner-authorized, using synthetic data and throwaway credentials only ([issue #7 record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7334321441)). This rehearsal repeats the schema, cutoff, audit and projection checks on current main at `491e6af` (171 migrations). It establishes current-schema correctness at the tested data size; it is not a realistic-volume RTO measurement.
+
+**Source and setup.** A throwaway MariaDB 11.8.6 source and restore instance ran on the Ubuntu test host with binary logging, `ROW`, and `log_bin_trust_function_creators=1`. Both were separate from the application database, which stayed active. The application was extracted from a `git archive` of `491e6af` and run with the deployed release's interpreter. A throwaway DBA account performed the runbook's DBA grant step because the schema owner cannot inspect grants on other accounts. The encrypted backup and restore used a scratch store on the Rocky test host, a temporary write-only `rrsync -wo -no-del` key, and a throwaway custodian GnuPG key. The repository's `cya-backup-full`, `cya-backup-binlog`, and `cya-restore` were unchanged.
+
+**Synthetic history.** `tools.rehearsal_history.generate(vehicles=3, items=60, days=21)` recorded 3,780 checks (3,728 Pass, 40 Fail, 12 Unable to Inspect), 45 closures, and 3,960 obligations. The history occupied 112.8 MB; generation took 13 min 19 s.
+
+| Step (UTC) | Result |
+|---|---|
+| Full backup | 03:49:00–03:49:03; 3,643,364 bytes encrypted; shipping starts at log 000002 |
+| Phase A: 60 checks on vehicle 1 using the runtime account | 03:49:04.4–03:49:10.5 |
+| Chosen stop instant | 03:49:12 |
+| Phase B: 60 checks on vehicle 2 | 03:49:15.8–03:49:22.2 |
+| Binlog ship | 03:49:22.4–03:49:23.6; log 000002 uploaded |
+| Restore into a new database to the stop instant | Full load 29 s, log replay under 1 s, 29.5 s total |
+
+**Cutoff and schema checks.** Counts and SHA-256 over each row's id and recorded instant before the stop matched the source exactly. The restored database held 171 migrations and no rows at or after the stop instant; the source had the expected post-stop rows from Phase B.
+
+| Table | Rows before stop, source and restored | Source rows at/after stop | Restored rows at/after stop |
+|---|---:|---:|---:|
+| `check_record` | 3,840 | 60 | 0 |
+| `audit_event` | 3,976 | 60 | 0 |
+| `obligation` | 3,960 | 0 | 0 |
+| `deficiency_event` | 99 | 2 | 0 |
+
+**Post-restore verification.** All 301 triggers used the existing schema-owner DEFINER; binary logging and `log_bin_trust_function_creators=1` were on, the format was `ROW`, and the database used `utf8mb4_unicode_ci`. `migrate --check` exited 0. `verify_audit_schema` verified 76 append-only and 80 command-guarded tables; `verify_audit_runtime` passed; `check --fail-level WARNING` reported no issues. The runtime account's UPDATE, DELETE and TRUNCATE attempts on `check_record` and `audit_event` were refused with 1142. Schema-owner UPDATE and DELETE attempts were refused with 1644 inside rolled-back transactions; row counts stayed unchanged.
+
+`rebuild_obligation_projection --dry-run` reported `Different: 0; verified: 3960; writes: none` (43 s). A subsequent write of 60 checks through the audited command succeeded on the restored database.
+
+**What this does not establish.** The 29.5 s result is not a realistic-size RTO measurement. The realistic-size result remains the 2026-11-09 run documented above: 2.07 GB, 129,000 obligations, 81 migrations, and 270 s to restore. This current-schema rehearsal did not test B2 transport, the real custodian/operator roles, a restore host separate from the primary, custodian-side retention pruning (DEP-8), or the live DEP-12 gate.
+
+**Cleanup (DEP-9).** Both instances, all data and accounts, environment files, keys, scratch code and store were removed. No `rr-*` unit remained, the store host's `authorized_keys` was byte-identical to before, and the application's database and service stayed active.
+
+## B2 transport rehearsal evidence, 2026-12-02 UTC
+
+Tester: Claude (Anthropic), owner-authorized, using synthetic data and throwaway database and GnuPG credentials only ([issue #7 record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7335059037)). This was the first live run of the `STORE_TYPE=rclone` profile against the owner-controlled Backblaze B2 account.
+
+**Setup.** A throwaway MariaDB 11.8.6 primary and restore instance, with row-based binary logging, ran on the same Ubuntu test host and were separate from the application's database; the application database and service stayed active. The synthetic database had one table. A throwaway custodian GnuPG key encrypted the backups. The owner's write and restore keys were in separate root-only mode-`0600` rclone configs; the keys were not displayed or copied. The restore key was restricted to listing and reading. rclone 1.60.1 came from Ubuntu's repository. The repository's `cya-backup-full`, `cya-backup-binlog`, `cya-backup-upload` and `cya-restore` at `2a3ce5e` were used unchanged with `STORE_TYPE=rclone`, a fresh `BACKUP_SOURCE_ID` and a rehearsal-only prefix.
+
+| Step (UTC) | Result |
+|---|---|
+| Full backup with write key | 04:33:50.0–04:33:50.8; 1,493 bytes uploaded; shipping starts at log 000002 |
+| Ship 1 and ship 2 | 04:33:56.4–04:33:58.4 (log 000002) and 04:34:04.2–04:34:05.1 (log 000003) |
+| Chosen stop instant | 04:34:06; rows 1–60 were committed before it |
+| Ship 3 | 04:34:13.8–04:34:15.3 (log 000004, containing rows 61–80) |
+| Restore from B2 with restore config to the stop instant | Full load 2 s; replayed logs 000002–000004; 2.6 s total; rows 1–60 present and contiguous, with none after the stop |
+
+**Key separation.**
+- The write key could not list or read the rehearsal prefix; listing outside the prefix was also refused (403). An rclone delete attempt failed during its object lookup and left the object in place. Because rclone looks up an object before deleting, this was not a direct test of a raw `DeleteObject` request.
+- The restore key could list and read the rehearsal prefix, but a delete attempt was refused (403).
+- Object names included the source ID, timestamp and UUID; restore selected the newest full backup and only that source's consecutive log chain.
+
+**Limits.** This one-table run measured transport and cutoff correctness, not realistic-volume RTO. The restore ran on the same host as the throwaway primary. It did not test transfer-failure recovery, real custodian/operator roles, custodian-side retention pruning (DEP-8), production stale-backup alerts, or the live DEP-12 gate. The observed rclone 1.60.1 was not selected as the production pin; review and pin a production release before enabling backups.
+
+**Cleanup.** The local instances, data, temporary GnuPG key and rehearsal files were removed; no rehearsal unit remained and the application's database and service stayed active. The owner removed the dedicated B2 rehearsal prefix and its four objects; a restore-key listing then returned zero objects. The restore config and rehearsal write-config copy were removed from the backup host. A root-only production write config remains staged, but no production `backup.conf`, service or timer is enabled. The restore config is held off the backup host.
 
 ## Docker diagnostic evidence, 2026-10-22 UTC
 
