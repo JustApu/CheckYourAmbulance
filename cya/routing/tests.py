@@ -139,6 +139,31 @@ class SystemCheckTests(SimpleTestCase):
         self.assertIn("cya_routing.E005", ids)
 
 
+class AsyncViewCheckTests(SimpleTestCase):
+    def test_project_urls_have_no_async_views(self):
+        self.assertEqual([e for e in agency_selection(None) if e.id == "cya_routing.E006"], [])
+
+    @override_settings(ROOT_URLCONF="cya.routing.test_urls_async")
+    def test_a_direct_async_view_fails(self):
+        routes = [e.msg for e in agency_selection(None) if e.id == "cya_routing.E006"]
+        self.assertTrue(any("direct-async/" in r for r in routes), routes)
+
+    @override_settings(ROOT_URLCONF="cya.routing.test_urls_async")
+    def test_an_async_view_in_a_nested_urlconf_fails(self):
+        routes = [e.msg for e in agency_selection(None) if e.id == "cya_routing.E006"]
+        self.assertTrue(any("nested/inner-async/" in r for r in routes), routes)
+
+    @override_settings(ROOT_URLCONF="cya.routing.test_urls_async")
+    def test_an_async_class_based_view_fails(self):
+        routes = [e.msg for e in agency_selection(None) if e.id == "cya_routing.E006"]
+        self.assertTrue(any("class-async/" in r for r in routes), routes)
+
+    @override_settings(ROOT_URLCONF="cya.routing.test_urls_async")
+    def test_sync_views_pass(self):
+        routes = [e.msg for e in agency_selection(None) if e.id == "cya_routing.E006"]
+        self.assertFalse(any("sync-ok/" in r for r in routes), routes)
+
+
 class AsyncOnlyMiddleware:
     sync_capable = False
     async_capable = True

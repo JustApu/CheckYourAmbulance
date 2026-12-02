@@ -1,5 +1,6 @@
 """System checks for agency selection (issue #363)."""
 
+from asgiref.sync import iscoroutinefunction
 from django.conf import settings
 from django.core.checks import Error, register
 from django.db import DEFAULT_DB_ALIAS
@@ -49,7 +50,44 @@ def agency_selection(app_configs, **kwargs):
                     id="cya_routing.E005",
                 )
             )
+    errors.extend(_async_view_errors())
     return errors
+
+
+def _is_async_view(callback):
+    view_class = getattr(callback, "view_class", None)
+    if view_class is not None and getattr(view_class, "view_is_async", False):
+        return True
+    return iscoroutinefunction(callback)
+
+
+def _walk(patterns, prefix=""):
+    from django.urls import URLPattern, URLResolver
+
+    for pattern in patterns:
+        if isinstance(pattern, URLResolver):
+            yield from _walk(pattern.url_patterns, prefix + str(pattern.pattern))
+        elif isinstance(pattern, URLPattern):
+            yield prefix + str(pattern.pattern), pattern.callback
+
+
+def _async_view_errors():
+    """Every view, in every included URLconf, must be synchronous.
+
+    An async view would run its database work outside the thread where AgencyMiddleware
+    selected the agency (thread-critical connections; issue #363, plan revision 3).
+    """
+    from django.urls import get_resolver
+
+    return [
+        Error(
+            f"URL {route!r} routes to an async view; views must be synchronous so they run in "
+            "the agency's thread.",
+            id="cya_routing.E006",
+        )
+        for route, callback in _walk(get_resolver().url_patterns)
+        if _is_async_view(callback)
+    ]
 
 
 @receiver(pre_migrate)
