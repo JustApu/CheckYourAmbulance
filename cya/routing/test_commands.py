@@ -263,6 +263,8 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
 
         test_urls_lease.ENTERED.clear()
         test_urls_lease.RELEASE.clear()
+        test_urls_lease.FENCED.clear()
+        test_urls_lease.SEEN.clear()
         results, fenced_at = {}, {}
 
         def request():
@@ -275,7 +277,6 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
                     ROOT_URLCONF="cya.routing.test_urls_lease", ALLOWED_HOSTS=["testserver"]
                 ):
                     results["status"] = client.get("/slow/").status_code
-                results["finished"] = len(fenced_at)
             finally:
                 connections.close_all()
 
@@ -283,6 +284,7 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
             try:
                 schema.set_maintenance(OTHER_AGENCY_ID, True)
                 fenced_at["done"] = True
+                test_urls_lease.FENCED.set()
             finally:
                 connections.close_all()
 
@@ -297,7 +299,9 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
         worker.join(30)
         fencer.join(30)
         self.assertEqual(results["status"], 200)
-        self.assertEqual(results["finished"], 0)  # the request ended before the fence went up
+        # The view finished before the fence went up. (Checked inside the view: after the
+        # response returns, the lease is gone and the fence may land at once.)
+        self.assertIs(test_urls_lease.SEEN["fenced_during_view"], False)
         self.assertTrue(fenced_at.get("done"))
         with override_settings(ALLOWED_HOSTS=["testserver"]):
             client = Client()
