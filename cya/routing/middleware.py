@@ -19,6 +19,7 @@ from django.http import HttpResponse
 from cya.routing import names
 from cya.routing.context import Selection, selected, use_agency
 from cya.routing.models import Agency
+from cya.routing.schema import SchemaBehind, require_current_schema
 
 SESSION_AGENCY_KEY = "cya_agency_id"
 
@@ -91,5 +92,14 @@ class AgencyMiddleware:
                 "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
             )
         with use_agency(selection.agency_id, selection.database_name):
+            try:
+                require_current_schema(selection.agency_id)
+            except SchemaBehind:
+                # TEN-11: this agency waits for its migration; other agencies are unaffected.
+                return HttpResponse(
+                    "Agency being upgraded. Try again shortly.",
+                    status=503,
+                    content_type="text/plain; charset=utf-8",
+                )
             request.cya_agency_id = selection.agency_id
             return self.get_response(request)
