@@ -1267,7 +1267,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 4. **Go-live (owner-authorized; when the first real agency goes live):** production backups stay off while the database holds only synthetic data (owner, 2026-12-02). Enable them only after the first real agency is provisioned, configured and verified, and only with the owner's explicit go-ahead.
    - **Configure the agency's real setup first, before crews use it.** Enter, in the agency's own database, what matches its actual fleet, equipment and procedures:
      - its vehicles, and their compartments and systems (positions);
-     - its items and kit definitions;
+     - its items, kit definitions, and physical kit instances with their vehicle assignments (and seals where used);
      - each vehicle's checklist and item requirements and places;
      - its schedule rules and the vehicles' schedule-slot assignments;
      - deficiency categories and severities;
