@@ -255,6 +255,9 @@ DATABASE_ROUTERS = ["cya.routing.router.AgencyRouter"]
 # <this directory>/<agency database name>.env, never from the routing database or the repository;
 # a missing or unsafe file refuses the connection (cya.routing.context.runtime_credentials).
 CYA_AGENCY_CREDENTIALS_DIR = env("AGENCY_CREDENTIALS_DIR", "")
+# TEN-11: seconds for_agencies waits after fencing an agency before migrating it, so requests that
+# passed the fence check first can finish. The default covers the proxy's 60 s read timeout.
+CYA_MIGRATION_DRAIN_SECONDS = env_int("MIGRATION_DRAIN_SECONDS", 65, 0, 600)
 
 # Store and compute in UTC; authenticated requests use the configured station zone for display.
 USE_TZ = True

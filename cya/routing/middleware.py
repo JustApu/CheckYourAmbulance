@@ -19,6 +19,7 @@ from django.http import HttpResponse
 from cya.routing import names
 from cya.routing.context import Selection, selected, use_agency
 from cya.routing.models import Agency
+from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 
 SESSION_AGENCY_KEY = "cya_agency_id"
 
@@ -61,7 +62,13 @@ def agency_for_session(session):
         )
         if agency is None or not _pair_ok(agency):
             return None, True
-        return Selection(str(agency.pk), agency.database_name), False
+        return Selection(
+            str(agency.pk),
+            agency.database_name,
+            agency.maintenance,
+            agency.schema_generation,
+            routed=True,
+        ), False
     already = selected()
     if already is not None:
         # Only under the test runner's selection: production work starts with none selected.
@@ -69,7 +76,21 @@ def agency_for_session(session):
     agency = the_active_agency()
     if agency is None or not _pair_ok(agency):
         return None, False
-    return Selection(str(agency.pk), agency.database_name), False
+    return Selection(
+        str(agency.pk),
+        agency.database_name,
+        agency.maintenance,
+        agency.schema_generation,
+        routed=True,
+    ), False
+
+
+def _upgrading():
+    return HttpResponse(
+        "Agency being upgraded. Try again shortly.",
+        status=503,
+        content_type="text/plain; charset=utf-8",
+    )
 
 
 class AgencyMiddleware:
@@ -90,6 +111,24 @@ class AgencyMiddleware:
             return HttpResponse(
                 "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
             )
-        with use_agency(selection.agency_id, selection.database_name):
-            request.cya_agency_id = selection.agency_id
-            return self.get_response(request)
+        if selection.maintenance:
+            return _upgrading()
+        if not selection.routed:
+            # Only the test runner's agency: no routing row to lease, and the runner migrated it.
+            with use_agency(selection.agency_id, selection.database_name):
+                request.cya_agency_id = selection.agency_id
+                return self.get_response(request)
+        # TEN-11: the request holds a shared lease on its agency's routing row until it ends, so
+        # raising the fence waits for it; the fence is read again under the lease.
+        with request_lease(selection.agency_id) as live:
+            if live is None:  # the routing row went away after the session was read
+                return _upgrading()
+            maintenance, generation = live
+            with use_agency(selection.agency_id, selection.database_name):
+                try:
+                    require_current_schema(selection.agency_id, maintenance, generation)
+                except SchemaBehind:
+                    # This agency waits for its migration; other agencies are unaffected.
+                    return _upgrading()
+                request.cya_agency_id = selection.agency_id
+                return self.get_response(request)
