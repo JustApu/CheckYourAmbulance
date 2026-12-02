@@ -37,7 +37,7 @@ Steps and verification commands: the runbook's [mail-host log retention](deploym
 
 | Role | Who | Does |
 |---|---|---|
-| Privacy contact | NOC Services Corp., reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Receives privacy requests sent through the contact form, and verifies, responds and provides an appeal process as required by law (Privacy Policy). *Proposed:* who does this day to day, and keeping a request log |
+| Privacy contact | NOC Services Corp.'s **Technical Support team** (owner decision, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)), reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Manages privacy requests sent through the contact form, including appeals, and verifies, responds and provides an appeal process as required by law (Privacy Policy). *Proposed:* keeping a request log |
 | Agency administrator | Each agency's designated administrator | Receives requests about that agency's records (Privacy Policy) and manages the agency's users, roles and records (Terms). *Proposed:* how such requests are forwarded to or from NOC Services |
 | Operator | Whoever runs the hosts | *Proposed:* carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
 
@@ -51,14 +51,14 @@ Steps and verification commands: the runbook's [mail-host log retention](deploym
 4. **Act**, by type:
    - *Access or copy*: for NOC data, send what is held: correspondence, and mail-log lines for the address (sender, recipient, time and status only) while they still exist under the 90-day limit. For agency records, the agency administrator provides reports.
    - *Correction*: NOC data is corrected directly. In agency records that form attributed history, a correction is a new entry and the original stays (Privacy Policy; SPEC append-only history rules). The agency administrator makes it.
-   - *Deletion*: delete NOC correspondence unless a legal hold or another lawful retention need applies. Mail-host logs expire on their own within 90 days; deleting individual lines early is not done. Attributed agency history cannot be deleted while the agency's service continues (Privacy Policy; removal of prohibited data entered by mistake is #337). Closed agencies follow offboarding (#335) and backup expiry (#336).
+   - *Deletion*: delete NOC correspondence unless a legal hold or another lawful retention need applies. Mail-host logs expire on their own within 90 days; deleting individual lines early is not done. Attributed agency history cannot be deleted while the agency's service continues (Privacy Policy; for prohibited information entered by mistake, see the last item below, #337). Closed agencies follow offboarding (#335) and backup expiry (#336).
    - *Withdraw consent or opt out*: CheckYour sends only transactional email and does no profiling, sale or targeted advertising. An agency user who no longer wants an account asks the agency administrator to end their roles.
    - *Prohibited information entered by mistake*: follow the Privacy Policy. Tell the agency administrator, restrict further disclosure where possible, and make no promise of removal or of a response deadline.
 5. **Reply** to the requester with what was done, what was not and why, and how to appeal.
 6. **Appeal.** The requester replies to say they disagree. Someone other than the person who made the first decision reviews it where possible, and replies with the result and, where the law requires, how to contact the relevant authority.
 7. **Close.** Record the outcome and dates in the request log. Keep the log only as long as needed to show the request was handled.
 
-**Response times and appeals.** The Privacy Policy sets no fixed deadline. NOC Services verifies, responds and provides an appeal process "as required by law", so the deadline and the appeal follow the law that applies to each requester. For prohibited information entered by mistake, the Policy and Terms promise no response deadline.
+**Response times and appeals.** The Privacy Policy sets no fixed deadline. NOC Services verifies, responds and provides an appeal process "as required by law", so the deadline and the appeal follow the law that applies to each requester. Target times stay vague on purpose (owner decision, 2026-12-02): no internal acknowledgement or answer targets are set, and requesters are not given dates beyond what the law requires. For prohibited information entered by mistake, the Policy and Terms promise no response deadline.
 
 ## Provider inventory
 
@@ -81,7 +81,5 @@ The Privacy Policy names providers by function only and says provider identities
 
 Not answered by the Privacy Policy or Terms; to be settled with the owner later:
 - Whether to adopt the proposed working procedure above as written. That covers same-day logging, verifying by replying to the address involved, appeal review by a second person where possible, and deleting correspondence unless a lawful retention need applies.
-- Who at NOC Services handles privacy requests day to day, and who reviews appeals.
-- Internal targets for acknowledging and answering a request, within what the law requires.
 - Where the request log is kept.
 - Provider names to record here: the application host's vendor and region, the interim website host, the uptime monitor, the B2 bucket region, and the mailbox provider.
