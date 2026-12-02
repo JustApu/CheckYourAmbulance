@@ -12,6 +12,7 @@ from django.test import Client, TransactionTestCase, override_settings
 from cya.accounts.models import Organization
 from cya.routing import names, schema
 from cya.routing.context import selected, use_agency
+from cya.routing.management.commands import for_agencies as for_agencies_command
 from cya.routing.middleware import SESSION_AGENCY_KEY
 from cya.routing.models import Agency
 from cya.routing.tests import OTHER_AGENCY_ID, OtherAgencyDatabase, _session_cookie
@@ -38,7 +39,9 @@ def run(*argv):
 @override_settings(CYA_MIGRATION_DRAIN_SECONDS=0)
 class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
     def setUp(self):
-        sleep = mock.patch("cya.routing.management.commands.for_agencies.time.sleep")
+        # Patched on the imported module: a dotted path would need the module imported already,
+        # which a fresh parallel worker has not done.
+        sleep = mock.patch.object(for_agencies_command.time, "sleep")
         self.sleeps = sleep.start()
         self.addCleanup(sleep.stop)
         schema.forget()
@@ -218,7 +221,7 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
         from cya.live_updates.auth import socket_access, socket_access_still_valid
         from cya.routing.context import Selection
 
-        agency = Selection(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID))
+        agency = Selection(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID), routed=True)
         call_command(
             "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
         )

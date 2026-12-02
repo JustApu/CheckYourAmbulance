@@ -63,7 +63,11 @@ def agency_for_session(session):
         if agency is None or not _pair_ok(agency):
             return None, True
         return Selection(
-            str(agency.pk), agency.database_name, agency.maintenance, agency.schema_generation
+            str(agency.pk),
+            agency.database_name,
+            agency.maintenance,
+            agency.schema_generation,
+            routed=True,
         ), False
     already = selected()
     if already is not None:
@@ -73,7 +77,11 @@ def agency_for_session(session):
     if agency is None or not _pair_ok(agency):
         return None, False
     return Selection(
-        str(agency.pk), agency.database_name, agency.maintenance, agency.schema_generation
+        str(agency.pk),
+        agency.database_name,
+        agency.maintenance,
+        agency.schema_generation,
+        routed=True,
     ), False
 
 
@@ -105,12 +113,17 @@ class AgencyMiddleware:
             )
         if selection.maintenance:
             return _upgrading()
+        if not selection.routed:
+            # Only the test runner's agency: no routing row to lease, and the runner migrated it.
+            with use_agency(selection.agency_id, selection.database_name):
+                request.cya_agency_id = selection.agency_id
+                return self.get_response(request)
         # TEN-11: the request holds a shared lease on its agency's routing row until it ends, so
         # raising the fence waits for it; the fence is read again under the lease.
         with request_lease(selection.agency_id) as live:
-            maintenance, generation = (
-                live if live is not None else (selection.maintenance, selection.schema_generation)
-            )
+            if live is None:  # the routing row went away after the session was read
+                return _upgrading()
+            maintenance, generation = live
             with use_agency(selection.agency_id, selection.database_name):
                 try:
                     require_current_schema(selection.agency_id, maintenance, generation)

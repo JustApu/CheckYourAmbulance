@@ -100,13 +100,6 @@ def request_lease(agency_id):
         yield (bool(row[0]), int(row[1])) if row else None
 
 
-def fenced(agency_id):
-    """True if the agency is in maintenance now, read from the routing database (no cache)."""
-    from cya.routing.models import Agency
-
-    return Agency.objects.filter(pk=agency_id, maintenance=True).exists()
-
-
 class AgencyBusy(RuntimeError):
     """Another job or migration holds the agency's lock."""
 
