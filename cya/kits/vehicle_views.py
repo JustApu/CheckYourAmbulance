@@ -22,6 +22,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
+from cya.accounts.ratelimit import export_limited
 from cya.accounts.returns import sign_in_redirect
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, OperationConflict
@@ -160,6 +161,7 @@ def vehicle_files_page(request):
     return _page(request, user, roles, status=400, errors=["the request was not valid"])
 
 
+@export_limited("vehicle-files-template")
 @never_cache
 @require_GET
 def template(request, fmt):
@@ -183,6 +185,7 @@ def template(request, fmt):
     return _download(vehicle_files.template(fmt), fmt, "vehicle-template")
 
 
+@export_limited("vehicle-files-export")
 @never_cache
 @require_GET
 def export(request, vehicle_id, fmt):
