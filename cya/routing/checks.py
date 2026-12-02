@@ -17,9 +17,21 @@ def _same_routing_name(databases):
     default, routing = databases[DEFAULT_DB_ALIAS], databases["routing"]
     if default.get("NAME") == routing.get("NAME"):
         return True
+    # During a test run each alias names its own test database, or a parallel worker's clone of
+    # it (<test name>_<n>).
     return all(
-        entry.get("NAME") == (entry.get("TEST") or {}).get("NAME") for entry in (default, routing)
+        _is_test_name(entry.get("NAME"), (entry.get("TEST") or {}).get("NAME"))
+        for entry in (default, routing)
     )
+
+
+def _is_test_name(name, test_name):
+    if not name or not test_name:
+        return False
+    if name == test_name:
+        return True
+    suffix = name.removeprefix(test_name + "_")
+    return suffix != name and suffix.isdigit()
 
 
 @register()

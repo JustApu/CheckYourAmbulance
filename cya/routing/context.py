@@ -73,9 +73,68 @@ def _physical(name):
     return _test_physical_name(name) if _test_physical_name else name
 
 
-def _agency_connection(name):
+class AgencyCredentialsMissing(RuntimeError):
+    """The runtime credentials file for an agency database is missing or unsafe."""
+
+
+# Set only by the test runner: tests connect with the test settings' own account.
+_test_shared_credentials = False
+
+CREDENTIAL_KEYS = frozenset({"CYA_DB_USER", "CYA_DB_PASSWORD"})
+
+
+def runtime_credentials(name):
+    """(user, password) of the agency database's own runtime account (SPEC 9.0.0 TEN-10).
+
+    Each agency has its own runtime account, with privileges on its database only, so one
+    login cannot serve two agencies. Its credentials live outside the repository and the routing
+    database, in <CYA_AGENCY_CREDENTIALS_DIR>/<database name>.env. That file is owned by the
+    service, not readable by others, and holds exactly CYA_DB_USER and CYA_DB_PASSWORD. Anything
+    else fails closed.
+    """
+    import os
+    import stat
+
+    from django.conf import settings
+
+    directory = getattr(settings, "CYA_AGENCY_CREDENTIALS_DIR", "")
+    if not directory:
+        raise AgencyCredentialsMissing("CYA_AGENCY_CREDENTIALS_DIR is not configured")
+    path = os.path.join(directory, names.checked(name) + ".env")
+    try:
+        status = os.stat(path)
+    except FileNotFoundError as error:
+        raise AgencyCredentialsMissing("no runtime credentials for this agency") from error
+    if status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise AgencyCredentialsMissing("agency credentials file is readable by others")
+    values = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            if not sep or key not in CREDENTIAL_KEYS or key in values or not value:
+                raise AgencyCredentialsMissing("agency credentials file is malformed")
+            values[key] = value
+    if set(values) != CREDENTIAL_KEYS:
+        raise AgencyCredentialsMissing("agency credentials file is incomplete")
+    return values["CYA_DB_USER"], values["CYA_DB_PASSWORD"]
+
+
+def _agency_settings(name):
+    """Connection settings for an agency database: its name and, at runtime, its own login."""
+    from django.conf import settings
+
     settings_dict = copy.deepcopy(connections.settings[DEFAULT_DB_ALIAS])
     settings_dict["NAME"] = _physical(name)
+    if settings.CYA_DATABASE_ROLE == "runtime" and not _test_shared_credentials:
+        settings_dict["USER"], settings_dict["PASSWORD"] = runtime_credentials(name)
+    return settings_dict
+
+
+def _agency_connection(name):
+    settings_dict = _agency_settings(name)
     backend = load_backend(settings_dict["ENGINE"])
     return backend.DatabaseWrapper(settings_dict, DEFAULT_DB_ALIAS)
 
@@ -99,7 +158,8 @@ def use_agency(agency_id, database_name=None):
     """
     _refuse_in_async()
     agency_id = str(agency_id)
-    name = names.checked(database_name or names.database_name(agency_id))
+    # The id and the name must be the deterministic TEN-4 pair, checked before any connection.
+    name = names.matching(agency_id, database_name or names.database_name(agency_id))
     already = selected()
     if already is not None and already.agency_id == agency_id:
         if already.database_name != name:

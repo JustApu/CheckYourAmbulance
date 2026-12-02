@@ -20,6 +20,13 @@ def database_name(agency_id):
     return "cyaa" + uuid.UUID(str(agency_id)).hex
 
 
+def matching(agency_id, name):
+    """Return name if it is exactly the TEN-4 name of agency_id; raise otherwise."""
+    if checked(name) != database_name(agency_id):
+        raise InvalidDatabaseName("database name does not belong to this agency")
+    return name
+
+
 def checked(name):
     """Return name if it matches the pattern exactly; raise otherwise."""
     if not isinstance(name, str) or not PATTERN.fullmatch(name):

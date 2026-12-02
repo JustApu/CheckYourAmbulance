@@ -24,3 +24,5 @@ def _physical(name):
 def install_test_selection():
     context._test_selection = TEST_SELECTION
     context._test_physical_name = _physical
+    # Tests connect to every agency test database with the test settings' own account.
+    context._test_shared_credentials = True

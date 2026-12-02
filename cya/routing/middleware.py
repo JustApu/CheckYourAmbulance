@@ -16,6 +16,7 @@ import uuid
 
 from django.http import HttpResponse
 
+from cya.routing import names
 from cya.routing.context import Selection, selected, use_agency
 from cya.routing.models import Agency
 
@@ -26,6 +27,15 @@ def the_active_agency():
     """The one active agency, or None when there is not exactly one."""
     agencies = list(Agency.objects.filter(state=Agency.ACTIVE)[:2])
     return agencies[0] if len(agencies) == 1 else None
+
+
+def _pair_ok(agency):
+    """A routing row is used only if its name is the TEN-4 name of its id."""
+    try:
+        names.matching(agency.pk, agency.database_name)
+    except (names.InvalidDatabaseName, ValueError):
+        return False
+    return True
 
 
 def _canonical(value):
@@ -49,7 +59,7 @@ def agency_for_session(session):
         agency = (
             Agency.objects.filter(pk=agency_id, state=Agency.ACTIVE).first() if agency_id else None
         )
-        if agency is None:
+        if agency is None or not _pair_ok(agency):
             return None, True
         return Selection(str(agency.pk), agency.database_name), False
     already = selected()
@@ -57,7 +67,7 @@ def agency_for_session(session):
         # Only under the test runner's selection: production work starts with none selected.
         return already, False
     agency = the_active_agency()
-    if agency is None:
+    if agency is None or not _pair_ok(agency):
         return None, False
     return Selection(str(agency.pk), agency.database_name), False
 

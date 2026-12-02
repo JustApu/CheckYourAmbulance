@@ -64,6 +64,17 @@ class NameTests(SimpleTestCase):
             with self.subTest(bad=bad), self.assertRaises(names.InvalidDatabaseName):
                 names.checked(bad)
 
+    def test_a_valid_name_of_another_agency_is_refused_before_switching(self):
+        before = connections[DEFAULT_DB_ALIAS]
+        wrong = names.database_name(uuid.uuid4())
+        with self.assertRaises(names.InvalidDatabaseName), use_agency(OTHER_AGENCY_ID, wrong):
+            pass
+        self.assertIs(connections[DEFAULT_DB_ALIAS], before)
+        self.assertEqual(
+            names.matching(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID)),
+            names.database_name(OTHER_AGENCY_ID),
+        )
+
     def test_use_agency_refuses_a_bad_name_before_switching(self):
         before = connections[DEFAULT_DB_ALIAS]
         with self.assertRaises(names.InvalidDatabaseName), use_agency(OTHER_AGENCY_ID, "cya"):
@@ -162,6 +173,85 @@ class AsyncViewCheckTests(SimpleTestCase):
     def test_sync_views_pass(self):
         routes = [e.msg for e in agency_selection(None) if e.id == "cya_routing.E006"]
         self.assertFalse(any("sync-ok/" in r for r in routes), routes)
+
+
+class RuntimeCredentialTests(SimpleTestCase):
+    """Each agency database is reached with its own runtime login (SPEC 9.0.0 TEN-10)."""
+
+    def setUp(self):
+        import tempfile
+
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.directory)
+        self.saved = context._test_shared_credentials
+        context._test_shared_credentials = False
+        self.addCleanup(setattr, context, "_test_shared_credentials", self.saved)
+
+    def _write(self, name, text, mode=0o600):
+        import os
+
+        path = os.path.join(self.directory, name + ".env")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(path, mode)
+
+    def _settings_for(self, name):
+        with override_settings(
+            CYA_DATABASE_ROLE="runtime", CYA_AGENCY_CREDENTIALS_DIR=self.directory
+        ):
+            return context._agency_settings(name)
+
+    def test_two_agencies_use_two_distinct_logins(self):
+        first, second = names.database_name(uuid.uuid4()), names.database_name(uuid.uuid4())
+        self._write(first, "CYA_DB_USER=rt_first\nCYA_DB_PASSWORD=synthetic-one\n")
+        self._write(second, "CYA_DB_USER=rt_second\nCYA_DB_PASSWORD=synthetic-two\n")
+        a, b = self._settings_for(first), self._settings_for(second)
+        self.assertEqual((a["USER"], a["PASSWORD"]), ("rt_first", "synthetic-one"))
+        self.assertEqual((b["USER"], b["PASSWORD"]), ("rt_second", "synthetic-two"))
+        self.assertTrue(a["NAME"].endswith(first))
+        self.assertTrue(b["NAME"].endswith(second))
+
+    def test_missing_unsafe_or_malformed_files_fail_closed(self):
+        name = names.database_name(uuid.uuid4())
+        with self.assertRaises(context.AgencyCredentialsMissing):
+            self._settings_for(name)
+        cases = [
+            ("CYA_DB_USER=rt\nCYA_DB_PASSWORD=pw\n", 0o644),
+            ("CYA_DB_USER=rt\n", 0o600),
+            ("CYA_DB_USER=rt\nCYA_DB_PASSWORD=pw\nCYA_DB_HOST=elsewhere\n", 0o600),
+            ("CYA_DB_USER=rt\nCYA_DB_USER=again\nCYA_DB_PASSWORD=pw\n", 0o600),
+        ]
+        for text, mode in cases:
+            with self.subTest(text=text, mode=oct(mode)):
+                self._write(name, text, mode)
+                with self.assertRaises(context.AgencyCredentialsMissing):
+                    self._settings_for(name)
+
+    def test_no_directory_configured_fails_closed(self):
+        with (
+            override_settings(CYA_DATABASE_ROLE="runtime", CYA_AGENCY_CREDENTIALS_DIR=""),
+            self.assertRaises(context.AgencyCredentialsMissing),
+        ):
+            context._agency_settings(names.database_name(uuid.uuid4()))
+
+    def test_the_schema_owner_role_keeps_its_own_login(self):
+        name = names.database_name(uuid.uuid4())
+        with override_settings(CYA_DATABASE_ROLE="schema_owner"):
+            owner = context._agency_settings(name)
+        self.assertEqual(owner["USER"], connections.settings[DEFAULT_DB_ALIAS]["USER"])
+
+
+class ParallelNameCheckTests(SimpleTestCase):
+    def test_parallel_worker_clone_names_pass_the_routing_name_check(self):
+        from cya.routing.checks import _same_routing_name
+
+        databases = {
+            "default": {"NAME": "test_x_4", "TEST": {"NAME": "test_x"}},
+            "routing": {"NAME": "test_x_routing_4", "TEST": {"NAME": "test_x_routing"}},
+        }
+        self.assertTrue(_same_routing_name(databases))
+        databases["routing"]["NAME"] = "elsewhere"
+        self.assertFalse(_same_routing_name(databases))
 
 
 class AsyncOnlyMiddleware:
@@ -365,6 +455,17 @@ class AsgiHttpTwoAgencyTests(OtherAgencyDatabase, TransactionTestCase):
         self.assertEqual(
             list(Organization.objects.values_list("name", flat=True)), ["Agency A organization"]
         )
+
+    def test_a_routing_row_whose_name_belongs_to_another_id_is_refused(self):
+        mismatched = str(uuid.uuid4())
+        Agency.objects.create(
+            id=mismatched,
+            name="Mismatched synthetic",
+            database_name=names.database_name(uuid.uuid4()),
+        )
+        client = Client()
+        client.cookies["cya_session"] = _session_cookie({SESSION_AGENCY_KEY: mismatched})
+        self.assertEqual(client.get("/agency-probe/").status_code, 403)
 
     def test_a_session_naming_an_unknown_or_inactive_agency_is_refused(self):
         Agency.objects.filter(pk=OTHER_AGENCY_ID).update(state=Agency.SUSPENDED)

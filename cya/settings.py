@@ -246,6 +246,10 @@ DATABASES = {
     },
 }
 DATABASE_ROUTERS = ["cya.routing.router.AgencyRouter"]
+# Each agency database has its own runtime account (SPEC 9.0.0 TEN-10). Its login is read from
+# <this directory>/<agency database name>.env, never from the routing database or the repository;
+# a missing or unsafe file refuses the connection (cya.routing.context.runtime_credentials).
+CYA_AGENCY_CREDENTIALS_DIR = env("AGENCY_CREDENTIALS_DIR", "")
 
 # Store and compute in UTC; authenticated requests use the configured station zone for display.
 USE_TZ = True
