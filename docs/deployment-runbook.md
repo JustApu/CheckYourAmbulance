@@ -1271,7 +1271,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 - **Worst-case loss:** about one shipping interval plus upload time if the host is lost, inside the 15-minute RPO. Stale backups or shipping must alert ([issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8)).
 
 **Restore** (custodian, on a separate host that holds the private key; production restores need the owner's authorization, DEP-7):
-1. **Server:** prepare MariaDB with the same version family and configuration (`mariadb-cya.cnf`: binary logging, `log_bin_trust_function_creators=1`, buffer pool). Create the schema-owner account with the **same name and host** as on the source, because restored triggers keep it as their DEFINER (error 1449 otherwise).
+1. **Server:** prepare MariaDB with the same version family and configuration (`mariadb-cya.cnf`: row-based binary logging, `log_bin_trust_function_creators=1`, buffer pool). Create the schema-owner account with the **same name and host** as on the source, because restored triggers keep it as their DEFINER (error 1449 otherwise).
 2. **Data:** copy the store's files to the restore host and run:
 
    ```sh
@@ -1596,8 +1596,9 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
 3. **Service identity and release.** As on Rocky, with `--shell /usr/sbin/nologin` and
    `python3 -m venv`. No SELinux labels are needed.
 
-4. **MariaDB.** Install `mariadb-cya.cnf` as `/etc/mysql/mariadb.conf.d/60-cya.cnf`. The
-   stock server already binds to `127.0.0.1`. MariaDB 11's default collation for
+4. **MariaDB.** Install `mariadb-cya.cnf` as `/etc/mysql/mariadb.conf.d/60-cya.cnf`. It sets
+   `binlog_format = ROW` (MariaDB 11.8 defaults to MIXED); confirm with
+   `SELECT @@GLOBAL.binlog_format`. The stock server already binds to `127.0.0.1`. MariaDB 11's default collation for
    `utf8mb4` is `utf8mb4_uca1400_ai_ci`, so the explicit character set and collation in
    [Database setup and migrations](#database-setup-and-migrations) matter here. The DBA
    channel is `sudo mariadb`, as on Rocky.
