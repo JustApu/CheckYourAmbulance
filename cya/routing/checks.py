@@ -12,15 +12,22 @@ AGENCY_MIDDLEWARE = "cya.routing.middleware.AgencyMiddleware"
 ROUTER = "cya.routing.router.AgencyRouter"
 
 
-def _same_routing_name(databases):
-    """Both aliases name the routing database (or, during a test run, their own test databases)."""
+def _same_routing_name(databases, routing_name=None):
+    """Both aliases name the configured routing database.
+
+    During a test run Django renames only the aliases the selected tests use, to their test
+    database or a parallel worker's clone (<test name>_<n>); an alias it did not create a test
+    database for keeps the configured routing name. So each alias must name either the configured
+    routing database or its own test database.
+    """
+    if routing_name is None:
+        routing_name = getattr(settings, "CYA_ROUTING_DB_NAME", None)
     default, routing = databases[DEFAULT_DB_ALIAS], databases["routing"]
-    if default.get("NAME") == routing.get("NAME"):
+    if default.get("NAME") == routing.get("NAME") == routing_name:
         return True
-    # During a test run each alias names its own test database, or a parallel worker's clone of
-    # it (<test name>_<n>).
     return all(
-        _is_test_name(entry.get("NAME"), (entry.get("TEST") or {}).get("NAME"))
+        entry.get("NAME") == routing_name
+        or _is_test_name(entry.get("NAME"), (entry.get("TEST") or {}).get("NAME"))
         for entry in (default, routing)
     )
 

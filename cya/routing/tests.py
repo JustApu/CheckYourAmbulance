@@ -249,9 +249,19 @@ class ParallelNameCheckTests(SimpleTestCase):
             "default": {"NAME": "test_x_4", "TEST": {"NAME": "test_x"}},
             "routing": {"NAME": "test_x_routing_4", "TEST": {"NAME": "test_x_routing"}},
         }
-        self.assertTrue(_same_routing_name(databases))
+        self.assertTrue(_same_routing_name(databases, "cya_routing"))
+        # A focused run that never created the routing test database.
+        databases["routing"]["NAME"] = "cya_routing"
+        self.assertTrue(_same_routing_name(databases, "cya_routing"))
         databases["routing"]["NAME"] = "elsewhere"
-        self.assertFalse(_same_routing_name(databases))
+        self.assertFalse(_same_routing_name(databases, "cya_routing"))
+        production = {
+            "default": {"NAME": "cya_routing", "TEST": {"NAME": "test_x"}},
+            "routing": {"NAME": "cya_routing", "TEST": {"NAME": "test_x_routing"}},
+        }
+        self.assertTrue(_same_routing_name(production, "cya_routing"))
+        production["default"]["NAME"] = "cya"
+        self.assertFalse(_same_routing_name(production, "cya_routing"))
 
 
 class AsyncOnlyMiddleware:

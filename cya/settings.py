@@ -211,11 +211,12 @@ DATABASE_INIT_COMMAND = (
     "foreign_key_checks = 1, check_constraint_checks = 1"
 )
 
+CYA_ROUTING_DB_NAME = env("ROUTING_DB_NAME", "cya_routing")
 _DATABASE = {
     "ENGINE": "django.db.backends.mysql",
     # "default" and "routing" both name the routing database (SPEC 9.0.0 TEN-4). An agency's
     # database is selected per thread by cya.routing.context.use_agency.
-    "NAME": env("ROUTING_DB_NAME", "cya_routing"),
+    "NAME": CYA_ROUTING_DB_NAME,
     "USER": env("DB_USER"),
     "PASSWORD": env("DB_PASSWORD"),
     "HOST": env("DB_HOST", "127.0.0.1"),
