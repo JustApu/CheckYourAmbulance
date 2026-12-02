@@ -1274,15 +1274,30 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 **Roles and keys.**
 - **Recovery custodian** (authorized agency personnel, DEP-7): holds the off-host store account and the GnuPG private key that decrypts backups. The private key never goes on the database host.
 - **Operator:** the database host holds only the custodian's public key, so it can encrypt but never read a backup. Its SSH key is write-only on the store: the store account runs `rrsync -wo -no-del -no-overwrite` for that key, so the host can add files but cannot read, delete, overwrite or open a shell.
-- **Retention (DEP-8):** the custodian applies it on the store: 30 daily and 12 monthly full backups, plus binary logs back to the oldest retained full backup. The host cannot prune, and no store-side pruning job exists yet; record how the custodian does it.
+- **Retention (DEP-8, SPEC 9.0.0):** the custodian applies it on the store: 30 daily and 12 monthly full backups, and binary logs kept **30 days**, which is the point-in-time window. With several agencies this applies to each agency database and to the routing database ([#370](https://github.com/JustApu/CheckYourAmbulance/issues/370)). The host cannot prune, and no store-side pruning job exists yet; record how the custodian does it.
 
 **Setup on the database host** (root):
-1. **Programs:** install `cya-backup-full`, `cya-backup-binlog`, and `cya-backup-upload` into `/usr/local/sbin`. For `STORE_TYPE=rclone`, install rclone on both the database host (upload) and restore host (download). Install the `.service` and `.timer` units, then `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`.
+1. **Programs:** install `cya-backup-full`, `cya-backup-binlog`, and `cya-backup-upload` into `/usr/local/sbin`. For `STORE_TYPE=rclone`, install rclone on both the database host (upload) and restore host (download). Install the `.service` and `.timer` units, and run `systemctl daemon-reload`. **Do not enable the timers yet** (step 4). Installing the programs, units and configuration starts nothing.
 2. **Configuration:** `/etc/check-your-ambulance/backup/` (root, `0700`) holds:
    - `backup.conf` (`0600`): `DATABASE=`, `STORE_TYPE=ssh|rclone`, `STORE=` (SSH destination or rclone remote path), `BACKUP_SOURCE_ID=` (required for rclone; a unique 32-character lowercase hexadecimal ID for this binary-log history), `RCLONE_CONFIG=` when using rclone, and `RECIPIENT=<key id>`;
    - for SSH transport only: `id_ed25519`, the write-only store key, and `known_hosts`, with the store's host key recorded after checking it out of band;
    - `gnupg/`, holding only the custodian's public key.
 3. **Binary logging:** must already be on (DEP-5). Keep the host's binary logs at least until they are shipped. Shared locking state is in `/var/lib/cya-backup` (root, `0700`). SSH keeps the existing marker and shipped-log list there; rclone stores those files in `/var/lib/cya-backup/<BACKUP_SOURCE_ID>` so a new binary-log history cannot inherit an old history's state. Run the first full backup successfully before expecting the five-minute log-shipping job to have a chain to ship.
+4. **Go-live (owner-authorized; when the first real agency goes live):** production backups stay off while the database holds only synthetic data (owner, 2026-12-02). Enable them only after the first real agency is provisioned, configured and verified, and only with the owner's explicit go-ahead.
+   - **Configure the agency's real setup first, before crews use it.** Enter, in the agency's own database, what matches its actual fleet, equipment and procedures:
+     - its vehicles, and their compartments and systems (positions);
+     - its items, kit definitions, and physical kit instances with their vehicle and compartment assignments (and seals where used);
+     - each vehicle's checklist and item requirements and places;
+     - its schedule rules and the vehicles' schedule-slot assignments;
+     - deficiency categories and severities;
+     - its users and roles;
+     - its outgoing-mail relay, if it has its own.
+
+     Use the administration screens or configuration import (SPEC §4.7, §4.8). Then publish the checklists and generate obligations. Check the result against the agency's inventory and procedures, and get the agency operator's sign-off before any crew records checks.
+   - **Then turn on backups:**
+     - confirm `backup.conf` names that agency's database and its production prefix, and that `gnupg/` holds only the custodian's public key, with its fingerprint confirmed by the custodian;
+     - run `cya-backup-full` once by hand and confirm the upload;
+     - then run `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`, and record the time and the first scheduled runs.
 
 **Schedule:**
 - **Full backup:** `cya-backup-full` runs nightly at 02:30. It starts a new binary log and streams `mariadb-dump --single-transaction --master-data=2 --routines --triggers --events --hex-blob` through gzip and GnuPG to the store. Only after the upload succeeds does it record that log as where shipping begins, so a failed backup leaves shipping on the previous backup's complete log chain.
