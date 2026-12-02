@@ -76,13 +76,22 @@ class ExportRateLimitTests(TestCase):
             statuses = [client.get(ROUTES[0]).status_code for _ in range(3)]
         self.assertEqual(statuses, [302, 302, 429])
 
-    def test_a_store_failure_counts_in_each_process_and_still_limits(self):
-        """Store down: each process counts on its own (as sign-in does) and still limits; the
-        proxy's cya_export zone applies on top (docs/deployment-runbook.md)."""
-        store = FakeStore()
-        store.fail = True
-        limiter = SharedWindowLimiter(store, FixedWindowLimiter())
-        with mock.patch("cya.accounts.ratelimit.LIMITER", limiter):
+    def test_a_store_failure_falls_back_to_counting_in_each_process(self):
+        """Store down: each process counts on its own, as sign-in does, so two processes together
+        let through up to twice the limit before both refuse. The proxy's cya_export zone still
+        caps the address across processes (docs/deployment-runbook.md)."""
+        processes = []
+        for _ in range(2):
+            store = FakeStore()
+            store.fail = True
+            processes.append(SharedWindowLimiter(store, FixedWindowLimiter()))
+        turns = cycle(processes)
+
+        class Alternating:
+            def hit(self, key, limit, window):
+                return next(turns).hit(key, limit, window)
+
+        with mock.patch("cya.accounts.ratelimit.LIMITER", Alternating()):
             client = Client()
-            statuses = [client.get(ROUTES[1]).status_code for _ in range(3)]
-        self.assertEqual(statuses, [302, 302, 429])
+            statuses = [client.get(ROUTES[1]).status_code for _ in range(6)]
+        self.assertEqual(statuses, [302, 302, 302, 302, 429, 429])
