@@ -5,6 +5,7 @@ configuration or secret is committed (SPEC 17.6). A missing required value
 stops startup with ImproperlyConfigured instead of falling back to a default.
 """
 
+import copy
 import os
 from pathlib import Path
 
@@ -55,6 +56,8 @@ if "*" in ALLOWED_HOSTS:
 
 INSTALLED_APPS = [
     "channels",
+    # Agencies and the routing database; per-agency database selection (SPEC 9.0.0 §17.9, #363).
+    "cya.routing",
     # Workspace sign-in and identity anchors live in accounts (issue 21 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/21)); role
     # evidence and server-side authorization belong to authorization (issue 22 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/22)).
     # Conditional rules and roster integration belong to conditions (issue 58 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/58)).
@@ -88,6 +91,9 @@ MIDDLEWARE = [
     "cya.core.middleware.HeadAsGetMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    # Selects the request's agency database (from the session) before anything reads agency
+    # data (#363). Synchronous only; must follow the session middleware.
+    "cya.routing.middleware.AgencyMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "cya.accounts.middleware.CurrentUserMiddleware",
@@ -205,27 +211,46 @@ DATABASE_INIT_COMMAND = (
     "foreign_key_checks = 1, check_constraint_checks = 1"
 )
 
+CYA_ROUTING_DB_NAME = env("ROUTING_DB_NAME", "cya_routing")
+_DATABASE = {
+    "ENGINE": "django.db.backends.mysql",
+    # "default" and "routing" both name the routing database (SPEC 9.0.0 TEN-4). An agency's
+    # database is selected per thread by cya.routing.context.use_agency.
+    "NAME": CYA_ROUTING_DB_NAME,
+    "USER": env("DB_USER"),
+    "PASSWORD": env("DB_PASSWORD"),
+    "HOST": env("DB_HOST", "127.0.0.1"),
+    "PORT": env("DB_PORT", "3306"),
+    # Connections are opened per request or per use_agency block, never kept (TEN-11).
+    "CONN_MAX_AGE": 0,
+    "OPTIONS": {
+        "charset": "utf8mb4",
+        "init_command": DATABASE_INIT_COMMAND,
+        "isolation_level": "read committed",
+    },
+}
+_TEST_NAME = env("DB_TEST_NAME", "test_cya")
 DATABASES = {
+    # In tests, "default" is the test agency's database (cya.testing.runner selects that agency)
+    # and "routing" is a separate test routing database.
     "default": {
-        "ENGINE": "django.db.backends.mysql",
-        "NAME": env("DB_NAME", "cya"),
-        "USER": env("DB_USER"),
-        "PASSWORD": env("DB_PASSWORD"),
-        "HOST": env("DB_HOST", "127.0.0.1"),
-        "PORT": env("DB_PORT", "3306"),
-        "OPTIONS": {
-            "charset": "utf8mb4",
-            "init_command": DATABASE_INIT_COMMAND,
-            "isolation_level": "read committed",
-        },
+        **copy.deepcopy(_DATABASE),
+        "TEST": {"NAME": _TEST_NAME, "CHARSET": "utf8mb4", "COLLATION": "utf8mb4_unicode_ci"},
+    },
+    "routing": {
+        **copy.deepcopy(_DATABASE),
         "TEST": {
-            "NAME": env("DB_TEST_NAME", "test_cya"),
-            # Match tools/dev-db/accounts.sql; later issues may refine collation.
+            "NAME": _TEST_NAME + "_routing",
             "CHARSET": "utf8mb4",
             "COLLATION": "utf8mb4_unicode_ci",
         },
-    }
+    },
 }
+DATABASE_ROUTERS = ["cya.routing.router.AgencyRouter"]
+# Each agency database has its own runtime account (SPEC 9.0.0 TEN-10). Its login is read from
+# <this directory>/<agency database name>.env, never from the routing database or the repository;
+# a missing or unsafe file refuses the connection (cya.routing.context.runtime_credentials).
+CYA_AGENCY_CREDENTIALS_DIR = env("AGENCY_CREDENTIALS_DIR", "")
 
 # Store and compute in UTC; authenticated requests use the configured station zone for display.
 USE_TZ = True
