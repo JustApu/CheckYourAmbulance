@@ -48,6 +48,9 @@ class AgencyContextInAsync(RuntimeError):
 class Selection:
     agency_id: str
     database_name: str
+    # TEN-11 fence as read from the routing database for this request (cya.routing.schema).
+    maintenance: bool = False
+    schema_generation: int = 0
 
 
 _selected = ContextVar("cya_agency", default=None)

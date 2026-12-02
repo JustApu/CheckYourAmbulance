@@ -62,7 +62,9 @@ def agency_for_session(session):
         )
         if agency is None or not _pair_ok(agency):
             return None, True
-        return Selection(str(agency.pk), agency.database_name), False
+        return Selection(
+            str(agency.pk), agency.database_name, agency.maintenance, agency.schema_generation
+        ), False
     already = selected()
     if already is not None:
         # Only under the test runner's selection: production work starts with none selected.
@@ -70,7 +72,9 @@ def agency_for_session(session):
     agency = the_active_agency()
     if agency is None or not _pair_ok(agency):
         return None, False
-    return Selection(str(agency.pk), agency.database_name), False
+    return Selection(
+        str(agency.pk), agency.database_name, agency.maintenance, agency.schema_generation
+    ), False
 
 
 class AgencyMiddleware:
@@ -93,7 +97,9 @@ class AgencyMiddleware:
             )
         with use_agency(selection.agency_id, selection.database_name):
             try:
-                require_current_schema(selection.agency_id)
+                require_current_schema(
+                    selection.agency_id, selection.maintenance, selection.schema_generation
+                )
             except SchemaBehind:
                 # TEN-11: this agency waits for its migration; other agencies are unaffected.
                 return HttpResponse(

@@ -112,6 +112,52 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
                     response = client.get("/manifest.webmanifest")
                     self.assertEqual(response.status_code, expected, agency_id)
 
+    def test_the_fence_is_on_while_migrating_and_off_only_after_success(self):
+        from cya.routing.management.commands import for_agencies
+
+        seen = []
+        real_call = for_agencies.call_command
+
+        def watching(name, *argv, **kwargs):
+            seen.append(Agency.objects.get(pk=selected().agency_id).maintenance)
+            if selected().agency_id == OTHER_AGENCY_ID:
+                raise RuntimeError("synthetic migration failure")
+            return real_call(name, *argv, **kwargs)
+
+        before = dict(Agency.objects.values_list("pk", "schema_generation"))
+        with mock.patch.object(for_agencies, "call_command", side_effect=watching):
+            _printed, _log, error = run("--all-agencies", "--", "migrate", "--noinput")
+        self.assertEqual(seen, [True, True])  # every worker sees the fence during the run
+        self.assertIsNotNone(error)
+        rows = {str(r.pk): r for r in Agency.objects.all()}
+        self.assertFalse(rows[TEST_AGENCY_ID].maintenance)  # succeeded: fence off
+        self.assertTrue(rows[OTHER_AGENCY_ID].maintenance)  # failed: fence stays on
+        self.assertEqual(rows[TEST_AGENCY_ID].schema_generation, before[TEST_AGENCY_ID] + 2)
+        self.assertEqual(rows[OTHER_AGENCY_ID].schema_generation, before[OTHER_AGENCY_ID] + 1)
+
+    def test_requests_are_refused_while_fenced_and_served_after(self):
+        with override_settings(ALLOWED_HOSTS=["testserver"]):
+
+            def status():
+                client = Client()
+                client.cookies["cya_session"] = _session_cookie(
+                    {SESSION_AGENCY_KEY: OTHER_AGENCY_ID}
+                )
+                return client.get("/manifest.webmanifest").status_code
+
+            self.assertEqual(status(), 200)  # current, and now cached for this generation
+            call_command(
+                "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+            )
+            self.assertEqual(status(), 503)  # the cached pass does not outlive the fence
+            call_command(
+                "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--off", stdout=io.StringIO()
+            )
+            self.assertEqual(status(), 200)
+            printed, _log, error = run("--agency", OTHER_AGENCY_ID, "--", "shell", "-c", PROBE)
+            self.assertIsNone(error)
+            self.assertIn("Agency B organization", printed)
+
     def test_migrate_agencies_brings_each_agency_up_to_date(self):
         out = io.StringIO()
         call_command("migrate_agencies", stdout=out, stderr=out)

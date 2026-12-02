@@ -6,7 +6,8 @@ Each run is inside cya.routing.context.use_agency; "{agency}" in the arguments b
 id. --all-agencies takes the active agencies from the routing database, plus suspended ones with
 --include-suspended; closed agencies are never included. Agencies run one after another, each with
 its own connection, closed afterwards. A command other than migrate is skipped for an agency whose
-database is behind the code's migrations (cya.routing.schema). A failure in one agency is reported
+database is fenced (in maintenance) or behind the code's migrations (cya.routing.schema); migrate
+turns the agency's fence on first and off only after it succeeds. A failure in one agency is reported
 and the others still run; the command then exits non-zero, naming each failed agency and the error
 type, never its details.
 """
@@ -19,7 +20,7 @@ from django.core.management.base import BaseCommand, CommandError
 from cya.routing import names
 from cya.routing.context import use_agency
 from cya.routing.models import Agency
-from cya.routing.schema import forget, require_current_schema
+from cya.routing.schema import require_current_schema, set_maintenance
 
 
 def selected_agencies(agency_id, all_agencies, include_suspended):
@@ -61,12 +62,16 @@ class Command(BaseCommand):
             argv = [arg.replace("{agency}", agency_id) for arg in rest]
             self.stdout.write(f"== agency {agency_id}: {name}")
             try:
-                with use_agency(agency_id, row.database_name):
-                    if name == "migrate":
+                if name == "migrate":
+                    # TEN-11: every worker refuses this agency until its migration succeeds; a
+                    # failure leaves the fence on.
+                    set_maintenance(agency_id, True)
+                    with use_agency(agency_id, row.database_name):
                         call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
-                        forget()
-                    else:
-                        require_current_schema(agency_id)
+                    set_maintenance(agency_id, False)
+                else:
+                    with use_agency(agency_id, row.database_name):
+                        require_current_schema(agency_id, row.maintenance, row.schema_generation)
                         call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
             except Exception as error:  # reported below; the other agencies still run
                 failures.append((agency_id, type(error).__name__))
