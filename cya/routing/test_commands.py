@@ -232,6 +232,26 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
             )
         )
 
+    def test_live_update_callbacks_refuse_a_missing_or_behind_agency(self):
+        from asgiref.sync import async_to_sync
+
+        from cya.live_updates import auth
+        from cya.routing.context import Selection
+
+        agency = Selection(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID), routed=True)
+        args = (agency, str(uuid.uuid4()), OTHER_AGENCY_ID, str(uuid.uuid4()), "s")
+        with mock.patch.object(auth, "_session_participant", return_value=True) as work:
+            self.assertTrue(async_to_sync(auth.session_participant)(*args))
+            self.assertEqual(work.call_count, 1)
+            # The agency's database is behind this release's migrations.
+            schema.forget()
+            with mock.patch.object(schema, "schema_behind", return_value=True):
+                self.assertFalse(async_to_sync(auth.session_participant)(*args))
+            # The routing row is gone after the socket was selected.
+            gone = Selection(str(uuid.uuid4()), names.database_name(OTHER_AGENCY_ID), routed=True)
+            self.assertFalse(async_to_sync(auth.session_participant)(gone, *args[1:]))
+            self.assertEqual(work.call_count, 1)  # no agency query ran for either refusal
+
     def test_raising_the_fence_waits_for_a_request_already_running(self):
         """A request paused inside its view holds its lease; the fence (and so any migration)
         waits until it finishes, and a request after that is refused."""

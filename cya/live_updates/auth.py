@@ -11,7 +11,7 @@ from cya.accounts.models import User
 from cya.checklists.models import Vehicle
 from cya.routing.context import use_agency
 from cya.routing.middleware import agency_for_session
-from cya.routing.schema import request_lease
+from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 from cya.shell.navigation import ALL_ROLES, roles_for
 
 
@@ -79,18 +79,27 @@ def socket_agency(session):
 def _agency_work(agency):
     """Hold the agency's request lease (TEN-11) around a callback's agency database work.
 
-    Yields False when the agency is fenced, read under the lease. Raising the fence waits for
-    every lease, so no callback's database work overlaps a migration (cya.routing.schema).
+    Yields False, and runs no agency query, when the agency's routing row is gone, the agency is
+    fenced (read under the lease) or its database is behind this release's migrations. Raising
+    the fence waits for every lease, so no callback's database work overlaps a migration
+    (cya.routing.schema). WebSockets do not pass through the HTTP middleware, so the schema check
+    is made here as well.
     """
-    if not agency.routed:  # only the test runner's agency, which has no routing row
+    if not agency.routed:  # only the test runner's agency: no routing row, migrated by the runner
         with use_agency(agency.agency_id, agency.database_name):
             yield True
         return
     with request_lease(agency.agency_id) as live:
-        if live is not None and live[0]:
+        if live is None:
             yield False
             return
+        maintenance, generation = live
         with use_agency(agency.agency_id, agency.database_name):
+            try:
+                require_current_schema(agency.agency_id, maintenance, generation)
+            except SchemaBehind:
+                yield False
+                return
             yield True
 
 
