@@ -29,6 +29,7 @@ from cya.live_updates.consumer import (
     _reserve_connection,
 )
 from cya.live_updates.publish import publish_vehicle_update
+from cya.testing.agency import TEST_SELECTION
 
 
 class SocketHandshakeTests(SimpleTestCase):
@@ -304,7 +305,9 @@ class SocketAuthorizationTests(ChecklistCase):
         return {SESSION_USER_KEY: str(user.pk), SESSION_AUTH_TIME_KEY: int(time.time())}
 
     def test_current_organization_member_with_role_can_join_vehicle(self):
-        access = async_to_sync(socket_access)(self.session(self.crew), str(self.vehicles[0].pk))
+        access = async_to_sync(socket_access)(
+            TEST_SELECTION, self.session(self.crew), str(self.vehicles[0].pk)
+        )
         self.assertEqual(access, (str(self.crew.pk), str(self.org.pk)))
 
     @override_settings(ALLOWED_HOSTS=["example.test"])
@@ -341,25 +344,35 @@ class SocketAuthorizationTests(ChecklistCase):
         self.assertIn(str(self.vehicles[0].pk), ready["text"])
 
     def test_unauthenticated_disabled_and_stale_sessions_are_denied(self):
-        self.assertIsNone(async_to_sync(socket_access)({}, str(self.vehicles[0].pk)))
+        self.assertIsNone(
+            async_to_sync(socket_access)(TEST_SELECTION, {}, str(self.vehicles[0].pk))
+        )
         self.crew.active = False
         self.crew.save(update_fields=["active"])
         self.assertIsNone(
-            async_to_sync(socket_access)(self.session(self.crew), str(self.vehicles[0].pk))
+            async_to_sync(socket_access)(
+                TEST_SELECTION, self.session(self.crew), str(self.vehicles[0].pk)
+            )
         )
         stale = self.session(self.supervisor)
         stale[SESSION_AUTH_TIME_KEY] = int(time.time()) - settings.CYA_SESSION_MAX_AGE - 1
-        self.assertIsNone(async_to_sync(socket_access)(stale, str(self.vehicles[0].pk)))
+        self.assertIsNone(
+            async_to_sync(socket_access)(TEST_SELECTION, stale, str(self.vehicles[0].pk))
+        )
 
     def test_inactive_and_cross_organization_vehicles_are_denied(self):
         vehicle = self.vehicles[0]
         vehicle.active = False
         vehicle.save(update_fields=["active"])
-        self.assertIsNone(async_to_sync(socket_access)(self.session(self.crew), str(vehicle.pk)))
+        self.assertIsNone(
+            async_to_sync(socket_access)(TEST_SELECTION, self.session(self.crew), str(vehicle.pk))
+        )
 
         other = Organization.objects.create(name="Other Sample Agency", station_zone="UTC")
         foreign = Vehicle.objects.create(organization=other, display_name="Foreign Synthetic")
-        self.assertIsNone(async_to_sync(socket_access)(self.session(self.crew), str(foreign.pk)))
+        self.assertIsNone(
+            async_to_sync(socket_access)(TEST_SELECTION, self.session(self.crew), str(foreign.pk))
+        )
 
 
 class SocketReauthorizationTests(ChecklistCase):

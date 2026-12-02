@@ -3,6 +3,7 @@
 from django.test.runner import DiscoverRunner, ParallelTestSuite
 from django.test.utils import iter_test_cases
 
+from cya.testing.agency import install_test_selection
 from cya.testing.network import NetworkGuard, guard_active
 from cya.testing.sharding import parse_shard, select
 
@@ -22,6 +23,7 @@ def install_worker_guard():
 
 def _init_guarded_worker(counter, *args, **kwargs):
     install_worker_guard()
+    install_test_selection()
     ParallelTestSuite.init_worker(counter, *args, **kwargs)
 
 
@@ -85,6 +87,9 @@ class OfflineTestRunner(DiscoverRunner):
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
+        # The existing tests run with the test agency selected; its database is "default"
+        # (cya.testing.agency, issue #363).
+        install_test_selection()
         self._network_guard = NetworkGuard()
         self._network_guard.install()
 
