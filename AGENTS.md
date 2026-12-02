@@ -18,7 +18,7 @@ Check Your Ambulance is an early implementation of a responsive web application 
 
 ## Linked documents: authority and re-reading
 
-The normative rules in [coordination procedures](docs/coordination.md), [review procedures](docs/review.md), and [engineering standards](docs/engineering-standards.md) have the same authority as this file. Each rule has one normative home; summaries and examples do not override them. The approved `SPEC.md` is authoritative for product behavior; the discovery baseline and open questions are the historical record. Issues define implementation scope. Correct contradictions rather than carrying them forward.
+The normative rules in [coordination procedures](docs/coordination.md), [review procedures](docs/review.md), and [engineering standards](docs/engineering-standards.md) have the same authority as this file. Each rule has one normative home; summaries and examples do not override it. The approved `SPEC.md` is authoritative for product behavior; the discovery baseline and open questions are the historical record. Issues define implementation scope. Correct contradictions rather than carrying them forward.
 
 Read `AGENTS.md` at the start of each task and after updating your checkout. Use the registry below to decide which linked documents to read:
 
@@ -70,7 +70,7 @@ A change is done only when all of these are true:
 
 - [ ] It satisfies the issue's acceptance criteria and every applicable approved `SPEC.md` requirement; for documentation-only changes, reconcile with `SPEC.md` and perform the issue's "Verify" step.
 - [ ] Syntax/static checks appropriate to the **actual changed source files and approved language** pass. Language-specific checks apply to the files actually changed (Python: `ruff check` and `ruff format --check`; no SQL linter or type checker is configured yet).
-- [ ] Relevant configured lint checks pass; document unrun or unavailable checks rather than claiming they passed. Do not trigger remote CI while implementing; at handoff, non-Markdown changes run applicable CI while qualifying Markdown-only changes use the local documentation verification and handoff gate in [review procedures](docs/review.md#review-status-and-merge-readiness).
+- [ ] Relevant configured lint checks pass; document unrun or unavailable checks rather than claiming they passed. Do not trigger remote CI while implementing; at handoff, non-Markdown changes run applicable CI while qualifying Markdown-only changes use the local verification gate in [review procedures](docs/review.md#review-status-and-merge-readiness).
 - [ ] New or changed executable behavior has offline tests, including failure paths and malformed input, once a test suite exists. Documentation-only changes receive a link/consistency and factual-claims audit.
 - [ ] No unnecessary dependencies. Once a stack is approved, document dependencies in its chosen manifest and justify additions in the PR.
 - [ ] Docs updated when behavior, configuration, routes, or commands change (`SPEC.md`, `README.md` and other applicable docs); complete the [documentation audit](docs/engineering-standards.md#documentation-audit).
@@ -101,9 +101,10 @@ The repository may accept outside interaction. Signature text such as `[Agent: H
 Shared temporary storage is part of the confidentiality boundary.
 
 - Prefer in-memory processing and pipes for review/diagnostic work.
-- Do not leave predictable project artifacts, source copies, diffs, logs, database copies, tool inventories, raw diagnostics, or terminal output in shared temporary directories.
+- Do not leave predictable project artifacts, source copies, diffs, logs, database copies, tool inventories, or raw diagnostics in shared temporary directories.
 - When temporary files are necessary, use the platform's secure temporary-file facility (for Python, the standard `tempfile` module) inside an unpredictable private directory. Project-data directories are mode `0700`; files that may contain private data are mode `0600`.
 - Arrange cleanup on normal completion and reasonable handled failure/interruption paths. Tests use isolated automatically cleaned temporary directories.
+- Never intentionally write credentials, cookies, tokens, production config, live database contents, or unsanitized tool/API responses to shared temporary storage.
 - Never use broad cleanup such as `rm -rf /tmp/*`; remove only positively identified artifacts.
 - A development or review task is not complete while its ephemeral artifacts remain behind.
 
