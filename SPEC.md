@@ -943,7 +943,7 @@ It lists the entities that a requirement reads or writes as a product fact. Impl
 | Group | Entity | Kind | Key fields / notes |
 |---|---|---|---|
 | Identity | `organization` | M | one row in each agency database, with the id of the agency's routing entry (§17.9 TEN-3; amendment 9.0.0) |
-| | `user` | M | `idp_subject` (key), email attr, display name, `active`, attribution never deleted |
+| | `user` | M | `idp_issuer` and `idp_subject` (key; unique within the agency database, §17.9 TEN-5, amendment 9.0.0), email attr, display name, `active`, attribution never deleted |
 | | `role_grant` | A | user, role, granted_by, granted_at, revoked_at/by |
 | Fleet | `vehicle` | M | name, number, active, key (the VIN; set once, then immutable; unique per organization; IMP-6) |
 | | `vehicle_activity_event` | A | vehicle, sequence, active flag, basis (`CHANGE`, or `BASELINE` once for a vehicle that existed before this history), recorded instant, actor; written with each change of the vehicle's active flag, and the source for whether a vehicle was inactive at an instant (CFG-1) |
