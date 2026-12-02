@@ -368,13 +368,16 @@ class ProvisioningTests(TransactionTestCase):
     # The service user must be able to read the credentials file back.
 
     def test_a_file_that_does_not_read_back_refuses_and_leaves_nothing(self):
-        real_write = provisioning.write_credentials
+        # The application's reader sees a different password from the one provisioning wrote.
+        # (As root it runs in a forked child, which inherits this patch.)
+        real_reader = context.runtime_credentials
 
-        def wrong_password(the_plan, password, undo):
-            return real_write(the_plan, password + "x", undo)
+        def wrong_password(name):
+            user, password = real_reader(name)
+            return user, password + "x"
 
         with (
-            mock.patch.object(provisioning, "write_credentials", wrong_password),
+            mock.patch.object(context, "runtime_credentials", wrong_password),
             self.assertRaises(provisioning.ProvisioningFailed) as caught,
         ):
             self.provision()
