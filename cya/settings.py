@@ -141,6 +141,11 @@ SECURE_SSL_REDIRECT = CYA_SSL_REDIRECT
 SECURE_HSTS_SECONDS = CYA_HSTS_SECONDS
 SECURE_HSTS_INCLUDE_SUBDOMAINS = False
 SECURE_HSTS_PRELOAD = False
+# Owner decision (2026-12-02, issue #6): both stay off. includeSubDomains would force HTTPS on every
+# subdomain of the site's domain, which is the domain owner's decision, not the application's;
+# preload needs includeSubDomains and is slow to undo. Their deployment-check warnings are
+# therefore expected, and silenced so that `check --deploy --fail-level WARNING` passes.
+SILENCED_SYSTEM_CHECKS = ["security.W005", "security.W021"]
 
 # Application-level sign-in rate limit (SPEC 16.2, DEP-10; issue 26; cya.accounts.ratelimit):
 # requests per window per sign-in route and client address. The defaults let a crew sign in
