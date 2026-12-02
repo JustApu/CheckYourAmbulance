@@ -37,12 +37,12 @@ Steps and verification commands: the runbook's [mail-host log retention](deploym
 
 | Role | Who | Does |
 |---|---|---|
-| Privacy contact | NOC Services Corp.'s **Technical Support team** (owner decision, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)), reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Manages privacy requests sent through the contact form, including appeals, and verifies, responds and provides an appeal process as required by law (Privacy Policy). *Proposed:* keeping a request log |
+| Privacy contact | NOC Services Corp.'s **Technical Support team** (owner decision, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)), reached through the CheckYour contact form (Privacy Policy, "Your choices and requests" and "Contact") | Manages privacy requests sent through the contact form, including appeals, and verifies, responds and provides an appeal process as required by law (Privacy Policy). Keeps the request log: each request is a support ticket tagged `privacy` (owner, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)); the ticket system is not chosen yet (see [open questions](#open-questions-saved-for-later)) |
 | Agency administrator | Each agency's designated administrator | Receives requests about that agency's records (Privacy Policy) and manages the agency's users, roles and records (Terms). *Proposed:* how such requests are forwarded to or from NOC Services |
 | Operator | Whoever runs the hosts | *Proposed:* carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
 
 **Proposed working procedure (not yet approved by the owner; see [open questions](#open-questions-saved-for-later)).** The steps below are a proposal for how to meet the Policy. They are not adopted practice and not a commitment to requesters.
-1. **Receive.** A request arrives through the contact form (email to the team inbox), or an agency administrator forwards one. Log it the same day: date received, requester, channel, request type, and the agency if one is involved. Keep the log outside the application and outside GitHub.
+1. **Receive.** A request arrives through the contact form (email to the team inbox), or an agency administrator forwards one. Log it the same day as a support ticket tagged `privacy` (the log's form is the owner's decision; the rest of this step is proposed): date received, requester, channel, request type, and the agency if one is involved. The ticket system is outside the application and outside GitHub.
 2. **Sort.** Decide whose data it is:
    - *Agency records* (vehicles, checks, deficiencies, explanations, audit history, and the user's role history within an agency): the agency controls these. Refer the requester to their agency administrator and tell the administrator, unless the request is the administrator's own. NOC Services acts on agency records only at the agency's direction or as required by law.
    - *NOC Services' own data* (contact-form correspondence, mail-host logs, website access logs, and support records): the privacy contact handles the request.
@@ -56,7 +56,7 @@ Steps and verification commands: the runbook's [mail-host log retention](deploym
    - *Prohibited information entered by mistake*: follow the Privacy Policy. Tell the agency administrator, restrict further disclosure where possible, and make no promise of removal or of a response deadline.
 5. **Reply** to the requester with what was done, what was not and why, and how to appeal.
 6. **Appeal.** The requester replies to say they disagree. Someone other than the person who made the first decision reviews it where possible, and replies with the result and, where the law requires, how to contact the relevant authority.
-7. **Close.** Record the outcome and dates in the request log. Keep the log only as long as needed to show the request was handled.
+7. **Close.** Record the outcome and dates on the request's `privacy` ticket. Keep the log only as long as needed to show the request was handled.
 
 **Response times and appeals.** The Privacy Policy sets no fixed deadline. NOC Services verifies, responds and provides an appeal process "as required by law", so the deadline and the appeal follow the law that applies to each requester. Target times stay vague on purpose (owner decision, 2026-12-02): no internal acknowledgement or answer targets are set, and requesters are not given dates beyond what the law requires. For prohibited information entered by mistake, the Policy and Terms promise no response deadline.
 
@@ -73,6 +73,7 @@ The Privacy Policy names these provider functions: identity and authentication, 
 | Uptime monitoring | UptimeRobot (owner, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)), plus the probe on an agency-controlled host (runbook, operations alerts) | The site address, response status and timing; operator and deputy alert addresses | United States, and wherever the provider operates (Privacy Policy) | In use for the website and the application test host |
 | Email delivery (application) | NOC Services' own MTA on the app host (default, #338); an agency's own relay if it saves one | Recipient addresses and the fixed notification text; mail logs as above | The app host; the agency's relay where it chose one | Default path on test host |
 | Email delivery and mailboxes (team inbox, contact form, alert mailboxes) | NOC Services' own mail server (owner, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)) | Contact-form messages and replies; alert mail | United States, and wherever the provider operates (Privacy Policy) | In use |
+| Support tickets (the privacy request log) | Not chosen: NOC Services has no ticket system yet (owner, 2026-12-02, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)) | Requests, requester contact details, verification, outcomes and appeals | Not chosen | Not chosen |
 | DNS | Cloudflare | Domain names and mail-authentication records (SPF, DKIM, DMARC); no personal data | Cloudflare's network | In use |
 
 The Privacy Policy names providers by function only and says provider identities and processing locations may change, so a provider change needs no Policy edit unless it adds a new function or a new kind of data.
@@ -81,4 +82,4 @@ The Privacy Policy names providers by function only and says provider identities
 
 Not answered by the Privacy Policy or Terms; to be settled with the owner later:
 - Whether to adopt the proposed working procedure above as written. That covers same-day logging, verifying by replying to the address involved, appeal review by a second person where possible, and deleting correspondence unless a lawful retention need applies.
-- Where the request log is kept.
+- Which support ticket system to use. The owner decided on 2026-12-02 that the request log is support tickets tagged `privacy`, but NOC Services has no ticket system yet. Choosing one adds a provider to the inventory above. If that provider is a new function, the Privacy Policy needs a matching update.
