@@ -1,10 +1,13 @@
 """Application-level rate limit on configuration export and template downloads (issue #378)."""
 
 import uuid
+from itertools import cycle
+from unittest import mock
 
 from django.test import Client, TestCase, override_settings
 
-from cya.accounts.ratelimit import LIMITER
+from cya.accounts.ratelimit import LIMITER, FixedWindowLimiter, SharedWindowLimiter
+from cya.tests.test_shared_store import FakeStore
 
 ROUTES = [
     "/administration/kits/export.json",
@@ -57,3 +60,29 @@ class ExportRateLimitTests(TestCase):
         for _ in range(3):
             client.get(ROUTES[0])
         self.assertNotEqual(client.get("/auth/login/").status_code, 429)
+
+    def test_two_processes_sharing_the_store_share_one_export_count(self):
+        """The count is shared across processes through the shared store (DEP-2)."""
+        store = FakeStore()
+        processes = [SharedWindowLimiter(store, FixedWindowLimiter()) for _ in range(2)]
+        turns = cycle(processes)
+
+        class Alternating:
+            def hit(self, key, limit, window):
+                return next(turns).hit(key, limit, window)
+
+        with mock.patch("cya.accounts.ratelimit.LIMITER", Alternating()):
+            client = Client()
+            statuses = [client.get(ROUTES[0]).status_code for _ in range(3)]
+        self.assertEqual(statuses, [302, 302, 429])
+
+    def test_a_store_failure_counts_in_each_process_and_still_limits(self):
+        """Store down: each process counts on its own (as sign-in does) and still limits; the
+        proxy's cya_export zone applies on top (docs/deployment-runbook.md)."""
+        store = FakeStore()
+        store.fail = True
+        limiter = SharedWindowLimiter(store, FixedWindowLimiter())
+        with mock.patch("cya.accounts.ratelimit.LIMITER", limiter):
+            client = Client()
+            statuses = [client.get(ROUTES[1]).status_code for _ in range(3)]
+        self.assertEqual(statuses, [302, 302, 429])
