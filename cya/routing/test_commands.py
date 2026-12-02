@@ -284,6 +284,62 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
             client.cookies["cya_session"] = _session_cookie({SESSION_AGENCY_KEY: OTHER_AGENCY_ID})
             self.assertEqual(client.get("/manifest.webmanifest").status_code, 503)
 
+    def test_raising_the_fence_waits_for_a_live_update_callback_already_running(self):
+        """A socket callback paused inside its agency database work holds the lease; the fence
+        waits until it finishes, and the next callback is refused."""
+        import threading
+
+        from asgiref.sync import async_to_sync
+        from django.db import connections
+
+        from cya.live_updates import auth
+        from cya.routing.context import Selection
+
+        agency = Selection(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID), routed=True)
+        entered, release = threading.Event(), threading.Event()
+        results, fenced_at = {}, {}
+
+        def paused(*args):
+            entered.set()
+            release.wait(30)
+            results["finished"] = len(fenced_at)
+            return True
+
+        def callback():
+            try:
+                results["open"] = async_to_sync(auth.session_participant)(
+                    agency, str(uuid.uuid4()), OTHER_AGENCY_ID, str(uuid.uuid4()), "s"
+                )
+            finally:
+                connections.close_all()
+
+        def fence():
+            try:
+                schema.set_maintenance(OTHER_AGENCY_ID, True)
+                fenced_at["done"] = True
+            finally:
+                connections.close_all()
+
+        with mock.patch.object(auth, "_session_participant", side_effect=paused):
+            worker = threading.Thread(target=callback)
+            worker.start()
+            self.assertTrue(entered.wait(30))
+            fencer = threading.Thread(target=fence)
+            fencer.start()
+            fencer.join(2)
+            self.assertTrue(fencer.is_alive(), "the fence must wait for the running callback")
+            release.set()
+            worker.join(30)
+            fencer.join(30)
+            self.assertTrue(results["open"])
+            self.assertEqual(results["finished"], 0)  # the callback ended before the fence
+            self.assertTrue(fenced_at.get("done"))
+            self.assertFalse(
+                async_to_sync(auth.session_participant)(
+                    agency, str(uuid.uuid4()), OTHER_AGENCY_ID, str(uuid.uuid4()), "s"
+                )
+            )
+
     def test_migrate_agencies_brings_each_agency_up_to_date(self):
         out = io.StringIO()
         call_command("migrate_agencies", stdout=out, stderr=out)
