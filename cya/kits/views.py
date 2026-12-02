@@ -26,6 +26,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
+from cya.accounts.ratelimit import export_limited
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.authorization.policy import permitted
@@ -246,6 +247,7 @@ def _download(data, fmt, filename):
     return response
 
 
+@export_limited("kits-template")
 @never_cache
 @require_GET
 def template(request, fmt):
@@ -260,6 +262,7 @@ def template(request, fmt):
     return _download(library_files.template(fmt), fmt, "kit-library-template")
 
 
+@export_limited("kits-export")
 @never_cache
 @require_GET
 def export(request, fmt):
