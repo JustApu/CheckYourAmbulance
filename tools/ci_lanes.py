@@ -93,6 +93,8 @@ MIGRATION_TEST_INPUTS = frozenset(
         "cya/tests/test_session_per_checklist_migration.py",
         # Issue #256 Part E: the resume-limit migration test and the session case it builds on.
         "cya/tests/test_session_deadline_migration.py",
+        # Issue #364: reversing and reapplying the unbound-accounts migration.
+        "cya/tests/test_unbound_accounts_migration.py",
         "cya/inspections/tests/test_activity.py",
     }
 )
