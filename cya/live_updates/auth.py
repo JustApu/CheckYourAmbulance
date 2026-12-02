@@ -1,6 +1,7 @@
 """Current signed-cookie identity and per-vehicle authorization for WebSockets."""
 
 import time
+from contextlib import contextmanager
 
 from channels.db import database_sync_to_async
 from django.conf import settings
@@ -8,6 +9,9 @@ from django.conf import settings
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY, _is_uuid
 from cya.accounts.models import User
 from cya.checklists.models import Vehicle
+from cya.routing.context import use_agency
+from cya.routing.middleware import agency_for_session
+from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 from cya.shell.navigation import ALL_ROLES, roles_for
 
 
@@ -59,17 +63,74 @@ def _session_participant(user_id, organization_id, vehicle_id, session_id):
     ).exists()
 
 
-@database_sync_to_async
-def session_participant(user_id, organization_id, vehicle_id, session_id):
-    return _session_participant(user_id, organization_id, vehicle_id, session_id)
+# Each callback receives the socket's agency Selection and enters it itself: Django keeps
+# connections thread-critical, so an agency selected in async code would not reach this thread
+# (cya.routing.context, issue #363).
 
 
 @database_sync_to_async
-def socket_access(session, vehicle_id):
-    return _active_socket_access(session, vehicle_id)
+def socket_agency(session):
+    """The socket's agency Selection from its session, or None (cya.routing.middleware)."""
+    selection, _refused = agency_for_session(session)
+    return selection
+
+
+@contextmanager
+def _agency_work(agency):
+    """Hold the agency's request lease (TEN-11) around a callback's agency database work.
+
+    Yields False, and runs no agency query, when the agency's routing row is gone, the agency is
+    fenced (read under the lease) or its database is behind this release's migrations. Raising
+    the fence waits for every lease, so no callback's database work overlaps a migration
+    (cya.routing.schema). WebSockets do not pass through the HTTP middleware, so the schema check
+    is made here as well.
+    """
+    if not agency.routed:  # only the test runner's agency: no routing row, migrated by the runner
+        with use_agency(agency.agency_id, agency.database_name):
+            yield True
+        return
+    with request_lease(agency.agency_id) as live:
+        if live is None:
+            yield False
+            return
+        maintenance, generation = live
+        with use_agency(agency.agency_id, agency.database_name):
+            try:
+                require_current_schema(agency.agency_id, maintenance, generation)
+            except SchemaBehind:
+                yield False
+                return
+            yield True
+
+
+def _session_usable(session):
+    """The session checks that need no query, so an unusable session is refused without one."""
+    user_id = session.get(SESSION_USER_KEY)
+    auth_time = session.get(SESSION_AUTH_TIME_KEY)
+    if not _is_uuid(user_id) or type(auth_time) is not int:
+        return False
+    return -60 <= time.time() - auth_time <= settings.CYA_SESSION_MAX_AGE
 
 
 @database_sync_to_async
-def socket_access_still_valid(user_id, organization_id, vehicle_id, auth_time):
-    access = _current_access(user_id, vehicle_id, auth_time)
+def session_participant(agency, user_id, organization_id, vehicle_id, session_id):
+    with _agency_work(agency) as open_:
+        return open_ and _session_participant(user_id, organization_id, vehicle_id, session_id)
+
+
+@database_sync_to_async
+def socket_access(agency, session, vehicle_id):
+    if not _session_usable(session):
+        return None
+    with _agency_work(agency) as open_:
+        return _active_socket_access(session, vehicle_id) if open_ else None
+
+
+@database_sync_to_async
+def socket_access_still_valid(agency, user_id, organization_id, vehicle_id, auth_time):
+    # A fenced agency's sockets are closed at their next reauthorization and refused at connect.
+    with _agency_work(agency) as open_:
+        if not open_:
+            return False
+        access = _current_access(user_id, vehicle_id, auth_time)
     return access == (str(user_id), str(organization_id))

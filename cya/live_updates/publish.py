@@ -10,6 +10,7 @@ from channels.layers import get_channel_layer
 from django.db import connections, transaction
 
 from cya.live_updates.events import EVENT_KINDS
+from cya.routing.context import current, use_agency
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +122,15 @@ def publish_vehicle_update(*, organization_id, vehicle_id, event_id, kind, item_
         except Exception as error:
             logger.error("live update delivery unavailable (%s)", type(error).__name__)
 
+    # The rows thread has no agency selected: carry this command's agency into it (issue #363).
+    agency = current()
+
+    def send_rows():
+        with use_agency(agency.agency_id, agency.database_name):
+            send(True)
+
     def deliver():
-        if rows is not None and _submit(lambda: send(True)):
+        if rows is not None and _submit(send_rows):
             return
         send(False)
 

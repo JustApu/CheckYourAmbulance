@@ -17,4 +17,4 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ExecStart=/srv/cya/current/local/venv/bin/python manage.py deliver_notifications --limit 50
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py for_agencies --all-agencies -- deliver_notifications --limit 50

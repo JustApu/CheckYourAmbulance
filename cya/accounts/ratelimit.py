@@ -1,6 +1,9 @@
-"""Application-level rate limiting of the sign-in routes (SPEC 16.2, DEP-10; issue 26).
+"""Application-level rate limiting of the sign-in routes (SPEC 16.2, DEP-10; issue 26), and of
+the configuration export and template downloads (issue #378).
 
-The proxy limits sign-in too; this is the second, application layer DEP-10 requires.
+The proxy limits these routes too; this is the second, application layer DEP-10 requires. The
+export routes use the same limiter, keyed and stored the same way, with their own limit and
+window (CYA_EXPORT_RATE_LIMIT, CYA_EXPORT_RATE_WINDOW_SECONDS) and their own refusal page.
 
 - **Routes:** /auth/login/ and /auth/callback/, the two that drive the sign-in flow, each with
   its own counter. /auth/status/ only reads the session, and /auth/logout/ only ends one;
@@ -40,6 +43,9 @@ logger = logging.getLogger(__name__)
 MAX_KEYS = 10000
 REFUSED_HTML = format_html(
     "<p>{}</p>", "Too many sign-in attempts from this address. Wait a minute and try again."
+)
+EXPORT_REFUSED_HTML = format_html(
+    "<p>{}</p>", "Too many downloads from this address. Wait a minute and try again."
 )
 
 
@@ -147,21 +153,32 @@ def client_address(request):
     return remote
 
 
-def limited(route):
-    """Refuse a request to this sign-in route with 429 once its address is over the limit."""
+def limited(
+    route,
+    *,
+    limit_setting="CYA_SIGNIN_RATE_LIMIT",
+    window_setting="CYA_SIGNIN_RATE_WINDOW_SECONDS",
+    title="Too many attempts",
+    message=REFUSED_HTML,
+):
+    """Refuse a request to this route with 429 once its address is over the route's limit.
+
+    The defaults are the sign-in limit; export_limited() passes the export limit. The check runs
+    before the view, so a refused request reaches no session, authorization or audit code.
+    """
 
     def decorator(view):
         @wraps(view)
         def wrapped(request, *args, **kwargs):
             allowed, retry_after = LIMITER.hit(
                 (route, client_address(request)),
-                settings.CYA_SIGNIN_RATE_LIMIT,
-                settings.CYA_SIGNIN_RATE_WINDOW_SECONDS,
+                getattr(settings, limit_setting),
+                getattr(settings, window_setting),
             )
             if not allowed:
                 from cya.accounts.views import _page
 
-                response = _page(request, "Too many attempts", REFUSED_HTML, status=429)
+                response = _page(request, title, message, status=429)
                 response["Retry-After"] = str(retry_after)
                 return response
             return view(request, *args, **kwargs)
@@ -169,3 +186,14 @@ def limited(route):
         return wrapped
 
     return decorator
+
+
+def export_limited(route):
+    """The export and template download limit (issue #378), one counter per route and address."""
+    return limited(
+        route,
+        limit_setting="CYA_EXPORT_RATE_LIMIT",
+        window_setting="CYA_EXPORT_RATE_WINDOW_SECONDS",
+        title="Too many downloads",
+        message=EXPORT_REFUSED_HTML,
+    )

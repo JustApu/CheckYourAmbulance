@@ -17,7 +17,12 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY
-from cya.live_updates.auth import session_participant, socket_access, socket_access_still_valid
+from cya.live_updates.auth import (
+    session_participant,
+    socket_access,
+    socket_access_still_valid,
+    socket_agency,
+)
 from cya.live_updates.events import EVENT_KINDS
 
 logger = logging.getLogger(__name__)
@@ -61,7 +66,12 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await self.close(code=4401)
             return
         try:
-            access = await socket_access(session, self.vehicle_id)
+            self.agency = await socket_agency(session)
+            access = (
+                None
+                if self.agency is None
+                else await socket_access(self.agency, session, self.vehicle_id)
+            )
         except Exception as error:
             logger.error("live connection authorization unavailable (%s)", type(error).__name__)
             await self.close(code=1011)
@@ -89,7 +99,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await self.channel_layer.group_add(self.group_name, self.channel_name)
             self.joined = True
             if self.session_id is not None and await session_participant(
-                self.user_id, self.organization_id, self.vehicle_id, self.session_id
+                self.agency, self.user_id, self.organization_id, self.vehicle_id, self.session_id
             ):
                 self.session_group = f"session.{self.organization_id}.{self.session_id}"
                 await self.channel_layer.group_add(self.session_group, self.channel_name)
@@ -126,7 +136,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await asyncio.sleep(settings.CYA_LIVE_AUTH_RECHECK_SECONDS)
             try:
                 valid = await socket_access_still_valid(
-                    self.user_id, self.organization_id, self.vehicle_id, self.auth_time
+                    self.agency, self.user_id, self.organization_id, self.vehicle_id, self.auth_time
                 )
             except Exception as error:
                 logger.error(

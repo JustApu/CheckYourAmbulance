@@ -1,0 +1,41 @@
+"""Routing database models (SPEC 9.0.0 TEN-2). They live only in the routing database.
+
+An agency's id equals the id of the one organization row in its own database (TEN-3).
+Domains, the identity-provider configuration, modules and system administrators are added by
+later issues (#365, #366, #367).
+"""
+
+from django.db import models
+
+from cya.accounts.fields import IdentityIDField, new_id
+
+
+class Agency(models.Model):
+    ACTIVE, SUSPENDED, CLOSED = "ACTIVE", "SUSPENDED", "CLOSED"
+    STATES = [(ACTIVE, "Active"), (SUSPENDED, "Suspended"), (CLOSED, "Closed")]
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    name = models.CharField(max_length=200)
+    state = models.CharField(max_length=10, choices=STATES, default=ACTIVE)
+    database_name = models.CharField(max_length=64, unique=True, db_collation="ascii_bin")
+    # TEN-11 fence, seen by every worker: while on, the agency is refused (migration or restore in
+    # progress). Every change bumps schema_generation, which keys the per-process "schema current"
+    # cache, so no worker keeps serving from a check made before the change.
+    maintenance = models.BooleanField(default=False)
+    schema_generation = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "routing_agency"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(state__in=["ACTIVE", "SUSPENDED", "CLOSED"]),
+                name="routing_agency_state",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(database_name__regex=r"^cyaa[0-9a-f]{32}$"),
+                name="routing_agency_database_name",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name

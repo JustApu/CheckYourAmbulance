@@ -109,4 +109,8 @@ class RecurringJobUnitTests(SimpleTestCase):
         self.assertEqual(
             condition, "/srv/cya/current/cya/operations/management/commands/notify_check_due.py"
         )
-        self.assertTrue(unit["ExecStart"][0].endswith(" manage.py notify_check_due --limit 50"))
+        self.assertTrue(
+            unit["ExecStart"][0].endswith(
+                " manage.py for_agencies --all-agencies -- notify_check_due --limit 50"
+            )
+        )

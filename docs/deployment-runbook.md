@@ -17,7 +17,7 @@ changes this runbook needed are built; each still needs its host check:
 |---|---|
 | Production application server | Built ([issue #24](https://github.com/JustApu/CheckYourAmbulance/issues/24)): uvicorn 0.54.0 with its pure-Python `wsproto` WebSocket protocol is pinned in `requirements/base.txt`, and [Proxy and application service](#proxy-and-application-service) gives the one-process launch command. Do not use Django `runserver` publicly. Rehearsed on Rocky Linux 9 (2026-11-02): one process after restart and reboot, socket reachable only by the proxy. |
 | HTTPS recognition | Built ([issue #25](https://github.com/JustApu/CheckYourAmbulance/issues/25)): `CYA_TRUST_PROXY_SSL_HEADER`, `CYA_SSL_REDIRECT` and `CYA_HSTS_SECONDS` (below) recognize HTTPS behind the proxy, redirect to it and send HSTS. All are off by default; enable them only with the proxy rule in [Proxy and application service](#proxy-and-application-service). Rehearsed on Rocky Linux 9 (2026-11-02): HTTPS recognized behind nginx, spoofed forwarding headers overwritten, HSTS observed. |
-| Application rate limits | Built for sign-in ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): `/auth/login/` and `/auth/callback/` are limited in the application per client address (`CYA_SIGNIN_RATE_LIMIT`, `CYA_SIGNIN_RATE_WINDOW_SECONDS`), in addition to the proxy. Configuration exports and templates exist (kit library and vehicle files). The proxy limits them per client address (`cya_export`, 12 requests a minute, burst 10, answering 429; added 2026-12-02, issue #6). The application-level limiter for them is still missing and is tracked separately. Every export route must apply both layers before it ships. Rehearsed on Rocky Linux 9 (2026-11-02): both layers answer 429 and spoofed client-address headers do not reset the count. |
+| Application rate limits | Built for sign-in ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): `/auth/login/` and `/auth/callback/` are limited in the application per client address (`CYA_SIGNIN_RATE_LIMIT`, `CYA_SIGNIN_RATE_WINDOW_SECONDS`), in addition to the proxy. Configuration export and template downloads (kit library and vehicle files) are limited in the application too, per route and client address (`CYA_EXPORT_RATE_LIMIT`, default 12, and `CYA_EXPORT_RATE_WINDOW_SECONDS`, default 60; issue #378), using the same limiter, key and shared store as sign-in. If the shared store is unavailable, each process counts on its own, as for sign-in, and the proxy limit still applies. Failing closed instead would block every administrator download whenever the store is down. The proxy also limits them (`cya_export`, #377). Every export route must apply both layers before it ships. **Evidence, by route:** (1) **sign-in**: rehearsed on Rocky Linux 9 (2026-11-02); both layers answer 429, and spoofed client-address headers do not reset the count. (2) **Export and template downloads, application layer**: automated tests only (`cya.tests.test_export_rate_limit`: 429 per route, separate counters, spoofed headers, the shared store across two limiter instances in one test process, each standing in for a worker, and store failure); not yet rehearsed on a host. (3) **Export and template downloads, proxy layer**: verified on the Ubuntu app host on 2026-12-02 against the kit-library export endpoint itself: 15 rapid requests gave 11 passes and then 429; the vehicle-file export shares the zone (#377). |
 | Rehearsal | Rocky Linux 9 and Ubuntu 26.04 throwaway-host rehearsals are recorded in the linked [profiles and evidence](#rocky-linux-9-host-profile-rehearsed-2026-11-02). Still pending are the named accountable operator required before pilot (DEP-3), agency rules and checklists, alert delivery, and a real certificate renewal. The owner has decided that key-only SSH with password and keyboard-interactive authentication disabled plus active fail2ban/equivalent repeated-attempt blocking satisfies DEP-10 “restricted SSH” for now; source-network restrictions are optional, periodically reconsidered, and not a release blocker. The deputy may be appointed after the pilot in M7 and is not a pilot or M6 release gate. Production-provider selection and external IPv6 exposure verification remain M6 work. The rehearsal host is intentionally retained by owner decision; teardown is deferred. |
 
 This issue's runbook scope does not include changing application files; the
@@ -171,6 +171,25 @@ Changing the Django signing key without retaining old keys invalidates sessions;
 plan reauthentication. Rotate the schema-owner **password**, never drop or
 rename the trigger DEFINER account. On suspected compromise, contain access
 first and involve the owner; do not retain a compromised signing key for comfort.
+
+### Agency runtime credentials (SPEC 9.0.0 TEN-10, issue #363)
+
+Not in use until agencies are provisioned (#364) and the synthetic database is moved (#371). Each
+agency database has its own runtime account, so the application reads that account's login per
+agency instead of from `runtime.env`. Set `CYA_AGENCY_CREDENTIALS_DIR` in the runtime environment
+file to a directory such as `/etc/check-your-ambulance/agencies`. For each agency database, put
+the file `<database name>.env` in it, for example `cyaa<32 hex>.env`. The file holds exactly two
+lines, `CYA_DB_USER=<account>` and `CYA_DB_PASSWORD=<password>`.
+
+- **Directory:** a real directory owned by `root` (or the service user), with no group or other
+  write permission. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
+- **Each file:** a regular file (not a symlink), owned by the **service user**, mode `0400` or
+  `0600`. For example: `install -o <service user> -g <service group> -m 0400 <file> <dir>/`.
+- **Fails closed:** the application refuses the agency's connection if the directory or the file
+  is missing, a symlink, owned by anyone else, writable by group or others, or holds anything
+  other than those two keys (`cya.routing.context.runtime_credentials`).
+- **Separation:** the schema-owner environment keeps its single login, used only for migrations.
+  Credentials never go in the routing database.
 
 ## Database setup and migrations
 
@@ -412,6 +431,18 @@ later forward deployment, rebuild each organization and complete `--verify`
 before reopening traffic.
 
 ## Scheduled application jobs
+
+**Per agency (SPEC 9.0.0 TEN-11, issue #363).** Every scheduled job runs once per active agency
+through `manage.py for_agencies --all-agencies -- <command> [args]`. Inside each run, the agency's
+database is selected, and `{agency}` in the arguments becomes the agency id (the obligations job
+passes `--organization {agency}`). An agency that is fenced or behind on migrations is skipped,
+and the job exits non-zero naming it; the other agencies still run. Run without the wrapper, a job
+touching agency data fails closed. Migrate agencies with `manage.py migrate_agencies` (each agency
+is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success. Every request holds a shared lease on its agency's routing row while it runs, and raising the fence waits until all of them have finished (up to 15 minutes; if that times out, the fence is not raised and the migration does not start). The wait after it is the larger of `CYA_MIGRATION_DRAIN_SECONDS` and one live-update reauthorization interval plus 5 s, so it cannot be configured away. Live-update callbacks take the same lease around their database work and re-read the fence under it, refusing or closing a fenced agency's sockets. Each wrapped job holds the agency's MariaDB named lock while it runs, and re-reads the fence once it has the lock; the migration waits for that lock before it starts. MariaDB's metadata locks also make each schema change wait for any open transaction on its table),
+and the routing database with `manage.py migrate --database routing`. Before restoring an agency's
+database, fence it with `manage.py agency_maintenance --agency <id> --on`. Afterwards, run
+`for_agencies --agency <id> -- migrate`, which unfences it when it succeeds. The command lines
+below show each job's own command, which the unit templates wrap this way.
 
 Run recurring management commands with the protected runtime environment,
 `CYA_DATABASE_ROLE=runtime`, and the unprivileged application service identity.
@@ -1255,15 +1286,30 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 **Roles and keys.**
 - **Recovery custodian** (authorized agency personnel, DEP-7): holds the off-host store account and the GnuPG private key that decrypts backups. The private key never goes on the database host.
 - **Operator:** the database host holds only the custodian's public key, so it can encrypt but never read a backup. Its SSH key is write-only on the store: the store account runs `rrsync -wo -no-del -no-overwrite` for that key, so the host can add files but cannot read, delete, overwrite or open a shell.
-- **Retention (DEP-8):** the custodian applies it on the store: 30 daily and 12 monthly full backups, plus binary logs back to the oldest retained full backup. The host cannot prune, and no store-side pruning job exists yet; record how the custodian does it.
+- **Retention (DEP-8, SPEC 9.0.0):** the custodian applies it on the store: 30 daily and 12 monthly full backups, and binary logs kept **30 days**, which is the point-in-time window. With several agencies this applies to each agency database and to the routing database ([#370](https://github.com/JustApu/CheckYourAmbulance/issues/370)). The host cannot prune, and no store-side pruning job exists yet; record how the custodian does it.
 
 **Setup on the database host** (root):
-1. **Programs:** install `cya-backup-full`, `cya-backup-binlog`, and `cya-backup-upload` into `/usr/local/sbin`. For `STORE_TYPE=rclone`, install rclone on both the database host (upload) and restore host (download). Install the `.service` and `.timer` units, then `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`.
+1. **Programs:** install `cya-backup-full`, `cya-backup-binlog`, and `cya-backup-upload` into `/usr/local/sbin`. For `STORE_TYPE=rclone`, install rclone on both the database host (upload) and restore host (download). Install the `.service` and `.timer` units, and run `systemctl daemon-reload`. **Do not enable the timers yet** (step 4). Installing the programs, units and configuration starts nothing.
 2. **Configuration:** `/etc/check-your-ambulance/backup/` (root, `0700`) holds:
    - `backup.conf` (`0600`): `DATABASE=`, `STORE_TYPE=ssh|rclone`, `STORE=` (SSH destination or rclone remote path), `BACKUP_SOURCE_ID=` (required for rclone; a unique 32-character lowercase hexadecimal ID for this binary-log history), `RCLONE_CONFIG=` when using rclone, and `RECIPIENT=<key id>`;
    - for SSH transport only: `id_ed25519`, the write-only store key, and `known_hosts`, with the store's host key recorded after checking it out of band;
    - `gnupg/`, holding only the custodian's public key.
 3. **Binary logging:** must already be on (DEP-5). Keep the host's binary logs at least until they are shipped. Shared locking state is in `/var/lib/cya-backup` (root, `0700`). SSH keeps the existing marker and shipped-log list there; rclone stores those files in `/var/lib/cya-backup/<BACKUP_SOURCE_ID>` so a new binary-log history cannot inherit an old history's state. Run the first full backup successfully before expecting the five-minute log-shipping job to have a chain to ship.
+4. **Go-live (owner-authorized; when the first real agency goes live):** production backups stay off while the database holds only synthetic data (owner, 2026-12-02). Enable them only after the first real agency is provisioned, configured and verified, and only with the owner's explicit go-ahead.
+   - **Configure the agency's real setup first, before crews use it.** Enter, in the agency's own database, what matches its actual fleet, equipment and procedures:
+     - its vehicles, and their compartments and systems (positions);
+     - its items, kit definitions, and physical kit instances with their vehicle and compartment assignments (and seals where used);
+     - each vehicle's checklist and item requirements and places;
+     - its schedule rules and the vehicles' schedule-slot assignments;
+     - deficiency categories and severities;
+     - its users and roles;
+     - its outgoing-mail relay, if it has its own.
+
+     Use the administration screens or configuration import (SPEC §4.7, §4.8). Then publish the checklists and generate obligations. Check the result against the agency's inventory and procedures, and get the agency operator's sign-off before any crew records checks.
+   - **Then turn on backups:**
+     - confirm `backup.conf` names that agency's database and its production prefix, and that `gnupg/` holds only the custodian's public key, with its fingerprint confirmed by the custodian;
+     - run `cya-backup-full` once by hand and confirm the upload;
+     - then run `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`, and record the time and the first scheduled runs.
 
 **Schedule:**
 - **Full backup:** `cya-backup-full` runs nightly at 02:30. It starts a new binary log and streams `mariadb-dump --single-transaction --master-data=2 --routines --triggers --events --hex-blob` through gzip and GnuPG to the store. Only after the upload succeeds does it record that log as where shipping begins, so a failed backup leaves shipping on the previous backup's complete log chain.
@@ -1271,7 +1317,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 - **Worst-case loss:** about one shipping interval plus upload time if the host is lost, inside the 15-minute RPO. Stale backups or shipping must alert ([issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8)).
 
 **Restore** (custodian, on a separate host that holds the private key; production restores need the owner's authorization, DEP-7):
-1. **Server:** prepare MariaDB with the same version family and configuration (`mariadb-cya.cnf`: row-based binary logging, `log_bin_trust_function_creators=1`, buffer pool). Create the schema-owner account with the **same name and host** as on the source, because restored triggers keep it as their DEFINER (error 1449 otherwise).
+1. **Server:** prepare MariaDB with the same version family and configuration (`mariadb-cya.cnf`: binary logging, `log_bin_trust_function_creators=1`, buffer pool). Create the schema-owner account with the **same name and host** as on the source, because restored triggers keep it as their DEFINER (error 1449 otherwise).
 2. **Data:** copy the store's files to the restore host and run:
 
    ```sh
@@ -1596,9 +1642,8 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
 3. **Service identity and release.** As on Rocky, with `--shell /usr/sbin/nologin` and
    `python3 -m venv`. No SELinux labels are needed.
 
-4. **MariaDB.** Install `mariadb-cya.cnf` as `/etc/mysql/mariadb.conf.d/60-cya.cnf`. It sets
-   `binlog_format = ROW` (MariaDB 11.8 defaults to MIXED); confirm with
-   `SELECT @@GLOBAL.binlog_format`. The stock server already binds to `127.0.0.1`. MariaDB 11's default collation for
+4. **MariaDB.** Install `mariadb-cya.cnf` as `/etc/mysql/mariadb.conf.d/60-cya.cnf`. The
+   stock server already binds to `127.0.0.1`. MariaDB 11's default collation for
    `utf8mb4` is `utf8mb4_uca1400_ai_ci`, so the explicit character set and collation in
    [Database setup and migrations](#database-setup-and-migrations) matter here. The DBA
    channel is `sudo mariadb`, as on Rocky.
