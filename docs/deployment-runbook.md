@@ -1264,10 +1264,21 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
    - for SSH transport only: `id_ed25519`, the write-only store key, and `known_hosts`, with the store's host key recorded after checking it out of band;
    - `gnupg/`, holding only the custodian's public key.
 3. **Binary logging:** must already be on (DEP-5). Keep the host's binary logs at least until they are shipped. Shared locking state is in `/var/lib/cya-backup` (root, `0700`). SSH keeps the existing marker and shipped-log list there; rclone stores those files in `/var/lib/cya-backup/<BACKUP_SOURCE_ID>` so a new binary-log history cannot inherit an old history's state. Run the first full backup successfully before expecting the five-minute log-shipping job to have a chain to ship.
-4. **Go-live (owner-authorized; when the first real agency goes live):** production backups stay off while the database holds only synthetic data (owner, 2026-12-02). Enable them only after the first real agency is provisioned and verified, and only with the owner's explicit go-ahead:
-   - confirm `backup.conf` names that agency's database and its production prefix, and that `gnupg/` holds only the custodian's public key, with its fingerprint confirmed by the custodian;
-   - run `cya-backup-full` once by hand and confirm the upload;
-   - then run `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`, and record the time and the first scheduled runs.
+4. **Go-live (owner-authorized; when the first real agency goes live):** production backups stay off while the database holds only synthetic data (owner, 2026-12-02). Enable them only after the first real agency is provisioned, configured and verified, and only with the owner's explicit go-ahead.
+   - **Configure the agency's real setup first, before crews use it.** Enter, in the agency's own database, what matches its actual fleet, equipment and procedures:
+     - its vehicles, and their compartments and systems (positions);
+     - its items and kit definitions;
+     - each vehicle's checklist and item requirements and places;
+     - its schedule rules and the vehicles' schedule-slot assignments;
+     - deficiency categories and severities;
+     - its users and roles;
+     - its outgoing-mail relay, if it has its own.
+
+     Use the administration screens or configuration import (SPEC §4.7, §4.8). Then publish the checklists and generate obligations. Check the result against the agency's inventory and procedures, and get the agency operator's sign-off before any crew records checks.
+   - **Then turn on backups:**
+     - confirm `backup.conf` names that agency's database and its production prefix, and that `gnupg/` holds only the custodian's public key, with its fingerprint confirmed by the custodian;
+     - run `cya-backup-full` once by hand and confirm the upload;
+     - then run `systemctl enable --now cya-backup-full.timer cya-backup-binlog.timer`, and record the time and the first scheduled runs.
 
 **Schedule:**
 - **Full backup:** `cya-backup-full` runs nightly at 02:30. It starts a new binary log and streams `mariadb-dump --single-transaction --master-data=2 --routines --triggers --events --hex-blob` through gzip and GnuPG to the store. Only after the upload succeeds does it record that log as where shipping begins, so a failed backup leaves shipping on the previous backup's complete log chain.
