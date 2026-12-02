@@ -825,7 +825,10 @@ class InspectionScenario:
 
         layer = InMemoryChannelLayer()
         channel = async_to_sync(layer.new_channel)()
-        group = f"vehicle.{self.org.pk}.{self.vehicle.pk}"
+        from cya.live_updates.groups import vehicle_group
+        from cya.routing.context import current
+
+        group = vehicle_group(current().agency_id, self.org.pk, self.vehicle.pk)
         async_to_sync(layer.group_add)(group, channel)
         try:
             with patch("cya.live_updates.publish.get_channel_layer", return_value=layer):

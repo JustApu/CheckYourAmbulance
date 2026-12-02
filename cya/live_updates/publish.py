@@ -10,6 +10,7 @@ from channels.layers import get_channel_layer
 from django.db import connections, transaction
 
 from cya.live_updates.events import EVENT_KINDS
+from cya.live_updates.groups import vehicle_group
 from cya.routing.context import current, use_agency
 
 logger = logging.getLogger(__name__)
@@ -117,12 +118,13 @@ def publish_vehicle_update(*, organization_id, vehicle_id, event_id, kind, item_
                 except Exception as error:
                     logger.error("pushed rows unavailable (%s)", type(error).__name__)
             async_to_sync(channel_layer.group_send)(
-                f"vehicle.{organization_id}.{vehicle_id}", message
+                vehicle_group(agency.agency_id, organization_id, vehicle_id), message
             )
         except Exception as error:
             logger.error("live update delivery unavailable (%s)", type(error).__name__)
 
-    # The rows thread has no agency selected: carry this command's agency into it (issue #363).
+    # The rows thread has no agency selected: carry this command's agency into it, and scope the
+    # hint's group to it (issue #363).
     agency = current()
 
     def send_rows():

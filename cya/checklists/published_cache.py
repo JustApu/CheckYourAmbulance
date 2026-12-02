@@ -74,16 +74,25 @@ def enabled():
     return _enabled
 
 
+def _scoped(key):
+    """Key an entry by the selected agency as well (TEN-3, issue #363): agency databases are
+    separate, so the same identifier can name different rows in two agencies (a copied database
+    keeps every identifier)."""
+    from cya.routing.context import current
+
+    return (current().agency_id, key)
+
+
 def lookup(cache, key):
     """The cached value, or None when the cache is off or has no value."""
-    return cache.get(key) if _enabled else None
+    return cache.get(_scoped(key)) if _enabled else None
 
 
 def remember(cache, items):
     """Store (key, value) pairs once the reading transaction commits (at once in autocommit)."""
     if not _enabled:
         return
-    items = list(items)
+    items = [(_scoped(key), value) for key, value in items]
     if not items:
         return
     if connection.in_atomic_block:
