@@ -1,0 +1,85 @@
+"""Select the request's agency before any other middleware or view reads agency data (TEN-4).
+
+The agency comes from the session (SESSION_AGENCY_KEY), which agency sign-in (#365) will set.
+Until then, a session without it uses the deployment's one active agency, the rule sign-in already
+applies. A session naming an agency that is not active in the routing database is cleared and the
+request refused (403); with no usable agency at all the request fails closed with 503.
+
+The middleware is synchronous only (sync_capable, not async_capable) and runs after the session
+middleware (signed cookies, no database). Under ASGI, Django then runs it and the synchronous
+middleware and views after it in one thread, so the connection installed by use_agency is the one
+the view uses (issue #363, plan revision 3). cya.routing.checks fails if an async-only middleware
+is placed after it.
+"""
+
+import uuid
+
+from django.http import HttpResponse
+
+from cya.routing.context import Selection, selected, use_agency
+from cya.routing.models import Agency
+
+SESSION_AGENCY_KEY = "cya_agency_id"
+
+
+def the_active_agency():
+    """The one active agency, or None when there is not exactly one."""
+    agencies = list(Agency.objects.filter(state=Agency.ACTIVE)[:2])
+    return agencies[0] if len(agencies) == 1 else None
+
+
+def _canonical(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return value if str(uuid.UUID(value)) == value else None
+    except ValueError:
+        return None
+
+
+def agency_for_session(session):
+    """The Selection for a session; None if it names no usable agency. Synchronous only.
+
+    Returns (selection, refused): refused is True when the session named an agency that is not
+    an active routing entry, so the caller clears the session.
+    """
+    named = session.get(SESSION_AGENCY_KEY) if session is not None else None
+    if named is not None:
+        agency_id = _canonical(named)
+        agency = (
+            Agency.objects.filter(pk=agency_id, state=Agency.ACTIVE).first() if agency_id else None
+        )
+        if agency is None:
+            return None, True
+        return Selection(str(agency.pk), agency.database_name), False
+    already = selected()
+    if already is not None:
+        # Only under the test runner's selection: production work starts with none selected.
+        return already, False
+    agency = the_active_agency()
+    if agency is None:
+        return None, False
+    return Selection(str(agency.pk), agency.database_name), False
+
+
+class AgencyMiddleware:
+    sync_capable = True
+    async_capable = False
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        selection, refused = agency_for_session(getattr(request, "session", None))
+        if refused:
+            request.session.flush()
+            return HttpResponse(
+                "Agency not available.", status=403, content_type="text/plain; charset=utf-8"
+            )
+        if selection is None:
+            return HttpResponse(
+                "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
+            )
+        with use_agency(selection.agency_id, selection.database_name):
+            request.cya_agency_id = selection.agency_id
+            return self.get_response(request)
