@@ -918,10 +918,10 @@ Items tagged **[C]** restate the owner's decisions. Items tagged **[P]** are the
 - **TEN-8 System administrators.**
   - **[C]** They are recorded in the routing database and manage agencies, their domains, the identity-provider configuration and module subscriptions.
   - **[P]** They sign in with Google Workspace accounts of the domain configured for system administration. They are not agency users and hold no agency role. An agency's domain is verified by a DNS TXT record before any sign-in can use it.
-  - **[P] Signing in as a system administrator** is separate from agency sign-in. It never selects an agency and never auto-enrolls anyone.
+  - **[P] Signing in as a system administrator** is separate from agency sign-in. It starts from its own sign-in address, distinct from the agency sign-in. The mode is never inferred from the email or domain, and a failure in one mode never falls back to the other. This holds even when the system-administration domain is also an agency domain, or a person has accounts in both. It never selects an agency and never auto-enrolls anyone.
     - The system-administration domain is set in deployment configuration by the deployer, not in the web interface.
     - Google's verified hosted-domain claim and the email's domain must both equal that domain.
-    - The identity must match a system-administrator entry in the routing database. Entries are keyed by issuer and subject once bound.
+    - The identity must match an **active** system-administrator entry in the routing database, checked at every sign-in and on each request, so deactivation ends access (as AUTH-4 for agency users). Entries are keyed by issuer and subject once bound.
     - An entry not yet bound is matched by its email at the first sign-in, only when Google marks the email verified and no other unbound entry has that email. Its issuer and subject are then bound, and later sign-ins match on them alone.
     - Anything else is refused and recorded in the routing audit log.
   - **[P] The first system administrator** is seeded by the deployer with an operator command, separate from an agency's first administrator (§3.6). It names the person's email on the system-administration domain, and it refuses when any system administrator already exists.
