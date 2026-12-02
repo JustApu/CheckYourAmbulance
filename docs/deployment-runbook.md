@@ -2143,6 +2143,40 @@ Tester: Claude (Anthropic), owner-authorized, synthetic data and throwaway crede
 
 **Cleanup.** Both instances, all synthetic data, keys, configuration, timer stamps and the scratch store were removed. No rehearsal units or timers remained; the store host's `authorized_keys` was byte-identical to its pre-run contents. The application database stayed active.
 
+## Current-schema application restore rehearsal evidence, 2026-12-02 UTC
+
+Tester: Claude (Anthropic), owner-authorized, using synthetic data and throwaway credentials only ([issue #7 record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7334321441)). This rehearsal repeats the schema, cutoff, audit and projection checks on current main at `491e6af` (171 migrations). It establishes current-schema correctness at the tested data size; it is not a realistic-volume RTO measurement.
+
+**Source and setup.** A throwaway MariaDB 11.8.6 source and restore instance ran on the Ubuntu test host with binary logging, `ROW`, and `log_bin_trust_function_creators=1`. Both were separate from the application database, which stayed active. The application was extracted from a `git archive` of `491e6af` and run with the deployed release's interpreter. A throwaway DBA account performed the runbook's DBA grant step because the schema owner cannot inspect grants on other accounts. The encrypted backup and restore used a scratch store on the Rocky test host, a temporary write-only `rrsync -wo -no-del` key, and a throwaway custodian GnuPG key. The repository's `cya-backup-full`, `cya-backup-binlog`, and `cya-restore` were unchanged.
+
+**Synthetic history.** `tools.rehearsal_history.generate(vehicles=3, items=60, days=21)` recorded 3,780 checks (3,728 Pass, 40 Fail, 12 Unable to Inspect), 45 closures, and 3,960 obligations. The history occupied 112.8 MB; generation took 13 min 19 s.
+
+| Step (UTC) | Result |
+|---|---|
+| Full backup | 03:49:00–03:49:03; 3,643,364 bytes encrypted; shipping starts at log 000002 |
+| Phase A: 60 checks on vehicle 1 using the runtime account | 03:49:04.4–03:49:10.5 |
+| Chosen stop instant | 03:49:12 |
+| Phase B: 60 checks on vehicle 2 | 03:49:15.8–03:49:22.2 |
+| Binlog ship | 03:49:22.4–03:49:23.6; log 000002 uploaded |
+| Restore into a new database to the stop instant | Full load 29 s, log replay under 1 s, 29.5 s total |
+
+**Cutoff and schema checks.** Counts and SHA-256 over each row's id and recorded instant before the stop matched the source exactly. The restored database held 171 migrations and no rows at or after the stop instant; the source had the expected post-stop rows from Phase B.
+
+| Table | Rows before stop, source and restored | Source rows at/after stop | Restored rows at/after stop |
+|---|---:|---:|---:|
+| `check_record` | 3,840 | 60 | 0 |
+| `audit_event` | 3,976 | 60 | 0 |
+| `obligation` | 3,960 | 0 | 0 |
+| `deficiency_event` | 99 | 2 | 0 |
+
+**Post-restore verification.** All 301 triggers used the existing schema-owner DEFINER; binary logging and `log_bin_trust_function_creators=1` were on, the format was `ROW`, and the database used `utf8mb4_unicode_ci`. `migrate --check` exited 0. `verify_audit_schema` verified 76 append-only and 80 command-guarded tables; `verify_audit_runtime` passed; `check --fail-level WARNING` reported no issues. The runtime account's UPDATE, DELETE and TRUNCATE attempts on `check_record` and `audit_event` were refused with 1142. Schema-owner UPDATE and DELETE attempts were refused with 1644 inside rolled-back transactions; row counts stayed unchanged.
+
+`rebuild_obligation_projection --dry-run` reported `Different: 0; verified: 3960; writes: none` (43 s). A subsequent write of 60 checks through the audited command succeeded on the restored database.
+
+**What this does not establish.** The 29.5 s result is not a realistic-size RTO measurement. The realistic-size result remains the 2026-11-09 run documented above: 2.07 GB, 129,000 obligations, 81 migrations, and 270 s to restore. This current-schema rehearsal did not test B2 transport, the real custodian/operator roles, a restore host separate from the primary, custodian-side retention pruning (DEP-8), or the live DEP-12 gate.
+
+**Cleanup (DEP-9).** Both instances, all data and accounts, environment files, keys, scratch code and store were removed. No `rr-*` unit remained, the store host's `authorized_keys` was byte-identical to before, and the application's database and service stayed active.
+
 ## Docker diagnostic evidence, 2026-10-22 UTC
 
 Tester: Codex (OpenAI). The owner authorized as much verification as possible
