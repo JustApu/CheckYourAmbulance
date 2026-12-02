@@ -16,7 +16,10 @@ Rules (issue #363, plan revision 3):
 - The connection it installs is closed when the block ends, so open connections follow
   concurrent work, not the number of agencies (TEN-11).
 - Nothing global is changed: each block builds its own connection object from a copy of the
-  default settings, with only NAME changed to the checked agency database name.
+  default settings. NAME becomes the checked agency database name (cyaa + the agency id in hex,
+  TEN-4). In the runtime role, USER and PASSWORD also become that agency's own runtime login,
+  read from its credentials file (runtime_credentials, TEN-10). The schema-owner role keeps its
+  own login.
 """
 
 import asyncio
