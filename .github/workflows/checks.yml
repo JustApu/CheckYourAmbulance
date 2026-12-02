@@ -404,8 +404,11 @@ jobs:
           conn = MySQLdb.connect(host=os.environ["CYA_DB_HOST"], user=os.environ["CYA_DB_USER"],
                                  password=os.environ["CYA_DB_PASSWORD"])
           cursor = conn.cursor()
-          cursor.execute("CREATE DATABASE IF NOT EXISTS cya CHARACTER SET utf8mb4 "
-                         "COLLATE utf8mb4_unicode_ci")
+          # The routing database ("default" and "routing", SPEC 9.0.0 TEN-4) and one CI agency
+          # database, named cyaa + the CI agency id in hex (TEN-4; issue #363).
+          for name in ("cya_routing", "cyaa00000000000040008000000000000c11"):
+              cursor.execute(f"CREATE DATABASE IF NOT EXISTS {name} CHARACTER SET utf8mb4 "
+                             "COLLATE utf8mb4_unicode_ci")
           # In disposable CI, disable synchronous disk flushes to avoid virtualized disk I/O bottlenecks.
           cursor.execute("SET GLOBAL innodb_flush_log_at_trx_commit = 0")
           cursor.execute("SET GLOBAL sync_binlog = 0")
@@ -418,8 +421,15 @@ jobs:
       - name: No model change without a migration
         run: local/venv/bin/python manage.py makemigrations --check --dry-run
 
-      - name: Apply migrations
-        run: local/venv/bin/python manage.py migrate --noinput
+      - name: Apply migrations (routing database, then the CI agency database)
+        run: |
+          local/venv/bin/python manage.py migrate --database routing --noinput
+          local/venv/bin/python manage.py shell -c "
+          from django.core.management import call_command
+          from cya.routing.context import use_agency
+          with use_agency('00000000-0000-4000-8000-000000000c11'):
+              call_command('migrate', interactive=False)
+          "
 
       # Full mode runs the whole suite (label "cya"); focused mode runs only the labels covering
       # the changed templates. The labels are the classifier's own constants. A full run takes

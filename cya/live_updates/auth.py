@@ -8,6 +8,8 @@ from django.conf import settings
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY, _is_uuid
 from cya.accounts.models import User
 from cya.checklists.models import Vehicle
+from cya.routing.context import use_agency
+from cya.routing.middleware import agency_for_session
 from cya.shell.navigation import ALL_ROLES, roles_for
 
 
@@ -59,17 +61,32 @@ def _session_participant(user_id, organization_id, vehicle_id, session_id):
     ).exists()
 
 
-@database_sync_to_async
-def session_participant(user_id, organization_id, vehicle_id, session_id):
-    return _session_participant(user_id, organization_id, vehicle_id, session_id)
+# Each callback receives the socket's agency Selection and enters it itself: Django keeps
+# connections thread-critical, so an agency selected in async code would not reach this thread
+# (cya.routing.context, issue #363).
 
 
 @database_sync_to_async
-def socket_access(session, vehicle_id):
-    return _active_socket_access(session, vehicle_id)
+def socket_agency(session):
+    """The socket's agency Selection from its session, or None (cya.routing.middleware)."""
+    selection, _refused = agency_for_session(session)
+    return selection
 
 
 @database_sync_to_async
-def socket_access_still_valid(user_id, organization_id, vehicle_id, auth_time):
-    access = _current_access(user_id, vehicle_id, auth_time)
+def session_participant(agency, user_id, organization_id, vehicle_id, session_id):
+    with use_agency(agency.agency_id, agency.database_name):
+        return _session_participant(user_id, organization_id, vehicle_id, session_id)
+
+
+@database_sync_to_async
+def socket_access(agency, session, vehicle_id):
+    with use_agency(agency.agency_id, agency.database_name):
+        return _active_socket_access(session, vehicle_id)
+
+
+@database_sync_to_async
+def socket_access_still_valid(agency, user_id, organization_id, vehicle_id, auth_time):
+    with use_agency(agency.agency_id, agency.database_name):
+        access = _current_access(user_id, vehicle_id, auth_time)
     return access == (str(user_id), str(organization_id))

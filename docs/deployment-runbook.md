@@ -17,7 +17,7 @@ changes this runbook needed are built; each still needs its host check:
 |---|---|
 | Production application server | Built ([issue #24](https://github.com/JustApu/CheckYourAmbulance/issues/24)): uvicorn 0.54.0 with its pure-Python `wsproto` WebSocket protocol is pinned in `requirements/base.txt`, and [Proxy and application service](#proxy-and-application-service) gives the one-process launch command. Do not use Django `runserver` publicly. Rehearsed on Rocky Linux 9 (2026-11-02): one process after restart and reboot, socket reachable only by the proxy. |
 | HTTPS recognition | Built ([issue #25](https://github.com/JustApu/CheckYourAmbulance/issues/25)): `CYA_TRUST_PROXY_SSL_HEADER`, `CYA_SSL_REDIRECT` and `CYA_HSTS_SECONDS` (below) recognize HTTPS behind the proxy, redirect to it and send HSTS. All are off by default; enable them only with the proxy rule in [Proxy and application service](#proxy-and-application-service). Rehearsed on Rocky Linux 9 (2026-11-02): HTTPS recognized behind nginx, spoofed forwarding headers overwritten, HSTS observed. |
-| Application rate limits | Built for sign-in ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): `/auth/login/` and `/auth/callback/` are limited in the application per client address (`CYA_SIGNIN_RATE_LIMIT`, `CYA_SIGNIN_RATE_WINDOW_SECONDS`), in addition to the proxy. Configuration export and template downloads (kit library and vehicle files) are limited in the application too, per route and client address (`CYA_EXPORT_RATE_LIMIT`, default 12, and `CYA_EXPORT_RATE_WINDOW_SECONDS`, default 60; issue #378), using the same limiter, key and shared store as sign-in. If the shared store is unavailable, each process counts on its own, as for sign-in, and the proxy limit still applies. Failing closed instead would block every administrator download whenever the store is down. The proxy also limits them (`cya_export`, #377). Every export route must apply both layers before it ships. Rehearsed on Rocky Linux 9 (2026-11-02): both layers answer 429 and spoofed client-address headers do not reset the count. |
+| Application rate limits | Built for sign-in ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): `/auth/login/` and `/auth/callback/` are limited in the application per client address (`CYA_SIGNIN_RATE_LIMIT`, `CYA_SIGNIN_RATE_WINDOW_SECONDS`), in addition to the proxy. Configuration export and template downloads (kit library and vehicle files) are limited in the application too, per route and client address (`CYA_EXPORT_RATE_LIMIT`, default 12, and `CYA_EXPORT_RATE_WINDOW_SECONDS`, default 60; issue #378), using the same limiter, key and shared store as sign-in. If the shared store is unavailable, each process counts on its own, as for sign-in, and the proxy limit still applies. Failing closed instead would block every administrator download whenever the store is down. The proxy also limits them (`cya_export`, #377). Every export route must apply both layers before it ships. **Evidence, by route:** (1) **sign-in**: rehearsed on Rocky Linux 9 (2026-11-02); both layers answer 429, and spoofed client-address headers do not reset the count. (2) **Export and template downloads, application layer**: automated tests only (`cya.tests.test_export_rate_limit`: 429 per route, separate counters, spoofed headers, the shared store across two processes, and store failure); not yet rehearsed on a host. (3) **Export and template downloads, proxy layer**: verified on the Ubuntu app host on 2026-12-02 against the kit-library export endpoint itself: 15 rapid requests gave 11 passes and then 429; the vehicle-file export shares the zone (#377). |
 | Rehearsal | Rocky Linux 9 and Ubuntu 26.04 throwaway-host rehearsals are recorded in the linked [profiles and evidence](#rocky-linux-9-host-profile-rehearsed-2026-11-02). Still pending are the named accountable operator required before pilot (DEP-3), agency rules and checklists, alert delivery, and a real certificate renewal. The owner has decided that key-only SSH with password and keyboard-interactive authentication disabled plus active fail2ban/equivalent repeated-attempt blocking satisfies DEP-10 “restricted SSH” for now; source-network restrictions are optional, periodically reconsidered, and not a release blocker. The deputy may be appointed after the pilot in M7 and is not a pilot or M6 release gate. Production-provider selection and external IPv6 exposure verification remain M6 work. The rehearsal host is intentionally retained by owner decision; teardown is deferred. |
 
 This issue's runbook scope does not include changing application files; the
@@ -171,6 +171,25 @@ Changing the Django signing key without retaining old keys invalidates sessions;
 plan reauthentication. Rotate the schema-owner **password**, never drop or
 rename the trigger DEFINER account. On suspected compromise, contain access
 first and involve the owner; do not retain a compromised signing key for comfort.
+
+### Agency runtime credentials (SPEC 9.0.0 TEN-10, issue #363)
+
+Not in use until agencies are provisioned (#364) and the synthetic database is moved (#371). Each
+agency database has its own runtime account, so the application reads that account's login per
+agency instead of from `runtime.env`. Set `CYA_AGENCY_CREDENTIALS_DIR` in the runtime environment
+file to a directory such as `/etc/check-your-ambulance/agencies`. For each agency database, put
+the file `<database name>.env` in it, for example `cyaa<32 hex>.env`. The file holds exactly two
+lines, `CYA_DB_USER=<account>` and `CYA_DB_PASSWORD=<password>`.
+
+- **Directory:** a real directory owned by `root` (or the service user), with no group or other
+  write permission. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
+- **Each file:** a regular file (not a symlink), owned by the **service user**, mode `0400` or
+  `0600`. For example: `install -o <service user> -g <service group> -m 0400 <file> <dir>/`.
+- **Fails closed:** the application refuses the agency's connection if the directory or the file
+  is missing, a symlink, owned by anyone else, writable by group or others, or holds anything
+  other than those two keys (`cya.routing.context.runtime_credentials`).
+- **Separation:** the schema-owner environment keeps its single login, used only for migrations.
+  Credentials never go in the routing database.
 
 ## Database setup and migrations
 
