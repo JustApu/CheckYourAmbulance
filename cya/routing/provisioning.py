@@ -208,11 +208,14 @@ def _execute(sql, params=None):
         cursor.execute(sql, params)
 
 
-def create_database(the_plan):
+def create_database(the_plan, undo):
+    # No IF NOT EXISTS: a database that already exists is never adopted, and the undo is
+    # registered only once this run has created it, so it is never dropped either.
     _execute(
         f"CREATE DATABASE {quote_identifier(the_plan.physical_name)} "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
     )
+    undo.push("database", lambda: drop_database(the_plan))
 
 
 def drop_database(the_plan):
@@ -254,9 +257,11 @@ def write_organization(the_plan, name, time_zone, admin_email):
         )
 
 
-def create_runtime_account(the_plan, host, password):
-    # No IF NOT EXISTS: an account that already exists is never adopted.
+def create_runtime_account(the_plan, host, password, undo):
+    # No IF NOT EXISTS: an account that already exists is never adopted, and the undo is
+    # registered only once this run has created it, so it is never dropped either.
     _execute("CREATE USER %s@%s IDENTIFIED BY %s", [the_plan.runtime_user, host, password])
+    undo.push("runtime account", lambda: drop_runtime_account(the_plan, host))
 
 
 def drop_runtime_account(the_plan, host):
@@ -354,10 +359,44 @@ def write_credentials(the_plan, password, undo):
         or stat.S_IMODE(status.st_mode) != 0o600
     ):
         raise ProvisioningRefused("the credentials file was not written as required")
-    if the_plan.owner_uid == os.geteuid():
-        # The application's own reader must accept it.
-        if context.runtime_credentials(the_plan.database_name) != (the_plan.runtime_user, password):
-            raise ProvisioningRefused("the credentials file does not read back")
+    # The application's own reader, run as the service user, must accept it.
+    if not _reads_back(the_plan, password):
+        raise ProvisioningRefused("the service user cannot read the credentials file back")
+
+
+def _credentials_match(the_plan, password):
+    try:
+        found = context.runtime_credentials(the_plan.database_name)
+    except context.AgencyCredentialsMissing:
+        return False
+    return found == (the_plan.runtime_user, password)
+
+
+def _reads_back(the_plan, password):
+    """Whether the service user's application process would accept the credentials file.
+
+    Run in this process when it is the service user. As root, run in a child process that has
+    dropped to the service user's uid, gid and groups first, so the check covers what that user
+    can actually reach: the directory's traverse permission as well as the file. The child uses
+    no database connection and leaves with os._exit, so the parent's connections are untouched.
+    """
+    if (the_plan.owner_uid, the_plan.owner_gid) == (os.geteuid(), os.getegid()):
+        return _credentials_match(the_plan, password)
+    user = pwd.getpwuid(the_plan.owner_uid).pw_name
+    child = os.fork()
+    if child == 0:  # pragma: no cover - runs in the child; its exit status is the result
+        status = 1
+        try:
+            os.initgroups(user, the_plan.owner_gid)
+            os.setgid(the_plan.owner_gid)
+            os.setuid(the_plan.owner_uid)
+            status = 0 if _credentials_match(the_plan, password) else 1
+        except BaseException:
+            status = 2
+        finally:
+            os._exit(status)
+    _pid, status = os.waitpid(child, 0)
+    return os.waitstatus_to_exitcode(status) == 0
 
 
 def register_agency(the_plan, name, synthetic):
@@ -403,15 +442,13 @@ def provision(request, *, agency_id=None, stdout=None):
         step = "start"
         try:
             step = "create database"
-            create_database(the_plan)
-            undo.push("database", lambda: drop_database(the_plan))
+            create_database(the_plan, undo)
             step = "migrate"
             migrate_database(the_plan, stdout)
             step = "organization"
             write_organization(the_plan, name, request.time_zone, request.admin_email)
             step = "runtime account"
-            create_runtime_account(the_plan, host, password)
-            undo.push("runtime account", lambda: drop_runtime_account(the_plan, host))
+            create_runtime_account(the_plan, host, password, undo)
             step = "grants"
             present = grant_runtime_privileges(the_plan, host)
             step = "declared grants check"

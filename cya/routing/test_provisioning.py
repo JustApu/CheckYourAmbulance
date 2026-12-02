@@ -92,7 +92,9 @@ class ProvisioningTests(TransactionTestCase):
 
     def setUp(self):
         self.directory = tempfile.mkdtemp()
-        os.chmod(self.directory, 0o700)
+        # As root, the directory is root's and the service user must be able to traverse it,
+        # as in production; otherwise it is this user's own.
+        os.chmod(self.directory, 0o711 if os.geteuid() == 0 else 0o700)
         self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
         settings = override_settings(
             CYA_DATABASE_ROLE="schema_owner", CYA_AGENCY_CREDENTIALS_DIR=self.directory
@@ -109,7 +111,11 @@ class ProvisioningTests(TransactionTestCase):
         self.addCleanup(self.remove_everything)
 
     def owner(self):
-        """The service user to name, and whether this process can read the file back."""
+        """The service user to name, and whether this process can read the file back itself.
+
+        As root the file belongs to another user; provisioning still proves that user can read
+        it (test_root_proves_the_service_user_can_read_the_credentials).
+        """
         if os.geteuid() == 0:
             return "nobody", False
         return None, True
@@ -310,6 +316,7 @@ class ProvisioningTests(TransactionTestCase):
 
     def test_a_failure_at_each_step_leaves_nothing(self):
         steps = [
+            "create_database",
             "migrate_database",
             "write_organization",
             "create_runtime_account",
@@ -357,6 +364,43 @@ class ProvisioningTests(TransactionTestCase):
         self.assertTrue(self.account_exists())
         self.assertFalse(self.database_exists(self.physical))
         self.assertFalse(Agency.objects.filter(pk=self.agency_id).exists())
+
+    # The service user must be able to read the credentials file back.
+
+    def test_a_file_that_does_not_read_back_refuses_and_leaves_nothing(self):
+        real_write = provisioning.write_credentials
+
+        def wrong_password(the_plan, password, undo):
+            return real_write(the_plan, password + "x", undo)
+
+        with (
+            mock.patch.object(provisioning, "write_credentials", wrong_password),
+            self.assertRaises(provisioning.ProvisioningFailed) as caught,
+        ):
+            self.provision()
+        self.assertEqual(caught.exception.step, "credentials file")
+        self.assertIsInstance(caught.exception.cause, provisioning.ProvisioningRefused)
+        self.assertEqual(caught.exception.leftovers, [])
+        self.assert_nothing_left()
+
+    @skipUnless(os.geteuid() == 0, "needs root to write a file for another service user")
+    def test_root_proves_the_service_user_can_read_the_credentials(self):
+        # The file is right (nobody's, 0600), but nobody cannot traverse a 0700 root directory,
+        # so the application would be refused at runtime. Provisioning must refuse now instead.
+        os.chmod(self.directory, 0o700)
+        with self.assertRaises(provisioning.ProvisioningFailed) as caught:
+            self.provision()
+        self.assertEqual(caught.exception.step, "credentials file")
+        self.assertIsInstance(caught.exception.cause, provisioning.ProvisioningRefused)
+        self.assertEqual(caught.exception.leftovers, [])
+        self.assert_nothing_left()
+        # Once the "nobody" user can traverse the directory, the same run succeeds; the check
+        # accepts the right password and refuses a wrong one.
+        os.chmod(self.directory, 0o711)
+        the_plan = self.provision()
+        self.assertTrue(provisioning._reads_back(the_plan, self.password()))
+        self.assertFalse(provisioning._reads_back(the_plan, self.password() + "x"))
+        self.assertEqual(os.lstat(the_plan.credentials_path).st_uid, the_plan.owner_uid)
 
     # The launch gate (#372).
 

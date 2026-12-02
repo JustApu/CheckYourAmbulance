@@ -1,5 +1,6 @@
 """Reverse and reapply accounts migration 0003, unbound accounts (issue #364)."""
 
+from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase, tag
@@ -21,6 +22,12 @@ def identity_columns():
 
 @tag("migration_rollback")
 class UnboundAccountsMigrationTests(TransactionTestCase):
+    def tearDown(self):
+        # Django's normal cleanup issues DELETE, which the user attribution trigger refuses; the
+        # test schema owner may TRUNCATE its disposable database (as in test_locking).
+        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
+        super().tearDown()
+
     def latest(self):
         return MigrationExecutor(connection).loader.graph.leaf_nodes()
 
