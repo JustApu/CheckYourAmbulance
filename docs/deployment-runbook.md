@@ -1298,7 +1298,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 **Hot or physical backup tools and a warm spare** ([issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10); synthetic data, single runs, read from the rehearsals above):
 - **Hot or physical backup tools were not evaluated.** The logical restore met the 24-hour RTO with a wide margin (270 s for 129,000 obligations and 2.07 GB; a linear estimate is about 9.5 minutes for a year of that agency and about 38 minutes for four times the agency). Re-evaluate them if a restore ever approaches the RTO.
 - **The restore time does not call for a warm spare.** Not covered by those figures: a recovery also needs a new host, its certificate and its configuration (the rebuilt-host rehearsal built one from a fresh image but was not timed as a recovery), and the projection comparison, estimated at about 103 minutes for a year of that agency and about 7 hours for four times that. On these estimates the whole recovery fits in 24 hours, but it has not been timed end to end.
-- **The 15-minute RPO** rests on the five-minute shipping interval; the 2026-11-03 run timed a write reaching the store in 3.5 minutes, and the scheduled-timer timing was not repeated on 2026-11-09. A targeted rehearsal on 2026-12-01 lost the host 4.5 minutes after a ship and measured a 4 min 35 s data-loss window ([evidence](#rpo-timing-rehearsal-evidence-2026-12-01-utc)).
+- **The 15-minute RPO** rests on the five-minute shipping interval; the 2026-11-03 run timed a write reaching the store in 3.5 minutes, and the scheduled-timer timing was not repeated on 2026-11-09. A targeted rehearsal on 2026-12-01 lost the host 4.5 minutes after a ship and measured a 4 min 35 s data-loss window ([evidence](#rpo-timing-rehearsal-evidence-2026-12-01-utc)). A separate 2026-12-01 scheduled-timer run exercised the production five-minute binlog timer and missed-full catch-up using a temporary two-minute full schedule; the loss window was 4 min 50 s ([evidence](#scheduled-timer-rehearsal-evidence-2026-12-01-utc)). The exact production timer schedule was exercised on 2026-12-02; its 02:30 full, timed loss window and restore are recorded in [the exact-schedule rehearsal](#exact-schedule-timer-and-rpo-rehearsal-evidence-2026-12-02-utc).
 
 **Backblaze B2 profile (implementation in progress; not live-rehearsed).** The current rehearsed SSH transport remains available. For B2, set `STORE_TYPE=rclone`, `STORE=backup:<bucket>/<agency-prefix>`, and `RCLONE_CONFIG=/etc/check-your-ambulance/backup/rclone.conf` in `backup.conf`. Install and pin a reviewed rclone release on the backup and restore hosts. The config file is root-owned mode `0600`; define an S3-compatible rclone remote named `backup` with `type=s3`, `provider=Other`, the B2 regional endpoint, region, access key ID, and application key. Its basic shape is:
 
@@ -2092,6 +2092,56 @@ Tester: Claude (Anthropic), owner-authorized one-off rehearsal for [issue #7](ht
 **Not covered:** the Backblaze B2 transport, the real custodian and operator roles, stale-backup alerts, and the live DEP-12 gate.
 
 **Clean-up:** both throwaway instances, their data, the keys, the configuration and the store were deleted after the run. The temporary store key was removed, and the store account's authorized keys file was byte-identical to before. No unit, timer or service remained on either host.
+
+## Scheduled-timer rehearsal evidence, 2026-12-01 UTC
+
+Tester: Claude (Anthropic), owner-authorized, synthetic data and throwaway credentials only ([issue #7 record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7324043018)). This rehearsal exercised the production five-minute binary-log schedule and the full timer's missed-run catch-up, using a temporary two-minute full schedule.
+
+**Setup.** A throwaway MariaDB 11.8.6 primary and restore instance ran on the Ubuntu test host, separate from the application's database, which remained active and untouched. A scratch store on the Rocky test host accepted uploads through a throwaway write-only `rrsync -wo -no-del` key. The custodian GnuPG key was temporary, and one synthetic row was committed every five seconds. The repository's `cya-backup-full`, `cya-backup-binlog` and `cya-restore` were used.
+
+**Timers** (transient units):
+- **Binlog:** production settings, `OnCalendar=*:0/5`, `AccuracySec=10s`, `Persistent=false`.
+- **Full backup:** `Persistent=true` with `OnCalendar=*:0/2` instead of the production nightly 02:30 schedule.
+
+| Event (UTC) | Result |
+|---|---|
+| Binlog timer firings | 19:50:02, 19:55:08 and 20:00:04; each shipped the closed log within the 10-second accuracy window |
+| Full timer before interruption | Ran at 19:48, 19:50 and 19:52; the 19:54 and 19:56 runs were missed while stopped |
+| Full timer restarted at 19:57:32 | Caught up at 19:57:33 (`Persistent=true`), then ran the regular 19:58 slot at 19:58:13 |
+| Primary instance stopped by SIGKILL | 20:04:55.5, five seconds before the 20:05 firing; last committed row was 221 at 20:04:52.602 |
+| 20:05 binlog firing | Failed after the primary stopped, as expected |
+| Restore to stop instant 20:04:56 | Used the newest full (19:58:13) plus log 000009 in 0.65 s; rows 1–164 were contiguous, with the last at 20:00:02.201 |
+
+**Result.** The data-loss window was **4 min 50 s**, within the 15-minute RPO. The store held only logs after each newest full backup (000003, 000006 and 000009), so the restore needed only the newest full and the following log.
+
+**Deviations and limits.** The full timer used a two-minute schedule rather than nightly 02:30, and both timer units were transient rather than installed. The restore instance and custodian private key were on the primary's host. This did not test B2, real custodian/operator roles, or the live DEP-12 gate. Alert conditions were tested separately on throwaway hosts under [issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8); production alert delivery remains part of DEP-12.
+
+**Cleanup.** Both instances, all synthetic data, keys, configuration, timer stamps and the scratch store were removed. The store key was removed, the store host's `authorized_keys` was byte-identical to before, and no `rpo-*` unit or timer remained.
+
+## Exact-schedule timer and RPO rehearsal evidence, 2026-12-02 UTC
+
+Tester: Claude (Anthropic), owner-authorized, synthetic data and throwaway credentials only ([issue #7 record](https://github.com/JustApu/CheckYourAmbulance/issues/7#issuecomment-7333102739)). This rehearsal used the production timer calendars and measured data loss after stopping the primary instance.
+
+**Setup.** A throwaway MariaDB 11.8.6 primary and restore instance ran on the Ubuntu test host, separate from the application's database, which remained active and untouched. A scratch store on the Rocky test host accepted uploads through a throwaway write-only `rrsync -wo -no-del` key. The custodian GnuPG key was temporary, and one synthetic row was committed every five seconds. The repository's `cya-backup-full`, `cya-backup-binlog` and `cya-restore` were used.
+
+**Timers** (transient units, with the production schedule):
+- **Binlog:** `OnCalendar=*:0/5`, `AccuracySec=10s`, `Persistent=false`.
+- **Full backup:** `OnCalendar=*-*-* 02:30:00`, `Persistent=true`.
+
+| Event (UTC) | Result |
+|---|---|
+| Manual full backup to seed the chain | 02:05:58; shipping began at log 000002 |
+| Binlog timer firings | 02:10:07, 02:15:07, 02:20:04, 02:25:07, 02:30:07 and 02:35:07; each shipped the closed log within the 10-second accuracy window |
+| **Nightly full timer** | **Started 02:30:07 and uploaded at 02:30:09**; shipping then began at log 000008 |
+| Primary instance stopped by SIGKILL | 02:39:55.8; last committed row was 400 at 02:39:54.971 |
+| 02:40 binlog firing | Failed after the primary stopped, as expected |
+| Restore to stop instant 02:39:56 | `cya-restore` used the 02:30 full and log 000008 in 0.76 s; rows 1–343 were contiguous, with the last at 02:35:04.292 |
+
+**Result.** The data-loss window was **4 min 51 s**, within the 15-minute RPO. This directly exercised the scheduled 02:30 full and five-minute shipping timers. The 02:40 failure is expected when the primary is gone; alert delivery was tested separately on throwaway hosts under [issue #8](https://github.com/JustApu/CheckYourAmbulance/issues/8), while production alert delivery remains part of DEP-12.
+
+**Deviations and limits.** The timer units were transient, not installed unit files. The restore instance and custodian private key were on the primary's host. This did not test B2, real custodian/operator roles, custodian-side retention pruning (DEP-8), or loss of the entire host; the live DEP-12 gate still requires the owner-controlled store and real roles.
+
+**Cleanup.** Both instances, all synthetic data, keys, configuration, timer stamps and the scratch store were removed. No rehearsal units or timers remained; the store host's `authorized_keys` was byte-identical to its pre-run contents. The application database stayed active.
 
 ## Docker diagnostic evidence, 2026-10-22 UTC
 
