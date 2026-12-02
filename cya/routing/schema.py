@@ -56,6 +56,13 @@ def set_maintenance(agency_id, on):
         raise LookupError("no such agency")
 
 
+def fenced(agency_id):
+    """True if the agency is in maintenance now, read from the routing database (no cache)."""
+    from cya.routing.models import Agency
+
+    return Agency.objects.filter(pk=agency_id, maintenance=True).exists()
+
+
 def forget():
     """Clear this process's cache (tests)."""
     with _lock:

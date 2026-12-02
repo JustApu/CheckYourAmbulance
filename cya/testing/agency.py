@@ -21,8 +21,23 @@ def _physical(name):
     return f"{connections.settings[DEFAULT_DB_ALIAS]['NAME']}_{names.checked(name)}"
 
 
+def allow_routing_in_tests():
+    """Let every database test read the routing database as well as the test agency's.
+
+    Code that reads routing rows on its way to agency data (the TEN-11 fence in live-update
+    callbacks, for example) then works in any test. A class that names its own databases keeps
+    them.
+    """
+    from django.test import TestCase, TransactionTestCase
+
+    for case in (TestCase, TransactionTestCase):
+        if case.databases == {"default"}:
+            case.databases = {"default", "routing"}
+
+
 def install_test_selection():
     context._test_selection = TEST_SELECTION
     context._test_physical_name = _physical
     # Tests connect to every agency test database with the test settings' own account.
     context._test_shared_credentials = True
+    allow_routing_in_tests()

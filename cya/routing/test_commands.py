@@ -179,6 +179,23 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
             self.assertIsNone(error)
             self.assertIn("Agency B organization", printed)
 
+    def test_live_update_callbacks_refuse_a_fenced_agency(self):
+        from asgiref.sync import async_to_sync
+
+        from cya.live_updates.auth import socket_access, socket_access_still_valid
+        from cya.routing.context import Selection
+
+        agency = Selection(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID))
+        call_command(
+            "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+        )
+        self.assertIsNone(async_to_sync(socket_access)(agency, {}, str(uuid.uuid4())))
+        self.assertFalse(
+            async_to_sync(socket_access_still_valid)(
+                agency, str(uuid.uuid4()), OTHER_AGENCY_ID, str(uuid.uuid4()), 0
+            )
+        )
+
     def test_migrate_agencies_brings_each_agency_up_to_date(self):
         out = io.StringIO()
         call_command("migrate_agencies", stdout=out, stderr=out)

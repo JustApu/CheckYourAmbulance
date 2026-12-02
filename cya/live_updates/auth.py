@@ -10,6 +10,7 @@ from cya.accounts.models import User
 from cya.checklists.models import Vehicle
 from cya.routing.context import use_agency
 from cya.routing.middleware import agency_for_session
+from cya.routing.schema import fenced
 from cya.shell.navigation import ALL_ROLES, roles_for
 
 
@@ -75,18 +76,28 @@ def socket_agency(session):
 
 @database_sync_to_async
 def session_participant(agency, user_id, organization_id, vehicle_id, session_id):
+    if fenced(agency.agency_id):
+        return False
     with use_agency(agency.agency_id, agency.database_name):
         return _session_participant(user_id, organization_id, vehicle_id, session_id)
 
 
 @database_sync_to_async
 def socket_access(agency, session, vehicle_id):
+    # The session checks come first, so an unusable session is refused without a query.
     with use_agency(agency.agency_id, agency.database_name):
-        return _active_socket_access(session, vehicle_id)
+        access = _active_socket_access(session, vehicle_id)
+    if access is None or fenced(agency.agency_id):
+        return None
+    return access
 
 
 @database_sync_to_async
 def socket_access_still_valid(agency, user_id, organization_id, vehicle_id, auth_time):
+    # Each callback re-reads the TEN-11 fence; a fenced agency's sockets are closed at their next
+    # reauthorization and refused at connect (cya.routing.schema).
+    if fenced(agency.agency_id):
+        return False
     with use_agency(agency.agency_id, agency.database_name):
         access = _current_access(user_id, vehicle_id, auth_time)
     return access == (str(user_id), str(organization_id))
