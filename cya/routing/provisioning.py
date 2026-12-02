@@ -5,7 +5,8 @@ web interface. The steps, in order:
 
 1. Refuse a second production agency while the launch gate (#372) is closed.
 2. Create the agency database (utf8mb4, utf8mb4_unicode_ci; SPEC 17.5), named by TEN-4.
-3. Run its migrations and write its one organization row, whose id is the agency id (TEN-3).
+3. Run its migrations and write its one organization row, whose id is the agency id (TEN-3),
+   and its first administrator as an unbound account (§3.6; bound at first sign-in by #365).
 4. Create the agency's own runtime account and grant it the SPEC 17.7 item 1 privileges on that
    database only. Every grant is table-level and names the database literally; a database-level
    grant would have to escape "_" and "%" (grant_database).
@@ -20,6 +21,7 @@ reported by type only, never with their text, which can hold names or credential
 """
 
 import copy
+import io
 import os
 import pwd
 import re
@@ -30,7 +32,9 @@ import zoneinfo
 from dataclasses import dataclass, field
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.core.validators import validate_email
 from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections, transaction
 from django.db.utils import load_backend
 from django.utils import timezone
@@ -73,6 +77,7 @@ class Request:
     name: str
     time_zone: str
     runtime_host: str
+    admin_email: str
     synthetic: bool = False
     service_user: str | None = None
 
@@ -171,6 +176,10 @@ def check_request(request):
         raise ProvisioningRefused("the time zone is not an IANA time zone")
     if not RUNTIME_HOST.fullmatch(request.runtime_host or ""):
         raise ProvisioningRefused("the runtime host is not a valid MariaDB host")
+    try:
+        validate_email(request.admin_email)
+    except ValidationError:
+        raise ProvisioningRefused("the administrator's email is not a valid address") from None
     return name
 
 
@@ -215,15 +224,34 @@ def migrate_database(the_plan, stdout=None):
         call_command("migrate", interactive=False, verbosity=0, stdout=stdout)
 
 
-def write_organization(the_plan, name, time_zone):
-    from cya.accounts.models import Organization
+def write_organization(the_plan, name, time_zone, admin_email):
+    """The organization row and the first agency administrator (SPEC §3.6).
+
+    The administrator is an unbound account (accounts migration 0003): it holds the email the
+    operator named, and cannot sign in until its first verified Google sign-in binds it (#365).
+    It gets the initial Crew grant and then the Administrator grant through the operator
+    bootstrap, the same audited path as bootstrap_administrator.
+    """
+    from cya.accounts.models import Organization, User
+    from cya.authorization.roles import grant_initial_crew
     from cya.deficiencies.severity import ensure_default_severities
 
-    with use_agency(the_plan.agency_id, the_plan.database_name), transaction.atomic():
-        organization = Organization.objects.create(
-            id=the_plan.agency_id, name=name, station_zone=time_zone
+    with use_agency(the_plan.agency_id, the_plan.database_name):
+        with transaction.atomic():
+            organization = Organization.objects.create(
+                id=the_plan.agency_id, name=name, station_zone=time_zone
+            )
+            ensure_default_severities(organization.pk, timezone.now())
+            administrator = User.objects.create(
+                organization=organization, email=admin_email, display_name=""
+            )
+            grant_initial_crew(user=administrator, command_id=str(uuid.uuid4()))
+        call_command(
+            "bootstrap_administrator",
+            organization=str(organization.pk),
+            user=str(administrator.pk),
+            stdout=io.StringIO(),
         )
-        ensure_default_severities(organization.pk, timezone.now())
 
 
 def create_runtime_account(the_plan, host, password):
@@ -376,7 +404,7 @@ def provision(request, *, agency_id=None, stdout=None):
             step = "migrate"
             migrate_database(the_plan, stdout)
             step = "organization"
-            write_organization(the_plan, name, request.time_zone)
+            write_organization(the_plan, name, request.time_zone, request.admin_email)
             step = "runtime account"
             create_runtime_account(the_plan, host, password)
             undo.push("runtime account", lambda: drop_runtime_account(the_plan, host))

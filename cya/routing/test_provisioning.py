@@ -16,7 +16,8 @@ from django.core.management.base import CommandError
 from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
-from cya.accounts.models import Organization
+from cya.accounts.models import Organization, User
+from cya.authorization.models import RoleGrant
 from cya.routing import context, launch_gate, names, provisioning
 from cya.routing.context import physical_name, use_agency
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
@@ -47,7 +48,12 @@ class GrantDatabaseTests(SimpleTestCase):
 @override_settings(CYA_DATABASE_ROLE="schema_owner")
 class RequestTests(SimpleTestCase):
     def request(self, **changes):
-        values = dict(name="Example Agency", time_zone="America/New_York", runtime_host="localhost")
+        values = dict(
+            name="Example Agency",
+            time_zone="America/New_York",
+            runtime_host="localhost",
+            admin_email="admin@agency.example",
+        )
         values.update(changes)
         return provisioning.Request(**values)
 
@@ -61,6 +67,7 @@ class RequestTests(SimpleTestCase):
             "long name": (self.request(name="x" * 201), {}),
             "zone": (self.request(time_zone="Mars/Base"), {}),
             "host": (self.request(runtime_host="local'host"), {}),
+            "admin email": (self.request(admin_email="not-an-address"), {}),
             "unmarked synthetic": (self.request(synthetic=True), {}),
             "marked production": (self.request(name=SYNTHETIC_NAME_PREFIX + " A"), {}),
         }
@@ -113,6 +120,7 @@ class ProvisioningTests(TransactionTestCase):
             name="Example Agency",
             time_zone="America/New_York",
             runtime_host=HOST,
+            admin_email="admin@agency.example",
             service_user=service_user,
         )
         values.update(changes)
@@ -176,6 +184,16 @@ class ProvisioningTests(TransactionTestCase):
             [self.physical],
         )
         self.assertEqual(list(charset), [("utf8mb4", "utf8mb4_unicode_ci")])
+        with use_agency(self.agency_id):
+            administrator = User.objects.get()
+            roles = set(
+                RoleGrant.objects.filter(user_id=administrator.pk).values_list("role", flat=True)
+            )
+        # Unbound until its first verified sign-in (#365), so it cannot sign in yet.
+        self.assertEqual(administrator.email, "admin@agency.example")
+        self.assertIsNone(administrator.idp_issuer)
+        self.assertIsNone(administrator.idp_subject)
+        self.assertIn("ADMINISTRATOR", roles)
         _service_user, readable = self.owner()
         if not readable:
             return
@@ -386,6 +404,7 @@ class ProvisioningTests(TransactionTestCase):
             name="Example Agency",
             time_zone="UTC",
             runtime_host=HOST,
+            admin_email="admin@agency.example",
             dry_run=True,
             stdout=out,
             **options,
@@ -405,6 +424,7 @@ class ProvisioningTests(TransactionTestCase):
                 name="Example Agency",
                 time_zone="UTC",
                 runtime_host=HOST,
+                admin_email="admin@agency.example",
                 stdout=io.StringIO(),
                 **options,
             )

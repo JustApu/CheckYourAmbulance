@@ -1,9 +1,11 @@
 """Provision a new agency (SPEC 9.0.0 TEN-10; issue #364). Operator only, schema-owner role.
 
     manage.py provision_agency --name "Example Agency" --time-zone America/New_York \\
-        --runtime-host localhost [--service-user <user>] [--synthetic] [--dry-run]
+        --runtime-host localhost --admin-email admin@agency.example \\
+        [--service-user <user>] [--synthetic] [--dry-run]
 
-Creates the agency's database, migrations and organization row, its own runtime account with
+Creates the agency's database, migrations, organization row and first administrator (an unbound
+account), its own runtime account with
 grants on that database only (checked), its credentials file, and last its routing entry. See
 cya.routing.provisioning and the runbook, "Provisioning an agency".
 """
@@ -25,6 +27,11 @@ class Command(BaseCommand):
             help="Host part of the agency's runtime account, as the application connects.",
         )
         parser.add_argument(
+            "--admin-email",
+            required=True,
+            help="The first agency administrator's email; the account binds at first sign-in.",
+        )
+        parser.add_argument(
             "--service-user",
             help="When run as root: the service user who must own the credentials file.",
         )
@@ -36,11 +43,23 @@ class Command(BaseCommand):
         )
         parser.add_argument("--dry-run", action="store_true", help="Check and report; write nothing.")
 
-    def handle(self, *args, name, time_zone, runtime_host, service_user, synthetic, dry_run, **options):
+    def handle(
+        self,
+        *args,
+        name,
+        time_zone,
+        runtime_host,
+        admin_email,
+        service_user,
+        synthetic,
+        dry_run,
+        **options,
+    ):
         request = provisioning.Request(
             name=name,
             time_zone=time_zone,
             runtime_host=runtime_host,
+            admin_email=admin_email,
             synthetic=synthetic,
             service_user=service_user,
         )
@@ -70,5 +89,6 @@ class Command(BaseCommand):
             raise CommandError(f"{error}. Everything this run created was removed.") from None
         self.stdout.write(
             f"Provisioned agency {the_plan.agency_id} (database {the_plan.database_name}, "
-            f"runtime account {the_plan.runtime_user}). Seed its first administrator next."
+            f"runtime account {the_plan.runtime_user}). Its first administrator, {admin_email}, "
+            "can sign in once agency sign-in binds the account (#365)."
         )
