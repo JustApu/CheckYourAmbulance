@@ -18,7 +18,7 @@ from threading import Lock
 
 from django.conf import settings
 from django.db import connection
-from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q
+from django.db.models import BooleanField, Exists, ExpressionWrapper, F, Max, Min, OuterRef, Q
 from django.utils import timezone
 
 from cya.checks.state import effective_checks
@@ -659,8 +659,93 @@ def window_item_ids(organization_id, vehicle_id, instant, *, include_all_ad_hoc=
     )
 
 
+def window_kit_keys(organization_id, vehicle_id, item_id, instant, *, include_all_ad_hoc=False):
+    """One item's kit units with source obligations in the vehicle's current window, sorted.
+
+    For an item that alone passes the row bound (issue #347 Part D): its units are read in
+    parts, each (item, kit) key's state depending on its own obligations alone.
+    """
+    aware(instant)
+    return sorted(
+        str(kit_key)
+        for kit_key in Obligation.objects.filter(
+            _scope(instant, include_all_ad_hoc),
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            item_id=item_id,
+            recorded_at__lte=instant,
+        )
+        .order_by()
+        .values_list("kit_key", flat=True)
+        .distinct()
+    )
+
+
+def window_due_span(
+    organization_id, vehicle_id, item_id, kit_key, instant, *, include_all_ad_hoc=False
+):
+    """(first due, just after the last due) of one (item, kit) key in the current window.
+
+    For one key that alone passes the row bound (issue #347 Part D; ad hoc orders have no
+    lifetime cap): its obligations are read in halves of this half-open span.
+    """
+    aware(instant)
+    found = Obligation.objects.filter(
+        _scope(instant, include_all_ad_hoc),
+        organization_id=organization_id,
+        vehicle_id=vehicle_id,
+        item_id=item_id,
+        kit_key=kit_key,
+        recorded_at__lte=instant,
+    ).aggregate(first=Min("due_at"), last=Max("due_at"))
+    return found["first"], found["last"] + timedelta(microseconds=1)
+
+
+def window_obligation_ids(
+    organization_id, vehicle_id, item_id, kit_key, due_range, instant, *, include_all_ad_hoc=False
+):
+    """The ids of one (item, kit) key's source obligations due in a half-open span, in pages.
+
+    The last level of a read past the row bound (issue #347 Part D): ad hoc orders may share
+    one due instant, so a span that cannot be halved is read one page of ids at a time
+    (projections.id_pages: a keyset cursor, each page one bounded query). Ids only.
+    """
+    from cya.obligations.projections import id_pages
+
+    aware(instant)
+    return id_pages(
+        _due_span(
+            Obligation.objects.filter(
+                _scope(instant, include_all_ad_hoc),
+                organization_id=organization_id,
+                vehicle_id=vehicle_id,
+                item_id=item_id,
+                kit_key=kit_key,
+                recorded_at__lte=instant,
+            ),
+            due_range,
+        )
+    )
+
+
+def _due_span(rows, due_range, field="due_at"):
+    """Rows due in the half-open (start, end), or all of them when due_range is None."""
+    if due_range is None:
+        return rows
+    start, end = due_range
+    return rows.filter(**{f"{field}__gte": start, f"{field}__lt": end})
+
+
 def _current_read(
-    organization_id, vehicle_ids, instant, *, include_all_ad_hoc=False, item_ids=None
+    organization_id,
+    vehicle_ids,
+    instant,
+    *,
+    include_all_ad_hoc=False,
+    item_ids=None,
+    kit_keys=None,
+    due_range=None,
+    obligation_ids=None,
 ):
     """The reads behind current_rows and current_states (see current_rows), or None.
 
@@ -684,6 +769,13 @@ def _current_read(
     if item_ids is not None:
         sources = sources.filter(item_id__in=sorted(item_ids))
         projections = projections.filter(obligation__item_id__in=sorted(item_ids))
+    if kit_keys is not None:
+        sources = sources.filter(kit_key__in=sorted(kit_keys))
+        projections = projections.filter(obligation__kit_key__in=sorted(kit_keys))
+    sources, projections = _due_span(sources, due_range), _due_span(projections, due_range)
+    if obligation_ids is not None:
+        sources = sources.filter(pk__in=sorted(obligation_ids))
+        projections = projections.filter(obligation_id__in=sorted(obligation_ids))
     page_limit = MAX_ROWS * max(1, len(vehicle_ids))
     # Limit in SQL before QuerySet iteration, which otherwise buffers every matching row.
     source_rows = _bounded(sources.values_list("pk", "routine")[: page_limit + 1], page_limit)
@@ -764,7 +856,17 @@ def _current_read(
     return rows, selected, newer, stored, replayed, timelines, activity_timelines
 
 
-def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=False, item_ids=None):
+def current_rows(
+    organization_id,
+    vehicle_ids,
+    instant,
+    *,
+    include_all_ad_hoc=False,
+    item_ids=None,
+    kit_keys=None,
+    due_range=None,
+    obligation_ids=None,
+):
     """Read current facts, or return None for a missing, partially selected or outdated cache.
 
     Comparing all in-scope source IDs protects first deployment/recovery from a partial
@@ -785,6 +887,9 @@ def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=Fa
         instant,
         include_all_ad_hoc=include_all_ad_hoc,
         item_ids=item_ids,
+        kit_keys=kit_keys,
+        due_range=due_range,
+        obligation_ids=obligation_ids,
     )
     if read is None:
         return None
@@ -804,7 +909,16 @@ def current_rows(organization_id, vehicle_ids, instant, *, include_all_ad_hoc=Fa
     return result
 
 
-def current_states(organization_id, vehicle_ids, instant, *, item_ids=None):
+def current_states(
+    organization_id,
+    vehicle_ids,
+    instant,
+    *,
+    item_ids=None,
+    kit_keys=None,
+    due_range=None,
+    obligation_ids=None,
+):
     """{vehicle id: [(facts, state at instant), ...]} for the window, or None like current_rows.
 
     The rows, their order and every fallback are current_rows' own; each state equals
@@ -817,7 +931,15 @@ def current_states(organization_id, vehicle_ids, instant, *, item_ids=None):
     never cached. With item_ids, only those items' rows, as for current_rows (issue #347).
     """
     vehicle_ids = [str(v) for v in vehicle_ids]
-    read = _current_read(organization_id, vehicle_ids, instant, item_ids=item_ids)
+    read = _current_read(
+        organization_id,
+        vehicle_ids,
+        instant,
+        item_ids=item_ids,
+        kit_keys=kit_keys,
+        due_range=due_range,
+        obligation_ids=obligation_ids,
+    )
     if read is None:
         return None
     rows, selected, newer, stored, replayed, timelines, activity_timelines = read

@@ -41,18 +41,22 @@ def _aware(value, field):
 
 
 def _effective_by_root(organization_id, roots, as_of):
+    from cya.obligations.projections import ProjectionBoundExceeded
+
+    # Limited in SQL, then refused as one bound: a ProjectionBoundExceeded, so a reader that
+    # can split its keys (latest_effective_checks, issue #347) reads them in parts.
     chain = list(
         CheckRecord.objects.filter(
             organization_id=organization_id, root_check_id__in=roots, recorded_at__lte=as_of
-        )
+        )[: MAX_ROWS + 1]
     )
     events = list(
         CheckEvent.objects.filter(
             organization_id=organization_id, root_check_id__in=roots, recorded_at__lte=as_of
-        )
+        )[: MAX_ROWS + 1]
     )
     if len(chain) + len(events) > MAX_ROWS:
-        raise ValueError("check history exceeds the row limit")
+        raise ProjectionBoundExceeded("check history exceeds the row limit")
     by_id = {str(row.pk): row for row in chain}
     effective = effective_checks(
         [
@@ -85,8 +89,40 @@ def latest_effective_checks(organization_id, vehicle_id, keys, as_of):
     """CheckFact per requested (item_id, kit_key) that has a non-invalidated chain by as_of.
 
     Reads only each key's chains from its newest down to its latest valid one, never its older
-    history (issue #63; projections.latest_check_roots).
+    history (issue #63; projections.latest_check_roots). Each key's fact depends on its own
+    chains alone, so when the read passes the row bound the keys are read in halves and the
+    facts combined (issue #347).
+
+    Accepted limit (owner decision, 2026-12-01, issue #347): one key that alone passes the
+    bound is still refused. That needs more than MAX_ROWS (10,000) checks of one (item, kit)
+    key recorded within one LATEST_SPAN window (2 days) of the attention search, each a person
+    recording an inspection; it is not split further.
     """
+    from cya.obligations.projections import ProjectionBoundExceeded
+
+    keys = sorted({(str(item_id), str(kit_key)) for item_id, kit_key in keys})
+    pending, facts = [keys], {}
+    while pending:
+        part = pending.pop()
+        try:
+            found = _latest_effective_checks(organization_id, vehicle_id, part, as_of)
+        except ProjectionBoundExceeded:
+            if len(part) < 2:
+                raise
+            half = len(part) // 2
+            pending.extend((part[half:], part[:half]))
+            continue
+        # Both reads (roots, then their effective rows) are split with the keys. A part keeps
+        # only its own keys' facts, so parts do not overlap; the newest fact per key is kept
+        # all the same, as within one read.
+        for fact in found:
+            key = (fact.item_id, fact.kit_key)
+            if key not in facts or fact.order_key > facts[key].order_key:
+                facts[key] = fact
+    return list(facts.values())
+
+
+def _latest_effective_checks(organization_id, vehicle_id, keys, as_of):
     from cya.kits.presence import line_unit_keys
     from cya.obligations.projections import check_unit_key, latest_check_roots
 
