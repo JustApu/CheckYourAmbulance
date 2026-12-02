@@ -432,6 +432,18 @@ before reopening traffic.
 
 ## Scheduled application jobs
 
+**Per agency (SPEC 9.0.0 TEN-11, issue #363).** Every scheduled job runs once per active agency
+through `manage.py for_agencies --all-agencies -- <command> [args]`. Inside each run, the agency's
+database is selected, and `{agency}` in the arguments becomes the agency id (the obligations job
+passes `--organization {agency}`). An agency that is fenced or behind on migrations is skipped,
+and the job exits non-zero naming it; the other agencies still run. Run without the wrapper, a job
+touching agency data fails closed. Migrate agencies with `manage.py migrate_agencies` (each agency
+is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success),
+and the routing database with `manage.py migrate --database routing`. Before restoring an agency's
+database, fence it with `manage.py agency_maintenance --agency <id> --on`. Afterwards, run
+`for_agencies --agency <id> -- migrate`, which unfences it when it succeeds. The command lines
+below show each job's own command, which the unit templates wrap this way.
+
 Run recurring management commands with the protected runtime environment,
 `CYA_DATABASE_ROLE=runtime`, and the unprivileged application service identity.
 Do not use the schema-owner account for recurring work. Configure the host
