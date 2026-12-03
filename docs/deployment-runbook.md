@@ -805,7 +805,10 @@ application, its virtual environment or the database is down.
 **What alerts** (DEP-10 and DEP-13):
 - a certificate expiring within 14 days, or one that cannot be read;
 - low free space, under 10% or under 2 GB, on each watched file system (see **Disks** below);
-- a full backup not completed within 26 hours, or binary-log shipping not completed within 20 minutes;
+- a full backup not completed within 26 hours, or binary-log shipping not completed within 10 minutes.
+  Shipping runs every 5 minutes, so 10 minutes keeps the alert inside the DEP-6 15-minute RPO
+  (owner decision 2026-12-03). A host's `monitor.json` that sets `stale_after` replaces the
+  default, so on an existing host change `cya-backup-binlog.service` there from 1200 to 600;
 - `mariadb-admin ping` failing;
 - 20 or more 5xx responses in the last 10 minutes of the nginx access log. Only the last 4 MB is read;
 - a watched job whose last run failed: obligations, sessions, the three notification jobs, both backups, the relay export, and the certificate renewal (`certbot.service` on Ubuntu, `certbot-renew.service` on Rocky; a unit that isn't installed is skipped). Without the renewal job, a failed renewal is reported only by the 14-day expiry alert, about 16 days after renewal first fails;

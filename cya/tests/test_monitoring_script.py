@@ -204,6 +204,32 @@ class ConditionTests(AlertsCase):
             set(found), {"job:cya-obligations.service", "stale:cya-backup-full.service"}
         )
 
+    def test_log_shipping_is_stale_after_ten_minutes(self):
+        # Owner decision 2026-12-03: shipping runs every 5 minutes and DEP-6 sets a 15-minute
+        # RPO, so a shipping run older than 10 minutes alerts.
+        self.assertEqual(alerts.DEFAULTS["stale_after"]["cya-backup-binlog.service"], 600)
+        at = 100_000.0
+
+        def shown(age):
+            def show(unit, names):
+                if unit != "cya-backup-binlog.service":
+                    return {"LoadState": "not-found"}
+                return {
+                    "LoadState": "loaded",
+                    "Result": "success",
+                    "ExecMainExitTimestamp": f"@{int(at - age)}",
+                }
+
+            return show
+
+        limit = alerts.DEFAULTS["stale_after"]["cya-backup-binlog.service"]
+        config = {**self.config, "jobs": [], "stale_after": {"cya-backup-binlog.service": limit}}
+        self.assertEqual(alerts.job_conditions(config, at, show=shown(9 * 60)), {})
+        self.assertEqual(
+            set(alerts.job_conditions(config, at, show=shown(11 * 60))),
+            {"stale:cya-backup-binlog.service"},
+        )
+
     def test_systemd_times_are_read_as_unix_timestamps(self):
         # Found in the issue #8 rehearsal: there is no ExecMainExitTimestampUSec property, so
         # the check reads ExecMainExitTimestamp with --timestamp=unix ("@<seconds>").
