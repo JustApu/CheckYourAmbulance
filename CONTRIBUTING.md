@@ -87,7 +87,7 @@ The routing has offline tests in `tools/tests/test_ci_lanes.py`, including a che
 | Variable | Default | Meaning |
 |---|---|---|
 | `CYA_SECRET_KEY` | required | Django secret key |
-| `CYA_DB_USER`, `CYA_DB_PASSWORD` | required | Database account |
+| `CYA_DB_USER`, `CYA_DB_PASSWORD` | required | Database account. In the runtime role, the routing database's login, which holds only `SELECT` on `routing_agency` (`manage.py audit_runtime_grants --routing`, [issue #371](https://github.com/JustApu/CheckYourAmbulance/issues/371)); each agency database has its own login (`CYA_AGENCY_CREDENTIALS_DIR`) |
 | `CYA_DATABASE_ROLE` | `runtime` | Runtime privilege checks on every new connection; explicitly use `schema_owner` only for operator migrations/tests/setup |
 | `CYA_DB_HOST`, `CYA_DB_PORT` | `127.0.0.1`, `3306` | Database server |
 | `CYA_ROUTING_DB_NAME`, `CYA_DB_TEST_NAME` | `cya_routing`, `test_cya` | The routing database (SPEC 9.0.0 §17.9; agency databases are selected per request), and the test agency database the test runner creates and destroys (it also creates `<test name>_routing`) |

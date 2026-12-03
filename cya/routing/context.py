@@ -88,6 +88,66 @@ def physical_name(name):
     return _physical(names.checked(name))
 
 
+ROUTING, AGENCY = "routing", "agency"
+
+
+class UnidentifiedDatabase(ValueError):
+    """A connection names neither the routing database nor an agency database."""
+
+
+def _routing_name():
+    """The routing database's name, from the configured "routing" alias.
+
+    Under the test runner that alias names the routing test database (its TEST NAME, or a
+    parallel worker's clone of it); otherwise it must be CYA_ROUTING_DB_NAME. A routing name of
+    the TEN-4 agency form is refused, so the two kinds can never be confused.
+    """
+    from django.conf import settings
+
+    name = connections.settings[ROUTING_ALIAS].get("NAME")
+    if _test_physical_name is None and name != settings.CYA_ROUTING_DB_NAME:
+        raise UnidentifiedDatabase("the routing alias does not name CYA_ROUTING_DB_NAME")
+    if not isinstance(name, str) or not name or names.PATTERN.fullmatch(name):
+        raise UnidentifiedDatabase("the routing database name is not usable")
+    return name
+
+
+def _agency_name(name):
+    """True if name is an agency database: TEN-4, or under the test runner its test database
+    (the "default" test database itself, or "<default test name>_<TEN-4 name>")."""
+    if not isinstance(name, str):
+        return False
+    if _test_physical_name is None:
+        return bool(names.PATTERN.fullmatch(name))
+    base = connections.settings[DEFAULT_DB_ALIAS].get("NAME")
+    if name == base:
+        return True
+    rest = name.removeprefix(f"{base}_")
+    return rest != name and bool(names.PATTERN.fullmatch(rest))
+
+
+def database_kind(alias, name):
+    """ROUTING or AGENCY for a connection with this alias naming this database (issue #371).
+
+    The one decision used by the runtime privilege check, verify_audit_runtime and
+    audit_runtime_grants, so they cannot disagree. Only the configured "routing" and "default"
+    aliases are recognized; the routing alias must name the routing database, while the default
+    alias may name that database or a known agency database. Every other alias fails closed.
+    """
+    routing = _routing_name()
+    if alias not in {ROUTING_ALIAS, DEFAULT_DB_ALIAS}:
+        raise UnidentifiedDatabase("unknown database alias")
+    if alias == ROUTING_ALIAS:
+        if name != routing:
+            raise UnidentifiedDatabase("the routing alias names another database")
+        return ROUTING
+    if name == routing:
+        return ROUTING
+    if _agency_name(name):
+        return AGENCY
+    raise UnidentifiedDatabase("the database is neither the routing database nor an agency's")
+
+
 class AgencyCredentialsMissing(RuntimeError):
     """The runtime credentials file for an agency database is missing or unsafe."""
 
