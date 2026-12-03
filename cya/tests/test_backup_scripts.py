@@ -579,12 +579,32 @@ class RestoreTests(BackupScriptCase):
 
     def test_another_databases_full_never_stands_in_for_the_sources(self):
         store = self.interleaved()
-        early = "2026-06-01 02:00:30"  # after the routing full, before A's first
+        # Codex on #402: another agency's full (B's) is eligible at the stop, as is the routing
+        # database's, while A's first full comes after it.
+        b_early = (
+            f"full-{self.AGENCY_B}-{SOURCE_ID}-20260601T020010000000000Z-"
+            "00000000-0000-4000-8000-000000000099.sql.gz.gpg"
+        )
+        (store / b_early).write_bytes(
+            gzip.compress(
+                b"-- CHANGE MASTER TO MASTER_LOG_FILE='mariadb-bin.000004', MASTER_LOG_POS=344;\n"
+                b"CREATE TABLE b_early (id int);\n"
+            )
+        )
+        early = "2026-06-01 02:00:30"  # after the routing and B fulls, before A's first
         result = self.restore(store, self.AGENCY_A, "cya_restored", early)
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"no full backup of {self.AGENCY_A} at or before", result.stderr)
         self.assertEqual(self.lines("created"), [])
         self.assertFalse((self.dir / "binlog-args").exists())
+        self.assertFalse(any(p.name.startswith("loaded.") for p in self.dir.iterdir()))
+        # The same stop restores B from that full: it was eligible, just not A's.
+        b_result = self.restore(store, self.AGENCY_B, "cya_restored", early)
+        self.assertEqual(b_result.returncode, 0, b_result.stderr)
+        (load, _replay) = sorted(
+            p for p in self.dir.iterdir() if p.name.startswith("loaded.cya_restored")
+        )
+        self.assertIn("CREATE TABLE b_early ", load.read_text())
 
     def test_a_remote_store_restores_one_agency_among_every_databases(self):
         self.interleaved(remote=True)
