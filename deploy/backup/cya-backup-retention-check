@@ -56,7 +56,10 @@ DAILY_MINIMUM = 30
 MONTHS_KEPT = 12
 GIB = 1024**3
 
-STAMP = r"(?P<stamp>\d{8}T\d{6}\d{9})Z-[0-9a-f-]{36}"
+# A ship or backup stamp and the canonical lowercase UUID after it. stamp_seconds() then rejects
+# dates the calendar does not have.
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+STAMP = rf"(?P<stamp>\d{{8}}T\d{{6}}\d{{9}})Z-{UUID}"
 FULL = re.compile(
     rf"^(?P<kind>daily|monthly)/full-(?P<db>[a-z][a-z0-9_]{{0,63}})-(?P<src>[0-9a-f]{{32}})-"
     rf"{STAMP}\.sql\.gz\.gpg$"

@@ -38,6 +38,15 @@ def log_name(number, seconds, source=SOURCE_ID, nanos=0):
     )
 
 
+UUID_OK = "0000000a-0000-4000-8000-00000000000b"  # has letters, so .upper() changes it
+LEAP_DAY = "20240229T000000000000000"
+
+
+def odd_log_name(stamp_text, uuid_text, number=3):
+    """A shipped-log name with the stamp and UUID given verbatim, valid or not."""
+    return f"binlog-{SOURCE_ID}-mariadb-bin.{number:06d}--{stamp_text}Z-{uuid_text}.gz.gpg"
+
+
 def full_name(seconds, database="cya_synthetic", source=SOURCE_ID):
     return f"full-{database}-{source}-{stamp(seconds)}Z-{uuid.uuid4()}.sql.gz.gpg"
 
@@ -229,19 +238,25 @@ class PruneTests(StoreCase):
 
     def test_names_that_do_not_parse_are_kept_and_fail_the_run(self):
         self.put("binlog/" + log_name(1, NOW - 40 * DAY))
+        # A real leap day is a valid, due stamp.
+        self.put(f"binlog/binlog-{SOURCE_ID}-mariadb-bin.000005--{LEAP_DAY}Z-{UUID_OK}.gz.gpg")
         bad = [
             "binlog/binlog-mariadb-bin.000001.gz.gpg",
             "binlog/" + log_name(2, NOW - 40 * DAY).replace("--2026", "--2026x"),
-            "binlog/binlog-" + SOURCE_ID + "-mariadb-bin.000003--20261301T000000000000000Z-"
-            "00000000-0000-4000-8000-000000000000.gz.gpg",
+            "binlog/" + odd_log_name("20261301T000000000000000", UUID_OK),  # month 13
             "binlog/nested/" + log_name(4, NOW - 40 * DAY),
+            "binlog/" + odd_log_name("20260231T000000000000000", UUID_OK),  # Feb 31
+            "binlog/" + odd_log_name("20250229T000000000000000", UUID_OK),  # not a leap year
+            "binlog/" + odd_log_name("20260430T000000000000000", "-" * 36),
+            "binlog/" + odd_log_name("20260430T000000000000000", UUID_OK.upper()),
+            "binlog/" + odd_log_name("20260430T000000000000000", "0" * 32 + "----"),
         ]
         for key in bad:
             self.put(key)
         result = self.prune()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("4 names under binlog/ are not shipped logs", result.stderr)
-        self.assertEqual(self.counts(result)["deleted"], "1")
+        self.assertIn(f"{len(bad)} names under binlog/ are not shipped logs", result.stderr)
+        self.assertEqual(self.counts(result)["deleted"], "2")
         self.assertEqual(self.keys("binlog"), sorted(k[len("binlog/") :] for k in bad))
 
     def test_a_dry_run_deletes_nothing(self):
@@ -461,6 +476,12 @@ class StoreCheckTests(HealthyStore):
             self.put("daily/" + full_name(NOW - DAY, database="cya_other")),
             self.put("binlog/binlog-mariadb-bin.000001.gz.gpg"),
             self.put("archive/" + full_name(NOW - DAY)),
+            self.put("binlog/" + odd_log_name("20260231T000000000000000", UUID_OK)),
+            self.put("binlog/" + odd_log_name("20261130T000000000000000", "-" * 36)),
+            self.put(
+                f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK.upper()}"
+                ".sql.gz.gpg"
+            ),
         ]
         result = self.check()
         for key in unknown:
