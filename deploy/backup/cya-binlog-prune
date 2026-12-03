@@ -97,7 +97,7 @@ report() {
     "dry_run=$dry_run seconds=$((SECONDS - started))"
 }
 if [ "$dry_run" -eq 0 ] && [ "$due" -gt 0 ]; then
-  cut -d' ' -f2 "$work/due" | split -l "$BATCH" - "$work/batch."
+  cut -d' ' -f2 "$work/due" | split -a 6 -l "$BATCH" - "$work/batch."
   for batch in "$work"/batch.*; do
     if ! rc delete --files-from-raw "$batch" --no-traverse --b2-hard-delete "$binlog_dir"; then
       report
