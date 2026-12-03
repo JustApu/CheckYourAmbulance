@@ -51,6 +51,15 @@ def full_name(seconds, database="cya_synthetic", source=SOURCE_ID):
     return f"full-{database}-{source}-{stamp(seconds)}Z-{uuid.uuid4()}.sql.gz.gpg"
 
 
+def ship_times(start, now, every=HOUR):
+    """Ship stamps from start to now: every `every`, then every 5 minutes in the last hour."""
+    times, seconds = [], start
+    while seconds < now:
+        times.append(seconds)
+        seconds += 300 if now - seconds <= HOUR else min(every, now - HOUR - seconds)
+    return times
+
+
 def position(log):
     return f"-- CHANGE MASTER TO MASTER_LOG_FILE='{log}', MASTER_LOG_POS=344;\n"
 
@@ -331,7 +340,8 @@ class HealthyStore(StoreCase):
     DAYS = 45
 
     def build(self, now=NOW, full_ages=None, log_every=HOUR):
-        """Daily fulls at 02:40 for 31 days, monthly copies back to DAYS, logs hourly."""
+        """Daily fulls at 02:40 for 31 days, monthly copies back to DAYS, logs hourly (every
+        5 minutes in the last hour, as the shipping timer leaves them)."""
         today = (now // DAY) * DAY + 2 * HOUR + 40 * 60
         if today > now:
             today -= DAY
@@ -347,13 +357,12 @@ class HealthyStore(StoreCase):
                 self.put("daily/" + full_name(seconds))
         for seconds in months.values():
             self.put("monthly/" + full_name(seconds))
-        number = 1000
-        seconds = now - PRUNE_AGE + 60
-        while seconds < now:
+        for number, seconds in enumerate(ship_times(now - PRUNE_AGE + 60, now, log_every), 1000):
             self.put("binlog/" + log_name(number, seconds))
-            number += 1
-            seconds += log_every
         return full_stamps
+
+    def by_ship_stamp(self):
+        return sorted(self.keys("binlog"), key=lambda key: key.split("--")[1])
 
     def check(self, mode="store", now=NOW, **extra):
         config = self.conf / ("retention-check.conf" if mode == "store" else "backup.conf")
@@ -425,10 +434,35 @@ class StoreCheckTests(HealthyStore):
         self.put("daily/" + full_name(first + DAY))
         self.put("daily/" + full_name(first + 2 * DAY))
         self.put("monthly/" + full_name(first))
-        for n, seconds in enumerate(range(first + 600, now, HOUR)):
-            self.put("binlog/" + log_name(100 + n, seconds))
+        for number, seconds in enumerate(ship_times(first + 600, now), 100):
+            self.put("binlog/" + log_name(number, seconds))
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_missing_tail_of_shipped_logs_fails(self):
+        # Codex draft finding 2 on #390: the chain must reach the present, not stop early.
+        self.build()
+        newest = self.by_ship_stamp()
+        for key in newest[-5:]:  # the newest left was shipped exactly 30 minutes ago
+            (self.remote / "binlog" / key).unlink()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        (self.remote / "binlog" / newest[-6]).unlink()  # 35 minutes
+        self.assert_fails(
+            self.check(), "was shipped 35 minutes ago, more than 30; shipping has stopped"
+        )
+
+    def test_a_lost_newest_log_shows_as_a_gap_when_the_next_ships(self):
+        self.build()
+        lost = self.by_ship_stamp()[-1]
+        (self.remote / "binlog" / lost).unlink()
+        number = int(lost.split("--")[0].rsplit(".", 1)[1])
+        self.put("binlog/" + log_name(number + 1, NOW - 60))
+        self.assert_fails(self.check(), "has 1 gaps")
+
+    def test_shipping_that_stopped_fails(self):
+        self.build(now=NOW - 2 * HOUR)  # nothing shipped for two hours
+        self.assert_fails(self.check(), "was shipped 125 minutes ago")
 
     def test_more_than_30_hours_between_daily_fulls_fails(self):
         self.build(full_ages=[2 * HOUR + n * DAY for n in range(45) if n != 10])
@@ -523,7 +557,11 @@ class TwentyEightDayBoundaryTests(HealthyStore):
         seconds, number = stamp_e + 60, 100
         while seconds < NOW:
             logs.append((number, seconds))
-            number, seconds = number + 1, seconds + (300 if number < 110 else 6 * HOUR)
+            if number < 110 or NOW - seconds <= HOUR:
+                step = 300  # after the full's start, and in the last hour, every 5 minutes
+            else:
+                step = min(6 * HOUR, NOW - HOUR - seconds)
+            number, seconds = number + 1, seconds + step
         for number, seconds in logs:
             self.put("binlog/" + log_name(number, seconds), f"log mariadb-bin.{number:06d}")
         later = [NOW - 28 * DAY + 60 + n * DAY for n in range(28)]
@@ -589,15 +627,23 @@ esac
     def setUp(self):
         super().setUp()
         (self.dir / "bin" / "mariadb").write_text(self.STUB)
+        self.chain_state.mkdir(parents=True, exist_ok=True)
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000001\n")
+        self.shipped = self.chain_state / "shipped"
+        self.shipped.write_text("")
         for number in range(1, 25):
             self.host_log(number, NOW - (25 - number) * HOUR)
 
-    def host_log(self, number, mtime, size=None):
+    def host_log(self, number, mtime, size=None, shipped=True):
+        """A host log; cya-backup-binlog's record of it as uploaded, unless shipped=False."""
         path = self.dir / "binlogs" / f"mariadb-bin.{number:06d}"
         path.write_text("binary log")
         if size is not None:
             os.truncate(path, size)
         os.utime(path, (mtime, mtime))
+        if shipped:
+            with self.shipped.open("a") as record:
+                record.write(f"{SOURCE_ID}:{path.name}\n")
 
     def test_a_healthy_host_passes(self):
         result = self.check("host")
@@ -643,6 +689,28 @@ esac
         self.host_log(99, NOW - HOUR)
         self.assert_fails(self.check("host", HOST_AGENCIES="0"), f"above {limit}")
         self.assertEqual(self.check("host", HOST_AGENCIES="1").returncode, 0)
+
+    def test_newest_closed_logs_missing_from_the_shipped_record_fail(self):
+        # Codex draft finding 2 on #390: the host compares its closed logs with what was shipped.
+        lines = self.shipped.read_text().splitlines()
+        self.shipped.write_text("".join(f"{line}\n" for line in lines[:-3]))  # 22, 23, 24
+        self.assert_fails(self.check("host"), "2 closed binary logs are not recorded as shipped")
+
+    def test_a_log_closed_less_than_20_minutes_ago_may_still_be_shipping(self):
+        self.host_log(25, NOW - 20 * 60, shipped=False)
+        self.host_log(26, NOW - 60)  # the one being written
+        self.assertEqual(self.check("host").returncode, 0)
+        self.host_log(25, NOW - 20 * 60 - 1, shipped=False)
+        self.assert_fails(self.check("host"), "1 closed binary logs are not recorded as shipped")
+
+    def test_logs_before_binlog_from_are_not_expected(self):
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000024\n")
+        self.shipped.write_text("")
+        self.assertEqual(self.check("host").returncode, 0)
+
+    def test_no_binlog_from_fails(self):
+        (self.chain_state / "binlog-from").unlink()
+        self.assert_fails(self.check("host"), "no binlog-from in the shipping state")
 
     def test_more_than_the_daily_volume_fails(self):
         gib = 1024**3
