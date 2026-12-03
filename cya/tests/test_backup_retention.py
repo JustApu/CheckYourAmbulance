@@ -478,6 +478,17 @@ class PruneTests(StoreCase):
         self.assertEqual(self.counts(result)["deleted"], "2")
         self.assertIn("--b2-hard-delete", self.lines("rclone-calls")[-1])
 
+    def test_deletes_only_what_it_listed_never_by_name_lookup(self):
+        # With --no-traverse, rclone's b2 backend reads each named object with a HEAD by
+        # name, which needs readFiles; the delete key has only listFiles and deleteFiles.
+        self.put("binlog/" + log_name(1, NOW - PRUNE_AGE - DAY))
+        result = self.prune()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (delete,) = [line for line in self.lines("rclone-calls") if " delete " in line]
+        self.assertNotIn("--no-traverse", delete.split())
+        self.assertIn("--files-from-raw", delete.split())
+        self.assertTrue(delete.endswith("backup:synthetic/agency/binlog/"))
+
     def test_deletes_oldest_first_in_batches_and_never_outside_binlog(self):
         ages = [PRUNE_AGE + (n * 7919 % 250) * 60 for n in range(250)]
         for number, age in enumerate(ages):
