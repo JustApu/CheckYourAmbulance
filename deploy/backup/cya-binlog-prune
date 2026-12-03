@@ -5,9 +5,10 @@
 #   cya-binlog-prune [--dry-run]
 #
 # A log's age is measured from the ship stamp in its object name, which cya-backup-binlog takes
-# after the log was closed, so it is later than every event in the log. Each run lists binlog/
-# once, then deletes every object at or past the threshold, oldest first, in batches; a run that
-# is interrupted or times out leaves only younger objects, and the next run deletes them. Deleting
+# after the log was closed, so it is later than every event in the log. Each run first lists
+# binlog/ to find what is due, then deletes every object at or past the threshold, oldest first,
+# in batches of 100, and each batch walks binlog/ again (below). A run that is interrupted or
+# times out leaves only younger objects, and the next run deletes them. Deleting
 # an object that is already gone is not an error, so a run can always be repeated. Nothing under
 # daily/ or monthly/ is touched: the key cannot reach them, and only binlog/ is listed.
 #
@@ -19,10 +20,13 @@
 #   delete under <prefix>/binlog/ only) as a native b2 remote with the same name as STORE's, so a
 #   delete removes the file version permanently and leaves no hidden copy (--b2-hard-delete).
 #
-# Each delete batch lists binlog/ and deletes the listed objects whose names are in the batch,
-# by the file IDs the listing returns. It does not look objects up by name (--no-traverse):
+# Each delete batch lists all of binlog/ and deletes the listed objects whose names are in the
+# batch, by the file IDs the listing returns. It does not look objects up by name (--no-traverse):
 # rclone's b2 backend reads an object it has not listed with a HEAD by name, which needs
-# readFiles, and the delete key must not be able to read the shipped logs.
+# readFiles, and the delete key must not be able to read the shipped logs. A run therefore walks
+# binlog/ once plus once per batch: at the sized maximum (about 25,000 objects, 1,500 due) that
+# is 16 walks, about 400 list calls. Whether that fits TimeoutStartSec=20min on B2 is not yet
+# measured; the #370 B2 rehearsal times a full-size run.
 set -euo pipefail
 # CYA_BACKUP_CONF, CYA_BACKUP_STATE and CYA_BACKUP_NOW (epoch seconds) exist only for the tests.
 conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
