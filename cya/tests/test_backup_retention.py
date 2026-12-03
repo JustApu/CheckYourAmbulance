@@ -1296,15 +1296,25 @@ class CycleTests(StoreCase):
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
 
     def test_no_database_starts_past_the_cycle_limit(self):
-        # The routing database always starts, however long the inventory took (the host saw a
-        # second boundary crossed before it); the agencies after it are past the limit.
-        result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="1", DUMP_SLEEP="2")
+        # Whole seconds: the inventory may take up to 2 s before the routing database starts
+        # (a 1 s limit was flaky on the test host); its 4 s dump puts the rest past the limit.
+        result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="3", DUMP_SLEEP="4")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.lines("dumped"), ["cya_synthetic"])
         for name in AGENCIES:
             self.assertIn(f"{name} not started: the cycle is past its", result.stderr)
         self.assertIn("succeeded=1 failed=0 skipped=3", self.summary(result))
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
+
+    def test_the_limit_applies_to_the_routing_database_too(self):
+        """Codex on #401: no database starts past the limit, the first included."""
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), [])
+        self.assertIn("cya_synthetic not started: the cycle is past its", result.stderr)
+        self.assertIn("succeeded=0 failed=0 skipped=4", self.summary(result))
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
 
     def test_a_held_upload_is_stopped_at_the_database_limit(self):
         """Codex follow-up on #401: the per-database bound covers the uploads, not only the dump.
