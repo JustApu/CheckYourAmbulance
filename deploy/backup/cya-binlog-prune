@@ -18,6 +18,11 @@
 #   PRUNE_RCLONE_CONFIG=<root-only rclone config>. That config holds the third B2 key (list and
 #   delete under <prefix>/binlog/ only) as a native b2 remote with the same name as STORE's, so a
 #   delete removes the file version permanently and leaves no hidden copy (--b2-hard-delete).
+#
+# Each delete batch lists binlog/ and deletes the listed objects whose names are in the batch,
+# by the file IDs the listing returns. It does not look objects up by name (--no-traverse):
+# rclone's b2 backend reads an object it has not listed with a HEAD by name, which needs
+# readFiles, and the delete key must not be able to read the shipped logs.
 set -euo pipefail
 # CYA_BACKUP_CONF, CYA_BACKUP_STATE and CYA_BACKUP_NOW (epoch seconds) exist only for the tests.
 conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
@@ -110,7 +115,7 @@ report() {
 if [ "$dry_run" -eq 0 ] && [ "$due" -gt 0 ]; then
   cut -d' ' -f2 "$work/due" | split -a 6 -l "$BATCH" - "$work/batch."
   for batch in "$work"/batch.*; do
-    if ! rc delete --files-from-raw "$batch" --no-traverse --b2-hard-delete "$binlog_dir"; then
+    if ! rc delete --files-from-raw "$batch" --b2-hard-delete "$binlog_dir"; then
       report
       echo "cya-binlog-prune: a delete batch failed; the next run retries what is left" >&2
       exit 1

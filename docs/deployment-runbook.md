@@ -1571,7 +1571,7 @@ Object names are as before. `cya-restore` lists the store recursively and matche
 | Binary-log delete | `listFiles`, `deleteFiles`, `<prefix>/binlog/` | `rclone-prune.conf` on the database host (`PRUNE_RCLONE_CONFIG`), root-owned `0600`; `cya-binlog-prune` refuses a config others can read | **`b2`** (native), so a delete is permanent |
 | Restore | `listFiles`, `readFiles` (listing includes versions), `<prefix>/` | the custodian's restore host only, never the database host | `s3` or `b2` |
 
-The prune key's remote has the same name as `STORE`'s (`backup`) and must be native B2, because through B2's S3 interface a delete only hides the object; `cya-binlog-prune` refuses any other type. Its basic shape:
+The prune key's remote has the same name as `STORE`'s (`backup`) and must be native B2, because through B2's S3 interface a delete only hides the object; `cya-binlog-prune` refuses any other type. The key needs no `readFiles`: each delete batch lists `binlog/` and deletes the listed objects by their file IDs. Looking objects up by name instead (rclone's `--no-traverse`) reads each one with a request that needs `readFiles` (rclone 1.60, the Ubuntu 26.04 package), so the script does not use it. Its basic shape:
 
 ```ini
 [backup]
