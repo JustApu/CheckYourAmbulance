@@ -6,7 +6,10 @@
 # Backs up the routing database (ROUTING_DATABASE), then every agency database the routing table
 # lists that exists on the server, in name order, one after another, each by its own
 # cya-backup-full run: its own fresh binary log, start marker, daily full and monthly copy. CLOSED
-# agencies are included while their database exists; dropping one and its backups is #336.
+# agencies are included while their database exists; dropping one and its backups is #336, so a
+# CLOSED agency without a database is only counted. Any other agency without a database is a
+# fault: it fails the run and, like an unreadable routing table, leaves the cycle without a
+# completion marker (Codex on #401).
 #
 # The shipping start (binlog-from) moves once, after the last database: to the earliest fresh
 # log among the databases whose upload succeeded (cya-backup-full --advance, which never moves it
@@ -54,7 +57,7 @@ inventory=1  # 0 once the set of databases is known to be incomplete
 # so no name is ever placed in a query.
 databases=("$ROUTING_DATABASE")
 if ! listed=$(mariadb -N --batch -e \
-  "SELECT database_name FROM \`$ROUTING_DATABASE\`.\`routing_agency\` ORDER BY database_name"); then
+  "SELECT database_name, state FROM \`$ROUTING_DATABASE\`.\`routing_agency\` ORDER BY database_name"); then
   echo "cya-backup-full-all: the routing table could not be read; only the routing database is backed up" >&2
   failed=1
   inventory=0
@@ -68,8 +71,8 @@ declare -A exists=()
 while IFS= read -r name; do
   [ -n "$name" ] && exists[$name]=1
 done <<<"$present"
-missing=0
-while IFS= read -r name; do
+missing=0 absent=0
+while IFS=$'\t' read -r name agency_state; do
   [ -n "$name" ] || continue
   if [[ ! "$name" =~ ^cyaa[0-9a-f]{32}$ ]]; then
     echo "cya-backup-full-all: the routing table names an invalid database; refused" >&2
@@ -77,8 +80,13 @@ while IFS= read -r name; do
     inventory=0
   elif [ -n "${exists[$name]:-}" ]; then
     databases+=("$name")
-  else
+  elif [ "$agency_state" = CLOSED ]; then
     missing=$((missing + 1))
+  else
+    echo "cya-backup-full-all: an agency that is not CLOSED has no database on this server" >&2
+    absent=$((absent + 1))
+    failed=1
+    inventory=0
   fi
 done <<<"$listed"
 
@@ -134,5 +142,5 @@ else
   echo "cya-backup-full-all: no full backup uploaded; the shipping start is unchanged" >&2
 fi
 echo "cya-backup-full-all: databases=${#databases[@]} succeeded=$ok failed=$bad" \
-  "agencies_without_database=$missing earliest=${earliest:-none}"
+  "closed_without_database=$missing open_without_database=$absent earliest=${earliest:-none}"
 exit "$failed"

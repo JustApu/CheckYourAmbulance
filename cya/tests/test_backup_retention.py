@@ -1149,7 +1149,7 @@ esac
 
 
 AGENCIES = ["cyaa" + letter * 32 for letter in "abc"]
-DROPPED = "cyaa" + "d" * 32  # listed by the routing table, but its database does not exist
+DROPPED = "cyaa" + "d" * 32  # a CLOSED agency whose database was dropped (#336)
 
 
 class CycleTests(StoreCase):
@@ -1157,7 +1157,9 @@ class CycleTests(StoreCase):
 
     def setUp(self):
         super().setUp()
-        (self.dir / "routing").write_text("".join(f"{name}\n" for name in [*AGENCIES, DROPPED]))
+        (self.dir / "routing").write_text(
+            "".join(f"{name}\tACTIVE\n" for name in AGENCIES) + f"{DROPPED}\tCLOSED\n"
+        )
         (self.dir / "schemata").write_text(
             "".join(f"{name}\n" for name in ["information_schema", "cya_synthetic", *AGENCIES])
         )
@@ -1183,13 +1185,16 @@ class CycleTests(StoreCase):
         # The earliest fresh log of the cycle: the routing database's, not agency c's.
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
         self.assertIn(
-            "databases=4 succeeded=4 failed=0 agencies_without_database=1 "
-            "earliest=mariadb-bin.000006",
+            "databases=4 succeeded=4 failed=0 closed_without_database=1 "
+            "open_without_database=0 earliest=mariadb-bin.000006",
             self.summary(result),
         )
         self.assertEqual(
             self.lines("routing-queries"),
-            ["SELECT database_name FROM `cya_synthetic`.`routing_agency` ORDER BY database_name"],
+            [
+                "SELECT database_name, state FROM `cya_synthetic`.`routing_agency` "
+                "ORDER BY database_name"
+            ],
         )
         self.assertFalse(list(self.state.glob("cycle.*")))  # the cycle's records are removed
 
@@ -1248,6 +1253,19 @@ class CycleTests(StoreCase):
         later = self.run_script("cya-backup-full", "--advance", "mariadb-bin.000002")
         self.assertEqual(later.returncode, 0, later.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
+
+    def test_an_open_agency_without_its_database_fails_closed(self):
+        """Codex on #401: only a CLOSED agency's database may be gone (#336). Any other's
+        absence fails the run and leaves the last complete inventory in force."""
+        missing = "cyaa" + "f" * 32
+        with (self.dir / "routing").open("a") as routing:
+            routing.write(f"{missing}\tSUSPENDED\n")
+        result = self.cycle()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("an agency that is not CLOSED has no database", result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("closed_without_database=1 open_without_database=1", self.summary(result))
 
     def test_no_agencies_backs_up_the_routing_database(self):
         (self.dir / "routing").write_text("")

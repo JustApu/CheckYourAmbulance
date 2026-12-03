@@ -44,7 +44,7 @@ case "$query" in
   SELECT\ 1\ FROM\ information_schema*) grep -q "'$(cat "$STUB_DIR/existing" 2>/dev/null)'" <<<"$query" && echo 1 ;;
   CREATE\ DATABASE*) echo "$query" >> "$STUB_DIR/created" ;;
   # cya-backup-full-all: the routing table's names (file routing) and the server's (schemata).
-  "SELECT database_name FROM"*)
+  "SELECT database_name, state FROM"*)
     [ -z "${ROUTING_FAIL:-}" ] || { echo "synthetic routing failure" >&2; exit 1; }
     echo "$query" >> "$STUB_DIR/routing-queries"
     cat "$STUB_DIR/routing" 2>/dev/null ;;
