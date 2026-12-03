@@ -2419,8 +2419,7 @@ from concealing the baseline configuration failures.
 Remaining: pin and test the production server/service launch; implement/review
 the deployment settings and app rate limits; configure the WebSocket proxy path
 and all three recurring jobs; test actual secret-file loading and rotation,
-service startup and timer recovery after host reboot, SSH/host/provider firewall
-exposure (IPv4/IPv6), clock/OS patching, public ACME issuance/renewal, alerts,
+service startup and timer recovery after host reboot, SSH and host-firewall exposure (IPv4/IPv6 where a global address exists), clock/OS patching, staging ACME renewal rehearsal (observe the next normal production renewal when due), alerts,
 log redaction, failure/recovery handling and actual cost/capacity. A complete
 concrete host profile and the [issue #6](https://github.com/JustApu/CheckYourAmbulance/issues/6) checklist remain required
 for issue completion and production use. (As of 2026-11-02 the server pin,
