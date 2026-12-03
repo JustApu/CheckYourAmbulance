@@ -1261,6 +1261,9 @@ class CycleTests(StoreCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.lines("dumped"), ["cya_synthetic"])
         self.assertIn("the routing table could not be read", result.stderr)
+        # A partial inventory is never complete: the check keeps the last complete one.
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("db-cya_synthetic", " ".join(self.cycle_keys()))
 
     def test_an_invalid_routing_row_is_refused(self):
         bad = "cyaa" + "A" * 32
@@ -1271,6 +1274,8 @@ class CycleTests(StoreCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.lines("dumped"), ["cya_synthetic", AGENCIES[0]])
         self.assertEqual(result.stderr.count("names an invalid database; refused"), 2)
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("no completion marker", result.stderr)
 
     def test_a_failed_marker_upload_leaves_no_completion_marker(self):
         result = self.cycle(RCLONE_UPLOAD_FAIL_MATCH=f".db-{AGENCIES[1]}")
@@ -1382,6 +1387,18 @@ class CycleCheckTests(HealthyStore):
         self.put("daily/" + full_name(NOW - 10 * DAY, self.AGENCY))
         self.put_cycle(NOW - HOUR, ["cya_synthetic", self.AGENCY])
         self.assert_fails(self.check(), f"{self.AGENCY}: ")
+
+    def test_an_incomplete_inventory_leaves_the_last_complete_one_in_force(self):
+        """Codex on #401: a cycle that could not read the routing table records no completion
+        marker, so an agency the last complete cycle expected is still checked."""
+        self.build()
+        self.put("daily/" + full_name(NOW - 2 * DAY, self.AGENCY))  # stale: 46 h old
+        self.put_cycle(NOW - 2 * HOUR, ["cya_synthetic", self.AGENCY])
+        self.put_cycle(NOW - HOUR, ["cya_synthetic"], complete=False)
+        result = self.check()
+        self.assert_fails(result, f"{self.AGENCY}: ")
+        self.assertIn("databases=2 ", result.stdout)
+        self.assertIn("incomplete_cycles=1", result.stdout)
 
     def test_a_dropped_databases_backups_are_counted_not_failed(self):
         self.build()

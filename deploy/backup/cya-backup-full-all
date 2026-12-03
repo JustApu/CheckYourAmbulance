@@ -18,7 +18,9 @@
 # daily/cycle-<source id>-<stamp>-<uuid>.db-<database> per database, then, only if all of those
 # uploaded, daily/cycle-<source id>-<stamp>-<uuid>.complete-<count>. The check trusts only a
 # cycle whose completion count matches its .db- markers, so a partial upload never shrinks the
-# expected set.
+# expected set. Nor does a partial inventory: if the routing table could not be read or named an
+# invalid database, the cycle backs up what it safely can but writes no completion marker, so
+# the check keeps expecting the previous complete cycle's databases (Codex on #401).
 #
 # A database that fails is reported and the cycle goes on with the rest. The run exits 1 if any
 # database failed, a marker upload failed, a routing row named an invalid database, or the
@@ -45,6 +47,7 @@ install -d -m 0700 "$state"
 cycle=$(mktemp -d "$state/cycle.XXXXXX")
 trap 'rm -rf "$cycle"' EXIT
 failed=0
+inventory=1  # 0 once the set of databases is known to be incomplete
 
 # The agency databases: the routing table's names, each checked against the pattern its check
 # constraint enforces, kept only if the database exists. Read as two lists and intersected here,
@@ -54,6 +57,7 @@ if ! listed=$(mariadb -N --batch -e \
   "SELECT database_name FROM \`$ROUTING_DATABASE\`.\`routing_agency\` ORDER BY database_name"); then
   echo "cya-backup-full-all: the routing table could not be read; only the routing database is backed up" >&2
   failed=1
+  inventory=0
   listed=
 fi
 if ! present=$(mariadb -N --batch -e "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA"); then
@@ -70,6 +74,7 @@ while IFS= read -r name; do
   if [[ ! "$name" =~ ^cyaa[0-9a-f]{32}$ ]]; then
     echo "cya-backup-full-all: the routing table names an invalid database; refused" >&2
     failed=1
+    inventory=0
   elif [ -n "${exists[$name]:-}" ]; then
     databases+=("$name")
   else
@@ -93,7 +98,9 @@ if [ "${STORE_TYPE:-ssh}" = rclone ]; then
       break
     fi
   done
-  if [ "$recorded" = 1 ] &&
+  if [ "$inventory" = 0 ]; then
+    echo "cya-backup-full-all: the routing table's databases are not all known; no completion marker" >&2
+  elif [ "$recorded" = 1 ] &&
     bash "$here/cya-backup-upload" "$cycle/empty" "daily/$id.complete-${#databases[@]}"; then
     echo "cya-backup-full-all: recorded $id expecting ${#databases[@]} databases"
   else
