@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly backup retention check (issue #370)
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

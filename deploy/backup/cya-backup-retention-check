@@ -1,0 +1,356 @@
+#!/usr/bin/python3 -I
+"""Read-only check that backup retention and pruning hold (SPEC 11.0.0 DEP-8, TEN-14; #370).
+
+    cya-backup-retention-check store [--config FILE]   # custodian's restore host, restore key
+    cya-backup-retention-check host  [--config FILE]   # database host, no store key
+
+Run hourly by cya-backup-retention-check(.timer) and cya-backup-retention-check-host(.timer).
+It changes nothing, in the store or on the host. It prints one line per failed condition and a
+summary of counts, and exits 1 if any condition failed (2 on a configuration error), so the
+unit's failure alerts through deploy/monitoring.
+
+The two halves run in different places because the database host holds no key that can read
+the store (DEP-7), and only the database host can see its own binary logs and routing table.
+
+store (config /etc/check-your-ambulance/backup/retention-check.conf: STORE, RCLONE_CONFIG with
+the read-only restore key, DATABASES = the database names whose fulls are expected) fails on:
+  - a binlog/ object whose ship stamp is 29 d 15 h old or more (the prune job has missed two runs;
+    the operator has until 30 days to prune by hand, as the runbook says);
+  - any hidden or older version under binlog/ (a delete that hid instead of deleting);
+  - more than 2 x (289 + MAX_SUPPORTED_AGENCIES) + MAX_BINLOG_GIB_PER_DAY logs shipped in the last
+    24 hours (the rehearsed ceiling; the host half applies the tighter count with N);
+  - for each database: no daily full, a gap of more than 30 h between daily fulls or since the
+    newest one, a broken log chain from the full a 28-day restore starts from, fewer than 30
+    daily fulls once the history is 31 days old, or a month in the last 12 without its monthly;
+  - any object that is not a backup object of a listed database (listed, never deleted).
+
+host (config backup.conf, with ROUTING_DATABASE) fails on:
+  - binlog_format other than ROW, binlog_expire_logs_seconds other than 2548800, or
+    max_binlog_size above 1 GiB;
+  - a closed binary log on the host last written 29 d 15 h ago or more;
+  - N, the agencies in the routing table that are not CLOSED, above MAX_SUPPORTED_AGENCIES;
+  - more than 2 x (289 + N) + MAX_BINLOG_GIB_PER_DAY logs, or more than MAX_BINLOG_GIB_PER_DAY GiB
+    of logs, written in the last 24 hours.
+
+MAX_SUPPORTED_AGENCIES and MAX_BINLOG_GIB_PER_DAY are cya.routing.capacity's; a test fails if the
+copies here differ. CYA_BACKUP_NOW (epoch seconds) overrides the clock, for the tests only.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+
+MAX_SUPPORTED_AGENCIES = 50
+MAX_BINLOG_GIB_PER_DAY = 50
+
+HOUR = 3600
+DAY = 24 * HOUR
+ALERT_AGE = 29 * DAY + 15 * HOUR
+PRUNE_AGE = 29 * DAY + 12 * HOUR  # cya-binlog-prune's threshold and binlog_expire_logs_seconds
+GUARANTEE = 28 * DAY  # point-in-time recovery is guaranteed for the last 28 days (DEP-8)
+MAX_FULL_GAP = 30 * HOUR  # 24 h between nightly runs plus the 6 h full-backup timeout
+DAILY_KEEP = 31 * DAY  # the daily/ lifecycle rule hides at 31 days
+DAILY_MINIMUM = 30
+MONTHS_KEPT = 12
+GIB = 1024**3
+
+STAMP = r"(?P<stamp>\d{8}T\d{6}\d{9})Z-[0-9a-f-]{36}"
+FULL = re.compile(
+    rf"^(?P<kind>daily|monthly)/full-(?P<db>[a-z][a-z0-9_]{{0,63}})-(?P<src>[0-9a-f]{{32}})-"
+    rf"{STAMP}\.sql\.gz\.gpg$"
+)
+LOG = re.compile(
+    rf"^binlog/binlog-(?P<src>[0-9a-f]{{32}})-(?P<base>[A-Za-z0-9._-]+)\.(?P<num>[0-9]+)--"
+    rf"{STAMP}\.gz\.gpg$"
+)
+NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+DEFAULT_CONFIG = {
+    "store": "/etc/check-your-ambulance/backup/retention-check.conf",
+    "host": "/etc/check-your-ambulance/backup/backup.conf",
+}
+
+
+class ConfigError(Exception):
+    pass
+
+
+def now():
+    override = os.environ.get("CYA_BACKUP_NOW")
+    return float(override) if override else datetime.now(UTC).timestamp()
+
+
+def read_config(path):
+    """KEY=VALUE lines, as the backup scripts' shell files hold them; quotes are stripped."""
+    values = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                values[key.strip()] = value.strip().strip("'\"")
+    except OSError as error:
+        raise ConfigError(f"cannot read {path} ({type(error).__name__})") from None
+    return values
+
+
+def require(config, key):
+    if not config.get(key):
+        raise ConfigError(f"{key} is not set")
+    return config[key]
+
+
+def stamp_seconds(stamp):
+    """The epoch seconds of a ship or backup stamp (YYYYMMDDTHHMMSS + nine digits), or None."""
+    try:
+        moment = datetime.strptime(stamp[:15], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return moment.timestamp() + int(stamp[15:]) / 1e9
+
+
+def month_of(seconds):
+    moment = datetime.fromtimestamp(seconds, UTC)
+    return moment.year * 12 + moment.month - 1
+
+
+def month_label(index):
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def days(seconds):
+    return f"{seconds / DAY:.2f} days"
+
+
+def run(command):
+    result = subprocess.run(command, capture_output=True, text=True, timeout=900)
+    if result.returncode != 0:
+        raise ConfigError(f"{command[0]} failed (exit {result.returncode})")
+    return result.stdout
+
+
+# ---- store ----------------------------------------------------------------------------------
+
+
+def rclone(config_path, *args):
+    return run(["rclone", "--config", config_path, *args])
+
+
+def versions_flag(config_path, remote):
+    for line in rclone(config_path, "listremotes", "--long").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == f"{remote}:":
+            flags = {"b2": "--b2-versions", "s3": "--s3-versions"}
+            if parts[1] in flags:
+                return flags[parts[1]]
+            raise ConfigError("the restore remote must be of type b2 or s3")
+    raise ConfigError("the restore config has no remote named in STORE")
+
+
+def check_store(config, at):
+    store = require(config, "STORE").rstrip("/")
+    config_path = require(config, "RCLONE_CONFIG")
+    databases = require(config, "DATABASES").split()
+    remote = store.partition(":")[0]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", remote) or ":" not in store:
+        raise ConfigError("STORE must be <remote>:<bucket>/<prefix>")
+    if not databases or not all(NAME.fullmatch(name) for name in databases):
+        raise ConfigError("DATABASES must list database names")
+    flag = versions_flag(config_path, remote)
+    current = rclone(config_path, "lsf", "--files-only", "--recursive", store).splitlines()
+    versions = rclone(
+        config_path, "lsf", "--files-only", "--recursive", flag, f"{store}/binlog/"
+    ).splitlines()
+    failures, unknown = [], []
+    fulls = {name: [] for name in databases}  # name -> [(kind, seconds, src)]
+    logs = {}  # src -> [(num, base, seconds)]
+    for key in current:
+        full, log = FULL.match(key), LOG.match(key)
+        match = full or log
+        seconds = stamp_seconds(match["stamp"]) if match else None
+        if seconds is None or (full and full["db"] not in fulls):
+            unknown.append(key)
+        elif seconds > at + 300:
+            failures.append(f"{key} is stamped in the future")
+        elif full:
+            fulls[full["db"]].append((full["kind"], seconds, full["src"]))
+        else:
+            logs.setdefault(log["src"], []).append((int(log["num"]), log["base"], seconds))
+    current_logs = {key[len("binlog/") :] for key in current if key.startswith("binlog/")}
+    hidden = [name for name in versions if name not in current_logs]
+    if hidden:
+        failures.append(f"{len(hidden)} hidden or older versions under binlog/ (not deleted)")
+    every_log = [entry for entries in logs.values() for entry in entries]
+    overdue = [at - seconds for _num, _base, seconds in every_log if at - seconds >= ALERT_AGE]
+    if overdue:
+        failures.append(
+            f"{len(overdue)} binlog/ objects are past 29 d 15 h (oldest {days(max(overdue))}); "
+            "prune them by hand before they reach 30 days"
+        )
+    shipped = sum(1 for _num, _base, seconds in every_log if at - seconds < DAY)
+    ceiling = 2 * (289 + MAX_SUPPORTED_AGENCIES) + MAX_BINLOG_GIB_PER_DAY
+    if shipped > ceiling:
+        failures.append(f"{shipped} logs shipped in 24 hours, above the rehearsed {ceiling}")
+    for name in databases:
+        failures.extend(check_database(name, fulls[name], logs, at))
+    for key in sorted(unknown):
+        failures.append(f"unknown object {key} (left in place)")
+    summary = (
+        f"objects={len(current)} logs={len(every_log)} shipped_24h={shipped} "
+        f"databases={len(databases)} unknown={len(unknown)} hidden={len(hidden)}"
+    )
+    return failures, summary
+
+
+def check_database(name, entries, logs, at):
+    failures = []
+    daily = sorted((seconds, src) for kind, seconds, src in entries if kind == "daily")
+    monthly = {month_of(seconds) for kind, seconds, _src in entries if kind == "monthly"}
+    if not daily:
+        return [f"{name}: no daily full backup"]
+    stamps = [seconds for seconds, _src in daily]
+    for earlier, later in zip(stamps, stamps[1:] + [at], strict=True):
+        if later - earlier > MAX_FULL_GAP:
+            end = "now" if later == at else "the next"
+            failures.append(
+                f"{name}: {(later - earlier) / HOUR:.1f} h between a daily full and {end}; "
+                "the 28-day guarantee has shrunk"
+            )
+    start = min(stamps + [seconds for _kind, seconds, _src in entries])
+    if at - start >= DAILY_KEEP:
+        kept = sum(1 for seconds in stamps if at - seconds < DAILY_KEEP)
+        if kept < DAILY_MINIMUM:
+            failures.append(f"{name}: {kept} daily fulls in 31 days, fewer than {DAILY_MINIMUM}")
+    this_month = month_of(at)
+    for month in range(max(month_of(start), this_month - MONTHS_KEPT + 1), this_month + 1):
+        if month == this_month and not any(month_of(s) == this_month for s in stamps):
+            continue  # this month's first full has not run yet
+        if month not in monthly:
+            failures.append(f"{name}: no monthly full for {month_label(month)}")
+    failures.extend(check_chain(name, daily, entries, logs, at))
+    return failures
+
+
+def check_chain(name, daily, entries, logs, at):
+    """The logs a 28-day restore needs are all present, from the full it would start from.
+
+    The full is the newest daily one at or before now - 28 days (or the oldest, while the store is
+    younger). A restore replays from the log its backup started, which was shipped after the
+    backup's stamp (the backup holds the shipping lock while it runs). Every log shipped before
+    that stamp precedes it, so the chain is shown whole when the source's logs are consecutive
+    from one shipped before the stamp through the newest. A source's first full has no earlier
+    log; while it is younger than the prune age nothing after it can have been pruned, so its
+    logs must be consecutive from the oldest.
+    """
+    eligible = [entry for entry in daily if entry[0] <= at - GUARANTEE]
+    stamp, src = eligible[-1] if eligible else daily[0]
+    chain = sorted(logs.get(src, []))
+    if not chain:
+        return [f"{name}: no binary logs for the full backup's source {src[:8]}"]
+    if len({base for _num, base, _s in chain}) != 1:
+        return [f"{name}: source {src[:8]} has logs under more than one name"]
+    numbers = [num for num, _base, _s in chain]
+    gaps = [b for a, b in zip(numbers, numbers[1:], strict=False) if b != a + 1]
+    if gaps:
+        return [f"{name}: the log chain of source {src[:8]} has {len(gaps)} gaps"]
+    before = any(seconds < stamp for _num, _base, seconds in chain)
+    first_full = not any(
+        seconds < stamp for _kind, seconds, other in entries if other == src
+    )
+    if not before and not (first_full and at - stamp < PRUNE_AGE):
+        return [
+            f"{name}: no log shipped before the full of {days(at - stamp)} ago remains, so its "
+            "chain cannot be shown complete"
+        ]
+    return []
+
+
+# ---- host -----------------------------------------------------------------------------------
+
+
+def mariadb(query):
+    return run(["mariadb", "--connect-timeout=10", "-N", "-B", "-e", query])
+
+
+def check_host(config, at):
+    routing = require(config, "ROUTING_DATABASE")
+    if not NAME.fullmatch(routing):
+        raise ConfigError("ROUTING_DATABASE is not a database name")
+    failures = []
+    fields = mariadb(
+        "SELECT @@binlog_format, @@binlog_expire_logs_seconds, @@max_binlog_size, "
+        "@@log_bin_basename"
+    ).rstrip("\n").split("\t")
+    if len(fields) != 4:
+        raise ConfigError("unexpected answer from MariaDB")
+    binlog_format, expire, size, basename = fields
+    if binlog_format != "ROW":
+        failures.append(f"binlog_format is {binlog_format}, not ROW")
+    if expire != str(PRUNE_AGE):
+        failures.append(f"binlog_expire_logs_seconds is {expire}, not {PRUNE_AGE}")
+    if not size.isdigit() or int(size) > GIB:
+        failures.append(f"max_binlog_size is {size}, above 1 GiB")
+    agencies = int(
+        mariadb(f"SELECT COUNT(*) FROM `{routing}`.`routing_agency` WHERE state <> 'CLOSED'")
+    )
+    if agencies > MAX_SUPPORTED_AGENCIES:
+        failures.append(
+            f"{agencies} agencies are not CLOSED, above the supported {MAX_SUPPORTED_AGENCIES}"
+        )
+    names = [line.split("\t")[0] for line in mariadb("SHOW BINARY LOGS").splitlines() if line]
+    directory = os.path.dirname(basename)
+    written = []  # (mtime, size) of every log; the last is the one being written
+    for log in names:
+        status = os.stat(os.path.join(directory, log))
+        written.append((status.st_mtime, status.st_size))
+    closed = written[:-1]
+    overdue = [at - mtime for mtime, _size in closed if at - mtime >= ALERT_AGE]
+    if overdue:
+        failures.append(
+            f"{len(overdue)} host binary logs were last written 29 d 15 h ago or more "
+            f"(oldest {days(max(overdue))}); MariaDB is not expiring them"
+        )
+    recent = [(mtime, size) for mtime, size in written if at - mtime < DAY]
+    limit = 2 * (289 + agencies) + MAX_BINLOG_GIB_PER_DAY
+    if len(recent) > limit:
+        failures.append(f"{len(recent)} binary logs written in 24 hours, above {limit}")
+    volume = sum(size for _mtime, size in recent)
+    if volume > MAX_BINLOG_GIB_PER_DAY * GIB:
+        failures.append(
+            f"{volume / GIB:.1f} GiB of binary logs in 24 hours, above {MAX_BINLOG_GIB_PER_DAY}"
+        )
+    summary = (
+        f"agencies={agencies} host_logs={len(names)} written_24h={len(recent)} "
+        f"gib_24h={volume / GIB:.2f}"
+    )
+    return failures, summary
+
+
+def main(argv):
+    if len(argv) not in (1, 3) or argv[0] not in DEFAULT_CONFIG or (
+        len(argv) == 3 and argv[1] != "--config"
+    ):
+        print("usage: cya-backup-retention-check store|host [--config FILE]", file=sys.stderr)
+        return 2
+    mode = argv[0]
+    path = argv[2] if len(argv) == 3 else DEFAULT_CONFIG[mode]
+    at = now()
+    try:
+        config = read_config(path)
+        failures, summary = (check_store if mode == "store" else check_host)(config, at)
+    except (ConfigError, OSError, ValueError, subprocess.SubprocessError) as error:
+        detail = str(error) if isinstance(error, ConfigError) else type(error).__name__
+        print(f"cya-backup-retention-check: {mode}: cannot check: {detail}", file=sys.stderr)
+        return 2
+    for failure in failures:
+        print(f"cya-backup-retention-check: {mode}: FAIL {failure}")
+    result = "FAIL" if failures else "ok"
+    print(f"cya-backup-retention-check: {mode}: {result} failures={len(failures)} {summary}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

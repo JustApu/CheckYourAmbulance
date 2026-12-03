@@ -6,6 +6,13 @@ log_bin_trust_function_creators = 1
 # Row-based binary logging: restoring one agency's database from shared binary logs (SPEC 9.0.0
 # TEN-13) and the restore rehearsals rely on it. MariaDB 11.8's default is MIXED.
 binlog_format = ROW
+# Binary logs leave the host within 30 days of being written (SPEC 11.0.0 DEP-8, TEN-14; issue
+# #370): at 29 days 12 hours, the age at which cya-binlog-prune deletes them from the store.
+# MariaDB purges at each rotation, which cya-backup-binlog forces every five minutes.
+binlog_expire_logs_seconds = 2548800
+# Rotate at 1 GiB (MariaDB's default, stated so the daily log count stays bounded: one more log
+# per GiB written). The retention check fails past 50 GiB a day (cya.routing.capacity).
+max_binlog_size = 1073741824
 # InnoDB's row cache. The 128 MiB default left a year of synthetic history I/O-bound in the
 # issue #7 rehearsal. Size it to the host: at least the database's size where memory allows, and
 # no more than about half of memory (1G suits the ~4 GB rehearsal hosts).

@@ -1,0 +1,10 @@
+[Unit]
+Description=Delete expired binary logs from the off-host store every hour (issue #370)
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -67,40 +67,77 @@ echo "$src -> $dest" >> "$STUB_DIR/uploads"
 [ -n "${RSYNC_FAIL:-}" ] && { echo "synthetic upload failure" >&2; exit 12; }
 mkdir -p "$STUB_DIR/store"; cp "$src" "$STUB_DIR/store/"
 """,
+    # The remote backup:synthetic/agency is the directory remote-store; a path under it keeps its
+    # prefix (daily/, monthly/, binlog/). RCLONE_UPLOAD_FAIL_MATCH fails only uploads whose
+    # destination contains it; the file hidden-versions lists extra names a versions listing
+    # shows; RCLONE_DELETE_FAIL_AFTER fails every delete call after that many have succeeded.
     "rclone": r"""#!/bin/bash
 args=("$@"); i=0
 printf '%s\n' "$*" >> "$STUB_DIR/rclone-calls"
 while [ "$i" -lt "${#args[@]}" ]; do
   case "${args[$i]}" in
     --config) i=$((i + 2)) ;;
-    copyto|lsf) command=${args[$i]}; i=$((i + 1)); break ;;
+    copyto|lsf|delete|listremotes) command=${args[$i]}; i=$((i + 1)); break ;;
     *) i=$((i + 1)) ;;
   esac
 done
-remaining=()
+remaining=(); recursive=""; versions=""; files_from=""
 while [ "$i" -lt "${#args[@]}" ]; do
   case "${args[$i]}" in
-    --no-check-dest) i=$((i + 1)) ;;
+    --no-check-dest|--files-only|--no-traverse|--b2-hard-delete|--long) i=$((i + 1)) ;;
+    --recursive) recursive=1; i=$((i + 1)) ;;
+    --b2-versions|--s3-versions) versions=1; i=$((i + 1)) ;;
     --retries) i=$((i + 2)) ;;
-    --files-only|--recursive) i=$((i + 1)) ;;
+    --files-from-raw) files_from=${args[$((i + 1))]}; i=$((i + 2)) ;;
     *) remaining+=("${args[$i]}"); i=$((i + 1)) ;;
   esac
 done
-if [ "$command" = lsf ]; then
-  [ -z "${RCLONE_LIST_FAIL:-}" ] || { echo "synthetic list failure" >&2; exit 3; }
-  for path in "$STUB_DIR/remote-store"/*; do [ -f "$path" ] && basename "$path"; done
-  [ -z "${RCLONE_LIST_EXTRA:-}" ] || printf '%s\n' "$RCLONE_LIST_EXTRA"
-  exit 0
-fi
+local_path() {  # backup:synthetic/agency/<rel> -> remote-store/<rel>
+  local rel=${1#*:}; rel=${rel#synthetic/agency}; rel=${rel#/}; rel=${rel%/}
+  echo "$STUB_DIR/remote-store${rel:+/$rel}"
+}
+case "$command" in
+  listremotes) echo "backup: ${RCLONE_REMOTE_TYPE:-s3}"; exit 0 ;;
+  lsf)
+    [ -z "${RCLONE_LIST_FAIL:-}" ] || { echo "synthetic list failure" >&2; exit 3; }
+    dir=$(local_path "${remaining[0]}")
+    if [ -d "$dir" ]; then
+      if [ -n "$recursive" ]; then
+        (cd "$dir" && find . -type f | sed 's#^\./##' | sort)
+      else
+        for path in "$dir"/*; do [ -f "$path" ] && basename "$path"; done
+      fi
+    fi
+    [ -z "$versions" ] || [ ! -f "$STUB_DIR/hidden-versions" ] || cat "$STUB_DIR/hidden-versions"
+    [ -z "${RCLONE_LIST_EXTRA:-}" ] || printf '%s\n' "$RCLONE_LIST_EXTRA"
+    exit 0
+    ;;
+  delete)
+    calls=$(( $(cat "$STUB_DIR/delete-count" 2>/dev/null || echo 0) + 1 ))
+    echo "$calls" > "$STUB_DIR/delete-count"
+    if [ -n "${RCLONE_DELETE_FAIL_AFTER:-}" ] && [ "$calls" -gt "$RCLONE_DELETE_FAIL_AFTER" ]; then
+      echo "synthetic delete failure" >&2; exit 6
+    fi
+    dir=$(local_path "${remaining[0]}")
+    while IFS= read -r name; do
+      echo "$name" >> "$STUB_DIR/deleted"
+      rm -f "$dir/$name"
+    done < "$files_from"
+    exit 0
+    ;;
+esac
 src=${remaining[0]} dest=${remaining[1]}
 [ -z "${RCLONE_FAIL:-}" ] || [ -n "${RCLONE_FAIL_AFTER_WRITE:-}" ] || {
   echo "synthetic transfer failure" >&2; exit 4;
 }
+if [ -n "${RCLONE_UPLOAD_FAIL_MATCH:-}" ] && [[ "$dest" == *"$RCLONE_UPLOAD_FAIL_MATCH"* ]]; then
+  echo "synthetic transfer failure" >&2; exit 4
+fi
 mkdir -p "$STUB_DIR/remote-store"
 if [[ "$src" == backup:* ]]; then
-  cp "$STUB_DIR/remote-store/${src##*/}" "$dest"
+  cp "$(local_path "$src")" "$dest"
 elif [[ "$dest" == backup:* ]]; then
-  cp "$src" "$STUB_DIR/remote-store/${dest##*/}"
+  target=$(local_path "$dest"); mkdir -p "$(dirname "$target")"; cp "$src" "$target"
 else
   echo "unexpected synthetic rclone path" >&2; exit 5
 fi
@@ -255,7 +292,7 @@ class FullBackupTests(BackupScriptCase):
         result = self.run_script("cya-backup-full")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
-        (uploaded,) = list((self.dir / "remote-store").iterdir())
+        (uploaded,) = list((self.dir / "remote-store" / "daily").iterdir())
         self.assertRegex(
             uploaded.name,
             (
@@ -348,13 +385,13 @@ class BinlogShippingTests(BackupScriptCase):
         failed = self.run_script("cya-backup-binlog", RCLONE_FAIL=1, RCLONE_FAIL_AFTER_WRITE=1)
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(self.lines(f"state/{SOURCE_ID}/shipped"), [])
-        (first_attempt,) = list((self.dir / "remote-store").iterdir())
+        (first_attempt,) = list((self.dir / "remote-store" / "binlog").iterdir())
         retried = self.run_script("cya-backup-binlog")
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.assertEqual(
             self.lines(f"state/{SOURCE_ID}/shipped"), [f"{SOURCE_ID}:mariadb-bin.000004"]
         )
-        attempts = list((self.dir / "remote-store").iterdir())
+        attempts = list((self.dir / "remote-store" / "binlog").iterdir())
         self.assertEqual(len(attempts), 2)  # uncertain first response did not overwrite its object
         self.assertNotEqual(attempts[0].name, attempts[1].name)
         uploaded = next(path for path in attempts if path != first_attempt)

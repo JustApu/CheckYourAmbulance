@@ -1,0 +1,686 @@
+"""Backup retention and pruning (issue #370; SPEC 11.0.0 DEP-8, TEN-14), offline.
+
+The store layout (daily/, monthly/, binlog/), cya-binlog-prune and cya-backup-retention-check run
+against the stand-ins of cya.tests.test_backup_scripts, with a test-only clock (CYA_BACKUP_NOW).
+"""
+
+import gzip
+import os
+import re
+import subprocess
+import sys
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from django.test import SimpleTestCase
+
+from cya.routing import capacity
+from cya.tests.test_backup_scripts import SCRIPTS, SOURCE_ID, BackupScriptCase
+
+HOUR = 3600
+DAY = 24 * HOUR
+PRUNE_AGE = 29 * DAY + 12 * HOUR
+ALERT_AGE = 29 * DAY + 15 * HOUR
+TEN_14 = 30 * DAY
+NOW = int(datetime(2026, 12, 15, 12, 0, tzinfo=UTC).timestamp())
+DEPLOY = SCRIPTS.parent
+
+
+def stamp(seconds, nanos=0):
+    moment = datetime.fromtimestamp(int(seconds), UTC)
+    return f"{moment:%Y%m%dT%H%M%S}{nanos:09d}"
+
+
+def log_name(number, seconds, source=SOURCE_ID, nanos=0):
+    return (
+        f"binlog-{source}-mariadb-bin.{number:06d}--{stamp(seconds, nanos)}Z-{uuid.uuid4()}.gz.gpg"
+    )
+
+
+def full_name(seconds, database="cya_synthetic", source=SOURCE_ID):
+    return f"full-{database}-{source}-{stamp(seconds)}Z-{uuid.uuid4()}.sql.gz.gpg"
+
+
+def position(log):
+    return f"-- CHANGE MASTER TO MASTER_LOG_FILE='{log}', MASTER_LOG_POS=344;\n"
+
+
+def utc(seconds):
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+class StoreCase(BackupScriptCase):
+    """An rclone store: backup:synthetic/agency is the directory remote-store."""
+
+    def setUp(self):
+        super().setUp()
+        self.prune_config = self.conf / "rclone-prune.conf"
+        self.prune_config.write_text("synthetic prune config\n")
+        self.prune_config.chmod(0o600)
+        (self.conf / "backup.conf").write_text(
+            f"DATABASE=cya_synthetic\nBACKUP_SOURCE_ID={SOURCE_ID}\n"
+            "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
+            f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
+            f"PRUNE_RCLONE_CONFIG={self.prune_config}\nROUTING_DATABASE=cya_routing\n"
+        )
+        (self.conf / "retention-check.conf").write_text(
+            f"STORE=backup:synthetic/agency\nRCLONE_CONFIG={self.conf / 'rclone.conf'}\n"
+            "DATABASES=cya_synthetic\n"
+        )
+        self.remote = self.dir / "remote-store"
+
+    def put(self, key, content="synthetic"):
+        path = self.remote / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(gzip.compress(content.encode()))
+        return key
+
+    def keys(self, prefix=""):
+        root = self.remote / prefix
+        if not root.exists():
+            return []
+        return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+
+
+class LayoutTests(StoreCase):
+    def test_a_full_backup_goes_to_daily_and_the_months_first_also_to_monthly(self):
+        result = self.run_script("cya-backup-full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (daily,) = self.keys("daily")
+        self.assertEqual(self.keys("monthly"), [daily])  # the same name under both prefixes
+        self.assertEqual(
+            (self.remote / "daily" / daily).read_bytes(),
+            (self.remote / "monthly" / daily).read_bytes(),
+        )
+        month = re.search(r"-(\d{6})\d{2}T", daily)[1]
+        self.assertEqual((self.chain_state / "monthly" / "cya_synthetic").read_text(), month + "\n")
+        # The month's later fulls go to daily/ only.
+        again = self.run_script("cya-backup-full")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(len(self.keys("daily")), 2)
+        self.assertEqual(self.keys("monthly"), [daily])
+        self.assertEqual(self.keys("binlog"), [])
+
+    def test_a_new_month_gets_a_monthly_copy(self):
+        self.chain_state.joinpath("monthly").mkdir()
+        (self.chain_state / "monthly" / "cya_synthetic").write_text("202001\n")
+        result = self.run_script("cya-backup-full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.keys("monthly")), 1)
+
+    def test_a_failed_monthly_upload_fails_the_run_and_is_retried_next_night(self):
+        failed = self.run_script("cya-backup-full", RCLONE_UPLOAD_FAIL_MATCH="/monthly/")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("monthly copy", failed.stderr)
+        # The daily backup itself succeeded and moved the shipping start; no marker was written.
+        self.assertEqual(len(self.keys("daily")), 1)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+        self.assertEqual(self.keys("monthly"), [])
+        self.assertFalse((self.chain_state / "monthly" / "cya_synthetic").exists())
+        retried = self.run_script("cya-backup-full")
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertEqual(len(self.keys("daily")), 2)
+        self.assertEqual(len(self.keys("monthly")), 1)
+        self.assertTrue((self.chain_state / "monthly" / "cya_synthetic").exists())
+
+    def test_the_upload_accepts_only_the_three_prefixes(self):
+        source = self.dir / "object"
+        source.write_text("x")
+        for name in ("other/x.gpg", "daily/sub/x.gpg", "../x.gpg", "daily/"):
+            with self.subTest(name):
+                result = self.run_script("cya-backup-upload", str(source), name)
+                self.assertEqual(result.returncode, 2)
+        (self.conf / "backup.conf").write_text("STORE=backup@store.example.test:\nRECIPIENT=K\n")
+        flat = self.run_script("cya-backup-upload", str(source), "daily/x.gpg")
+        self.assertEqual(flat.returncode, 2)  # the legacy SSH store stays flat
+
+    def test_restore_reads_the_prefixed_layout_with_the_default_listing(self):
+        self.binlog("mariadb-bin.000005", "log 5")
+        full = self.run_script("cya-backup-full", DUMP_POSITION=position("mariadb-bin.000005"))
+        self.assertEqual(full.returncode, 0, full.stderr)
+        for name in ("mariadb-bin.000006", "mariadb-bin.000007"):
+            self.binlog(name, f"log {name}")
+        (self.dir / "current").write_text("mariadb-bin.000007\n")
+        shipped = self.run_script("cya-backup-binlog")
+        self.assertEqual(shipped.returncode, 0, shipped.stderr)
+        self.assertEqual(len(self.keys("binlog")), 2)
+        (self.dir / "rclone-calls").unlink()
+        result = self.run_script(
+            "cya-restore",
+            "backup:synthetic/agency",
+            str(self.dir / "gnupg"),
+            "cya_synthetic",
+            "cya_restored",
+            "2099-01-01 00:00:00",
+            str(self.conf / "rclone.conf"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replay = self.args("binlog-args")
+        self.assertEqual(
+            [Path(p).name for p in replay if not p.startswith("--")],
+            ["mariadb-bin.000005", "mariadb-bin.000006"],
+        )
+        listing, *copies = self.lines("rclone-calls")
+        self.assertIn("lsf --files-only --recursive backup:synthetic/agency", listing)
+        self.assertNotIn("versions", listing)
+        self.assertEqual(len(copies), 3)  # one full (daily or monthly copy) and two logs
+        self.assertTrue(any("/binlog/" in line for line in copies))
+
+
+class PruneTests(StoreCase):
+    def prune(self, *args, now=NOW, **extra):
+        extra.setdefault("RCLONE_REMOTE_TYPE", "b2")
+        return self.run_script("cya-binlog-prune", *args, CYA_BACKUP_NOW=now, **extra)
+
+    def counts(self, result):
+        return dict(re.findall(r"(\w+)=(\d+)", result.stdout.strip().splitlines()[-1]))
+
+    def test_the_threshold_is_29_days_12_hours_to_the_second(self):
+        due = self.put("binlog/" + log_name(1, NOW - PRUNE_AGE))
+        older = self.put("binlog/" + log_name(2, NOW - PRUNE_AGE - DAY))
+        young = self.put("binlog/" + log_name(3, NOW - PRUNE_AGE + 1))
+        just_young = self.put("binlog/" + log_name(4, NOW - PRUNE_AGE, nanos=1))
+        result = self.prune()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.keys("binlog"), sorted(k[len("binlog/") :] for k in (young, just_young))
+        )
+        self.assertEqual(self.lines("deleted"), [older[7:], due[7:]])  # oldest first
+        self.assertEqual(self.counts(result)["deleted"], "2")
+        self.assertIn("--b2-hard-delete", self.lines("rclone-calls")[-1])
+
+    def test_deletes_oldest_first_in_batches_and_never_outside_binlog(self):
+        ages = [PRUNE_AGE + (n * 7919 % 250) * 60 for n in range(250)]
+        for number, age in enumerate(ages):
+            self.put("binlog/" + log_name(number, NOW - age))
+        self.put("daily/" + full_name(NOW - 40 * DAY))
+        self.put("monthly/" + full_name(NOW - 40 * DAY))
+        result = self.prune()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        deleted = self.lines("deleted")
+        self.assertEqual(len(deleted), 250)
+        stamps = [re.search(r"--(\d{8}T\d{15})Z", name)[1] for name in deleted]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertEqual(self.lines("delete-count"), ["3"])  # 100, 100 and 50
+        self.assertEqual(self.keys("binlog"), [])
+        self.assertEqual(len(self.keys("daily")) + len(self.keys("monthly")), 2)
+        listing = next(line for line in self.lines("rclone-calls") if " lsf " in line)
+        self.assertTrue(listing.endswith("backup:synthetic/agency/binlog/"))
+
+    def test_an_interrupted_run_is_finished_by_the_next(self):
+        for number in range(250):
+            self.put("binlog/" + log_name(number, NOW - PRUNE_AGE - number * 60))
+        failed = self.prune(RCLONE_DELETE_FAIL_AFTER=1)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("next run retries", failed.stderr)
+        self.assertEqual(self.counts(failed)["deleted"], "100")
+        self.assertEqual(len(self.keys("binlog")), 150)
+        # The oldest went first: what is left is the youngest of what was due.
+        left = sorted(int(re.search(r"\.(\d{6})--", k)[1]) for k in self.keys("binlog"))
+        self.assertEqual(left, list(range(150)))
+        (self.dir / "delete-count").unlink()
+        retried = self.prune()
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertEqual(self.keys("binlog"), [])
+        again = self.prune()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(self.counts(again)["due"], "0")
+
+    def test_names_that_do_not_parse_are_kept_and_fail_the_run(self):
+        self.put("binlog/" + log_name(1, NOW - 40 * DAY))
+        bad = [
+            "binlog/binlog-mariadb-bin.000001.gz.gpg",
+            "binlog/" + log_name(2, NOW - 40 * DAY).replace("--2026", "--2026x"),
+            "binlog/binlog-" + SOURCE_ID + "-mariadb-bin.000003--20261301T000000000000000Z-"
+            "00000000-0000-4000-8000-000000000000.gz.gpg",
+            "binlog/nested/" + log_name(4, NOW - 40 * DAY),
+        ]
+        for key in bad:
+            self.put(key)
+        result = self.prune()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("4 names under binlog/ are not shipped logs", result.stderr)
+        self.assertEqual(self.counts(result)["deleted"], "1")
+        self.assertEqual(self.keys("binlog"), sorted(k[len("binlog/") :] for k in bad))
+
+    def test_a_dry_run_deletes_nothing(self):
+        for number in range(3):
+            self.put("binlog/" + log_name(number, NOW - 40 * DAY))
+        result = self.prune("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            {k: self.counts(result)[k] for k in ("due", "deleted", "dry_run")},
+            {"due": "3", "deleted": "0", "dry_run": "1"},
+        )
+        self.assertEqual(len(self.keys("binlog")), 3)
+        self.assertFalse(any(" delete " in line for line in self.lines("rclone-calls")))
+
+    def test_it_logs_counts_and_time_only(self):
+        name = self.put("binlog/" + log_name(1, NOW - 40 * DAY))
+        result = self.prune()
+        self.assertRegex(
+            result.stdout,
+            r"^cya-binlog-prune: listed=1 due=1 deleted=1 refused=0 dry_run=0 seconds=\d+\n$",
+        )
+        self.assertNotIn(name[7:20], result.stdout + result.stderr)
+
+    def test_refusals_delete_nothing(self):
+        self.put("binlog/" + log_name(1, NOW - 40 * DAY))
+        self.assertEqual(self.prune("--force").returncode, 2)
+        # Through B2's S3 interface a delete only hides: refused before listing.
+        s3 = self.prune(RCLONE_REMOTE_TYPE="s3")
+        self.assertEqual(s3.returncode, 1)
+        self.assertIn("native b2 remote", s3.stderr)
+        self.prune_config.chmod(0o640)
+        shared = self.prune()
+        self.assertEqual(shared.returncode, 1)
+        self.assertIn("readable only by its owner", shared.stderr)
+        self.prune_config.chmod(0o600)
+        config = (self.conf / "backup.conf").read_text()
+        (self.conf / "backup.conf").write_text(
+            config.replace("STORE_TYPE=rclone", "STORE_TYPE=ssh")
+        )
+        self.assertEqual(self.prune().returncode, 2)
+        (self.conf / "backup.conf").write_text(
+            "\n".join(line for line in config.splitlines() if "PRUNE_" not in line) + "\n"
+        )
+        self.assertNotEqual(self.prune().returncode, 0)
+        self.assertFalse(any(" lsf " in line for line in self.lines("rclone-calls")))
+        self.assertEqual(len(self.keys("binlog")), 1)
+
+    def test_a_dropped_agencys_logs_are_gone_well_inside_30_days(self):
+        """TEN-14: logs holding a dropped agency's data, under the hourly timer's worst case."""
+        shipped = NOW - 3 * DAY  # the last log with the agency's data
+        self.put("binlog/" + log_name(10, shipped))
+        self.put("binlog/" + log_name(11, shipped + 2 * HOUR))
+        before = self.prune(now=shipped + PRUNE_AGE - 1)
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.assertEqual(len(self.keys("binlog")), 2)  # not yet due: still needed for 28 days
+        # The first run after the threshold starts at most 61 minutes later and must finish in
+        # 20; a run that times out is followed by another 61 + 20 minutes.
+        latest_run = shipped + PRUNE_AGE + 61 * 60
+        self.assertLess(latest_run + 20 * 60, shipped + 29 * DAY + 13 * HOUR + 22 * 60)
+        self.assertLess(latest_run + (20 + 61 + 20) * 60, shipped + ALERT_AGE)
+        self.assertLess(shipped + ALERT_AGE, shipped + TEN_14)
+        run = self.prune(now=latest_run)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(self.keys("binlog")), 1)  # the later log is 2 hours younger
+        self.assertEqual(self.prune(now=shipped + 2 * HOUR + PRUNE_AGE).returncode, 0)
+        self.assertEqual(self.keys("binlog"), [])
+
+
+class HealthyStore(StoreCase):
+    """A store as an hour-by-hour history leaves it: daily fulls, monthly copies and logs."""
+
+    DAYS = 45
+
+    def build(self, now=NOW, full_ages=None, log_every=HOUR):
+        """Daily fulls at 02:40 for 31 days, monthly copies back to DAYS, logs hourly."""
+        today = (now // DAY) * DAY + 2 * HOUR + 40 * 60
+        if today > now:
+            today -= DAY
+        if full_ages is None:
+            full_stamps = [today - n * DAY for n in range(self.DAYS)]
+        else:
+            full_stamps = [now - age for age in full_ages]
+        months = {}
+        for seconds in sorted(full_stamps):
+            month = datetime.fromtimestamp(seconds, UTC).strftime("%Y%m")
+            months.setdefault(month, seconds)
+            if now - seconds < 31 * DAY:
+                self.put("daily/" + full_name(seconds))
+        for seconds in months.values():
+            self.put("monthly/" + full_name(seconds))
+        number = 1000
+        seconds = now - PRUNE_AGE + 60
+        while seconds < now:
+            self.put("binlog/" + log_name(number, seconds))
+            number += 1
+            seconds += log_every
+        return full_stamps
+
+    def check(self, mode="store", now=NOW, **extra):
+        config = self.conf / ("retention-check.conf" if mode == "store" else "backup.conf")
+        env = {**self.env, "CYA_BACKUP_NOW": str(now), **extra}
+        return subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(SCRIPTS / "cya-backup-retention-check"),
+                mode,
+                "--config",
+                str(config),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    def assert_fails(self, result, message):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(message, result.stdout)
+
+
+class StoreCheckTests(HealthyStore):
+    def test_a_healthy_store_passes_and_nothing_is_changed(self):
+        self.build()
+        before = self.keys()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("store: ok failures=0", result.stdout)
+        self.assertEqual(self.keys(), before)
+        calls = self.lines("rclone-calls")
+        self.assertFalse(any(" delete " in f" {line} " or "copyto" in line for line in calls))
+        self.assertTrue(any("--s3-versions" in line for line in calls))  # the restore key's remote
+
+    def test_a_log_at_29_days_15_hours_fails(self):
+        self.build()
+        self.put("binlog/" + log_name(999, NOW - ALERT_AGE + 1))
+        self.assertEqual(self.check().returncode, 0)
+        self.put("binlog/" + log_name(998, NOW - ALERT_AGE))
+        self.assert_fails(self.check(), "1 binlog/ objects are past 29 d 15 h")
+
+    def test_a_hidden_version_under_binlog_fails(self):
+        self.build()
+        (self.dir / "hidden-versions").write_text(
+            log_name(5, NOW - DAY).replace(".gz.gpg", "-v2026-12-01-000000-000.gz.gpg") + "\n"
+        )
+        self.assert_fails(self.check(), "1 hidden or older versions under binlog/")
+
+    def test_a_gap_in_the_log_chain_fails(self):
+        self.build()
+        victim = next(k for k in self.keys("binlog") if ".001100--" in k)
+        (self.remote / "binlog" / victim).unlink()
+        self.assert_fails(self.check(), "has 1 gaps")
+
+    def test_a_chain_that_no_longer_reaches_back_to_its_full_fails(self):
+        full_stamps = self.build()
+        start = stamp(max(s for s in full_stamps if s <= NOW - 28 * DAY))
+        for key in self.keys("binlog"):
+            if key.split("--")[1][:24] < start:  # shipped before the full: as if pruned early
+                (self.remote / "binlog" / key).unlink()
+        self.assert_fails(self.check(), "chain cannot be shown complete")
+
+    def test_a_young_store_passes_from_its_first_full(self):
+        now = NOW
+        first = now - 2 * DAY - HOUR
+        self.put("daily/" + full_name(first))
+        self.put("daily/" + full_name(first + DAY))
+        self.put("daily/" + full_name(first + 2 * DAY))
+        self.put("monthly/" + full_name(first))
+        for n, seconds in enumerate(range(first + 600, now, HOUR)):
+            self.put("binlog/" + log_name(100 + n, seconds))
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_more_than_30_hours_between_daily_fulls_fails(self):
+        self.build(full_ages=[2 * HOUR + n * DAY for n in range(45) if n != 10])
+        self.assert_fails(self.check(), "48.0 h between a daily full and the next")
+
+    def test_30_hours_since_the_newest_full_fails(self):
+        self.build(full_ages=[30 * HOUR + 1 + n * DAY for n in range(45)])
+        self.assert_fails(self.check(), "between a daily full and now")
+
+    def test_exactly_30_hours_between_fulls_passes(self):
+        ages = [2 * HOUR + n * DAY for n in range(45)]
+        ages[5] -= 6 * HOUR  # 30 h after the one before, 18 h before the next
+        self.build(full_ages=ages)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_too_many_logs_in_24_hours_fails(self):
+        self.build(log_every=DAY)  # a sparse but consecutive history...
+        ceiling = 2 * (289 + capacity.MAX_SUPPORTED_AGENCIES) + capacity.MAX_BINLOG_GIB_PER_DAY
+        first = 5000
+        for n in range(ceiling + 1):
+            self.put("binlog/" + log_name(first + n, NOW - DAY + 60 + n * 60))
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(
+            result.stdout, rf"\d+ logs shipped in 24 hours, above the rehearsed {ceiling}"
+        )
+
+    def test_a_missing_monthly_fails(self):
+        self.build()
+        november = next(k for k in self.keys("monthly") if "-202611" in k)
+        (self.remote / "monthly" / november).unlink()
+        self.assert_fails(self.check(), "cya_synthetic: no monthly full for 2026-11")
+
+    def test_fewer_than_30_dailies_once_31_days_old_fails(self):
+        self.build()
+        for key in self.keys("daily")[:3]:  # the three oldest, so no gap opens
+            (self.remote / "daily" / key).unlink()
+        self.assert_fails(self.check(), "daily fulls in 31 days, fewer than 30")
+
+    def test_unknown_objects_are_listed_and_left(self):
+        self.build()
+        unknown = [
+            self.put("notes.txt"),
+            self.put("daily/" + full_name(NOW - DAY, database="cya_other")),
+            self.put("binlog/binlog-mariadb-bin.000001.gz.gpg"),
+            self.put("archive/" + full_name(NOW - DAY)),
+        ]
+        result = self.check()
+        for key in unknown:
+            self.assertIn(f"FAIL unknown object {key} (left in place)", result.stdout)
+            self.assertTrue((self.remote / key).exists())
+        self.assertEqual(result.returncode, 1)
+
+    def test_a_stamp_in_the_future_fails(self):
+        self.build()
+        self.put("binlog/" + log_name(99999, NOW + DAY))
+        self.assert_fails(self.check(), "is stamped in the future")
+
+    def test_a_configuration_error_is_not_a_pass(self):
+        self.build()
+        (self.conf / "retention-check.conf").write_text("STORE=backup:synthetic/agency\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("RCLONE_CONFIG is not set", result.stderr)
+        usage = subprocess.run(
+            [sys.executable, "-I", str(SCRIPTS / "cya-backup-retention-check"), "both"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(usage.returncode, 2)
+
+
+class TwentyEightDayBoundaryTests(HealthyStore):
+    """DEP-8: any instant in the last 28 days restores while the nightly fulls succeed."""
+
+    def history(self, start_age):
+        """A full whose dump started start_age ago and took 6 h, then nightly fulls to now."""
+        start = NOW - start_age
+        stamp_e = start + 6 * HOUR  # the backup holds the shipping lock until it is stamped
+        logs = []
+        # Logs shipped before the backup started (it flushes at its start: 000100 begins there).
+        for number, seconds in ((97, start - 7 * HOUR), (98, start - 4 * HOUR), (99, start - 300)):
+            logs.append((number, seconds))
+        seconds, number = stamp_e + 60, 100
+        while seconds < NOW:
+            logs.append((number, seconds))
+            number, seconds = number + 1, seconds + (300 if number < 110 else 6 * HOUR)
+        for number, seconds in logs:
+            self.put("binlog/" + log_name(number, seconds), f"log mariadb-bin.{number:06d}")
+        later = [NOW - 28 * DAY + 60 + n * DAY for n in range(28)]
+        stamps = [stamp_e, *later]
+        content = position("mariadb-bin.000100") + "CREATE TABLE boundary_full (id int);\n"
+        self.put("daily/" + full_name(stamp_e), content)
+        self.put("monthly/" + full_name(stamp_e), content)
+        for seconds in later:
+            self.put("daily/" + full_name(seconds), position("mariadb-bin.000999"))
+        month = datetime.fromtimestamp(NOW, UTC).strftime("%Y%m")
+        first_this_month = min(
+            s for s in stamps if f"{datetime.fromtimestamp(s, UTC):%Y%m}" == month
+        )
+        self.put("monthly/" + full_name(first_this_month))
+        return stamp_e
+
+    def test_a_target_exactly_28_days_old_restores_after_the_latest_prune(self):
+        self.history(29 * DAY + 6 * HOUR)  # 24 h + the 6 h timeout before the target
+        target = NOW - 28 * DAY
+        pruned = self.run_script(
+            "cya-binlog-prune", CYA_BACKUP_NOW=NOW + HOUR, RCLONE_REMOTE_TYPE="b2"
+        )
+        self.assertEqual(pruned.returncode, 0, pruned.stderr)
+        (deleted,) = self.lines("deleted")  # 000098, 29 d 10 h old, is still kept
+        self.assertTrue(deleted.startswith(f"binlog-{SOURCE_ID}-mariadb-bin.000097--"))
+        checked = self.check()
+        self.assertEqual(checked.returncode, 0, checked.stdout)
+        result = self.run_script(
+            "cya-restore",
+            "backup:synthetic/agency",
+            str(self.dir / "gnupg"),
+            "cya_synthetic",
+            "cya_restored",
+            utc(target),
+            str(self.conf / "rclone.conf"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = sorted(p for p in self.dir.iterdir() if p.name.startswith("loaded.cya_restored"))
+        self.assertIn("boundary_full", loaded[0].read_text())
+        replay = [Path(p).name for p in self.args("binlog-args") if not p.startswith("--")]
+        self.assertEqual(replay[0], "mariadb-bin.000100")  # from the full's own log, unbroken
+        self.assertIn(f"--stop-datetime={utc(target)}", self.args("binlog-args"))
+
+    def test_a_full_started_past_the_bound_is_reported(self):
+        self.history(29 * DAY + 13 * HOUR)
+        self.assert_fails(self.check(), "h between a daily full and the next")
+
+
+class HostCheckTests(HealthyStore):
+    STUB = r"""#!/bin/bash
+query=""
+while [ $# -gt 0 ]; do case "$1" in -e) query=$2; shift ;; esac; shift; done
+case "$query" in
+  "SELECT @@binlog_format"*) printf '%s\t%s\t%s\t%s\n' "${HOST_FORMAT:-ROW}" \
+    "${HOST_EXPIRE:-2548800}" "${HOST_SIZE:-1073741824}" "$STUB_DIR/binlogs/mariadb-bin" ;;
+  "SELECT COUNT(*) FROM \`cya_routing\`.\`routing_agency\` WHERE state <> 'CLOSED'")
+    echo "${HOST_AGENCIES:-1}" ;;
+  "SHOW BINARY LOGS") for f in $(ls "$STUB_DIR/binlogs" | sort); do printf '%s\t9\n' "$f"; done ;;
+  *) echo "unexpected query" >&2; exit 1 ;;
+esac
+"""
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "bin" / "mariadb").write_text(self.STUB)
+        for number in range(1, 25):
+            self.host_log(number, NOW - (25 - number) * HOUR)
+
+    def host_log(self, number, mtime, size=None):
+        path = self.dir / "binlogs" / f"mariadb-bin.{number:06d}"
+        path.write_text("binary log")
+        if size is not None:
+            os.truncate(path, size)
+        os.utime(path, (mtime, mtime))
+
+    def test_a_healthy_host_passes(self):
+        result = self.check("host")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The oldest of the 24 was written exactly 24 hours ago, so it is outside the window.
+        self.assertIn("host: ok failures=0 agencies=1 host_logs=24 written_24h=23", result.stdout)
+
+    def test_server_settings_must_match_the_template(self):
+        cases = {
+            "binlog_format is MIXED, not ROW": {"HOST_FORMAT": "MIXED"},
+            "binlog_expire_logs_seconds is 0, not 2548800": {"HOST_EXPIRE": "0"},
+            "max_binlog_size is 2147483648, above 1 GiB": {"HOST_SIZE": "2147483648"},
+        }
+        for message, extra in cases.items():
+            with self.subTest(message):
+                self.assert_fails(self.check("host", **extra), message)
+
+    def test_more_agencies_than_the_cap_fails(self):
+        cap = capacity.MAX_SUPPORTED_AGENCIES
+        self.assertEqual(self.check("host", HOST_AGENCIES=str(cap)).returncode, 0)
+        self.assert_fails(
+            self.check("host", HOST_AGENCIES=str(cap + 1)),
+            f"{cap + 1} agencies are not CLOSED, above the supported {cap}",
+        )
+
+    def test_a_host_log_at_29_days_15_hours_fails(self):
+        self.host_log(0, NOW - ALERT_AGE + 1)
+        self.assertEqual(self.check("host").returncode, 0)
+        self.host_log(0, NOW - ALERT_AGE)
+        self.assert_fails(self.check("host"), "1 host binary logs were last written 29 d 15 h")
+
+    def test_the_current_log_is_never_counted_as_old(self):
+        for path in (self.dir / "binlogs").iterdir():
+            path.unlink()
+        self.host_log(1, NOW - 40 * DAY)  # the only log is the one being written
+        self.assertEqual(self.check("host").returncode, 0)
+
+    def test_the_daily_log_count_follows_the_agency_count(self):
+        limit = 2 * (289 + 0) + capacity.MAX_BINLOG_GIB_PER_DAY
+        for number in range(100, 100 + limit - 23):  # with the 23 recent ones: exactly the limit
+            self.host_log(number, NOW - HOUR)
+        self.assertEqual(self.check("host", HOST_AGENCIES="0").returncode, 0)
+        self.host_log(99, NOW - HOUR)
+        self.assert_fails(self.check("host", HOST_AGENCIES="0"), f"above {limit}")
+        self.assertEqual(self.check("host", HOST_AGENCIES="1").returncode, 0)
+
+    def test_more_than_the_daily_volume_fails(self):
+        gib = 1024**3
+        self.host_log(30, NOW - HOUR, size=capacity.MAX_BINLOG_GIB_PER_DAY * gib + 1)
+        self.assert_fails(self.check("host"), "GiB of binary logs in 24 hours, above 50")
+
+
+class ConstantTests(SimpleTestCase):
+    def test_the_check_carries_the_capacity_modules_limits(self):
+        text = (SCRIPTS / "cya-backup-retention-check").read_text()
+        for name in ("MAX_SUPPORTED_AGENCIES", "MAX_BINLOG_GIB_PER_DAY"):
+            with self.subTest(name):
+                (value,) = re.findall(rf"^{name} = (\d+)$", text, re.MULTILINE)
+                self.assertEqual(int(value), getattr(capacity, name))
+        self.assertEqual(capacity.MAX_SUPPORTED_AGENCIES, 50)
+        self.assertEqual(capacity.MAX_BINLOG_GIB_PER_DAY, 50)
+
+    def test_the_host_and_store_thresholds_agree_and_fit_ten_14(self):
+        prune = (SCRIPTS / "cya-binlog-prune").read_text()
+        (threshold,) = re.findall(r"^THRESHOLD_SECONDS=(\d+)$", prune, re.MULTILINE)
+        cnf = (DEPLOY / "rocky9" / "mariadb-cya.cnf").read_text()
+        settings = dict(re.findall(r"^(\w+) = (\S+)$", cnf, re.MULTILINE))
+        self.assertEqual(int(threshold), PRUNE_AGE)
+        self.assertEqual(settings["binlog_expire_logs_seconds"], str(PRUNE_AGE))
+        self.assertEqual(settings["max_binlog_size"], str(1024**3))
+        self.assertEqual(settings["binlog_format"], "ROW")
+        # The 28-day guarantee needs logs up to 29 d 6 h old: a 6 h margin to the prune age.
+        self.assertEqual(PRUNE_AGE - (28 * DAY + 24 * HOUR + 6 * HOUR), 6 * HOUR)
+        self.assertLess(PRUNE_AGE + (61 + 20) * 2 * 60, ALERT_AGE)
+        self.assertLess(ALERT_AGE, TEN_14)
+
+    def test_the_units(self):
+        def settings(name):
+            found = {}
+            for line in (SCRIPTS / name).read_text().splitlines():
+                if "=" in line and not line.startswith("#"):
+                    key, _, value = line.partition("=")
+                    found[key] = value
+            return found
+
+        prune = settings("cya-binlog-prune.service")
+        self.assertEqual(
+            (prune["Type"], prune["TimeoutStartSec"], prune["ExecStart"]),
+            ("oneshot", "20min", "/usr/local/sbin/cya-binlog-prune"),
+        )
+        for timer in (
+            "cya-binlog-prune.timer",
+            "cya-backup-retention-check.timer",
+            "cya-backup-retention-check-host.timer",
+        ):
+            with self.subTest(timer):
+                values = settings(timer)
+                self.assertEqual(
+                    (values["OnCalendar"], values["AccuracySec"], values["Persistent"]),
+                    ("hourly", "1min", "true"),
+                )
+        self.assertTrue(
+            settings("cya-backup-retention-check.service")["ExecStart"].endswith(" store")
+        )
+        self.assertTrue(
+            settings("cya-backup-retention-check-host.service")["ExecStart"].endswith(" host")
+        )

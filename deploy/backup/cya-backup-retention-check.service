@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Your Ambulance: off-host store retention check, read-only (DEP-8; issue #370)
+# On the custodian's always-on restore host, with the read-only restore key. Never on the
+# database host, which holds no read key (DEP-7).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cya-backup-retention-check store
+TimeoutStartSec=20min

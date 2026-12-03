@@ -7,7 +7,8 @@ set -euo pipefail
 source_file=$1
 object_name=$2
 [[ -f "$source_file" ]] || { echo "cya-backup-upload: source file is missing" >&2; exit 1; }
-[[ "$object_name" =~ ^[a-zA-Z0-9._-]+$ ]] || {
+# An rclone store keeps each kind under its own prefix (issue #370): daily/, monthly/, binlog/.
+[[ "$object_name" =~ ^((daily|monthly|binlog)/)?[a-zA-Z0-9._-]+$ && "$object_name" != *..* ]] || {
   echo "cya-backup-upload: invalid object name" >&2
   exit 2
 }
@@ -19,6 +20,8 @@ conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
 
 case ${STORE_TYPE:-ssh} in
   ssh)
+    # The legacy SSH store is flat: rsync names the copy after the file.
+    [[ "$object_name" != */* ]] || { echo "cya-backup-upload: invalid object name" >&2; exit 2; }
     ssh_cmd="ssh -i $conf/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$conf/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
     rsync -a -e "$ssh_cmd" "$source_file" "$STORE"
     ;;

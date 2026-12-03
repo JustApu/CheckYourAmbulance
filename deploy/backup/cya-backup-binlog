@@ -57,15 +57,19 @@ for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
   [[ "$file" < "$from" || "$file" == "$current" ]] && continue
   grep -qxF "$source_prefix$file" "$chain_state/shipped" && continue
   if [ "${STORE_TYPE:-ssh}" = rclone ]; then
+    # The ship stamp: cya-binlog-prune measures a log's age from it (issue #370). It is taken
+    # after the log was closed, so it is later than every event in the log.
     stamp="$(date -u +%Y%m%dT%H%M%S%N)Z-$(cat /proc/sys/kernel/random/uuid)"
     object_name="binlog-${source_prefix%:}-$file--$stamp.gz.gpg"
+    store_dir=binlog/
   else
     object_name="binlog-$file.gz.gpg"
+    store_dir=
   fi
   gzip -c "$dir/$file" |
     gpg --homedir "$conf/gnupg" --batch --trust-model always --encrypt --recipient "$RECIPIENT" \
       -o "$spool/$object_name"
-  bash "$(dirname "$0")/cya-backup-upload" "$spool/$object_name" "$object_name"
+  bash "$(dirname "$0")/cya-backup-upload" "$spool/$object_name" "$store_dir$object_name"
   echo "$source_prefix$file" >>"$chain_state/shipped"
   rm -f "$spool/$object_name"
   shipped=$((shipped + 1))

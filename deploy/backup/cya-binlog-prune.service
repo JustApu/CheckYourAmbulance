@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Your Ambulance: delete store binary logs at 29 days 12 hours (DEP-8, TEN-14; issue #370)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cya-binlog-prune
+# A log is due at 29 d 12 h; the next run starts within 61 minutes and must finish within 20, so
+# it is gone by 29 d 13 h 21 m (29 d 14 h 42 m if one run times out). A timeout fails the unit,
+# which alerts (deploy/monitoring), and the next run deletes the rest, oldest first.
+TimeoutStartSec=20min
