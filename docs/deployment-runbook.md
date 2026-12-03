@@ -1529,6 +1529,7 @@ The database host's units are in `monitor.json.example`'s `jobs` and `stale_afte
 
 **Timing.** A log's ship stamp is taken after it closed, so it is later than all its data.
 - A 28-day restore needs logs at most 29 days 6 hours old (24 hours between nightly fulls plus the 6-hour full-backup timeout). Prune age 29 days 12 hours: a 6-hour margin.
+- Binary logs keep shipping every 5 minutes while a full backup runs (DEP-6's 15-minute RPO). `cya-backup-full` holds the shipping lock only to start its log and, after its upload, to move `binlog-from`, which never moves backwards or past a log not yet shipped. A full that takes more than 6 hours from taking the lock to its stamp fails without uploading.
 - A log is gone by 29 days 13 hours 21 minutes (the next run starts within 61 minutes and finishes within 20), or by 29 days 14 hours 42 minutes if that run times out.
 - The retention checks fail at 29 days 15 hours. TEN-14's limit is 30 days.
 

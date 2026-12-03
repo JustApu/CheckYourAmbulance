@@ -144,6 +144,69 @@ class LayoutTests(StoreCase):
         self.assertEqual(len(self.keys("monthly")), 1)
         self.assertTrue((self.chain_state / "monthly" / "cya_synthetic").exists())
 
+    def test_logs_keep_shipping_while_a_full_backup_uploads(self):
+        # Codex finding on #390: a slow full upload must not hold up shipping (DEP-6's RPO).
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        full = subprocess.Popen(
+            ["bash", str(SCRIPTS / "cya-backup-full")],
+            env={**self.env, "RCLONE_UPLOAD_BLOCK_MATCH": "daily/"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: full.poll() is None and full.kill())
+        blocked = self.dir / "upload-blocked"
+        for _ in range(300):
+            if blocked.exists() or full.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertTrue(blocked.exists(), "the full backup's upload never started")
+        # The full started mariadb-bin.000005 and is still uploading; shipping goes on.
+        shipped = self.run_script("cya-backup-binlog")
+        self.assertEqual(shipped.returncode, 0, shipped.stderr)
+        self.binlog("mariadb-bin.000005")
+        (self.dir / "current").write_text("mariadb-bin.000006\n")
+        shipped = self.run_script("cya-backup-binlog")
+        self.assertEqual(shipped.returncode, 0, shipped.stderr)
+        self.assertEqual(
+            self.lines(f"state/{SOURCE_ID}/shipped"),
+            [f"{SOURCE_ID}:mariadb-bin.000004", f"{SOURCE_ID}:mariadb-bin.000005"],
+        )
+        self.assertIsNone(full.poll())
+        self.assertEqual(self.keys("daily"), [])
+        (self.dir / "upload-release").touch()
+        out, err = full.communicate(timeout=60)
+        self.assertEqual(full.returncode, 0, err)
+        self.assertEqual(len(self.keys("daily")), 1)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+
+    def test_the_shipping_start_never_skips_an_unshipped_log_nor_moves_back(self):
+        self.binlog("mariadb-bin.000003")
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        # 000003 failed to ship; 000004 shipped. The full starts 000005.
+        (self.chain_state / "shipped").write_text(f"{SOURCE_ID}:mariadb-bin.000004\n")
+        full = self.run_script("cya-backup-full")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertIn("mariadb-bin.000003 is not shipped yet", full.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
+        self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
+        self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+        # Another full that started an older log (a concurrent run) never moves it back.
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000009\n")
+        self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000009\n")
+
+    def test_a_full_past_six_hours_from_its_lock_is_not_uploaded(self):
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        result = self.run_script("cya-backup-full", CYA_BACKUP_FULL_LIMIT=0)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("from the lock to the stamp; not uploaded", result.stderr)
+        self.assertEqual(self.keys(), [])
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
+
     def test_the_upload_accepts_only_the_three_prefixes(self):
         source = self.dir / "object"
         source.write_text("x")
@@ -422,12 +485,15 @@ class StoreCheckTests(HealthyStore):
         self.assert_fails(self.check(), "has 1 gaps")
 
     def test_a_chain_that_no_longer_reaches_back_to_its_full_fails(self):
+        # Logs ship while a full runs, so only one shipped 6 hours or more before its stamp is
+        # known to precede the log it starts from.
         full_stamps = self.build()
-        start = stamp(max(s for s in full_stamps if s <= NOW - 28 * DAY))
+        full = max(s for s in full_stamps if s <= NOW - 28 * DAY)
         for key in self.keys("binlog"):
-            if key.split("--")[1][:24] < start:  # shipped before the full: as if pruned early
+            if key.split("--")[1][:24] < stamp(full - 6 * HOUR):  # as if pruned early
                 (self.remote / "binlog" / key).unlink()
-        self.assert_fails(self.check(), "chain cannot be shown complete")
+        self.assertTrue(any(k.split("--")[1][:24] < stamp(full) for k in self.keys("binlog")))
+        self.assert_fails(self.check(), "no log shipped 6 hours before the full")
 
     def test_a_young_store_passes_from_its_first_full(self):
         now = NOW

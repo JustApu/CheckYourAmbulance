@@ -71,6 +71,9 @@ RECENT_LOG = RPO
 # must be uploaded within RPO - 5 minutes of closing for those writes to meet the objective: two
 # shipping runs.
 UNSHIPPED_GRACE = RPO - 5 * 60
+# cya-backup-full takes no more than this from taking the shipping lock to its stamp (it fails
+# without uploading otherwise), and its unit's timeout is the same.
+FULL_LIMIT = 6 * HOUR
 MAX_FULL_GAP = 30 * HOUR  # 24 h between nightly runs plus the 6 h full-backup timeout
 DAILY_KEEP = 31 * DAY  # the daily/ lifecycle rule hides at 31 days
 DAILY_MINIMUM = 30
@@ -285,12 +288,14 @@ def check_chain(name, daily, entries, logs, at):
     """The logs a 28-day restore needs are all present, from the full it would start from.
 
     The full is the newest daily one at or before now - 28 days (or the oldest, while the store is
-    younger). A restore replays from the log its backup started, which was shipped after the
-    backup's stamp (the backup holds the shipping lock while it runs). Every log shipped before
-    that stamp precedes it, so the chain is shown whole when the source's logs are consecutive
-    from one shipped before the stamp through the newest. A source's first full has no earlier
-    log; while it is younger than the prune age nothing after it can have been pruned, so its
-    logs must be consecutive from the oldest.
+    younger). A restore replays from the log its backup started. The backup started that log
+    while it held the shipping lock, at most FULL_LIMIT before its stamp, and nothing ships
+    while the lock is held; so every log shipped more than FULL_LIMIT before the stamp precedes
+    it. (Logs keep shipping while the dump and upload run, so a log shipped later than that may
+    be the full's own.) The chain is shown whole when the source's logs are consecutive from
+    one shipped more than FULL_LIMIT before the stamp through the newest. A source's first full
+    has no earlier log; while it is younger than the prune age nothing after it can have been
+    pruned, so its logs must be consecutive from the oldest.
     """
     eligible = [entry for entry in daily if entry[0] <= at - GUARANTEE]
     stamp, src = eligible[-1] if eligible else daily[0]
@@ -300,12 +305,12 @@ def check_chain(name, daily, entries, logs, at):
     broken = consecutive(name, src, chain)
     if broken:
         return broken
-    before = any(seconds < stamp for _num, _base, seconds in chain)
+    before = any(seconds < stamp - FULL_LIMIT for _num, _base, seconds in chain)
     first_full = not any(seconds < stamp for _kind, seconds, other in entries if other == src)
     if not before and not (first_full and at - stamp < PRUNE_AGE):
         return [
-            f"{name}: no log shipped before the full of {days(at - stamp)} ago remains, so its "
-            "chain cannot be shown complete"
+            f"{name}: no log shipped 6 hours before the full of {days(at - stamp)} ago remains, "
+            "so its chain cannot be shown complete"
         ]
     return []
 
@@ -315,8 +320,9 @@ def check_tail(name, daily, logs, at):
 
     check_chain shows the logs consecutive from the 28-day full to the newest one listed, but
     not that the newest one listed is the newest shipped. This bounds the missing tail: the
-    newest log of the newest daily full's source must be at most RECENT_LOG (the RPO) old. A log lost from
-    the end of the chain either becomes a gap when the next one ships, or leaves the newest log
+    newest log of the newest daily full's source must be at most RECENT_LOG (the RPO) old. A log
+    lost from the end of the chain either becomes a gap when the next one ships, or leaves the
+    newest log
     older than RECENT_LOG when none does. The host half checks the other side: every log closed
     on the host was recorded as uploaded.
     """

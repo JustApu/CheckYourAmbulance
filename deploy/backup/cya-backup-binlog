@@ -4,8 +4,9 @@
 #
 # Closes the current binary log, then ships every closed log from the one the last full backup
 # started (state/binlog-from) that is not yet recorded in state/shipped. A failed upload is not
-# recorded, so the next run retries it. Shares the full backup's lock. Configuration as for
-# cya-backup-full.
+# recorded, so the next run retries it. Shares the full backup's lock, which a full backup holds
+# only briefly (to start its log, and to move state/binlog-from), so shipping goes on while a
+# full backup's dump and uploads run (DEP-6; issue #370). Configuration as for cya-backup-full.
 set -euo pipefail
 # CYA_BACKUP_CONF and CYA_BACKUP_STATE exist only for the offline tests.
 conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
