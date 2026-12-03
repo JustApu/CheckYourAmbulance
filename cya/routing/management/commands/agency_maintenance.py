@@ -12,7 +12,8 @@ restore (RESTORE). For a restore:
    operator's fence up.
 5. --off: records the database again and lowers the fence.
 --on without --restore holds the fence for the operator (a migration may run under it, as in step
-4). Each change bumps the agency's schema_generation, so no process keeps an earlier "schema
+4); on a fence a restore holds it changes nothing but the generation, and --off refuses that fence
+(Codex, PR #395), so only --restore-done ends a restore's hold. Each change bumps the agency's schema_generation, so no process keeps an earlier "schema
 current" result.
 
 Every option uses the agency's lock (cya.routing.schema.agency_lock), which every wrapped job and
@@ -28,8 +29,8 @@ every migration holds while it runs:
   so it needs the schema-owner role. If they cannot be read, the fence stays on. It holds the lock
   while it reads and lowers, so it never records a migration in progress or lowers the fence under
   one: it waits for the migration to end, and if the lock is not free within LOCK_TIMEOUT seconds
-  it refuses and changes nothing. It cannot tell whether a restore is still running; run it only
-  after the restore has exited.
+  it refuses and changes nothing. It refuses a fence a restore holds; run --restore-done first,
+  once the restore has exited.
 """
 
 from django.core.management.base import BaseCommand, CommandError
@@ -40,7 +41,9 @@ from cya.routing.schema import (
     AgencyBusy,
     MigrationRecordUnreadable,
     NotHeldForRestore,
+    RestoreInProgress,
     agency_lock,
+    fence_holder,
     set_maintenance,
 )
 from cya.routing.schema import restore_done as release_restore
@@ -98,6 +101,11 @@ class Command(BaseCommand):
             raise CommandError("no such agency") from error
         except NotHeldForRestore as error:
             raise CommandError("the agency's fence is not held for a restore") from error
+        except RestoreInProgress as error:
+            raise CommandError(
+                "the agency's fence is held for a restore, so it stays on; once the restore has "
+                "exited, run --restore-done, then for_agencies -- migrate, then --off"
+            ) from error
         except AgencyBusy as error:
             raise CommandError(
                 "a migration or job holds the agency's lock; the fence was not changed"
@@ -108,7 +116,8 @@ class Command(BaseCommand):
                 "the fence is still on"
             ) from error
         if on:
-            held = "for a restore" if restore else "by the operator"
+            restoring = fence_holder(agency)[1] == FENCE_RESTORE
+            held = "for a restore" if restoring else "by the operator"
             self.stdout.write(f"agency {agency}: maintenance on, held {held}; running jobs ended")
         elif restore_done:
             self.stdout.write(

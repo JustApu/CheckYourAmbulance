@@ -48,8 +48,8 @@ from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
 from tools.audit_enforcement import quote_identifier
 from tools.audit_runtime_verify import check_runtime_connection, validate_runtime_grants
 
-# One provisioning at a time, so two runs cannot both pass the launch gate.
-PROVISION_LOCK = "cya:provision"
+# One provisioning at a time, so two runs cannot both pass the launch gate (named lock
+# schema.lock_name("provision"), namespaced by the routing database).
 PROVISION_LOCK_TIMEOUT = 60
 
 # MariaDB accepts host names, addresses, netmasks and its own % and _ wildcards here.
@@ -419,8 +419,9 @@ def register_agency(the_plan, name, synthetic):
 
 class _ProvisionLock:
     def __enter__(self):
+        self.name = schema.lock_name("provision")
         with _routing_cursor() as cursor:
-            cursor.execute("SELECT GET_LOCK(%s, %s)", [PROVISION_LOCK, PROVISION_LOCK_TIMEOUT])
+            cursor.execute("SELECT GET_LOCK(%s, %s)", [self.name, PROVISION_LOCK_TIMEOUT])
             (got,) = cursor.fetchone()
         if got != 1:
             raise ProvisioningRefused("another provisioning is running")
@@ -428,7 +429,7 @@ class _ProvisionLock:
 
     def __exit__(self, *exc):
         with _routing_cursor() as cursor:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", [PROVISION_LOCK])
+            cursor.execute("SELECT RELEASE_LOCK(%s)", [self.name])
 
 
 def provision(request, *, agency_id=None, stdout=None):

@@ -55,6 +55,19 @@ class SchemaBehindTests(SimpleTestCase):
         """A rollback release runs older code against a database migrated further."""
         self.assertFalse(schema.schema_behind(schema.code_migrations() | {tuple(LATER_RELEASE)}))
 
+    def test_named_locks_are_namespaced_by_the_routing_database(self):
+        """GET_LOCK names are server-wide: another deployment on the same server (a rehearsal, or a
+        parallel test database) must not share an agency's lock."""
+        from django.db import connections
+
+        agency = "0" * 8 + "-0000-0000-0000-" + "0" * 12
+        name = schema.lock_name("agency", agency)
+        self.assertTrue(name.startswith("cya:") and name.endswith(":agency:" + agency))
+        self.assertLessEqual(len(name), 64)
+        with mock.patch.dict(connections["routing"].settings_dict, NAME="another_routing_db"):
+            self.assertNotEqual(schema.lock_name("agency", agency), name)
+            self.assertNotEqual(schema.lock_name("provision"), "cya:provision")
+
     def test_the_stored_record_is_parsed_or_refused(self):
         self.assertEqual(
             schema._parsed(json.dumps([["a", "0001"], ["b", "0002"]])),
@@ -683,7 +696,7 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
         from django.db import connections
 
         with connections["routing"].cursor() as cursor:
-            cursor.execute("SELECT IS_FREE_LOCK(%s)", ["cya:agency:" + OTHER_AGENCY_ID])
+            cursor.execute("SELECT IS_FREE_LOCK(%s)", [schema.lock_name("agency", OTHER_AGENCY_ID)])
             self.assertEqual(cursor.fetchone()[0], 1)
 
     def assert_migrated_and_served(self):
@@ -775,6 +788,72 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
             (True, schema.FENCE_RESTORE, self.full_record()),
         )
         self.assert_agency_lock_free()
+        self.assertEqual(self.status(), 503)
+
+    def test_only_the_ordered_handoff_lowers_a_restores_fence(self):
+        """Codex (PR #395): cya-restore holds no application lock, so --off cannot tell it is still
+        running. While a restore holds the fence, --off refuses and changes nothing, and --on
+        leaves it the restore's; only --restore-done, then a migration, then --off serve it."""
+        self.maintenance("--on", "--restore")
+        # The restore is writing: the record describes the database from before it.
+        Agency.objects.filter(pk=OTHER_AGENCY_ID).update(applied_migrations=None)
+
+        def unchanged():
+            row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+            return row.maintenance, row.maintenance_reason, row.applied_migrations
+
+        during = unchanged()
+        self.assertEqual(during, (True, schema.FENCE_RESTORE, None))
+        generation = Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                with self.assertRaisesRegex(CommandError, "--restore-done"):
+                    self.maintenance("--off")
+                self.assertEqual(unchanged(), during)
+                self.assertEqual(
+                    Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation, generation
+                )
+                self.assertEqual(self.status(), 503)
+                self.assertFalse(self.socket_open())
+                self.assertIn("SchemaBehind", self.job() or "")
+        with self.assertRaises(schema.RestoreInProgress):
+            schema.set_maintenance(OTHER_AGENCY_ID, False)
+        # An operator's --on during the restore does not take the fence from it.
+        out = io.StringIO()
+        call_command("agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=out)
+        self.assertIn("for a restore", out.getvalue())
+        self.assertEqual(unchanged(), during)
+        with self.assertRaisesRegex(CommandError, "--restore-done"):
+            self.maintenance("--off")
+        with self.assertRaisesRegex(CommandError, "RestoreInProgress"):
+            self.migrate()
+        self.assertEqual(unchanged(), during)
+        self.assertEqual(self.status(), 503)
+        # The restore has exited: the ordered handoff.
+        self.maintenance("--restore-done")
+        self.assertEqual(self.fence(), (True, schema.FENCE_MANUAL))
+        self.assertEqual(self.status(), 503)
+        self.assertIn("stays on", self.migrate())
+        self.assertEqual(unchanged(), (True, schema.FENCE_MANUAL, self.full_record()))
+        self.assertEqual(self.status(), 503)
+        self.maintenance("--off")
+        self.assertEqual(unchanged(), (False, "", self.full_record()))
+        self.assert_served()
+
+    def test_a_restore_raised_over_a_running_migration_keeps_it_from_lowering_the_fence(self):
+        """--on --restore while a migration holds the fence: the migration records but leaves the
+        restore's fence, and --off still refuses it."""
+
+        def operation(*args, **kwargs):
+            # --on --restore's first raise, made before it waits for the migration's lock.
+            schema.set_maintenance(OTHER_AGENCY_ID, True, schema.FENCE_RESTORE)
+
+        with mock.patch.object(for_agencies_command, "call_command", side_effect=operation):
+            self.assertIn("stays on", self.migrate())
+        self.assertEqual(self.fence(), (True, schema.FENCE_RESTORE))
+        with self.assertRaisesRegex(CommandError, "--restore-done"):
+            self.maintenance("--off")
+        self.assertEqual(self.fence(), (True, schema.FENCE_RESTORE))
         self.assertEqual(self.status(), 503)
 
     def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):

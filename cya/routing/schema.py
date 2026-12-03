@@ -24,6 +24,7 @@ Two parts, both seen by every application process:
 """
 
 import functools
+import hashlib
 import json
 import threading
 from contextlib import contextmanager
@@ -149,20 +150,48 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL):
     when it returns, no request that passed the fence check before it is still running. If the wait
     times out, the fence is not changed and the error propagates, so a migration never starts.
 
+    A restore's fence is released only by restore_done (Codex, PR #395): raising the fence for
+    another holder keeps it the restore's, and lowering it raises RestoreInProgress and changes
+    nothing, since the restore runs outside the application and may still be writing.
+
     Lowering it first reads the agency database's applied migrations (database_migrations, schema
     owner only) while the fence is still up, and the same UPDATE stores them as the agency's record
     (issue #392) and clears the reason. If they cannot be read, the error propagates and the fence
     stays up.
     """
     if on:
-        values = {"maintenance": True, "maintenance_reason": reason}
+
+        def decide(maintenance, held_by):
+            if maintenance and held_by == FENCE_RESTORE:
+                return {"maintenance": True}
+            return {"maintenance": True, "maintenance_reason": reason}
+
     else:
-        values = {
-            "maintenance": False,
-            "maintenance_reason": "",
-            "applied_migrations": _read_record(agency_id),
-        }
-    _change_fence_row(agency_id, lambda maintenance, held_by: values)
+        _refuse_if_restoring(fence_holder(agency_id))
+        applied = _read_record(agency_id)
+
+        def decide(maintenance, held_by):
+            _refuse_if_restoring((maintenance, held_by))
+            return {"maintenance": False, "maintenance_reason": "", "applied_migrations": applied}
+
+    _change_fence_row(agency_id, decide)
+
+
+def fence_holder(agency_id):
+    """(maintenance, maintenance_reason), read now from the routing database."""
+    from cya.routing.models import Agency
+
+    found = Agency.objects.filter(pk=agency_id).values_list("maintenance", "maintenance_reason")
+    row = found.first()
+    if row is None:
+        raise LookupError("no such agency")
+    return bool(row[0]), row[1]
+
+
+def _refuse_if_restoring(fence):
+    maintenance, held_by = fence
+    if maintenance and held_by == FENCE_RESTORE:
+        raise RestoreInProgress("the agency's fence is held for a restore")
 
 
 def begin_migration(agency_id):
@@ -176,8 +205,7 @@ def begin_migration(agency_id):
     """
 
     def decide(maintenance, held_by):
-        if maintenance and held_by == FENCE_RESTORE:
-            raise RestoreInProgress("the agency's fence is held for a restore")
+        _refuse_if_restoring((maintenance, held_by))
         if maintenance:
             return {}
         return {"maintenance": True, "maintenance_reason": FENCE_MIGRATE}
@@ -289,7 +317,7 @@ def agency_lock(agency_id, timeout):
     migration never starts while a job is still working in that agency. MariaDB frees the lock if
     the connection ends.
     """
-    name = "cya:agency:" + str(agency_id)
+    name = lock_name("agency", agency_id)
     with connections[ROUTING_ALIAS].cursor() as cursor:
         cursor.execute("SELECT GET_LOCK(%s, %s)", [name, timeout])
         (got,) = cursor.fetchone()
@@ -300,6 +328,21 @@ def agency_lock(agency_id, timeout):
     finally:
         with connections[ROUTING_ALIAS].cursor() as cursor:
             cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
+
+
+def lock_name(*parts):
+    """A MariaDB named-lock name (GET_LOCK) for this deployment's routing database.
+
+    Lock names are server-wide, not per database, so the name carries a hash of the routing
+    database's name: two deployments on one server (a restore rehearsal beside production, or
+    parallel test databases) never share a lock. At most 64 characters, MariaDB's limit.
+    """
+    routing = connections[ROUTING_ALIAS].settings_dict["NAME"]
+    space = hashlib.sha256(routing.encode()).hexdigest()[:12]
+    name = ":".join(["cya", space, *(str(part) for part in parts)])
+    if len(name) > 64:
+        raise ValueError("lock name too long")
+    return name
 
 
 def drain_seconds():
