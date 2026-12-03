@@ -727,6 +727,14 @@ class StoreCheckTests(HealthyStore):
         self.put("monthly/" + full_name(first))
         self.assert_fails(self.check(), "numbers were reused")
 
+    def test_logs_of_a_source_with_no_full_fail_closed(self):
+        # Codex note on #390: a source whose identity can't be established fails.
+        self.build()
+        other = "f" * 32
+        for number in (1, 2):
+            self.put("binlog/" + log_name(number, NOW - 600 + number, source=other))
+        self.assert_fails(self.check(), "2 binlog/ objects of source ffffffff have no full backup")
+
     def test_a_start_log_shipped_before_its_full_began_is_another_log(self):
         full_stamps = self.build()
         full = sorted(s for s in full_stamps if s > NOW - 28 * DAY)[3]

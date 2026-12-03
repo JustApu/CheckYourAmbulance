@@ -17,6 +17,7 @@ the read-only restore key, DATABASES = the database names whose fulls are expect
   - a binlog/ object whose ship stamp is 29 d 15 h old or more (the prune job has missed two runs;
     the operator has until 30 days to prune by hand, as the runbook says);
   - any hidden or older version under binlog/ (a delete that hid instead of deleting);
+  - binlog/ objects of a source with no full backup in the store (an unestablished history);
   - more than 2 x (289 + MAX_SUPPORTED_AGENCIES) + MAX_BINLOG_GIB_PER_DAY logs shipped in the last
     24 hours (the rehearsed ceiling; the host half applies the tighter count with N);
   - for each database: no daily full, a gap of more than 30 h between daily fulls or since the
@@ -241,6 +242,14 @@ def check_store(config, at):
     ceiling = 2 * (289 + MAX_SUPPORTED_AGENCIES) + MAX_BINLOG_GIB_PER_DAY
     if shipped > ceiling:
         failures.append(f"{shipped} logs shipped in 24 hours, above the rehearsed {ceiling}")
+    with_full = {src for entries in fulls.values() for _kind, _seconds, src in entries}
+    for src in sorted(set(logs) - with_full):
+        # Logs ship only after a full under the same ID, and fulls outlive their logs, so
+        # logs with no full of their source are of a history the check can't establish.
+        failures.append(
+            f"{len(logs[src])} binlog/ objects of source {src[:8]} have no full backup in the "
+            "store, so their history can't be established"
+        )
     for name in databases:
         failures.extend(check_database(name, fulls[name], starts[name], logs, at))
     for key in sorted(unknown):
