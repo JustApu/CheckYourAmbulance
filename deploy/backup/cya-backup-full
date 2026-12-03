@@ -8,7 +8,8 @@
 # holds only the recovery custodian's public key, so it can encrypt but never read a backup, and
 # its store key can only add files.
 #
-# The shipping lock is held only to start the fresh log and, after the upload, to move the
+# Full backups run one at a time (state/full-backup.lock, held for the whole run). The shipping
+# lock (state/lock) is held only to start the fresh log and, after the upload, to move the
 # shipping start; binary logs keep shipping every 5 minutes while the dump and uploads run
 # (DEP-6's 15-minute RPO; issue #370). Shipping keeps going from the previous start meanwhile, so
 # every log from it on is shipped, the new full's own logs included. The shipping start never
@@ -61,6 +62,9 @@ case ${STORE_TYPE:-ssh} in
 esac
 install -d -m 0700 "$state"
 if [ -n "$source_prefix" ]; then install -d -m 0700 "$chain_state"; fi
+# One full backup at a time; a second waits. Shipping does not take this lock.
+exec 7>"$state/full-backup.lock"
+flock 7
 spool=$(mktemp -d "$state/full.XXXXXX")
 trap 'rm -rf "$spool"' EXIT
 exec 9>"$state/lock"

@@ -144,13 +144,11 @@ class LayoutTests(StoreCase):
         self.assertEqual(len(self.keys("monthly")), 1)
         self.assertTrue((self.chain_state / "monthly" / "cya_synthetic").exists())
 
-    def test_logs_keep_shipping_while_a_full_backup_uploads(self):
-        # Codex finding on #390: a slow full upload must not hold up shipping (DEP-6's RPO).
-        self.binlog("mariadb-bin.000004")
-        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+    def start_held_full(self, **extra):
+        """A full backup whose upload matching RCLONE_UPLOAD_BLOCK_MATCH is held open."""
         full = subprocess.Popen(
             ["bash", str(SCRIPTS / "cya-backup-full")],
-            env={**self.env, "RCLONE_UPLOAD_BLOCK_MATCH": "daily/"},
+            env={**self.env, **extra},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -162,7 +160,10 @@ class LayoutTests(StoreCase):
                 break
             time.sleep(0.1)
         self.assertTrue(blocked.exists(), "the full backup's upload never started")
-        # The full started mariadb-bin.000005 and is still uploading; shipping goes on.
+        return full
+
+    def ship_two_logs_meanwhile(self):
+        """The full started mariadb-bin.000005 and is still uploading: shipping goes on."""
         shipped = self.run_script("cya-backup-binlog")
         self.assertEqual(shipped.returncode, 0, shipped.stderr)
         self.binlog("mariadb-bin.000005")
@@ -173,13 +174,75 @@ class LayoutTests(StoreCase):
             self.lines(f"state/{SOURCE_ID}/shipped"),
             [f"{SOURCE_ID}:mariadb-bin.000004", f"{SOURCE_ID}:mariadb-bin.000005"],
         )
+
+    def release(self, full):
+        (self.dir / "upload-release").touch()
+        _out, err = full.communicate(timeout=60)
+        return full.returncode, err
+
+    def test_logs_keep_shipping_while_a_full_backup_uploads(self):
+        # Codex finding on #390: a slow full upload must not hold up shipping (DEP-6's RPO).
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        full = self.start_held_full(RCLONE_UPLOAD_BLOCK_MATCH="daily/")
+        self.ship_two_logs_meanwhile()
         self.assertIsNone(full.poll())
         self.assertEqual(self.keys("daily"), [])
-        (self.dir / "upload-release").touch()
-        out, err = full.communicate(timeout=60)
-        self.assertEqual(full.returncode, 0, err)
+        # The old start stays in force until the upload succeeds.
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
+        returncode, err = self.release(full)
+        self.assertEqual(returncode, 0, err)
         self.assertEqual(len(self.keys("daily")), 1)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+
+    def test_logs_keep_shipping_while_the_monthly_copy_uploads(self):
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        full = self.start_held_full(RCLONE_UPLOAD_BLOCK_MATCH="monthly/")
+        self.ship_two_logs_meanwhile()
+        self.assertIsNone(full.poll())
+        returncode, err = self.release(full)
+        self.assertEqual(returncode, 0, err)
+        self.assertEqual(len(self.keys("monthly")), 1)
+
+    def test_a_slow_upload_that_fails_keeps_the_old_chain(self):
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        full = self.start_held_full(
+            RCLONE_UPLOAD_BLOCK_MATCH="daily/", RCLONE_UPLOAD_FAIL_MATCH="daily/"
+        )
+        self.ship_two_logs_meanwhile()
+        returncode, _err = self.release(full)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(self.keys("daily"), [])
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
+        # Shipping goes on from the old start: the previous full's chain stays whole.
+        self.binlog("mariadb-bin.000006")
+        (self.dir / "current").write_text("mariadb-bin.000007\n")
+        self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
+        self.assertEqual(len(self.lines(f"state/{SOURCE_ID}/shipped")), 3)
+
+    def test_full_backups_run_one_at_a_time(self):
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        first = self.start_held_full(RCLONE_UPLOAD_BLOCK_MATCH="daily/")
+        second = subprocess.Popen(
+            ["bash", str(SCRIPTS / "cya-backup-full")],
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: second.poll() is None and second.kill())
+        time.sleep(1)
+        self.assertIsNone(second.poll())
+        self.assertEqual(self.lines("flushes"), ["flush"])  # the second waits before its FLUSH
+        self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)  # shipping does not
+        returncode, err = self.release(first)
+        self.assertEqual(returncode, 0, err)
+        _out, err = second.communicate(timeout=60)
+        self.assertEqual(second.returncode, 0, err)
+        self.assertEqual(len(self.keys("daily")), 2)
 
     def test_the_shipping_start_never_skips_an_unshipped_log_nor_moves_back(self):
         self.binlog("mariadb-bin.000003")
@@ -645,16 +708,17 @@ class TwentyEightDayBoundaryTests(HealthyStore):
     def history(self, start_age):
         """A full whose dump started start_age ago and took 6 h, then nightly fulls to now."""
         start = NOW - start_age
-        stamp_e = start + 6 * HOUR  # the backup holds the shipping lock until it is stamped
+        stamp_e = start + 6 * HOUR  # the dump took the whole 6 hours
         logs = []
         # Logs shipped before the backup started (it flushes at its start: 000100 begins there).
         for number, seconds in ((97, start - 7 * HOUR), (98, start - 4 * HOUR), (99, start - 300)):
             logs.append((number, seconds))
-        seconds, number = stamp_e + 60, 100
+        # Shipping goes on while the dump runs: 000100, the full's own log, ships 5 minutes in.
+        seconds, number = start + 300, 100
         while seconds < NOW:
             logs.append((number, seconds))
-            if number < 110 or NOW - seconds <= HOUR:
-                step = 300  # after the full's start, and in the last hour, every 5 minutes
+            if seconds < stamp_e + HOUR or NOW - seconds <= HOUR:
+                step = 300  # during the dump, just after it, and in the last hour: every 5 minutes
             else:
                 step = min(6 * HOUR, NOW - HOUR - seconds)
             number, seconds = number + 1, seconds + step
@@ -700,6 +764,18 @@ class TwentyEightDayBoundaryTests(HealthyStore):
         replay = [Path(p).name for p in self.args("binlog-args") if not p.startswith("--")]
         self.assertEqual(replay[0], "mariadb-bin.000100")  # from the full's own log, unbroken
         self.assertIn(f"--stop-datetime={utc(target)}", self.args("binlog-args"))
+
+    def test_logs_shipped_during_the_dump_do_not_prove_the_chain(self):
+        # 000100 onward shipped while the full ran, before its stamp; only 000099, shipped before
+        # the full took the lock, shows the chain reaches back past the full's start.
+        stamp_e = self.history(29 * DAY + 6 * HOUR)
+        # Not the source's first full, which may start the chain itself.
+        self.put("daily/" + full_name(stamp_e - DAY))
+        self.assertEqual(self.check().returncode, 0)
+        for key in self.keys("binlog"):
+            if re.search(r"\.0000(97|98|99)--", key):
+                (self.remote / "binlog" / key).unlink()
+        self.assert_fails(self.check(), "no log shipped 6 hours before the full")
 
     def test_a_full_started_past_the_bound_is_reported(self):
         self.history(29 * DAY + 13 * HOUR)

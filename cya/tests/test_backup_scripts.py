@@ -72,7 +72,7 @@ mkdir -p "$STUB_DIR/store"; cp "$src" "$STUB_DIR/store/"
     # destination contains it; the file hidden-versions lists extra names a versions listing
     # shows; RCLONE_DELETE_FAIL_AFTER fails every delete call after that many have succeeded.
     # RCLONE_UPLOAD_BLOCK_MATCH holds an upload whose destination contains it: it creates
-    # upload-blocked and waits (up to 60 s) for upload-release.
+    # upload-blocked and waits (up to 60 s) for upload-release, before any failure it is given.
     "rclone": r"""#!/bin/bash
 args=("$@"); i=0
 printf '%s\n' "$*" >> "$STUB_DIR/rclone-calls"
@@ -132,12 +132,12 @@ src=${remaining[0]} dest=${remaining[1]}
 [ -z "${RCLONE_FAIL:-}" ] || [ -n "${RCLONE_FAIL_AFTER_WRITE:-}" ] || {
   echo "synthetic transfer failure" >&2; exit 4;
 }
-if [ -n "${RCLONE_UPLOAD_FAIL_MATCH:-}" ] && [[ "$dest" == *"$RCLONE_UPLOAD_FAIL_MATCH"* ]]; then
-  echo "synthetic transfer failure" >&2; exit 4
-fi
 if [ -n "${RCLONE_UPLOAD_BLOCK_MATCH:-}" ] && [[ "$dest" == *"$RCLONE_UPLOAD_BLOCK_MATCH"* ]]; then
   touch "$STUB_DIR/upload-blocked"
   for _ in $(seq 600); do [ -e "$STUB_DIR/upload-release" ] && break; sleep 0.1; done
+fi
+if [ -n "${RCLONE_UPLOAD_FAIL_MATCH:-}" ] && [[ "$dest" == *"$RCLONE_UPLOAD_FAIL_MATCH"* ]]; then
+  echo "synthetic transfer failure" >&2; exit 4
 fi
 mkdir -p "$STUB_DIR/remote-store"
 if [[ "$src" == backup:* ]]; then
