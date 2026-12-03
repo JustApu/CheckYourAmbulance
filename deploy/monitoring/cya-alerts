@@ -55,7 +55,7 @@ DEFAULTS = {
     "disk_min_free_percent": 10,
     "disk_min_free_gb": 2,
     # A service whose last successful run is older than this is stale (seconds).
-    "stale_after": {"cya-backup-full.service": 26 * 3600, "cya-backup-binlog.service": 20 * 60},
+    "stale_after": {"cya-backup-full.service": 26 * 3600, "cya-backup-binlog.service": 10 * 60},
     # A recurring job whose last run failed alerts until a run succeeds.
     "jobs": [
         "cya-obligations.service",
