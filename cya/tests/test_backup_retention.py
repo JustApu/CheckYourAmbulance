@@ -707,6 +707,36 @@ class StoreCheckTests(HealthyStore):
             self.put("binlog/" + log_name(number, NOW - 600 + number - 1000))
         self.assert_fails(self.check(), "numbers were reused")
 
+    def test_a_reused_source_id_past_the_old_highest_number_fails(self):
+        # Codex finding on #390: once a new history under the same source ID has passed the old
+        # highest number, the newest copy of every number rises again, and the old first full's
+        # marker (000100) matches the new history's 000100.
+        first = NOW - 2 * DAY - HOUR
+        reset = NOW - 14 * HOUR
+        old = list(enumerate(ship_times(first + 600, reset, HOUR), 100))
+        new = list(enumerate(range(reset + 300, NOW, 300), 1))
+        self.assertGreater(new[-1][0], old[-1][0])
+        logs = old + new
+        for number, seconds in logs:
+            self.put("binlog/" + log_name(number, seconds))
+        for seconds in (first, first + DAY, first + 2 * DAY):
+            self.put_daily(seconds, start_log(logs, seconds))
+        self.put("monthly/" + full_name(first))
+        self.assert_fails(self.check(), "numbers were reused")
+
+    def test_a_start_log_shipped_before_its_full_began_is_another_log(self):
+        full_stamps = self.build()
+        full = sorted(s for s in full_stamps if s > NOW - 28 * DAY)[3]
+        marker = self.remote / "daily" / self.marker_of(full)
+        earlier = sorted(
+            k for k in self.keys("binlog") if k.split("--")[1][:24] < stamp(full - 7 * HOUR)
+        )[-1]
+        number = int(earlier.split("--")[0].rsplit(".", 1)[1])
+        # The marker names a log that is in the store, but one shipped before the full began.
+        renamed = marker.name.split(".start-")[0] + f".start-mariadb-bin.{number:06d}"
+        marker.rename(marker.with_name(renamed))
+        self.assert_fails(self.check(), "were all shipped before the full began")
+
     def test_shipping_that_stopped_fails(self):
         self.build(now=NOW - 2 * HOUR)  # nothing shipped for two hours
         self.assert_fails(self.check(), "was shipped 125 minutes ago")

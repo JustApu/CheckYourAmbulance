@@ -292,9 +292,11 @@ def consecutive(name, src, chain):
     is repeated under a new name. Both objects hold the same complete log (an object exists only
     once its upload completed), cya-restore uses one of them, and the prune deletes each by its
     own stamp. Duplicates are therefore counted, not failed. A retry always comes before the
-    next log's first upload (shipping stops at a failed upload and goes in order), so the
-    newest stamp of each number still rises with the number; if it does not, the numbers
-    were reused by a new binary-log history under the same source ID, which fails.
+    next log's first upload (shipping stops at a failed upload and goes in order), so in ship
+    order the numbers never go down. If they do, a new binary-log history reused the numbers
+    under the same source ID, which fails. This compares every object, not the newest of each
+    number: a new history that has passed the old highest number has a newer copy of every old
+    number, and would otherwise look like retries (Codex finding on #390).
     """
     if len({base for _num, base, _s in chain}) != 1:
         return [f"{name}: source {src[:8]} has logs under more than one name"]
@@ -302,11 +304,8 @@ def consecutive(name, src, chain):
     gaps = [b for a, b in zip(numbers, numbers[1:]) if b != a + 1]
     if gaps:
         return [f"{name}: the log chain of source {src[:8]} has {len(gaps)} gaps"]
-    latest = {}
-    for num, _base, seconds in chain:
-        latest[num] = max(seconds, latest.get(num, seconds))
-    order = [latest[num] for num in numbers]
-    back = sum(1 for a, b in zip(order, order[1:]) if b < a)
+    shipped = [num for _s, num in sorted((seconds, num) for num, _b, seconds in chain)]
+    back = sum(1 for a, b in zip(shipped, shipped[1:]) if b < a)
     if back:
         return [
             f"{name}: source {src[:8]} has {back} logs shipped after a higher-numbered one; "
@@ -325,7 +324,10 @@ def check_chain(name, daily, starts, logs, at):
     its start log is in the store and its source's logs are consecutive from there through the
     newest; check_tail bounds the newest. A full's start log is still open while the full
     runs and ships at the next 5-minute run after it, so a full less than RECENT_LOG old may
-    not have it in the store yet; after that it must.
+    not have it in the store yet; after that it must. The start log is matched in time as well
+    as by name: the full opened it while holding the shipping lock, at most FULL_LIMIT before its
+    stamp, and a log ships only once closed, so its copy is stamped at or after stamp -
+    FULL_LIMIT. An earlier object with the same name is another log.
     """
     eligible = [entry for entry in daily if entry[0] <= at - GUARANTEE]
     first = (eligible[-1] if eligible else daily[0])[0]
@@ -353,10 +355,16 @@ def check_chain(name, daily, starts, logs, at):
         base, num, log = start
         if at - stamp < RECENT_LOG:
             continue
-        if not any(n == num and b == base for n, b, _s in chain):
+        named = [s for n, b, s in chain if n == num and b == base]
+        if not named:
             failures.append(
                 f"{name}: the full of {days(at - stamp)} ago starts from {log}, which is not in "
                 "the store"
+            )
+        elif max(named) < stamp - FULL_LIMIT:
+            failures.append(
+                f"{name}: the full of {days(at - stamp)} ago starts from {log}, but the store's "
+                "copies of that name were all shipped before the full began"
             )
     return failures
 
