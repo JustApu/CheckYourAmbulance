@@ -4,8 +4,11 @@ The database tests create databases, accounts and grants, so they need a disposa
 principal: CI opts in with CYA_DB_SECURITY_TESTS=1, as for cya.tests.test_audit_runtime_db.
 """
 
+import contextlib
+import copy
 import io
 import os
+import secrets
 import shutil
 import tempfile
 import uuid
@@ -14,12 +17,14 @@ from unittest import mock, skipUnless
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.http import HttpResponse
+from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 
 from cya.accounts.models import Organization, User
 from cya.authorization.models import RoleGrant
-from cya.routing import context, launch_gate, names, provisioning
-from cya.routing.context import physical_name, use_agency
+from cya.routing import context, launch_gate, names, provisioning, schema
+from cya.routing.context import ROUTING_ALIAS, Selection, physical_name, use_agency
+from cya.routing.middleware import SESSION_AGENCY_KEY, AgencyMiddleware
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
 
 HOST = "%"
@@ -215,6 +220,122 @@ class ProvisioningTests(TransactionTestCase):
         self.assertEqual(organization.pk, self.agency_id)
         self.assertEqual(organization.station_zone, "America/New_York")
         self.assertEqual(current.rpartition("@")[0], self.user)
+
+    # Issue #392: TEN-11 as the least-privilege runtime logins.
+
+    def routing_login(self):
+        """A routing runtime login with its one grant, SELECT on routing_agency."""
+        login, password = "cya_test_" + uuid.uuid4().hex[:16], secrets.token_hex(24)
+        self.sql("CREATE USER %s@%s IDENTIFIED BY %s", [login, HOST, password])
+        self.addCleanup(self.sql, "DROP USER IF EXISTS %s@%s", [login, HOST])
+        call_command(
+            "audit_runtime_grants", "--routing", user=login, host=HOST, stdout=io.StringIO()
+        )
+        return login, password
+
+    @contextlib.contextmanager
+    def runtime_only(self, login, password):
+        """Only the runtime logins work: both aliases connect as the routing login, the agency
+        connection as the agency's own login (from its credentials file), in the runtime role,
+        and any use of the privileged test connections fails the test."""
+        privileged = {alias: connections[alias] for alias in (ROUTING_ALIAS, DEFAULT_DB_ALIAS)}
+        agency_password = self.password()
+
+        def credentials(name):
+            # As root the file belongs to the service user, so the reader (which requires the
+            # file to be the process's own) would refuse it; the login is the same either way.
+            self.assertEqual(name, self.name)
+            return self.user, agency_password
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(override_settings(CYA_DATABASE_ROLE="runtime"))
+            stack.enter_context(mock.patch.object(context, "_test_shared_credentials", False))
+            if os.geteuid() == 0:
+                stack.enter_context(mock.patch.object(context, "runtime_credentials", credentials))
+            for alias, wrapper in privileged.items():
+                config = copy.deepcopy(wrapper.settings_dict)
+                config.update(USER=login, PASSWORD=password)
+                connections[alias] = wrapper.__class__(config, alias=alias)
+                stack.callback(self.restore_connection, alias, wrapper)
+                stack.enter_context(
+                    mock.patch.object(
+                        wrapper, "cursor", side_effect=AssertionError("privileged connection used")
+                    )
+                )
+            yield
+
+    def restore_connection(self, alias, wrapper):
+        connections[alias].close()
+        connections[alias] = wrapper
+
+    def test_the_agency_is_served_and_checked_through_its_runtime_logins_only(self):
+        """Request path, live-update callback and for_agencies, with no privileged connection:
+        served when current, refused when behind or in maintenance (TEN-11)."""
+        from cya.live_updates.auth import _agency_work
+
+        self.provision()
+        self.addCleanup(schema.forget)
+        grants = [row[0] for row in self.sql("SHOW GRANTS FOR %s@%s", [self.user, HOST])]
+        self.assertFalse([line for line in grants if "django_migrations" in line])
+        login, password = self.routing_login()
+        selection = Selection(self.agency_id, self.name, routed=True)
+        seen = []
+
+        def view(request):
+            organization = Organization.objects.get()
+            with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+                cursor.execute("SELECT CURRENT_USER()")
+                seen.append((organization.pk, cursor.fetchone()[0].rpartition("@")[0]))
+            return HttpResponse("ok")
+
+        def exercise():
+            schema.forget()
+            request = RequestFactory().get("/")
+            request.session = {SESSION_AGENCY_KEY: self.agency_id}
+            with self.runtime_only(login, password):
+                status = AgencyMiddleware(view)(request).status_code
+                with _agency_work(selection) as open_:
+                    socket = open_ and Organization.objects.get().pk == self.agency_id
+                try:
+                    call_command(
+                        "for_agencies",
+                        "--agency",
+                        self.agency_id,
+                        "--",
+                        "verify_audit_runtime",
+                        stdout=io.StringIO(),
+                        stderr=io.StringIO(),
+                    )
+                    job = None
+                except CommandError as error:
+                    job = str(error)
+            return status, socket, job
+
+        self.assertEqual(exercise(), (200, True, None))
+        self.assertEqual(seen, [(self.agency_id, self.user)])
+
+        # Behind: the record lacks a migration this code has.
+        recorded = Agency.objects.get(pk=self.agency_id).applied_migrations
+        Agency.objects.filter(pk=self.agency_id).update(applied_migrations=recorded[:-1])
+        status, socket, job = exercise()
+        self.assertEqual((status, socket), (503, False))
+        self.assertIn("SchemaBehind", job)
+
+        # No record at all (an agency migrated before #392).
+        Agency.objects.filter(pk=self.agency_id).update(applied_migrations=None)
+        status, socket, job = exercise()
+        self.assertEqual((status, socket), (503, False))
+        self.assertIn("SchemaBehind", job)
+
+        # Lowering the fence as the schema owner records the database again; then maintenance.
+        schema.set_maintenance(self.agency_id, True)
+        schema.set_maintenance(self.agency_id, False)
+        self.assertEqual(exercise(), (200, True, None))
+        schema.set_maintenance(self.agency_id, True)
+        status, socket, job = exercise()
+        self.assertEqual((status, socket), (503, False))
+        self.assertIn("SchemaBehind", job)
+        self.assertEqual(len(seen), 2)
 
     # TEN-10: the sibling-database negative control.
 

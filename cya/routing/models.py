@@ -27,6 +27,11 @@ class Agency(models.Model):
     # cache, so no worker keeps serving from a check made before the change.
     maintenance = models.BooleanField(default=False)
     schema_generation = models.PositiveIntegerField(default=0)
+    # The migrations applied in the agency's database, [[app_label, name], ...], read there by the
+    # schema owner and written when the fence is lowered or the agency is provisioned. The TEN-11
+    # check compares the code's migrations with it, so the runtime never reads django_migrations
+    # (issue #392). Null (no record yet) counts as behind.
+    applied_migrations = models.JSONField(null=True, default=None, editable=False)
     synthetic = models.BooleanField(default=False)
 
     class Meta:

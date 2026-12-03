@@ -1,0 +1,274 @@
+"""The TEN-11 schema check reads a recorded migration set from routing, not django_migrations.
+
+Issue #392: the agency runtime login is never granted django_migrations, so the check compares
+the code's migrations with the record the schema owner writes in the agency's routing row when
+it lowers the fence (cya.routing.schema). The least-privilege end-to-end test, as the real
+runtime logins, is in cya.routing.test_provisioning.
+"""
+
+import io
+import json
+from contextlib import contextmanager, redirect_stdout
+from unittest import mock
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db.migrations.recorder import MigrationRecorder
+from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+
+from cya.accounts.models import Organization
+from cya.live_updates import auth
+from cya.routing import names, schema
+from cya.routing.context import Selection, use_agency
+from cya.routing.management.commands import for_agencies as for_agencies_command
+from cya.routing.middleware import SESSION_AGENCY_KEY
+from cya.routing.models import Agency
+from cya.routing.tests import OTHER_AGENCY_ID, OtherAgencyDatabase, _session_cookie
+
+PROBE = "from cya.accounts.models import Organization; print('NAMES', Organization.objects.count())"
+LATER_RELEASE = ["cya_routing", "9999_a_later_release"]
+
+
+class SchemaBehindTests(SimpleTestCase):
+    """The comparison alone: the code's migrations against a recorded set."""
+
+    def test_the_code_migrations_come_from_the_files(self):
+        code = schema.code_migrations()
+        self.assertIn(("cya_routing", "0004_agency_applied_migrations"), code)
+        self.assertIn(("cya_accounts", "0001_initial"), code)
+
+    def test_a_record_with_every_code_migration_is_current(self):
+        self.assertFalse(schema.schema_behind(schema.code_migrations()))
+
+    def test_a_record_missing_any_code_migration_is_behind(self):
+        code = schema.code_migrations()
+        for missing in sorted(code)[:3] + sorted(code)[-3:]:
+            with self.subTest(missing=missing):
+                self.assertTrue(schema.schema_behind(code - {missing}))
+
+    def test_no_record_is_behind(self):
+        self.assertTrue(schema.schema_behind(None))
+        self.assertTrue(schema.schema_behind(frozenset()))
+
+    def test_recorded_migrations_the_code_lacks_do_not_make_it_behind(self):
+        """A rollback release runs older code against a database migrated further."""
+        self.assertFalse(schema.schema_behind(schema.code_migrations() | {tuple(LATER_RELEASE)}))
+
+    def test_the_stored_record_is_parsed_or_refused(self):
+        self.assertEqual(
+            schema._parsed(json.dumps([["a", "0001"], ["b", "0002"]])),
+            frozenset({("a", "0001"), ("b", "0002")}),
+        )
+        self.assertEqual(schema._parsed([["a", "0001"]]), frozenset({("a", "0001")}))
+        for malformed in [None, "", "not json", "{}", "[1]", '[["a"]]', '[["a", 1]]', "7"]:
+            with self.subTest(malformed=malformed):
+                self.assertIsNone(schema._parsed(malformed))
+
+
+@override_settings(CYA_MIGRATION_DRAIN_SECONDS=0, ALLOWED_HOSTS=["testserver"])
+class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
+    """The record through the request path, live-update callbacks and for_agencies."""
+
+    def setUp(self):
+        sleep = mock.patch.object(for_agencies_command.time, "sleep")
+        sleep.start()
+        self.addCleanup(sleep.stop)
+        schema.forget()
+        self.addCleanup(schema.forget)
+        self.register_agencies()
+        with use_agency(OTHER_AGENCY_ID):
+            Organization.objects.create(name="Agency B organization", station_zone="UTC")
+
+    def tearDown(self):
+        with use_agency(OTHER_AGENCY_ID):
+            Organization.objects.all().delete()
+        super().tearDown()
+
+    def record(self, value):
+        """Store a record for the other agency as a new generation, as set_maintenance would."""
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        row.applied_migrations = value
+        row.schema_generation += 1
+        row.save(update_fields=["applied_migrations", "schema_generation"])
+
+    def full_record(self):
+        with use_agency(OTHER_AGENCY_ID):
+            return schema.database_migrations()
+
+    def status(self):
+        client = Client()
+        client.cookies["cya_session"] = _session_cookie({SESSION_AGENCY_KEY: OTHER_AGENCY_ID})
+        return client.get("/manifest.webmanifest").status_code
+
+    def socket_open(self):
+        selection = Selection(OTHER_AGENCY_ID, names.database_name(OTHER_AGENCY_ID), routed=True)
+        with auth._agency_work(selection) as open_:
+            return open_
+
+    def job(self):
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(io.StringIO()):
+                call_command(
+                    "for_agencies",
+                    "--agency",
+                    OTHER_AGENCY_ID,
+                    "--",
+                    "shell",
+                    "-c",
+                    PROBE,
+                    stdout=out,
+                    stderr=err,
+                )
+        except CommandError as error:
+            return str(error)
+        return None
+
+    def assert_served(self):
+        self.assertEqual(self.status(), 200)
+        self.assertTrue(self.socket_open())
+        self.assertIsNone(self.job())
+
+    def assert_refused(self):
+        self.assertEqual(self.status(), 503)
+        self.assertFalse(self.socket_open())
+        self.assertIn("SchemaBehind", self.job() or "")
+
+    @contextmanager
+    def django_migrations_unread(self):
+        """Fail any read of django_migrations: the runtime login cannot see that table."""
+        refuse = AssertionError("django_migrations was read")
+        with (
+            mock.patch.object(MigrationRecorder, "has_table", side_effect=refuse),
+            mock.patch.object(MigrationRecorder, "applied_migrations", side_effect=refuse),
+        ):
+            yield
+
+    def test_a_current_agency_is_served_without_reading_django_migrations(self):
+        with self.django_migrations_unread():
+            self.assert_served()
+
+    def test_a_missing_record_is_refused_until_the_next_owner_migrate(self):
+        self.record(None)
+        self.assert_refused()
+        call_command(
+            "for_agencies",
+            "--agency",
+            OTHER_AGENCY_ID,
+            "--",
+            "migrate",
+            "--noinput",
+            stdout=io.StringIO(),
+        )
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertFalse(row.maintenance)
+        self.assertEqual(row.applied_migrations, self.full_record())
+        with self.django_migrations_unread():
+            self.assert_served()
+
+    def test_a_record_lacking_a_code_migration_is_refused(self):
+        record = self.full_record()
+        self.record(
+            [pair for pair in record if pair != ["cya_routing", "0004_agency_applied_migrations"]]
+        )
+        self.assert_refused()
+        self.record(record[:-1])
+        self.assert_refused()
+
+    def test_a_record_from_a_later_release_is_served_by_this_one(self):
+        self.record(self.full_record() + [LATER_RELEASE])
+        self.assert_served()
+
+    def test_a_malformed_record_is_refused(self):
+        Agency.objects.filter(pk=OTHER_AGENCY_ID).update(applied_migrations={"not": "a list"})
+        self.assert_refused()
+
+    def test_maintenance_refuses_even_with_a_current_record(self):
+        self.assert_served()
+        schema.set_maintenance(OTHER_AGENCY_ID, True)
+        self.assertEqual(
+            Agency.objects.get(pk=OTHER_AGENCY_ID).applied_migrations, self.full_record()
+        )
+        self.assertEqual(self.status(), 503)
+        self.assertFalse(self.socket_open())
+        self.assertIn("SchemaBehind", self.job() or "")
+
+    def test_a_record_read_at_another_generation_is_not_used(self):
+        generation = Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation
+        self.assertIsNotNone(schema.recorded_migrations(OTHER_AGENCY_ID, generation))
+        self.assertIsNone(schema.recorded_migrations(OTHER_AGENCY_ID, generation + 1))
+        self.assertIsNone(schema.recorded_migrations(OTHER_AGENCY_ID, generation - 1))
+
+    def test_migrate_writes_the_record_while_the_fence_is_up(self):
+        self.record(None)
+        before = Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation
+        seen = []
+        real_read = schema.database_migrations
+
+        def migrate(*args, **kwargs):
+            row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+            seen.append(("migrate", row.maintenance, row.applied_migrations))
+
+        def read():
+            row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+            seen.append(("read", row.maintenance, row.applied_migrations))
+            return real_read()
+
+        with (
+            mock.patch.object(for_agencies_command, "call_command", side_effect=migrate),
+            mock.patch.object(schema, "database_migrations", side_effect=read),
+        ):
+            call_command(
+                "for_agencies", "--agency", OTHER_AGENCY_ID, "--", "migrate", stdout=io.StringIO()
+            )
+        self.assertEqual(seen, [("migrate", True, None), ("read", True, None)])
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        # One UPDATE stores the record and lowers the fence: two generations (raise, lower).
+        self.assertEqual((row.maintenance, row.schema_generation), (False, before + 2))
+        self.assertEqual(row.applied_migrations, self.full_record())
+
+    def test_a_failed_migrate_leaves_the_fence_up_and_the_record_unchanged(self):
+        self.record(None)
+
+        def failing(*args, **kwargs):
+            raise RuntimeError("synthetic migration failure")
+
+        with mock.patch.object(for_agencies_command, "call_command", side_effect=failing):
+            with self.assertRaises(CommandError):
+                call_command(
+                    "for_agencies",
+                    "--agency",
+                    OTHER_AGENCY_ID,
+                    "--",
+                    "migrate",
+                    stdout=io.StringIO(),
+                    stderr=io.StringIO(),
+                )
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual((row.maintenance, row.applied_migrations), (True, None))
+
+    def test_lowering_the_fence_by_hand_records_the_database_as_it_is(self):
+        """After a restore (agency_maintenance --on, restore, --off) the record is re-read."""
+        call_command(
+            "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+        )
+        Agency.objects.filter(pk=OTHER_AGENCY_ID).update(applied_migrations=None)
+        call_command(
+            "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--off", stdout=io.StringIO()
+        )
+        self.assertEqual(
+            Agency.objects.get(pk=OTHER_AGENCY_ID).applied_migrations, self.full_record()
+        )
+        self.assert_served()
+
+    def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):
+        call_command(
+            "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+        )
+        with mock.patch.object(MigrationRecorder, "has_table", return_value=False):
+            with self.assertRaisesRegex(CommandError, "schema owner"):
+                call_command(
+                    "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--off", stdout=io.StringIO()
+                )
+        self.assertTrue(Agency.objects.get(pk=OTHER_AGENCY_ID).maintenance)
+        self.assertEqual(self.status(), 503)

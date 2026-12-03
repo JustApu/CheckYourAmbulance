@@ -102,7 +102,7 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
         self.assertIn("failed", log)
 
     def test_a_behind_agency_is_skipped_and_refused_while_the_other_works(self):
-        def behind():
+        def behind(recorded):
             return selected().agency_id == OTHER_AGENCY_ID
 
         with mock.patch("cya.routing.schema.schema_behind", side_effect=behind):
@@ -365,12 +365,17 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
             )
 
     def test_migrate_agencies_brings_each_agency_up_to_date(self):
+        # Agencies migrated before issue #392 have no record, so each is refused until migrated.
+        Agency.objects.update(applied_migrations=None)
         out = io.StringIO()
         call_command("migrate_agencies", stdout=out, stderr=out)
         self.assertEqual(out.getvalue().count("== agency"), 2)
         for agency_id in (TEST_AGENCY_ID, OTHER_AGENCY_ID):
+            row = Agency.objects.get(pk=agency_id)
             with use_agency(agency_id):
-                self.assertFalse(schema.schema_behind())
+                self.assertEqual(row.applied_migrations, schema.database_migrations())
+            recorded = schema.recorded_migrations(agency_id, row.schema_generation)
+            self.assertFalse(schema.schema_behind(recorded))
 
     def test_it_will_not_run_itself(self):
         with self.assertRaises(CommandError):

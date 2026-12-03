@@ -13,7 +13,9 @@ web interface. The steps, in order:
 5. Check that the runtime account reaches no other database, two ways: its declared grants (and
    the PUBLIC role's), read as the schema owner; and what it can actually see, as its own login.
 6. Write its login to the agency credentials file (cya.routing.context.runtime_credentials).
-7. Write the routing entry. It comes last, so the application never sees a partial agency.
+7. Write the routing entry, with the migrations applied in the new database as its TEN-11 record
+   (cya.routing.schema, issue #392). It comes last, so the application never sees a partial
+   agency.
 
 Each step that creates something registers how to undo it. If a later step fails, the undo steps
 run in reverse, so a failed run leaves no database, account, file or routing entry. Errors are
@@ -40,7 +42,7 @@ from django.db.utils import load_backend
 from django.utils import timezone
 
 from cya.core.runtime_grants import grant_statements
-from cya.routing import context, launch_gate, names
+from cya.routing import context, launch_gate, names, schema
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
 from tools.audit_enforcement import quote_identifier
@@ -400,6 +402,9 @@ def _reads_back(the_plan, password):
 
 
 def register_agency(the_plan, name, synthetic):
+    """The routing entry, with the migrations applied in the new database as its TEN-11 record."""
+    with use_agency(the_plan.agency_id, the_plan.database_name):
+        applied = schema.database_migrations()
     with transaction.atomic(using=ROUTING_ALIAS):
         launch_gate.check_new_agency(synthetic=synthetic)
         Agency.objects.create(
@@ -408,6 +413,7 @@ def register_agency(the_plan, name, synthetic):
             state=Agency.ACTIVE,
             database_name=the_plan.database_name,
             synthetic=synthetic,
+            applied_migrations=applied,
         )
 
 

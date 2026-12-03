@@ -333,11 +333,24 @@ class OtherAgencyDatabase:
             super().tearDownClass()
 
     def register_agencies(self):
+        """Both routing rows, with the TEN-11 record a migrate would write (issue #392).
+
+        The other agency's database is a clone of the test agency's, so both have its migrations.
+        """
+        from cya.routing import schema
+
+        recorded = schema.database_migrations()
         Agency.objects.create(
-            id=TEST_AGENCY_ID, name="Agency A synthetic", database_name=TEST_SELECTION.database_name
+            id=TEST_AGENCY_ID,
+            name="Agency A synthetic",
+            database_name=TEST_SELECTION.database_name,
+            applied_migrations=recorded,
         )
         Agency.objects.create(
-            id=OTHER_AGENCY_ID, name="Agency B synthetic", database_name=self.other_name
+            id=OTHER_AGENCY_ID,
+            name="Agency B synthetic",
+            database_name=self.other_name,
+            applied_migrations=recorded,
         )
 
 

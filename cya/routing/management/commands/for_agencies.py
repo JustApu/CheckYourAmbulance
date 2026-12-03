@@ -7,7 +7,8 @@ id. --all-agencies takes the active agencies from the routing database, plus sus
 --include-suspended; closed agencies are never included. Agencies run one after another, each with
 its own connection, closed afterwards. A command other than migrate is skipped for an agency whose
 database is fenced (in maintenance) or behind the code's migrations (cya.routing.schema); migrate
-turns the agency's fence on first and off only after it succeeds. A failure in one agency is reported
+turns the agency's fence on first and off only after it succeeds, recording the agency's applied
+migrations in its routing row as it does (set_maintenance). A failure in one agency is reported
 and the others still run; the command then exits non-zero, naming each failed agency and the error
 type, never its details.
 """
@@ -78,15 +79,15 @@ class Command(BaseCommand):
                     # failure leaves the fence on. Requests, sockets and jobs that passed the
                     # fence check before it went up finish first: the drain covers the proxy
                     # timeout and one socket reauthorization, and the agency lock waits for any
-                    # job still running there.
+                    # job still running there. Lowering the fence records the migrations now
+                    # applied (issue #392); it runs before the agency lock is released, so no
+                    # other migration of this agency can start between that read and the update.
                     set_maintenance(agency_id, True)
                     time.sleep(drain_seconds())
-                    with (
-                        agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT),
-                        use_agency(agency_id, row.database_name),
-                    ):
-                        call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
-                    set_maintenance(agency_id, False)
+                    with agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT):
+                        with use_agency(agency_id, row.database_name):
+                            call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
+                        set_maintenance(agency_id, False)
                 else:
                     with agency_lock(agency_id, JOB_LOCK_TIMEOUT):
                         # Re-read under the lock: a migration may have raised the fence meanwhile.

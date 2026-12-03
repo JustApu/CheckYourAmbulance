@@ -536,12 +536,18 @@ before reopening traffic.
 through `manage.py for_agencies --all-agencies -- <command> [args]`. Inside each run, the agency's
 database is selected, and `{agency}` in the arguments becomes the agency id (the obligations job
 passes `--organization {agency}`). An agency that is fenced or behind on migrations is skipped,
-and the job exits non-zero naming it; the other agencies still run. Run without the wrapper, a job
+and the job exits non-zero naming it; the other agencies still run. "Behind" means that the
+agency's migration record in its routing row lacks a migration the running code has, or that
+there is no record. The schema owner writes the record when it unfences the agency
+([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392); see
+[Upgrade, failure and recovery](#upgrade-failure-and-recovery)), so the runtime never reads
+`django_migrations`. Run without the wrapper, a job
 touching agency data fails closed. Migrate agencies with `manage.py migrate_agencies` (each agency
 is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success. Every request holds a shared lease on its agency's routing row while it runs, and raising the fence waits until all of them have finished (up to 15 minutes; if that times out, the fence is not raised and the migration does not start). The wait after it is the larger of `CYA_MIGRATION_DRAIN_SECONDS` and one live-update reauthorization interval plus 5 s, so it cannot be configured away. Live-update callbacks take the same lease around their database work and re-read the fence under it, refusing or closing a fenced agency's sockets. Each wrapped job holds the agency's MariaDB named lock while it runs, and re-reads the fence once it has the lock; the migration waits for that lock before it starts. MariaDB's metadata locks also make each schema change wait for any open transaction on its table),
 and the routing database with `manage.py migrate --database routing`. Before restoring an agency's
 database, fence it with `manage.py agency_maintenance --agency <id> --on`. Afterwards, run
-`for_agencies --agency <id> -- migrate`, which unfences it when it succeeds. The command lines
+`for_agencies --agency <id> -- migrate`, which unfences it when it succeeds and records the
+restored database's migrations as it does. The command lines
 below show each job's own command, which the unit templates wrap this way.
 
 Run recurring management commands with the protected runtime environment,
@@ -903,6 +909,15 @@ Other migrations need their own check before release.
 
 Until it has run, deactivating or reactivating a vehicle is refused. Obligation projections need no rebuild for this release: activity is attached at read time, like operational status.
 
+**Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies`, when `agency_maintenance --off` runs, and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
+
+The release that adds the record needs this order, before traffic reopens:
+1. As the schema owner, `migrate --database routing` adds the empty column. From then on every agency is refused until step 2 has run for it.
+2. As the schema owner, `migrate_agencies`. Each agency is fenced, migrated and unfenced, and unfencing writes its record. An agency whose migration fails stays fenced and has no record. Fix it, then run `for_agencies --agency <id> -- migrate` again.
+3. Run the post-deploy checks. As the runtime, `for_agencies --all-agencies -- verify_audit_runtime` passes for every agency and names none as `SchemaBehind`. A request to each agency is served, not answered with 503.
+
+The same rule applies after any later restore of an agency database (see [Backup and point-in-time recovery](#backup-and-point-in-time-recovery)): the record describes the database as it was when the fence was last lowered. Keep the agency fenced while restoring, then lower the fence with `for_agencies --agency <id> -- migrate`, which records the restored database.
+
 ## Moving to a replacement host
 
 The owner selected the Ubuntu host as the initial production server (2026-11-30, [issue #6](https://github.com/JustApu/CheckYourAmbulance/issues/6)) and asked for a repeatable path to a replacement host later, whether for a provider change, a larger server or recovery. Keep provider-specific details in a replaceable host profile. The move is a restore onto a new host plus a controlled switch of the name. A database restore, the cutover window and any rollback after the new host has accepted writes all need the owner's authorization (DEP-7).
@@ -932,7 +947,7 @@ Run only one live copy at a time. The application, its timers and the alert chec
 1. Announce the outage and the paper procedure ([issue #9](https://github.com/JustApu/CheckYourAmbulance/issues/9)). Pick a time with no inspection in progress.
 2. **Old host:** stop and disable the application and **every** timer (application jobs, backups, alert checks, relay export). Leave MariaDB running.
 3. **Final copy:** take a consistent dump with writes stopped (`mariadb-dump --single-transaction --routines --triggers --events --hex-blob` of the application database). Record table counts and `CHECKSUM TABLE` for the audit and check tables. Copy the dump to the new host over SSH, load it into a fresh database, and compare the counts and checksums. A run of the full backup plus log shipping followed by `cya-restore` to the stop instant also works, and tests the recovery path as well.
-4. **New host:** install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
+4. **New host:** as the schema owner, run `migrate_agencies` so that each agency's routing row records its loaded database's migrations ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). Then install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
 5. **Switch the name:** change the A/AAAA records to the new address. Point the hosted uptime monitor and the probe host at the new address if they use it directly.
 6. **Start on the new host only:** the application, then the timers. For the rclone backup store, set a new `BACKUP_SOURCE_ID` (a new binary-log history) and run the first full backup at once, so log shipping has a chain to follow.
 7. **Verify from outside:** HTTPS with a valid chain, port 80 serving only ACME challenges, a real sign-in, an application write, `cya-alerts send-test` delivered to the operator and deputy, an application notice delivered with SPF, DKIM and DMARC passing, `certbot renew --dry-run --run-deploy-hooks` succeeding on the new host (if it fails, fix the account or re-issue before the certificate's renewal window), and a successful backup and log-shipping run. Repeat the network exposure checks (listeners, IPv4 and IPv6 firewall, key-only SSH, fail2ban).
@@ -1190,7 +1205,12 @@ migrations. Reversal on a populated database has not been rehearsed.
    preload are off. Any other warning must be resolved.
 2. As the **schema owner**, `migrate --plan` lists nothing left to apply. Run it with owner
    credentials: the runtime account has no access to the `django_migrations` table, so in
-   runtime mode the command lists every migration as unapplied.
+   runtime mode the command lists every migration as unapplied. The application's own TEN-11
+   check does not read that table: it reads the migration record that the owner's
+   `migrate_agencies` wrote to each agency's routing row (see the
+   [release step for issue #392](#upgrade-failure-and-recovery)). So in the runtime role,
+   `for_agencies --all-agencies -- verify_audit_runtime` passing is the check that every agency's
+   record is current.
 3. **Sessions.**
    1. Run `close_inactive_sessions --dry-run`. The `due=` line counts the sessions already past
       their end instant, including every session the upgrade ended.
@@ -1437,6 +1457,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 3. **Verify** before anything uses the restored database:
    - **Definers and setting:** every trigger's DEFINER exists, and `log_bin_trust_function_creators=1` is set.
    - **Schema owner:** run `migrate --check` and `verify_audit_schema`.
+   - **Migration record:** with the agency still fenced (`agency_maintenance --agency <id> --on` before the restore), run `for_agencies --agency <id> -- migrate` as the schema owner. It brings the restored database to the release's schema, records its applied migrations in the agency's routing row, and unfences it ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). Until then the routing row's record describes the database from before the restore, and only the fence keeps the agency refused. If the routing database was restored as well, every agency's record dates from that backup, so run `migrate_agencies` instead.
    - **Runtime:** install runtime grants for distinct runtime accounts (the routing login with `--routing`, and the restored agency's account through `for_agencies --agency <id>`), then run `verify_audit_runtime`, `for_agencies --agency <id> -- verify_audit_runtime` and `check --fail-level WARNING`.
    - **Guards:** the runtime account is refused (1142), and the schema owner is refused (1644, append-only), for UPDATE and DELETE on audit and check tables.
    - **Projection:** run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison); retain successful replay verification. `--dry-run` compares without writing and also replays the events; it took 48.6 minutes for 129,000 obligations on a 4 vCPU host and prints nothing until it ends ([measured](#backup-and-restore-rehearsal-evidence-2026-11-09-utc)).
