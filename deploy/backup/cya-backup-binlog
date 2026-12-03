@@ -51,7 +51,12 @@ spool=$(mktemp -d "$state/binlog.XXXXXX")
 trap 'rm -rf "$spool"' EXIT
 mariadb -e "FLUSH BINARY LOGS"
 current=$(mariadb -N -e "SHOW MASTER STATUS" | awk '{print $1}')
-dir=$(dirname "$(mariadb -N -e "SELECT @@log_bin_basename")")
+# Assignments, so a failed query stops the run (Codex on #390): a failed substitution inside
+# an argument or a for list would not, and the run would report success having shipped
+# nothing.
+log_bin_basename=$(mariadb -N -e "SELECT @@log_bin_basename")
+dir=$(dirname "$log_bin_basename")
+logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
 shipped=0
 # The ledger is read once per run, not once per log (Codex on #390); cya-backup-full drops its
 # entries before binlog-from, so it holds about a day's logs.
@@ -59,7 +64,7 @@ declare -A recorded=()
 while IFS= read -r entry; do
   [ -n "$entry" ] && recorded[$entry]=1
 done <"$chain_state/shipped"
-for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
+for file in $logs; do
   # Binary log names share a prefix and a zero-padded number, so they sort as text.
   [[ "$file" < "$from" || "$file" == "$current" ]] && continue
   [ -n "${recorded[$source_prefix$file]:-}" ] && continue

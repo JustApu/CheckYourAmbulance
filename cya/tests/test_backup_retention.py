@@ -383,6 +383,19 @@ class LayoutTests(StoreCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
 
+    def test_a_failed_log_listing_fails_the_shipping_run(self):
+        # Codex on #390: the listing was a for list, where a failed query gave an empty list and
+        # a successful run with shipped=0.
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        result = self.run_script("cya-backup-binlog", SHOW_LOGS_FAIL=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("shipped=", result.stdout)
+        self.assertEqual(self.keys("binlog"), [])
+        result = self.run_script("cya-backup-binlog")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("shipped=1", result.stdout)
+
     def test_a_full_past_six_hours_from_its_lock_is_not_uploaded(self):
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
         # The limit's boundary, scaled down: 4 seconds, against a dump of 0 and of 4.
@@ -513,6 +526,10 @@ class PruneTests(StoreCase):
             "binlog/nested/" + log_name(4, NOW - 40 * DAY),
             "binlog/" + odd_log_name("20260231T000000000000000", UUID_OK),  # Feb 31
             "binlog/" + odd_log_name("20250229T000000000000000", UUID_OK),  # not a leap year
+            # Codex on #390: zero fields are malformed, kept rather than deleted.
+            "binlog/" + odd_log_name("20240100T000000000000000", UUID_OK, 6),  # day 00
+            "binlog/" + odd_log_name("20240001T000000000000000", UUID_OK, 7),  # month 00
+            "binlog/" + odd_log_name("00000101T000000000000000", UUID_OK, 8),  # year 0000
             "binlog/" + odd_log_name("20260430T000000000000000", "-" * 36),
             "binlog/" + odd_log_name("20260430T000000000000000", UUID_OK.upper()),
             "binlog/" + odd_log_name("20260430T000000000000000", "0" * 32 + "----"),

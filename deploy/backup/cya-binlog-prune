@@ -78,14 +78,16 @@ binlog_dir="${STORE%/}/binlog/"
 rc lsf --files-only --recursive "$binlog_dir" >"$work/listing"
 stamp_re='^binlog-[0-9a-f]{32}-[A-Za-z0-9._-]+\.[0-9]+--([0-9]{4}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9][0-9]{9})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.gz\.gpg$'
 listed=0 refused=0
-# The pattern bounds each field; this rejects days the month does not have (Feb 30, Apr 31).
+# The pattern bounds each field; this also rejects year 0000, any zero month or day (Codex
+# on #390: a malformed name is kept, never deleted) and days the month does not have
+# (Feb 30, Apr 31).
 real_date() {
   local year=$((10#${1:0:4})) month=$((10#${1:4:2})) day=$((10#${1:6:2})) last=31
   case $month in
     4 | 6 | 9 | 11) last=30 ;;
     2) last=28; if ((year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))); then last=29; fi ;;
   esac
-  ((day <= last))
+  ((year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= last))
 }
 : >"$work/due"
 while IFS= read -r name; do
