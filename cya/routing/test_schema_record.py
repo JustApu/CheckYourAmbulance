@@ -354,6 +354,86 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
         row = Agency.objects.get(pk=OTHER_AGENCY_ID)
         self.assertEqual((row.maintenance, row.applied_migrations), (False, self.full_record()))
 
+    def test_raising_the_fence_by_hand_waits_for_a_running_job(self):
+        """Codex (PR #395): a successful --on means every wrapped job that passed the fence has
+        ended, so a restore started after it never overlaps a job's writes."""
+        import threading
+
+        from django.db import connections
+
+        from cya.routing.management.commands import agency_maintenance
+
+        entered, release = threading.Event(), threading.Event()
+        events, errors = [], []
+
+        def blocked_job(*args, **kwargs):
+            entered.set()
+            release.wait(30)
+            events.append("job finished")
+
+        def job():
+            try:
+                call_command(
+                    "for_agencies",
+                    "--agency",
+                    OTHER_AGENCY_ID,
+                    "--",
+                    "shell",
+                    stdout=io.StringIO(),
+                )
+            except Exception as error:  # reported below
+                errors.append(error)
+            finally:
+                connections.close_all()
+
+        def raise_fence():
+            try:
+                call_command(
+                    "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+                )
+                events.append("on done")
+            except Exception as error:  # reported below
+                errors.append(error)
+            finally:
+                connections.close_all()
+
+        before = Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation
+        with mock.patch.object(for_agencies_command, "call_command", side_effect=blocked_job):
+            worker, waiter = threading.Thread(target=job), None
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(30))
+                # A short wait fails: the fence is up, but the command does not report success.
+                with mock.patch.object(agency_maintenance, "LOCK_TIMEOUT", 1):
+                    with self.assertRaisesRegex(CommandError, "do not start a restore"):
+                        call_command(
+                            "agency_maintenance",
+                            "--agency",
+                            OTHER_AGENCY_ID,
+                            "--on",
+                            stdout=io.StringIO(),
+                        )
+                self.assertTrue(Agency.objects.get(pk=OTHER_AGENCY_ID).maintenance)
+                self.assertEqual(self.status(), 503)
+                # A longer wait returns only after the job has ended.
+                waiter = threading.Thread(target=raise_fence)
+                waiter.start()
+                waiter.join(2)
+                self.assertTrue(waiter.is_alive(), "--on must wait for the running job")
+                self.assertEqual(events, [])
+            finally:
+                release.set()
+                worker.join(30)
+                if waiter is not None:
+                    waiter.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(events, ["job finished", "on done"])
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertTrue(row.maintenance)
+        # The refused --on raised it once; the successful one raised it, then again under the
+        # lock, so a concurrent --off could not have left it down.
+        self.assertEqual(row.schema_generation, before + 3)
+
     def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):
         call_command(
             "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
