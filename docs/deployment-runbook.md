@@ -920,7 +920,29 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 
-Before step 1, stop the application and every timer in [Scheduled application jobs](#scheduled-application-jobs), so no process of the previous release is running. This release also renames the agency and provisioning locks (MariaDB named locks are server-wide, so their names now carry a hash of the routing database's name), and a process of the previous release would not exclude a migration of this one. Start the application and the timers again only from this release, after step 3.
+Before step 1, no process of the previous release may still be running. This release renames the agency and provisioning locks (MariaDB named locks are server-wide, so their names now carry a hash of the routing database's name), so a job of the previous release would not exclude a migration of this one. Stopping a timer does not stop a job it already started, so, as root:
+
+```sh
+JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export"
+# 1. No new runs, and no new requests.
+for job in $JOBS; do systemctl stop "$job.timer"; done
+systemctl stop cya.service
+# 2. Let each job already running finish (up to 15 minutes, the agency lock's own wait);
+#    stop it only if it is still running then.
+for job in $JOBS; do
+  for attempt in $(seq 180); do
+    case "$(systemctl show -p ActiveState --value "$job.service")" in
+      inactive|failed) continue 2 ;;
+    esac
+    sleep 5
+  done
+  systemctl stop "$job.service"
+done
+# 3. Verify before migrating.
+systemctl list-units 'cya*' --all --state=active,activating,deactivating,reloading --no-legend
+```
+
+A one-shot job is `activating` while it runs, so step 2 waits for `inactive` (or `failed`) rather than using `systemctl is-active`. Step 3 must list no unit named in `JOBS` and not `cya.service`. Only these may remain: the backup units (`cya-backup-full`, `cya-backup-binlog`), the monitoring units (`cya-monitor`, `cya-probe`, which will report the outage) and `cya-journal-retention`. None of them runs application code or takes a MariaDB named lock. The backup scripts serialize on their own `flock` lock file, not a MariaDB named lock, so the rename does not affect them, and they keep running. If step 2 had to stop a job, it was interrupted mid-run: record which one, and check its output and its next run once this release is up. Start `cya.service` and the timers again only from this release, after step 3 below.
 
 The release that adds the record needs this order, before traffic reopens:
 1. As the schema owner, `migrate --database routing` adds the empty column. From then on every agency is refused until step 2 has run for it.
