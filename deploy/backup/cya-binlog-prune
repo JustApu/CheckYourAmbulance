@@ -1,0 +1,125 @@
+#!/bin/bash
+# Hard-delete shipped binary logs from the off-host store at 29 days 12 hours (SPEC 11.0.0 DEP-8,
+# TEN-14; issue #370). Run as root on the database host, hourly by cya-binlog-prune.timer.
+#
+#   cya-binlog-prune [--dry-run]
+#
+# A log's age is measured from the ship stamp in its object name, which cya-backup-binlog takes
+# after the log was closed, so it is later than every event in the log. Each run lists binlog/
+# once, then deletes every object at or past the threshold, oldest first, in batches; a run that
+# is interrupted or times out leaves only younger objects, and the next run deletes them. Deleting
+# an object that is already gone is not an error, so a run can always be repeated. Nothing under
+# daily/ or monthly/ is touched: the key cannot reach them, and only binlog/ is listed.
+#
+# Names that do not parse as shipped logs are never deleted; the run deletes everything else that
+# is due and then fails, so the unit's failure alerts. Only counts and the elapsed time are logged.
+#
+# Configuration, in backup.conf: STORE_TYPE=rclone, STORE=<remote:bucket/prefix>, and
+#   PRUNE_RCLONE_CONFIG=<root-only rclone config>. That config holds the third B2 key (list and
+#   delete under <prefix>/binlog/ only) as a native b2 remote with the same name as STORE's, so a
+#   delete removes the file version permanently and leaves no hidden copy (--b2-hard-delete).
+set -euo pipefail
+# CYA_BACKUP_CONF, CYA_BACKUP_STATE and CYA_BACKUP_NOW (epoch seconds) exist only for the tests.
+conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
+state=${CYA_BACKUP_STATE:-/var/lib/cya-backup}
+usage() { echo "usage: cya-binlog-prune [--dry-run]" >&2; exit 2; }
+dry_run=0
+[ $# -le 1 ] || usage
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) usage ;;
+esac
+# 29 days 12 hours. Needed logs are at most 29 d 6 h old (the 28-day guarantee, DEP-8); with the
+# hourly timer and its 20-minute timeout a log is gone by 29 d 13 h 21 m, or 29 d 14 h 42 m if one
+# run times out, well inside TEN-14's 30 days.
+THRESHOLD_SECONDS=2548800
+BATCH=100
+# shellcheck source=/dev/null
+. "$conf/backup.conf"
+: "${STORE:?}"
+[ "${STORE_TYPE:-ssh}" = rclone ] || {
+  echo "cya-binlog-prune: only an rclone store is pruned here (STORE_TYPE=rclone)" >&2
+  exit 2
+}
+: "${PRUNE_RCLONE_CONFIG:?}"
+command -v rclone >/dev/null 2>&1 || { echo "cya-binlog-prune: rclone is unavailable" >&2; exit 1; }
+# The delete key's config must be a regular file that only its owner, this user, can read.
+if [ -L "$PRUNE_RCLONE_CONFIG" ] || [ ! -f "$PRUNE_RCLONE_CONFIG" ] ||
+  [ "$(stat -c %u "$PRUNE_RCLONE_CONFIG")" != "$(id -u)" ] ||
+  [ $((8#$(stat -c %a "$PRUNE_RCLONE_CONFIG") & 8#077)) -ne 0 ]; then
+  echo "cya-binlog-prune: PRUNE_RCLONE_CONFIG must be a regular file readable only by its owner" >&2
+  exit 1
+fi
+remote=${STORE%%:*}
+[[ "$remote" =~ ^[a-zA-Z0-9_-]+$ && "$STORE" == "$remote:"?* ]] || {
+  echo "cya-binlog-prune: STORE must be <remote>:<bucket>/<prefix>" >&2
+  exit 2
+}
+rc() { rclone --config "$PRUNE_RCLONE_CONFIG" "$@"; }
+remote_type=$(rc listremotes --long | awk -v r="$remote:" '$1 == r { print $2 }')
+[ "$remote_type" = b2 ] || {
+  # Through B2's S3 interface a delete only hides the object, which then outlives TEN-14.
+  echo "cya-binlog-prune: the prune remote must be a native b2 remote so deletes are permanent" >&2
+  exit 1
+}
+exec 8>"$state/prune.lock"
+flock -w 1200 8
+started=$SECONDS
+if [ -n "${CYA_BACKUP_NOW:-}" ]; then
+  now_s=$CYA_BACKUP_NOW now_ns=000000000
+else
+  read -r now_s now_ns < <(date -u '+%s %N')
+fi
+cutoff="$(date -u -d "@$((now_s - THRESHOLD_SECONDS))" +%Y%m%dT%H%M%S)$now_ns"
+work=$(mktemp -d "$state/prune.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+binlog_dir="${STORE%/}/binlog/"
+rc lsf --files-only --recursive "$binlog_dir" >"$work/listing"
+stamp_re='^binlog-[0-9a-f]{32}-[A-Za-z0-9._-]+\.[0-9]+--([0-9]{4}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9][0-9]{9})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.gz\.gpg$'
+listed=0 refused=0
+# The pattern bounds each field; this also rejects year 0000, any zero month or day (Codex
+# on #390: a malformed name is kept, never deleted) and days the month does not have
+# (Feb 30, Apr 31).
+real_date() {
+  local year=$((10#${1:0:4})) month=$((10#${1:4:2})) day=$((10#${1:6:2})) last=31
+  case $month in
+    4 | 6 | 9 | 11) last=30 ;;
+    2) last=28; if ((year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))); then last=29; fi ;;
+  esac
+  ((year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= last))
+}
+: >"$work/due"
+while IFS= read -r name; do
+  listed=$((listed + 1))
+  if [[ "$name" =~ $stamp_re ]] && real_date "${BASH_REMATCH[1]}"; then
+    rank=${BASH_REMATCH[1]}
+    [[ "$rank" > "$cutoff" ]] || printf '%s %s\n' "$rank" "$name" >>"$work/due"
+  else
+    refused=$((refused + 1))
+  fi
+done <"$work/listing"
+# Oldest first: if a run stops early, what it leaves is the youngest of what was due.
+sort -o "$work/due" "$work/due"
+due=$(wc -l <"$work/due")
+deleted=0
+report() {
+  echo "cya-binlog-prune: listed=$listed due=$due deleted=$deleted refused=$refused" \
+    "dry_run=$dry_run seconds=$((SECONDS - started))"
+}
+if [ "$dry_run" -eq 0 ] && [ "$due" -gt 0 ]; then
+  cut -d' ' -f2 "$work/due" | split -a 6 -l "$BATCH" - "$work/batch."
+  for batch in "$work"/batch.*; do
+    if ! rc delete --files-from-raw "$batch" --no-traverse --b2-hard-delete "$binlog_dir"; then
+      report
+      echo "cya-binlog-prune: a delete batch failed; the next run retries what is left" >&2
+      exit 1
+    fi
+    deleted=$((deleted + $(wc -l <"$batch")))
+  done
+fi
+report
+if [ "$refused" -gt 0 ]; then
+  echo "cya-binlog-prune: $refused names under binlog/ are not shipped logs; they were kept" >&2
+  exit 1
+fi

@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Your Ambulance: database host retention check, read-only (DEP-8; issue #370)
+After=mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cya-backup-retention-check host
+TimeoutStartSec=5min

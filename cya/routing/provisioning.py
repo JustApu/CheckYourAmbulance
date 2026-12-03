@@ -3,7 +3,8 @@
 Run by an operator through manage.py provision_agency, in the schema-owner role, never from the
 web interface. The steps, in order:
 
-1. Refuse a second production agency while the launch gate (#372) is closed.
+1. Refuse a second production agency while the launch gate (#372) is closed, and any new agency
+   once the host holds its supported maximum (cya.routing.capacity; issue #370).
 2. Create the agency database (utf8mb4, utf8mb4_unicode_ci; SPEC 17.5), named by TEN-4.
 3. Run its migrations and write its one organization row, whose id is the agency id (TEN-3),
    and its first administrator as an unbound account (§3.6; bound at first sign-in by #365).
@@ -42,14 +43,14 @@ from django.db.utils import load_backend
 from django.utils import timezone
 
 from cya.core.runtime_grants import grant_statements
-from cya.routing import context, launch_gate, names, schema
+from cya.routing import capacity, context, launch_gate, names, schema
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
 from tools.audit_enforcement import quote_identifier
 from tools.audit_runtime_verify import check_runtime_connection, validate_runtime_grants
 
-# One provisioning at a time, so two runs cannot both pass the launch gate (named lock
-# schema.lock_name("provision"), namespaced by the routing database).
+# One provisioning at a time, so two runs cannot both pass the launch gate or the capacity cap
+# (named lock schema.lock_name("provision"), namespaced by the routing database).
 PROVISION_LOCK_TIMEOUT = 60
 
 # MariaDB accepts host names, addresses, netmasks and its own % and _ wildcards here.
@@ -183,6 +184,19 @@ def check_request(request):
     except ValidationError:
         raise ProvisioningRefused("the administrator's email is not a valid address") from None
     return name
+
+
+def check_limits(*, synthetic):
+    """Refuse if the launch gate (#372) or the host's capacity (#370) forbids a new agency.
+
+    Run by the dry run, and under the provisioning lock before anything is created. The routing
+    write (register_agency) checks both again in its own transaction.
+    """
+    try:
+        launch_gate.check_new_agency(synthetic=synthetic)
+        capacity.check_new_agency()
+    except (launch_gate.LaunchGateClosed, capacity.CapacityReached) as error:
+        raise ProvisioningRefused(str(error)) from None
 
 
 def plan(request, agency_id=None):
@@ -407,6 +421,7 @@ def register_agency(the_plan, name, synthetic):
         applied = schema.database_migrations()
     with transaction.atomic(using=ROUTING_ALIAS):
         launch_gate.check_new_agency(synthetic=synthetic)
+        capacity.check_new_agency()
         Agency.objects.create(
             id=the_plan.agency_id,
             name=name,
@@ -439,10 +454,7 @@ def provision(request, *, agency_id=None, stdout=None):
     host = request.runtime_host
     password = secrets.token_urlsafe(32)
     with _ProvisionLock():
-        try:
-            launch_gate.check_new_agency(synthetic=request.synthetic)
-        except launch_gate.LaunchGateClosed as error:
-            raise ProvisioningRefused(str(error)) from None
+        check_limits(synthetic=request.synthetic)
         if os.path.lexists(the_plan.credentials_path):
             raise ProvisioningRefused("a credentials file for this database already exists")
         undo = _Undo()

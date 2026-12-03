@@ -12,7 +12,7 @@ cya.routing.provisioning and the runbook, "Provisioning an agency".
 
 from django.core.management.base import BaseCommand, CommandError
 
-from cya.routing import launch_gate, provisioning
+from cya.routing import provisioning
 
 
 class Command(BaseCommand):
@@ -69,10 +69,7 @@ class Command(BaseCommand):
             if dry_run:
                 provisioning.check_request(request)
                 the_plan = provisioning.plan(request)
-                try:
-                    launch_gate.check_new_agency(synthetic=synthetic)
-                except launch_gate.LaunchGateClosed as error:
-                    raise provisioning.ProvisioningRefused(str(error)) from None
+                provisioning.check_limits(synthetic=synthetic)
                 self.stdout.write(
                     f"Dry run: would provision database {the_plan.database_name} with runtime "
                     f"account {the_plan.runtime_user}; nothing was written."

@@ -10,6 +10,11 @@
 # The target must not exist, and the shipped logs from the dump's log on must be consecutive;
 # those checks also happen before creation. Restored writes are not binary-logged. Timings are
 # reported per step, with the last log replayed (the replay cannot reach past it).
+#
+# A remote store is listed recursively, so the daily/, monthly/ and binlog/ prefixes (issue #370)
+# need nothing special: objects are matched by file name. The listing shows current versions
+# only; nothing a restore needs is ever hidden, because binlog/ is pruned by hard deletion
+# (cya-binlog-prune) and the daily/ and monthly/ lifecycle rules hide only fulls past retention.
 set -euo pipefail
 [ $# -ge 5 ] && [ $# -le 6 ] || {
   echo "usage: cya-restore <store dir|rclone remote:path> <gnupg home> <source db> <target db> '<stop UTC>' [rclone config]" >&2
