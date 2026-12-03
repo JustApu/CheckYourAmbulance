@@ -32,7 +32,9 @@ case "$query" in
   "FLUSH BINARY LOGS") echo flush >> "$STUB_DIR/flushes" ;;
   "SHOW MASTER STATUS") printf '%s\t120\n' "$(cat "$STUB_DIR/current")" ;;
   "SELECT @@log_bin_basename") echo "$STUB_DIR/binlogs/mariadb-bin" ;;
-  "SHOW BINARY LOGS") for f in $(ls "$STUB_DIR/binlogs" | sort); do printf '%s\t9\n' "$f"; done ;;
+  "SHOW BINARY LOGS")
+    [ -z "${SHOW_LOGS_FAIL:-}" ] || { echo "synthetic server gone" >&2; exit 1; }
+    for f in $(ls "$STUB_DIR/binlogs" | sort); do printf '%s\t9\n' "$f"; done ;;
   SELECT\ 1\ FROM\ information_schema*) grep -q "'$(cat "$STUB_DIR/existing" 2>/dev/null)'" <<<"$query" && echo 1 ;;
   CREATE\ DATABASE*) echo "$query" >> "$STUB_DIR/created" ;;
 esac
@@ -41,6 +43,7 @@ exit 0
     "mariadb-dump": r"""#!/bin/bash
 printf '%s\0' "$@" > "$STUB_DIR/dump-args"
 [ -n "${DUMP_FAIL:-}" ] && { echo "synthetic dump failure" >&2; exit 2; }
+[ -z "${DUMP_SLEEP:-}" ] || sleep "$DUMP_SLEEP"
 printf '%s' "$DUMP_POSITION"
 echo "CREATE TABLE synthetic (id int);"
 """,

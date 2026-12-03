@@ -273,7 +273,10 @@ def consecutive(name, src, chain):
     a log as shipped only after the upload reports success, so an upload whose success was lost
     is repeated under a new name. Both objects hold the same complete log (an object exists only
     once its upload completed), cya-restore uses one of them, and the prune deletes each by its
-    own stamp. Duplicates are therefore counted, not failed.
+    own stamp. Duplicates are therefore counted, not failed. A retry always comes before the
+    next log's first upload (shipping stops at a failed upload and goes in order), so the
+    newest stamp of each number still rises with the number; if it does not, the numbers
+    were reused by a new binary-log history under the same source ID, which fails.
     """
     if len({base for _num, base, _s in chain}) != 1:
         return [f"{name}: source {src[:8]} has logs under more than one name"]
@@ -281,6 +284,16 @@ def consecutive(name, src, chain):
     gaps = [b for a, b in zip(numbers, numbers[1:]) if b != a + 1]
     if gaps:
         return [f"{name}: the log chain of source {src[:8]} has {len(gaps)} gaps"]
+    latest = {}
+    for num, _base, seconds in chain:
+        latest[num] = max(seconds, latest.get(num, seconds))
+    order = [latest[num] for num in numbers]
+    back = sum(1 for a, b in zip(order, order[1:]) if b < a)
+    if back:
+        return [
+            f"{name}: source {src[:8]} has {back} logs shipped after a higher-numbered one; "
+            "its numbers were reused (a new binary-log history needs a new BACKUP_SOURCE_ID)"
+        ]
     return []
 
 

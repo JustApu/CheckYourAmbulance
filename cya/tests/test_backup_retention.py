@@ -8,6 +8,7 @@ import ast
 import gzip
 import os
 import re
+import runpy
 import subprocess
 import sys
 import time
@@ -262,9 +263,25 @@ class LayoutTests(StoreCase):
         self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000009\n")
 
+    def test_a_failed_log_listing_never_moves_the_shipping_start(self):
+        # Fresh-eyes finding: the listing that guards unshipped logs must not fail silently.
+        self.binlog("mariadb-bin.000003")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        result = self.run_script("cya-backup-full", SHOW_LOGS_FAIL=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
+
     def test_a_full_past_six_hours_from_its_lock_is_not_uploaded(self):
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
-        result = self.run_script("cya-backup-full", CYA_BACKUP_FULL_LIMIT=0)
+        # The limit's boundary, scaled down: 4 seconds, against a dump of 0 and of 4.
+        quick = self.run_script("cya-backup-full", CYA_BACKUP_FULL_LIMIT=4)
+        self.assertEqual(quick.returncode, 0, quick.stderr)
+        for key in self.keys("daily"):
+            (self.remote / "daily" / key).unlink()
+        for key in self.keys("monthly"):
+            (self.remote / "monthly" / key).unlink()
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        result = self.run_script("cya-backup-full", CYA_BACKUP_FULL_LIMIT=4, DUMP_SLEEP=4)
         self.assertEqual(result.returncode, 1)
         self.assertIn("from the lock to the stamp; not uploaded", result.stderr)
         self.assertEqual(self.keys(), [])
@@ -619,6 +636,13 @@ class StoreCheckTests(HealthyStore):
         self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
         self.assert_fails(self.check(now=real_now), "has 1 gaps")
 
+    def test_a_reused_source_id_is_not_taken_for_retried_uploads(self):
+        # Fresh-eyes finding: a new binary-log history under the old source ID reuses numbers.
+        self.build()
+        for number in (1000, 1001, 1002):
+            self.put("binlog/" + log_name(number, NOW - 600 + number - 1000))
+        self.assert_fails(self.check(), "numbers were reused")
+
     def test_shipping_that_stopped_fails(self):
         self.build(now=NOW - 2 * HOUR)  # nothing shipped for two hours
         self.assert_fails(self.check(), "was shipped 125 minutes ago")
@@ -924,8 +948,19 @@ class ConstantTests(SimpleTestCase):
         self.assertEqual(settings["binlog_expire_logs_seconds"], str(PRUNE_AGE))
         self.assertEqual(settings["max_binlog_size"], str(1024**3))
         self.assertEqual(settings["binlog_format"], "ROW")
-        # The 28-day guarantee needs logs up to 29 d 6 h old: a 6 h margin to the prune age.
-        self.assertEqual(PRUNE_AGE - (28 * DAY + 24 * HOUR + 6 * HOUR), 6 * HOUR)
+        # The script's own values. With nightly fulls 24 h apart, the 28-day guarantee needs
+        # logs up to GUARANTEE + 24 h + FULL_LIMIT old: 6 h short of the prune age. At the
+        # 30-hour gap the check allows there is no margin (the chain check then fails).
+        check = runpy.run_path(str(SCRIPTS / "cya-backup-retention-check"), run_name="check")
+        self.assertEqual(check["PRUNE_AGE"], PRUNE_AGE)
+        self.assertEqual(check["ALERT_AGE"], ALERT_AGE)
+        needed = check["GUARANTEE"] + DAY + check["FULL_LIMIT"]
+        self.assertEqual(PRUNE_AGE - needed, 6 * HOUR)
+        latest = check["GUARANTEE"] + check["MAX_FULL_GAP"] + check["FULL_LIMIT"]
+        self.assertEqual(PRUNE_AGE - latest, 0)
+        full = (SCRIPTS / "cya-backup-full").read_text()
+        self.assertIn("FULL_LIMIT=${CYA_BACKUP_FULL_LIMIT:-21600}", full)
+        self.assertEqual(check["FULL_LIMIT"], 21600)
         self.assertLess(PRUNE_AGE + (61 + 20) * 2 * 60, ALERT_AGE)
         self.assertLess(ALERT_AGE, TEN_14)
 

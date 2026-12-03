@@ -111,7 +111,10 @@ if [ -n "$old" ]; then
     next=$old
   else
     touch "$chain_state/shipped"
-    for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
+    # An assignment, so a failed query stops the run (a failed substitution in a for list
+    # would not, and binlog-from would move past logs not yet shipped).
+    logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
+    for file in $logs; do
       [[ "$file" < "$old" ]] && continue
       [[ "$file" < "$from" ]] || break
       if ! grep -qxF "$shipped_prefix$file" "$chain_state/shipped"; then
