@@ -4,6 +4,10 @@ The check runs as the *runtime* account: SHOW GRANTS FOR CURRENT_USER
 reports direct global/schema/table grants and assigned roles. Roles are not
 expanded here: reject assigned or active roles rather than trusting
 INFORMATION_SCHEMA.TABLE_PRIVILEGES alone.
+
+An agency database and the routing database (SPEC 9.0.0 §17.9) have different rules:
+validate_runtime_grants for an agency database, validate_routing_runtime_grants for the routing
+database. Both refuse any grant on another database, so one login never serves both.
 """
 
 from __future__ import annotations
@@ -20,22 +24,22 @@ from tools.audit_enforcement import (
     quote_identifier,
 )
 
+# The runtime login's privileges on the routing database (SPEC 9.0.0 TEN-2, TEN-4; §17.7 item 1).
+# Runtime code only reads agencies there: the request middleware, its TEN-11 lease
+# (SELECT ... LOCK IN SHARE MODE) and the job runner's fence read. Every write to the routing
+# database is an operator command in the schema-owner role. A routing table that runtime code
+# needs later gets its entry here; anything not listed is refused.
+ROUTING_RUNTIME_PRIVILEGES = {"routing_agency": frozenset({"SELECT"})}
 
-def validate_runtime_grants(
-    grant_lines: list[str],
-    *,
-    database: str,
-    required_tables=frozenset({"command_receipt", "audit_event"}),
-) -> None:
-    """Reject broad permissions and role grants; require A-table SELECT/INSERT.
 
-    Only exact table-level grants are accepted for append-only tables.
-    The account may hold additional grants for M/V tables; those grants must
-    never be global or database-wide.
+def _table_grants(grant_lines: list[str], *, database: str):
+    """Yield (table, privileges) for each table-level grant on the database.
+
+    Refuses an empty inventory, grant delegation, role grants, any privilege but USAGE granted
+    globally or database-wide, and any grant on another database.
     """
     if not grant_lines:
         raise ValueError("runtime grant inventory is empty")
-    allowed = set()
     quote_identifier(database)
     for line in grant_lines:
         upper = line.upper()
@@ -58,7 +62,23 @@ def validate_runtime_grants(
         prefix = f"`{database}`."
         if not scope.startswith(prefix):
             raise ValueError("unexpected database in runtime grants")
-        table = scope[len(prefix) :].strip("`")
+        yield scope[len(prefix) :].strip("`"), names
+
+
+def validate_runtime_grants(
+    grant_lines: list[str],
+    *,
+    database: str,
+    required_tables=frozenset({"command_receipt", "audit_event"}),
+) -> None:
+    """Reject broad permissions and role grants; require A-table SELECT/INSERT.
+
+    Only exact table-level grants are accepted for append-only tables.
+    The account may hold additional grants for M/V tables; those grants must
+    never be global or database-wide.
+    """
+    allowed = set()
+    for table, names in _table_grants(grant_lines, database=database):
         limits = {"SELECT", "INSERT"}
         if table in MUTABLE - INSERT_ONLY_HEADERS:
             limits.add("UPDATE")
@@ -75,19 +95,56 @@ def validate_runtime_grants(
         raise ValueError("missing required runtime A-table grants: " + repr(sorted(missing)))
 
 
-def check_runtime_connection(
-    *, database: str, cursor=None, required_tables=frozenset({"command_receipt", "audit_event"})
+def validate_routing_runtime_grants(
+    grant_lines: list[str], *, database: str, require_all: bool = True
 ) -> None:
-    """Check the current MariaDB connection; never use schema-owner credentials."""
+    """The routing database's rules: at most the privileges in ROUTING_RUNTIME_PRIVILEGES.
+
+    Refuses everything _table_grants refuses and any table or privilege not listed. With
+    require_all (the default; False only before the grants are installed) every listed privilege
+    must be held, so a login that could not read the agency fails here rather than on its first
+    request.
+    """
+    held = set()
+    for table, names in _table_grants(grant_lines, database=database):
+        if not names <= ROUTING_RUNTIME_PRIVILEGES.get(table, frozenset()):
+            raise ValueError("forbidden or unclassified routing runtime privilege")
+        held.update((table, name) for name in names)
+    expected = {
+        (table, name) for table, names in ROUTING_RUNTIME_PRIVILEGES.items() for name in names
+    }
+    missing = expected - held
+    if require_all and missing:
+        raise ValueError("missing required routing runtime grants: " + repr(sorted(missing)))
+
+
+def check_runtime_connection(
+    *,
+    database: str,
+    cursor=None,
+    required_tables=frozenset({"command_receipt", "audit_event"}),
+    routing: bool = False,
+) -> None:
+    """Check the current MariaDB connection; never use schema-owner credentials.
+
+    routing=True applies the routing database's rules (validate_routing_runtime_grants) instead
+    of an agency database's; required_tables is then unused.
+    """
     if cursor is None:
         with connection.cursor() as owned:
             return check_runtime_connection(
-                database=database, cursor=owned, required_tables=required_tables
+                database=database, cursor=owned, required_tables=required_tables, routing=routing
             )
     else:
         cursor.execute("SELECT CURRENT_ROLE()")
         if cursor.fetchone()[0] not in (None, "NULL"):
             raise ValueError("runtime roles must be disabled")
+        if routing:
+            cursor.execute("SHOW GRANTS FOR CURRENT_USER")
+            validate_routing_runtime_grants(
+                [row[0] for row in cursor.fetchall()], database=database
+            )
+            return
         cursor.execute(
             "SELECT TABLE_NAME FROM information_schema.TABLES "
             "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'"

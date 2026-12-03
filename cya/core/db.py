@@ -77,13 +77,13 @@ def verify_session_settings(sender, connection, **kwargs):
                 f"Database session for alias {connection.alias!r} is unsafe: " + "; ".join(problems)
             )
         if settings.CYA_DATABASE_ROLE == "runtime":
-            from tools.audit_runtime_verify import check_runtime_connection
+            # The routing database (SPEC 9.0.0 §17.9) has its own rules: its runtime login only
+            # reads routing_agency (issue #371).
+            from cya.core.runtime_grants import check_runtime_privileges
 
             try:
                 with connection.cursor() as cursor:
-                    check_runtime_connection(
-                        database=connection.settings_dict["NAME"], cursor=cursor
-                    )
+                    check_runtime_privileges(connection, cursor)
             except ValueError as exc:
                 raise ImproperlyConfigured("Database runtime privileges are unsafe") from exc
         verified = True

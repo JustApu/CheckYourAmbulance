@@ -212,6 +212,16 @@ the management commands below.
    reported, and the same command is safe to inspect and rerun. DBA actions need
    their separate operational record; no atomic application-audit claim is made.
 
+   With the routing database (SPEC 9.0.0 §17.9) these grants are an agency
+   database's: run the command for an agency through `for_agencies --agency <id>
+   -- audit_runtime_grants …`; with no agency selected it refuses. The
+   application's own login, `CYA_DB_USER`, connects to the routing database
+   and gets only `SELECT` on `routing_agency`, installed with
+   `audit_runtime_grants --routing --user <routing-user> --host <account-host>`
+   (`--dry-run` previews). The verification in step 3 applies the routing
+   rules to a connection to the routing database: exactly that grant, nothing
+   else on it and nothing on any other database ([issue #371](https://github.com/JustApu/CheckYourAmbulance/issues/371)).
+
 3. Configure the application with the runtime credentials and
    `CYA_DATABASE_ROLE=runtime` (the default). Every new Django database connection
    verifies UTC/strict/check/FK/READ COMMITTED settings, CURRENT_ROLE and actual

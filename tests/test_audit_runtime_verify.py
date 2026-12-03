@@ -2,7 +2,11 @@
 
 import unittest
 
-from tools.audit_runtime_verify import validate_runtime_grants
+from tools.audit_runtime_verify import (
+    ROUTING_RUNTIME_PRIVILEGES,
+    validate_routing_runtime_grants,
+    validate_runtime_grants,
+)
 
 
 class RuntimeGrantTests(unittest.TestCase):
@@ -68,6 +72,56 @@ class RuntimeGrantTests(unittest.TestCase):
             with self.subTest(kind=line.split()[0]):
                 with self.assertRaises(ValueError):
                     validate_runtime_grants(self.good + [line], database="cya")
+
+
+class RoutingRuntimeGrantTests(unittest.TestCase):
+    """The routing database's runtime login (SPEC 9.0.0 §17.9; issue #371)."""
+
+    def setUp(self):
+        self.good = [
+            "GRANT USAGE ON *.* TO `cya_web`@`localhost` IDENTIFIED BY PASSWORD '*0'",
+            "GRANT SELECT ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
+        ]
+
+    def test_select_on_routing_agency_is_accepted(self):
+        validate_routing_runtime_grants(self.good, database="cya_routing")
+
+    def test_the_agency_rules_refuse_it(self):
+        with self.assertRaisesRegex(ValueError, "unclassified runtime table privilege"):
+            validate_runtime_grants(self.good, database="cya_routing")
+
+    def test_a_missing_select_is_refused_unless_not_yet_required(self):
+        with self.assertRaisesRegex(ValueError, "missing required routing runtime grants"):
+            validate_routing_runtime_grants(self.good[:1], database="cya_routing")
+        validate_routing_runtime_grants(self.good[:1], database="cya_routing", require_all=False)
+
+    def test_anything_else_is_refused_even_before_installation(self):
+        bad = [
+            "GRANT SELECT, UPDATE ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
+            "GRANT INSERT ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
+            "GRANT SELECT ON `cya_routing`.`django_migrations` TO `cya_web`@`localhost`",
+            "GRANT SELECT ON `cya_routing`.* TO `cya_web`@`localhost`",
+            "GRANT SELECT ON *.* TO `cya_web`@`localhost`",
+            self.good[1] + " WITH GRANT OPTION",
+            "GRANT SELECT ON `cyaa0123456789abcdef0123456789abcdef`.`organization` "
+            "TO `cya_web`@`localhost`",
+            "GRANT `editor` TO `cya_web`@`localhost`",
+            "GRANT EXECUTE ON PROCEDURE `cya_routing`.`unsafe` TO `cya_web`@`localhost`",
+        ]
+        for line in bad:
+            for require_all in (True, False):
+                with self.subTest(line=line, require_all=require_all):
+                    with self.assertRaises(ValueError):
+                        validate_routing_runtime_grants(
+                            self.good + [line], database="cya_routing", require_all=require_all
+                        )
+
+    def test_every_listed_privilege_is_select_only(self):
+        # Runtime code never writes the routing database (issue #371); a write needs review here.
+        self.assertEqual(
+            {table: set(names) for table, names in ROUTING_RUNTIME_PRIVILEGES.items()},
+            {"routing_agency": {"SELECT"}},
+        )
 
 
 if __name__ == "__main__":
