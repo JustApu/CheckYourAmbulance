@@ -5,6 +5,12 @@
 #
 #   cya-restore <store directory|rclone remote:path> <GnuPG home> <source database> <target database> '<stop UTC>' [rclone config]
 #
+# One database per restore (#370): <source database> is one agency's database (cyaa and 32
+# hexadecimal characters) or the routing database. The store holds every database's fulls; only
+# the source's are considered. The binary logs are the host's, shared by all its databases: the
+# replay keeps only the source's events (mariadb-binlog --database, applied before --rewrite-db)
+# and writes them into the target, so no other database's rows reach it.
+#
 # The stop instant is UTC ('YYYY-MM-DD HH:MM:SS'): events at or after it are not applied. The
 # full backup is completely decrypted and its gzip integrity checked before the target is created.
 # The target must not exist, and the shipped logs from the dump's log on must be consecutive;
@@ -17,7 +23,7 @@
 # (cya-binlog-prune) and the daily/ and monthly/ lifecycle rules hide only fulls past retention.
 set -euo pipefail
 [ $# -ge 5 ] && [ $# -le 6 ] || {
-  echo "usage: cya-restore <store dir|rclone remote:path> <gnupg home> <source db> <target db> '<stop UTC>' [rclone config]" >&2
+  echo "usage: cya-restore <store dir|rclone remote:path> <gnupg home> <source db: one agency database or the routing database> <target db> '<stop UTC>' [rclone config]" >&2
   exit 2
 }
 store_arg=$1 gnupg=$2 source_db=$3 target=$4 stop=$5 rclone_config=${6:-}
