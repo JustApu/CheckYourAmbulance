@@ -135,8 +135,9 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_SECRET_KEY` | Unique, long random production key, generated privately |
 | `CYA_DEBUG` | `0` |
 | `CYA_ALLOWED_HOSTS` | Exact approved hostname(s), comma-separated; no wildcard |
-| `CYA_DB_HOST`, `CYA_DB_PORT`, `CYA_DB_NAME` | `127.0.0.1`, selected local port (normally `3306`), selected database |
-| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Distinct runtime account in runtime file; owner credentials only in protected maintenance context |
+| `CYA_DB_HOST`, `CYA_DB_PORT` | `127.0.0.1`, selected local port (normally `3306`) |
+| `CYA_ROUTING_DB_NAME` | The routing database (default `cya_routing`). Agency databases are not configured here: each is named `cyaa<32 hex>` and selected per request (SPEC TEN-4) |
+| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds only `SELECT` on `routing_agency` (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
 | `CYA_DATABASE_ROLE` | `runtime` for the app; `schema_owner` only for maintenance commands |
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/` |
 | `CYA_SESSION_MAX_AGE` | Explicitly chosen revocation bound in seconds; current range 300–86400, default 28800 |
@@ -177,6 +178,28 @@ Changing the Django signing key without retaining old keys invalidates sessions;
 plan reauthentication. Rotate the schema-owner **password**, never drop or
 rename the trigger DEFINER account. On suspected compromise, contain access
 first and involve the owner; do not retain a compromised signing key for comfort.
+
+### Routing runtime login (issue #371)
+
+The runtime file's `CYA_DB_USER` connects to the routing database (`CYA_ROUTING_DB_NAME`). It
+reads only `routing_agency`: which agency a session belongs to, the agency's fence, and the
+shared lease every request holds on its agency's row (`SELECT … LOCK IN SHARE MODE`, which needs
+no more than `SELECT`). So it holds `SELECT` on `routing_agency` and nothing else:
+
+- **Install:** the DBA creates the account, then runs
+  `manage.py audit_runtime_grants --routing --user <account> --host <account host>` in the
+  schema-owner role, with `--dry-run` first to print the `GRANT`. It grants only that one
+  privilege, never revokes, and refuses (granting nothing) an account that is missing or already
+  holds anything else. Rerunning it changes nothing.
+- **Verified on every connection:** in `CYA_DATABASE_ROLE=runtime` the application refuses a
+  connection to the routing database whose login holds any other privilege, a grant on any other
+  database, a role or `WITH GRANT OPTION`. `manage.py verify_audit_runtime` runs the same check.
+- **Never an agency's login:** an account named like an agency's runtime account (`cyar` and 32
+  hex characters) is refused as the routing login, both by `--routing` and on connect. Keep the
+  two kinds of login separate.
+- Without `--routing` and without an agency selected, `audit_runtime_grants` now refuses. For an
+  agency's own runtime account, run it through `for_agencies` (see
+  [Database setup and migrations](#database-setup-and-migrations)).
 
 ### Agency runtime credentials (SPEC 9.0.0 TEN-10, issue #363)
 
@@ -389,15 +412,28 @@ traffic stopped as for every schema change, and record the times from a rehearsa
 `cya_checks.0025` and `cya_core.0007` change only the ID defaults of the rows a check save
 writes (time-ordered version 7 UUIDs) and run no SQL.
 
-After the DBA creates the runtime account, preview grants, inspect the target
+After the DBA creates the runtime accounts, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
-examples assume the DBA created exactly this account; the host is the MariaDB
-account host, not necessarily the application's `CYA_DB_HOST` value:
+examples assume the DBA created exactly these accounts; the host is the MariaDB
+account host, not necessarily the application's `CYA_DB_HOST` value. The routing
+database's login gets only `SELECT` on `routing_agency` (see
+[Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
-local/venv/bin/python manage.py audit_runtime_grants --user cya_app --host localhost --dry-run
-local/venv/bin/python manage.py audit_runtime_grants --user cya_app --host localhost
+local/venv/bin/python manage.py audit_runtime_grants --routing --user cya_app --host localhost --dry-run
+local/venv/bin/python manage.py audit_runtime_grants --routing --user cya_app --host localhost
 ```
+
+Each agency's runtime account (`cyar<32 hex>`, in that agency's credentials file) gets its
+agency's grants through `for_agencies`, one agency at a time. `provision_agency` installs them
+for a new agency; run this after a migration adds tables:
+
+```sh
+local/venv/bin/python manage.py for_agencies --agency <agency id> -- audit_runtime_grants --user <agency account> --host localhost --dry-run
+local/venv/bin/python manage.py for_agencies --agency <agency id> -- audit_runtime_grants --user <agency account> --host localhost
+```
+
+Without `--routing` and outside `for_agencies`, the command refuses.
 
 The preview reads schema/grants and writes nothing. Apply adds narrow grants
 to an existing account, does not revoke unsafe grants, and auto-commits each
@@ -430,6 +466,7 @@ before starting the app:
 
 ```sh
 local/venv/bin/python manage.py verify_audit_runtime
+local/venv/bin/python manage.py for_agencies --all-agencies -- verify_audit_runtime
 local/venv/bin/python manage.py check --fail-level WARNING
 local/venv/bin/python manage.py check --deploy
 ```
@@ -1542,9 +1579,10 @@ synthetic data and release `036d45c`. The installed files are in
    ```sh
    /usr/local/sbin/cya-manage owner migrate --noinput
    /usr/local/sbin/cya-manage owner verify_audit_schema
-   /usr/local/sbin/cya-manage dba audit_runtime_grants --user cya_app --host 127.0.0.1 --dry-run
-   /usr/local/sbin/cya-manage dba audit_runtime_grants --user cya_app --host 127.0.0.1
+   /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1 --dry-run
+   /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1
    /usr/local/sbin/cya-manage runtime verify_audit_runtime
+   /usr/local/sbin/cya-manage runtime for_agencies --all-agencies -- verify_audit_runtime
    /usr/local/sbin/cya-manage owner create_organization --name '<name>' --time-zone '<zone>' --dry-run
    ```
 
