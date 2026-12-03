@@ -323,7 +323,9 @@ def check_chain(name, daily, starts, logs, at):
     cya-backup-full records that log in an empty marker it uploads before the full
     (daily/<full name>.start-<log>), so every uploaded full has one. A full's chain is whole when
     its start log is in the store and its source's logs are consecutive from there through the
-    newest; check_tail bounds the newest.
+    newest; check_tail bounds the newest. A full's start log is still open while the full
+    runs and ships at the next 5-minute run after it, so a full less than RECENT_LOG old may
+    not have it in the store yet; after that it must.
     """
     eligible = [entry for entry in daily if entry[0] <= at - GUARANTEE]
     first = (eligible[-1] if eligible else daily[0])[0]
@@ -349,6 +351,8 @@ def check_chain(name, daily, starts, logs, at):
                 failures.extend(broken)
                 continue
         base, num, log = start
+        if at - stamp < RECENT_LOG:
+            continue
         if not any(n == num and b == base for n, b, _s in chain):
             failures.append(
                 f"{name}: the full of {days(at - stamp)} ago starts from {log}, which is not in "

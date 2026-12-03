@@ -616,6 +616,18 @@ class StoreCheckTests(HealthyStore):
         (self.remote / "daily" / self.marker_of(later)).unlink()
         self.assert_fails(self.check(), "has no start marker")
 
+    def test_a_new_fulls_start_log_may_take_15_minutes_to_arrive(self):
+        # The start log ships at the next shipping run after the full; an hourly check may
+        # come between.
+        self.build()
+        newest = max(int(k.split(".")[1].split("--")[0]) for k in self.keys("binlog"))
+        self.put_daily(NOW - 15 * 60 + 1, newest + 1)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assert_fails(
+            self.check(now=NOW + 1), f"starts from mariadb-bin.{newest + 1:06d}, which is not"
+        )
+
     def test_a_first_fulls_missing_start_log_fails(self):
         # Codex finding on #390: with only "consecutive from the oldest log", losing the first
         # full's own start log (and the next ones) passed.
