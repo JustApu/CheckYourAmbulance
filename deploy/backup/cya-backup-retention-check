@@ -13,7 +13,15 @@ The two halves run in different places because the database host holds no key th
 the store (DEP-7), and only the database host can see its own binary logs and routing table.
 
 store (config /etc/check-your-ambulance/backup/retention-check.conf: STORE, RCLONE_CONFIG with
-the read-only restore key, DATABASES = the database names whose fulls are expected) fails on:
+the read-only restore key, DATABASES = the database names whose fulls are always expected, the
+routing database at least) fails on:
+  - no complete backup cycle in the store, or the newest complete one more than 30 h old.
+    cya-backup-full-all records each night's expected databases before any dump: one empty
+    daily/cycle-<source>-<stamp>-<uuid>.db-<database> per database, then
+    daily/cycle-<source>-<stamp>-<uuid>.complete-<count> once all of those uploaded. A cycle is
+    complete only when that count equals its .db- markers; incomplete cycles are reported, never
+    trusted. The databases checked below are DATABASES plus the newest complete cycle's, so a
+    database whose backups keep failing stays expected however long the outage lasts;
   - a binlog/ object whose ship stamp is 29 d 15 h old or more (the prune job has missed two runs;
     the operator has until 30 days to prune by hand, as the runbook says);
   - any hidden or older version under binlog/ (a delete that hid instead of deleting);
@@ -27,7 +35,9 @@ the read-only restore key, DATABASES = the database names whose fulls are expect
     start log not in the store, or its source's logs not consecutive (see check_chain);
   - for each database, a stale tail: the newest log of the newest daily full's source shipped more
     than 15 minutes ago (DEP-6's RPO), or that source's logs not consecutive (see check_tail);
-  - any object that is not a backup object of a listed database (listed, never deleted).
+  - any object that is not a backup object (listed, never deleted). Fulls and start markers of
+    a database outside the expected set (a dropped agency's, until #336 deletes them, or the
+    lifecycle rules age them out) are counted, not failed.
 
 host (config backup.conf, with ROUTING_DATABASE) fails on:
   - binlog_format other than ROW, binlog_expire_logs_seconds other than 2548800, or
@@ -103,6 +113,11 @@ MARKER = re.compile(
     rf"\.start-(?P<base>[A-Za-z0-9._-]+)\.(?P<num>[0-9]+)$"
 )
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# cya-backup-full-all's record of the databases a cycle expects (see the store checks above).
+CYCLE = re.compile(
+    rf"^daily/cycle-(?P<src>[0-9a-f]{{32}})-(?P<id>{STAMP})"
+    r"\.(?:db-(?P<db>[a-z][a-z0-9_]{0,63})|complete-(?P<count>[1-9][0-9]{0,3}))$"
+)
 DEFAULT_CONFIG = {
     "store": "/etc/check-your-ambulance/backup/retention-check.conf",
     "host": "/etc/check-your-ambulance/backup/backup.conf",
@@ -202,28 +217,62 @@ def check_store(config, at):
         config_path, "lsf", "--files-only", "--recursive", flag, f"{store}/binlog/"
     ).splitlines()
     failures, unknown = [], []
-    fulls = {name: [] for name in databases}  # name -> [(kind, seconds, src)]
-    starts = {name: {} for name in databases}  # name -> {(src, seconds): (base, num, log)}
+    fulls = {}  # name -> [(kind, seconds, src)]
+    starts = {}  # name -> {(src, seconds): (base, num, log)}
     logs = {}  # src -> [(num, base, seconds)]
+    cycles = {}  # (seconds, cycle id) -> {"dbs": set of names, "counts": set of counts}
     for key in current:
-        full, log, marker = FULL.match(key), LOG.match(key), MARKER.match(key)
-        match = full or log or marker
+        full, log, marker, cycle = FULL.match(key), LOG.match(key), MARKER.match(key), None
+        if not (full or log or marker):
+            cycle = CYCLE.match(key)
+        match = full or log or marker or cycle
         seconds = stamp_seconds(match["stamp"]) if match else None
-        database = (full or marker)["db"] if (full or marker) else None
-        if seconds is None or (database is not None and database not in fulls):
+        if seconds is None:
             unknown.append(key)
         elif seconds > at + 300:
             failures.append(f"{key} is stamped in the future")
         elif full:
-            fulls[full["db"]].append((full["kind"], seconds, full["src"]))
+            fulls.setdefault(full["db"], []).append((full["kind"], seconds, full["src"]))
         elif marker:
-            starts[marker["db"]][(marker["src"], seconds)] = (
+            starts.setdefault(marker["db"], {})[(marker["src"], seconds)] = (
                 marker["base"],
                 int(marker["num"]),
                 f"{marker['base']}.{marker['num']}",
             )
+        elif cycle:
+            found = cycles.setdefault(
+                (seconds, f"{cycle['src']}-{cycle['id']}"), {"dbs": set(), "counts": set()}
+            )
+            if cycle["db"]:
+                found["dbs"].add(cycle["db"])
+            else:
+                found["counts"].add(int(cycle["count"]))
         else:
             logs.setdefault(log["src"], []).append((int(log["num"]), log["base"], seconds))
+    # The newest complete cycle: its completion count equals its .db- markers (one count only).
+    complete = [
+        (seconds, found["dbs"])
+        for (seconds, _id), found in cycles.items()
+        if found["counts"] == {len(found["dbs"])}
+    ]
+    incomplete = len(cycles) - len(complete)
+    expected = set(databases)
+    if not complete:
+        failures.append(
+            "no complete backup cycle in the store; the databases cya-backup-full-all expects "
+            "are unknown"
+        )
+    else:
+        newest, cycle_dbs = max(complete, key=lambda entry: entry[0])
+        expected |= cycle_dbs
+        if at - newest > MAX_FULL_GAP:
+            failures.append(
+                f"the newest complete backup cycle started {(at - newest) / HOUR:.1f} h ago, "
+                f"more than {MAX_FULL_GAP // HOUR}; cya-backup-full-all has not completed one"
+            )
+    others = sum(len(v) for k, v in fulls.items() if k not in expected) + sum(
+        len(v) for k, v in starts.items() if k not in expected
+    )
     current_logs = {key[len("binlog/") :] for key in current if key.startswith("binlog/")}
     hidden = [name for name in versions if name not in current_logs]
     duplicates = sum(
@@ -250,15 +299,18 @@ def check_store(config, at):
             f"{len(logs[src])} binlog/ objects of source {src[:8]} have no full backup in the "
             "store, so their history can't be established"
         )
-    for name in databases:
-        failures.extend(check_database(name, fulls[name], starts[name], logs, at))
+    for name in sorted(expected):
+        failures.extend(
+            check_database(name, fulls.get(name, []), starts.get(name, {}), logs, at)
+        )
     for key in sorted(unknown):
         failures.append(f"unknown object {key} (left in place)")
     summary = (
         f"objects={len(current)} logs={len(every_log)} shipped_24h={shipped} "
-        f"databases={len(databases)} unknown={len(unknown)} hidden={len(hidden)} "
+        f"databases={len(expected)} unknown={len(unknown)} hidden={len(hidden)} "
         f"markers={sum(len(found) for found in starts.values())} "
-        f"duplicates={duplicates}"
+        f"duplicates={duplicates} cycles={len(cycles)} incomplete_cycles={incomplete} "
+        f"other_database_objects={others}"
     )
     return failures, summary
 

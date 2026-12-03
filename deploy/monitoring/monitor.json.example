@@ -8,7 +8,7 @@
   "disk_min_free_percent": 10,
   "disk_min_free_gb": 2,
   "stale_after": {
-    "cya-backup-full.service": 93600,
+    "cya-backup-full-all.service": 93600,
     "cya-backup-binlog.service": 600,
     "cya-binlog-prune.service": 8400,
     "cya-backup-retention-check-host.service": 8400
@@ -19,7 +19,7 @@
     "cya-notify-delivery.service",
     "cya-notify-overdue.service",
     "cya-notify-check-due.service",
-    "cya-backup-full.service",
+    "cya-backup-full-all.service",
     "cya-backup-binlog.service",
     "cya-binlog-prune.service",
     "cya-backup-retention-check-host.service",

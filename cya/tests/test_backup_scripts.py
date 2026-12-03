@@ -29,7 +29,13 @@ while [ $# -gt 0 ]; do
 done
 case "$query" in
   "") cat > "$STUB_DIR/loaded.$target.$(date +%s%N)" ;;
-  "FLUSH BINARY LOGS") echo flush >> "$STUB_DIR/flushes" ;;
+  "FLUSH BINARY LOGS")
+    echo flush >> "$STUB_DIR/flushes"
+    # FLUSH_ADVANCES: each flush opens the next log, as the server does.
+    [ -z "${FLUSH_ADVANCES:-}" ] || {
+      n=$(cat "$STUB_DIR/current"); n=${n##*.}
+      printf 'mariadb-bin.%06d\n' $((10#$n + 1)) > "$STUB_DIR/current"
+    } ;;
   "SHOW MASTER STATUS") printf '%s\t120\n' "$(cat "$STUB_DIR/current")" ;;
   "SELECT @@log_bin_basename") echo "$STUB_DIR/binlogs/mariadb-bin" ;;
   "SHOW BINARY LOGS")
@@ -37,12 +43,21 @@ case "$query" in
     for f in $(ls "$STUB_DIR/binlogs" | sort); do printf '%s\t9\n' "$f"; done ;;
   SELECT\ 1\ FROM\ information_schema*) grep -q "'$(cat "$STUB_DIR/existing" 2>/dev/null)'" <<<"$query" && echo 1 ;;
   CREATE\ DATABASE*) echo "$query" >> "$STUB_DIR/created" ;;
+  # cya-backup-full-all: the routing table's names (file routing) and the server's (schemata).
+  "SELECT database_name FROM"*)
+    [ -z "${ROUTING_FAIL:-}" ] || { echo "synthetic routing failure" >&2; exit 1; }
+    echo "$query" >> "$STUB_DIR/routing-queries"
+    cat "$STUB_DIR/routing" 2>/dev/null ;;
+  "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA") cat "$STUB_DIR/schemata" 2>/dev/null ;;
 esac
 exit 0
 """,
     "mariadb-dump": r"""#!/bin/bash
 printf '%s\0' "$@" > "$STUB_DIR/dump-args"
+echo "${@: -1}" >> "$STUB_DIR/dumped"
 [ -n "${DUMP_FAIL:-}" ] && { echo "synthetic dump failure" >&2; exit 2; }
+# DUMP_FAIL_MATCH fails only the dump of that database.
+[ "${DUMP_FAIL_MATCH:-}" = "${@: -1}" ] && { echo "synthetic dump failure" >&2; exit 2; }
 [ -z "${DUMP_SLEEP:-}" ] || sleep "$DUMP_SLEEP"
 printf '%s' "$DUMP_POSITION"
 echo "CREATE TABLE synthetic (id int);"
@@ -174,7 +189,7 @@ class BackupScriptCase(SimpleTestCase):
         self.conf.mkdir()
         (self.conf / "rclone.conf").write_text("synthetic config\n")
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nSTORE=backup@store.example.test:\nRECIPIENT=SYNTHETICKEY\n"
+            "ROUTING_DATABASE=cya_synthetic\nSTORE=backup@store.example.test:\nRECIPIENT=SYNTHETICKEY\n"
         )
         self.state = self.dir / "state"
         self.state.mkdir()
@@ -223,7 +238,7 @@ class BackupScriptCase(SimpleTestCase):
 
 class FullBackupTests(BackupScriptCase):
     def test_a_full_backup_flushes_dumps_encrypts_and_uploads(self):
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
         dump = self.args("dump-args")
@@ -244,7 +259,7 @@ class FullBackupTests(BackupScriptCase):
         for failure in ({"DUMP_FAIL": 1}, {"RSYNC_FAIL": 1}):
             with self.subTest(failure=failure):
                 shutil.rmtree(self.dir / "store", ignore_errors=True)
-                result = self.run_script("cya-backup-full", **failure)
+                result = self.run_script("cya-backup-full", "cya_synthetic", **failure)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((self.dir / "store").exists())
 
@@ -257,7 +272,7 @@ class FullBackupTests(BackupScriptCase):
         (self.chain_state / "shipped").write_text("mariadb-bin.000003\n")
         for failure in ({"DUMP_FAIL": 1}, {"RSYNC_FAIL": 1}):
             with self.subTest(failure=failure):
-                result = self.run_script("cya-backup-full", **failure)
+                result = self.run_script("cya-backup-full", "cya_synthetic", **failure)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(
                     (self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n"
@@ -272,33 +287,33 @@ class FullBackupTests(BackupScriptCase):
             ["mariadb-bin.000003", "mariadb-bin.000004", "mariadb-bin.000005"],
         )
         # A successful backup then moves the start.
-        self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
+        self.assertEqual(self.run_script("cya-backup-full", "cya_synthetic").returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
 
     def test_a_missing_setting_stops_before_anything_runs(self):
-        (self.conf / "backup.conf").write_text("DATABASE=cya_synthetic\n")
-        result = self.run_script("cya-backup-full")
+        (self.conf / "backup.conf").write_text("ROUTING_DATABASE=cya_synthetic\n")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.dir / "dump-args").exists())
 
     def test_invalid_source_id_stops_before_dumping(self):
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nSTORE_TYPE=rclone\nBACKUP_SOURCE_ID=not-a-source-id\n"
+            "ROUTING_DATABASE=cya_synthetic\nSTORE_TYPE=rclone\nBACKUP_SOURCE_ID=not-a-source-id\n"
             "STORE=backup:synthetic/agency\n"
             f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
         )
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("BACKUP_SOURCE_ID must be 32 lowercase hexadecimal characters", result.stderr)
         self.assertFalse((self.dir / "dump-args").exists())
 
     def test_rclone_upload_uses_unique_object_name_and_advances_state_on_success(self):
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
+            "ROUTING_DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
             "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
             f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
         )
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
         (uploaded,) = [
@@ -318,23 +333,23 @@ class FullBackupTests(BackupScriptCase):
 
     def test_rclone_failure_does_not_advance_full_backup_marker(self):
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
+            "ROUTING_DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
             "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
             f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
         )
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
-        result = self.run_script("cya-backup-full", RCLONE_FAIL=1)
+        result = self.run_script("cya-backup-full", "cya_synthetic", RCLONE_FAIL=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
         self.assertFalse((self.chain_state / "binlog-from.new").exists())
 
     def test_rclone_configuration_error_stops_before_dump(self):
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
+            "ROUTING_DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
             "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
             "RECIPIENT=SYNTHETICKEY\n"
         )
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.dir / "dump-args").exists())
 
@@ -347,7 +362,7 @@ class BinlogShippingTests(BackupScriptCase):
         (previous / "binlog-from").write_text("mariadb-bin.000004\n")
         (previous / "shipped").write_text(f"{SOURCE_ID}:mariadb-bin.000004\n")
         (self.conf / "backup.conf").write_text(
-            f"DATABASE=cya_synthetic\nBACKUP_SOURCE_ID={next_source_id}\n"
+            f"ROUTING_DATABASE=cya_synthetic\nBACKUP_SOURCE_ID={next_source_id}\n"
             "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
             f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
         )
@@ -390,7 +405,7 @@ class BinlogShippingTests(BackupScriptCase):
     def test_rclone_binlog_attempts_are_unique_and_failure_does_not_mark_shipped(self):
         self.binlog("mariadb-bin.000004")
         (self.conf / "backup.conf").write_text(
-            "DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
+            "ROUTING_DATABASE=cya_synthetic\nBACKUP_SOURCE_ID=0123456789abcdef0123456789abcdef\n"
             "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
             f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
         )

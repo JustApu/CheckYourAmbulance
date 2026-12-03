@@ -187,7 +187,7 @@ class ConditionTests(AlertsCase):
         def show(unit, names):
             return {
                 "cya-obligations.service": {"LoadState": "loaded", "Result": "exit-code"},
-                "cya-backup-full.service": {
+                "cya-backup-full-all.service": {
                     "LoadState": "loaded",
                     "Result": "success",
                     "ExecMainExitTimestamp": f"@{int(at - 30 * HOUR)}",
@@ -201,7 +201,7 @@ class ConditionTests(AlertsCase):
 
         found = alerts.job_conditions(self.config, at, show=show)
         self.assertEqual(
-            set(found), {"job:cya-obligations.service", "stale:cya-backup-full.service"}
+            set(found), {"job:cya-obligations.service", "stale:cya-backup-full-all.service"}
         )
 
     def test_log_shipping_is_stale_after_ten_minutes(self):
