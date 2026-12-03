@@ -1296,6 +1296,8 @@ class CycleTests(StoreCase):
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
 
     def test_no_database_starts_past_the_cycle_limit(self):
+        # The routing database always starts, however long the inventory took (the host saw a
+        # second boundary crossed before it); the agencies after it are past the limit.
         result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="1", DUMP_SLEEP="2")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.lines("dumped"), ["cya_synthetic"])

@@ -133,8 +133,9 @@ if [ "${STORE_TYPE:-ssh}" = rclone ]; then
 fi
 
 ok=0 bad=0 skipped=0
+# The first database, the routing one, always starts: the limit is for the ones after it.
 for name in "${databases[@]}"; do
-  if (($(date +%s) - started >= CYCLE_LIMIT)); then
+  if [ "$name" != "${databases[0]}" ] && (($(date +%s) - started >= CYCLE_LIMIT)); then
     echo "cya-backup-full-all: $name not started: the cycle is past its $((CYCLE_LIMIT / 3600)) h limit" >&2
     skipped=$((skipped + 1))
     failed=1
