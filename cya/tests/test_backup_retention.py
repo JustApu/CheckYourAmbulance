@@ -104,7 +104,9 @@ class StoreCase(BackupScriptCase):
         return key
 
     def put_daily(self, seconds, start, content="synthetic"):
-        """A daily full and the empty start marker cya-backup-full uploads before it."""
+        """A daily full, the empty start marker cya-backup-full uploads before it, and the
+        record of the cya-backup-full-all cycle it belongs to."""
+        self.put_cycle(seconds)
         name = full_name(seconds)
         self.put("daily/" + name, content)
         marker = (
@@ -661,7 +663,6 @@ class HealthyStore(StoreCase):
             month = datetime.fromtimestamp(seconds, UTC).strftime("%Y%m")
             months.setdefault(month, seconds)
             if now - seconds < 31 * DAY:
-                self.put_cycle(seconds)
                 self.put_daily(seconds, start_log(logs, seconds))
         for seconds in months.values():
             self.put("monthly/" + full_name(seconds))
@@ -918,25 +919,32 @@ class StoreCheckTests(HealthyStore):
         self.build()
         unknown = [
             self.put("notes.txt"),
-            self.put("daily/" + full_name(NOW - DAY, database="cya_other")),
             self.put("binlog/binlog-mariadb-bin.000001.gz.gpg"),
             self.put("archive/" + full_name(NOW - DAY)),
             self.put("binlog/" + odd_log_name("20260231T000000000000000", UUID_OK)),
             self.put("binlog/" + odd_log_name("20261130T000000000000000", "-" * 36)),
             self.put(f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}.start-x"),
             self.put(
-                f"daily/full-cya_other-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}"
-                ".start-mariadb-bin.000001"
-            ),
-            self.put(
                 f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK.upper()}"
                 ".sql.gz.gpg"
+            ),
+        ]
+        # Backup objects of a database no complete cycle expects are counted, not unknown.
+        others = [
+            self.put("daily/" + full_name(NOW - DAY, database="cya_other")),
+            self.put(
+                f"daily/full-cya_other-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}"
+                ".start-mariadb-bin.000001"
             ),
         ]
         result = self.check()
         for key in unknown:
             self.assertIn(f"FAIL unknown object {key} (left in place)", result.stdout)
             self.assertTrue((self.remote / key).exists())
+        for key in others:
+            self.assertNotIn(f"unknown object {key}", result.stdout)
+            self.assertTrue((self.remote / key).exists())
+        self.assertIn("other_database_objects=2", result.stdout)
         self.assertEqual(result.returncode, 1)
 
     def test_a_stamp_in_the_future_fails(self):
