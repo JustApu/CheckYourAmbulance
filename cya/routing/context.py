@@ -130,12 +130,13 @@ def database_kind(alias, name):
     """ROUTING or AGENCY for a connection with this alias naming this database (issue #371).
 
     The one decision used by the runtime privilege check, verify_audit_runtime and
-    audit_runtime_grants, so they cannot disagree. Fails closed: the "routing" alias must name
-    the routing database; any other alias ("default" with no agency selected, or after
-    use_agency installed an agency's connection) may name the routing database or an agency
-    database, and anything else raises UnidentifiedDatabase.
+    audit_runtime_grants, so they cannot disagree. Only the configured "routing" and "default"
+    aliases are recognized; the routing alias must name the routing database, while the default
+    alias may name that database or a known agency database. Every other alias fails closed.
     """
     routing = _routing_name()
+    if alias not in {ROUTING_ALIAS, DEFAULT_DB_ALIAS}:
+        raise UnidentifiedDatabase("unknown database alias")
     if alias == ROUTING_ALIAS:
         if name != routing:
             raise UnidentifiedDatabase("the routing alias names another database")
