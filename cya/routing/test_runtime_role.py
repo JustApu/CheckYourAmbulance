@@ -99,7 +99,8 @@ class DatabaseKindTests(SimpleTestCase):
                     (DEFAULT_DB_ALIAS, f"test_cya_{AGENCY_DB}"): None,
                     (DEFAULT_DB_ALIAS, ""): None,
                     (DEFAULT_DB_ALIAS, None): None,
-                    ("other", "cya_routing"): ROUTING,
+                    ("other", "cya_routing"): None,
+                    ("other", AGENCY_DB): None,
                     ("other", "mysql"): None,
                 }
             )
