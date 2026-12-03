@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Your Ambulance nightly full backups of every database to the off-host store (issues #7, #370)
+After=mariadb.service
+Requires=mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cya-backup-full-all
+# The cycle starts no database after 17 h and stops each after 6 h 10 min at most
+# (cya-backup-full-all); this is only a backstop.
+TimeoutStartSec=23h30min

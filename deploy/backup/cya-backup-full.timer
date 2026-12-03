@@ -1,9 +1,10 @@
 [Unit]
-Description=Nightly full backup (SPEC DEP-6)
+Description=Nightly full backups of every database (SPEC DEP-6, DEP-8)
 
 [Timer]
 OnCalendar=*-*-* 02:30:00
 Persistent=true
+Unit=cya-backup-full-all.service
 
 [Install]
 WantedBy=timers.target

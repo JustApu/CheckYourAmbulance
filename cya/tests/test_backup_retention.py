@@ -86,10 +86,10 @@ class StoreCase(BackupScriptCase):
         self.prune_config.write_text("synthetic prune config\n")
         self.prune_config.chmod(0o600)
         (self.conf / "backup.conf").write_text(
-            f"DATABASE=cya_synthetic\nBACKUP_SOURCE_ID={SOURCE_ID}\n"
+            f"BACKUP_SOURCE_ID={SOURCE_ID}\n"
             "STORE_TYPE=rclone\nSTORE=backup:synthetic/agency\n"
             f"RCLONE_CONFIG={self.conf / 'rclone.conf'}\nRECIPIENT=SYNTHETICKEY\n"
-            f"PRUNE_RCLONE_CONFIG={self.prune_config}\nROUTING_DATABASE=cya_routing\n"
+            f"PRUNE_RCLONE_CONFIG={self.prune_config}\nROUTING_DATABASE=cya_synthetic\n"
         )
         (self.conf / "retention-check.conf").write_text(
             f"STORE=backup:synthetic/agency\nRCLONE_CONFIG={self.conf / 'rclone.conf'}\n"
@@ -104,7 +104,9 @@ class StoreCase(BackupScriptCase):
         return key
 
     def put_daily(self, seconds, start, content="synthetic"):
-        """A daily full and the empty start marker cya-backup-full uploads before it."""
+        """A daily full, the empty start marker cya-backup-full uploads before it, and the
+        record of the cya-backup-full-all cycle it belongs to."""
+        self.put_cycle(seconds)
         name = full_name(seconds)
         self.put("daily/" + name, content)
         marker = (
@@ -114,6 +116,19 @@ class StoreCase(BackupScriptCase):
         )
         marker.write_bytes(b"")
         return name
+
+    def put_cycle(self, seconds, databases=("cya_synthetic",), count=None, complete=True):
+        """cya-backup-full-all's empty record of a cycle's databases; count overrides the
+        completion marker's, and complete=False leaves it out. Returns the keys."""
+        prefix = f"daily/cycle-{SOURCE_ID}-{stamp(seconds)}Z-{uuid.uuid4()}"
+        keys = [f"{prefix}.db-{name}" for name in databases]
+        if complete:
+            keys.append(f"{prefix}.complete-{len(databases) if count is None else count}")
+        for key in keys:
+            path = self.remote / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"")
+        return keys
 
     def marker_of(self, seconds):
         (key,) = [k for k in self.keys("daily") if f"-{stamp(seconds)}Z-" in k and ".start-" in k]
@@ -131,7 +146,7 @@ class StoreCase(BackupScriptCase):
 
 class LayoutTests(StoreCase):
     def test_a_full_backup_goes_to_daily_and_the_months_first_also_to_monthly(self):
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(result.returncode, 0, result.stderr)
         (daily,) = self.fulls("daily")
         self.assertEqual(self.keys("monthly"), [daily])  # the same name under both prefixes
@@ -142,7 +157,7 @@ class LayoutTests(StoreCase):
         month = re.search(r"-(\d{6})\d{2}T", daily)[1]
         self.assertEqual((self.chain_state / "monthly" / "cya_synthetic").read_text(), month + "\n")
         # The month's later fulls go to daily/ only.
-        again = self.run_script("cya-backup-full")
+        again = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(len(self.fulls("daily")), 2)
         self.assertEqual(self.keys("monthly"), [daily])
@@ -150,7 +165,7 @@ class LayoutTests(StoreCase):
 
     def test_each_daily_full_records_the_log_it_starts_from(self):
         # Codex finding on #390: the store check needs each full's start log, not an inference.
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(result.returncode, 0, result.stderr)
         (full,) = self.fulls("daily")
         marker = full[: -len(".sql.gz.gpg")] + ".start-mariadb-bin.000005"
@@ -163,12 +178,14 @@ class LayoutTests(StoreCase):
     def test_a_new_month_gets_a_monthly_copy(self):
         self.chain_state.joinpath("monthly").mkdir()
         (self.chain_state / "monthly" / "cya_synthetic").write_text("202001\n")
-        result = self.run_script("cya-backup-full")
+        result = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.keys("monthly")), 1)
 
     def test_a_failed_monthly_upload_fails_the_run_and_is_retried_next_night(self):
-        failed = self.run_script("cya-backup-full", RCLONE_UPLOAD_FAIL_MATCH="/monthly/")
+        failed = self.run_script(
+            "cya-backup-full", "cya_synthetic", RCLONE_UPLOAD_FAIL_MATCH="/monthly/"
+        )
         self.assertEqual(failed.returncode, 1)
         self.assertIn("monthly copy", failed.stderr)
         # The daily backup itself succeeded and moved the shipping start; no marker was written.
@@ -176,7 +193,7 @@ class LayoutTests(StoreCase):
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
         self.assertEqual(self.keys("monthly"), [])
         self.assertFalse((self.chain_state / "monthly" / "cya_synthetic").exists())
-        retried = self.run_script("cya-backup-full")
+        retried = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.assertEqual(len(self.fulls("daily")), 2)
         self.assertEqual(len(self.keys("monthly")), 1)
@@ -185,7 +202,7 @@ class LayoutTests(StoreCase):
     def start_held_full(self, **extra):
         """A full backup whose upload matching RCLONE_UPLOAD_BLOCK_MATCH is held open."""
         full = subprocess.Popen(
-            ["bash", str(SCRIPTS / "cya-backup-full")],
+            ["bash", str(SCRIPTS / "cya-backup-full"), "cya_synthetic"],
             env={**self.env, **extra},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -265,7 +282,7 @@ class LayoutTests(StoreCase):
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
         first = self.start_held_full(RCLONE_UPLOAD_BLOCK_MATCH="daily/")
         second = subprocess.Popen(
-            ["bash", str(SCRIPTS / "cya-backup-full")],
+            ["bash", str(SCRIPTS / "cya-backup-full"), "cya_synthetic"],
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -288,16 +305,16 @@ class LayoutTests(StoreCase):
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
         # 000003 failed to ship; 000004 shipped. The full starts 000005.
         (self.chain_state / "shipped").write_text(f"{SOURCE_ID}:mariadb-bin.000004\n")
-        full = self.run_script("cya-backup-full")
+        full = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertIn("mariadb-bin.000003 is not shipped yet", full.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
         self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
-        self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
+        self.assertEqual(self.run_script("cya-backup-full", "cya_synthetic").returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
         # Another full that started an older log (a concurrent run) never moves it back.
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000009\n")
-        self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
+        self.assertEqual(self.run_script("cya-backup-full", "cya_synthetic").returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000009\n")
 
     def long_ledger(self, entries):
@@ -319,7 +336,7 @@ class LayoutTests(StoreCase):
             f.write(f"{SOURCE_ID}:mariadb-bin.200004\n")
         (self.chain_state / "binlog-from").write_text("mariadb-bin.200001\n")
         (self.dir / "current").write_text("mariadb-bin.200005\n")
-        full = self.run_script("cya-backup-full")
+        full = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(full.returncode, 0, full.stderr)
         # The start stays at the unshipped log, and the ledger keeps only what it may still need.
         self.assertIn("mariadb-bin.200003 is not shipped yet", full.stderr)
@@ -337,7 +354,7 @@ class LayoutTests(StoreCase):
         self.assertEqual(
             sorted(k.split("--")[0][-6:] for k in self.keys("binlog")), ["200003", "200005"]
         )
-        full = self.run_script("cya-backup-full")
+        full = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.200006\n")
         self.assertEqual(self.lines(f"state/{SOURCE_ID}/shipped"), [])
@@ -351,14 +368,14 @@ class LayoutTests(StoreCase):
         failing = self.dir / "bin" / "sync"
         failing.write_text("#!/bin/bash\nexit 1\n")
         failing.chmod(0o700)
-        full = self.run_script("cya-backup-full")
+        full = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertIn("could not compact the shipped ledger; it is unchanged", full.stderr)
         self.assertEqual(ledger.read_text(), before)
         self.assertFalse((self.chain_state / "shipped.new").exists())
         # The next run compacts it.
         failing.unlink()
-        full = self.run_script("cya-backup-full")
+        full = self.run_script("cya-backup-full", "cya_synthetic")
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertEqual(self.lines(f"state/{SOURCE_ID}/shipped"), [])
 
@@ -379,7 +396,7 @@ class LayoutTests(StoreCase):
         # Fresh-eyes finding: the listing that guards unshipped logs must not fail silently.
         self.binlog("mariadb-bin.000003")
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
-        result = self.run_script("cya-backup-full", SHOW_LOGS_FAIL=1)
+        result = self.run_script("cya-backup-full", "cya_synthetic", SHOW_LOGS_FAIL=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
 
@@ -399,14 +416,16 @@ class LayoutTests(StoreCase):
     def test_a_full_past_six_hours_from_its_lock_is_not_uploaded(self):
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
         # The limit's boundary, scaled down: 4 seconds, against a dump of 0 and of 4.
-        quick = self.run_script("cya-backup-full", CYA_BACKUP_FULL_LIMIT=4)
+        quick = self.run_script("cya-backup-full", "cya_synthetic", CYA_BACKUP_FULL_LIMIT=4)
         self.assertEqual(quick.returncode, 0, quick.stderr)
         for key in self.keys("daily"):
             (self.remote / "daily" / key).unlink()
         for key in self.keys("monthly"):
             (self.remote / "monthly" / key).unlink()
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
-        result = self.run_script("cya-backup-full", CYA_BACKUP_FULL_LIMIT=4, DUMP_SLEEP=4)
+        result = self.run_script(
+            "cya-backup-full", "cya_synthetic", CYA_BACKUP_FULL_LIMIT=4, DUMP_SLEEP=4
+        )
         self.assertEqual(result.returncode, 1)
         self.assertIn("from the lock to the stamp; not uploaded", result.stderr)
         self.assertEqual(self.keys(), [])
@@ -425,7 +444,9 @@ class LayoutTests(StoreCase):
 
     def test_restore_reads_the_prefixed_layout_with_the_default_listing(self):
         self.binlog("mariadb-bin.000005", "log 5")
-        full = self.run_script("cya-backup-full", DUMP_POSITION=position("mariadb-bin.000005"))
+        full = self.run_script(
+            "cya-backup-full", "cya_synthetic", DUMP_POSITION=position("mariadb-bin.000005")
+        )
         self.assertEqual(full.returncode, 0, full.stderr)
         for name in ("mariadb-bin.000006", "mariadb-bin.000007"):
             self.binlog(name, f"log {name}")
@@ -898,25 +919,32 @@ class StoreCheckTests(HealthyStore):
         self.build()
         unknown = [
             self.put("notes.txt"),
-            self.put("daily/" + full_name(NOW - DAY, database="cya_other")),
             self.put("binlog/binlog-mariadb-bin.000001.gz.gpg"),
             self.put("archive/" + full_name(NOW - DAY)),
             self.put("binlog/" + odd_log_name("20260231T000000000000000", UUID_OK)),
             self.put("binlog/" + odd_log_name("20261130T000000000000000", "-" * 36)),
             self.put(f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}.start-x"),
             self.put(
-                f"daily/full-cya_other-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}"
-                ".start-mariadb-bin.000001"
-            ),
-            self.put(
                 f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK.upper()}"
                 ".sql.gz.gpg"
+            ),
+        ]
+        # Backup objects of a database no complete cycle expects are counted, not unknown.
+        others = [
+            self.put("daily/" + full_name(NOW - DAY, database="cya_other")),
+            self.put(
+                f"daily/full-cya_other-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}"
+                ".start-mariadb-bin.000001"
             ),
         ]
         result = self.check()
         for key in unknown:
             self.assertIn(f"FAIL unknown object {key} (left in place)", result.stdout)
             self.assertTrue((self.remote / key).exists())
+        for key in others:
+            self.assertNotIn(f"unknown object {key}", result.stdout)
+            self.assertTrue((self.remote / key).exists())
+        self.assertIn("other_database_objects=2", result.stdout)
         self.assertEqual(result.returncode, 1)
 
     def test_a_stamp_in_the_future_fails(self):
@@ -1026,7 +1054,7 @@ while [ $# -gt 0 ]; do case "$1" in -e) query=$2; shift ;; esac; shift; done
 case "$query" in
   "SELECT @@binlog_format"*) printf '%s\t%s\t%s\t%s\n' "${HOST_FORMAT:-ROW}" \
     "${HOST_EXPIRE:-2548800}" "${HOST_SIZE:-1073741824}" "$STUB_DIR/binlogs/mariadb-bin" ;;
-  "SELECT COUNT(*) FROM \`cya_routing\`.\`routing_agency\` WHERE state <> 'CLOSED'")
+  "SELECT COUNT(*) FROM \`cya_synthetic\`.\`routing_agency\` WHERE state <> 'CLOSED'")
     echo "${HOST_AGENCIES:-1}" ;;
   "SHOW BINARY LOGS") for f in $(ls "$STUB_DIR/binlogs" | sort); do printf '%s\t9\n' "$f"; done ;;
   *) echo "unexpected query" >&2; exit 1 ;;
@@ -1128,6 +1156,355 @@ esac
         self.assert_fails(self.check("host"), "GiB of binary logs in 24 hours, above 50")
 
 
+AGENCIES = ["cyaa" + letter * 32 for letter in "abc"]
+DROPPED = "cyaa" + "d" * 32  # a CLOSED agency whose database was dropped (#336)
+
+
+class CycleTests(StoreCase):
+    """cya-backup-full-all: the routing database and each agency database, one cycle (#370)."""
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "routing").write_text(
+            "".join(f"{name}\tACTIVE\n" for name in AGENCIES) + f"{DROPPED}\tCLOSED\n"
+        )
+        (self.dir / "schemata").write_text(
+            "".join(f"{name}\n" for name in ["information_schema", "cya_synthetic", *AGENCIES])
+        )
+        self.env["FLUSH_ADVANCES"] = "1"  # routing gets mariadb-bin.000006, agency c 000009
+
+    def cycle(self, **extra):
+        return self.run_script("cya-backup-full-all", **extra)
+
+    def summary(self, result):
+        (line,) = [row for row in result.stdout.splitlines() if " databases=" in row]
+        return line
+
+    def cycle_keys(self):
+        return [key for key in self.keys("daily") if key.startswith("cycle-")]
+
+    def test_every_database_is_backed_up_in_order_and_the_start_moves_once(self):
+        result = self.cycle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        for name in ["cya_synthetic", *AGENCIES]:
+            with self.subTest(name):
+                self.assertEqual(len([k for k in self.fulls("daily") if f"full-{name}-" in k]), 1)
+        # The earliest fresh log of the cycle: the routing database's, not agency c's.
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
+        self.assertIn(
+            "databases=4 succeeded=4 failed=0 skipped=0 closed_without_database=1 "
+            "open_without_database=0 earliest=mariadb-bin.000006",
+            self.summary(result),
+        )
+        self.assertEqual(
+            self.lines("routing-queries"),
+            [
+                "SELECT database_name, state FROM `cya_synthetic`.`routing_agency` "
+                "ORDER BY database_name"
+            ],
+        )
+        self.assertFalse(list(self.state.glob("cycle.*")))  # the cycle's records are removed
+
+    def test_the_cycle_records_its_databases_before_any_dump(self):
+        self.assertEqual(self.cycle().returncode, 0)
+        keys = self.cycle_keys()
+        (prefix,) = {key.rpartition(".")[0] for key in keys}
+        self.assertRegex(prefix, rf"^cycle-{SOURCE_ID}-\d{{8}}T\d{{15}}Z-[0-9a-f-]{{36}}$")
+        self.assertEqual(
+            sorted(key.rpartition(".")[2] for key in keys),
+            sorted(["complete-4", "db-cya_synthetic", *(f"db-{name}" for name in AGENCIES)]),
+        )
+        calls = [line for line in self.lines("rclone-calls") if "copyto" in line]
+        first_full = next(i for i, line in enumerate(calls) if ".sql.gz.gpg" in line)
+        complete = next(i for i, line in enumerate(calls) if ".complete-" in line)
+        self.assertLess(complete, first_full)
+        self.assertTrue(all(".db-" in line for line in calls[:complete]))
+
+    def test_a_failed_database_does_not_stop_the_others(self):
+        result = self.cycle(DUMP_FAIL_MATCH=AGENCIES[1])
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        self.assertIn(f"the full backup of {AGENCIES[1]} failed", result.stderr)
+        uploaded = {k.split("-")[1] for k in self.fulls("daily")}
+        self.assertEqual(uploaded, {"cya_synthetic", AGENCIES[0], AGENCIES[2]})
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
+        self.assertIn("databases=4 succeeded=3 failed=1", self.summary(result))
+        self.assertIn("complete-4", " ".join(self.cycle_keys()))  # still expected
+
+    def test_the_routing_databases_failure_still_moves_the_start_to_the_earliest_success(self):
+        result = self.cycle(DUMP_FAIL_MATCH="cya_synthetic")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000007\n")
+
+    def test_when_every_database_fails_the_start_does_not_move(self):
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        result = self.cycle(DUMP_FAIL="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
+        self.assertIn("the shipping start is unchanged", result.stderr)
+        self.assertIn("succeeded=0 failed=4", self.summary(result))
+
+    def test_logs_not_yet_shipped_keep_the_start(self):
+        """The shipper runs between the databases' dumps: --advance never passes a log it has
+        not recorded, and never moves the start backwards."""
+        for number in range(3, 10):
+            self.binlog(f"mariadb-bin.{number:06d}")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        (self.chain_state / "shipped").write_text(
+            f"{SOURCE_ID}:mariadb-bin.000003\n{SOURCE_ID}:mariadb-bin.000005\n"
+        )
+        result = self.cycle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
+        self.assertIn("mariadb-bin.000004 is not shipped yet", result.stderr)
+        later = self.run_script("cya-backup-full", "--advance", "mariadb-bin.000003")
+        self.assertEqual(later.returncode, 0, later.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
+
+    def test_an_open_agency_without_its_database_fails_closed(self):
+        """Codex on #401: only a CLOSED agency's database may be gone (#336). Any other's
+        absence fails the run and leaves the last complete inventory in force."""
+        missing = "cyaa" + "f" * 32
+        with (self.dir / "routing").open("a") as routing:
+            routing.write(f"{missing}\tSUSPENDED\n")
+        result = self.cycle()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("an agency that is not CLOSED has no database", result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("closed_without_database=1 open_without_database=1", self.summary(result))
+
+    def test_advance_only_to_a_log_the_server_has(self):
+        """Codex review on #401: a well-formed but absent name leaves the start unchanged."""
+        for number in range(3, 7):
+            self.binlog(f"mariadb-bin.{number:06d}")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        (self.chain_state / "shipped").write_text(
+            "".join(f"{SOURCE_ID}:mariadb-bin.{n:06d}\n" for n in range(3, 7))
+        )
+        for absent in ("mariadb-bin.999999", "mariadb-bin.000002", "other-bin.000004"):
+            with self.subTest(absent):
+                result = self.run_script("cya-backup-full", "--advance", absent)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("is not one of the server's binary logs", result.stderr)
+                self.assertEqual(
+                    (self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n"
+                )
+        moved = self.run_script("cya-backup-full", "--advance", "mariadb-bin.000005")
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+
+    def test_no_database_starts_past_the_cycle_limit(self):
+        # Whole seconds: the inventory may take up to 2 s before the routing database starts
+        # (a 1 s limit was flaky on the test host); its 4 s dump puts the rest past the limit.
+        result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="3", DUMP_SLEEP="4")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic"])
+        for name in AGENCIES:
+            self.assertIn(f"{name} not started: the cycle is past its", result.stderr)
+        self.assertIn("succeeded=1 failed=0 skipped=3", self.summary(result))
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
+
+    def test_the_limit_applies_to_the_routing_database_too(self):
+        """Codex on #401: no database starts past the limit, the first included."""
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), [])
+        self.assertIn("cya_synthetic not started: the cycle is past its", result.stderr)
+        self.assertIn("succeeded=0 failed=0 skipped=4", self.summary(result))
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
+
+    def test_a_held_upload_is_stopped_at_the_database_limit(self):
+        """Codex follow-up on #401: the per-database bound covers the uploads, not only the dump.
+        The held run is stopped, leaves no spool, and the cycle goes on."""
+        result = self.cycle(
+            RCLONE_UPLOAD_BLOCK_MATCH=f"daily/full-{AGENCIES[1]}-",
+            CYA_BACKUP_DB_LIMIT="3",
+            CYA_BACKUP_DB_GRACE="2",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue((self.dir / "upload-blocked").exists())
+        self.assertIn(f"the full backup of {AGENCIES[1]} did not finish within", result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        uploaded = {key.split("-")[1] for key in self.fulls("daily")}
+        self.assertEqual(uploaded, {"cya_synthetic", AGENCIES[0], AGENCIES[2]})
+        self.assertIn("succeeded=3 failed=1", self.summary(result))
+        self.assertEqual(list(self.state.glob("full.*")), [])
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
+
+    def test_no_agencies_backs_up_the_routing_database(self):
+        (self.dir / "routing").write_text("")
+        result = self.cycle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic"])
+        self.assertIn("complete-1", " ".join(self.cycle_keys()))
+
+    def test_an_unreadable_routing_table_backs_up_the_routing_database_and_fails(self):
+        result = self.cycle(ROUTING_FAIL="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic"])
+        self.assertIn("the routing table could not be read", result.stderr)
+        # A partial inventory is never complete: the check keeps the last complete one.
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("db-cya_synthetic", " ".join(self.cycle_keys()))
+
+    def test_an_invalid_routing_row_is_refused(self):
+        bad = "cyaa" + "A" * 32
+        (self.dir / "routing").write_text(f"{AGENCIES[0]}\n{bad}\n`x`; DROP\n")
+        with (self.dir / "schemata").open("a") as schemata:
+            schemata.write(f"{bad}\n")
+        result = self.cycle()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", AGENCIES[0]])
+        self.assertEqual(result.stderr.count("names an invalid database; refused"), 2)
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("no completion marker", result.stderr)
+
+    def test_a_failed_marker_upload_leaves_no_completion_marker(self):
+        result = self.cycle(RCLONE_UPLOAD_FAIL_MATCH=f".db-{AGENCIES[1]}")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
+        self.assertIn("no completion marker", result.stderr)
+        self.assertEqual(len(self.fulls("daily")), 4)  # the backups themselves still run
+
+    def test_a_failed_completion_marker_fails_the_run(self):
+        result = self.cycle(RCLONE_UPLOAD_FAIL_MATCH=".complete-")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len([k for k in self.cycle_keys() if ".db-" in k]), 4)
+
+    def test_cycle_mode_records_the_fresh_log_and_leaves_shipping_alone(self):
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        (self.chain_state / "shipped").write_text(f"{SOURCE_ID}:mariadb-bin.000003\n")
+        records = self.dir / "cycle-records"
+        records.mkdir()
+        result = self.run_script(
+            "cya-backup-full", AGENCIES[0], CYA_BACKUP_CYCLE=records, FLUSH_ADVANCES=""
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((records / AGENCIES[0]).read_text(), "mariadb-bin.000005\n")
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n")
+        self.assertEqual(
+            (self.chain_state / "shipped").read_text(), f"{SOURCE_ID}:mariadb-bin.000003\n"
+        )
+        failed = self.run_script(
+            "cya-backup-full", AGENCIES[1], CYA_BACKUP_CYCLE=records, DUMP_FAIL="1"
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse((records / AGENCIES[1]).exists())
+
+    def test_arguments_and_settings_are_refused_before_anything_runs(self):
+        cases = {
+            "no database": ("cya-backup-full",),
+            "another database": ("cya-backup-full", "cya_other"),
+            "an upper-case agency": ("cya-backup-full", "cyaa" + "A" * 32),
+            "two databases": ("cya-backup-full", "cya_synthetic", AGENCIES[0]),
+            "a bad log": ("cya-backup-full", "--advance", "../binlog-from"),
+            "--advance alone": ("cya-backup-full", "--advance"),
+            "an argument to the cycle": ("cya-backup-full-all", "cya_synthetic"),
+        }
+        for label, (script, *args) in cases.items():
+            with self.subTest(label):
+                result = self.run_script(script, *args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.lines("dumped"), [])
+        self.assertFalse((self.chain_state / "binlog-from").exists())
+
+    def test_a_database_line_left_in_backup_conf_is_refused(self):
+        config = self.conf / "backup.conf"
+        config.write_text(config.read_text() + "DATABASE=cya_synthetic\n")
+        for script, args in (("cya-backup-full", ["cya_synthetic"]), ("cya-backup-full-all", [])):
+            with self.subTest(script):
+                result = self.run_script(script, *args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("must not set DATABASE", result.stderr)
+        self.assertEqual(self.lines("dumped"), [])
+
+
+class CycleCheckTests(HealthyStore):
+    """The restore host's check reads the cycle records instead of the routing table."""
+
+    AGENCY = "cyaa" + "e" * 32
+
+    def remove_cycles(self):
+        for path in (self.remote / "daily").glob("cycle-*"):
+            path.unlink()
+
+    def test_a_healthy_store_counts_its_cycles(self):
+        self.build()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("cycles=31 incomplete_cycles=0 other_database_objects=0", result.stdout)
+
+    def test_no_complete_cycle_fails(self):
+        self.build()
+        self.remove_cycles()
+        self.put_cycle(NOW - HOUR, complete=False)
+        self.assert_fails(self.check(), "no complete backup cycle in the store")
+
+    def test_the_newest_complete_cycle_must_be_at_most_30_hours_old(self):
+        self.build(full_ages=[n * DAY + 30 * HOUR for n in range(31)])
+        self.assertEqual(self.check().returncode, 0)
+        self.remove_cycles()
+        self.put_cycle(NOW - 30 * HOUR - 1)
+        self.assert_fails(self.check(), "the newest complete backup cycle started 30.0 h ago")
+
+    def test_a_cycle_whose_count_does_not_match_is_not_trusted(self):
+        self.build()
+        self.put_cycle(NOW - HOUR, ["cya_synthetic", self.AGENCY], count=3)
+        self.put_cycle(NOW - HOUR, ["cya_synthetic", self.AGENCY], complete=False)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("databases=1 ", result.stdout)
+        self.assertIn("incomplete_cycles=2", result.stdout)
+
+    def test_a_database_the_newest_cycle_expects_needs_its_fulls(self):
+        self.build()
+        self.put_cycle(NOW - HOUR, ["cya_synthetic", self.AGENCY])
+        result = self.check()
+        self.assert_fails(result, f"{self.AGENCY}: no daily full backup")
+        self.assertIn("databases=2 ", result.stdout)
+
+    def test_a_database_that_keeps_failing_stays_expected(self):
+        """Its cycle records still name it, however long its backups fail."""
+        self.build()
+        self.put("daily/" + full_name(NOW - 10 * DAY, self.AGENCY))
+        self.put_cycle(NOW - HOUR, ["cya_synthetic", self.AGENCY])
+        self.assert_fails(self.check(), f"{self.AGENCY}: ")
+
+    def test_an_incomplete_inventory_leaves_the_last_complete_one_in_force(self):
+        """Codex on #401: a cycle that could not read the routing table records no completion
+        marker, so an agency the last complete cycle expected is still checked."""
+        self.build()
+        self.put("daily/" + full_name(NOW - 2 * DAY, self.AGENCY))  # stale: 46 h old
+        self.put_cycle(NOW - 2 * HOUR, ["cya_synthetic", self.AGENCY])
+        self.put_cycle(NOW - HOUR, ["cya_synthetic"], complete=False)
+        result = self.check()
+        self.assert_fails(result, f"{self.AGENCY}: ")
+        self.assertIn("databases=2 ", result.stdout)
+        self.assertIn("incomplete_cycles=1", result.stdout)
+
+    def test_a_dropped_databases_backups_are_counted_not_failed(self):
+        self.build()
+        for days in (5, 6):
+            self.put("daily/" + full_name(NOW - days * DAY, self.AGENCY))
+            self.put_cycle(NOW - days * DAY, ["cya_synthetic", self.AGENCY])
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("other_database_objects=2", result.stdout)
+
+    def test_malformed_cycle_records_are_unknown(self):
+        self.build()
+        prefix = f"daily/cycle-{SOURCE_ID}-{stamp(NOW - HOUR)}Z-{UUID_OK}"
+        for key in (f"{prefix}.db-Cya", f"{prefix}.complete-0", f"{prefix}.complete-x"):
+            with self.subTest(key):
+                path = self.remote / key
+                path.write_bytes(b"")
+                self.assert_fails(self.check(), f"unknown object {key}")
+                path.unlink()
+
+
 class ConstantTests(SimpleTestCase):
     def test_the_check_runs_on_rocky_9s_python_3_9(self):
         # The units run /usr/bin/python3, which is 3.9 on Rocky Linux 9: no datetime.UTC (3.11)
@@ -1208,3 +1585,30 @@ class ConstantTests(SimpleTestCase):
         self.assertTrue(
             settings("cya-backup-retention-check-host.service")["ExecStart"].endswith(" host")
         )
+        # The nightly timer starts the whole cycle; there is no per-database unit to start.
+        timer = settings("cya-backup-full.timer")
+        self.assertEqual(
+            (timer["OnCalendar"], timer["Persistent"], timer["Unit"]),
+            ("*-*-* 02:30:00", "true", "cya-backup-full-all.service"),
+        )
+        cycle = settings("cya-backup-full-all.service")
+        self.assertEqual(
+            (cycle["Type"], cycle["ExecStart"], cycle["Requires"], cycle["TimeoutStartSec"]),
+            ("oneshot", "/usr/local/sbin/cya-backup-full-all", "mariadb.service", "23h30min"),
+        )
+        # The cycle bound: the last database starts by 17 h and is stopped by 23 h 10 min (6 h,
+        # then 10 minutes' grace), inside the unit's backstop and before the next night's start.
+        orchestrator = (SCRIPTS / "cya-backup-full-all").read_text()
+        for line in (
+            "CYCLE_LIMIT=${CYA_BACKUP_CYCLE_LIMIT:-61200}",
+            "DB_LIMIT=${CYA_BACKUP_DB_LIMIT:-21600}",
+            "DB_GRACE=${CYA_BACKUP_DB_GRACE:-600}",
+        ):
+            self.assertIn(line, orchestrator)
+        self.assertLess(61200 + 21600 + 600, 23 * HOUR + 30 * 60)
+        self.assertLess(23 * HOUR + 30 * 60, DAY)
+        self.assertFalse((SCRIPTS / "cya-backup-full.service").exists())
+        for path in [*SCRIPTS.iterdir(), *(DEPLOY / "monitoring").iterdir()]:
+            if path.is_file():
+                with self.subTest(path.name):
+                    self.assertNotIn("cya-backup-full.service", path.read_text())

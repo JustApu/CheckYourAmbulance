@@ -1,0 +1,169 @@
+#!/bin/bash
+# The nightly full-backup cycle for every database on this host (SPEC TEN-13, DEP-8; #370 Part 2,
+# plan revisions 4 to 4.2). Run as root on the database host by cya-backup-full-all.service,
+# which cya-backup-full.timer starts at 02:30 UTC.
+#
+# Backs up the routing database (ROUTING_DATABASE), then every agency database the routing table
+# lists that exists on the server, in name order, one after another, each by its own
+# cya-backup-full run: its own fresh binary log, start marker, daily full and monthly copy. CLOSED
+# agencies are included while their database exists; dropping one and its backups is #336, so a
+# CLOSED agency without a database is only counted. Any other agency without a database is a
+# fault: it fails the run and, like an unreadable routing table, leaves the cycle without a
+# completion marker (Codex on #401).
+#
+# The shipping start (binlog-from) moves once, after the last database: to the earliest fresh
+# log among the databases whose upload succeeded (cya-backup-full --advance, which never moves it
+# backwards or past an unshipped log). A later database's run therefore never moves it past a
+# log an earlier one still needs. If every database failed, it does not move.
+#
+# In an rclone store, before any dump, it records the databases this cycle expects, for the
+# restore host's retention check, which cannot read the routing table: one empty object
+# daily/cycle-<source id>-<stamp>-<uuid>.db-<database> per database, then, only if all of those
+# uploaded, daily/cycle-<source id>-<stamp>-<uuid>.complete-<count>. The check trusts only a
+# cycle whose completion count matches its .db- markers, so a partial upload never shrinks the
+# expected set. Nor does a partial inventory: if the routing table could not be read or named an
+# invalid database, the cycle backs up what it safely can but writes no completion marker, so
+# the check keeps expecting the previous complete cycle's databases (Codex on #401).
+#
+# The whole cycle is bounded (Codex review on #401). Each database's run, dump and uploads
+# together, is stopped after DB_LIMIT, 6 hours (SIGTERM to its process group, then SIGKILL
+# DB_GRACE, 10 minutes, later); a stopped run uploads no cycle record, so it counts as failed and
+# never moves the shipping start. A database is started only within CYCLE_LIMIT, 17 hours, of the
+# cycle's start, so the last one ends by 01:40, before the next night's 02:30 start, and the
+# unit's 23.5-hour TimeoutStartSec is only a backstop. A database not started in time is
+# reported as skipped and fails the run. A database whose backup starts more than 6 hours later than the
+# night before is also caught by the restore host's 30-hour gap check between its daily fulls.
+#
+# A database that fails is reported and the cycle goes on with the rest. The run exits 1 if any
+# database failed, a marker upload failed, a routing row named an invalid database, or the
+# routing table could not be read, so the unit's failure alerts (deploy/monitoring).
+set -euo pipefail
+[ $# -eq 0 ] || { echo "usage: cya-backup-full-all" >&2; exit 2; }
+# CYA_BACKUP_CONF, CYA_BACKUP_STATE and CYA_BACKUP_{CYCLE,DB}_LIMIT and CYA_BACKUP_DB_GRACE exist
+# only for the offline tests.
+CYCLE_LIMIT=${CYA_BACKUP_CYCLE_LIMIT:-61200}
+DB_LIMIT=${CYA_BACKUP_DB_LIMIT:-21600}
+DB_GRACE=${CYA_BACKUP_DB_GRACE:-600}
+started=$(date +%s)
+conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
+state=${CYA_BACKUP_STATE:-/var/lib/cya-backup}
+here=$(dirname "$0")
+unset DATABASE
+# shellcheck source=/dev/null
+. "$conf/backup.conf"
+if [ -n "${DATABASE+set}" ]; then
+  echo "cya-backup-full-all: backup.conf must not set DATABASE; each database is named per run" >&2
+  exit 2
+fi
+: "${ROUTING_DATABASE:?}"
+[[ "$ROUTING_DATABASE" =~ ^[a-z][a-z0-9_]{0,63}$ ]] || {
+  echo "cya-backup-full-all: ROUTING_DATABASE is not a database name" >&2
+  exit 2
+}
+install -d -m 0700 "$state"
+cycle=$(mktemp -d "$state/cycle.XXXXXX")
+trap 'rm -rf "$cycle"' EXIT
+failed=0
+inventory=1  # 0 once the set of databases is known to be incomplete
+
+# The agency databases: the routing table's names, each checked against the pattern its check
+# constraint enforces, kept only if the database exists. Read as two lists and intersected here,
+# so no name is ever placed in a query.
+databases=("$ROUTING_DATABASE")
+if ! listed=$(mariadb -N --batch -e \
+  "SELECT database_name, state FROM \`$ROUTING_DATABASE\`.\`routing_agency\` ORDER BY database_name"); then
+  echo "cya-backup-full-all: the routing table could not be read; only the routing database is backed up" >&2
+  failed=1
+  inventory=0
+  listed=
+fi
+if ! present=$(mariadb -N --batch -e "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA"); then
+  echo "cya-backup-full-all: the server's databases could not be listed" >&2
+  exit 1
+fi
+declare -A exists=()
+while IFS= read -r name; do
+  [ -n "$name" ] && exists[$name]=1
+done <<<"$present"
+missing=0 absent=0
+while IFS=$'\t' read -r name agency_state; do
+  [ -n "$name" ] || continue
+  if [[ ! "$name" =~ ^cyaa[0-9a-f]{32}$ ]]; then
+    echo "cya-backup-full-all: the routing table names an invalid database; refused" >&2
+    failed=1
+    inventory=0
+  elif [ -n "${exists[$name]:-}" ]; then
+    databases+=("$name")
+  elif [ "$agency_state" = CLOSED ]; then
+    missing=$((missing + 1))
+  else
+    echo "cya-backup-full-all: an agency that is not CLOSED has no database on this server" >&2
+    absent=$((absent + 1))
+    failed=1
+    inventory=0
+  fi
+done <<<"$listed"
+
+# The cycle's expected set, before any dump (rclone stores only; the restore host's check reads it).
+if [ "${STORE_TYPE:-ssh}" = rclone ]; then
+  : "${BACKUP_SOURCE_ID:?}"
+  [[ "$BACKUP_SOURCE_ID" =~ ^[0-9a-f]{32}$ ]] || {
+    echo "cya-backup-full-all: BACKUP_SOURCE_ID must be 32 lowercase hexadecimal characters" >&2
+    exit 2
+  }
+  id="cycle-$BACKUP_SOURCE_ID-$(date -u +%Y%m%dT%H%M%S%N)Z-$(cat /proc/sys/kernel/random/uuid)"
+  : >"$cycle/empty"
+  recorded=1
+  for name in "${databases[@]}"; do
+    if ! bash "$here/cya-backup-upload" "$cycle/empty" "daily/$id.db-$name"; then
+      recorded=0
+      break
+    fi
+  done
+  if [ "$inventory" = 0 ]; then
+    echo "cya-backup-full-all: the routing table's databases are not all known; no completion marker" >&2
+  elif [ "$recorded" = 1 ] &&
+    bash "$here/cya-backup-upload" "$cycle/empty" "daily/$id.complete-${#databases[@]}"; then
+    echo "cya-backup-full-all: recorded $id expecting ${#databases[@]} databases"
+  else
+    echo "cya-backup-full-all: the cycle's expected databases were not all recorded; no completion marker" >&2
+    failed=1
+  fi
+  rm -f "$cycle/empty"
+fi
+
+ok=0 bad=0 skipped=0
+for name in "${databases[@]}"; do
+  if (($(date +%s) - started >= CYCLE_LIMIT)); then
+    echo "cya-backup-full-all: $name not started: the cycle is past its $((CYCLE_LIMIT / 3600)) h limit" >&2
+    skipped=$((skipped + 1))
+    failed=1
+  elif CYA_BACKUP_CYCLE=$cycle timeout --kill-after="$DB_GRACE" "$DB_LIMIT" \
+    bash "$here/cya-backup-full" "$name"; then
+    ok=$((ok + 1))
+  else
+    status=$?
+    if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+      echo "cya-backup-full-all: the full backup of $name did not finish within $((DB_LIMIT / 3600)) h; stopped" >&2
+    fi
+    echo "cya-backup-full-all: the full backup of $name failed" >&2
+    bad=$((bad + 1))
+    failed=1
+  fi
+done
+
+# The earliest fresh log of the databases that uploaded (names sort in log order).
+earliest=
+for record in "$cycle"/*; do
+  [ -f "$record" ] && [[ "$record" != *.new ]] || continue
+  log=$(cat "$record")
+  if [ -z "$earliest" ] || [[ "$log" < "$earliest" ]]; then earliest=$log; fi
+done
+if [ -n "$earliest" ]; then
+  bash "$here/cya-backup-full" --advance "$earliest" || failed=1
+else
+  echo "cya-backup-full-all: no full backup uploaded; the shipping start is unchanged" >&2
+fi
+echo "cya-backup-full-all: databases=${#databases[@]} succeeded=$ok failed=$bad skipped=$skipped" \
+  "closed_without_database=$missing open_without_database=$absent earliest=${earliest:-none}"
+exit "$failed"

@@ -1,12 +1,26 @@
 #!/bin/bash
-# Encrypted full backup of the application database to the off-host store (SPEC DEP-6, DEP-7;
-# issue #7). Run as root on the database host, nightly by cya-backup-full.timer.
+# Encrypted full backup of one database to the off-host store (SPEC DEP-6, DEP-7; issues #7,
+# #370). Run as root on the database host, nightly for every database by cya-backup-full-all.
+#
+#   cya-backup-full <database>        back up one database
+#   cya-backup-full --advance <log>   move the shipping start to <log> (cya-backup-full-all)
+#
+# <database> is ROUTING_DATABASE or an agency database (cyaa + 32 lowercase hexadecimal
+# characters, the pattern routing_agency's check constraint enforces); anything else is refused
+# before a lock is taken. backup.conf no longer names a database: a DATABASE= line is refused, so
+# a configuration from before cya-backup-full-all fails loudly rather than being half used.
 #
 # Starts a fresh binary log, streams a consistent single-transaction dump, carrying its
 # binary-log position as a comment, through gzip and GnuPG to the store, and only once that
 # upload succeeds records the fresh log as where shipping begins (cya-backup-binlog). The host
 # holds only the recovery custodian's public key, so it can encrypt but never read a backup, and
 # its store key can only add files.
+#
+# Under cya-backup-full-all (CYA_BACKUP_CYCLE=<cycle directory>) it does not move the shipping
+# start itself: after the upload it writes its fresh log to <cycle directory>/<database>, and
+# the orchestrator moves the start once, after the last database, to the earliest fresh log of
+# the databases that succeeded (--advance). A later database's run therefore never moves the
+# start past a log an earlier one still needs (#370 plan revisions 3.5 and 4).
 #
 # Full backups run one at a time (state/full-backup.lock, held for the whole run). The shipping
 # lock (state/lock) is held only to start the fresh log and, after the upload, to move the
@@ -36,17 +50,48 @@
 # Object names are the same under both prefixes. The custodian's lifecycle rules keep daily/ 31
 # days and monthly/ 366 days.
 # Configuration: /etc/check-your-ambulance/backup/backup.conf (root, 0600):
-#   DATABASE=<database>  STORE_TYPE=ssh|rclone  STORE=<SSH destination or remote:bucket/prefix>
+#   STORE_TYPE=ssh|rclone  STORE=<SSH destination or remote:bucket/prefix>
 #   BACKUP_SOURCE_ID=<32 lowercase hex chars, one per database host's binary-log history>
-#   RCLONE_CONFIG=<root-only config>  RECIPIENT=<GnuPG key id>
+#   RCLONE_CONFIG=<root-only config>  RECIPIENT=<GnuPG key id>  ROUTING_DATABASE=<name>
 set -euo pipefail
+usage() {
+  echo "usage: cya-backup-full <database> | cya-backup-full --advance <binary log>" >&2
+  exit 2
+}
+advance_to=
+case $# in
+  1) [ "$1" != --advance ] || usage; DATABASE=$1 ;;
+  2) [ "$1" = --advance ] || usage; DATABASE=; advance_to=$2 ;;
+  *) usage ;;
+esac
+selected=$DATABASE
 # CYA_BACKUP_CONF, CYA_BACKUP_STATE and CYA_BACKUP_FULL_LIMIT exist only for the offline tests.
 FULL_LIMIT=${CYA_BACKUP_FULL_LIMIT:-21600}
 conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
 state=${CYA_BACKUP_STATE:-/var/lib/cya-backup}
+unset DATABASE
 # shellcheck source=/dev/null
 . "$conf/backup.conf"
-: "${DATABASE:?}" "${STORE:?}" "${RECIPIENT:?}"
+if [ -n "${DATABASE+set}" ]; then
+  echo "cya-backup-full: backup.conf must not set DATABASE; cya-backup-full-all names each database" >&2
+  exit 2
+fi
+DATABASE=$selected
+: "${STORE:?}" "${RECIPIENT:?}"
+if [ -n "$advance_to" ]; then
+  [[ "$advance_to" =~ ^[A-Za-z0-9._-]+\.[0-9]+$ ]] || {
+    echo "cya-backup-full: --advance needs a binary log name" >&2
+    exit 2
+  }
+elif [[ "$DATABASE" =~ ^cyaa[0-9a-f]{32}$ ]]; then
+  :
+elif [ -n "${ROUTING_DATABASE:-}" ] && [ "$DATABASE" = "$ROUTING_DATABASE" ] &&
+  [[ "$ROUTING_DATABASE" =~ ^[a-z][a-z0-9_]{0,63}$ ]]; then
+  :
+else
+  echo "cya-backup-full: the database must be ROUTING_DATABASE or an agency database" >&2
+  exit 2
+fi
 case ${STORE_TYPE:-ssh} in
   ssh)
     chain_state=$state
@@ -70,14 +115,85 @@ case ${STORE_TYPE:-ssh} in
     ;;
   *) echo "cya-backup-full: STORE_TYPE must be ssh or rclone" >&2; exit 2 ;;
 esac
+cycle=${CYA_BACKUP_CYCLE:-}
+if [ -n "$cycle" ] && [ ! -d "$cycle" ]; then
+  echo "cya-backup-full: CYA_BACKUP_CYCLE is not a directory" >&2
+  exit 2
+fi
 install -d -m 0700 "$state"
 if [ -n "$source_prefix" ]; then install -d -m 0700 "$chain_state"; fi
+
+# Move the shipping start to $1 under the shipping lock: never backwards, and never past a closed
+# log from the old start on that is not yet recorded as shipped (an earlier full still needs it).
+# Written atomically, so a crash leaves the old or the new value; then the shipped ledger is
+# compacted. Sets next to the start written.
+advance_start() {
+  local from=$1 old file entry logs
+  flock 9
+  next=$from
+  old=$(cat "$chain_state/binlog-from" 2>/dev/null || true)
+  if [ -n "$old" ]; then
+    if [[ "$old" > "$from" ]]; then
+      next=$old
+    else
+      touch "$chain_state/shipped"
+      # An assignment, so a failed query stops the run (a failed substitution in a for list
+      # would not, and binlog-from would move past logs not yet shipped).
+      logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
+      # The ledger is read once, not once per log.
+      declare -A recorded=()
+      while IFS= read -r entry; do
+        [ -n "$entry" ] && recorded[$entry]=1
+      done <"$chain_state/shipped"
+      for file in $logs; do
+        [[ "$file" < "$old" ]] && continue
+        [[ "$file" < "$from" ]] || break
+        if [ -z "${recorded[$shipped_prefix$file]:-}" ]; then
+          next=$file
+          echo "cya-backup-full: $file is not shipped yet; shipping keeps starting there" >&2
+          break
+        fi
+      done
+    fi
+  fi
+  printf '%s\n' "$next" >"$chain_state/binlog-from.new"
+  mv "$chain_state/binlog-from.new" "$chain_state/binlog-from"
+  # Compact the ledger after binlog-from has moved: a crash between the two leaves extra
+  # entries, never missing ones. Shipping reads only entries from binlog-from on, so the rest go.
+  if [ -f "$chain_state/shipped" ] && ! {
+    LC_ALL=C awk -v p="$shipped_prefix" -v n="$next" '
+      p != "" && index($0, p) != 1 { print; next }
+      (substr($0, length(p) + 1) "") >= (n "") { print }
+    ' "$chain_state/shipped" >"$chain_state/shipped.new" &&
+      sync "$chain_state/shipped.new" &&
+      mv "$chain_state/shipped.new" "$chain_state/shipped"
+  }; then
+    rm -f "$chain_state/shipped.new"
+    echo "cya-backup-full: could not compact the shipped ledger; it is unchanged" >&2
+  fi
+  flock -u 9
+}
+
 # One full backup at a time; a second waits. Shipping does not take this lock.
 exec 7>"$state/full-backup.lock"
 flock 7
+exec 9>"$state/lock"
+if [ -n "$advance_to" ]; then
+  # Only to a log the server has now: a well-formed name that is absent (a future number, or one
+  # already purged) would park shipping past every current log (Codex review on #401).
+  current_logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
+  if ! grep -qxF -- "$advance_to" <<<"$current_logs"; then
+    echo "cya-backup-full: $advance_to is not one of the server's binary logs; binlog-from is unchanged" >&2
+    exit 1
+  fi
+  advance_start "$advance_to"
+  echo "cya-backup-full: binlog-from=$next"
+  exit 0
+fi
 spool=$(mktemp -d "$state/full.XXXXXX")
 trap 'rm -rf "$spool"' EXIT
-exec 9>"$state/lock"
+# Stopped by cya-backup-full-all's per-database deadline (SIGTERM): exit, so the spool is removed.
+trap 'exit 143' TERM
 flock 9
 # No log is shipped from here until the lock is released, so every log shipped before this
 # instant precedes $from.
@@ -121,52 +237,15 @@ else
 fi
 bash "$(dirname "$0")/cya-backup-upload" "$spool/$name" "$store_dir$name"
 # Only an uploaded backup moves the shipping start: after a failure, shipping keeps the previous
-# backup's log chain complete. It moves to $from, but never backwards and never past a closed
-# log from the old start on that is not yet recorded as shipped (an earlier full still needs
-# it). Written under the lock and atomically, so a crash leaves the old or the new value.
-flock 9
-next=$from
-old=$(cat "$chain_state/binlog-from" 2>/dev/null || true)
-if [ -n "$old" ]; then
-  if [[ "$old" > "$from" ]]; then
-    next=$old
-  else
-    touch "$chain_state/shipped"
-    # An assignment, so a failed query stops the run (a failed substitution in a for list
-    # would not, and binlog-from would move past logs not yet shipped).
-    logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
-    # The ledger is read once, not once per log.
-    declare -A recorded=()
-    while IFS= read -r entry; do
-      [ -n "$entry" ] && recorded[$entry]=1
-    done <"$chain_state/shipped"
-    for file in $logs; do
-      [[ "$file" < "$old" ]] && continue
-      [[ "$file" < "$from" ]] || break
-      if [ -z "${recorded[$shipped_prefix$file]:-}" ]; then
-        next=$file
-        echo "cya-backup-full: $file is not shipped yet; shipping keeps starting there" >&2
-        break
-      fi
-    done
-  fi
+# backup's log chain complete. Under cya-backup-full-all the fresh log is handed to the
+# orchestrator instead, which moves the start once for the whole cycle.
+if [ -n "$cycle" ]; then
+  printf '%s\n' "$from" >"$cycle/$DATABASE.new"
+  mv "$cycle/$DATABASE.new" "$cycle/$DATABASE"
+  next="(cycle; fresh log $from)"
+else
+  advance_start "$from"
 fi
-printf '%s\n' "$next" >"$chain_state/binlog-from.new"
-mv "$chain_state/binlog-from.new" "$chain_state/binlog-from"
-# Compact the ledger after binlog-from has moved: a crash between the two leaves extra entries,
-# never missing ones. Shipping reads only entries from binlog-from on, so the rest go.
-if [ -f "$chain_state/shipped" ] && ! {
-  LC_ALL=C awk -v p="$shipped_prefix" -v n="$next" '
-    p != "" && index($0, p) != 1 { print; next }
-    (substr($0, length(p) + 1) "") >= (n "") { print }
-  ' "$chain_state/shipped" >"$chain_state/shipped.new" &&
-    sync "$chain_state/shipped.new" &&
-    mv "$chain_state/shipped.new" "$chain_state/shipped"
-}; then
-  rm -f "$chain_state/shipped.new"
-  echo "cya-backup-full: could not compact the shipped ledger; it is unchanged" >&2
-fi
-flock -u 9
 echo "cya-backup-full: uploaded $store_dir$name bytes=$(stat -c %s "$spool/$name") seconds=$(($(date +%s) - start)) binlog-from=$next"
 if [ "${STORE_TYPE:-ssh}" = rclone ]; then
   # The stamp's UTC month. The marker names the last month whose monthly copy was uploaded.
