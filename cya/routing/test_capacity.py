@@ -59,6 +59,11 @@ class CapacityTests(TransactionTestCase):
             patcher = mock.patch.object(provisioning, name)
             self.steps[name] = patcher.start()
             self.addCleanup(patcher.stop)
+        # No agency database is created here, so the routing entry records no applied migrations
+        # (issue #392; the record itself is tested in test_schema_record and test_provisioning).
+        record = mock.patch.object(provisioning.schema, "database_migrations", return_value=[])
+        record.start()
+        self.addCleanup(record.stop)
         # The launch gate (#372) is a separate rule, tested in test_provisioning.
         gate = mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", True)
         gate.start()

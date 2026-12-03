@@ -542,12 +542,27 @@ before reopening traffic.
 through `manage.py for_agencies --all-agencies -- <command> [args]`. Inside each run, the agency's
 database is selected, and `{agency}` in the arguments becomes the agency id (the obligations job
 passes `--organization {agency}`). An agency that is fenced or behind on migrations is skipped,
-and the job exits non-zero naming it; the other agencies still run. Run without the wrapper, a job
+and the job exits non-zero naming it; the other agencies still run. "Behind" means that the
+agency's migration record in its routing row lacks a migration the running code has, or that
+there is no record. The schema owner writes the record at the end of each migration and when it unfences the agency
+([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392); see
+[Upgrade, failure and recovery](#upgrade-failure-and-recovery)), so the runtime never reads
+`django_migrations`. Run without the wrapper, a job
 touching agency data fails closed. Migrate agencies with `manage.py migrate_agencies` (each agency
-is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success. Every request holds a shared lease on its agency's routing row while it runs, and raising the fence waits until all of them have finished (up to 15 minutes; if that times out, the fence is not raised and the migration does not start). The wait after it is the larger of `CYA_MIGRATION_DRAIN_SECONDS` and one live-update reauthorization interval plus 5 s, so it cannot be configured away. Live-update callbacks take the same lease around their database work and re-read the fence under it, refusing or closing a fenced agency's sockets. Each wrapped job holds the agency's MariaDB named lock while it runs, and re-reads the fence once it has the lock; the migration waits for that lock before it starts. MariaDB's metadata locks also make each schema change wait for any open transaction on its table),
+is fenced, waits `CYA_MIGRATION_DRAIN_SECONDS`, then migrates, and is unfenced only on success. The fence records who holds it: a migration, an operator (`agency_maintenance --on`) or a restore (`agency_maintenance --on --restore`). A migration lowers only a fence a migration holds, including one a failed earlier migration left up, so a retry finishes the job. Under an operator's fence it migrates and records the agency but leaves it fenced until `agency_maintenance --off`. While a restore holds the fence, it refuses the agency and runs nothing for it: it checks before it starts and again once it holds the agency's lock, before its first operation. If the fence changed while it waited for that lock (another migration of the agency finished and lowered it, `--off` ran, or a restore claimed it), it raises the fence again, or refuses a restore's, and waits the drain again before its first operation. Every request holds a shared lease on its agency's routing row while it runs, and raising the fence waits until all of them have finished (up to 15 minutes; if that times out, the fence is not raised and the migration does not start). The wait after it is the larger of `CYA_MIGRATION_DRAIN_SECONDS` and one live-update reauthorization interval plus 5 s, so it cannot be configured away. Live-update callbacks take the same lease around their database work and re-read the fence under it, refusing or closing a fenced agency's sockets. Each wrapped job holds the agency's MariaDB named lock while it runs, and re-reads the fence once it has the lock; the migration waits for that lock before it starts. MariaDB's metadata locks also make each schema change wait for any open transaction on its table),
 and the routing database with `manage.py migrate --database routing`. Before restoring an agency's
-database, fence it with `manage.py agency_maintenance --agency <id> --on`. Afterwards, run
-`for_agencies --agency <id> -- migrate`, which unfences it when it succeeds. The command lines
+database, fence it with `manage.py agency_maintenance --agency <id> --on --restore`. It raises the fence,
+waits for in-flight requests, then waits for the agency's lock and raises the fence again while
+holding it, so it reports success only when every wrapped job or migration that started before
+the fence has ended and the fence is up. If it fails, the fence is on but a job
+may still be writing: do not start the restore; rerun `--on --restore` until it succeeds. While
+the restore holds the fence, no migration runs for the agency. Once the restore has exited, run
+`agency_maintenance --agency <id> --restore-done`, which keeps the fence up but hands it to the
+operator. Until then `agency_maintenance --off` refuses the agency and changes nothing, and
+`--on` without `--restore` leaves the fence the restore's: only this order unfences it. Then run `for_agencies --agency <id> -- migrate`, which brings the restored database to
+this release's schema and records its migrations but leaves the fence on, then
+`agency_maintenance --agency <id> --off`, which records the database again and unfences it. The
+command lines
 below show each job's own command, which the unit templates wrap this way.
 
 Run recurring management commands with the protected runtime environment,
@@ -913,6 +928,41 @@ Other migrations need their own check before release.
 
 Until it has run, deactivating or reactivating a vehicle is refused. Obligation projections need no rebuild for this release: activity is attached at read time, like operational status.
 
+**Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
+
+Before step 1, no process of the previous release may still be running. This release renames the agency and provisioning locks (MariaDB named locks are server-wide, so their names now carry a hash of the routing database's name), so a job of the previous release would not exclude a migration of this one. Stopping a timer does not stop a job it already started, and `systemctl` does not show a command started by hand. First freeze such commands. Name one release operator for this procedure. Until step 3 of the release order below has passed, no one else starts a `manage.py` command (for example `for_agencies` or `provision_agency`), and the release operator starts none beyond those this procedure prescribes. The release operator runs, from this release and in this order: the stop-and-check script below (checks A to D), then steps 1 to 3 of the release order, starting step 1 only once checks C and D pass. The script, as root:
+
+```sh
+JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export"
+# A. No new runs, and no new requests.
+for job in $JOBS; do systemctl stop "$job.timer"; done
+systemctl stop cya.service
+# B. Let each job already running finish (up to 15 minutes, the agency lock's own wait);
+#    stop it only if it is still running then.
+for job in $JOBS; do
+  for attempt in $(seq 180); do
+    case "$(systemctl show -p ActiveState --value "$job.service")" in
+      inactive|failed) continue 2 ;;
+    esac
+    sleep 5
+  done
+  systemctl stop "$job.service"
+done
+# C. Verify before migrating.
+systemctl list-units 'cya*' --all --state=active,activating,deactivating,reloading --no-legend
+# D. No management command started by hand, from any release, is still running.
+pgrep -af 'manage\.py|/srv/cya/'
+```
+
+A one-shot job is `activating` while it runs, so check B waits for `inactive` (or `failed`) rather than using `systemctl is-active`. Check C must list no unit named in `JOBS` and not `cya.service`. Only these may remain: the backup units (`cya-backup-full`, `cya-backup-binlog`, `cya-binlog-prune`, `cya-backup-retention-check-host`), the monitoring units (`cya-monitor`, `cya-probe`, which will report the outage) and `cya-journal-retention`. Check D must print nothing. Run it after the freeze and before step 1 of the release order below, while none of this procedure's own commands is running, so anything it lists was started by someone else. Each process it lists is an application command that `systemctl` does not manage, for example a `for_agencies` or `provision_agency` run from the previous release: let it finish, or stop it, then run check D again. Step 1 of the release order below starts only once check D prints nothing. None of the units that may remain runs application code or takes a MariaDB named lock: the backup, binary-log and prune scripts serialize on their own `flock` lock files, and the retention check only reads. So the rename does not affect them, and they keep running. If check B had to stop a job, it was interrupted mid-run: record which one, and check its output and its next run once this release is up. Start `cya.service` and the timers again only from this release, after step 3 of the release order below.
+
+The release order: the release that adds the record needs this order, before traffic reopens:
+1. As the schema owner, `migrate --database routing` adds the empty column. From then on every agency is refused until step 2 has run for it.
+2. As the schema owner, `migrate_agencies`. Each agency is fenced, migrated and unfenced, and unfencing writes its record. An agency whose migration fails stays fenced and has no record. Its fence is still the migration's, so once it is fixed, `for_agencies --agency <id> -- migrate` (or `migrate_agencies` again) migrates, records and unfences it. An agency an operator fenced before step 2 (`agency_maintenance --on`) is migrated and recorded but stays fenced (the command says so) until `agency_maintenance --agency <id> --off`. An agency fenced for a restore is refused: `migrate_agencies` runs nothing for it, names it with `RestoreInProgress` and exits non-zero once the other agencies have run. Finish the restore as below.
+3. Run the post-deploy checks. As the runtime, `for_agencies --all-agencies -- verify_audit_runtime` passes for every agency and names none as `SchemaBehind`. A request to each agency is served, not answered with 503. An agency named as `SchemaBehind` has no current record (for example, one a previous-release `provision_agency` registered after step 2 had listed the agencies); it is refused, not served. As the schema owner, run `for_agencies --agency <id> -- migrate` for it, which migrates, records and unfences it, then repeat this check.
+
+The same rule applies after any later restore of an agency database (see [Backup and point-in-time recovery](#backup-and-point-in-time-recovery)): the record describes the database as it was when the fence was last lowered. Fence the agency for the restore (`agency_maintenance --agency <id> --on --restore`); no migration runs for it, and `agency_maintenance --off` refuses it, until the restore is released. Once the restore has exited, run `agency_maintenance --agency <id> --restore-done`, then `for_agencies --agency <id> -- migrate`, which records the restored database but leaves the fence on, then `agency_maintenance --agency <id> --off`, which records it again and unfences it.
+
 ## Moving to a replacement host
 
 The owner selected the Ubuntu host as the initial production server (2026-11-30, [issue #6](https://github.com/JustApu/CheckYourAmbulance/issues/6)) and asked for a repeatable path to a replacement host later, whether for a provider change, a larger server or recovery. Keep provider-specific details in a replaceable host profile. The move is a restore onto a new host plus a controlled switch of the name. A database restore, the cutover window and any rollback after the new host has accepted writes all need the owner's authorization (DEP-7).
@@ -942,7 +992,7 @@ Run only one live copy at a time. The application, its timers and the alert chec
 1. Announce the outage and the paper procedure ([issue #9](https://github.com/JustApu/CheckYourAmbulance/issues/9)). Pick a time with no inspection in progress.
 2. **Old host:** stop and disable the application and **every** timer (application jobs, backups, alert checks, relay export). Leave MariaDB running.
 3. **Final copy:** take a consistent dump with writes stopped (`mariadb-dump --single-transaction --routines --triggers --events --hex-blob` of the application database). Record table counts and `CHECKSUM TABLE` for the audit and check tables. Copy the dump to the new host over SSH, load it into a fresh database, and compare the counts and checksums. A run of the full backup plus log shipping followed by `cya-restore` to the stop instant also works, and tests the recovery path as well.
-4. **New host:** install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
+4. **New host:** as the schema owner, run `migrate_agencies` so that each agency's routing row records its loaded database's migrations ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). An agency that was fenced in the copied routing database stays fenced; one fenced for a restore is refused, so release it with `agency_maintenance --agency <id> --restore-done` and run `for_agencies --agency <id> -- migrate` for it. Lower each fenced agency with `agency_maintenance --agency <id> --off` once it checks out. Then install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
 5. **Switch the name:** change the A/AAAA records to the new address. Point the hosted uptime monitor and the probe host at the new address if they use it directly.
 6. **Start on the new host only:** the application, then the timers. For the rclone backup store, set a new `BACKUP_SOURCE_ID` (a new binary-log history; never the old host's, which stays with its historical chain, as under [Backup and point-in-time recovery](#backup-and-point-in-time-recovery)) and run the first full backup at once, so log shipping has a chain to follow. Before that, once the application has stopped on the old host, run `cya-backup-binlog` there once more and confirm it succeeds: it closes the current log and ships every closed log not yet shipped. The store's retention check cannot tell whether an old source's last logs arrived.
 7. **Verify from outside:** HTTPS with a valid chain, port 80 serving only ACME challenges, a real sign-in, an application write, `cya-alerts send-test` delivered to the operator and deputy, an application notice delivered with SPF, DKIM and DMARC passing, `certbot renew --dry-run --run-deploy-hooks` succeeding on the new host (if it fails, fix the account or re-issue before the certificate's renewal window), and a successful backup and log-shipping run. Repeat the network exposure checks (listeners, IPv4 and IPv6 firewall, key-only SSH, fail2ban).
@@ -1200,7 +1250,12 @@ migrations. Reversal on a populated database has not been rehearsed.
    preload are off. Any other warning must be resolved.
 2. As the **schema owner**, `migrate --plan` lists nothing left to apply. Run it with owner
    credentials: the runtime account has no access to the `django_migrations` table, so in
-   runtime mode the command lists every migration as unapplied.
+   runtime mode the command lists every migration as unapplied. The application's own TEN-11
+   check does not read that table: it reads the migration record that the owner's
+   `migrate_agencies` wrote to each agency's routing row (see the
+   [release step for issue #392](#upgrade-failure-and-recovery)). So in the runtime role,
+   `for_agencies --all-agencies -- verify_audit_runtime` passing is the check that every agency's
+   record is current.
 3. **Sessions.**
    1. Run `close_inactive_sessions --dry-run`. The `due=` line counts the sessions already past
       their end instant, including every session the upgrade ended.
@@ -1449,6 +1504,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 3. **Verify** before anything uses the restored database:
    - **Definers and setting:** every trigger's DEFINER exists, and `log_bin_trust_function_creators=1` is set.
    - **Schema owner:** run `migrate --check` and `verify_audit_schema`.
+   - **Migration record:** the agency is fenced for the restore (`agency_maintenance --agency <id> --on --restore` before it, started only after it reported success, which means the agency's running jobs have ended). While the restore holds the fence, every migration refuses the agency and runs nothing for it ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)): `cya-restore` runs outside the application and holds no application lock, so this is what keeps a migration off a database still being restored. `agency_maintenance --off` also refuses the agency while the restore holds the fence, and `--on` without `--restore` leaves it the restore's, so the agency cannot be unfenced before the steps below, in this order. Until the steps below, the routing row's record describes the database from before the restore, and only the fence keeps the agency refused. After `cya-restore` has exited, as the schema owner: `agency_maintenance --agency <id> --restore-done`, which keeps the fence up but hands it to the operator; then `for_agencies --agency <id> -- migrate`, which brings the restored database to the release's schema and records its applied migrations in the routing row, leaving the fence on; then, once the checks in this step that need no application traffic have passed, `agency_maintenance --agency <id> --off`, which records the database again and unfences it. If the routing database was restored as well, every agency's record dates from that backup, so once the restore has exited, run `--restore-done` for each agency still fenced for it and `agency_maintenance --on` for each restored agency that is not fenced, then `migrate_agencies` instead (it leaves operator-fenced agencies fenced), then `--off` for each agency that was fenced.
    - **Runtime:** install runtime grants for distinct runtime accounts (the routing login with `--routing`, and the restored agency's account through `for_agencies --agency <id>`), then run `verify_audit_runtime`, `for_agencies --agency <id> -- verify_audit_runtime` and `check --fail-level WARNING`.
    - **Guards:** the runtime account is refused (1142), and the schema owner is refused (1644, append-only), for UPDATE and DELETE on audit and check tables.
    - **Projection:** run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison); retain successful replay verification. `--dry-run` compares without writing and also replays the events; it took 48.6 minutes for 129,000 obligations on a 4 vCPU host and prints nothing until it ends ([measured](#backup-and-restore-rehearsal-evidence-2026-11-09-utc)).

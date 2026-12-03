@@ -4,20 +4,35 @@ Two parts, both seen by every application process:
 - **The fence.** Agency.maintenance in the routing database is on while that agency's migration
   or restore is in progress (set_maintenance; for_agencies does it around migrate). While it is
   on, the agency is refused. A failed migration leaves it on.
-- **The check.** With the fence off, an agency is "behind" when Django's migration executor finds
-  migrations in this code that its database has not applied (a new release before migrate_agencies
-  ran). "Current" is cached per process, keyed by the agency and its schema_generation, which every
-  fence change increments, so no process keeps a pass made before a migration or restore. "Behind"
-  is never cached.
+- **The record.** Lowering the fence (set_maintenance) first reads the migrations applied in the
+  agency's database, as the schema owner, and stores them in its routing row
+  (Agency.applied_migrations) in the same UPDATE that lowers the fence. for_agencies lowers it only
+  after its migrate succeeds, and only if the migration holds the fence (maintenance_reason
+  MIGRATE); under an operator's fence it records the migrations and leaves the fence for
+  agency_maintenance --off, and under a restore's fence it refuses to migrate at all
+  (begin_migration, finish_migration). Provisioning writes the record with the
+  routing row (issue #392).
+- **The check.** With the fence off, an agency is "behind" when this code has a migration that the
+  record lacks (a new release before migrate_agencies ran). The code's migrations come from its
+  migration files, with no database connection, and the record from the routing row, so the
+  runtime never reads django_migrations, which its login is not granted. A recorded migration the
+  code lacks (a rollback release) does not make the agency behind. A missing or unreadable record
+  counts as behind, so the agency is refused until its next schema-owner migrate. "Current" is
+  cached per process, keyed by the agency and its schema_generation, which every fence change
+  increments, so no process keeps a pass made before a migration or restore. "Behind" is never
+  cached.
 """
 
+import functools
+import hashlib
+import json
 import threading
 from contextlib import contextmanager
 
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.models import F
 
-from cya.routing.context import ROUTING_ALIAS
+from cya.routing.context import ROUTING_ALIAS, current, use_agency
 
 _current = set()
 _lock = threading.Lock()
@@ -27,12 +42,72 @@ class SchemaBehind(RuntimeError):
     """The selected agency is fenced, or its database has migrations still to apply."""
 
 
-def schema_behind():
-    """True if the currently selected agency database has unapplied migrations."""
-    from django.db.migrations.executor import MigrationExecutor
+class MigrationRecordUnreadable(RuntimeError):
+    """This login cannot read the agency database's django_migrations (only the schema owner can)."""
 
-    executor = MigrationExecutor(connections[DEFAULT_DB_ALIAS])
-    return bool(executor.migration_plan(executor.loader.graph.leaf_nodes()))
+
+@functools.cache
+def code_migrations():
+    """(app_label, name) of every migration in this code, from its files; no database is read."""
+    from django.db.migrations.loader import MigrationLoader
+
+    return frozenset(MigrationLoader(None, ignore_no_migrations=True).graph.nodes)
+
+
+def database_migrations():
+    """The migrations applied in the selected agency's database, as a sorted [[app, name], ...].
+
+    Read from its django_migrations table, so only the schema owner can: a runtime login does not
+    see the table, and is refused here rather than recording nothing.
+    """
+    from django.db.migrations.loader import MigrationLoader
+    from django.db.migrations.recorder import MigrationRecorder
+
+    current()  # an agency must be selected; "default" is otherwise the routing database
+    connection = connections[DEFAULT_DB_ALIAS]
+    if not MigrationRecorder(connection).has_table():
+        raise MigrationRecordUnreadable("the agency's migration record cannot be read")
+    # The loader's view, so a squashed migration counts as applied once all it replaces are.
+    loader = MigrationLoader(connection, ignore_no_migrations=True)
+    return sorted([app, name] for app, name in loader.applied_migrations)
+
+
+def _parsed(value):
+    """The stored record as a frozenset of (app, name); None if absent or malformed."""
+    if value is None:
+        return None
+    try:
+        pairs = json.loads(value) if isinstance(value, str | bytes) else value
+        if not isinstance(pairs, list):
+            return None
+        recorded = frozenset((app, name) for app, name in pairs)
+    except (TypeError, ValueError):
+        return None
+    if not all(isinstance(app, str) and isinstance(name, str) for app, name in recorded):
+        return None
+    return recorded
+
+
+def recorded_migrations(agency_id, generation):
+    """The agency's recorded migrations, read from its routing row at this schema_generation.
+
+    None when the row has no record, the record is malformed, or the generation has moved on (the
+    fence changed after the caller read it): each counts as behind. Needs only SELECT on
+    routing_agency, the runtime routing login's one privilege.
+    """
+    with connections[ROUTING_ALIAS].cursor() as cursor:
+        cursor.execute(
+            "SELECT applied_migrations FROM routing_agency"
+            " WHERE id = %s AND schema_generation = %s",
+            [str(agency_id), generation],
+        )
+        row = cursor.fetchone()
+    return _parsed(row[0]) if row else None
+
+
+def schema_behind(recorded):
+    """True unless every migration in this code is in the recorded set (None: no record)."""
+    return recorded is None or not code_migrations() <= recorded
 
 
 def require_current_schema(agency_id, maintenance=False, generation=0):
@@ -42,7 +117,7 @@ def require_current_schema(agency_id, maintenance=False, generation=0):
     key = (agency_id, generation)
     if key in _current:
         return
-    if schema_behind():
+    if schema_behind(recorded_migrations(agency_id, generation)):
         raise SchemaBehind("agency database has migrations to apply")
     with _lock:
         _current.add(key)
@@ -52,14 +127,129 @@ def require_current_schema(agency_id, maintenance=False, generation=0):
 FENCE_LOCK_WAIT_SECONDS = 900
 
 
-def set_maintenance(agency_id, on):
-    """Turn an agency's fence on or off in the routing database; every change bumps the generation.
+class RestoreInProgress(RuntimeError):
+    """The agency's fence is held for a restore; no migration may run until it is released."""
 
-    The UPDATE needs the agency row's exclusive lock, so it waits until every in-flight request of
-    that agency has released its shared lease (request_lease): when it returns, no request that
-    passed the fence check before it is still running. If the wait times out, the fence is not
-    changed and the error propagates, so a migration never starts.
+
+class NotHeldForRestore(RuntimeError):
+    """--restore-done was asked for an agency whose fence is not held for a restore."""
+
+
+# Who holds a raised fence (Agency.maintenance_reason). A migration lowers only a fence it raised
+# itself (MIGRATE, including one left up by a failed earlier migration, so a retry can finish);
+# an operator's fence (MANUAL) it records under but leaves up; a restore's (RESTORE) it refuses,
+# running nothing, because the restore is still writing the database (Codex, PR #395).
+FENCE_MIGRATE, FENCE_MANUAL, FENCE_RESTORE = "MIGRATE", "MANUAL", "RESTORE"
+
+
+def set_maintenance(agency_id, on, reason=FENCE_MANUAL):
+    """Turn an agency's fence on (held by reason) or off in the routing database.
+
+    Every change bumps the generation. The UPDATE needs the agency row's exclusive lock, so it waits
+    until every in-flight request of that agency has released its shared lease (request_lease):
+    when it returns, no request that passed the fence check before it is still running. If the wait
+    times out, the fence is not changed and the error propagates, so a migration never starts.
+
+    A restore's fence is released only by restore_done (Codex, PR #395): raising the fence for
+    another holder keeps it the restore's, and lowering it raises RestoreInProgress and changes
+    nothing, since the restore runs outside the application and may still be writing.
+
+    Lowering it first reads the agency database's applied migrations (database_migrations, schema
+    owner only) while the fence is still up, and the same UPDATE stores them as the agency's record
+    (issue #392) and clears the reason. If they cannot be read, the error propagates and the fence
+    stays up.
     """
+    if on:
+
+        def decide(maintenance, held_by):
+            if maintenance and held_by == FENCE_RESTORE:
+                return {"maintenance": True}
+            return {"maintenance": True, "maintenance_reason": reason}
+
+    else:
+        _refuse_if_restoring(fence_holder(agency_id))
+        applied = _read_record(agency_id)
+
+        def decide(maintenance, held_by):
+            _refuse_if_restoring((maintenance, held_by))
+            return {"maintenance": False, "maintenance_reason": "", "applied_migrations": applied}
+
+    _change_fence_row(agency_id, decide)
+
+
+def fence_holder(agency_id):
+    """(maintenance, maintenance_reason), read now from the routing database."""
+    from cya.routing.models import Agency
+
+    found = Agency.objects.filter(pk=agency_id).values_list("maintenance", "maintenance_reason")
+    row = found.first()
+    if row is None:
+        raise LookupError("no such agency")
+    return bool(row[0]), row[1]
+
+
+def _refuse_if_restoring(fence):
+    maintenance, held_by = fence
+    if maintenance and held_by == FENCE_RESTORE:
+        raise RestoreInProgress("the agency's fence is held for a restore")
+
+
+def begin_migration(agency_id):
+    """Raise the fence for a migration, unless a restore holds it (RestoreInProgress, no change).
+
+    A fence that is down is raised as the migration's own (MIGRATE); one already up keeps its
+    holder. Returns the new schema_generation. The caller drains, then, holding the agency lock,
+    runs no operation until fence_of shows the fence still up at that generation: any change in
+    between (another migration or --off lowering it, a restore claiming it) bumps the generation,
+    so it calls begin_migration again and drains again (Codex, PR #395).
+    """
+
+    def decide(maintenance, held_by):
+        _refuse_if_restoring((maintenance, held_by))
+        if maintenance:
+            return {}
+        return {"maintenance": True, "maintenance_reason": FENCE_MIGRATE}
+
+    return _change_fence_row(agency_id, decide)
+
+
+def finish_migration(agency_id):
+    """After a successful migration, under the agency lock: record the applied migrations, and lower
+    the fence only if the migration holds it. Returns True if the fence was lowered.
+
+    The record is read while the fence is up. A fence another holder raised (an operator, or a
+    restore requested while the migration ran) stays up, with the new record and generation.
+    """
+    applied = _read_record(agency_id)
+    lowered = []
+
+    def decide(maintenance, held_by):
+        if maintenance and held_by == FENCE_MIGRATE:
+            lowered.append(True)
+            return {"maintenance": False, "maintenance_reason": "", "applied_migrations": applied}
+        return {"applied_migrations": applied}
+
+    _change_fence_row(agency_id, decide)
+    return bool(lowered)
+
+
+def restore_done(agency_id):
+    """Release a restore's hold under the caller's agency lock: the fence stays up, now an
+    operator's (MANUAL), so a migration may run and --off lowers it."""
+
+    def decide(maintenance, held_by):
+        if not (maintenance and held_by == FENCE_RESTORE):
+            raise NotHeldForRestore("the agency's fence is not held for a restore")
+        return {"maintenance_reason": FENCE_MANUAL}
+
+    _change_fence_row(agency_id, decide)
+
+
+def _change_fence_row(agency_id, decide):
+    """Lock the agency's routing row, pass decide(maintenance, maintenance_reason) the values read
+    under that lock, and UPDATE the row with what it returns plus a new generation, which is
+    returned. decide may raise to change nothing. Waits for in-flight request leases
+    (FENCE_LOCK_WAIT_SECONDS)."""
     from django.db import transaction
 
     from cya.routing.models import Agency
@@ -68,14 +258,29 @@ def set_maintenance(agency_id, on):
         with connections[ROUTING_ALIAS].cursor() as cursor:
             cursor.execute("SET SESSION innodb_lock_wait_timeout = %s", [FENCE_LOCK_WAIT_SECONDS])
         try:
-            updated = Agency.objects.filter(pk=agency_id).update(
-                maintenance=on, schema_generation=F("schema_generation") + 1
+            rows = Agency.objects.filter(pk=agency_id)
+            current = (
+                rows.select_for_update().values_list("maintenance", "maintenance_reason").first()
             )
+            if current is None:
+                raise LookupError("no such agency")
+            values = decide(bool(current[0]), current[1])
+            rows.update(schema_generation=F("schema_generation") + 1, **values)
+            return rows.values_list("schema_generation", flat=True).get()
         finally:
             with connections[ROUTING_ALIAS].cursor() as cursor:
                 cursor.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT")
-    if updated != 1:
+
+
+def _read_record(agency_id):
+    """database_migrations() of the agency named by its routing row."""
+    from cya.routing.models import Agency
+
+    row = Agency.objects.filter(pk=agency_id).values_list("database_name", flat=True).first()
+    if row is None:
         raise LookupError("no such agency")
+    with use_agency(agency_id, row):
+        return database_migrations()
 
 
 @contextmanager
@@ -112,7 +317,7 @@ def agency_lock(agency_id, timeout):
     migration never starts while a job is still working in that agency. MariaDB frees the lock if
     the connection ends.
     """
-    name = "cya:agency:" + str(agency_id)
+    name = lock_name("agency", agency_id)
     with connections[ROUTING_ALIAS].cursor() as cursor:
         cursor.execute("SELECT GET_LOCK(%s, %s)", [name, timeout])
         (got,) = cursor.fetchone()
@@ -123,6 +328,21 @@ def agency_lock(agency_id, timeout):
     finally:
         with connections[ROUTING_ALIAS].cursor() as cursor:
             cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
+
+
+def lock_name(*parts):
+    """A MariaDB named-lock name (GET_LOCK) for this deployment's routing database.
+
+    Lock names are server-wide, not per database, so the name carries a hash of the routing
+    database's name: two deployments on one server (a restore rehearsal beside production, or
+    parallel test databases) never share a lock. At most 64 characters, MariaDB's limit.
+    """
+    routing = connections[ROUTING_ALIAS].settings_dict["NAME"]
+    space = hashlib.sha256(routing.encode()).hexdigest()[:12]
+    name = ":".join(["cya", space, *(str(part) for part in parts)])
+    if len(name) > 64:
+        raise ValueError("lock name too long")
+    return name
 
 
 def drain_seconds():

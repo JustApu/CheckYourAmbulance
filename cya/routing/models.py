@@ -26,7 +26,16 @@ class Agency(models.Model):
     # progress). Every change bumps schema_generation, which keys the per-process "schema current"
     # cache, so no worker keeps serving from a check made before the change.
     maintenance = models.BooleanField(default=False)
+    # Who holds the raised fence (cya.routing.schema): MIGRATE (a migration, lowered when it
+    # succeeds), MANUAL (an operator; lowered only by agency_maintenance --off) or RESTORE (a restore
+    # is writing the database; no migration runs). Empty while the fence is down (issue #392).
+    maintenance_reason = models.CharField(max_length=8, blank=True, default="", editable=False)
     schema_generation = models.PositiveIntegerField(default=0)
+    # The migrations applied in the agency's database, [[app_label, name], ...], read there by the
+    # schema owner and written when the fence is lowered or the agency is provisioned. The TEN-11
+    # check compares the code's migrations with it, so the runtime never reads django_migrations
+    # (issue #392). Null (no record yet) counts as behind.
+    applied_migrations = models.JSONField(null=True, default=None, editable=False)
     synthetic = models.BooleanField(default=False)
 
     class Meta:
@@ -39,6 +48,10 @@ class Agency(models.Model):
             models.CheckConstraint(
                 condition=models.Q(database_name__regex=r"^cyaa[0-9a-f]{32}$"),
                 name="routing_agency_database_name",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(maintenance_reason__in=["", "MIGRATE", "MANUAL", "RESTORE"]),
+                name="routing_agency_maintenance_reason",
             ),
             # The name marks a synthetic agency, and only a synthetic one.
             models.CheckConstraint(
