@@ -11,7 +11,9 @@ turns the agency's fence on first and off only after it succeeds, recording the 
 migrations in its routing row as it does (issue #392). It lowers only a fence it holds itself,
 including one a failed earlier migration left up; under an operator's fence it records the
 migrations and leaves the fence for agency_maintenance --off; under a restore's fence it refuses
-and runs nothing (cya.routing.schema). A failure in one agency is reported
+and runs nothing. If the fence changed while it waited for the agency's lock (for example another
+migration of the agency lowered it), it raises the fence and drains again before any operation
+(cya.routing.schema). A failure in one agency is reported
 and the others still run; the command then exits non-zero, naming each failed agency and the error
 type, never its details.
 """
@@ -31,7 +33,6 @@ from cya.routing.schema import (
     drain_seconds,
     fence_of,
     finish_migration,
-    refuse_if_restoring,
     require_current_schema,
 )
 
@@ -88,14 +89,20 @@ class Command(BaseCommand):
                     # applied (issue #392); it runs before the agency lock is released, so no
                     # other migration of this agency can start between that read and the update.
                     # The fence has a holder (Codex, PR #395). A restore's fence refuses the
-                    # migration before any operation, checked again under the agency lock since a
-                    # restore can claim the fence while this waits. A migration lowers only its own
-                    # fence (including a failed earlier migration's, so a retry finishes); under an
+                    # migration, which then runs nothing. A migration lowers only its own fence
+                    # (including a failed earlier migration's, so a retry finishes); under an
                     # operator's fence it records and leaves the fence for agency_maintenance --off.
-                    begin_migration(agency_id)
+                    # While this waits for the agency lock, the fence may change: another migration
+                    # of this agency may finish and lower it, --off may lower it, or a restore may
+                    # claim it. Every change bumps the generation, so under the lock no operation
+                    # runs until the fence is up at the generation this migration last drained;
+                    # otherwise it raises (or keeps, or refuses) the fence again and drains again.
+                    generation = begin_migration(agency_id)
                     time.sleep(drain_seconds())
                     with agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT):
-                        refuse_if_restoring(agency_id)
+                        while fence_of(agency_id) != (True, generation):
+                            generation = begin_migration(agency_id)
+                            time.sleep(drain_seconds())
                         with use_agency(agency_id, row.database_name):
                             call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
                         lowered = finish_migration(agency_id)

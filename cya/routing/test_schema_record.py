@@ -580,6 +580,94 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
         )
         self.assert_served()
 
+    def test_a_queued_migration_raises_and_drains_the_fence_again_before_any_operation(self):
+        """Codex (PR #395): two migrations of one agency. The second passes begin_migration while
+        the first holds the fence, then waits for the agency lock; the first finishes and lowers
+        the fence. The second must raise it and drain again before running anything."""
+        import threading
+
+        from django.db import connections
+
+        events, errors = [], []
+        first_entered, first_release = threading.Event(), threading.Event()
+        second_waiting = threading.Event()
+
+        def fence():
+            row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+            return row.maintenance, row.maintenance_reason, row.schema_generation
+
+        def migrate_operation(*args, **kwargs):
+            # Stands in for every DDL the migration would run.
+            if not first_entered.is_set():
+                first_entered.set()
+                first_release.wait(30)
+                events.append(("first migrated", *fence(), self.status()))
+            else:
+                events.append(("second migrated", *fence(), self.status()))
+
+        def drain(seconds):
+            events.append(("drain", *fence()))
+
+        real_lock = schema.agency_lock
+
+        @contextmanager
+        def lock(agency_id, timeout):
+            if first_entered.is_set():
+                second_waiting.set()
+            with real_lock(agency_id, timeout):
+                yield
+
+        def migration():
+            try:
+                self.migrate()
+            except Exception as error:  # reported below
+                errors.append(error)
+            finally:
+                connections.close_all()
+
+        with (
+            mock.patch.object(for_agencies_command, "call_command", side_effect=migrate_operation),
+            mock.patch.object(for_agencies_command.time, "sleep", side_effect=drain),
+            mock.patch.object(for_agencies_command, "agency_lock", side_effect=lock),
+        ):
+            first = threading.Thread(target=migration)
+            first.start()
+            second = None
+            try:
+                self.assertTrue(first_entered.wait(30))
+                second = threading.Thread(target=migration)
+                second.start()
+                # The second has passed begin_migration and is waiting for the agency lock.
+                self.assertTrue(second_waiting.wait(30))
+                self.assertEqual(self.fence(), (True, schema.FENCE_MIGRATE))
+            finally:
+                first_release.set()
+                first.join(30)
+                if second is not None:
+                    second.join(30)
+        self.assertEqual(errors, [])
+        names = [event[0] for event in events]
+        self.assertEqual(
+            names, ["drain", "drain", "first migrated", "drain", "second migrated"], events
+        )
+        # The first ran under its own drained fence, refusing requests.
+        self.assertEqual(events[2][1:3], (True, schema.FENCE_MIGRATE))
+        self.assertEqual(events[2][4], 503)
+        # The first lowered the fence, so the second raised it again and drained under it, and
+        # ran only at that generation: no operation ran with the fence down or before a drain.
+        redrain, second_run = events[3], events[4]
+        self.assertEqual(redrain[1:3], (True, schema.FENCE_MIGRATE))
+        self.assertEqual(second_run[1:4], redrain[1:4])
+        self.assertEqual(second_run[4], 503)
+        self.assertGreater(redrain[3], events[2][3] + 1)
+        # Both done: the fence is down, recorded, and the agency served.
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (False, "", self.full_record()),
+        )
+        self.assert_served()
+
     def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):
         call_command(
             "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()

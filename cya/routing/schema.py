@@ -10,7 +10,7 @@ Two parts, both seen by every application process:
   after its migrate succeeds, and only if the migration holds the fence (maintenance_reason
   MIGRATE); under an operator's fence it records the migrations and leaves the fence for
   agency_maintenance --off, and under a restore's fence it refuses to migrate at all
-  (begin_migration, refuse_if_restoring, finish_migration). Provisioning writes the record with the
+  (begin_migration, finish_migration). Provisioning writes the record with the
   routing row (issue #392).
 - **The check.** With the fence off, an agency is "behind" when this code has a migration that the
   record lacks (a new release before migrate_agencies ran). The code's migrations come from its
@@ -169,8 +169,10 @@ def begin_migration(agency_id):
     """Raise the fence for a migration, unless a restore holds it (RestoreInProgress, no change).
 
     A fence that is down is raised as the migration's own (MIGRATE); one already up keeps its
-    holder. The caller checks again under the agency lock (refuse_if_restoring), since a restore
-    fence can be raised while the migration waits for that lock.
+    holder. Returns the new schema_generation. The caller drains, then, holding the agency lock,
+    runs no operation until fence_of shows the fence still up at that generation: any change in
+    between (another migration or --off lowering it, a restore claiming it) bumps the generation,
+    so it calls begin_migration again and drains again (Codex, PR #395).
     """
 
     def decide(maintenance, held_by):
@@ -180,20 +182,7 @@ def begin_migration(agency_id):
             return {}
         return {"maintenance": True, "maintenance_reason": FENCE_MIGRATE}
 
-    _change_fence_row(agency_id, decide)
-
-
-def refuse_if_restoring(agency_id):
-    """Raise RestoreInProgress if a restore holds the agency's fence (read now, under the caller's
-    agency lock, before a migration runs any operation)."""
-    from cya.routing.models import Agency
-
-    row = Agency.objects.filter(pk=agency_id).values_list("maintenance", "maintenance_reason")
-    found = row.first()
-    if found is None:
-        raise LookupError("no such agency")
-    if found[0] and found[1] == FENCE_RESTORE:
-        raise RestoreInProgress("the agency's fence is held for a restore")
+    return _change_fence_row(agency_id, decide)
 
 
 def finish_migration(agency_id):
@@ -230,8 +219,9 @@ def restore_done(agency_id):
 
 def _change_fence_row(agency_id, decide):
     """Lock the agency's routing row, pass decide(maintenance, maintenance_reason) the values read
-    under that lock, and UPDATE the row with what it returns plus a new generation. decide may raise
-    to change nothing. Waits for in-flight request leases (FENCE_LOCK_WAIT_SECONDS)."""
+    under that lock, and UPDATE the row with what it returns plus a new generation, which is
+    returned. decide may raise to change nothing. Waits for in-flight request leases
+    (FENCE_LOCK_WAIT_SECONDS)."""
     from django.db import transaction
 
     from cya.routing.models import Agency
@@ -248,6 +238,7 @@ def _change_fence_row(agency_id, decide):
                 raise LookupError("no such agency")
             values = decide(bool(current[0]), current[1])
             rows.update(schema_generation=F("schema_generation") + 1, **values)
+            return rows.values_list("schema_generation", flat=True).get()
         finally:
             with connections[ROUTING_ALIAS].cursor() as cursor:
                 cursor.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT")
