@@ -261,6 +261,99 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
         )
         self.assert_served()
 
+    def test_lowering_the_fence_by_hand_waits_for_a_running_migration(self):
+        """Codex (PR #395): --off during a migration must not record a partial set or unfence.
+
+        A migration holds the agency's lock from before its first operation until after it has
+        recorded and unfenced. --off takes the same lock: it refuses on timeout, leaving the
+        fence up and the record unchanged, or waits and reads only after the migration ended.
+        """
+        import threading
+
+        from django.db import connections
+
+        from cya.routing.management.commands import agency_maintenance
+
+        self.record(None)
+        entered, release = threading.Event(), threading.Event()
+        events, errors = [], []
+
+        def blocked_migrate(*args, **kwargs):
+            entered.set()
+            release.wait(30)
+            events.append("migrate finished")
+
+        def migration():
+            try:
+                call_command(
+                    "for_agencies",
+                    "--agency",
+                    OTHER_AGENCY_ID,
+                    "--",
+                    "migrate",
+                    stdout=io.StringIO(),
+                )
+            except Exception as error:  # reported below
+                errors.append(error)
+            finally:
+                connections.close_all()
+
+        def lower():
+            try:
+                call_command(
+                    "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--off", stdout=io.StringIO()
+                )
+                events.append("off done")
+            except Exception as error:  # reported below
+                errors.append(error)
+            finally:
+                connections.close_all()
+
+        real_read = schema.database_migrations
+
+        def read():
+            events.append("read")
+            return real_read()
+
+        with (
+            mock.patch.object(for_agencies_command, "call_command", side_effect=blocked_migrate),
+            mock.patch.object(schema, "database_migrations", side_effect=read),
+        ):
+            migrator, waiter = threading.Thread(target=migration), None
+            migrator.start()
+            try:
+                self.assertTrue(entered.wait(30))
+                # Refused while the migration holds the lock: nothing read, nothing changed.
+                with mock.patch.object(agency_maintenance, "LOCK_TIMEOUT", 1):
+                    with self.assertRaisesRegex(CommandError, "lock"):
+                        call_command(
+                            "agency_maintenance",
+                            "--agency",
+                            OTHER_AGENCY_ID,
+                            "--off",
+                            stdout=io.StringIO(),
+                        )
+                row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+                self.assertEqual((row.maintenance, row.applied_migrations), (True, None))
+                self.assertEqual(events, [])
+                self.assertEqual(self.status(), 503)
+                # With a longer timeout it waits for the migration instead.
+                waiter = threading.Thread(target=lower)
+                waiter.start()
+                waiter.join(2)
+                self.assertTrue(waiter.is_alive(), "--off must wait for the migration")
+                self.assertEqual(events, [])
+                self.assertTrue(Agency.objects.get(pk=OTHER_AGENCY_ID).maintenance)
+            finally:
+                release.set()
+                migrator.join(30)
+                if waiter is not None:
+                    waiter.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(events, ["migrate finished", "read", "read", "off done"])
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual((row.maintenance, row.applied_migrations), (False, self.full_record()))
+
     def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):
         call_command(
             "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()

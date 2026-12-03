@@ -9,12 +9,23 @@ schema_generation, so no process keeps an earlier "schema current" result (cya.r
 
 --off, like the end of a migrate, first reads the agency database's applied migrations and
 records them in its routing row (issue #392), so it needs the schema-owner role. If they cannot
-be read, the fence stays on.
+be read, the fence stays on. It holds the agency's lock (cya.routing.schema.agency_lock) while it
+reads and lowers, the lock a migration holds while it runs, so it never records a migration in
+progress or lowers the fence under one: it waits for the migration to end, and if the lock is
+not free within LOCK_TIMEOUT seconds it refuses and the fence stays on.
 """
 
 from django.core.management.base import BaseCommand, CommandError
 
-from cya.routing.schema import MigrationRecordUnreadable, set_maintenance
+from cya.routing.schema import (
+    AgencyBusy,
+    MigrationRecordUnreadable,
+    agency_lock,
+    set_maintenance,
+)
+
+# As long as for_agencies waits for running jobs before a migration (MIGRATE_LOCK_TIMEOUT).
+LOCK_TIMEOUT = 900
 
 
 class Command(BaseCommand):
@@ -28,9 +39,17 @@ class Command(BaseCommand):
 
     def handle(self, *args, agency, on, off, **options):
         try:
-            set_maintenance(agency, bool(on))
+            if on:
+                set_maintenance(agency, True)
+            else:
+                with agency_lock(agency, LOCK_TIMEOUT):
+                    set_maintenance(agency, False)
         except LookupError as error:
             raise CommandError("no such agency") from error
+        except AgencyBusy as error:
+            raise CommandError(
+                "a migration or job holds the agency's lock; the fence was not changed"
+            ) from error
         except MigrationRecordUnreadable as error:
             raise CommandError(
                 "cannot read the agency's applied migrations (run as the schema owner); "
