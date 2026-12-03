@@ -11,12 +11,14 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, connections
 
 from cya.core.audit_schema import inspect_audit_guards
-from cya.core.runtime_grants import (
-    grant_statements,
-    is_routing_database,
-    routing_grant_statements,
+from cya.core.runtime_grants import grant_statements, routing_grant_statements
+from cya.routing.context import (
+    AGENCY,
+    ROUTING,
+    ROUTING_ALIAS,
+    UnidentifiedDatabase,
+    database_kind,
 )
-from cya.routing.context import ROUTING_ALIAS
 from tools.audit_runtime_verify import validate_routing_runtime_grants, validate_runtime_grants
 
 
@@ -41,7 +43,11 @@ class Command(BaseCommand):
         if routing:
             return self.routing(user=user, host=host, dry_run=dry_run)
         database = connection.settings_dict["NAME"]
-        if is_routing_database(database):
+        try:
+            kind = database_kind(connection.alias, database)
+        except UnidentifiedDatabase as exc:
+            raise CommandError("The connection names no known database") from exc
+        if kind != AGENCY:
             raise CommandError(
                 "No agency is selected: run this through for_agencies for an agency, "
                 "or pass --routing for the routing database's runtime login"
@@ -86,6 +92,8 @@ class Command(BaseCommand):
         wrapper = connections[ROUTING_ALIAS]
         database = wrapper.settings_dict["NAME"]
         try:
+            if database_kind(ROUTING_ALIAS, database) != ROUTING:
+                raise UnidentifiedDatabase("not the routing database")
             with wrapper.cursor() as cursor:
                 cursor.execute("SHOW GRANTS FOR %s@%s", [user, host])
                 existing = [row[0] for row in cursor.fetchall()]

@@ -31,6 +31,14 @@ from tools.audit_enforcement import (
 # needs later gets its entry here; anything not listed is refused.
 ROUTING_RUNTIME_PRIVILEGES = {"routing_agency": frozenset({"SELECT"})}
 
+# An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).
+AGENCY_RUNTIME_ACCOUNT = re.compile(r"cyar[0-9a-f]{32}")
+
+
+def is_agency_runtime_account(user) -> bool:
+    """True for an agency's runtime account name, which must never be the routing login."""
+    return isinstance(user, str) and AGENCY_RUNTIME_ACCOUNT.fullmatch(user) is not None
+
 
 def _table_grants(grant_lines: list[str], *, database: str):
     """Yield (table, privileges) for each table-level grant on the database.
@@ -140,6 +148,9 @@ def check_runtime_connection(
         if cursor.fetchone()[0] not in (None, "NULL"):
             raise ValueError("runtime roles must be disabled")
         if routing:
+            cursor.execute("SELECT CURRENT_USER()")
+            if is_agency_runtime_account(str(cursor.fetchone()[0]).rpartition("@")[0]):
+                raise ValueError("an agency's runtime account cannot be the routing login")
             cursor.execute("SHOW GRANTS FOR CURRENT_USER")
             validate_routing_runtime_grants(
                 [row[0] for row in cursor.fetchall()], database=database

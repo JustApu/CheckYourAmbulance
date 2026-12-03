@@ -11,7 +11,7 @@ import os
 import secrets
 import uuid
 from contextlib import contextmanager
-from unittest import skipUnless
+from unittest import mock, skipUnless
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
@@ -20,9 +20,17 @@ from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 
-from cya.core.runtime_grants import is_routing_database, routing_grant_statements
-from cya.routing import names, schema
-from cya.routing.context import ROUTING_ALIAS, no_agency
+from cya.core.runtime_grants import check_runtime_privileges, routing_grant_statements
+from cya.routing import context, names, schema
+from cya.routing.context import (
+    AGENCY,
+    ROUTING,
+    ROUTING_ALIAS,
+    UnidentifiedDatabase,
+    database_kind,
+    no_agency,
+    use_agency,
+)
 from cya.routing.middleware import SESSION_AGENCY_KEY, AgencyMiddleware
 from cya.routing.models import Agency
 from tools.audit_grants import quote_sql_string
@@ -40,11 +48,129 @@ class RoutingGrantStatementTests(SimpleTestCase):
             ["GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'"],
         )
 
-    def test_only_the_routing_alias_database_is_the_routing_database(self):
-        self.assertTrue(is_routing_database(connections[ROUTING_ALIAS].settings_dict["NAME"]))
-        self.assertFalse(is_routing_database(connections[DEFAULT_DB_ALIAS].settings_dict["NAME"]))
-        self.assertFalse(is_routing_database(""))
-        self.assertFalse(is_routing_database(None))
+    def test_an_agency_runtime_account_cannot_be_granted_as_the_routing_login(self):
+        with self.assertRaises(ValueError):
+            routing_grant_statements(database="cya_routing", user=AGENCY_LOGIN, host="localhost")
+
+
+AGENCY_LOGIN = "cyar" + "0123456789abcdef" * 2
+AGENCY_DB = "cyaa" + "0123456789abcdef" * 2
+AGENCY_ID = "01234567-89ab-cdef-0123-456789abcdef"  # its TEN-4 name is AGENCY_DB
+
+
+class DatabaseKindTests(SimpleTestCase):
+    """The one routing-or-agency decision (cya.routing.context.database_kind), per alias."""
+
+    @contextmanager
+    def mapping(self, *, routing, default, test_runner, configured="cya_routing"):
+        with (
+            mock.patch.dict(connections.settings[ROUTING_ALIAS], {"NAME": routing}),
+            mock.patch.dict(connections.settings[DEFAULT_DB_ALIAS], {"NAME": default}),
+            mock.patch.object(
+                context, "_test_physical_name", context._test_physical_name if test_runner else None
+            ),
+            override_settings(CYA_ROUTING_DB_NAME=configured),
+        ):
+            yield
+
+    def assert_kinds(self, cases):
+        for (alias, name), expected in cases.items():
+            with self.subTest(alias=alias, name=name):
+                if expected is None:
+                    with self.assertRaises(UnidentifiedDatabase):
+                        database_kind(alias, name)
+                else:
+                    self.assertEqual(database_kind(alias, name), expected)
+
+    def test_deployment_mapping(self):
+        with self.mapping(routing="cya_routing", default="cya_routing", test_runner=False):
+            self.assert_kinds(
+                {
+                    (ROUTING_ALIAS, "cya_routing"): ROUTING,
+                    # "default" with no agency selected, and after use_agency switched it.
+                    (DEFAULT_DB_ALIAS, "cya_routing"): ROUTING,
+                    (DEFAULT_DB_ALIAS, AGENCY_DB): AGENCY,
+                    # Wrong alias/database combinations and unknown names fail closed.
+                    (ROUTING_ALIAS, AGENCY_DB): None,
+                    (ROUTING_ALIAS, "cya"): None,
+                    (DEFAULT_DB_ALIAS, "cya"): None,
+                    (DEFAULT_DB_ALIAS, "cya_routing_1"): None,
+                    (DEFAULT_DB_ALIAS, AGENCY_DB.upper()): None,
+                    (DEFAULT_DB_ALIAS, f"test_cya_{AGENCY_DB}"): None,
+                    (DEFAULT_DB_ALIAS, ""): None,
+                    (DEFAULT_DB_ALIAS, None): None,
+                    ("other", "cya_routing"): ROUTING,
+                    ("other", "mysql"): None,
+                }
+            )
+
+    def test_a_routing_alias_that_is_not_the_configured_routing_database_fails_closed(self):
+        with self.mapping(routing="cya_other", default="cya_other", test_runner=False):
+            self.assert_kinds(
+                {(ROUTING_ALIAS, "cya_other"): None, (DEFAULT_DB_ALIAS, AGENCY_DB): None}
+            )
+        with self.mapping(
+            routing=AGENCY_DB, default=AGENCY_DB, test_runner=False, configured=AGENCY_DB
+        ):
+            self.assert_kinds({(ROUTING_ALIAS, AGENCY_DB): None})
+
+    def test_explicit_test_names(self):
+        with self.mapping(routing="test_cya_x_routing", default="test_cya_x", test_runner=True):
+            self.assert_kinds(
+                {
+                    (ROUTING_ALIAS, "test_cya_x_routing"): ROUTING,
+                    (DEFAULT_DB_ALIAS, "test_cya_x_routing"): ROUTING,
+                    (DEFAULT_DB_ALIAS, "test_cya_x"): AGENCY,
+                    (DEFAULT_DB_ALIAS, f"test_cya_x_{AGENCY_DB}"): AGENCY,
+                    (ROUTING_ALIAS, "test_cya_x"): None,
+                    (DEFAULT_DB_ALIAS, "cya_routing"): None,
+                    (DEFAULT_DB_ALIAS, AGENCY_DB): None,
+                    (DEFAULT_DB_ALIAS, "test_cya_x_other"): None,
+                }
+            )
+
+    def test_parallel_worker_clones(self):
+        with self.mapping(routing="test_cya_x_routing_3", default="test_cya_x_3", test_runner=True):
+            self.assert_kinds(
+                {
+                    (ROUTING_ALIAS, "test_cya_x_routing_3"): ROUTING,
+                    (DEFAULT_DB_ALIAS, "test_cya_x_routing_3"): ROUTING,
+                    (DEFAULT_DB_ALIAS, "test_cya_x_3"): AGENCY,
+                    (DEFAULT_DB_ALIAS, f"test_cya_x_3_{AGENCY_DB}"): AGENCY,
+                    # Another worker's clones, or the unsuffixed originals, are not this worker's.
+                    (ROUTING_ALIAS, "test_cya_x_routing"): None,
+                    (DEFAULT_DB_ALIAS, "test_cya_x_routing_2"): None,
+                    (DEFAULT_DB_ALIAS, "test_cya_x_2"): None,
+                    (DEFAULT_DB_ALIAS, "test_cya_x"): None,
+                }
+            )
+
+    def test_default_follows_use_agency_and_is_restored(self):
+        def kind():
+            return database_kind(
+                DEFAULT_DB_ALIAS, connections[DEFAULT_DB_ALIAS].settings_dict["NAME"]
+            )
+
+        self.assertEqual(kind(), AGENCY)  # the test runner's agency
+        with no_agency():
+            self.assertEqual(kind(), ROUTING)
+            with use_agency(AGENCY_ID):
+                self.assertEqual(kind(), AGENCY)
+            self.assertEqual(kind(), ROUTING)
+        self.assertEqual(kind(), AGENCY)
+
+    def test_the_live_runner_mapping(self):
+        routing = connections.settings[ROUTING_ALIAS]["NAME"]
+        default = connections.settings[DEFAULT_DB_ALIAS]["NAME"]
+        self.assert_kinds(
+            {
+                (ROUTING_ALIAS, routing): ROUTING,
+                (DEFAULT_DB_ALIAS, routing): ROUTING,
+                (DEFAULT_DB_ALIAS, default): AGENCY,
+                (DEFAULT_DB_ALIAS, context.physical_name(AGENCY_DB)): AGENCY,
+                (ROUTING_ALIAS, default): None,
+            }
+        )
 
 
 @skipUnless(os.environ.get("CYA_DB_SECURITY_TESTS") == "1", "requires disposable DBA principal")
@@ -199,6 +325,40 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")
         self.assert_refused()
+
+    def test_an_agency_runtime_account_is_refused_as_the_routing_login(self):
+        """Wrong identity: even holding only the routing grant, a cyar<hex> login is refused."""
+        agency_login = "cyar" + uuid.uuid4().hex
+        account = quote_sql_string(agency_login) + "@" + quote_sql_string(HOST)
+        self.sql("CREATE USER %s@%s IDENTIFIED BY %s", [agency_login, HOST, self.password])
+        self.addCleanup(self.sql, f"DROP USER IF EXISTS {account}")
+        with self.assertRaises(CommandError):
+            call_command(
+                "audit_runtime_grants",
+                "--routing",
+                user=agency_login,
+                host=HOST,
+                stdout=io.StringIO(),
+            )
+        self.assertEqual(
+            [
+                line
+                for line in self.sql("SHOW GRANTS FOR %s@%s", [agency_login, HOST])
+                if not line[0].startswith("GRANT USAGE ")
+            ],
+            [],
+        )
+        self.sql(f"GRANT SELECT ON `{self.database}`.`routing_agency` TO {account}")
+        self.username = agency_login
+        self.assert_refused()
+
+    def test_the_routing_login_on_default_with_no_agency_uses_the_routing_rules(self):
+        self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
+        wrapper = self.wrapper(alias=DEFAULT_DB_ALIAS)
+        with override_settings(CYA_DATABASE_ROLE="runtime"):
+            wrapper.ensure_connection()
+            with wrapper.cursor() as cursor:
+                check_runtime_privileges(wrapper, cursor)
 
     def test_a_role_is_refused(self):
         role = "cya_test_role_" + uuid.uuid4().hex[:12]

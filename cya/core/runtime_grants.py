@@ -9,7 +9,11 @@ database-level grants (see cya.routing.provisioning.grant_database for those).
 
 from cya.core.audit_schema import inspect_audit_guards
 from tools.audit_grants import feature_table_grants, quote_sql_string, runtime_grants
-from tools.audit_runtime_verify import ROUTING_RUNTIME_PRIVILEGES, check_runtime_connection
+from tools.audit_runtime_verify import (
+    ROUTING_RUNTIME_PRIVILEGES,
+    check_runtime_connection,
+    is_agency_runtime_account,
+)
 
 
 def grant_statements(cursor, *, database, user, host):
@@ -39,7 +43,12 @@ def grant_statements(cursor, *, database, user, host):
 
 
 def routing_grant_statements(*, database, user, host):
-    """The GRANT statements of the routing runtime login (ROUTING_RUNTIME_PRIVILEGES)."""
+    """The GRANT statements of the routing runtime login (ROUTING_RUNTIME_PRIVILEGES).
+
+    An agency's runtime account (cyar + 32 hex, TEN-10) is refused: one login never serves both.
+    """
+    if is_agency_runtime_account(user):
+        raise ValueError("an agency's runtime account cannot be the routing login")
     account = quote_sql_string(user) + "@" + quote_sql_string(host)
     return [
         f"GRANT {', '.join(sorted(privileges))} ON `{database}`.`{table}` TO {account}"
@@ -47,23 +56,16 @@ def routing_grant_statements(*, database, user, host):
     ]
 
 
-def is_routing_database(name):
-    """True when name is the routing database (the "routing" alias's, which under the test runner
-    is its test database or a parallel worker's clone)."""
-    from django.db import connections
-
-    from cya.routing.context import ROUTING_ALIAS
-
-    return bool(name) and name == connections[ROUTING_ALIAS].settings_dict["NAME"]
-
-
 def check_runtime_privileges(wrapper, cursor):
     """Run the runtime privilege check that fits the database the connection names.
 
-    The routing database gets the routing rules; every other database, the agency rules. Raises
-    ValueError when the login's privileges do not fit.
+    cya.routing.context.database_kind decides from the connection's alias and database: the
+    routing database gets the routing rules, an agency database the agency rules, and anything
+    else is refused. Raises ValueError when the database is unidentified or the login's
+    privileges do not fit.
     """
+    from cya.routing.context import ROUTING, database_kind
+
     database = wrapper.settings_dict["NAME"]
-    check_runtime_connection(
-        database=database, cursor=cursor, routing=is_routing_database(database)
-    )
+    kind = database_kind(wrapper.alias, database)
+    check_runtime_connection(database=database, cursor=cursor, routing=kind == ROUTING)
