@@ -4,11 +4,13 @@ The store layout (daily/, monthly/, binlog/), cya-binlog-prune and cya-backup-re
 against the stand-ins of cya.tests.test_backup_scripts, with a test-only clock (CYA_BACKUP_NOW).
 """
 
+import ast
 import gzip
 import os
 import re
 import subprocess
 import sys
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -442,14 +444,15 @@ class StoreCheckTests(HealthyStore):
     def test_a_missing_tail_of_shipped_logs_fails(self):
         # Codex draft finding 2 on #390: the chain must reach the present, not stop early.
         self.build()
+        # The bound is DEP-6's 15-minute RPO (Codex note on #390).
         newest = self.by_ship_stamp()
-        for key in newest[-5:]:  # the newest left was shipped exactly 30 minutes ago
+        for key in newest[-2:]:  # the newest left was shipped exactly 15 minutes ago
             (self.remote / "binlog" / key).unlink()
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
-        (self.remote / "binlog" / newest[-6]).unlink()  # 35 minutes
+        (self.remote / "binlog" / newest[-3]).unlink()  # 20 minutes
         self.assert_fails(
-            self.check(), "was shipped 35 minutes ago, more than 30; shipping has stopped"
+            self.check(), "was shipped 20 minutes ago, more than 15; shipping has stopped"
         )
 
     def test_a_lost_newest_log_shows_as_a_gap_when_the_next_ships(self):
@@ -459,6 +462,33 @@ class StoreCheckTests(HealthyStore):
         number = int(lost.split("--")[0].rsplit(".", 1)[1])
         self.put("binlog/" + log_name(number + 1, NOW - 60))
         self.assert_fails(self.check(), "has 1 gaps")
+
+    def test_a_retried_upload_whose_success_was_lost_is_not_a_broken_chain(self):
+        # Codex note on #390: the upload stored the object but its response was lost, so the
+        # log was not recorded as shipped and the next run stored it again under a new name.
+        real_now = int(time.time())
+        self.put("daily/" + full_name(real_now - HOUR))
+        self.put("monthly/" + full_name(real_now - HOUR))
+        self.binlog("mariadb-bin.000004")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
+        lost = self.run_script("cya-backup-binlog", RCLONE_FAIL=1, RCLONE_FAIL_AFTER_WRITE=1)
+        self.assertNotEqual(lost.returncode, 0)
+        self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
+        self.binlog("mariadb-bin.000005")
+        (self.dir / "current").write_text("mariadb-bin.000006\n")
+        self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
+        logs = self.keys("binlog")
+        self.assertEqual([".000004--" in key for key in logs].count(True), 2)
+        self.assertEqual(len(logs), 3)
+        result = self.check(now=real_now)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicates=1", result.stdout)
+        # A real gap next to a duplicate still fails.
+        (self.remote / "binlog" / next(k for k in logs if ".000005--" in k)).unlink()
+        self.binlog("mariadb-bin.000006")
+        (self.dir / "current").write_text("mariadb-bin.000007\n")
+        self.assertEqual(self.run_script("cya-backup-binlog").returncode, 0)
+        self.assert_fails(self.check(now=real_now), "has 1 gaps")
 
     def test_shipping_that_stopped_fails(self):
         self.build(now=NOW - 2 * HOUR)  # nothing shipped for two hours
@@ -696,11 +726,12 @@ esac
         self.shipped.write_text("".join(f"{line}\n" for line in lines[:-3]))  # 22, 23, 24
         self.assert_fails(self.check("host"), "2 closed binary logs are not recorded as shipped")
 
-    def test_a_log_closed_less_than_20_minutes_ago_may_still_be_shipping(self):
-        self.host_log(25, NOW - 20 * 60, shipped=False)
+    def test_a_log_closed_less_than_10_minutes_ago_may_still_be_shipping(self):
+        # 10 minutes after closing, plus the 5 minutes of writes it holds: DEP-6's 15-minute RPO.
+        self.host_log(25, NOW - 10 * 60, shipped=False)
         self.host_log(26, NOW - 60)  # the one being written
         self.assertEqual(self.check("host").returncode, 0)
-        self.host_log(25, NOW - 20 * 60 - 1, shipped=False)
+        self.host_log(25, NOW - 10 * 60 - 1, shipped=False)
         self.assert_fails(self.check("host"), "1 closed binary logs are not recorded as shipped")
 
     def test_logs_before_binlog_from_are_not_expected(self):
@@ -719,6 +750,20 @@ esac
 
 
 class ConstantTests(SimpleTestCase):
+    def test_the_check_runs_on_rocky_9s_python_3_9(self):
+        # The units run /usr/bin/python3, which is 3.9 on Rocky Linux 9: no datetime.UTC (3.11)
+        # and no zip(strict=) (3.10). Grammar is checked as 3.9 too.
+        source = (SCRIPTS / "cya-backup-retention-check").read_text()
+        self.assertTrue(source.startswith("#!/usr/bin/python3 -I\n"))
+        tree = ast.parse(source, feature_version=(3, 9))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "datetime":
+                self.assertNotIn("UTC", [alias.name for alias in node.names])
+            if isinstance(node, ast.Attribute):
+                self.assertNotEqual(node.attr, "UTC")
+            if isinstance(node, ast.Call):
+                self.assertNotIn("strict", [keyword.arg for keyword in node.keywords])
+
     def test_the_check_carries_the_capacity_modules_limits(self):
         text = (SCRIPTS / "cya-backup-retention-check").read_text()
         for name in ("MAX_SUPPORTED_AGENCIES", "MAX_BINLOG_GIB_PER_DAY"):

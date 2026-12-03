@@ -23,7 +23,7 @@ the read-only restore key, DATABASES = the database names whose fulls are expect
     newest one, a broken log chain from the full a 28-day restore starts from, fewer than 30
     daily fulls once the history is 31 days old, or a month in the last 12 without its monthly;
   - for each database, a stale tail: the newest log of the newest daily full's source shipped more
-    than 30 minutes ago, or that source's logs not consecutive (see check_tail);
+    than 15 minutes ago (DEP-6's RPO), or that source's logs not consecutive (see check_tail);
   - any object that is not a backup object of a listed database (listed, never deleted).
 
 host (config backup.conf, with ROUTING_DATABASE) fails on:
@@ -31,20 +31,26 @@ host (config backup.conf, with ROUTING_DATABASE) fails on:
     max_binlog_size above 1 GiB;
   - a closed binary log on the host last written 29 d 15 h ago or more;
   - no binlog-from in the shipping state, or a closed log from binlog-from on, closed more than
-    20 minutes ago, that state/shipped does not record as uploaded (an unshipped tail);
+    10 minutes ago, that state/shipped does not record as uploaded (an unshipped tail; with the
+    5 minutes of writes the log holds, that is DEP-6's 15-minute RPO);
   - N, the agencies in the routing table that are not CLOSED, above MAX_SUPPORTED_AGENCIES;
   - more than 2 x (289 + N) + MAX_BINLOG_GIB_PER_DAY logs, or more than MAX_BINLOG_GIB_PER_DAY GiB
     of logs, written in the last 24 hours.
 
 MAX_SUPPORTED_AGENCIES and MAX_BINLOG_GIB_PER_DAY are cya.routing.capacity's; a test fails if the
 copies here differ. CYA_BACKUP_NOW (epoch seconds) overrides the clock, for the tests only.
+
+It runs under Rocky Linux 9's /usr/bin/python3 (3.9), so it uses nothing newer: no datetime.UTC,
+no zip(strict=). A test parses it for both.
 """
+# The repository's ruff targets Python 3.12; these two rules would bring back 3.10+ code.
+# ruff: noqa: UP017, B905
 
 import os
 import re
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 MAX_SUPPORTED_AGENCIES = 50
 MAX_BINLOG_GIB_PER_DAY = 50
@@ -54,12 +60,17 @@ DAY = 24 * HOUR
 ALERT_AGE = 29 * DAY + 15 * HOUR
 PRUNE_AGE = 29 * DAY + 12 * HOUR  # cya-binlog-prune's threshold and binlog_expire_logs_seconds
 GUARANTEE = 28 * DAY  # point-in-time recovery is guaranteed for the last 28 days (DEP-8)
-# The newest shipped log may be at most this old. cya-backup-binlog ships every 5 minutes and
-# deploy/monitoring already alerts when it has not succeeded for 20 minutes (issue #8); 30 minutes
-# adds one shipping period and the listing's own time.
-RECENT_LOG = 30 * 60
-# A closed host log not yet recorded as shipped after this long: four shipping runs have passed.
-UNSHIPPED_GRACE = 20 * 60
+# DEP-6's recovery point objective. Everything written before now - 15 minutes must be in the
+# store. A log's ship stamp is taken after it closed, so when the newest log's stamp is more than
+# RPO old, writes from more than RPO ago are not in the store: the objective is already missed.
+# cya-backup-binlog ships every 5 minutes, so a healthy store's newest log is at most about
+# 10 minutes old.
+RPO = 15 * 60
+RECENT_LOG = RPO
+# A closed log holds writes from up to 5 minutes (one shipping period) before it closed, so it
+# must be uploaded within RPO - 5 minutes of closing for those writes to meet the objective: two
+# shipping runs.
+UNSHIPPED_GRACE = RPO - 5 * 60
 MAX_FULL_GAP = 30 * HOUR  # 24 h between nightly runs plus the 6 h full-backup timeout
 DAILY_KEEP = 31 * DAY  # the daily/ lifecycle rule hides at 31 days
 DAILY_MINIMUM = 30
@@ -91,7 +102,7 @@ class ConfigError(Exception):
 
 def now():
     override = os.environ.get("CYA_BACKUP_NOW")
-    return float(override) if override else datetime.now(UTC).timestamp()
+    return float(override) if override else datetime.now(timezone.utc).timestamp()
 
 
 def read_config(path):
@@ -119,14 +130,14 @@ def require(config, key):
 def stamp_seconds(stamp):
     """The epoch seconds of a ship or backup stamp (YYYYMMDDTHHMMSS + nine digits), or None."""
     try:
-        moment = datetime.strptime(stamp[:15], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+        moment = datetime.strptime(stamp[:15], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
     return moment.timestamp() + int(stamp[15:]) / 1e9
 
 
 def month_of(seconds):
-    moment = datetime.fromtimestamp(seconds, UTC)
+    moment = datetime.fromtimestamp(seconds, timezone.utc)
     return moment.year * 12 + moment.month - 1
 
 
@@ -194,6 +205,9 @@ def check_store(config, at):
             logs.setdefault(log["src"], []).append((int(log["num"]), log["base"], seconds))
     current_logs = {key[len("binlog/") :] for key in current if key.startswith("binlog/")}
     hidden = [name for name in versions if name not in current_logs]
+    duplicates = sum(
+        len(entries) - len({num for num, _b, _s in entries}) for entries in logs.values()
+    )
     if hidden:
         failures.append(f"{len(hidden)} hidden or older versions under binlog/ (not deleted)")
     every_log = [entry for entries in logs.values() for entry in entries]
@@ -213,7 +227,8 @@ def check_store(config, at):
         failures.append(f"unknown object {key} (left in place)")
     summary = (
         f"objects={len(current)} logs={len(every_log)} shipped_24h={shipped} "
-        f"databases={len(databases)} unknown={len(unknown)} hidden={len(hidden)}"
+        f"databases={len(databases)} unknown={len(unknown)} hidden={len(hidden)} "
+        f"duplicates={duplicates}"
     )
     return failures, summary
 
@@ -225,7 +240,7 @@ def check_database(name, entries, logs, at):
     if not daily:
         return [f"{name}: no daily full backup"]
     stamps = [seconds for seconds, _src in daily]
-    for earlier, later in zip(stamps, stamps[1:] + [at], strict=True):
+    for earlier, later in zip(stamps, stamps[1:] + [at]):
         if later - earlier > MAX_FULL_GAP:
             end = "now" if later == at else "the next"
             failures.append(
@@ -249,11 +264,18 @@ def check_database(name, entries, logs, at):
 
 
 def consecutive(name, src, chain):
-    """Failures if a source's logs are under more than one name or skip a number."""
+    """Failures if a source's logs are under more than one name or skip a number.
+
+    The same log may be stored twice: cya-backup-binlog names every attempt uniquely and records
+    a log as shipped only after the upload reports success, so an upload whose success was lost
+    is repeated under a new name. Both objects hold the same complete log (an object exists only
+    once its upload completed), cya-restore uses one of them, and the prune deletes each by its
+    own stamp. Duplicates are therefore counted, not failed.
+    """
     if len({base for _num, base, _s in chain}) != 1:
         return [f"{name}: source {src[:8]} has logs under more than one name"]
-    numbers = [num for num, _base, _s in chain]
-    gaps = [b for a, b in zip(numbers, numbers[1:], strict=False) if b != a + 1]
+    numbers = sorted({num for num, _base, _s in chain})
+    gaps = [b for a, b in zip(numbers, numbers[1:]) if b != a + 1]
     if gaps:
         return [f"{name}: the log chain of source {src[:8]} has {len(gaps)} gaps"]
     return []
@@ -289,11 +311,11 @@ def check_chain(name, daily, entries, logs, at):
 
 
 def check_tail(name, daily, logs, at):
-    """The chain reaches the present: the restore targets of the last half hour are covered.
+    """The chain reaches the present: the store meets DEP-6's 15-minute RPO.
 
     check_chain shows the logs consecutive from the 28-day full to the newest one listed, but
     not that the newest one listed is the newest shipped. This bounds the missing tail: the
-    newest log of the newest daily full's source must be at most RECENT_LOG old. A log lost from
+    newest log of the newest daily full's source must be at most RECENT_LOG (the RPO) old. A log lost from
     the end of the chain either becomes a gap when the next one ships, or leaves the newest log
     older than RECENT_LOG when none does. The host half checks the other side: every log closed
     on the host was recorded as uploaded.
@@ -397,7 +419,7 @@ def check_host(config, at):
     else:
         unshipped = [
             at - mtime
-            for log, (mtime, _size) in zip(names[:-1], closed, strict=True)
+            for log, (mtime, _size) in zip(names[:-1], closed)
             if log >= start[0] and at - mtime > UNSHIPPED_GRACE and prefix + log not in shipped
         ]
         if unshipped:
