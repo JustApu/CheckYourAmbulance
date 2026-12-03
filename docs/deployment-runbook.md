@@ -92,7 +92,7 @@ operator actions; this draft has not performed them on the developer machine.
    configuration or hooks change. Certbot's dry-run uses staging and does not
    save the test certificate; pre/post hooks run by default, while deploy hooks
    require an explicit flag. Check the installed Certbot help before testing
-   deploy hooks. [Certbot documentation](https://eff-certbot.readthedocs.io/en/stable/man/certbot.html). [Certbot documentation](https://eff-certbot.readthedocs.io/en/stable/man/certbot.html).
+   deploy hooks. [Certbot documentation](https://eff-certbot.readthedocs.io/en/stable/man/certbot.html).
 
 **DNS filtering on crew devices and networks (owner phone check, 2026-11-17).** Ad- and
 threat-blocking DNS can refuse the agency's app domain, most often because the domain is
