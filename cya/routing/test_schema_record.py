@@ -580,93 +580,202 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
         )
         self.assert_served()
 
-    def test_a_queued_migration_raises_and_drains_the_fence_again_before_any_operation(self):
-        """Codex (PR #395): two migrations of one agency. The second passes begin_migration while
-        the first holds the fence, then waits for the agency lock; the first finishes and lowers
-        the fence. The second must raise it and drain again before running anything."""
+    def two_migrators(self, *, both_in_drain=False, first_fails=False, while_second_waits=None):
+        """Run two migrations of the other agency at once (Codex, PR #395); the second starts while
+        the first is in its drain (both_in_drain) or in its migration, and waits for the lock.
+
+        Returns (events, errors). Each event is (migrator, "drain" or "operation", maintenance,
+        holder, generation), read from the routing row as the drain starts or before the stand-in
+        for the migration's operations runs; an operation also notes a request's status then.
+        """
         import threading
 
         from django.db import connections
 
-        events, errors = [], []
-        first_entered, first_release = threading.Event(), threading.Event()
-        second_waiting = threading.Event()
+        events, errors = [], {}
+        first_draining, go_first, first_locked = (threading.Event() for _ in range(3))
+        first_in_operation, release_first, second_at_lock = (threading.Event() for _ in range(3))
 
-        def fence():
+        def who():
+            return threading.current_thread().name
+
+        def note(kind):
             row = Agency.objects.get(pk=OTHER_AGENCY_ID)
-            return row.maintenance, row.maintenance_reason, row.schema_generation
+            event = (who(), kind, row.maintenance, row.maintenance_reason, row.schema_generation)
+            if kind == "operation":
+                event += (self.status(),)
+            events.append(event)
 
-        def migrate_operation(*args, **kwargs):
-            # Stands in for every DDL the migration would run.
-            if not first_entered.is_set():
-                first_entered.set()
-                first_release.wait(30)
-                events.append(("first migrated", *fence(), self.status()))
-            else:
-                events.append(("second migrated", *fence(), self.status()))
+        def operation(*args, **kwargs):
+            note("operation")
+            if who() == "first":
+                first_in_operation.set()
+                release_first.wait(30)
+                if first_fails:
+                    raise RuntimeError("synthetic migration failure")
 
         def drain(seconds):
-            events.append(("drain", *fence()))
+            note("drain")
+            if both_in_drain and who() == "first" and not first_draining.is_set():
+                first_draining.set()
+                go_first.wait(30)
 
         real_lock = schema.agency_lock
 
         @contextmanager
         def lock(agency_id, timeout):
-            if first_entered.is_set():
-                second_waiting.set()
+            if who() == "second":
+                second_at_lock.set()
+                if both_in_drain:
+                    # The first takes the lock before the second, as when its drain ends first.
+                    first_locked.wait(30)
             with real_lock(agency_id, timeout):
+                if who() == "first":
+                    first_locked.set()
                 yield
 
         def migration():
             try:
                 self.migrate()
-            except Exception as error:  # reported below
-                errors.append(error)
+            except CommandError as error:
+                errors[who()] = str(error)
             finally:
                 connections.close_all()
 
+        threads = [threading.Thread(target=migration, name=name) for name in ("first", "second")]
         with (
-            mock.patch.object(for_agencies_command, "call_command", side_effect=migrate_operation),
+            mock.patch.object(for_agencies_command, "call_command", side_effect=operation),
             mock.patch.object(for_agencies_command.time, "sleep", side_effect=drain),
             mock.patch.object(for_agencies_command, "agency_lock", side_effect=lock),
         ):
-            first = threading.Thread(target=migration)
-            first.start()
-            second = None
+            threads[0].start()
             try:
-                self.assertTrue(first_entered.wait(30))
-                second = threading.Thread(target=migration)
-                second.start()
-                # The second has passed begin_migration and is waiting for the agency lock.
-                self.assertTrue(second_waiting.wait(30))
+                started = first_draining if both_in_drain else first_in_operation
+                self.assertTrue(started.wait(30))
+                threads[1].start()
+                # The second has passed begin_migration and drained; it now waits for the lock.
+                self.assertTrue(second_at_lock.wait(30))
                 self.assertEqual(self.fence(), (True, schema.FENCE_MIGRATE))
+                self.assertEqual(self.status(), 503)
+                if while_second_waits:
+                    while_second_waits()
             finally:
-                first_release.set()
-                first.join(30)
-                if second is not None:
-                    second.join(30)
-        self.assertEqual(errors, [])
-        names = [event[0] for event in events]
-        self.assertEqual(
-            names, ["drain", "drain", "first migrated", "drain", "second migrated"], events
-        )
-        # The first ran under its own drained fence, refusing requests.
-        self.assertEqual(events[2][1:3], (True, schema.FENCE_MIGRATE))
-        self.assertEqual(events[2][4], 503)
-        # The first lowered the fence, so the second raised it again and drained under it, and
-        # ran only at that generation: no operation ran with the fence down or before a drain.
-        redrain, second_run = events[3], events[4]
-        self.assertEqual(redrain[1:3], (True, schema.FENCE_MIGRATE))
-        self.assertEqual(second_run[1:4], redrain[1:4])
-        self.assertEqual(second_run[4], 503)
-        self.assertGreater(redrain[3], events[2][3] + 1)
-        # Both done: the fence is down, recorded, and the agency served.
+                go_first.set()
+                release_first.set()
+                for thread in threads:
+                    if thread.ident is not None:
+                        thread.join(30)
+        return events, errors
+
+    def assert_each_operation_ran_under_its_own_drained_fence(self, events):
+        """No operation ran unless the migration's last drain began with the fence up, held by a
+        migration, at the generation the operation still sees: nothing changed the fence between
+        that drain and the operation, and requests were refused."""
+        for index, event in enumerate(events):
+            if event[1] != "operation":
+                continue
+            drains = [e for e in events[:index] if e[:2] == (event[0], "drain")]
+            self.assertTrue(drains, events)
+            self.assertEqual(drains[-1][2:], (True, schema.FENCE_MIGRATE, event[4]), events)
+            self.assertEqual(event[2:], (True, schema.FENCE_MIGRATE, event[4], 503), events)
+
+    def assert_agency_lock_free(self):
+        from django.db import connections
+
+        with connections["routing"].cursor() as cursor:
+            cursor.execute("SELECT IS_FREE_LOCK(%s)", ["cya:agency:" + OTHER_AGENCY_ID])
+            self.assertEqual(cursor.fetchone()[0], 1)
+
+    def assert_migrated_and_served(self):
         row = Agency.objects.get(pk=OTHER_AGENCY_ID)
         self.assertEqual(
             (row.maintenance, row.maintenance_reason, row.applied_migrations),
             (False, "", self.full_record()),
         )
+        self.assert_agency_lock_free()
         self.assert_served()
+
+    def test_two_migrations_both_in_the_drain_each_run_only_under_their_own_drained_fence(self):
+        """The second's begin_migration bumps the generation the first drained, so the first,
+        holding the lock, raises and drains again; the second, after the first lowered the
+        fence, raises it and drains again too."""
+        events, errors = self.two_migrators(both_in_drain=True)
+        self.assertEqual(errors, {})
+        self.assertEqual(
+            [event[:2] for event in events],
+            [
+                ("first", "drain"),
+                ("second", "drain"),
+                ("first", "drain"),
+                ("first", "operation"),
+                ("second", "drain"),
+                ("second", "operation"),
+            ],
+        )
+        self.assert_each_operation_ran_under_its_own_drained_fence(events)
+        self.assert_migrated_and_served()
+
+    def test_a_migration_queued_behind_another_raises_and_drains_again_before_any_operation(self):
+        """The second begins while the first runs its operations under the lock. The first then
+        lowers the fence; the second runs nothing until it has raised it and drained again."""
+        events, errors = self.two_migrators()
+        self.assertEqual(errors, {})
+        self.assertEqual(
+            [event[:2] for event in events],
+            [
+                ("first", "drain"),
+                ("first", "operation"),
+                ("second", "drain"),
+                ("second", "drain"),
+                ("second", "operation"),
+            ],
+        )
+        self.assert_each_operation_ran_under_its_own_drained_fence(events)
+        # The re-drain began after the first lowered the fence and the second raised it again.
+        self.assertGreater(events[3][4], events[2][4] + 1)
+        self.assert_migrated_and_served()
+
+    def test_a_failed_migration_releases_the_lock_to_the_queued_one_under_a_held_fence(self):
+        """The first fails: its fence stays up and the lock is released. The second's drained
+        fence is still up at its generation, so it runs, records and lowers the fence."""
+        events, errors = self.two_migrators(first_fails=True)
+        self.assertEqual(list(errors), ["first"])
+        self.assertIn("RuntimeError", errors["first"])
+        self.assertEqual(
+            [event[:2] for event in events],
+            [
+                ("first", "drain"),
+                ("first", "operation"),
+                ("second", "drain"),
+                ("second", "operation"),
+            ],
+        )
+        self.assert_each_operation_ran_under_its_own_drained_fence(events)
+        self.assert_migrated_and_served()
+
+    def test_a_restore_claiming_the_fence_stops_a_queued_migration_before_any_operation(self):
+        """A restore raises its fence (agency_maintenance --on --restore) while the first migration
+        runs and the second waits for the lock. The first records but leaves the restore's fence;
+        the second refuses under the lock and runs nothing."""
+
+        def restore_claims():
+            schema.set_maintenance(OTHER_AGENCY_ID, True, schema.FENCE_RESTORE)
+
+        events, errors = self.two_migrators(while_second_waits=restore_claims)
+        self.assertEqual(list(errors), ["second"])
+        self.assertIn("RestoreInProgress", errors["second"])
+        self.assertEqual(
+            [event[:2] for event in events],
+            [("first", "drain"), ("first", "operation"), ("second", "drain")],
+        )
+        self.assert_each_operation_ran_under_its_own_drained_fence(events)
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (True, schema.FENCE_RESTORE, self.full_record()),
+        )
+        self.assert_agency_lock_free()
+        self.assertEqual(self.status(), 503)
 
     def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):
         call_command(
