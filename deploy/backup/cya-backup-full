@@ -23,6 +23,12 @@
 # chain whole without decrypting it. The marker goes first, so every uploaded full has one;
 # a marker left by a failed run is harmless, and the daily/ lifecycle rule removes it.
 #
+# When it moves the shipping start, it also drops the shipped ledger's entries for logs
+# before the new start, which shipping never reads again, so the ledger holds about a day's
+# logs rather than growing for ever (Codex on #390). The rewrite goes to a new file that is
+# synced and renamed into place, so a crash leaves the old ledger or the new one; a failed
+# rewrite leaves the old one and only warns.
+#
 # In an rclone store (issue #370) every full backup goes under daily/. The first one of each UTC
 # month for this database and source ID is uploaded a second time under monthly/; the local
 # marker state/<source id>/monthly/<database> records that month only after that upload
@@ -129,10 +135,15 @@ if [ -n "$old" ]; then
     # An assignment, so a failed query stops the run (a failed substitution in a for list
     # would not, and binlog-from would move past logs not yet shipped).
     logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
+    # The ledger is read once, not once per log.
+    declare -A recorded=()
+    while IFS= read -r entry; do
+      [ -n "$entry" ] && recorded[$entry]=1
+    done <"$chain_state/shipped"
     for file in $logs; do
       [[ "$file" < "$old" ]] && continue
       [[ "$file" < "$from" ]] || break
-      if ! grep -qxF "$shipped_prefix$file" "$chain_state/shipped"; then
+      if [ -z "${recorded[$shipped_prefix$file]:-}" ]; then
         next=$file
         echo "cya-backup-full: $file is not shipped yet; shipping keeps starting there" >&2
         break
@@ -142,6 +153,19 @@ if [ -n "$old" ]; then
 fi
 printf '%s\n' "$next" >"$chain_state/binlog-from.new"
 mv "$chain_state/binlog-from.new" "$chain_state/binlog-from"
+# Compact the ledger after binlog-from has moved: a crash between the two leaves extra entries,
+# never missing ones. Shipping reads only entries from binlog-from on, so the rest go.
+if [ -f "$chain_state/shipped" ] && ! {
+  LC_ALL=C awk -v p="$shipped_prefix" -v n="$next" '
+    p != "" && index($0, p) != 1 { print; next }
+    (substr($0, length(p) + 1) "") >= (n "") { print }
+  ' "$chain_state/shipped" >"$chain_state/shipped.new" &&
+    sync "$chain_state/shipped.new" &&
+    mv "$chain_state/shipped.new" "$chain_state/shipped"
+}; then
+  rm -f "$chain_state/shipped.new"
+  echo "cya-backup-full: could not compact the shipped ledger; it is unchanged" >&2
+fi
 flock -u 9
 echo "cya-backup-full: uploaded $store_dir$name bytes=$(stat -c %s "$spool/$name") seconds=$(($(date +%s) - start)) binlog-from=$next"
 if [ "${STORE_TYPE:-ssh}" = rclone ]; then

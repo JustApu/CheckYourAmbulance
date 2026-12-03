@@ -300,6 +300,81 @@ class LayoutTests(StoreCase):
         self.assertEqual(self.run_script("cya-backup-full").returncode, 0)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000009\n")
 
+    def long_ledger(self, entries):
+        """A shipped ledger of `entries` logs, mariadb-bin.000001 on, as years of shipping leave."""
+        ledger = self.chain_state / "shipped"
+        ledger.write_text(
+            "".join(f"{SOURCE_ID}:mariadb-bin.{n:06d}\n" for n in range(1, entries + 1))
+        )
+        return ledger
+
+    def test_the_shipped_ledger_is_compacted_when_the_start_moves(self):
+        # Codex on #390: the ledger was append-only and scanned once per log. 200,000 entries
+        # are about 9 months at the 728-log daily ceiling.
+        ledger = self.long_ledger(200_000)
+        for n in (200_001, 200_002, 200_003, 200_004):
+            self.binlog(f"mariadb-bin.{n:06d}")
+        with ledger.open("a") as f:  # 200003 failed to ship; the others shipped
+            f.write(f"{SOURCE_ID}:mariadb-bin.200001\n{SOURCE_ID}:mariadb-bin.200002\n")
+            f.write(f"{SOURCE_ID}:mariadb-bin.200004\n")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.200001\n")
+        (self.dir / "current").write_text("mariadb-bin.200005\n")
+        full = self.run_script("cya-backup-full")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        # The start stays at the unshipped log, and the ledger keeps only what it may still need.
+        self.assertIn("mariadb-bin.200003 is not shipped yet", full.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.200003\n")
+        self.assertEqual(
+            self.lines(f"state/{SOURCE_ID}/shipped"), [f"{SOURCE_ID}:mariadb-bin.200004"]
+        )
+        self.assertFalse((self.chain_state / "shipped.new").exists())
+        # Shipping sends 200003 alone (200004 is still recorded), and the next full moves on.
+        (self.dir / "current").write_text("mariadb-bin.200006\n")
+        self.binlog("mariadb-bin.200005")
+        ship = self.run_script("cya-backup-binlog")
+        self.assertEqual(ship.returncode, 0, ship.stderr)
+        self.assertIn("shipped=2", ship.stdout)  # 200003 and 200005
+        self.assertEqual(
+            sorted(k.split("--")[0][-6:] for k in self.keys("binlog")), ["200003", "200005"]
+        )
+        full = self.run_script("cya-backup-full")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.200006\n")
+        self.assertEqual(self.lines(f"state/{SOURCE_ID}/shipped"), [])
+
+    def test_a_failed_compaction_leaves_the_old_ledger(self):
+        # A crash or failure before the rename leaves the old ledger whole; the run warns.
+        ledger = self.long_ledger(1000)
+        before = ledger.read_text()
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.001001\n")
+        (self.chain_state / "shipped.new").write_text("left by a crash\n")
+        failing = self.dir / "bin" / "sync"
+        failing.write_text("#!/bin/bash\nexit 1\n")
+        failing.chmod(0o700)
+        full = self.run_script("cya-backup-full")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertIn("could not compact the shipped ledger; it is unchanged", full.stderr)
+        self.assertEqual(ledger.read_text(), before)
+        self.assertFalse((self.chain_state / "shipped.new").exists())
+        # The next run compacts it.
+        failing.unlink()
+        full = self.run_script("cya-backup-full")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual(self.lines(f"state/{SOURCE_ID}/shipped"), [])
+
+    def test_a_long_ledger_is_read_once_per_shipping_run(self):
+        # 200,000 entries, 30 logs to ship: one pass over the ledger, not one per log.
+        self.long_ledger(200_000)
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.200001\n")
+        for n in range(200_001, 200_031):
+            self.binlog(f"mariadb-bin.{n:06d}")
+        (self.dir / "current").write_text("mariadb-bin.200031\n")
+        ship = self.run_script("cya-backup-binlog")
+        self.assertEqual(ship.returncode, 0, ship.stderr)
+        self.assertIn("shipped=30", ship.stdout)
+        script = (SCRIPTS / "cya-backup-binlog").read_text()
+        self.assertNotIn("grep", script)  # no per-log scan of the ledger
+
     def test_a_failed_log_listing_never_moves_the_shipping_start(self):
         # Fresh-eyes finding: the listing that guards unshipped logs must not fail silently.
         self.binlog("mariadb-bin.000003")
