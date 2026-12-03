@@ -4,8 +4,9 @@
 #
 # Closes the current binary log, then ships every closed log from the one the last full backup
 # started (state/binlog-from) that is not yet recorded in state/shipped. A failed upload is not
-# recorded, so the next run retries it. Shares the full backup's lock. Configuration as for
-# cya-backup-full.
+# recorded, so the next run retries it. Shares the full backup's lock, which a full backup holds
+# only briefly (to start its log, and to move state/binlog-from), so shipping goes on while a
+# full backup's dump and uploads run (DEP-6; issue #370). Configuration as for cya-backup-full.
 set -euo pipefail
 # CYA_BACKUP_CONF and CYA_BACKUP_STATE exist only for the offline tests.
 conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
@@ -50,22 +51,37 @@ spool=$(mktemp -d "$state/binlog.XXXXXX")
 trap 'rm -rf "$spool"' EXIT
 mariadb -e "FLUSH BINARY LOGS"
 current=$(mariadb -N -e "SHOW MASTER STATUS" | awk '{print $1}')
-dir=$(dirname "$(mariadb -N -e "SELECT @@log_bin_basename")")
+# Assignments, so a failed query stops the run (Codex on #390): a failed substitution inside
+# an argument or a for list would not, and the run would report success having shipped
+# nothing.
+log_bin_basename=$(mariadb -N -e "SELECT @@log_bin_basename")
+dir=$(dirname "$log_bin_basename")
+logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
 shipped=0
-for file in $(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}'); do
+# The ledger is read once per run, not once per log (Codex on #390); cya-backup-full drops its
+# entries before binlog-from, so it holds about a day's logs.
+declare -A recorded=()
+while IFS= read -r entry; do
+  [ -n "$entry" ] && recorded[$entry]=1
+done <"$chain_state/shipped"
+for file in $logs; do
   # Binary log names share a prefix and a zero-padded number, so they sort as text.
   [[ "$file" < "$from" || "$file" == "$current" ]] && continue
-  grep -qxF "$source_prefix$file" "$chain_state/shipped" && continue
+  [ -n "${recorded[$source_prefix$file]:-}" ] && continue
   if [ "${STORE_TYPE:-ssh}" = rclone ]; then
+    # The ship stamp: cya-binlog-prune measures a log's age from it (issue #370). It is taken
+    # after the log was closed, so it is later than every event in the log.
     stamp="$(date -u +%Y%m%dT%H%M%S%N)Z-$(cat /proc/sys/kernel/random/uuid)"
     object_name="binlog-${source_prefix%:}-$file--$stamp.gz.gpg"
+    store_dir=binlog/
   else
     object_name="binlog-$file.gz.gpg"
+    store_dir=
   fi
   gzip -c "$dir/$file" |
     gpg --homedir "$conf/gnupg" --batch --trust-model always --encrypt --recipient "$RECIPIENT" \
       -o "$spool/$object_name"
-  bash "$(dirname "$0")/cya-backup-upload" "$spool/$object_name" "$object_name"
+  bash "$(dirname "$0")/cya-backup-upload" "$spool/$object_name" "$store_dir$object_name"
   echo "$source_prefix$file" >>"$chain_state/shipped"
   rm -f "$spool/$object_name"
   shipped=$((shipped + 1))
