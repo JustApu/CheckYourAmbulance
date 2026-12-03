@@ -8,7 +8,10 @@ id. --all-agencies takes the active agencies from the routing database, plus sus
 its own connection, closed afterwards. A command other than migrate is skipped for an agency whose
 database is fenced (in maintenance) or behind the code's migrations (cya.routing.schema); migrate
 turns the agency's fence on first and off only after it succeeds, recording the agency's applied
-migrations in its routing row as it does (set_maintenance). A failure in one agency is reported
+migrations in its routing row as it does (issue #392). It lowers only a fence it holds itself,
+including one a failed earlier migration left up; under an operator's fence it records the
+migrations and leaves the fence for agency_maintenance --off; under a restore's fence it refuses
+and runs nothing (cya.routing.schema). A failure in one agency is reported
 and the others still run; the command then exits non-zero, naming each failed agency and the error
 type, never its details.
 """
@@ -24,10 +27,12 @@ from cya.routing.context import use_agency
 from cya.routing.models import Agency
 from cya.routing.schema import (
     agency_lock,
+    begin_migration,
     drain_seconds,
     fence_of,
+    finish_migration,
+    refuse_if_restoring,
     require_current_schema,
-    set_maintenance,
 )
 
 # A job waits briefly for the agency's lock; a migration waits for running jobs to finish.
@@ -82,12 +87,23 @@ class Command(BaseCommand):
                     # job still running there. Lowering the fence records the migrations now
                     # applied (issue #392); it runs before the agency lock is released, so no
                     # other migration of this agency can start between that read and the update.
-                    set_maintenance(agency_id, True)
+                    # The fence has a holder (Codex, PR #395). A restore's fence refuses the
+                    # migration before any operation, checked again under the agency lock since a
+                    # restore can claim the fence while this waits. A migration lowers only its own
+                    # fence (including a failed earlier migration's, so a retry finishes); under an
+                    # operator's fence it records and leaves the fence for agency_maintenance --off.
+                    begin_migration(agency_id)
                     time.sleep(drain_seconds())
                     with agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT):
+                        refuse_if_restoring(agency_id)
                         with use_agency(agency_id, row.database_name):
                             call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
-                        set_maintenance(agency_id, False)
+                        lowered = finish_migration(agency_id)
+                    if not lowered:
+                        self.stdout.write(
+                            f"agency {agency_id}: migrated and recorded; the fence is held by an "
+                            "operator, so it stays on. Lower it with agency_maintenance --off."
+                        )
                 else:
                     with agency_lock(agency_id, JOB_LOCK_TIMEOUT):
                         # Re-read under the lock: a migration may have raised the fence meanwhile.

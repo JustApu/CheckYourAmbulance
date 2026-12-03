@@ -24,6 +24,7 @@ from cya.routing.management.commands import for_agencies as for_agencies_command
 from cya.routing.middleware import SESSION_AGENCY_KEY
 from cya.routing.models import Agency
 from cya.routing.tests import OTHER_AGENCY_ID, OtherAgencyDatabase, _session_cookie
+from cya.testing.agency import TEST_AGENCY_ID
 
 PROBE = "from cya.accounts.models import Organization; print('NAMES', Organization.objects.count())"
 LATER_RELEASE = ["cya_routing", "9999_a_later_release"]
@@ -245,7 +246,10 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
                     stderr=io.StringIO(),
                 )
         row = Agency.objects.get(pk=OTHER_AGENCY_ID)
-        self.assertEqual((row.maintenance, row.applied_migrations), (True, None))
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (True, schema.FENCE_MIGRATE, None),
+        )
 
     def test_lowering_the_fence_by_hand_records_the_database_as_it_is(self):
         """After a restore (agency_maintenance --on, restore, --off) the record is re-read."""
@@ -433,6 +437,148 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
         # The refused --on raised it once; the successful one raised it, then again under the
         # lock, so a concurrent --off could not have left it down.
         self.assertEqual(row.schema_generation, before + 3)
+
+    def maintenance(self, *options):
+        call_command(
+            "agency_maintenance", "--agency", OTHER_AGENCY_ID, *options, stdout=io.StringIO()
+        )
+
+    def migrate(self, command="for_agencies"):
+        """Run an owner migrate; return its output, or raise CommandError."""
+        out = io.StringIO()
+        argv = (
+            []
+            if command == "migrate_agencies"
+            else ["--agency", OTHER_AGENCY_ID, "--", "migrate", "--noinput"]
+        )
+        call_command(command, *argv, stdout=out, stderr=io.StringIO())
+        return out.getvalue()
+
+    def fence(self):
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        return row.maintenance, row.maintenance_reason
+
+    def test_a_restore_fence_refuses_every_migration_until_the_restore_is_released(self):
+        """Codex review 6165184060 (PR #395): a restore holds no application lock, so while it
+        owns the fence no migration may run at all, and none may lower the fence."""
+        self.maintenance("--on", "--restore")
+        self.assertEqual(self.fence(), (True, schema.FENCE_RESTORE))
+        # The restore is writing. The routing record describes the database from before it.
+        Agency.objects.filter(pk=OTHER_AGENCY_ID).update(applied_migrations=None)
+        before = Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation
+        in_database = self.full_record()
+        real = for_agencies_command.call_command
+        with mock.patch.object(for_agencies_command, "call_command", wraps=real) as spy:
+            with self.assertRaisesRegex(CommandError, "RestoreInProgress"):
+                self.migrate()
+            # Nothing ran: no migrate command, no change to the database's applied migrations,
+            # and the fence row untouched (still the restore's, same generation, no record).
+            spy.assert_not_called()
+            # migrate_agencies refuses it too, naming only it, and still migrates the agency
+            # it can (which it fences and unfences itself).
+            with self.assertRaisesRegex(CommandError, "RestoreInProgress") as refused:
+                self.migrate("migrate_agencies")
+            self.assertIn(OTHER_AGENCY_ID, str(refused.exception))
+            self.assertNotIn(TEST_AGENCY_ID, str(refused.exception))
+            self.assertEqual(spy.call_count, 1)
+        self.assertEqual(self.full_record(), in_database)
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (True, schema.FENCE_RESTORE, None),
+        )
+        self.assertEqual(row.schema_generation, before)
+        self.assertFalse(Agency.objects.get(pk=TEST_AGENCY_ID).maintenance)
+        self.assertEqual(self.status(), 503)
+        self.assertFalse(self.socket_open())
+        self.assertIn("SchemaBehind", self.job() or "")
+        # The restore has exited: releasing it keeps the fence up, now the operator's.
+        self.maintenance("--restore-done")
+        self.assertEqual(self.fence(), (True, schema.FENCE_MANUAL))
+        self.assertEqual(self.status(), 503)
+        # The migration now runs, records, and leaves the operator's fence up.
+        with mock.patch.object(for_agencies_command, "call_command", wraps=real) as spy:
+            self.assertIn("stays on", self.migrate())
+            spy.assert_called_once()
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (True, schema.FENCE_MANUAL, self.full_record()),
+        )
+        self.assertEqual(self.status(), 503)
+        self.maintenance("--off")
+        self.assertEqual(self.fence(), (False, ""))
+        self.assert_served()
+
+    def test_a_restore_that_claims_the_fence_while_a_migration_waits_stops_it(self):
+        """The migration checks the holder again under the agency lock, before any operation."""
+
+        def claimed_for_restore(seconds):
+            schema.set_maintenance(OTHER_AGENCY_ID, True, schema.FENCE_RESTORE)
+
+        with (
+            mock.patch.object(for_agencies_command.time, "sleep", side_effect=claimed_for_restore),
+            mock.patch.object(for_agencies_command, "call_command") as spy,
+        ):
+            with self.assertRaisesRegex(CommandError, "RestoreInProgress"):
+                self.migrate()
+            spy.assert_not_called()
+        self.assertEqual(self.fence(), (True, schema.FENCE_RESTORE))
+        self.assertEqual(self.status(), 503)
+
+    def test_releasing_a_restore_needs_a_fence_held_for_one(self):
+        for setup in [(), ("--on",)]:
+            with self.subTest(setup=setup):
+                if setup:
+                    self.maintenance(*setup)
+                state = self.fence()
+                with self.assertRaisesRegex(CommandError, "not held for a restore"):
+                    self.maintenance("--restore-done")
+                self.assertEqual(self.fence(), state)
+        with self.assertRaisesRegex(CommandError, "--restore goes with --on"):
+            self.maintenance("--off", "--restore")
+
+    def test_a_migration_under_an_operators_fence_records_but_leaves_it_up(self):
+        self.maintenance("--on")
+        Agency.objects.filter(pk=OTHER_AGENCY_ID).update(applied_migrations=None)
+        before = Agency.objects.get(pk=OTHER_AGENCY_ID).schema_generation
+        self.assertIn("stays on", self.migrate())
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        # Kept up, then recorded with the fence left on: two new generations.
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (True, schema.FENCE_MANUAL, self.full_record()),
+        )
+        self.assertEqual(row.schema_generation, before + 2)
+        self.assertEqual(self.status(), 503)
+        self.assertFalse(self.socket_open())
+        self.assertIn("SchemaBehind", self.job() or "")
+        # migrate_agencies leaves it fenced too, while it unfences an agency it fenced itself.
+        self.migrate("migrate_agencies")
+        rows = {str(r.pk): r.maintenance for r in Agency.objects.all()}
+        self.assertEqual(rows, {TEST_AGENCY_ID: False, OTHER_AGENCY_ID: True})
+        self.maintenance("--off")
+        self.assert_served()
+
+    def test_a_failed_migration_keeps_its_own_fence_and_a_retry_lowers_it(self):
+        self.record(None)
+
+        def failing(*args, **kwargs):
+            raise RuntimeError("synthetic migration failure")
+
+        with mock.patch.object(for_agencies_command, "call_command", side_effect=failing):
+            with self.assertRaisesRegex(CommandError, "RuntimeError"):
+                self.migrate()
+        self.assertEqual(self.fence(), (True, schema.FENCE_MIGRATE))
+        self.assertEqual(self.status(), 503)
+        # The retry is a migration too, so it finishes what the failed one left.
+        self.assertNotIn("stays on", self.migrate())
+        row = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        self.assertEqual(
+            (row.maintenance, row.maintenance_reason, row.applied_migrations),
+            (False, "", self.full_record()),
+        )
+        self.assert_served()
 
     def test_a_login_that_cannot_read_django_migrations_cannot_lower_the_fence(self):
         call_command(
