@@ -63,6 +63,12 @@ def ship_times(start, now, every=HOUR):
     return times
 
 
+def start_log(logs, seconds):
+    """The number of the newest of logs [(number, seconds)] shipped by then, else the first."""
+    shipped = [number for number, at in logs if at <= seconds]
+    return shipped[-1] if shipped else logs[0][0]
+
+
 def position(log):
     return f"-- CHANGE MASTER TO MASTER_LOG_FILE='{log}', MASTER_LOG_POS=344;\n"
 
@@ -97,6 +103,25 @@ class StoreCase(BackupScriptCase):
         path.write_bytes(gzip.compress(content.encode()))
         return key
 
+    def put_daily(self, seconds, start, content="synthetic"):
+        """A daily full and the empty start marker cya-backup-full uploads before it."""
+        name = full_name(seconds)
+        self.put("daily/" + name, content)
+        marker = (
+            self.remote
+            / "daily"
+            / (name[: -len(".sql.gz.gpg")] + f".start-mariadb-bin.{start:06d}")
+        )
+        marker.write_bytes(b"")
+        return name
+
+    def marker_of(self, seconds):
+        (key,) = [k for k in self.keys("daily") if f"-{stamp(seconds)}Z-" in k and ".start-" in k]
+        return key
+
+    def fulls(self, prefix):
+        return [key for key in self.keys(prefix) if key.endswith(".sql.gz.gpg")]
+
     def keys(self, prefix=""):
         root = self.remote / prefix
         if not root.exists():
@@ -108,7 +133,7 @@ class LayoutTests(StoreCase):
     def test_a_full_backup_goes_to_daily_and_the_months_first_also_to_monthly(self):
         result = self.run_script("cya-backup-full")
         self.assertEqual(result.returncode, 0, result.stderr)
-        (daily,) = self.keys("daily")
+        (daily,) = self.fulls("daily")
         self.assertEqual(self.keys("monthly"), [daily])  # the same name under both prefixes
         self.assertEqual(
             (self.remote / "daily" / daily).read_bytes(),
@@ -119,9 +144,21 @@ class LayoutTests(StoreCase):
         # The month's later fulls go to daily/ only.
         again = self.run_script("cya-backup-full")
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(len(self.keys("daily")), 2)
+        self.assertEqual(len(self.fulls("daily")), 2)
         self.assertEqual(self.keys("monthly"), [daily])
         self.assertEqual(self.keys("binlog"), [])
+
+    def test_each_daily_full_records_the_log_it_starts_from(self):
+        # Codex finding on #390: the store check needs each full's start log, not an inference.
+        result = self.run_script("cya-backup-full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (full,) = self.fulls("daily")
+        marker = full[: -len(".sql.gz.gpg")] + ".start-mariadb-bin.000005"
+        self.assertEqual(sorted(self.keys("daily")), sorted([full, marker]))
+        self.assertEqual((self.remote / "daily" / marker).read_bytes(), b"")
+        calls = [line for line in self.lines("rclone-calls") if "copyto" in line]
+        self.assertIn(".start-", calls[0])  # the marker goes first
+        self.assertEqual(self.keys("monthly"), [full])  # monthly/ gets no marker
 
     def test_a_new_month_gets_a_monthly_copy(self):
         self.chain_state.joinpath("monthly").mkdir()
@@ -135,13 +172,13 @@ class LayoutTests(StoreCase):
         self.assertEqual(failed.returncode, 1)
         self.assertIn("monthly copy", failed.stderr)
         # The daily backup itself succeeded and moved the shipping start; no marker was written.
-        self.assertEqual(len(self.keys("daily")), 1)
+        self.assertEqual(len(self.fulls("daily")), 1)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
         self.assertEqual(self.keys("monthly"), [])
         self.assertFalse((self.chain_state / "monthly" / "cya_synthetic").exists())
         retried = self.run_script("cya-backup-full")
         self.assertEqual(retried.returncode, 0, retried.stderr)
-        self.assertEqual(len(self.keys("daily")), 2)
+        self.assertEqual(len(self.fulls("daily")), 2)
         self.assertEqual(len(self.keys("monthly")), 1)
         self.assertTrue((self.chain_state / "monthly" / "cya_synthetic").exists())
 
@@ -188,12 +225,12 @@ class LayoutTests(StoreCase):
         full = self.start_held_full(RCLONE_UPLOAD_BLOCK_MATCH="daily/")
         self.ship_two_logs_meanwhile()
         self.assertIsNone(full.poll())
-        self.assertEqual(self.keys("daily"), [])
+        self.assertEqual(self.fulls("daily"), [])
         # The old start stays in force until the upload succeeds.
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
         returncode, err = self.release(full)
         self.assertEqual(returncode, 0, err)
-        self.assertEqual(len(self.keys("daily")), 1)
+        self.assertEqual(len(self.fulls("daily")), 1)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
 
     def test_logs_keep_shipping_while_the_monthly_copy_uploads(self):
@@ -215,7 +252,7 @@ class LayoutTests(StoreCase):
         self.ship_two_logs_meanwhile()
         returncode, _err = self.release(full)
         self.assertNotEqual(returncode, 0)
-        self.assertEqual(self.keys("daily"), [])
+        self.assertEqual(self.fulls("daily"), [])
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
         # Shipping goes on from the old start: the previous full's chain stays whole.
         self.binlog("mariadb-bin.000006")
@@ -243,7 +280,7 @@ class LayoutTests(StoreCase):
         self.assertEqual(returncode, 0, err)
         _out, err = second.communicate(timeout=60)
         self.assertEqual(second.returncode, 0, err)
-        self.assertEqual(len(self.keys("daily")), 2)
+        self.assertEqual(len(self.fulls("daily")), 2)
 
     def test_the_shipping_start_never_skips_an_unshipped_log_nor_moves_back(self):
         self.binlog("mariadb-bin.000003")
@@ -367,7 +404,7 @@ class PruneTests(StoreCase):
         self.assertEqual(stamps, sorted(stamps))
         self.assertEqual(self.lines("delete-count"), ["3"])  # 100, 100 and 50
         self.assertEqual(self.keys("binlog"), [])
-        self.assertEqual(len(self.keys("daily")) + len(self.keys("monthly")), 2)
+        self.assertEqual(len(self.fulls("daily")) + len(self.keys("monthly")), 2)
         listing = next(line for line in self.lines("rclone-calls") if " lsf " in line)
         self.assertTrue(listing.endswith("backup:synthetic/agency/binlog/"))
 
@@ -495,15 +532,16 @@ class HealthyStore(StoreCase):
         else:
             full_stamps = [now - age for age in full_ages]
         months = {}
+        logs = list(enumerate(ship_times(now - PRUNE_AGE + 60, now, log_every), 1000))
+        for number, seconds in logs:
+            self.put("binlog/" + log_name(number, seconds))
         for seconds in sorted(full_stamps):
             month = datetime.fromtimestamp(seconds, UTC).strftime("%Y%m")
             months.setdefault(month, seconds)
             if now - seconds < 31 * DAY:
-                self.put("daily/" + full_name(seconds))
+                self.put_daily(seconds, start_log(logs, seconds))
         for seconds in months.values():
             self.put("monthly/" + full_name(seconds))
-        for number, seconds in enumerate(ship_times(now - PRUNE_AGE + 60, now, log_every), 1000):
-            self.put("binlog/" + log_name(number, seconds))
         return full_stamps
 
     def by_ship_stamp(self):
@@ -565,24 +603,38 @@ class StoreCheckTests(HealthyStore):
         self.assert_fails(self.check(), "has 1 gaps")
 
     def test_a_chain_that_no_longer_reaches_back_to_its_full_fails(self):
-        # Logs ship while a full runs, so only one shipped 6 hours or more before its stamp is
-        # known to precede the log it starts from.
         full_stamps = self.build()
         full = max(s for s in full_stamps if s <= NOW - 28 * DAY)
         for key in self.keys("binlog"):
-            if key.split("--")[1][:24] < stamp(full - 6 * HOUR):  # as if pruned early
+            if key.split("--")[1][:24] <= stamp(full):  # its start log too, as if pruned early
                 (self.remote / "binlog" / key).unlink()
-        self.assertTrue(any(k.split("--")[1][:24] < stamp(full) for k in self.keys("binlog")))
-        self.assert_fails(self.check(), "no log shipped 6 hours before the full")
+        self.assert_fails(self.check(), "which is not in the store")
+
+    def test_a_full_without_its_start_marker_fails(self):
+        full_stamps = self.build()
+        later = sorted(s for s in full_stamps if s > NOW - 28 * DAY)[3]  # any full in the window
+        (self.remote / "daily" / self.marker_of(later)).unlink()
+        self.assert_fails(self.check(), "has no start marker")
+
+    def test_a_first_fulls_missing_start_log_fails(self):
+        # Codex finding on #390: with only "consecutive from the oldest log", losing the first
+        # full's own start log (and the next ones) passed.
+        first = NOW - 2 * DAY - HOUR
+        logs = list(enumerate(ship_times(first + 600, NOW), 100))
+        self.put_daily(first, 100)
+        self.put("monthly/" + full_name(first))
+        for number, seconds in logs[3:]:  # 000100 to 000102 are gone
+            self.put("binlog/" + log_name(number, seconds))
+        self.assert_fails(self.check(), "starts from mariadb-bin.000100, which is not in the store")
 
     def test_a_young_store_passes_from_its_first_full(self):
         now = NOW
         first = now - 2 * DAY - HOUR
-        self.put("daily/" + full_name(first))
-        self.put("daily/" + full_name(first + DAY))
-        self.put("daily/" + full_name(first + 2 * DAY))
+        logs = list(enumerate(ship_times(first + 600, now), 100))
+        for seconds in (first, first + DAY, first + 2 * DAY):
+            self.put_daily(seconds, start_log(logs, seconds))
         self.put("monthly/" + full_name(first))
-        for number, seconds in enumerate(ship_times(first + 600, now), 100):
+        for number, seconds in logs:
             self.put("binlog/" + log_name(number, seconds))
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -613,7 +665,7 @@ class StoreCheckTests(HealthyStore):
         # Codex note on #390: the upload stored the object but its response was lost, so the
         # log was not recorded as shipped and the next run stored it again under a new name.
         real_now = int(time.time())
-        self.put("daily/" + full_name(real_now - HOUR))
+        self.put_daily(real_now - HOUR, 4)
         self.put("monthly/" + full_name(real_now - HOUR))
         self.binlog("mariadb-bin.000004")
         (self.chain_state / "binlog-from").write_text("mariadb-bin.000004\n")
@@ -682,7 +734,7 @@ class StoreCheckTests(HealthyStore):
 
     def test_fewer_than_30_dailies_once_31_days_old_fails(self):
         self.build()
-        for key in self.keys("daily")[:3]:  # the three oldest, so no gap opens
+        for key in self.fulls("daily")[:3]:  # the three oldest, so no gap opens
             (self.remote / "daily" / key).unlink()
         self.assert_fails(self.check(), "daily fulls in 31 days, fewer than 30")
 
@@ -695,6 +747,11 @@ class StoreCheckTests(HealthyStore):
             self.put("archive/" + full_name(NOW - DAY)),
             self.put("binlog/" + odd_log_name("20260231T000000000000000", UUID_OK)),
             self.put("binlog/" + odd_log_name("20261130T000000000000000", "-" * 36)),
+            self.put(f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}.start-x"),
+            self.put(
+                f"daily/full-cya_other-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK}"
+                ".start-mariadb-bin.000001"
+            ),
             self.put(
                 f"daily/full-cya_synthetic-{SOURCE_ID}-{stamp(NOW - DAY)}Z-{UUID_OK.upper()}"
                 ".sql.gz.gpg"
@@ -751,10 +808,10 @@ class TwentyEightDayBoundaryTests(HealthyStore):
         later = [NOW - 28 * DAY + 60 + n * DAY for n in range(28)]
         stamps = [stamp_e, *later]
         content = position("mariadb-bin.000100") + "CREATE TABLE boundary_full (id int);\n"
-        self.put("daily/" + full_name(stamp_e), content)
+        self.put_daily(stamp_e, 100, content)
         self.put("monthly/" + full_name(stamp_e), content)
         for seconds in later:
-            self.put("daily/" + full_name(seconds), position("mariadb-bin.000999"))
+            self.put_daily(seconds, start_log(logs, seconds), position("mariadb-bin.000999"))
         month = datetime.fromtimestamp(NOW, UTC).strftime("%Y%m")
         first_this_month = min(
             s for s in stamps if f"{datetime.fromtimestamp(s, UTC):%Y%m}" == month
@@ -789,17 +846,17 @@ class TwentyEightDayBoundaryTests(HealthyStore):
         self.assertEqual(replay[0], "mariadb-bin.000100")  # from the full's own log, unbroken
         self.assertIn(f"--stop-datetime={utc(target)}", self.args("binlog-args"))
 
-    def test_logs_shipped_during_the_dump_do_not_prove_the_chain(self):
-        # 000100 onward shipped while the full ran, before its stamp; only 000099, shipped before
-        # the full took the lock, shows the chain reaches back past the full's start.
-        stamp_e = self.history(29 * DAY + 6 * HOUR)
-        # Not the source's first full, which may start the chain itself.
-        self.put("daily/" + full_name(stamp_e - DAY))
-        self.assertEqual(self.check().returncode, 0)
+    def test_the_recorded_start_log_proves_the_chain(self):
+        # The full's marker names 000100, the log it started; earlier logs are not needed, and
+        # 000100 itself is, though it shipped while the full ran.
+        self.history(29 * DAY + 6 * HOUR)
         for key in self.keys("binlog"):
             if re.search(r"\.0000(97|98|99)--", key):
                 (self.remote / "binlog" / key).unlink()
-        self.assert_fails(self.check(), "no log shipped 6 hours before the full")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        (self.remote / "binlog" / next(k for k in self.keys("binlog") if ".000100--" in k)).unlink()
+        self.assert_fails(self.check(), "starts from mariadb-bin.000100, which is not in the store")
 
     def test_a_full_started_past_the_bound_is_reported(self):
         self.history(29 * DAY + 13 * HOUR)

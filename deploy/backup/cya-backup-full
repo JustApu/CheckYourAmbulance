@@ -15,9 +15,13 @@
 # every log from it on is shipped, the new full's own logs included. The shipping start never
 # moves backwards, nor past a closed log not yet recorded as shipped, so no log a retained full
 # needs is skipped. No more than FULL_LIMIT (6 hours, the unit's timeout) passes from taking the
-# lock to the backup's stamp: a run that takes longer fails without uploading. So every log
-# shipped 6 hours or more before a full's stamp precedes the log that full starts from, which
-# is how cya-backup-retention-check shows a chain complete without decrypting the full.
+# lock to the backup's stamp: a run that takes longer fails without uploading, which bounds
+# how old the logs a 28-day restore needs can be (the prune's margin).
+#
+# Before the daily full, an empty marker daily/<full name without .sql.gz.gpg>.start-<log>
+# records the log the full starts from, so cya-backup-retention-check can show each full's
+# chain whole without decrypting it. The marker goes first, so every uploaded full has one;
+# a marker left by a failed run is harmless, and the daily/ lifecycle rule removes it.
 #
 # In an rclone store (issue #370) every full backup goes under daily/. The first one of each UTC
 # month for this database and source ID is uploaded a second time under monthly/; the local
@@ -97,7 +101,18 @@ if [ $(($(date +%s) + 1 - locked)) -gt "$FULL_LIMIT" ]; then
 fi
 name="full-$DATABASE-$source_prefix$stamp.sql.gz.gpg"
 mv "$spool/full-pending.sql.gz.gpg" "$spool/$name"
-if [ "${STORE_TYPE:-ssh}" = rclone ]; then store_dir=daily/; else store_dir=; fi
+if [ "${STORE_TYPE:-ssh}" = rclone ]; then
+  store_dir=daily/
+  [[ "$from" =~ ^[A-Za-z0-9._-]+\.[0-9]+$ ]] || {
+    echo "cya-backup-full: unexpected binary log name" >&2
+    exit 1
+  }
+  start_marker="${name%.sql.gz.gpg}.start-$from"
+  : >"$spool/$start_marker"
+  bash "$(dirname "$0")/cya-backup-upload" "$spool/$start_marker" "daily/$start_marker"
+else
+  store_dir=
+fi
 bash "$(dirname "$0")/cya-backup-upload" "$spool/$name" "$store_dir$name"
 # Only an uploaded backup moves the shipping start: after a failure, shipping keeps the previous
 # backup's log chain complete. It moves to $from, but never backwards and never past a closed

@@ -301,7 +301,11 @@ class FullBackupTests(BackupScriptCase):
         result = self.run_script("cya-backup-full")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
-        (uploaded,) = list((self.dir / "remote-store" / "daily").iterdir())
+        (uploaded,) = [
+            path
+            for path in (self.dir / "remote-store" / "daily").iterdir()
+            if path.name.endswith(".sql.gz.gpg")  # not the start marker (#370)
+        ]
         self.assertRegex(
             uploaded.name,
             (

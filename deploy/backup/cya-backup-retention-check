@@ -20,8 +20,10 @@ the read-only restore key, DATABASES = the database names whose fulls are expect
   - more than 2 x (289 + MAX_SUPPORTED_AGENCIES) + MAX_BINLOG_GIB_PER_DAY logs shipped in the last
     24 hours (the rehearsed ceiling; the host half applies the tighter count with N);
   - for each database: no daily full, a gap of more than 30 h between daily fulls or since the
-    newest one, a broken log chain from the full a 28-day restore starts from, fewer than 30
-    daily fulls once the history is 31 days old, or a month in the last 12 without its monthly;
+    newest one, fewer than 30 daily fulls once the history is 31 days old, or a month in the
+    last 12 without its monthly;
+  - for each daily full a restore in the last 28 days may start from: no start marker, its
+    start log not in the store, or its source's logs not consecutive (see check_chain);
   - for each database, a stale tail: the newest log of the newest daily full's source shipped more
     than 15 minutes ago (DEP-6's RPO), or that source's logs not consecutive (see check_tail);
   - any object that is not a backup object of a listed database (listed, never deleted).
@@ -72,7 +74,8 @@ RECENT_LOG = RPO
 # shipping runs.
 UNSHIPPED_GRACE = RPO - 5 * 60
 # cya-backup-full takes no more than this from taking the shipping lock to its stamp (it fails
-# without uploading otherwise), and its unit's timeout is the same.
+# without uploading otherwise), and its unit's timeout is the same. With fulls 24 h apart the
+# logs a 28-day restore needs are then at most GUARANTEE + 24 h + FULL_LIMIT old.
 FULL_LIMIT = 6 * HOUR
 MAX_FULL_GAP = 30 * HOUR  # 24 h between nightly runs plus the 6 h full-backup timeout
 DAILY_KEEP = 31 * DAY  # the daily/ lifecycle rule hides at 31 days
@@ -91,6 +94,12 @@ FULL = re.compile(
 LOG = re.compile(
     rf"^binlog/binlog-(?P<src>[0-9a-f]{{32}})-(?P<base>[A-Za-z0-9._-]+)\.(?P<num>[0-9]+)--"
     rf"{STAMP}\.gz\.gpg$"
+)
+# The empty marker cya-backup-full uploads before each daily full: the full's name without
+# .sql.gz.gpg, then .start- and the binary log the full starts from.
+MARKER = re.compile(
+    rf"^daily/full-(?P<db>[a-z][a-z0-9_]{{0,63}})-(?P<src>[0-9a-f]{{32}})-{STAMP}"
+    rf"\.start-(?P<base>[A-Za-z0-9._-]+)\.(?P<num>[0-9]+)$"
 )
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 DEFAULT_CONFIG = {
@@ -193,17 +202,25 @@ def check_store(config, at):
     ).splitlines()
     failures, unknown = [], []
     fulls = {name: [] for name in databases}  # name -> [(kind, seconds, src)]
+    starts = {name: {} for name in databases}  # name -> {(src, seconds): (base, num, log)}
     logs = {}  # src -> [(num, base, seconds)]
     for key in current:
-        full, log = FULL.match(key), LOG.match(key)
-        match = full or log
+        full, log, marker = FULL.match(key), LOG.match(key), MARKER.match(key)
+        match = full or log or marker
         seconds = stamp_seconds(match["stamp"]) if match else None
-        if seconds is None or (full and full["db"] not in fulls):
+        database = (full or marker)["db"] if (full or marker) else None
+        if seconds is None or (database is not None and database not in fulls):
             unknown.append(key)
         elif seconds > at + 300:
             failures.append(f"{key} is stamped in the future")
         elif full:
             fulls[full["db"]].append((full["kind"], seconds, full["src"]))
+        elif marker:
+            starts[marker["db"]][(marker["src"], seconds)] = (
+                marker["base"],
+                int(marker["num"]),
+                f"{marker['base']}.{marker['num']}",
+            )
         else:
             logs.setdefault(log["src"], []).append((int(log["num"]), log["base"], seconds))
     current_logs = {key[len("binlog/") :] for key in current if key.startswith("binlog/")}
@@ -225,18 +242,19 @@ def check_store(config, at):
     if shipped > ceiling:
         failures.append(f"{shipped} logs shipped in 24 hours, above the rehearsed {ceiling}")
     for name in databases:
-        failures.extend(check_database(name, fulls[name], logs, at))
+        failures.extend(check_database(name, fulls[name], starts[name], logs, at))
     for key in sorted(unknown):
         failures.append(f"unknown object {key} (left in place)")
     summary = (
         f"objects={len(current)} logs={len(every_log)} shipped_24h={shipped} "
         f"databases={len(databases)} unknown={len(unknown)} hidden={len(hidden)} "
+        f"markers={sum(len(found) for found in starts.values())} "
         f"duplicates={duplicates}"
     )
     return failures, summary
 
 
-def check_database(name, entries, logs, at):
+def check_database(name, entries, starts, logs, at):
     failures = []
     daily = sorted((seconds, src) for kind, seconds, src in entries if kind == "daily")
     monthly = {month_of(seconds) for kind, seconds, _src in entries if kind == "monthly"}
@@ -261,7 +279,7 @@ def check_database(name, entries, logs, at):
             continue  # this month's first full has not run yet
         if month not in monthly:
             failures.append(f"{name}: no monthly full for {month_label(month)}")
-    failures.extend(check_chain(name, daily, entries, logs, at))
+    failures.extend(check_chain(name, daily, starts, logs, at))
     failures.extend(check_tail(name, daily, logs, at))
     return failures
 
@@ -297,35 +315,46 @@ def consecutive(name, src, chain):
     return []
 
 
-def check_chain(name, daily, entries, logs, at):
-    """The logs a 28-day restore needs are all present, from the full it would start from.
+def check_chain(name, daily, starts, logs, at):
+    """Every full a restore in the last 28 days may start from has its whole chain in the store.
 
-    The full is the newest daily one at or before now - 28 days (or the oldest, while the store is
-    younger). A restore replays from the log its backup started. The backup started that log
-    while it held the shipping lock, at most FULL_LIMIT before its stamp, and nothing ships
-    while the lock is held; so every log shipped more than FULL_LIMIT before the stamp precedes
-    it. (Logs keep shipping while the dump and upload run, so a log shipped later than that may
-    be the full's own.) The chain is shown whole when the source's logs are consecutive from
-    one shipped more than FULL_LIMIT before the stamp through the newest. A source's first full
-    has no earlier log; while it is younger than the prune age nothing after it can have been
-    pruned, so its logs must be consecutive from the oldest.
+    Those are the newest daily full at or before now - 28 days (the oldest, while the store is
+    younger) and every later one. A restore replays from the log its full started.
+    cya-backup-full records that log in an empty marker it uploads before the full
+    (daily/<full name>.start-<log>), so every uploaded full has one. A full's chain is whole when
+    its start log is in the store and its source's logs are consecutive from there through the
+    newest; check_tail bounds the newest.
     """
     eligible = [entry for entry in daily if entry[0] <= at - GUARANTEE]
-    stamp, src = eligible[-1] if eligible else daily[0]
-    chain = sorted(logs.get(src, []))
-    if not chain:
-        return [f"{name}: no binary logs for the full backup's source {src[:8]}"]
-    broken = consecutive(name, src, chain)
-    if broken:
-        return broken
-    before = any(seconds < stamp - FULL_LIMIT for _num, _base, seconds in chain)
-    first_full = not any(seconds < stamp for _kind, seconds, other in entries if other == src)
-    if not before and not (first_full and at - stamp < PRUNE_AGE):
-        return [
-            f"{name}: no log shipped 6 hours before the full of {days(at - stamp)} ago remains, "
-            "so its chain cannot be shown complete"
-        ]
-    return []
+    first = (eligible[-1] if eligible else daily[0])[0]
+    failures, checked = [], set()
+    for stamp, src in daily:
+        if stamp < first:
+            continue
+        start = starts.get((src, stamp))
+        if start is None:
+            failures.append(
+                f"{name}: the full of {days(at - stamp)} ago has no start marker, so its chain "
+                "cannot be shown complete"
+            )
+            continue
+        chain = sorted(logs.get(src, []))
+        if not chain:
+            failures.append(f"{name}: no binary logs for the full backup's source {src[:8]}")
+            continue
+        if src not in checked:
+            checked.add(src)
+            broken = consecutive(name, src, chain)
+            if broken:
+                failures.extend(broken)
+                continue
+        base, num, log = start
+        if not any(n == num and b == base for n, b, _s in chain):
+            failures.append(
+                f"{name}: the full of {days(at - stamp)} ago starts from {log}, which is not in "
+                "the store"
+            )
+    return failures
 
 
 def check_tail(name, daily, logs, at):
@@ -335,8 +364,7 @@ def check_tail(name, daily, logs, at):
     not that the newest one listed is the newest shipped. This bounds the missing tail: the
     newest log of the newest daily full's source must be at most RECENT_LOG (the RPO) old. A log
     lost from the end of the chain either becomes a gap when the next one ships, or leaves the
-    newest log
-    older than RECENT_LOG when none does. The host half checks the other side: every log closed
+    newest log older than RECENT_LOG when none does. The host half checks the other side: every log closed
     on the host was recorded as uploaded.
     """
     stamp, src = daily[-1]
@@ -345,7 +373,7 @@ def check_tail(name, daily, logs, at):
         if at - stamp < RECENT_LOG:
             return []  # a new source's first full; its first log ships within minutes
         return [f"{name}: no binary logs shipped for the newest full's source {src[:8]}"]
-    failures = consecutive(name, src, tail) if src != daily_source(daily, at) else []
+    failures = []  # check_chain checked the source's logs, from its newest full on
     age = at - max(seconds for _num, _base, seconds in tail)
     if age > RECENT_LOG:
         failures.append(
@@ -353,12 +381,6 @@ def check_tail(name, daily, logs, at):
             f"more than {RECENT_LOG // 60}; shipping has stopped or the newest logs are missing"
         )
     return failures
-
-
-def daily_source(daily, at):
-    """The source of the full a 28-day restore starts from (check_chain checks its logs)."""
-    eligible = [entry for entry in daily if entry[0] <= at - GUARANTEE]
-    return (eligible[-1] if eligible else daily[0])[1]
 
 
 # ---- host -----------------------------------------------------------------------------------
