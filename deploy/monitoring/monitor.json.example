@@ -9,7 +9,7 @@
   "disk_min_free_gb": 2,
   "stale_after": {
     "cya-backup-full.service": 93600,
-    "cya-backup-binlog.service": 1200,
+    "cya-backup-binlog.service": 600,
     "cya-binlog-prune.service": 8400,
     "cya-backup-retention-check-host.service": 8400
   },
