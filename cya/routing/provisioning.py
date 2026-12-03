@@ -1,0 +1,465 @@
+"""Provision a new agency (SPEC 9.0.0 TEN-10, TEN-4; issue #364).
+
+Run by an operator through manage.py provision_agency, in the schema-owner role, never from the
+web interface. The steps, in order:
+
+1. Refuse a second production agency while the launch gate (#372) is closed.
+2. Create the agency database (utf8mb4, utf8mb4_unicode_ci; SPEC 17.5), named by TEN-4.
+3. Run its migrations and write its one organization row, whose id is the agency id (TEN-3),
+   and its first administrator as an unbound account (§3.6; bound at first sign-in by #365).
+4. Create the agency's own runtime account and grant it the SPEC 17.7 item 1 privileges on that
+   database only. Every grant is table-level and names the database literally; a database-level
+   grant would have to escape "_" and "%" (grant_database).
+5. Check that the runtime account reaches no other database, two ways: its declared grants (and
+   the PUBLIC role's), read as the schema owner; and what it can actually see, as its own login.
+6. Write its login to the agency credentials file (cya.routing.context.runtime_credentials).
+7. Write the routing entry. It comes last, so the application never sees a partial agency.
+
+Each step that creates something registers how to undo it. If a later step fails, the undo steps
+run in reverse, so a failed run leaves no database, account, file or routing entry. Errors are
+reported by type only, never with their text, which can hold names or credentials.
+"""
+
+import copy
+import io
+import os
+import pwd
+import re
+import secrets
+import stat
+import uuid
+import zoneinfo
+from dataclasses import dataclass, field
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.core.validators import validate_email
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections, transaction
+from django.db.utils import load_backend
+from django.utils import timezone
+
+from cya.core.runtime_grants import grant_statements
+from cya.routing import context, launch_gate, names
+from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
+from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+from tools.audit_enforcement import quote_identifier
+from tools.audit_runtime_verify import check_runtime_connection, validate_runtime_grants
+
+# One provisioning at a time, so two runs cannot both pass the launch gate.
+PROVISION_LOCK = "cya:provision"
+PROVISION_LOCK_TIMEOUT = 60
+
+# MariaDB accepts host names, addresses, netmasks and its own % and _ wildcards here.
+RUNTIME_HOST = re.compile(r"[A-Za-z0-9.%_:/-]{1,255}")
+
+NO_SUCH_GRANT = 1141
+
+
+class ProvisioningRefused(RuntimeError):
+    """The request is not allowed; nothing was created."""
+
+
+class ProvisioningFailed(RuntimeError):
+    """A step failed after something was created. leftovers names what cleanup could not undo."""
+
+    def __init__(self, step, cause, leftovers):
+        self.step, self.cause, self.leftovers = step, cause, leftovers
+        super().__init__(f"provisioning failed at {step} ({type(cause).__name__})")
+
+
+class RuntimeReachesOtherDatabase(RuntimeError):
+    """The new runtime account holds or can use a privilege outside its agency database."""
+
+
+@dataclass(frozen=True)
+class Request:
+    name: str
+    time_zone: str
+    runtime_host: str
+    admin_email: str
+    synthetic: bool = False
+    service_user: str | None = None
+
+
+@dataclass
+class Plan:
+    agency_id: str
+    database_name: str
+    physical_name: str
+    runtime_user: str
+    credentials_path: str
+    owner_uid: int
+    owner_gid: int
+
+
+@dataclass
+class _Undo:
+    steps: list = field(default_factory=list)
+
+    def push(self, label, action):
+        self.steps.append((label, action))
+
+    def run(self):
+        """Undo in reverse; return the labels of what could not be undone."""
+        leftovers = []
+        for label, action in reversed(self.steps):
+            try:
+                action()
+            except Exception:
+                leftovers.append(label)
+        return leftovers
+
+
+def runtime_username(agency_id):
+    """The agency's own runtime account: cyar + the agency id as 32 lowercase hex characters."""
+    return "cyar" + uuid.UUID(str(agency_id)).hex
+
+
+def grant_database(name):
+    """The database name as a database-level GRANT must spell it (TEN-10).
+
+    MariaDB reads "_" and "%" in a database-level grant as wildcards, so each is escaped. TEN-4
+    names contain neither; test database names do. Table-level grants take the name literally
+    and must not be escaped.
+    """
+    if not isinstance(name, str) or not name or "\\" in name or "`" in name:
+        raise ValueError("unsafe database name for a grant")
+    return name.replace("_", "\\_").replace("%", "\\%")
+
+
+def _credentials_directory():
+    directory = getattr(settings, "CYA_AGENCY_CREDENTIALS_DIR", "")
+    if not directory:
+        raise ProvisioningRefused("CYA_AGENCY_CREDENTIALS_DIR is not configured")
+    try:
+        status = os.lstat(directory)
+    except FileNotFoundError:
+        raise ProvisioningRefused("the agency credentials directory is missing") from None
+    if not stat.S_ISDIR(status.st_mode):
+        raise ProvisioningRefused("the agency credentials directory is not a directory")
+    if status.st_uid not in (0, os.geteuid()) or status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ProvisioningRefused("the agency credentials directory is not protected")
+    return directory
+
+
+def _file_owner(service_user):
+    """(uid, gid) to own the credentials file: the service user's."""
+    if os.geteuid() == 0:
+        if not service_user:
+            raise ProvisioningRefused("running as root needs --service-user")
+        try:
+            entry = pwd.getpwnam(service_user)
+        except KeyError:
+            raise ProvisioningRefused("no such service user") from None
+        if entry.pw_uid == 0:
+            raise ProvisioningRefused("the service user must not be root")
+        return entry.pw_uid, entry.pw_gid
+    me = pwd.getpwuid(os.geteuid())
+    if service_user and service_user != me.pw_name:
+        raise ProvisioningRefused("only root can write a file for another service user")
+    return me.pw_uid, me.pw_gid
+
+
+def check_request(request):
+    """Validate everything that needs no write; return the normalized name. Refuse otherwise."""
+    if settings.CYA_DATABASE_ROLE != "schema_owner":
+        raise ProvisioningRefused("provisioning requires the schema_owner role")
+    name = request.name.strip()
+    if not name or len(name) > 200:
+        raise ProvisioningRefused("the agency name must be 1 to 200 characters")
+    if request.synthetic != name.startswith(SYNTHETIC_NAME_PREFIX):
+        raise ProvisioningRefused(
+            f"a synthetic agency's name, and only its name, starts with {SYNTHETIC_NAME_PREFIX!r}"
+        )
+    if request.time_zone not in zoneinfo.available_timezones():
+        raise ProvisioningRefused("the time zone is not an IANA time zone")
+    if not RUNTIME_HOST.fullmatch(request.runtime_host or ""):
+        raise ProvisioningRefused("the runtime host is not a valid MariaDB host")
+    try:
+        validate_email(request.admin_email)
+    except ValidationError:
+        raise ProvisioningRefused("the administrator's email is not a valid address") from None
+    return name
+
+
+def plan(request, agency_id=None):
+    """The names this provisioning will use. Writes nothing."""
+    agency_id = str(uuid.UUID(str(agency_id))) if agency_id else str(uuid.uuid4())
+    database_name = names.database_name(agency_id)
+    uid, gid = _file_owner(request.service_user)
+    return Plan(
+        agency_id=agency_id,
+        database_name=database_name,
+        physical_name=physical_name(database_name),
+        runtime_user=runtime_username(agency_id),
+        credentials_path=os.path.join(_credentials_directory(), database_name + ".env"),
+        owner_uid=uid,
+        owner_gid=gid,
+    )
+
+
+def _routing_cursor():
+    return connections[ROUTING_ALIAS].cursor()
+
+
+def _execute(sql, params=None):
+    with _routing_cursor() as cursor:
+        cursor.execute(sql, params)
+
+
+def create_database(the_plan, undo):
+    # No IF NOT EXISTS: a database that already exists is never adopted, and the undo is
+    # registered only once this run has created it, so it is never dropped either.
+    _execute(
+        f"CREATE DATABASE {quote_identifier(the_plan.physical_name)} "
+        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+    )
+    undo.push("database", lambda: drop_database(the_plan))
+
+
+def drop_database(the_plan):
+    _execute(f"DROP DATABASE IF EXISTS {quote_identifier(the_plan.physical_name)}")
+
+
+def migrate_database(the_plan, stdout=None):
+    with use_agency(the_plan.agency_id, the_plan.database_name):
+        call_command("migrate", interactive=False, verbosity=0, stdout=stdout)
+
+
+def write_organization(the_plan, name, time_zone, admin_email):
+    """The organization row and the first agency administrator (SPEC §3.6).
+
+    The administrator is an unbound account (accounts migration 0003): it holds the email the
+    operator named, and cannot sign in until its first verified Google sign-in binds it (#365).
+    It gets the initial Crew grant and then the Administrator grant through the operator
+    bootstrap, the same audited path as bootstrap_administrator.
+    """
+    from cya.accounts.models import Organization, User
+    from cya.authorization.roles import grant_initial_crew
+    from cya.deficiencies.severity import ensure_default_severities
+
+    with use_agency(the_plan.agency_id, the_plan.database_name):
+        with transaction.atomic():
+            organization = Organization.objects.create(
+                id=the_plan.agency_id, name=name, station_zone=time_zone
+            )
+            ensure_default_severities(organization.pk, timezone.now())
+            administrator = User.objects.create(
+                organization=organization, email=admin_email, display_name=""
+            )
+            grant_initial_crew(user=administrator, command_id=str(uuid.uuid4()))
+        call_command(
+            "bootstrap_administrator",
+            organization=str(organization.pk),
+            user=str(administrator.pk),
+            stdout=io.StringIO(),
+        )
+
+
+def create_runtime_account(the_plan, host, password, undo):
+    # No IF NOT EXISTS: an account that already exists is never adopted, and the undo is
+    # registered only once this run has created it, so it is never dropped either.
+    _execute("CREATE USER %s@%s IDENTIFIED BY %s", [the_plan.runtime_user, host, password])
+    undo.push("runtime account", lambda: drop_runtime_account(the_plan, host))
+
+
+def drop_runtime_account(the_plan, host):
+    _execute("DROP USER IF EXISTS %s@%s", [the_plan.runtime_user, host])
+
+
+def grant_runtime_privileges(the_plan, host):
+    """Install the table grants; return the append-only tables present."""
+    with use_agency(the_plan.agency_id, the_plan.database_name):
+        with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+            statements, present = grant_statements(
+                cursor, database=the_plan.physical_name, user=the_plan.runtime_user, host=host
+            )
+            for sql in statements:
+                cursor.execute(sql)
+    return present
+
+
+def check_declared_grants(the_plan, host, present):
+    """As the schema owner: the account's grants and the PUBLIC role's name no other database."""
+    with _routing_cursor() as cursor:
+        cursor.execute("SHOW GRANTS FOR %s@%s", [the_plan.runtime_user, host])
+        lines = [row[0] for row in cursor.fetchall()]
+        try:
+            validate_runtime_grants(lines, database=the_plan.physical_name, required_tables=present)
+        except ValueError as error:
+            raise RuntimeReachesOtherDatabase(
+                "the runtime account's grants are too broad"
+            ) from error
+        try:
+            cursor.execute("SHOW GRANTS FOR PUBLIC")
+            public = [row[0] for row in cursor.fetchall()]
+        except DatabaseError as error:
+            if error.args and error.args[0] == NO_SUCH_GRANT:
+                public = []
+            else:
+                raise
+    if any(not re.fullmatch(r"GRANT USAGE ON \*\.\* TO PUBLIC", line) for line in public):
+        raise RuntimeReachesOtherDatabase("the PUBLIC role holds privileges every account inherits")
+
+
+def _runtime_connection(the_plan, password):
+    settings_dict = copy.deepcopy(connections.settings[DEFAULT_DB_ALIAS])
+    settings_dict.update(NAME=the_plan.physical_name, USER=the_plan.runtime_user, PASSWORD=password)
+    return load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, DEFAULT_DB_ALIAS)
+
+
+def check_effective_access(the_plan, password, present):
+    """As the new runtime login: its grants pass, and it can see no database but its own.
+
+    SHOW DATABASES lists every database the login holds any privilege on, however it holds it:
+    directly, through a wildcard pattern, a role, PUBLIC or a global grant.
+    """
+    wrapper = _runtime_connection(the_plan, password)
+    try:
+        with wrapper.cursor() as cursor:
+            cursor.execute("SELECT CURRENT_USER()")
+            (current,) = cursor.fetchone()
+            if current.rpartition("@")[0] != the_plan.runtime_user:
+                raise RuntimeReachesOtherDatabase("connected as a different account")
+            try:
+                check_runtime_connection(
+                    database=the_plan.physical_name, cursor=cursor, required_tables=present
+                )
+            except ValueError as error:
+                raise RuntimeReachesOtherDatabase(
+                    "the runtime login's grants are too broad"
+                ) from error
+            cursor.execute("SHOW DATABASES")
+            visible = {row[0] for row in cursor.fetchall()}
+    finally:
+        wrapper.close()
+    if visible - {"information_schema", the_plan.physical_name}:
+        raise RuntimeReachesOtherDatabase("the runtime account can see another database")
+
+
+def write_credentials(the_plan, password, undo):
+    """Create the credentials file exclusively, owned by the service user, mode 0600."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(the_plan.credentials_path, flags, 0o600)
+    undo.push("credentials file", lambda: os.unlink(the_plan.credentials_path))
+    try:
+        os.fchmod(descriptor, 0o600)
+        if (the_plan.owner_uid, the_plan.owner_gid) != (os.geteuid(), os.getegid()):
+            os.fchown(descriptor, the_plan.owner_uid, the_plan.owner_gid)
+        content = f"CYA_DB_USER={the_plan.runtime_user}\nCYA_DB_PASSWORD={password}\n"
+        os.write(descriptor, content.encode("ascii"))
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    status = os.lstat(the_plan.credentials_path)
+    if (
+        not stat.S_ISREG(status.st_mode)
+        or status.st_uid != the_plan.owner_uid
+        or stat.S_IMODE(status.st_mode) != 0o600
+    ):
+        raise ProvisioningRefused("the credentials file was not written as required")
+    # The application's own reader, run as the service user, must accept it.
+    if not _reads_back(the_plan, password):
+        raise ProvisioningRefused("the service user cannot read the credentials file back")
+
+
+def _credentials_match(the_plan, password):
+    try:
+        found = context.runtime_credentials(the_plan.database_name)
+    except context.AgencyCredentialsMissing:
+        return False
+    return found == (the_plan.runtime_user, password)
+
+
+def _reads_back(the_plan, password):
+    """Whether the service user's application process would accept the credentials file.
+
+    Run in this process when it is the service user. As root, run in a child process that has
+    dropped to the service user's uid, gid and groups first, so the check covers what that user
+    can actually reach: the directory's traverse permission as well as the file. The child uses
+    no database connection and leaves with os._exit, so the parent's connections are untouched.
+    """
+    if (the_plan.owner_uid, the_plan.owner_gid) == (os.geteuid(), os.getegid()):
+        return _credentials_match(the_plan, password)
+    user = pwd.getpwuid(the_plan.owner_uid).pw_name
+    child = os.fork()
+    if child == 0:  # pragma: no cover - runs in the child; its exit status is the result
+        status = 1
+        try:
+            os.initgroups(user, the_plan.owner_gid)
+            os.setgid(the_plan.owner_gid)
+            os.setuid(the_plan.owner_uid)
+            status = 0 if _credentials_match(the_plan, password) else 1
+        except BaseException:
+            status = 2
+        finally:
+            os._exit(status)
+    _pid, status = os.waitpid(child, 0)
+    return os.waitstatus_to_exitcode(status) == 0
+
+
+def register_agency(the_plan, name, synthetic):
+    with transaction.atomic(using=ROUTING_ALIAS):
+        launch_gate.check_new_agency(synthetic=synthetic)
+        Agency.objects.create(
+            id=the_plan.agency_id,
+            name=name,
+            state=Agency.ACTIVE,
+            database_name=the_plan.database_name,
+            synthetic=synthetic,
+        )
+
+
+class _ProvisionLock:
+    def __enter__(self):
+        with _routing_cursor() as cursor:
+            cursor.execute("SELECT GET_LOCK(%s, %s)", [PROVISION_LOCK, PROVISION_LOCK_TIMEOUT])
+            (got,) = cursor.fetchone()
+        if got != 1:
+            raise ProvisioningRefused("another provisioning is running")
+        return self
+
+    def __exit__(self, *exc):
+        with _routing_cursor() as cursor:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", [PROVISION_LOCK])
+
+
+def provision(request, *, agency_id=None, stdout=None):
+    """Provision one agency. Return its Plan; raise ProvisioningRefused or ProvisioningFailed."""
+    name = check_request(request)
+    the_plan = plan(request, agency_id)
+    host = request.runtime_host
+    password = secrets.token_urlsafe(32)
+    with _ProvisionLock():
+        try:
+            launch_gate.check_new_agency(synthetic=request.synthetic)
+        except launch_gate.LaunchGateClosed as error:
+            raise ProvisioningRefused(str(error)) from None
+        if os.path.lexists(the_plan.credentials_path):
+            raise ProvisioningRefused("a credentials file for this database already exists")
+        undo = _Undo()
+        step = "start"
+        try:
+            step = "create database"
+            create_database(the_plan, undo)
+            step = "migrate"
+            migrate_database(the_plan, stdout)
+            step = "organization"
+            write_organization(the_plan, name, request.time_zone, request.admin_email)
+            step = "runtime account"
+            create_runtime_account(the_plan, host, password, undo)
+            step = "grants"
+            present = grant_runtime_privileges(the_plan, host)
+            step = "declared grants check"
+            check_declared_grants(the_plan, host, present)
+            step = "effective access check"
+            check_effective_access(the_plan, password, present)
+            step = "credentials file"
+            write_credentials(the_plan, password, undo)
+            step = "routing entry"
+            register_agency(the_plan, name, request.synthetic)
+        except BaseException as error:
+            leftovers = undo.run()
+            raise ProvisioningFailed(step, error, leftovers) from None
+    return the_plan

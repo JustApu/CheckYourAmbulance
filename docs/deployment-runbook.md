@@ -174,7 +174,8 @@ first and involve the owner; do not retain a compromised signing key for comfort
 
 ### Agency runtime credentials (SPEC 9.0.0 TEN-10, issue #363)
 
-Not in use until agencies are provisioned (#364) and the synthetic database is moved (#371). Each
+Not in use until the synthetic database is moved (#371). `manage.py provision_agency` writes
+these files for new agencies (see [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364)). Each
 agency database has its own runtime account, so the application reads that account's login per
 agency instead of from `runtime.env`. Set `CYA_AGENCY_CREDENTIALS_DIR` in the runtime environment
 file to a directory such as `/etc/check-your-ambulance/agencies`. For each agency database, put
@@ -190,6 +191,62 @@ lines, `CYA_DB_USER=<account>` and `CYA_DB_PASSWORD=<password>`.
   other than those two keys (`cya.routing.context.runtime_credentials`).
 - **Separation:** the schema-owner environment keeps its single login, used only for migrations.
   Credentials never go in the routing database.
+
+### Provisioning an agency (SPEC 9.0.0 TEN-10, issue #364)
+
+`manage.py provision_agency` creates a new agency. It runs only with `CYA_DATABASE_ROLE=schema_owner`,
+from the protected maintenance environment, never from the web interface. In order, it:
+
+1. refuses the agency if the launch gate is closed (#372) and another production agency that is not
+   closed exists, so suspended agencies still count. Synthetic agencies never count. The gate is the code constant
+   `cya.routing.launch_gate.MULTI_AGENCY_GATE_PASSED`; it opens only through a reviewed change;
+2. creates the database `cyaa<32 hex>` with `utf8mb4_unicode_ci`, and refuses one that already exists;
+3. runs its migrations;
+4. writes its one organization row, whose id is the agency id, and the first agency
+   administrator as an **unbound** account: it holds the email you name and cannot sign in until
+   its first verified sign-in binds it (#365);
+5. creates the agency's own runtime account `cyar<32 hex>@<runtime host>`, refusing one that
+   already exists, with table grants on that database only;
+6. checks that the account reaches no other database, both from its grants (and the `PUBLIC`
+   role's) and by logging in as it: `SHOW DATABASES` must list only its own database;
+7. writes its credentials file `<database name>.env` in `CYA_AGENCY_CREDENTIALS_DIR`, owned by the
+   service user, mode `0600`, created exclusively, then reads it back **as the service user**
+   with the application's own reader;
+8. writes the routing entry last, so the application never sees a partial agency.
+
+One provisioning runs at a time (a MariaDB named lock). If any step fails, everything the run
+created is removed in reverse and the command says so. A database or account that already
+existed is never adopted or dropped. If cleanup itself fails, the command names what is left;
+remove those by hand before retrying. Errors are reported by type only, never with their text.
+
+**Before the first run:**
+- **Schema-owner privileges.** Beyond what migrations need, the schema owner needs:
+  - on `` `cyaa%`.* ``, the privileges its migrations use on the existing database, plus
+    `GRANT OPTION`, so it can create agency databases and grant the runtime tables. `%` is
+    intended here: TEN-4 names are `cyaa` and 32 hex characters, with no `_`;
+  - global `CREATE USER`, to create, and on failure drop, the runtime account;
+  - read access to the `mysql` system tables that `SHOW GRANTS FOR` another account requires.
+
+  CI runs these tests as MariaDB `root`. This narrower set has not yet been rehearsed on a host,
+  so record the exact grants used the first time.
+- **Credentials directory.** It is owned by `root`, not writable by group or others, and the
+  service user must be able to traverse it. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
+  Provisioning refuses if the service user cannot read the file back.
+- **As root, name the service user** with `--service-user <service user>`. Root is refused
+  without it, and the service user may not be root. Run as the service user itself, the option
+  is not needed.
+
+**Run it.** Dry run first; it checks the request, the names and the launch gate, and writes nothing:
+
+```sh
+local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-zone <IANA zone> \
+    --runtime-host <host the application connects from> --admin-email <administrator email> \
+    --service-user <service user> --dry-run
+```
+
+Then run the same command without `--dry-run`. It prints the agency id, database and runtime
+account. A synthetic test agency takes `--synthetic`, and its name must start with
+"Synthetic test agency"; a production agency's name must not.
 
 ## Database setup and migrations
 

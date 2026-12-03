@@ -35,9 +35,12 @@ class Organization(models.Model):
 class User(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    # Identity tuple: case-sensitive, immutable after insert (migration 0002).
-    idp_issuer = models.CharField(max_length=255, db_collation="utf8mb4_bin")
-    idp_subject = models.CharField(max_length=255, db_collation="utf8mb4_bin")
+    # Identity tuple: case-sensitive. Both NULL for an unbound account, created before its first
+    # sign-in (TEN-5, §3.6), which cannot sign in. Set together exactly once, then immutable
+    # (migrations 0002 and 0003).
+    # NULL, not "", is the unbound state: the database check refuses blank identities.
+    idp_issuer = models.CharField(max_length=255, db_collation="utf8mb4_bin", null=True)  # noqa: DJ001
+    idp_subject = models.CharField(max_length=255, db_collation="utf8mb4_bin", null=True)  # noqa: DJ001
     # Attributes captured at sign-in; may change, so never used as identity.
     email = models.EmailField(max_length=254)
     display_name = models.CharField(max_length=200)
