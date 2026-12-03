@@ -6,5 +6,6 @@ Requires=mariadb.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/cya-backup-full-all
-# The cycle starts no database after 17 h (cya-backup-full-all); each takes at most 6 h.
-TimeoutStartSec=23h
+# The cycle starts no database after 17 h and stops each after 6 h 10 min at most
+# (cya-backup-full-all); this is only a backstop.
+TimeoutStartSec=23h30min

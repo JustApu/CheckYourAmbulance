@@ -192,6 +192,8 @@ if [ -n "$advance_to" ]; then
 fi
 spool=$(mktemp -d "$state/full.XXXXXX")
 trap 'rm -rf "$spool"' EXIT
+# Stopped by cya-backup-full-all's per-database deadline (SIGTERM): exit, so the spool is removed.
+trap 'exit 143' TERM
 flock 9
 # No log is shipped from here until the lock is released, so every log shipped before this
 # instant precedes $from.

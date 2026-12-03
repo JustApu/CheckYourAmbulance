@@ -1304,6 +1304,24 @@ class CycleTests(StoreCase):
         self.assertIn("succeeded=1 failed=0 skipped=3", self.summary(result))
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
 
+    def test_a_held_upload_is_stopped_at_the_database_limit(self):
+        """Codex follow-up on #401: the per-database bound covers the uploads, not only the dump.
+        The held run is stopped, leaves no spool, and the cycle goes on."""
+        result = self.cycle(
+            RCLONE_UPLOAD_BLOCK_MATCH=f"daily/full-{AGENCIES[1]}-",
+            CYA_BACKUP_DB_LIMIT="3",
+            CYA_BACKUP_DB_GRACE="2",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue((self.dir / "upload-blocked").exists())
+        self.assertIn(f"the full backup of {AGENCIES[1]} did not finish within", result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        uploaded = {key.split("-")[1] for key in self.fulls("daily")}
+        self.assertEqual(uploaded, {"cya_synthetic", AGENCIES[0], AGENCIES[2]})
+        self.assertIn("succeeded=3 failed=1", self.summary(result))
+        self.assertEqual(list(self.state.glob("full.*")), [])
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
+
     def test_no_agencies_backs_up_the_routing_database(self):
         (self.dir / "routing").write_text("")
         result = self.cycle()
@@ -1564,14 +1582,19 @@ class ConstantTests(SimpleTestCase):
         cycle = settings("cya-backup-full-all.service")
         self.assertEqual(
             (cycle["Type"], cycle["ExecStart"], cycle["Requires"], cycle["TimeoutStartSec"]),
-            ("oneshot", "/usr/local/sbin/cya-backup-full-all", "mariadb.service", "23h"),
+            ("oneshot", "/usr/local/sbin/cya-backup-full-all", "mariadb.service", "23h30min"),
         )
-        # The cycle bound: the last database starts by 17 h and ends by 23 h (its 6 h limit),
-        # before the next night's start; the unit's timeout is only a backstop.
+        # The cycle bound: the last database starts by 17 h and is stopped by 23 h 10 min (6 h,
+        # then 10 minutes' grace), inside the unit's backstop and before the next night's start.
         orchestrator = (SCRIPTS / "cya-backup-full-all").read_text()
-        self.assertIn("CYCLE_LIMIT=${CYA_BACKUP_CYCLE_LIMIT:-61200}", orchestrator)
-        self.assertEqual(61200 + 6 * HOUR, 23 * HOUR)
-        self.assertLess(23 * HOUR, DAY)
+        for line in (
+            "CYCLE_LIMIT=${CYA_BACKUP_CYCLE_LIMIT:-61200}",
+            "DB_LIMIT=${CYA_BACKUP_DB_LIMIT:-21600}",
+            "DB_GRACE=${CYA_BACKUP_DB_GRACE:-600}",
+        ):
+            self.assertIn(line, orchestrator)
+        self.assertLess(61200 + 21600 + 600, 23 * HOUR + 30 * 60)
+        self.assertLess(23 * HOUR + 30 * 60, DAY)
         self.assertFalse((SCRIPTS / "cya-backup-full.service").exists())
         for path in [*SCRIPTS.iterdir(), *(DEPLOY / "monitoring").iterdir()]:
             if path.is_file():
