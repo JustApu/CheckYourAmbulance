@@ -1193,7 +1193,7 @@ class CycleTests(StoreCase):
         # The earliest fresh log of the cycle: the routing database's, not agency c's.
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
         self.assertIn(
-            "databases=4 succeeded=4 failed=0 closed_without_database=1 "
+            "databases=4 succeeded=4 failed=0 skipped=0 closed_without_database=1 "
             "open_without_database=0 earliest=mariadb-bin.000006",
             self.summary(result),
         )
@@ -1258,7 +1258,7 @@ class CycleTests(StoreCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
         self.assertIn("mariadb-bin.000004 is not shipped yet", result.stderr)
-        later = self.run_script("cya-backup-full", "--advance", "mariadb-bin.000002")
+        later = self.run_script("cya-backup-full", "--advance", "mariadb-bin.000003")
         self.assertEqual(later.returncode, 0, later.stderr)
         self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000004\n")
 
@@ -1274,6 +1274,35 @@ class CycleTests(StoreCase):
         self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
         self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
         self.assertIn("closed_without_database=1 open_without_database=1", self.summary(result))
+
+    def test_advance_only_to_a_log_the_server_has(self):
+        """Codex review on #401: a well-formed but absent name leaves the start unchanged."""
+        for number in range(3, 7):
+            self.binlog(f"mariadb-bin.{number:06d}")
+        (self.chain_state / "binlog-from").write_text("mariadb-bin.000003\n")
+        (self.chain_state / "shipped").write_text(
+            "".join(f"{SOURCE_ID}:mariadb-bin.{n:06d}\n" for n in range(3, 7))
+        )
+        for absent in ("mariadb-bin.999999", "mariadb-bin.000002", "other-bin.000004"):
+            with self.subTest(absent):
+                result = self.run_script("cya-backup-full", "--advance", absent)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("is not one of the server's binary logs", result.stderr)
+                self.assertEqual(
+                    (self.chain_state / "binlog-from").read_text(), "mariadb-bin.000003\n"
+                )
+        moved = self.run_script("cya-backup-full", "--advance", "mariadb-bin.000005")
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000005\n")
+
+    def test_no_database_starts_past_the_cycle_limit(self):
+        result = self.cycle(CYA_BACKUP_CYCLE_LIMIT="1", DUMP_SLEEP="2")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic"])
+        for name in AGENCIES:
+            self.assertIn(f"{name} not started: the cycle is past its", result.stderr)
+        self.assertIn("succeeded=1 failed=0 skipped=3", self.summary(result))
+        self.assertEqual((self.chain_state / "binlog-from").read_text(), "mariadb-bin.000006\n")
 
     def test_no_agencies_backs_up_the_routing_database(self):
         (self.dir / "routing").write_text("")
@@ -1534,9 +1563,15 @@ class ConstantTests(SimpleTestCase):
         )
         cycle = settings("cya-backup-full-all.service")
         self.assertEqual(
-            (cycle["Type"], cycle["ExecStart"], cycle["Requires"]),
-            ("oneshot", "/usr/local/sbin/cya-backup-full-all", "mariadb.service"),
+            (cycle["Type"], cycle["ExecStart"], cycle["Requires"], cycle["TimeoutStartSec"]),
+            ("oneshot", "/usr/local/sbin/cya-backup-full-all", "mariadb.service", "23h"),
         )
+        # The cycle bound: the last database starts by 17 h and ends by 23 h (its 6 h limit),
+        # before the next night's start; the unit's timeout is only a backstop.
+        orchestrator = (SCRIPTS / "cya-backup-full-all").read_text()
+        self.assertIn("CYCLE_LIMIT=${CYA_BACKUP_CYCLE_LIMIT:-61200}", orchestrator)
+        self.assertEqual(61200 + 6 * HOUR, 23 * HOUR)
+        self.assertLess(23 * HOUR, DAY)
         self.assertFalse((SCRIPTS / "cya-backup-full.service").exists())
         for path in [*SCRIPTS.iterdir(), *(DEPLOY / "monitoring").iterdir()]:
             if path.is_file():

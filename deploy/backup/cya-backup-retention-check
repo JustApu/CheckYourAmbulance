@@ -21,7 +21,9 @@ routing database at least) fails on:
     daily/cycle-<source>-<stamp>-<uuid>.complete-<count> once all of those uploaded. A cycle is
     complete only when that count equals its .db- markers; incomplete cycles are reported, never
     trusted. The databases checked below are DATABASES plus the newest complete cycle's, so a
-    database whose backups keep failing stays expected however long the outage lasts;
+    database whose backups keep failing stays expected however long the outage lasts. The
+    newest complete cycle of any source ID is taken: a store has one active database host, so
+    one active source ID, and a retired ID's cycles are older than the new one's first;
   - a binlog/ object whose ship stamp is 29 d 15 h old or more (the prune job has missed two runs;
     the operator has until 30 days to prune by hand, as the runbook says);
   - any hidden or older version under binlog/ (a delete that hid instead of deleting);

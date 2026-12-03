@@ -35,6 +35,7 @@ case "$query" in
     [ -z "${FLUSH_ADVANCES:-}" ] || {
       n=$(cat "$STUB_DIR/current"); n=${n##*.}
       printf 'mariadb-bin.%06d\n' $((10#$n + 1)) > "$STUB_DIR/current"
+      touch "$STUB_DIR/binlogs/$(cat "$STUB_DIR/current")"
     } ;;
   "SHOW MASTER STATUS") printf '%s\t120\n' "$(cat "$STUB_DIR/current")" ;;
   "SELECT @@log_bin_basename") echo "$STUB_DIR/binlogs/mariadb-bin" ;;

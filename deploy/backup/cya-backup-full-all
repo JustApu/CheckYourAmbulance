@@ -25,12 +25,21 @@
 # invalid database, the cycle backs up what it safely can but writes no completion marker, so
 # the check keeps expecting the previous complete cycle's databases (Codex on #401).
 #
+# The whole cycle is bounded (Codex review on #401). Each database's run may take up to 6 hours
+# (cya-backup-full's FULL_LIMIT); a database is started only within CYCLE_LIMIT, 17 hours, of the
+# cycle's start, so the last one ends by 01:30, before the next night's 02:30 start, and the
+# unit's 23-hour TimeoutStartSec is only a backstop. A database not started in time is reported
+# as skipped and fails the run. A database whose backup starts more than 6 hours later than the
+# night before is also caught by the restore host's 30-hour gap check between its daily fulls.
+#
 # A database that fails is reported and the cycle goes on with the rest. The run exits 1 if any
 # database failed, a marker upload failed, a routing row named an invalid database, or the
 # routing table could not be read, so the unit's failure alerts (deploy/monitoring).
 set -euo pipefail
 [ $# -eq 0 ] || { echo "usage: cya-backup-full-all" >&2; exit 2; }
-# CYA_BACKUP_CONF and CYA_BACKUP_STATE exist only for the offline tests.
+# CYA_BACKUP_CONF, CYA_BACKUP_STATE and CYA_BACKUP_CYCLE_LIMIT exist only for the offline tests.
+CYCLE_LIMIT=${CYA_BACKUP_CYCLE_LIMIT:-61200}
+started=$(date +%s)
 conf=${CYA_BACKUP_CONF:-/etc/check-your-ambulance/backup}
 state=${CYA_BACKUP_STATE:-/var/lib/cya-backup}
 here=$(dirname "$0")
@@ -118,9 +127,13 @@ if [ "${STORE_TYPE:-ssh}" = rclone ]; then
   rm -f "$cycle/empty"
 fi
 
-ok=0 bad=0
+ok=0 bad=0 skipped=0
 for name in "${databases[@]}"; do
-  if CYA_BACKUP_CYCLE=$cycle bash "$here/cya-backup-full" "$name"; then
+  if (($(date +%s) - started >= CYCLE_LIMIT)); then
+    echo "cya-backup-full-all: $name not started: the cycle is past its $((CYCLE_LIMIT / 3600)) h limit" >&2
+    skipped=$((skipped + 1))
+    failed=1
+  elif CYA_BACKUP_CYCLE=$cycle bash "$here/cya-backup-full" "$name"; then
     ok=$((ok + 1))
   else
     echo "cya-backup-full-all: the full backup of $name failed" >&2
@@ -141,6 +154,6 @@ if [ -n "$earliest" ]; then
 else
   echo "cya-backup-full-all: no full backup uploaded; the shipping start is unchanged" >&2
 fi
-echo "cya-backup-full-all: databases=${#databases[@]} succeeded=$ok failed=$bad" \
+echo "cya-backup-full-all: databases=${#databases[@]} succeeded=$ok failed=$bad skipped=$skipped" \
   "closed_without_database=$missing open_without_database=$absent earliest=${earliest:-none}"
 exit "$failed"

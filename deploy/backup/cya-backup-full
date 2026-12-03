@@ -179,6 +179,13 @@ exec 7>"$state/full-backup.lock"
 flock 7
 exec 9>"$state/lock"
 if [ -n "$advance_to" ]; then
+  # Only to a log the server has now: a well-formed name that is absent (a future number, or one
+  # already purged) would park shipping past every current log (Codex review on #401).
+  current_logs=$(mariadb -N -e "SHOW BINARY LOGS" | awk '{print $1}')
+  if ! grep -qxF -- "$advance_to" <<<"$current_logs"; then
+    echo "cya-backup-full: $advance_to is not one of the server's binary logs; binlog-from is unchanged" >&2
+    exit 1
+  fi
   advance_start "$advance_to"
   echo "cya-backup-full: binlog-from=$next"
   exit 0
