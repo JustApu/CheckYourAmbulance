@@ -8,6 +8,7 @@ database-level grants (see cya.routing.provisioning.grant_database for those).
 """
 
 from cya.core.audit_schema import inspect_audit_guards
+from tools.audit_enforcement import quote_identifier
 from tools.audit_grants import feature_table_grants, quote_sql_string, runtime_grants
 from tools.audit_runtime_verify import (
     ROUTING_RUNTIME_PRIVILEGES,
@@ -17,7 +18,11 @@ from tools.audit_runtime_verify import (
 
 
 def grant_statements(cursor, *, database, user, host):
-    """The GRANT statements for the database the cursor is using, and the A tables present."""
+    """The GRANT statements for the database the cursor is using, and the A tables present.
+
+    Raises ValueError, before reading anything, when the database name is not a safe identifier.
+    """
+    db = quote_identifier(database)
     present = inspect_audit_guards(cursor)
     statements = runtime_grants(
         database=database,
@@ -34,11 +39,11 @@ def grant_statements(cursor, *, database, user, host):
     )
     account = quote_sql_string(user) + "@" + quote_sql_string(host)
     statements += [
-        f"GRANT SELECT ON `{database}`.`organization` TO {account}",
-        f"GRANT SELECT, INSERT, UPDATE ON `{database}`.`user` TO {account}",
+        f"GRANT SELECT ON {db}.`organization` TO {account}",
+        f"GRANT SELECT, INSERT, UPDATE ON {db}.`user` TO {account}",
     ]
     if "schedule_rule" in tables:
-        statements.append(f"GRANT SELECT, INSERT ON `{database}`.`schedule_rule` TO {account}")
+        statements.append(f"GRANT SELECT, INSERT ON {db}.`schedule_rule` TO {account}")
     return statements, present
 
 
@@ -46,12 +51,14 @@ def routing_grant_statements(*, database, user, host):
     """The GRANT statements of the routing runtime login (ROUTING_RUNTIME_PRIVILEGES).
 
     An agency's runtime account (cyar + 32 hex, TEN-10) is refused: one login never serves both.
+    A database name that is not a safe identifier raises ValueError.
     """
     if is_agency_runtime_account(user):
         raise ValueError("an agency's runtime account cannot be the routing login")
+    db = quote_identifier(database)
     account = quote_sql_string(user) + "@" + quote_sql_string(host)
     return [
-        f"GRANT {', '.join(sorted(privileges))} ON `{database}`.`{table}` TO {account}"
+        f"GRANT {', '.join(sorted(privileges))} ON {db}.{quote_identifier(table)} TO {account}"
         for table, privileges in sorted(ROUTING_RUNTIME_PRIVILEGES.items())
     ]
 

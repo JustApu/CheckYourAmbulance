@@ -20,7 +20,11 @@ from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 
-from cya.core.runtime_grants import check_runtime_privileges, routing_grant_statements
+from cya.core.runtime_grants import (
+    check_runtime_privileges,
+    grant_statements,
+    routing_grant_statements,
+)
 from cya.routing import context, names, schema
 from cya.routing.context import (
     AGENCY,
@@ -52,6 +56,29 @@ class RoutingGrantStatementTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             routing_grant_statements(database="cya_routing", user=AGENCY_LOGIN, host="localhost")
 
+    def test_a_malformed_database_name_is_refused(self):
+        """Codex review 4779426187: the configured name never reaches SQL unvalidated."""
+        for database in MALFORMED_NAMES:
+            with self.subTest(database=database), self.assertRaises(ValueError):
+                routing_grant_statements(database=database, user="cya_web", host="localhost")
+
+    def test_the_agency_helper_refuses_a_malformed_database_name_before_reading(self):
+        cursor = mock.Mock()
+        for database in MALFORMED_NAMES:
+            with self.subTest(database=database), self.assertRaises(ValueError):
+                grant_statements(cursor, database=database, user="cya_web", host="localhost")
+        cursor.execute.assert_not_called()
+
+
+MALFORMED_NAMES = (
+    "cya`routing",
+    "cya_routing`.`x` TO 'a'@'%' -- ",
+    "cya-routing",
+    "cya routing",
+    "1cya",
+    "",
+    None,
+)
 
 AGENCY_LOGIN = "cyar" + "0123456789abcdef" * 2
 AGENCY_DB = "cyaa" + "0123456789abcdef" * 2
