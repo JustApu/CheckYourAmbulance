@@ -200,8 +200,8 @@ the management commands below.
    Preview and apply grants (replace the placeholders):
 
    ```sh
-   local/venv/bin/python manage.py audit_runtime_grants --user <runtime-user> --host <account-host> --dry-run
-   local/venv/bin/python manage.py audit_runtime_grants --user <runtime-user> --host <account-host>
+   local/venv/bin/python manage.py for_agencies --agency <agency id> -- audit_runtime_grants --user <runtime-user> --host <account-host> --dry-run
+   local/venv/bin/python manage.py for_agencies --agency <agency id> -- audit_runtime_grants --user <runtime-user> --host <account-host>
    ```
 
    The preview reads schema/grants and prints SQL; it changes neither data nor
@@ -213,8 +213,8 @@ the management commands below.
    their separate operational record; no atomic application-audit claim is made.
 
    With the routing database (SPEC 9.0.0 §17.9) these grants are an agency
-   database's: run the command for an agency through `for_agencies --agency <id>
-   -- audit_runtime_grants …`; with no agency selected it refuses. The
+   database's, so the command runs for one agency through `for_agencies`; with
+   no agency selected it refuses. The
    application's own login, `CYA_DB_USER`, connects to the routing database
    and gets only `SELECT` on `routing_agency`, installed with
    `audit_runtime_grants --routing --user <routing-user> --host <account-host>`

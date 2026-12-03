@@ -877,7 +877,7 @@ The RPO is 15 minutes, RTO 24 hours; provider snapshots alone do not prove eithe
 2. **If none of its operations is present,** run `migrate` again.
 3. **If some are present,** don't rerun blindly and don't fake it. Recover that migration operation by operation: finish or undo the remaining operations as the migration and its release notes describe, then rerun. Ask for review when unsure. A migration's own checks may refuse to run on a partly changed schema, which is intended.
 4. **Fake only when every operation is confirmed present** (`migrate <app> <migration> --fake`), then run `migrate` again.
-5. **When it completes,** run the usual post-migration checks: `migrate --check`, `verify_audit_schema`, runtime grants, `verify_audit_runtime`.
+5. **When it completes,** run the usual post-migration checks: `migrate --check`, `verify_audit_schema`, runtime grants for the routing login and each agency, then `verify_audit_runtime` and `for_agencies --all-agencies -- verify_audit_runtime` (see [Database setup and migrations](#database-setup-and-migrations)).
 
 **What was tested.** This covers only the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) chain (`cya_checks 0024`, `0025`, `cya_core 0007`), on 2026-11-30, on a throwaway database (MariaDB 10.11, synthetic schema). `0024` drops its keys and indexes in **one** `ALTER TABLE` statement, and `0025` and `cya_core 0007` change no SQL, so each of these is applied whole or not at all.
 - Nine `migrate` runs were killed with `kill -9` at different moments. They had applied none, two or all three migrations. Each rerun completed, and `migrate --check` and `verify_audit_schema` were clean.
@@ -888,7 +888,7 @@ Other migrations need their own check before release.
 **Running the previous release on the new schema.** Reverting code without reversing the schema is the normal rollback. The release notes must say whether the previous release runs on the new schema. For the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) migrations (`cya_checks 0024`, `0025`, `cya_core 0007`), the previous release `34ba743` was checked on the new schema (2026-11-30, throwaway database on MariaDB 10.11): `check`, `migrate --check` and `verify_audit_schema` were clean, and its check-save and obligation-link tests passed (64 tests).
 
 **Release step: vehicle activity baseline** ([issue #130](https://github.com/JustApu/CheckYourAmbulance/issues/130) part 2). The release that adds `vehicle_activity_event` needs one extra step, run before traffic reopens:
-1. Apply the migration plan and install the runtime grants as usual.
+1. Apply the migration plan and install the runtime grants as usual (each agency's through `for_agencies`, see [Database setup and migrations](#database-setup-and-migrations)).
 2. In the protected runtime environment, record each existing vehicle's current active flag as its activity baseline:
 
    ```sh
@@ -929,7 +929,7 @@ Run only one live copy at a time. The application, its timers and the alert chec
 1. Announce the outage and the paper procedure ([issue #9](https://github.com/JustApu/CheckYourAmbulance/issues/9)). Pick a time with no inspection in progress.
 2. **Old host:** stop and disable the application and **every** timer (application jobs, backups, alert checks, relay export). Leave MariaDB running.
 3. **Final copy:** take a consistent dump with writes stopped (`mariadb-dump --single-transaction --routines --triggers --events --hex-blob` of the application database). Record table counts and `CHECKSUM TABLE` for the audit and check tables. Copy the dump to the new host over SSH, load it into a fresh database, and compare the counts and checksums. A run of the full backup plus log shipping followed by `cya-restore` to the stop instant also works, and tests the recovery path as well.
-4. **New host:** install runtime grants and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
+4. **New host:** install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
 5. **Switch the name:** change the A/AAAA records to the new address. Point the hosted uptime monitor and the probe host at the new address if they use it directly.
 6. **Start on the new host only:** the application, then the timers. For the rclone backup store, set a new `BACKUP_SOURCE_ID` (a new binary-log history) and run the first full backup at once, so log shipping has a chain to follow.
 7. **Verify from outside:** HTTPS with a valid chain, port 80 serving only ACME challenges, a real sign-in, an application write, `cya-alerts send-test` delivered to the operator and deputy, an application notice delivered with SPF, DKIM and DMARC passing, `certbot renew --dry-run --run-deploy-hooks` succeeding on the new host (if it fails, fix the account or re-issue before the certificate's renewal window), and a successful backup and log-shipping run. Repeat the network exposure checks (listeners, IPv4 and IPv6 firewall, key-only SSH, fail2ban).
@@ -1035,9 +1035,12 @@ later one.
      and `item_requirement_map`;
    - `deficiency_place` and `deficiency_requirement_map`.
 
-   Run `audit_runtime_grants --user … --host … --dry-run`, then apply it. Then run
-   `verify_audit_runtime`, `check --fail-level WARNING` and `check --deploy`, with fresh runtime
-   connections, as in [Database setup and migrations](#database-setup-and-migrations).
+   These tables are in each agency's database, so install them for each agency's runtime
+   account: `for_agencies --agency <id> -- audit_runtime_grants --user <agency account> --host
+   <account host> --dry-run`, then the same without `--dry-run`, once per agency. Then run
+   `verify_audit_runtime` (the routing login), `for_agencies --all-agencies --
+   verify_audit_runtime` (every agency), `check --fail-level WARNING` and `check --deploy`, with
+   fresh runtime connections, as in [Database setup and migrations](#database-setup-and-migrations).
 5. **Settle the sessions** (post-deploy check 3) before reopening traffic.
 6. **Reopen traffic and the jobs.** The release works before the cutover: checklist rows,
    obligations and checks keep their per-item behaviour until it runs.
@@ -1052,7 +1055,7 @@ Run each of these first. Each one writes nothing.
 | Command | What it reports | Run it |
 |---|---|---|
 | `manage.py migrate --plan` | The migrations that would apply. It is not a rehearsal. | Before step 3. |
-| `manage.py audit_runtime_grants --user <account> --host <account host> --dry-run` | The grants that are missing for the new tables. | Step 4. |
+| `manage.py for_agencies --agency <id> -- audit_runtime_grants --user <agency account> --host <account host> --dry-run` | The grants that agency's runtime account is missing for the new tables. | Step 4, once per agency. |
 | `manage.py close_inactive_sessions --dry-run [--limit N]` | One `due session=<id> ends_at=<instant>` line per session at or past its end instant, earliest first, then `due=N`. `--limit` defaults to 200. This command exists only from this release on. | After step 3, before the real run. |
 | `manage.py migrate_item_requirements --organization <org-uuid> --actor-user-id <administrator-uuid> --dry-run` | What the cutover would create (`requirements`, `requirement versions`, `mapped item rows`, `kit content rows`, `ambiguous deficiencies`, `placed deficiencies`). It prints a `problem:` line for each refusal and a `place needed:` line for each deficiency on an item kept in more than one place, saying whether its place is recorded. It exits nonzero if any problem would refuse the run. | Before the cutover. Repeat until it is clean. |
 | `manage.py generate_obligations --organization <org-uuid> --dry-run` | What the next generation would write. After the cutover, rows outside kits are owed per item requirement. | After the cutover. |
@@ -1178,7 +1181,7 @@ migrations. Reversal on a populated database has not been rehearsed.
 ### Post-deploy checks
 
 1. `verify_audit_schema` (schema owner), then `verify_audit_runtime`,
-   `check --fail-level WARNING` and `check --deploy` (runtime), as in
+   `for_agencies --all-agencies -- verify_audit_runtime`, `check --fail-level WARNING` and `check --deploy` (runtime), as in
    [Database setup and migrations](#database-setup-and-migrations). All are clean, except that
    `check --deploy` still reports `security.W005` and `security.W021` while HSTS subdomains and
    preload are off. Any other warning must be resolved.
@@ -1431,7 +1434,7 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
 3. **Verify** before anything uses the restored database:
    - **Definers and setting:** every trigger's DEFINER exists, and `log_bin_trust_function_creators=1` is set.
    - **Schema owner:** run `migrate --check` and `verify_audit_schema`.
-   - **Runtime:** install runtime grants for a distinct runtime account, then run `verify_audit_runtime` and `check --fail-level WARNING`.
+   - **Runtime:** install runtime grants for distinct runtime accounts (the routing login with `--routing`, and the restored agency's account through `for_agencies --agency <id>`), then run `verify_audit_runtime`, `for_agencies --agency <id> -- verify_audit_runtime` and `check --fail-level WARNING`.
    - **Guards:** the runtime account is refused (1142), and the schema owner is refused (1644, append-only), for UPDATE and DELETE on audit and check tables.
    - **Projection:** run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison); retain successful replay verification. `--dry-run` compares without writing and also replays the events; it took 48.6 minutes for 129,000 obligations on a 4 vCPU host and prints nothing until it ends ([measured](#backup-and-restore-rehearsal-evidence-2026-11-09-utc)).
    - **Writes:** a new application write succeeds.
