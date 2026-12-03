@@ -708,14 +708,17 @@ class StoreCheckTests(HealthyStore):
         self.assert_fails(self.check(), "numbers were reused")
 
     def test_a_reused_source_id_past_the_old_highest_number_fails(self):
-        # Codex finding on #390: once a new history under the same source ID has passed the old
-        # highest number, the newest copy of every number rises again, and the old first full's
-        # marker (000100) matches the new history's 000100.
+        # Codex findings on #390: once a new history under the same source ID has passed the old
+        # highest number, the newest copy of every number rises again; and the new history's
+        # 000100 ships after the old first full began, so matching the marker (000100) by ship
+        # time alone accepts it. Fails closed: a number may repeat only as a retry, next to its
+        # first copy in ship order.
         first = NOW - 2 * DAY - HOUR
         reset = NOW - 14 * HOUR
         old = list(enumerate(ship_times(first + 600, reset, HOUR), 100))
         new = list(enumerate(range(reset + 300, NOW, 300), 1))
-        self.assertGreater(new[-1][0], old[-1][0])
+        self.assertGreater(new[-1][0], old[-1][0])  # past the old maximum
+        self.assertGreater(dict(new)[100], first)  # the new 000100 ships after the old full
         logs = old + new
         for number, seconds in logs:
             self.put("binlog/" + log_name(number, seconds))
