@@ -1,7 +1,8 @@
 """The routing database in the runtime role (SPEC 9.0.0 §17.9, §17.7 item 1; issue #371).
 
 The application's routing login holds SELECT on routing_agency, and SELECT and INSERT on the
-append-only routing_audit_event (issue #368), and nothing else. The database
+append-only routing audit tables (routing_audit_event, routing_audit_outbox and
+routing_audit_delivery; issue #368), and nothing else. The database
 tests create disposable accounts and grants, so they need a disposable DBA principal: CI opts in
 with CYA_DB_SECURITY_TESTS=1, as for cya.tests.test_audit_runtime_db.
 """
@@ -52,7 +53,11 @@ class RoutingGrantStatementTests(SimpleTestCase):
             routing_grant_statements(database="cya_routing", user="cya_web", host="localhost"),
             [
                 "GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_delivery` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_event` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_outbox` "
                 "TO 'cya_web'@'localhost'",
             ],
         )
@@ -239,7 +244,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
     def grant_routing(self):
         """Every privilege the routing login must hold (ROUTING_RUNTIME_PRIVILEGES)."""
         self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
-        self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_audit_event` TO {account}")
+        for table in ("routing_audit_event", "routing_audit_outbox", "routing_audit_delivery"):
+            self.grant(f"GRANT SELECT, INSERT ON `{{db}}`.`{table}` TO {{account}}")
 
     def grants(self):
         return sorted(row[0] for row in self.sql("SHOW GRANTS FOR %s@%s", [self.username, HOST]))
@@ -283,8 +289,15 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             granted,
             [
                 f"GRANT SELECT ON `{self.database}`.`routing_agency` TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT ON `{self.database}`.`routing_audit_event` "
-                f"TO `{self.username}`@`{HOST}`",
+                *(
+                    f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
+                    f"TO `{self.username}`@`{HOST}`"
+                    for table in (
+                        "routing_audit_delivery",
+                        "routing_audit_event",
+                        "routing_audit_outbox",
+                    )
+                ),
             ],
         )
         with self.routing_as_runtime() as wrapper:
@@ -435,7 +448,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 host=HOST,
                 stdout=io.StringIO(),
             )
-        self.assertEqual(len(self.grants()), 3)
+        self.assertEqual(len(self.grants()), 5)
 
     def test_installing_refuses_an_account_with_other_powers_and_grants_nothing(self):
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")

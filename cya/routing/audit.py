@@ -15,8 +15,10 @@ the original; never INSERT IGNORE). A different request reusing the operation id
         )
 
 An exception anywhere rolls back the event and the change together. An event that affects an
-agency is also delivered to that agency's own audit log; that delivery (the outbox) is #368's
-second part, and until it exists record_change refuses an agency.
+agency (agency=<id>) also gets an outbox row in the same transaction, after the change. The
+delivery job (cya.routing.audit_delivery) later copies it into that agency's own audit log as the
+row agency_audit_row builds; record_change refuses an agency event that the agency's audit_event
+guards would reject, so every queued row can be delivered.
 """
 
 import hashlib
@@ -30,10 +32,22 @@ from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import RoutingAuditEvent
+from cya.routing.models import RoutingAuditEvent, RoutingAuditOutbox
 
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,99}")
 TARGET_TYPE = re.compile(r"[a-z][a-z0-9_]{0,99}")
+
+# What an agency's audit_event accepts (cya_core 0004): its outcomes, its UUIDs (a version and an
+# RFC variant), and its snapshot size. An agency event outside these is refused when recorded.
+AGENCY_OUTCOMES = frozenset({"SUCCEEDED", "DENIED", "FAILED", "OUTCOME_UNKNOWN"})
+AGENCY_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+AGENCY_SNAPSHOT_BYTES = 262144
+# How the agency's audit log names the routing audit delivery (its service_identity and job_key).
+SERVICE_IDENTITY = "routing-audit"
+
+
+class NotDeliverable(ValueError):
+    """The agency's audit log would refuse this event's copy, so it is not recorded."""
 
 
 class OperationConflict(ValueError):
@@ -106,6 +120,67 @@ def request_digest(*, actor, action, target, agency, new, outcome, reason_code):
     return hashlib.sha256(_canonical(payload).encode()).hexdigest()
 
 
+def agency_audit_row(event):
+    """The agency audit_event row that copies this routing event, as column values.
+
+    Deterministic, so a retry or a reconciliation rebuilds the same row and compares it with any
+    row already there (issue #368, plan revision 4). The row's id is the event's id; it is
+    attributed to the delivery (service_identity, job_key), not to an agency user, and its target is
+    the agency's organization, the one target the agency can name for a routing change. Who acted
+    and on which routing target are kept in new_snapshot, with the requested state.
+    """
+    target = (
+        {"type": event.target_type, "id": event.target_id}
+        if event.target_type is not None
+        else None
+    )
+    new_values = {
+        "actor": {"kind": event.actor_kind, "id": event.actor_id, "label": event.actor_label},
+        "target": target,
+        "state": event.new_snapshot,
+    }
+    prior = event.prior_snapshot
+    return {
+        "id": event.id,
+        "organization_id": event.agency_id,
+        "command_id": None,
+        "request_attempt_id": event.operation_id,
+        "actor_user_id": None,
+        "service_identity": SERVICE_IDENTITY,
+        "job_key": f"{SERVICE_IDENTITY}:{event.operation_id}",
+        "roles_at_time": [],
+        "action": event.action,
+        "target_type": "ORGANIZATION",
+        "target_id": event.agency_id,
+        "recorded_at": event.recorded_at,
+        "correlation_id": event.correlation_id,
+        "outcome": event.outcome,
+        "reason_code": event.reason_code,
+        "prior_snapshot": None
+        if prior is None
+        else {"schema_version": 1, "values": {"state": prior}},
+        "new_snapshot": {"schema_version": 1, "values": new_values},
+    }
+
+
+def _require_deliverable(event):
+    """Raise NotDeliverable unless the agency's audit_event guards accept the event's copy."""
+    if event.outcome not in AGENCY_OUTCOMES:
+        raise NotDeliverable("an agency event's outcome is SUCCEEDED, DENIED, FAILED or UNKNOWN")
+    if event.outcome != "SUCCEEDED" and event.reason_code is None:
+        raise NotDeliverable("an agency event that did not succeed needs a reason code")
+    for value in (event.operation_id, event.correlation_id, event.agency_id):
+        if not AGENCY_UUID.fullmatch(value):
+            raise NotDeliverable("an agency event's ids are versioned RFC 4122 UUIDs")
+    row = agency_audit_row(event)
+    for column in ("prior_snapshot", "new_snapshot"):
+        # As the JSON field stores it (json.dumps with its default separators).
+        if row[column] is not None and len(json.dumps(row[column]).encode()) > (
+            AGENCY_SNAPSHOT_BYTES
+        ):
+            raise NotDeliverable("an agency event's snapshot is too large for its audit log")
+
+
 def _duplicate_operation(error):
     # Only the operation key arbitrates a retry; any other duplicate is an ordinary failure.
     return (
@@ -143,7 +218,7 @@ def record_change(
     if not connections[ROUTING_ALIAS].in_atomic_block:
         raise RuntimeError("record_change runs inside the caller's routing transaction")
     if agency is not None:
-        raise ValueError("agency events need the routing audit outbox (issue #368, part B)")
+        agency = _uuid(agency)
     operation_id = _uuid(operation_id)
     correlation_id = _uuid(correlation_id) if correlation_id is not None else new_id()
     if not isinstance(actor, RoutingActor):
@@ -185,6 +260,8 @@ def record_change(
         prior_snapshot=prior,
         new_snapshot=new,
     )
+    if agency is not None:
+        _require_deliverable(event)
     try:
         # A savepoint, so that a duplicate key leaves the caller's transaction usable. A
         # concurrent identical request waits here on the unique key until the first commits.
@@ -199,4 +276,9 @@ def record_change(
         return Recorded(original, replayed=True)
     if apply is not None:
         apply()
+    if agency is not None:
+        # In the same transaction as the event and the change: all three commit, or none.
+        RoutingAuditOutbox(event=event, agency_id=agency, created_at=event.recorded_at).save(
+            using=ROUTING_ALIAS
+        )
     return Recorded(event, replayed=False)

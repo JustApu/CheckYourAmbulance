@@ -20,7 +20,9 @@ MUTABLE = frozenset(
 # agency database, and an agency's tables never appear in it. routing_audit_event is the routing
 # audit log (TEN-9; issue #368); routing_agency is the agency register, changed only by operator
 # commands in the schema-owner role.
-ROUTING_APPEND_ONLY = frozenset({"routing_audit_event"})
+ROUTING_APPEND_ONLY = frozenset(
+    {"routing_audit_event", "routing_audit_outbox", "routing_audit_delivery"}
+)
 ROUTING_MUTABLE = frozenset({"routing_agency"})
 
 # M classification includes immutable creation headers as well as updateable rows.

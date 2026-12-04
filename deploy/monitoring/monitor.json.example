@@ -19,6 +19,7 @@
     "cya-notify-delivery.service",
     "cya-notify-overdue.service",
     "cya-notify-check-due.service",
+    "cya-routing-audit.service",
     "cya-backup-full-all.service",
     "cya-backup-binlog.service",
     "cya-binlog-prune.service",
