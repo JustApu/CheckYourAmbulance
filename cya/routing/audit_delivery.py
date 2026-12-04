@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
-from django.db.models import Min
+from django.db.models import Max, Min
 from django.utils import timezone
 
 from cya.core.models import AuditEvent
@@ -131,15 +131,34 @@ def pending(agency_id, limit):
 
 
 def agencies_with_pending():
-    """[(agency id, database name)] of agencies with undelivered rows, oldest pending row first."""
-    oldest = (
+    """[(agency id, database name)] of agencies with undelivered rows, least recently served first.
+
+    "Served" is the agency's latest delivery record; an agency never delivered to comes first, and
+    ties go to the oldest pending row. So agencies take turns: one served in a run moves behind
+    those that were not, however old its remaining backlog (Codex, PR #407).
+    """
+    pending_agencies = list(
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
         .filter(delivery__isnull=True)
         .values("agency_id", "agency__database_name")
         .annotate(oldest=Min("id"))
-        .order_by("oldest")
     )
-    return [(row["agency_id"], row["agency__database_name"]) for row in oldest]
+    served = dict(
+        RoutingAuditDelivery.objects.using(ROUTING_ALIAS)
+        .filter(outbox__agency_id__in=[row["agency_id"] for row in pending_agencies])
+        .values("outbox__agency_id")
+        .annotate(last=Max("delivered_at"))
+        .values_list("outbox__agency_id", "last")
+    )
+
+    def turn(row):
+        last = served.get(row["agency_id"])
+        return (last is not None, last or 0, row["oldest"])
+
+    return [
+        (row["agency_id"], row["agency__database_name"])
+        for row in sorted(pending_agencies, key=turn)
+    ]
 
 
 def overdue(minutes, now=None):
@@ -158,11 +177,11 @@ def overdue(minutes, now=None):
 def deliver(*, limit, alert_minutes, now=None):
     """Attempt up to limit pending rows; returns a Delivery. Raises DeliveryBusy.
 
-    Agency by agency, the one with the oldest pending row first, and each agency's rows oldest
-    first. Only the rows of an agency that is available count against limit, so an agency that is
-    busy, fenced, behind or unreachable never keeps the others waiting. No agency takes more than
-    an equal share of limit (at least one row), so one with a steady backlog cannot either; an
-    agency left out of a run because the limit ran out keeps its older row and comes first in the
+    Agency by agency, least recently served first (agencies_with_pending), and each agency's rows
+    oldest first. Only the rows of an agency that is available count against limit, so an agency
+    that is busy, fenced, behind or unreachable never keeps the others waiting. No agency takes
+    more than an equal share of limit (at least one row), so one with a steady backlog cannot
+    either; when there are more agencies than the limit allows, those left out come first in the
     next run (Codex, PR #407).
     """
     result = Delivery()

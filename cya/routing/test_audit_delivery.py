@@ -137,21 +137,39 @@ class DeliverTests(DeliveryCase):
     def test_a_backlogged_agency_takes_only_its_share_of_the_limit(self):
         """An agency whose backlog is older and at least the limit does not keep another agency
         waiting (Codex, PR #407): each gets an equal share of the run."""
-        Organization.objects.create(id=TEST_AGENCY_ID, name="Agency A", station_zone="UTC")
-
-        def empty_test_agency_log():
-            # The test agency is the "default" test database: its append-only audit_event refuses
-            # the flush's DELETE.
-            with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
-                cursor.execute("TRUNCATE TABLE audit_event")
-
-        self.addCleanup(empty_test_agency_log)
+        self.use_test_agency()
         backlog = [self.record(agency=TEST_AGENCY_ID) for _ in range(4)]
         event = self.record()
         result = self.deliver(limit=2)
         self.assertEqual(result.delivered, 2)
         self.assertEqual(self.delivered(event), 1)
         self.assertEqual([self.delivered(row) for row in backlog], [1, 0, 0, 0])
+
+    def test_agencies_take_turns_when_they_outnumber_the_limit(self):
+        """With limit 1 and an older backlog that keeps growing in one agency, the other agency is
+        served in the next run, not never (Codex, PR #407): least recently served goes first."""
+        self.use_test_agency()
+        backlog = [self.record(agency=TEST_AGENCY_ID) for _ in range(2)]
+        event = self.record()
+        self.assertEqual(self.deliver(limit=1).delivered, 1)
+        self.assertEqual(self.delivered(backlog[0]), 1)  # never served before; oldest row
+        self.record(agency=TEST_AGENCY_ID)  # the backlog grows, and its next row is still older
+        self.assertEqual(self.deliver(limit=1).delivered, 1)
+        self.assertEqual(self.delivered(event), 1)
+        self.assertEqual(self.delivered(backlog[1]), 0)
+        self.assertEqual(self.deliver(limit=1).delivered, 1)
+        self.assertEqual(self.delivered(backlog[1]), 1)
+
+    def use_test_agency(self):
+        """Deliver to the test agency too. It is the "default" test database, whose append-only
+        audit_event refuses the flush's DELETE, so its log is truncated after the test."""
+        Organization.objects.create(id=TEST_AGENCY_ID, name="Agency A", station_zone="UTC")
+
+        def empty_test_agency_log():
+            with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+                cursor.execute("TRUNCATE TABLE audit_event")
+
+        self.addCleanup(empty_test_agency_log)
 
     def test_rows_are_delivered_oldest_first_up_to_the_limit(self):
         first, second = self.record(), self.record()
