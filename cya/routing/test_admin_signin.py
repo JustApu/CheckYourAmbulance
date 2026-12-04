@@ -117,6 +117,20 @@ class AdminMiddlewareTests(SimpleTestCase):
         self.assertEqual(request.session["cya_user_id"], original_user_id)
         self.assertFalse(request.session.modified)
 
+    def test_agency_only_session_is_redirected_from_protected_admin_route(self):
+        request = RequestFactory().get(
+            "/system-admin/administrators/00000000-0000-7000-8000-000000000001/deactivate/"
+        )
+        request.session = SessionStore()
+        request.session["cya_user_id"] = new_id()
+        request.session["cya_auth_time"] = int(time.time())
+        request.session[SESSION_AGENCY_KEY] = new_id()
+        response = SystemAdministratorMiddleware(
+            lambda _request: self.fail("agency identity reached the protected admin view")
+        )(request)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/system-admin/sign-in/")
+
 
 @override_settings(CYA_SYSTEM_ADMIN_DOMAIN=DOMAIN)
 class SystemAdminRoutingCase(RoutingAuditCleanup, TransactionTestCase):
