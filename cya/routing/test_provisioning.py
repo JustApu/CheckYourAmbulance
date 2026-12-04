@@ -224,7 +224,7 @@ class ProvisioningTests(TransactionTestCase):
     # Issue #392: TEN-11 as the least-privilege runtime logins.
 
     def routing_login(self):
-        """A routing runtime login with its one grant, SELECT on routing_agency."""
+        """A routing runtime login with its grants (ROUTING_RUNTIME_PRIVILEGES)."""
         login, password = "cya_test_" + uuid.uuid4().hex[:16], secrets.token_hex(24)
         self.sql("CREATE USER %s@%s IDENTIFIED BY %s", [login, HOST, password])
         self.addCleanup(self.sql, "DROP USER IF EXISTS %s@%s", [login, HOST])

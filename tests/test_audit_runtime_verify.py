@@ -81,24 +81,29 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
         self.good = [
             "GRANT USAGE ON *.* TO `cya_web`@`localhost` IDENTIFIED BY PASSWORD '*0'",
             "GRANT SELECT ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_event` TO `cya_web`@`localhost`",
         ]
 
-    def test_select_on_routing_agency_is_accepted(self):
+    def test_the_listed_privileges_are_accepted(self):
         validate_routing_runtime_grants(self.good, database="cya_routing")
 
     def test_the_agency_rules_refuse_it(self):
         with self.assertRaisesRegex(ValueError, "unclassified runtime table privilege"):
             validate_runtime_grants(self.good, database="cya_routing")
 
-    def test_a_missing_select_is_refused_unless_not_yet_required(self):
-        with self.assertRaisesRegex(ValueError, "missing required routing runtime grants"):
-            validate_routing_runtime_grants(self.good[:1], database="cya_routing")
-        validate_routing_runtime_grants(self.good[:1], database="cya_routing", require_all=False)
+    def test_a_missing_privilege_is_refused_unless_not_yet_required(self):
+        for held in (self.good[:1], self.good[:2], self.good[:1] + self.good[2:]):
+            with self.subTest(held=held):
+                with self.assertRaisesRegex(ValueError, "missing required routing runtime grants"):
+                    validate_routing_runtime_grants(held, database="cya_routing")
+                validate_routing_runtime_grants(held, database="cya_routing", require_all=False)
 
     def test_anything_else_is_refused_even_before_installation(self):
         bad = [
             "GRANT SELECT, UPDATE ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
             "GRANT INSERT ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
+            "GRANT UPDATE ON `cya_routing`.`routing_audit_event` TO `cya_web`@`localhost`",
+            "GRANT DELETE ON `cya_routing`.`routing_audit_event` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`django_migrations` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.* TO `cya_web`@`localhost`",
             "GRANT SELECT ON *.* TO `cya_web`@`localhost`",
@@ -116,11 +121,12 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                             self.good + [line], database="cya_routing", require_all=require_all
                         )
 
-    def test_every_listed_privilege_is_select_only(self):
-        # Runtime code never writes the routing database (issue #371); a write needs review here.
+    def test_the_only_write_is_an_insert_into_the_audit_log(self):
+        # Runtime code never changes routing data (issue #371); it may only append to the routing
+        # audit log (issue #368). Any other write needs review here.
         self.assertEqual(
             {table: set(names) for table, names in ROUTING_RUNTIME_PRIVILEGES.items()},
-            {"routing_agency": {"SELECT"}},
+            {"routing_agency": {"SELECT"}, "routing_audit_event": {"SELECT", "INSERT"}},
         )
 
 

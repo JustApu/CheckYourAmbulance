@@ -2,14 +2,19 @@
 
 import re
 
-from tools.audit_enforcement import APPEND_ONLY, MUTABLE, VERSIONED
+from tools.audit_enforcement import (
+    APPEND_ONLY,
+    MUTABLE,
+    ROUTING_APPEND_ONLY,
+    ROUTING_MUTABLE,
+    VERSIONED,
+)
 
 # Framework tables are not part of the domain's A/V/M contract.
 FRAMEWORK_TABLES = frozenset({"django_migrations"})
 
 
-def inspect_audit_guards(cursor):
-    """Fail closed on unclassified domain tables or missing A-table guards."""
+def _physical_tables(cursor):
     cursor.execute(
         "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
         "WHERE TABLE_SCHEMA = DATABASE()"
@@ -17,15 +22,10 @@ def inspect_audit_guards(cursor):
     objects = dict(cursor.fetchall())
     if any(kind != "BASE TABLE" for kind in objects.values()):
         raise ValueError("unclassified or unsupported non-table schema object")
-    physical = set(objects)
-    if not {"command_receipt", "audit_event"} <= physical:
-        raise ValueError("missing receipt/audit infrastructure tables")
-    declared = APPEND_ONLY | MUTABLE | VERSIONED
-    unknown = physical - declared - FRAMEWORK_TABLES
-    if unknown:
-        raise ValueError("unclassified domain tables: " + ", ".join(sorted(unknown)))
+    return set(objects)
 
-    present_append_only = physical & APPEND_ONLY
+
+def _require_append_only_triggers(cursor, tables):
     cursor.execute(
         "SELECT EVENT_OBJECT_TABLE, EVENT_MANIPULATION, ACTION_TIMING, ACTION_STATEMENT "
         "FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()"
@@ -38,12 +38,24 @@ def inspect_audit_guards(cursor):
         if " ".join(statement.split()).rstrip(";") == expected
     }
     missing = {
-        (table, operation, "BEFORE")
-        for table in present_append_only
-        for operation in ("UPDATE", "DELETE")
+        (table, operation, "BEFORE") for table in tables for operation in ("UPDATE", "DELETE")
     } - installed
     if missing:
         raise ValueError("missing append-only triggers: " + repr(sorted(missing)))
+
+
+def inspect_audit_guards(cursor):
+    """Fail closed on unclassified domain tables or missing A-table guards (agency database)."""
+    physical = _physical_tables(cursor)
+    if not {"command_receipt", "audit_event"} <= physical:
+        raise ValueError("missing receipt/audit infrastructure tables")
+    declared = APPEND_ONLY | MUTABLE | VERSIONED
+    unknown = physical - declared - FRAMEWORK_TABLES
+    if unknown:
+        raise ValueError("unclassified domain tables: " + ", ".join(sorted(unknown)))
+
+    present_append_only = physical & APPEND_ONLY
+    _require_append_only_triggers(cursor, present_append_only)
     if "schedule_rule" in physical:
         cursor.execute(
             "SELECT EVENT_MANIPULATION, ACTION_TIMING, ACTION_STATEMENT FROM information_schema.TRIGGERS "
@@ -59,6 +71,22 @@ def inspect_audit_guards(cursor):
         if frozen != {"UPDATE", "DELETE"}:
             raise ValueError("missing immutable schedule guards")
     return present_append_only
+
+
+def inspect_routing_audit_guards(cursor):
+    """The routing database's rules (SPEC 9.0.0 TEN-2, TEN-9; issue #368).
+
+    Only routing tables may exist there, each classified, and the routing audit log must exist
+    with its append-only triggers. Returns the append-only tables checked.
+    """
+    physical = _physical_tables(cursor)
+    if not ROUTING_APPEND_ONLY <= physical:
+        raise ValueError("missing routing audit tables")
+    unknown = physical - ROUTING_APPEND_ONLY - ROUTING_MUTABLE - FRAMEWORK_TABLES
+    if unknown:
+        raise ValueError("unclassified routing tables: " + ", ".join(sorted(unknown)))
+    _require_append_only_triggers(cursor, ROUTING_APPEND_ONLY)
+    return set(ROUTING_APPEND_ONLY)
 
 
 # Deliberately exempt tables from the standard command-receipt insert guard check.
