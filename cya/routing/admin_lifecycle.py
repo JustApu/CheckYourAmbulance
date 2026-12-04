@@ -65,9 +65,9 @@ def create_system_administrator(
     with _admin_change_lock(), transaction.atomic(using=ROUTING_ALIAS):
         administrators = SystemAdministrator.objects.using(ROUTING_ALIAS)
         if actor.kind == RoutingAuditEvent.SYSTEM_ADMIN:
-            active_actor = administrators.select_for_update().filter(
-                pk=actor.id, active=True
-            ).first()
+            active_actor = (
+                administrators.select_for_update().filter(pk=actor.id, active=True).first()
+            )
             if active_actor is None:
                 raise AdminLifecycleRefused("system_admin_actor_inactive")
         administrator = SystemAdministrator(id=administrator_id, email=email)

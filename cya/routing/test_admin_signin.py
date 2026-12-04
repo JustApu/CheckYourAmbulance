@@ -284,9 +284,10 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
             deactivated_at=timezone.now(),
         )
         for actor_id in (new_id(), inactive.pk):
-            with self.subTest(actor_id=actor_id), self.assertRaises(
-                AdminLifecycleRefused
-            ) as caught:
+            with (
+                self.subTest(actor_id=actor_id),
+                self.assertRaises(AdminLifecycleRefused) as caught,
+            ):
                 add_system_administrator(
                     "invite@system.example.test",
                     actor_id=actor_id,
@@ -322,7 +323,9 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
         with self.assertRaises(AdminLifecycleRefused) as caught:
             deactivate_system_administrator(last.pk, actor_id=last.pk, operation_id=new_id())
         self.assertEqual(caught.exception.args[0], "cannot_deactivate_last_system_admin")
-        self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active)
+        self.assertTrue(
+            SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active
+        )
 
     def test_deactivation_is_audited_and_keeps_another_admin_active(self):
         first = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
@@ -336,7 +339,9 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
             first.pk, actor_id=actor_id, operation_id=new_id()
         )
         self.assertFalse(result.active)
-        self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=second.pk).active)
+        self.assertTrue(
+            SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=second.pk).active
+        )
         event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(event.action, "SYSTEM_ADMIN_DEACTIVATED")
         self.assertEqual(event.actor_id, actor_id)
@@ -354,9 +359,10 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
             deactivated_at=timezone.now(),
         )
         for actor_id in (new_id(), inactive.pk):
-            with self.subTest(actor_id=actor_id), self.assertRaises(
-                AdminLifecycleRefused
-            ) as caught:
+            with (
+                self.subTest(actor_id=actor_id),
+                self.assertRaises(AdminLifecycleRefused) as caught,
+            ):
                 deactivate_system_administrator(
                     target.pk, actor_id=actor_id, operation_id=new_id()
                 )
