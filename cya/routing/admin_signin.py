@@ -86,7 +86,7 @@ def verify_identity(id_token, *, nonce, key_provider, now=None):
     )
 
 
-def _record_refusal(reason, *, operation_id, correlation_id):
+def _record_refusal(reason, *, operation_id, correlation_id, target=None):
     code = reason.upper()
     if not code.replace("_", "").isalnum():
         code = "SIGN_IN_REFUSED"
@@ -95,10 +95,11 @@ def _record_refusal(reason, *, operation_id, correlation_id):
         outcome="DENIED",
         operation_id=operation_id,
         correlation_id=correlation_id,
+        target=target,
     )
 
 
-def record_signin_attempt(reason, *, outcome="DENIED", operation_id, correlation_id):
+def record_signin_attempt(reason, *, outcome="DENIED", operation_id, correlation_id, target=None):
     if outcome not in {"DENIED", "FAILED"}:
         raise ValueError("sign-in attempt outcome must be DENIED or FAILED")
     code = reason.upper()
@@ -109,7 +110,7 @@ def record_signin_attempt(reason, *, outcome="DENIED", operation_id, correlation
             operation_id=operation_id,
             actor=RoutingActor.anonymous(),
             action="SYSTEM_ADMIN_SIGN_IN",
-            target=None,
+            target=target,
             prior=None,
             new={"reason": code},
             outcome=outcome,
@@ -148,6 +149,7 @@ def bind_or_find(identity, *, operation_id=None, correlation_id=None):
     correlation_id = correlation_id or new_id()
     refusal = None
     administrator = None
+    refusal_target = None
     with transaction.atomic(using=ROUTING_ALIAS):
         manager = SystemAdministrator.objects.using(ROUTING_ALIAS)
         administrator = (
@@ -159,47 +161,55 @@ def bind_or_find(identity, *, operation_id=None, correlation_id=None):
             candidate = manager.select_for_update().filter(email=identity.email).first()
             if candidate is None:
                 refusal = "administrator_not_invited"
-            elif candidate.issuer is not None and (
-                candidate.issuer != identity.issuer or candidate.subject != identity.subject
-            ):
-                # An email address can identify an unbound invitation once only. A bound
-                # administrator is found above by issuer and subject, never by email.
-                refusal = "identity_mismatch"
-            elif not candidate.active:
-                refusal = "administrator_inactive"
-            elif candidate.issuer == identity.issuer and candidate.subject == identity.subject:
-                # Another callback may have completed the first bind while this one waited
-                # for the email row lock.
-                administrator = candidate
             else:
-                prior = {"email": candidate.email, "issuer": None, "subject": None}
-                new = {
-                    "email": candidate.email,
-                    "issuer": identity.issuer,
-                    "subject": identity.subject,
-                }
+                refusal_target = ("system_admin", str(candidate.pk))
+                if candidate.issuer is not None and (
+                    candidate.issuer != identity.issuer or candidate.subject != identity.subject
+                ):
+                    # An email address can identify an unbound invitation once only. A bound
+                    # administrator is found above by issuer and subject, never by email.
+                    refusal = "identity_mismatch"
+                elif not candidate.active:
+                    refusal = "administrator_inactive"
+                elif candidate.issuer == identity.issuer and candidate.subject == identity.subject:
+                    # Another callback may have completed the first bind while this one waited
+                    # for the email row lock.
+                    administrator = candidate
+                else:
+                    prior = {"email": candidate.email, "issuer": None, "subject": None}
+                    new = {
+                        "email": candidate.email,
+                        "issuer": identity.issuer,
+                        "subject": identity.subject,
+                    }
 
-                def bind():
-                    candidate.issuer = identity.issuer
-                    candidate.subject = identity.subject
-                    candidate.save(update_fields=("issuer", "subject"), using=ROUTING_ALIAS)
+                    def bind():
+                        candidate.issuer = identity.issuer
+                        candidate.subject = identity.subject
+                        candidate.save(update_fields=("issuer", "subject"), using=ROUTING_ALIAS)
 
-                record_change(
-                    operation_id=operation_id,
-                    actor=RoutingActor.system_admin(str(candidate.pk)),
-                    action="SYSTEM_ADMIN_BOUND",
-                    target=("system_admin", str(candidate.pk)),
-                    prior=prior,
-                    new=new,
-                    apply=bind,
-                    correlation_id=correlation_id,
-                )
-                administrator = manager.get(pk=candidate.pk)
+                    record_change(
+                        operation_id=operation_id,
+                        actor=RoutingActor.system_admin(str(candidate.pk)),
+                        action="SYSTEM_ADMIN_BOUND",
+                        target=("system_admin", str(candidate.pk)),
+                        prior=prior,
+                        new=new,
+                        apply=bind,
+                        correlation_id=correlation_id,
+                    )
+                    administrator = manager.get(pk=candidate.pk)
         elif not administrator.active:
             refusal = "administrator_inactive"
+            refusal_target = ("system_admin", str(administrator.pk))
 
         if refusal is not None:
-            _record_refusal(refusal, operation_id=operation_id, correlation_id=correlation_id)
+            _record_refusal(
+                refusal,
+                operation_id=operation_id,
+                correlation_id=correlation_id,
+                target=refusal_target,
+            )
 
     if refusal is not None:
         raise SystemAdminSignInRefused(refusal)
