@@ -85,6 +85,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_outbox` TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_delivery` "
             "TO `cya_web`@`localhost`",
+            "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
+            "TO `cya_web`@`localhost`",
         ]
 
     def test_the_listed_privileges_are_accepted(self):
@@ -110,6 +112,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "GRANT DELETE ON `cya_routing`.`routing_audit_event` TO `cya_web`@`localhost`",
             "GRANT UPDATE ON `cya_routing`.`routing_audit_outbox` TO `cya_web`@`localhost`",
             "GRANT DELETE ON `cya_routing`.`routing_audit_delivery` TO `cya_web`@`localhost`",
+            "GRANT DELETE ON `cya_routing`.`routing_system_administrator` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`django_migrations` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.* TO `cya_web`@`localhost`",
             "GRANT SELECT ON *.* TO `cya_web`@`localhost`",
@@ -127,10 +130,9 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                             self.good + [line], database="cya_routing", require_all=require_all
                         )
 
-    def test_the_only_writes_are_inserts_into_the_audit_tables(self):
-        # Runtime code never changes routing data (issue #371); it may only append to the routing
-        # audit log, its outbox and their delivery records (issue #368). Any other write needs
-        # review here.
+    def test_runtime_privileges_are_narrow_for_admin_and_append_only_audit_rows(self):
+        # System-administrator changes use audited TEN-8 services; audit evidence remains
+        # append-only. Any additional write capability needs review here.
         self.assertEqual(
             {table: set(names) for table, names in ROUTING_RUNTIME_PRIVILEGES.items()},
             {
@@ -138,6 +140,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_audit_event": {"SELECT", "INSERT"},
                 "routing_audit_outbox": {"SELECT", "INSERT"},
                 "routing_audit_delivery": {"SELECT", "INSERT"},
+                "routing_system_administrator": {"SELECT", "INSERT", "UPDATE"},
             },
         )
 

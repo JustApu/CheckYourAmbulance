@@ -1,6 +1,6 @@
 """URL configuration. Further routes are added by the feature issues."""
 
-from django.urls import path
+from django.urls import include, path
 
 from cya.accounts import views as accounts
 from cya.attention import api as attention_api
@@ -540,6 +540,7 @@ urlpatterns = [
     ),
     path("auth/login/", accounts.sign_in, name="sign-in"),
     path("auth/callback/", accounts.callback, name="sign-in-callback"),
+    path("system-admin/", include("cya.routing.admin_urls")),
     path("api/v1/notifications", notifications_api.notifications, name="api-notifications"),
     path(
         "api/v1/notifications/<str:notification_id>/reads",

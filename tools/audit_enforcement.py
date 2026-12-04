@@ -19,11 +19,12 @@ MUTABLE = frozenset(
 # The routing database (SPEC 9.0.0 TEN-2) is classified separately: its tables never appear in an
 # agency database, and an agency's tables never appear in it. routing_audit_event is the routing
 # audit log (TEN-9; issue #368); routing_agency is the agency register, changed only by operator
-# commands in the schema-owner role.
+# commands in the schema-owner role. System-administrator lifecycle rows are mutable only through
+# audited TEN-8 services.
 ROUTING_APPEND_ONLY = frozenset(
     {"routing_audit_event", "routing_audit_outbox", "routing_audit_delivery"}
 )
-ROUTING_MUTABLE = frozenset({"routing_agency"})
+ROUTING_MUTABLE = frozenset({"routing_agency", "routing_system_administrator"})
 
 # M classification includes immutable creation headers as well as updateable rows.
 # Session and deficiency state live in their projections, so the runtime cannot UPDATE a header.

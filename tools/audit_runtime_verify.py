@@ -37,6 +37,7 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_audit_event": frozenset({"SELECT", "INSERT"}),
     "routing_audit_outbox": frozenset({"SELECT", "INSERT"}),
     "routing_audit_delivery": frozenset({"SELECT", "INSERT"}),
+    "routing_system_administrator": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }
 
 # An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).

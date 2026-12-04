@@ -91,6 +91,8 @@ MIDDLEWARE = [
     "cya.core.middleware.HeadAsGetMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    # Admin requests carry a separate identity and skip agency selection (#366, TEN-8).
+    "cya.routing.admin_middleware.SystemAdministratorMiddleware",
     # Selects the request's agency database (from the session) before anything reads agency
     # data (#363). Synchronous only; must follow the session middleware.
     "cya.routing.middleware.AgencyMiddleware",
@@ -163,6 +165,15 @@ CYA_GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", "")
 CYA_GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", "")
 CYA_GOOGLE_HOSTED_DOMAIN = env("GOOGLE_HOSTED_DOMAIN", "")
 CYA_GOOGLE_REDIRECT_URI = env("GOOGLE_REDIRECT_URI", "")
+
+# A separate OAuth client and callback keep system-administrator sign-in distinct from agencies.
+CYA_SYSTEM_ADMIN_DOMAIN = env("SYSTEM_ADMIN_DOMAIN", "").strip().lower()
+CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID = env("SYSTEM_ADMIN_GOOGLE_CLIENT_ID", "")
+CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET = env("SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET", "")
+CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI = env("SYSTEM_ADMIN_GOOGLE_REDIRECT_URI", "")
+CYA_SYSTEM_ADMIN_OIDC_PROVIDER = env(
+    "SYSTEM_ADMIN_OIDC_PROVIDER", "cya.routing.admin_signin.system_admin_google_provider"
+)
 
 # Notification email (cya.notifications). An empty default From leaves relay-less email queued;
 # nothing is hard-coded. SENDER is a dotted path to a zero-argument factory.

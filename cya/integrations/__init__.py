@@ -90,5 +90,10 @@ def get_oidc_provider() -> OidcProvider:
     return _build("CYA_OIDC_PROVIDER")
 
 
+def get_system_admin_oidc_provider() -> OidcProvider:
+    """The provider for the separate system-administrator OAuth configuration."""
+    return _build("CYA_SYSTEM_ADMIN_OIDC_PROVIDER")
+
+
 def get_roster_provider() -> RosterProvider:
     return _build("CYA_ROSTER_PROVIDER")
