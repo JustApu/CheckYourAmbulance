@@ -341,10 +341,22 @@ the selected protected maintenance environment is already loaded by the service
 manager/operator runner, not by placing secrets on the command line:
 
 ```sh
-local/venv/bin/python manage.py migrate --plan
-local/venv/bin/python manage.py migrate --noinput
+local/venv/bin/python manage.py migrate --database routing --plan
+local/venv/bin/python manage.py migrate --database routing --noinput
+local/venv/bin/python manage.py migrate_agencies
 local/venv/bin/python manage.py verify_audit_schema
+local/venv/bin/python manage.py for_agencies --all-agencies -- verify_audit_schema
 ```
+
+The routing database is migrated with `--database routing`, and the agency databases with
+`migrate_agencies`, which fences, migrates and records each agency in turn (see the per-agency
+paragraph of [Scheduled application jobs](#scheduled-application-jobs)). A bare `migrate` with no
+agency selected is refused (`migrate on 'default' needs a selected agency`), because it would
+record agency migrations in the routing database. A bare `migrate --plan` is not refused, but it
+plans against the routing database and so lists every agency migration as unapplied: plan the
+routing database with `--database routing`. There is no read-only plan for agency databases;
+`for_agencies -- migrate --plan` would fence each agency first. `provision_agency` migrates a new
+agency's database itself.
 
 Stop application traffic before schema changes; confirm the backup/recovery
 procedure from [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7) before touching a populated production schema.
@@ -1729,8 +1741,10 @@ synthetic data and release `036d45c`. The installed files are in
    There is no interactive input; use `sudo mariadb` for a SQL shell.
 
    ```sh
-   /usr/local/sbin/cya-manage owner migrate --noinput
+   /usr/local/sbin/cya-manage owner migrate --database routing --noinput
+   /usr/local/sbin/cya-manage owner migrate_agencies
    /usr/local/sbin/cya-manage owner verify_audit_schema
+   /usr/local/sbin/cya-manage owner for_agencies --all-agencies -- verify_audit_schema
    /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1 --dry-run
    /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1
    /usr/local/sbin/cya-manage runtime verify_audit_runtime

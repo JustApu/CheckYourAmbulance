@@ -189,8 +189,10 @@ the management commands below.
    Once the prerequisite is satisfied, run:
 
    ```sh
-   local/venv/bin/python manage.py migrate --noinput
+   local/venv/bin/python manage.py migrate --database routing --noinput
+   local/venv/bin/python manage.py migrate_agencies
    local/venv/bin/python manage.py verify_audit_schema
+   local/venv/bin/python manage.py for_agencies --all-agencies -- verify_audit_schema
    ```
 
 2. A DBA creates a **distinct**, password-authenticated runtime account through
