@@ -475,6 +475,158 @@ class RestoreTests(BackupScriptCase):
             **extra,
         )
 
+    # A host's store holds every database's fulls; the logs are the host's, shared (#370 Part 2).
+    AGENCY_A = "cyaa" + "a" * 32
+    AGENCY_B = "cyaa" + "b" * 32
+    FULLS = [  # (database, stamp, dump log, marker table)
+        ("cya_synthetic", "20260601T020000", "mariadb-bin.000004", "routing_dump"),
+        ("cyaa" + "a" * 32, "20260601T020100", "mariadb-bin.000005", "a_dump"),
+        ("cyaa" + "b" * 32, "20260601T020200", "mariadb-bin.000006", "b_dump"),
+        ("cyaa" + "b" * 32, "20260601T110000", "mariadb-bin.000007", "b_newer_dump"),
+        ("cyaa" + "a" * 32, "20260601T130000", "mariadb-bin.000008", "a_after_stop_dump"),
+        ("cya_synthetic_old", "20260601T115900", "mariadb-bin.000008", "other_routing_dump"),
+    ]
+
+    def interleaved(self, remote=False):
+        """Every database's fulls in one listing, the host's logs 000004 to 000008, and a
+        retired source's log 000009 (never replayed)."""
+        other_source = "c" * 32
+        objects = {}
+        for number, (database, moment, log, table) in enumerate(self.FULLS, 1):
+            name = (
+                f"full-{database}-{SOURCE_ID}-{moment}000000000Z-"
+                f"00000000-0000-4000-8000-{number:012d}.sql.gz.gpg"
+            )
+            dump = (
+                f"-- CHANGE MASTER TO MASTER_LOG_FILE='{log}', MASTER_LOG_POS=344;\n"
+                f"CREATE TABLE {table} (id int);\n"
+            )
+            objects[("daily/" if remote else "") + name] = dump
+        for number in range(4, 9):
+            log = f"mariadb-bin.{number:06d}"
+            objects[("binlog/" if remote else "") + f"binlog-{SOURCE_ID}-{log}.gz.gpg"] = (
+                f"log {log}"
+            )
+        objects[
+            ("binlog/" if remote else "") + f"binlog-{other_source}-mariadb-bin.000009.gz.gpg"
+        ] = "a retired source's log"
+        root = self.dir / ("remote-store" if remote else "interleaved")
+        for key, content in objects.items():
+            path = root / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(gzip.compress(content.encode()))
+        return root
+
+    def assert_restored(self, result, table, log, replayed, source):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (load, _replay) = sorted(
+            p for p in self.dir.iterdir() if p.name.startswith("loaded.cya_restored")
+        )
+        dump = load.read_text()
+        self.assertIn(f"CREATE TABLE {table} ", dump)
+        for _, _, _, other in self.FULLS:
+            if other != table:
+                self.assertNotIn(f"CREATE TABLE {other} ", dump)
+        self.assertIn(f"position={log}:344", result.stdout)
+        args = self.args("binlog-args")
+        self.assertIn(f"--database={source}", args)  # only the source's events are kept,
+        self.assertIn(f"--rewrite-db={source}->cya_restored", args)  # then renamed
+        self.assertNotIn(
+            f"--database={self.AGENCY_B if source != self.AGENCY_B else self.AGENCY_A}", args
+        )
+        self.assertIn("--start-position=344", args)
+        self.assertEqual([Path(p).name for p in args if not p.startswith("--")], replayed)
+        self.assertEqual(list(self.dir.glob("cya-restore.*")), [])
+
+    def test_one_agency_is_restored_from_its_own_full_among_every_databases(self):
+        store = self.interleaved()
+        result = self.restore(store, self.AGENCY_A, "cya_restored", self.STOP)
+        self.assert_restored(
+            result,
+            "a_dump",  # not B's newer full, nor A's full after the stop
+            "mariadb-bin.000005",
+            [
+                "mariadb-bin.000005",
+                "mariadb-bin.000006",
+                "mariadb-bin.000007",
+                "mariadb-bin.000008",
+            ],
+            self.AGENCY_A,
+        )
+
+    def test_each_database_restores_from_its_own_newest_full(self):
+        cases = {
+            self.AGENCY_B: ("b_newer_dump", "mariadb-bin.000007"),
+            "cya_synthetic": ("routing_dump", "mariadb-bin.000004"),  # not cya_synthetic_old's
+        }
+        for source, (table, log) in cases.items():
+            with self.subTest(source):
+                for path in self.dir.iterdir():
+                    if path.name.startswith(("loaded.", "binlog-args", "interleaved")):
+                        if path.is_dir():
+                            shutil.rmtree(path)
+                        else:
+                            path.unlink()
+                result = self.restore(self.interleaved(), source, "cya_restored", self.STOP)
+                first = int(log.rsplit(".", 1)[1])
+                self.assert_restored(
+                    result,
+                    table,
+                    log,
+                    [f"mariadb-bin.{n:06d}" for n in range(first, 9)],
+                    source,
+                )
+
+    def test_another_databases_full_never_stands_in_for_the_sources(self):
+        store = self.interleaved()
+        # Codex on #402: another agency's full (B's) is eligible at the stop, as is the routing
+        # database's, while A's first full comes after it.
+        b_early = (
+            f"full-{self.AGENCY_B}-{SOURCE_ID}-20260601T020010000000000Z-"
+            "00000000-0000-4000-8000-000000000099.sql.gz.gpg"
+        )
+        (store / b_early).write_bytes(
+            gzip.compress(
+                b"-- CHANGE MASTER TO MASTER_LOG_FILE='mariadb-bin.000004', MASTER_LOG_POS=344;\n"
+                b"CREATE TABLE b_early (id int);\n"
+            )
+        )
+        early = "2026-06-01 02:00:30"  # after the routing and B fulls, before A's first
+        result = self.restore(store, self.AGENCY_A, "cya_restored", early)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"no full backup of {self.AGENCY_A} at or before", result.stderr)
+        self.assertEqual(self.lines("created"), [])
+        self.assertFalse((self.dir / "binlog-args").exists())
+        self.assertFalse(any(p.name.startswith("loaded.") for p in self.dir.iterdir()))
+        # The same stop restores B from that full: it was eligible, just not A's.
+        b_result = self.restore(store, self.AGENCY_B, "cya_restored", early)
+        self.assertEqual(b_result.returncode, 0, b_result.stderr)
+        (load, _replay) = sorted(
+            p for p in self.dir.iterdir() if p.name.startswith("loaded.cya_restored")
+        )
+        self.assertIn("CREATE TABLE b_early ", load.read_text())
+
+    def test_a_remote_store_restores_one_agency_among_every_databases(self):
+        self.interleaved(remote=True)
+        result = self.remote_restore(self.AGENCY_A, "cya_restored", self.STOP)
+        self.assert_restored(
+            result,
+            "a_dump",
+            "mariadb-bin.000005",
+            [
+                "mariadb-bin.000005",
+                "mariadb-bin.000006",
+                "mariadb-bin.000007",
+                "mariadb-bin.000008",
+            ],
+            self.AGENCY_A,
+        )
+        downloads = [line for line in self.lines("rclone-calls") if " copyto " in f" {line} "]
+        fulls = [line for line in downloads if ".sql.gz.gpg" in line]
+        self.assertEqual(len(fulls), 1)
+        self.assertIn(f"full-{self.AGENCY_A}-", fulls[0])
+        self.assertFalse(any("c" * 32 in line for line in downloads))  # the retired source's log
+
     def test_a_restore_loads_the_dump_and_replays_from_its_position_to_the_stop(self):
         store = self.store("mariadb-bin.000003", "mariadb-bin.000004", "mariadb-bin.000005")
         result = self.restore(store)
