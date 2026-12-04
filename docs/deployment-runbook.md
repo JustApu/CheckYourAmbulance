@@ -1505,7 +1505,24 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
    - **Definers and setting:** every trigger's DEFINER exists, and `log_bin_trust_function_creators=1` is set.
    - **Schema owner:** run `migrate --check` and `verify_audit_schema`.
    - **Migration record:** the agency is fenced for the restore (`agency_maintenance --agency <id> --on --restore` before it, started only after it reported success, which means the agency's running jobs have ended). While the restore holds the fence, every migration refuses the agency and runs nothing for it ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)): `cya-restore` runs outside the application and holds no application lock, so this is what keeps a migration off a database still being restored. `agency_maintenance --off` also refuses the agency while the restore holds the fence, and `--on` without `--restore` leaves it the restore's, so the agency cannot be unfenced before the steps below, in this order. Until the steps below, the routing row's record describes the database from before the restore, and only the fence keeps the agency refused. After `cya-restore` has exited, as the schema owner: `agency_maintenance --agency <id> --restore-done`, which keeps the fence up but hands it to the operator; then `for_agencies --agency <id> -- migrate`, which brings the restored database to the release's schema and records its applied migrations in the routing row, leaving the fence on; then, once the checks in this step that need no application traffic have passed, `agency_maintenance --agency <id> --off`, which records the database again and unfences it. If the routing database was restored as well, every agency's record dates from that backup, so once the restore has exited, run `--restore-done` for each agency still fenced for it and `agency_maintenance --on` for each restored agency that is not fenced, then `migrate_agencies` instead (it leaves operator-fenced agencies fenced), then `--off` for each agency that was fenced.
-   - **Runtime:** install runtime grants for distinct runtime accounts (the routing login with `--routing`, and the restored agency's account through `for_agencies --agency <id>`), then run `verify_audit_runtime`, `for_agencies --agency <id> -- verify_audit_runtime` and `check --fail-level WARNING`.
+   - **Runtime:** install the runtime grants for the distinct runtime accounts, previewing each with `--dry-run` before applying it, then verify them. Run each command from the release as `local/venv/bin/python manage.py ...`, or on a host installed from this runbook as `/usr/local/sbin/cya-manage <role> ...` with the role given below. The routing account is the routing database's runtime login ([Routing runtime login](#routing-runtime-login-issue-371)); the agency account is the `cyar<32 hex>` name in the restored agency's credentials file; `<account host>` is the MariaDB account host, not necessarily `CYA_DB_HOST`. Run the two `for_agencies` commands after `agency_maintenance --agency <id> --off`: `for_agencies` refuses an agency while it is fenced (`SchemaBehind`, a non-zero exit naming the agency), so they are not among the checks that run before `--off`.
+
+     As the DBA (`cya-manage dba`) or the schema owner, install the grants:
+
+     ```sh
+     manage.py audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run
+     manage.py audit_runtime_grants --routing --user <routing account> --host <account host>
+     manage.py for_agencies --agency <id> -- audit_runtime_grants --user <agency account> --host <account host> --dry-run
+     manage.py for_agencies --agency <id> -- audit_runtime_grants --user <agency account> --host <account host>
+     ```
+
+     Then, in the runtime role (`cya-manage runtime`, which opens fresh connections with the runtime credentials), verify:
+
+     ```sh
+     manage.py verify_audit_runtime
+     manage.py for_agencies --agency <id> -- verify_audit_runtime
+     manage.py check --fail-level WARNING
+     ```
    - **Guards:** the runtime account is refused (1142), and the schema owner is refused (1644, append-only), for UPDATE and DELETE on audit and check tables.
    - **Projection:** run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison); retain successful replay verification. `--dry-run` compares without writing and also replays the events; it took 48.6 minutes for 129,000 obligations on a 4 vCPU host and prints nothing until it ends ([measured](#backup-and-restore-rehearsal-evidence-2026-11-09-utc)).
    - **Writes:** a new application write succeeds.
