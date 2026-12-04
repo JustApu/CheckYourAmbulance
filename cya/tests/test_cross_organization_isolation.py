@@ -37,6 +37,7 @@ from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
+from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import real_collaborator_settings
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
@@ -85,9 +86,18 @@ BODY_FIRST_WRITES = {
 }
 
 
-# Routes without an object id that are not organization views: sign-in and sign-out, the web
-# manifest, and the parameterless POST-only writes (a GET answers 405 and does nothing).
-NOT_ORGANIZATION_VIEWS = {"sign-in", "sign-in-callback", "sign-out", "web-manifest"}
+# Routes without agency context: sign-in and sign-out, the web manifest, system-administrator
+# pages, and parameterless POST-only writes (a GET answers 405 and does nothing).
+NOT_ORGANIZATION_VIEWS = {
+    "sign-in",
+    "sign-in-callback",
+    "sign-out",
+    "web-manifest",
+    "system-admin-home",
+    "system-admin-sign-in",
+    "system-admin-callback",
+    "system-admin-sign-out",
+}
 # These identifiers belong to system-administrator records, not to either agency fixture.
 NON_AGENCY_ID_VIEWS = {"system-admin-deactivate"}
 
@@ -250,7 +260,7 @@ def organization_rows(organization_id):
 
 
 @override_settings(**real_collaborator_settings())
-class CrossOrganizationIsolationTests(CrewUiCase):
+class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
     def setUp(self):
         super().setUp()
         self.objects_of_a = self.agency_a_objects()
