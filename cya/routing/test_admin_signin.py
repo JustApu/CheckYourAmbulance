@@ -323,9 +323,7 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
         with self.assertRaises(AdminLifecycleRefused) as caught:
             deactivate_system_administrator(last.pk, actor_id=last.pk, operation_id=new_id())
         self.assertEqual(caught.exception.args[0], "cannot_deactivate_last_system_admin")
-        self.assertTrue(
-            SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active
-        )
+        self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active)
 
     def test_deactivation_is_audited_and_keeps_another_admin_active(self):
         first = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
@@ -335,13 +333,9 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
             email="second@system.example.test"
         )
         actor_id = second.pk
-        result = deactivate_system_administrator(
-            first.pk, actor_id=actor_id, operation_id=new_id()
-        )
+        result = deactivate_system_administrator(first.pk, actor_id=actor_id, operation_id=new_id())
         self.assertFalse(result.active)
-        self.assertTrue(
-            SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=second.pk).active
-        )
+        self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=second.pk).active)
         event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(event.action, "SYSTEM_ADMIN_DEACTIVATED")
         self.assertEqual(event.actor_id, actor_id)
@@ -367,7 +361,5 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
                     target.pk, actor_id=actor_id, operation_id=new_id()
                 )
             self.assertEqual(caught.exception.args[0], "system_admin_actor_inactive")
-        self.assertTrue(
-            SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=target.pk).active
-        )
+        self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=target.pk).active)
         self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
