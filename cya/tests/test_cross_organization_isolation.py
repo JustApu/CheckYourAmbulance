@@ -97,9 +97,10 @@ NOT_ORGANIZATION_VIEWS = {
     "system-admin-sign-in",
     "system-admin-callback",
     "system-admin-sign-out",
+    "system-admin-troubleshoot",
 }
 # These identifiers belong to system-administrator records, not to either agency fixture.
-NON_AGENCY_ID_VIEWS = {"system-admin-deactivate"}
+NON_AGENCY_ID_VIEWS = {"system-admin-deactivate", "system-admin-troubleshoot-end"}
 
 
 def write_bodies(assignee_id):

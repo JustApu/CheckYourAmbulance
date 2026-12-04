@@ -137,7 +137,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_ALLOWED_HOSTS` | Exact approved hostname(s), comma-separated; no wildcard |
 | `CYA_DB_HOST`, `CYA_DB_PORT` | `127.0.0.1`, selected local port (normally `3306`) |
 | `CYA_ROUTING_DB_NAME` | The routing database (default `cya_routing`). Agency databases are not configured here: each is named `cyaa<32 hex>` and selected per request (SPEC TEN-4) |
-| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the append-only routing audit tables `routing_audit_event`, `routing_audit_outbox` and `routing_audit_delivery`, and `SELECT`, `INSERT`, `UPDATE` on `routing_system_administrator` for audited lifecycle commands (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
+| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the append-only routing audit tables `routing_audit_event`, `routing_audit_outbox` and `routing_audit_delivery` and the append-only troubleshooting tables `routing_troubleshoot_access` and `routing_troubleshoot_end`, and `SELECT`, `INSERT`, `UPDATE` on `routing_system_administrator` for audited lifecycle commands (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
 | `CYA_DATABASE_ROLE` | `runtime` for the app; `schema_owner` only for maintenance commands |
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/` |
 | `CYA_SYSTEM_ADMIN_DOMAIN` | The Google Workspace domain for the separately configured system-administrator identity |
@@ -200,8 +200,11 @@ lease every request holds on its agency's row (`SELECT … LOCK IN SHARE MODE`, 
 than `SELECT`). It may also append to the routing audit log, `routing_audit_event`, its outbox,
 `routing_audit_outbox`, and the outbox's delivery records, `routing_audit_delivery`
 ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)), whose triggers refuse
-any update or delete. So it holds `SELECT` on `routing_agency`, `SELECT` and `INSERT` on those
-three append-only tables, and `SELECT`, `INSERT` and `UPDATE` on `routing_system_administrator`
+any update or delete. It also records system administrators' troubleshooting access and its end
+in `routing_troubleshoot_access` and `routing_troubleshoot_end`
+([issue #369](https://github.com/JustApu/CheckYourAmbulance/issues/369)), which are append-only
+in the same way. So it holds `SELECT` on `routing_agency`, `SELECT` and `INSERT` on those five
+append-only tables, and `SELECT`, `INSERT` and `UPDATE` on `routing_system_administrator`
 for audited TEN-8 lifecycle changes, and nothing else:
 
 - **Install:** the DBA creates the account, then runs
@@ -458,7 +461,8 @@ examples assume the DBA created exactly these accounts; the host is the MariaDB
 account host, not necessarily the application's `CYA_DB_HOST` value. The routing
 database's login gets `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the
 append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
-`routing_audit_delivery`) and `SELECT`, `INSERT`, `UPDATE` on
+`routing_audit_delivery`) and troubleshooting tables (`routing_troubleshoot_access`,
+`routing_troubleshoot_end`), and `SELECT`, `INSERT`, `UPDATE` on
 `routing_system_administrator` for audited TEN-8 lifecycle changes (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
@@ -626,6 +630,14 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   otherwise it goes through the app host's local sending-only MTA. In-app
   notices continue to appear regardless of email delivery. See
   [notification delivery](notifications.md).
+- **Troubleshooting expiry** (TEN-8, TEN-9, [issue #369](https://github.com/JustApu/CheckYourAmbulance/issues/369)):
+  run `manage.py close_troubleshooting_access` every 5 minutes (`cya-troubleshooting`). A system
+  administrator's troubleshooting access stops working at its expiry; this job records the end
+  (`TROUBLESHOOT_ACCESS_ENDED`, how `EXPIRED`) in the routing audit log, from which the routing
+  audit delivery copies it to the agency. Each end has a fixed operation id and is recorded once,
+  so a rerun or an overlapping run is safe. It prints `closed=… already_ended=…`; `--dry-run`
+  lists the accesses it would close and writes nothing. A failed run fails the unit, and DEP-13
+  alerts.
 - **Routing audit delivery** (TEN-9, [issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)):
   run `manage.py deliver_routing_audit --limit 200` every minute (`cya-routing-audit`). It is
   not wrapped in `for_agencies`: it copies each routing audit event that affects an agency (a
@@ -985,12 +997,14 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 
 **Release step: system-administrator access** ([issue #366](https://github.com/JustApu/CheckYourAmbulance/issues/366)). The release adds `routing_system_administrator` in the next routing migration and extends the routing runtime login with `SELECT`, `INSERT` and `UPDATE` on that table; it still has no `DELETE`. With traffic stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, first preview the new grants with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` with no agency selected. Configure the separate system-administrator OAuth variables in the protected runtime file and register the exact `/system-admin/callback/` URI on its OAuth client. After the migration and grants are verified, seed the first invitation with `/usr/local/sbin/cya-manage runtime bootstrap_system_administrator --email <address-on-system-admin-domain>`; the command refuses if any system-administrator entry already exists. Keep at least two active administrators. If none can sign in, use `/usr/local/sbin/cya-manage runtime recover_system_administrator --email <address-on-system-admin-domain> --reason '<why>'`; the reason and operator identity are audited. For account binding, deactivation and sign-in verification, follow the [system-administrator procedure](google-workspace-signin.md#separate-system-administrator-mode-ten-8-issue-366). These system-administrator lifecycle events affect the routing database only, so they remain in the routing audit log; agency-affecting routing changes use the outbox delivery job installed in the preceding release step.
 
+**Release step: troubleshooting access** ([issue #369](https://github.com/JustApu/CheckYourAmbulance/issues/369)). The release adds `routing_troubleshoot_access` and `routing_troubleshoot_end` (migration `cya_routing 0008`), both append-only, and extends the routing runtime login with `SELECT` and `INSERT` on each; until it holds them, opening troubleshooting access and the expiry job fail. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new tables' append-only triggers. Install the `cya-troubleshooting` service and timer (see [Recurring jobs](#scheduled-application-jobs)) and add `cya-troubleshooting.service` to the `jobs` in `monitor.json`. Start traffic only after these pass.
+
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 
 Before step 1, no process of the previous release may still be running. This release renames the agency and provisioning locks (MariaDB named locks are server-wide, so their names now carry a hash of the routing database's name), so a job of the previous release would not exclude a migration of this one. Stopping a timer does not stop a job it already started, and `systemctl` does not show a command started by hand. First freeze such commands. Name one release operator for this procedure. Until step 3 of the release order below has passed, no one else starts a `manage.py` command (for example `for_agencies` or `provision_agency`), and the release operator starts none beyond those this procedure prescribes. The release operator runs, from this release and in this order: the stop-and-check script below (checks A to D), then steps 1 to 3 of the release order, starting step 1 only once checks C and D pass. The script, as root:
 
 ```sh
-JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export cya-routing-audit"
+JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export cya-routing-audit cya-troubleshooting"
 # A. No new runs, and no new requests.
 for job in $JOBS; do systemctl stop "$job.timer"; done
 systemctl stop cya.service
@@ -1902,7 +1916,20 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-routing-audit.timer
    ```
 
-   Check with `systemctl list-timers 'cya-*'`. Add the four services to the `jobs` in
+   The troubleshooting expiry job (`cya-troubleshooting`, every 5 minutes,
+   `close_troubleshooting_access`; see [Scheduled application jobs](#scheduled-application-jobs))
+   is installed the same way:
+
+   ```sh
+   install -m 0644 cya-troubleshooting.service cya-troubleshooting.timer /etc/systemd/system/
+   systemctl daemon-reload
+   /usr/local/sbin/cya-manage runtime close_troubleshooting_access --dry-run
+   systemctl start cya-troubleshooting.service
+   journalctl -u cya-troubleshooting.service -n 20 --no-pager   # closed=… already_ended=…
+   systemctl enable --now cya-troubleshooting.timer
+   ```
+
+   Check with `systemctl list-timers 'cya-*'`. Add the five services to the `jobs` in
    `monitor.json` (the example lists them) so a failed run alerts. To pause one, use
    `systemctl disable --now <name>.timer`.
 

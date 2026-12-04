@@ -41,6 +41,12 @@ def deny_section(request, user, roles, action):
 # those the user may open, and every page still checks its own action on the server.
 ADMINISTRATION_LINKS = (
     (
+        "system-administrator-access",
+        "System administrator access",
+        "see when the system's administrators opened troubleshooting access, and why.",
+        None,
+    ),
+    (
         "administration-roles",
         "Role administration",
         "grant or revoke a role and review the role history.",
@@ -147,7 +153,12 @@ ADMINISTRATION_GROUPS = (
         "system",
         "System",
         "Settings for the whole system.",
-        ("mail-relay", "crew-assignment-settings", "inspection-session-settings"),
+        (
+            "mail-relay",
+            "crew-assignment-settings",
+            "inspection-session-settings",
+            "system-administrator-access",
+        ),
     ),
 )
 

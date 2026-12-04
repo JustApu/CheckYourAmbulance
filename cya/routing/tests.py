@@ -310,11 +310,19 @@ class AsyncOnlyMiddleware:
     async_capable = True
 
 
-ROUTING_AUDIT_TABLES = ("routing_audit_delivery", "routing_audit_outbox", "routing_audit_event")
+# Every append-only routing table: the audit log and its outbox (#368), and troubleshooting access
+# (#369), whose rows also refer to system administrators that the flush deletes.
+ROUTING_AUDIT_TABLES = (
+    "routing_audit_delivery",
+    "routing_audit_outbox",
+    "routing_audit_event",
+    "routing_troubleshoot_end",
+    "routing_troubleshoot_access",
+)
 
 
 def truncate_routing_audit():
-    """Empty the append-only routing audit tables, which refuse the DELETE of a test flush.
+    """Empty the append-only routing tables, which refuse the DELETE of a test flush.
 
     TRUNCATE bypasses the triggers; foreign key checks are off for it, since the outbox and
     delivery rows refer to each other and to the events.

@@ -30,7 +30,8 @@ from tools.audit_enforcement import (
 # is an operator command in the schema-owner role. The routing audit log, its outbox and the
 # outbox's delivery records (TEN-9; issue #368) are append-only: runtime code may insert and read
 # their rows (a refused sign-in, an agency change and its outbox row, a delivery) but never
-# change them. A routing table that runtime code needs later gets its entry here; anything
+# change them. Troubleshooting access grants and their ends (TEN-8; issue #369) are append-only
+# too. A routing table that runtime code needs later gets its entry here; anything
 # not listed is refused.
 ROUTING_RUNTIME_PRIVILEGES = {
     "routing_agency": frozenset({"SELECT"}),
@@ -38,6 +39,8 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_audit_outbox": frozenset({"SELECT", "INSERT"}),
     "routing_audit_delivery": frozenset({"SELECT", "INSERT"}),
     "routing_system_administrator": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "routing_troubleshoot_access": frozenset({"SELECT", "INSERT"}),
+    "routing_troubleshoot_end": frozenset({"SELECT", "INSERT"}),
 }
 
 # An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).

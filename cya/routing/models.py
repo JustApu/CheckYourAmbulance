@@ -275,3 +275,80 @@ class SystemAdministrator(models.Model):
 
     def __str__(self):
         return self.email
+
+
+# Troubleshooting access (SPEC 11.1.0 TEN-8; issue #369). A system administrator opens read-only
+# access to one agency, with a stated reason and a chosen scope, for at most four hours.
+TROUBLESHOOT_MAX_HOURS = 4
+TROUBLESHOOT_MAX_VEHICLES = 10
+TROUBLESHOOT_REASON_MIN, TROUBLESHOOT_REASON_MAX = 10, 500
+
+
+class TroubleshootAccess(AppendOnlyRow):
+    """One opening of troubleshooting access. Append-only: it ends by adding a TroubleshootEnd row.
+
+    scope_ids names what the scope covers: 1 to TROUBLESHOOT_MAX_VEHICLES vehicle ids for
+    VEHICLES, one user id for USER, nothing for CONFIGURATION (CHECKs in migration 0008). Every
+    troubleshooting request reads only within it (cya.routing.troubleshoot).
+    """
+
+    CONFIGURATION, VEHICLES, USER = "CONFIGURATION", "VEHICLES", "USER"
+    SCOPES = [
+        (CONFIGURATION, "The agency's configuration"),
+        (VEHICLES, "Named vehicles"),
+        (USER, "One user's account"),
+    ]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    administrator = models.ForeignKey(
+        SystemAdministrator, on_delete=models.PROTECT, related_name="+"
+    )
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
+    scope_kind = models.CharField(max_length=13, choices=SCOPES)
+    scope_ids = models.JSONField(default=list)
+    reason = models.CharField(max_length=TROUBLESHOOT_REASON_MAX)
+    opened_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    # The operation id of the TROUBLESHOOT_ACCESS_OPENED routing audit event; a retried form post
+    # with the same id finds this row instead of opening a second access.
+    operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_troubleshoot_access"
+        indexes = [
+            models.Index(fields=["administrator", "opened_at"], name="routing_troubleshoot_admin"),
+            models.Index(fields=["expires_at"], name="routing_troubleshoot_expiry"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(scope_kind__in=["CONFIGURATION", "VEHICLES", "USER"]),
+                name="routing_troubleshoot_scope_kind",
+            ),
+        ]
+
+    def __str__(self):
+        return f"TroubleshootAccess {self.pk}"
+
+
+class TroubleshootEnd(AppendOnlyRow):
+    """The access has ended: the administrator ended it, or it expired. At most one per access."""
+
+    ENDED_BY_ADMINISTRATOR, EXPIRED = "ENDED_BY_ADMINISTRATOR", "EXPIRED"
+    HOWS = [(ENDED_BY_ADMINISTRATOR, "Ended by the administrator"), (EXPIRED, "Expired")]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    access = models.OneToOneField(TroubleshootAccess, on_delete=models.PROTECT, related_name="end")
+    ended_at = models.DateTimeField()
+    how = models.CharField(max_length=22, choices=HOWS)
+
+    class Meta:
+        db_table = "routing_troubleshoot_end"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(how__in=["ENDED_BY_ADMINISTRATOR", "EXPIRED"]),
+                name="routing_troubleshoot_end_how",
+            ),
+        ]
+
+    def __str__(self):
+        return f"TroubleshootEnd {self.pk}"

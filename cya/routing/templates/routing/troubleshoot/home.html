@@ -1,0 +1,44 @@
+{% load tz %}<h1>Troubleshooting access</h1>
+<p><a href="{% url 'system-admin-home' %}">Back to system administration</a></p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if access %}
+<h2>Your open access</h2>
+<dl>
+  <dt>Agency</dt><dd>{{ agency_name|default:access.agency_id }}</dd>
+  <dt>Scope</dt><dd>{{ access.get_scope_kind_display }}{% if access.scope_ids %} ({{ access.scope_ids|length }} selected){% endif %}</dd>
+  <dt>Reason</dt><dd>{{ access.reason }}</dd>
+  <dt>Opened</dt><dd>{{ access.opened_at|utc|date:"Y-m-d H:i:s" }} UTC</dd>
+  <dt>Ends at the latest</dt><dd>{{ access.expires_at|utc|date:"Y-m-d H:i:s" }} UTC</dd>
+</dl>
+<p>The agency's administrators can see this access, its scope and its reason.</p>
+<form method="post" action="{% url 'system-admin-troubleshoot-end' access.id %}">
+  {% csrf_token %}
+  <button type="submit">End access</button>
+</form>
+{% else %}
+<h2>Open access</h2>
+<p>Access is read-only, limited to the scope you choose, and ends after {{ max_hours }} hours at
+the latest. The agency's administrators see who opened it, the scope and the reason.</p>
+{% if agencies %}
+<form method="post" action="{% url 'system-admin-troubleshoot-open' %}">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <p><label for="troubleshoot-agency">Agency</label>
+  <select id="troubleshoot-agency" name="agency_id" required>
+    {% for agency in agencies %}
+      <option value="{{ agency.id }}"{% if form.agency_id == agency.id|stringformat:"s" %} selected{% endif %}>{{ agency.name }}</option>
+    {% endfor %}
+  </select></p>
+  <fieldset>
+    <legend>What to look at</legend>
+    <label><input type="radio" name="scope_kind" value="CONFIGURATION" checked> The agency's configuration</label>
+  </fieldset>
+  <p><label for="troubleshoot-reason">Reason</label>
+  <span id="troubleshoot-reason-help">{{ reason_min }} to {{ reason_max }} characters. Do not enter patient information.</span>
+  <textarea id="troubleshoot-reason" name="reason" minlength="{{ reason_min }}" maxlength="{{ reason_max }}" required aria-describedby="troubleshoot-reason-help">{{ form.reason }}</textarea></p>
+  <button type="submit">Open access</button>
+</form>
+{% else %}
+<p>No active agencies.</p>
+{% endif %}
+{% endif %}

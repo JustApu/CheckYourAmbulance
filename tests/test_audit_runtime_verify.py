@@ -87,6 +87,10 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
             "TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_access` "
+            "TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_end` "
+            "TO `cya_web`@`localhost`",
         ]
 
     def test_the_listed_privileges_are_accepted(self):
@@ -113,6 +117,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "GRANT UPDATE ON `cya_routing`.`routing_audit_outbox` TO `cya_web`@`localhost`",
             "GRANT DELETE ON `cya_routing`.`routing_audit_delivery` TO `cya_web`@`localhost`",
             "GRANT DELETE ON `cya_routing`.`routing_system_administrator` TO `cya_web`@`localhost`",
+            "GRANT UPDATE ON `cya_routing`.`routing_troubleshoot_access` TO `cya_web`@`localhost`",
+            "GRANT DELETE ON `cya_routing`.`routing_troubleshoot_end` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`django_migrations` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.* TO `cya_web`@`localhost`",
             "GRANT SELECT ON *.* TO `cya_web`@`localhost`",
@@ -141,6 +147,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_audit_outbox": {"SELECT", "INSERT"},
                 "routing_audit_delivery": {"SELECT", "INSERT"},
                 "routing_system_administrator": {"SELECT", "INSERT", "UPDATE"},
+                "routing_troubleshoot_access": {"SELECT", "INSERT"},
+                "routing_troubleshoot_end": {"SELECT", "INSERT"},
             },
         )
 
