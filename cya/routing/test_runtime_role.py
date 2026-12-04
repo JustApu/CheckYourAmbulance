@@ -238,7 +238,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
 
     def grant_routing(self):
         """Every privilege the routing login must hold (ROUTING_RUNTIME_PRIVILEGES)."""
-        self.grant_routing()
+        self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
         self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_audit_event` TO {account}")
 
     def grants(self):
