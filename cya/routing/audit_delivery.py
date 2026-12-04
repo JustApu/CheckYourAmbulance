@@ -119,15 +119,27 @@ def _job_lock():
             cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
 
 
-def pending(limit=None):
-    """Undelivered outbox rows with their events, oldest first."""
+def pending(agency_id, limit):
+    """The agency's undelivered outbox rows with their events, oldest first, at most limit."""
     rows = (
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
-        .filter(delivery__isnull=True)
+        .filter(agency_id=agency_id, delivery__isnull=True)
         .select_related("event")
         .order_by("id")
     )
-    return list(rows[:limit] if limit is not None else rows)
+    return list(rows[:limit])
+
+
+def agencies_with_pending():
+    """[(agency id, database name)] of agencies with undelivered rows, oldest pending row first."""
+    oldest = (
+        RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
+        .filter(delivery__isnull=True)
+        .values("agency_id", "agency__database_name")
+        .annotate(oldest=Min("id"))
+        .order_by("oldest")
+    )
+    return [(row["agency_id"], row["agency__database_name"]) for row in oldest]
 
 
 def overdue(minutes, now=None):
@@ -144,18 +156,18 @@ def overdue(minutes, now=None):
 
 
 def deliver(*, limit, alert_minutes, now=None):
-    """Deliver up to limit pending rows, oldest first; returns a Delivery. Raises DeliveryBusy."""
+    """Attempt up to limit pending rows; returns a Delivery. Raises DeliveryBusy.
+
+    Agency by agency, the one with the oldest pending row first, and each agency's rows oldest
+    first. Only the rows of an agency that is available count against limit, so an agency that is
+    busy, fenced, behind or unreachable never keeps the others waiting (Codex, PR #407).
+    """
     result = Delivery()
     with _job_lock():
-        by_agency = {}
-        for outbox in pending(limit):
-            by_agency.setdefault(outbox.agency_id, []).append(outbox)
-        names = dict(
-            Agency.objects.using(ROUTING_ALIAS)
-            .filter(pk__in=by_agency)
-            .values_list("id", "database_name")
-        )
-        for agency_id, rows in by_agency.items():
+        remaining = limit
+        for agency_id, database_name in agencies_with_pending():
+            if remaining <= 0:
+                break
             try:
                 with agency_lock(agency_id, 0):
                     # Read under the lock, as a wrapped job does: a migration may have raised it.
@@ -163,14 +175,18 @@ def deliver(*, limit, alert_minutes, now=None):
                     if maintenance:
                         result.skipped[agency_id] = "fenced"
                         continue
-                    with use_agency(agency_id, names[agency_id]):
+                    with use_agency(agency_id, database_name):
                         require_current_schema(agency_id, maintenance, generation)
-                        for outbox in rows:
+                        for outbox in pending(agency_id, remaining):
+                            # Counted once its agency write was attempted: an agency that turns
+                            # out to be unreachable at its first write uses none of the limit.
                             try:
                                 written = _write_agency_row(outbox.event)
                             except Mismatch:
+                                remaining -= 1
                                 result.mismatched.append((agency_id, outbox.event_id))
                                 continue
+                            remaining -= 1
                             _record_delivery(outbox, timezone.now())
                             if written:
                                 result.delivered += 1

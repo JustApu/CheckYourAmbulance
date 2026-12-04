@@ -188,6 +188,16 @@ class UnavailableAgencyTests(DeliveryCase):
         self.assertIn(MISSING_AGENCY_ID, result.skipped)
         self.assertEqual(result.overdue, {})  # not yet past the threshold
 
+    def test_an_unavailable_agencys_backlog_does_not_starve_the_others(self):
+        """Its older rows do not use up the limit (Codex, PR #407)."""
+        for _ in range(3):
+            self.record(agency=MISSING_AGENCY_ID)
+        event = self.record()
+        result = self.deliver(limit=1)
+        self.assertEqual(result.delivered, 1)
+        self.assertEqual(self.delivered(event), 1)
+        self.assertIn(MISSING_AGENCY_ID, result.skipped)
+
     def test_a_row_past_the_threshold_alerts_and_names_its_agency(self):
         past = timezone.now() - timedelta(minutes=90)
         with mock.patch("cya.routing.audit.timezone.now", return_value=past):
