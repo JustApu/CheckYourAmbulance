@@ -2,12 +2,13 @@
 
 An agency's id equals the id of the one organization row in its own database (TEN-3).
 Domains, the identity-provider configuration, modules and system administrators are added by
-later issues (#365, #366, #367).
+later issues (#365, #366, #367). The routing audit log (TEN-9) is RoutingAuditEvent (#368);
+cya.routing.audit.record_change is the only way to write it.
 """
 
 from django.db import models
 
-from cya.accounts.fields import IdentityIDField, new_id
+from cya.accounts.fields import IdentityIDField, new_id, new_ordered_id
 
 # A synthetic agency holds only synthetic data and test accounts (SPEC 10.0.0 TEN-12), and its
 # name says so. It does not count as a production agency for the launch gate (#372).
@@ -68,3 +69,106 @@ class Agency(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class AppendOnly(RuntimeError):
+    """An append-only routing row cannot be changed or deleted (the triggers refuse it too)."""
+
+
+class AppendOnlyQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise AppendOnly("append-only table")
+
+    def delete(self):
+        raise AppendOnly("append-only table")
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise AppendOnly("append-only table")
+
+    def update_or_create(self, defaults=None, create_defaults=None, **kwargs):
+        raise AppendOnly("append-only table")
+
+
+class RoutingAuditEvent(models.Model):
+    """One change, or refused attempt, recorded in the routing audit log (SPEC 9.0.0 TEN-9).
+
+    Append-only: BEFORE UPDATE and BEFORE DELETE triggers refuse any change (migration 0005), and
+    the model refuses one before it reaches the database. operation_id is the idempotency key: a
+    repeated operation is answered from its first event (cya.routing.audit.record_change), and
+    request_digest tells an identical retry from a different request reusing the id.
+    """
+
+    SYSTEM_ADMIN, OPERATOR, ANONYMOUS = "SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS"
+    ACTOR_KINDS = [
+        (SYSTEM_ADMIN, "System administrator"),
+        (OPERATOR, "Operator command"),
+        (ANONYMOUS, "Anonymous"),
+    ]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    operation_id = IdentityIDField()
+    request_digest = models.CharField(max_length=64, db_collation="ascii_bin")
+    recorded_at = models.DateTimeField()
+    correlation_id = IdentityIDField()
+    actor_kind = models.CharField(max_length=12, choices=ACTOR_KINDS)
+    # The system administrator's id; null for an operator command or an anonymous attempt.
+    actor_id = IdentityIDField(null=True, blank=True)
+    # Sanitized: for an operator command, who ran it and why (TEN-8's recovery command). Never a
+    # secret, token or raw request.
+    actor_label = models.CharField(max_length=200, blank=True, default="")
+    action = models.CharField(max_length=100)
+    target_type = models.CharField(max_length=100, null=True, blank=True)  # noqa: DJ001
+    target_id = IdentityIDField(null=True, blank=True)
+    # The agency the change affects, if any. Its events are delivered to that agency's own audit
+    # log by the outbox (#368 part B); until then record_change refuses an agency.
+    agency = models.ForeignKey(
+        Agency, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    outcome = models.CharField(max_length=30)
+    reason_code = models.CharField(max_length=100, null=True, blank=True)  # noqa: DJ001
+    prior_snapshot = models.JSONField(null=True, blank=True)
+    new_snapshot = models.JSONField(null=True, blank=True)
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        db_table = "routing_audit_event"
+        constraints = [
+            models.UniqueConstraint(fields=["operation_id"], name="routing_audit_operation"),
+            models.CheckConstraint(
+                condition=models.Q(actor_kind__in=["SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS"]),
+                name="routing_audit_actor_kind",
+            ),
+            # A system administrator is named by id; an operator or anonymous actor has none.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(actor_kind="SYSTEM_ADMIN", actor_id__isnull=False)
+                    | (~models.Q(actor_kind="SYSTEM_ADMIN") & models.Q(actor_id__isnull=True))
+                ),
+                name="routing_audit_actor_id",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(request_digest__regex=r"^[0-9a-f]{64}$"),
+                name="routing_audit_request_digest",
+            ),
+            # A target is named by both its type and its id, or not at all.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(target_type__isnull=True, target_id__isnull=True)
+                    | models.Q(target_type__isnull=False, target_id__isnull=False)
+                ),
+                name="routing_audit_target",
+            ),
+        ]
+
+    def __str__(self):
+        return f"RoutingAuditEvent {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise AppendOnly("append-only table")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise AppendOnly("append-only table")

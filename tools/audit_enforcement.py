@@ -16,6 +16,13 @@ MUTABLE = frozenset(
     """organization user user_preference vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection""".split()
 )
 
+# The routing database (SPEC 9.0.0 TEN-2) is classified separately: its tables never appear in an
+# agency database, and an agency's tables never appear in it. routing_audit_event is the routing
+# audit log (TEN-9; issue #368); routing_agency is the agency register, changed only by operator
+# commands in the schema-owner role.
+ROUTING_APPEND_ONLY = frozenset({"routing_audit_event"})
+ROUTING_MUTABLE = frozenset({"routing_agency"})
+
 # M classification includes immutable creation headers as well as updateable rows.
 # Session and deficiency state live in their projections, so the runtime cannot UPDATE a header.
 INSERT_ONLY_HEADERS = frozenset({"inspection_session", "deficiency"})
@@ -60,8 +67,8 @@ def quote_identifier(value: str) -> str:
 
 
 def append_only_triggers(table: str) -> tuple[str, str]:
-    """Defense-in-depth UPDATE/DELETE rejection for a known A table."""
-    if table not in APPEND_ONLY:
+    """Defense-in-depth UPDATE/DELETE rejection for a known A table (agency or routing)."""
+    if table not in APPEND_ONLY | ROUTING_APPEND_ONLY:
         raise ValueError("not an append-only table")
     return tuple(
         f"CREATE TRIGGER {quote_identifier('cya_' + table + '_' + suffix)} BEFORE {operation} ON {quote_identifier(table)} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"

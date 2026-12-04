@@ -137,7 +137,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_ALLOWED_HOSTS` | Exact approved hostname(s), comma-separated; no wildcard |
 | `CYA_DB_HOST`, `CYA_DB_PORT` | `127.0.0.1`, selected local port (normally `3306`) |
 | `CYA_ROUTING_DB_NAME` | The routing database (default `cya_routing`). Agency databases are not configured here: each is named `cyaa<32 hex>` and selected per request (SPEC TEN-4) |
-| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds only `SELECT` on `routing_agency` (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
+| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the append-only `routing_audit_event` (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
 | `CYA_DATABASE_ROLE` | `runtime` for the app; `schema_owner` only for maintenance commands |
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/` |
 | `CYA_SESSION_MAX_AGE` | Explicitly chosen revocation bound in seconds; current range 300–86400, default 28800 |
@@ -182,14 +182,17 @@ first and involve the owner; do not retain a compromised signing key for comfort
 ### Routing runtime login (issue #371)
 
 The runtime file's `CYA_DB_USER` connects to the routing database (`CYA_ROUTING_DB_NAME`). It
-reads only `routing_agency`: which agency a session belongs to, the agency's fence, and the
-shared lease every request holds on its agency's row (`SELECT … LOCK IN SHARE MODE`, which needs
-no more than `SELECT`). So it holds `SELECT` on `routing_agency` and nothing else:
+reads `routing_agency`: which agency a session belongs to, the agency's fence, and the shared
+lease every request holds on its agency's row (`SELECT … LOCK IN SHARE MODE`, which needs no more
+than `SELECT`). It may also append to the routing audit log, `routing_audit_event`
+([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)), whose triggers refuse
+any update or delete. So it holds `SELECT` on `routing_agency` and `SELECT` and `INSERT` on
+`routing_audit_event`, and nothing else:
 
 - **Install:** the DBA creates the account, then runs
   `manage.py audit_runtime_grants --routing --user <account> --host <account host>` in the
-  schema-owner role, with `--dry-run` first to print the `GRANT`. It grants only that one
-  privilege, never revokes, and refuses (granting nothing) an account that is missing or already
+  schema-owner role, with `--dry-run` first to print the `GRANT` statements. It grants only
+  those privileges, never revokes, and refuses (granting nothing) an account that is missing or already
   holds anything else. Rerunning it changes nothing.
 - **Verified on every connection:** in `CYA_DATABASE_ROLE=runtime` the application refuses a
   connection to the routing database whose login holds any other privilege, a grant on any other
@@ -435,7 +438,7 @@ After the DBA creates the runtime accounts, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
 examples assume the DBA created exactly these accounts; the host is the MariaDB
 account host, not necessarily the application's `CYA_DB_HOST` value. The routing
-database's login gets only `SELECT` on `routing_agency` (see
+database's login gets only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the append-only `routing_audit_event` (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
@@ -940,6 +943,8 @@ Other migrations need their own check before release.
    The dry run reports how many vehicles, and how many inactive ones, would get a baseline. The real run is one audited command attributed to a service identity, with a fixed operation id, so rerunning it replays the first result and writes nothing.
 
 Until it has run, deactivating or reactivating a vehicle is refused. Obligation projections need no rebuild for this release: activity is attached at read time, like operational status.
+
+**Release step: the routing audit log** ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)). The release that adds `routing_audit_event` (migration `cya_routing 0005`) changes the routing login's grants: from it on, the routing login must also hold `SELECT` and `INSERT` on that table, and the application refuses a routing connection whose login lacks them, so until they are installed every request fails. With traffic and the scheduled jobs stopped, as the schema owner: `migrate --database routing`, then `migrate_agencies` (each agency's record must list the new migration, or the agency is refused as behind). Then, as the DBA, `audit_runtime_grants --routing --user <routing account> --host <account host>`, with `--dry-run` first; rerunning it adds only the missing privilege. Then `verify_audit_runtime` in the runtime role, and `verify_audit_schema` as the schema owner with no agency selected, which from this release checks the routing database's audit log and its append-only triggers. Start traffic only after these pass.
 
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 

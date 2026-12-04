@@ -217,10 +217,11 @@ the management commands below.
    database's, so the command runs for one agency through `for_agencies`; with
    no agency selected it refuses. The
    application's own login, `CYA_DB_USER`, connects to the routing database
-   and gets only `SELECT` on `routing_agency`, installed with
+   and gets only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the
+   append-only routing audit log `routing_audit_event` (issue #368), installed with
    `audit_runtime_grants --routing --user <routing-user> --host <account-host>`
    (`--dry-run` previews). The verification in step 3 applies the routing
-   rules to a connection to the routing database: exactly that grant, nothing
+   rules to a connection to the routing database: exactly those grants, nothing
    else on it and nothing on any other database ([issue #371](https://github.com/JustApu/CheckYourAmbulance/issues/371)).
 
 3. Configure the application with the runtime credentials and
