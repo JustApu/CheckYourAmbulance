@@ -310,7 +310,34 @@ class AsyncOnlyMiddleware:
     async_capable = True
 
 
-class OtherAgencyDatabase:
+ROUTING_AUDIT_TABLES = ("routing_audit_delivery", "routing_audit_outbox", "routing_audit_event")
+
+
+def truncate_routing_audit():
+    """Empty the append-only routing audit tables, which refuse the DELETE of a test flush.
+
+    TRUNCATE bypasses the triggers; foreign key checks are off for it, since the outbox and
+    delivery rows refer to each other and to the events.
+    """
+    with connections["routing"].cursor() as cursor:
+        cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+        try:
+            for table in ROUTING_AUDIT_TABLES:
+                cursor.execute(f"TRUNCATE TABLE `{table}`")
+        finally:
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+
+
+class RoutingAuditCleanup:
+    """Mixin for a TransactionTestCase that may write routing audit rows (for example through
+    agency_maintenance): they are truncated before the flush that ends each test."""
+
+    def _fixture_teardown(self):
+        truncate_routing_audit()
+        super()._fixture_teardown()
+
+
+class OtherAgencyDatabase(RoutingAuditCleanup):
     """Mixin: a second agency database, cloned from the test agency's schema for the class."""
 
     databases = {"default", "routing"}

@@ -1,6 +1,7 @@
-"""The routing audit log and record_change (SPEC 9.0.0 TEN-9; issue #368, part A)."""
+"""The routing audit log, its outbox and record_change (SPEC 9.0.0 TEN-9; issue #368)."""
 
 import io
+import json
 import threading
 import uuid
 from unittest import mock
@@ -12,10 +13,26 @@ from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
 from cya.core.audit_schema import inspect_routing_audit_guards
 from cya.routing import audit
-from cya.routing.audit import OperationConflict, RoutingActor, record_change, request_digest
+from cya.routing.audit import (
+    AGENCY_SNAPSHOT_BYTES,
+    NotDeliverable,
+    OperationConflict,
+    RoutingActor,
+    agency_audit_row,
+    record_change,
+    request_digest,
+)
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import AppendOnly, RoutingAuditEvent
-from tools.audit_enforcement import append_only_triggers
+from cya.routing.models import (
+    Agency,
+    AppendOnly,
+    RoutingAuditDelivery,
+    RoutingAuditEvent,
+    RoutingAuditOutbox,
+)
+from cya.routing.names import database_name
+from cya.routing.tests import RoutingAuditCleanup
+from tools.audit_enforcement import ROUTING_APPEND_ONLY, append_only_triggers
 
 ADMIN = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 TARGET = ("system_admin", "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c")
@@ -73,16 +90,17 @@ class DigestTests(SimpleTestCase):
             RoutingActor.operator("x" * 201)
 
 
-class RoutingAuditCase(TransactionTestCase):
+AGENCY = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b01"
+AGENCY_2 = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b02"
+
+
+def make_agency(agency_id, name="Agency audit synthetic"):
+    return Agency.objects.create(id=agency_id, name=name, database_name=database_name(agency_id))
+
+
+class RoutingAuditCase(RoutingAuditCleanup, TransactionTestCase):
+    # The audit tables refuse DELETE, so they are truncated before each test's flush.
     databases = {"default", "routing"}
-
-    def setUp(self):
-        # The table refuses DELETE, so the flush that follows each test must find it empty.
-        self.addCleanup(self.truncate)
-
-    def truncate(self):
-        with connections[ROUTING_ALIAS].cursor() as cursor:
-            cursor.execute("TRUNCATE TABLE routing_audit_event")
 
     def events(self):
         return list(RoutingAuditEvent.objects.order_by("recorded_at"))
@@ -208,10 +226,9 @@ class RecordChangeTests(RoutingAuditCase):
             )
         self.assertEqual(self.events(), [])
 
-    def test_an_agency_event_is_refused_until_the_outbox_exists(self):
-        with self.assertRaisesRegex(ValueError, "outbox"):
-            self.record(new_op(), agency=ADMIN)
-        self.assertEqual(self.events(), [])
+    def test_an_event_without_an_agency_has_no_outbox_row(self):
+        self.record(new_op())
+        self.assertFalse(RoutingAuditOutbox.objects.exists())
 
     def test_malformed_requests_are_refused_before_any_write(self):
         for changes in (
@@ -249,6 +266,165 @@ class RecordChangeTests(RoutingAuditCase):
                 IntegrityError(1062, "Duplicate entry 'x' for key 'PRIMARY'")
             )
         )
+
+
+class AgencyEventTests(RoutingAuditCase):
+    """An event that affects an agency is queued for that agency's audit log (part B)."""
+
+    def setUp(self):
+        make_agency(AGENCY)
+
+    def record_for_agency(self, operation_id, *, apply=None, **changes):
+        return self.record(operation_id, apply=apply, agency=AGENCY, **changes)
+
+    def test_the_event_the_change_and_the_outbox_row_commit_together(self):
+        applied = []
+        result = self.record_for_agency(new_op(), apply=lambda: applied.append(1))
+        self.assertEqual(applied, [1])
+        [outbox] = RoutingAuditOutbox.objects.all()
+        self.assertEqual(outbox.event_id, result.event.pk)
+        self.assertEqual(outbox.agency_id, AGENCY)
+        self.assertEqual(outbox.created_at, result.event.recorded_at)
+        self.assertEqual(result.event.agency_id, AGENCY)
+        self.assertFalse(RoutingAuditDelivery.objects.exists())
+
+    def test_an_identical_retry_writes_no_second_outbox_row(self):
+        op = new_op()
+        self.record_for_agency(op)
+        again = self.record_for_agency(op, apply=lambda: self.fail("applied twice"))
+        self.assertTrue(again.replayed)
+        self.assertEqual(RoutingAuditOutbox.objects.count(), 1)
+        self.assertEqual(len(self.events()), 1)
+
+    def test_a_retry_naming_another_agency_is_a_conflict(self):
+        make_agency(AGENCY_2, "Agency audit synthetic 2")
+        op = new_op()
+        self.record_for_agency(op)
+        with self.assertRaises(OperationConflict):
+            self.record(op, agency=AGENCY_2)
+        with self.assertRaises(OperationConflict):
+            self.record(op)  # no agency
+        self.assertEqual(RoutingAuditOutbox.objects.count(), 1)
+
+    def test_a_failure_in_apply_or_after_it_leaves_no_event_and_no_outbox_row(self):
+        def fail():
+            raise ZeroDivisionError
+
+        with self.assertRaises(ZeroDivisionError):
+            self.record_for_agency(new_op(), apply=fail)
+        with self.assertRaises(ZeroDivisionError), transaction.atomic(using=ROUTING_ALIAS):
+            record_change(
+                operation_id=new_op(),
+                actor=RoutingActor.operator("ops"),
+                action="AGENCY_RENAME",
+                target=("agency", AGENCY),
+                agency=AGENCY,
+                prior=None,
+                new=None,
+            )
+            raise ZeroDivisionError
+        self.assertEqual(self.events(), [])
+        self.assertFalse(RoutingAuditOutbox.objects.exists())
+
+    def test_a_failed_outbox_insert_rolls_back_the_change_and_the_event(self):
+        applied = []
+        with (
+            mock.patch.object(RoutingAuditOutbox, "save", side_effect=DatabaseError("outbox")),
+            self.assertRaises(DatabaseError),
+        ):
+            self.record_for_agency(new_op(), apply=lambda: applied.append(1))
+        self.assertEqual(self.events(), [])
+        self.assertFalse(RoutingAuditOutbox.objects.exists())
+
+    def test_an_unknown_agency_is_refused(self):
+        with self.assertRaises(DatabaseError):
+            self.record(new_op(), agency=AGENCY_2)
+        self.assertEqual(self.events(), [])
+
+    def test_an_event_the_agency_log_would_refuse_is_not_recorded(self):
+        for changes in (
+            {"outcome": "PARTIAL"},  # not an agency outcome
+            {"outcome": "DENIED"},  # without a reason code
+            {"operation_id": "0190a1b2-c3d4-0e5f-8a9b-0c1d2e3f4a5b"},  # version 0
+            {"correlation_id": "0190a1b2-c3d4-7e5f-0a9b-0c1d2e3f4a5b"},  # not the RFC variant
+        ):
+            fields = {"operation_id": new_op(), **changes}
+            with self.subTest(changes=changes), self.assertRaises(NotDeliverable):
+                self.record_for_agency(**fields)
+        self.assertEqual(self.events(), [])
+        self.assertFalse(RoutingAuditOutbox.objects.exists())
+
+    def test_the_agency_snapshot_limit_is_checked_at_its_boundary(self):
+        """The wrapped snapshot may be exactly AGENCY_SNAPSHOT_BYTES, and not one byte more."""
+        size = len(json.dumps(self.agency_row(new={"pad": ""})["new_snapshot"]).encode())
+        fill = AGENCY_SNAPSHOT_BYTES - size
+        self.record_for_agency(new_op(), new={"pad": "x" * fill})
+        with self.assertRaisesRegex(NotDeliverable, "too large"):
+            self.record_for_agency(new_op(), new={"pad": "x" * (fill + 1)})
+        with self.assertRaisesRegex(NotDeliverable, "too large"):
+            self.record_for_agency(new_op(), prior={"pad": "x" * AGENCY_SNAPSHOT_BYTES})
+        self.assertEqual(RoutingAuditOutbox.objects.count(), 1)
+
+    def agency_row(self, **changes):
+        fields = {
+            "operation_id": new_op(),
+            "correlation_id": new_op(),
+            "actor_kind": "SYSTEM_ADMIN",
+            "actor_id": ADMIN,
+            "actor_label": "",
+            "action": "SYSTEM_ADMIN_DEACTIVATE",
+            "target_type": TARGET[0],
+            "target_id": TARGET[1],
+            "agency_id": AGENCY,
+            "outcome": "SUCCEEDED",
+            "prior_snapshot": {"active": True},
+            "new_snapshot": changes.pop("new", {"active": False}),
+        }
+        fields.update(changes)
+        return agency_audit_row(RoutingAuditEvent(**fields))
+
+    def test_the_agency_row_is_built_from_the_event(self):
+        event = self.record_for_agency(new_op(), reason_code=None).event
+        row = agency_audit_row(event)
+        self.assertEqual(row["id"], event.pk)
+        self.assertEqual(row["organization_id"], AGENCY)
+        self.assertEqual((row["target_type"], row["target_id"]), ("ORGANIZATION", AGENCY))
+        self.assertEqual(row["request_attempt_id"], event.operation_id)
+        self.assertEqual(row["job_key"], f"routing-audit:{event.operation_id}")
+        self.assertEqual(row["service_identity"], "routing-audit")
+        self.assertIsNone(row["actor_user_id"])
+        self.assertEqual(row["roles_at_time"], [])
+        self.assertEqual(
+            row["new_snapshot"],
+            {
+                "schema_version": 1,
+                "values": {
+                    "actor": {"kind": "SYSTEM_ADMIN", "id": ADMIN, "label": ""},
+                    "target": {"type": TARGET[0], "id": TARGET[1]},
+                    "state": {"active": False},
+                },
+            },
+        )
+        self.assertEqual(
+            row["prior_snapshot"], {"schema_version": 1, "values": {"state": {"active": True}}}
+        )
+        self.assertIsNone(self.agency_row(prior_snapshot=None)["prior_snapshot"])
+        self.assertIsNone(
+            self.agency_row(target_type=None, target_id=None)["new_snapshot"]["values"]["target"]
+        )
+
+    def test_the_outbox_names_only_its_events_agency(self):
+        make_agency(AGENCY_2, "Agency audit synthetic 2")
+        event = self.record_for_agency(new_op()).event
+        unqueued = self.record(new_op()).event
+        for event_id, agency_id in ((event.pk, AGENCY_2), (unqueued.pk, AGENCY)):
+            with self.subTest(event=event_id), self.assertRaises(DatabaseError) as caught:
+                with transaction.atomic(using=ROUTING_ALIAS):
+                    RoutingAuditOutbox(
+                        event_id=event_id, agency_id=agency_id, created_at=event.recorded_at
+                    ).save(using=ROUTING_ALIAS)
+            self.assertIn("outbox agency mismatch", str(caught.exception))
+        self.assertEqual(RoutingAuditOutbox.objects.count(), 1)
 
 
 class ConcurrentRetryTests(RoutingAuditCase):
@@ -302,8 +478,34 @@ class ConcurrentRetryTests(RoutingAuditCase):
 
 class AppendOnlyTests(RoutingAuditCase):
     def setUp(self):
-        super().setUp()
-        self.event = self.record(new_op()).event
+        make_agency(AGENCY)
+        self.event = self.record(new_op(), agency=AGENCY).event
+        self.outbox = RoutingAuditOutbox.objects.get()
+        self.delivery = RoutingAuditDelivery.objects.create(
+            outbox=self.outbox, delivered_at=self.event.recorded_at
+        )
+
+    def test_the_outbox_and_delivery_models_refuse_a_change_or_a_delete(self):
+        for row, model in (
+            (self.outbox, RoutingAuditOutbox),
+            (self.delivery, RoutingAuditDelivery),
+        ):
+            with self.subTest(model=model.__name__):
+                with self.assertRaises(AppendOnly):
+                    row.save()
+                with self.assertRaises(AppendOnly):
+                    row.delete()
+                with self.assertRaises(AppendOnly):
+                    model.objects.all().delete()
+                with self.assertRaises(AppendOnly):
+                    model.objects.update(id=new_op())
+
+    def test_a_second_delivery_record_is_refused(self):
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            RoutingAuditDelivery.objects.create(
+                outbox=self.outbox, delivered_at=self.event.recorded_at
+            )
+        self.assertEqual(RoutingAuditDelivery.objects.count(), 1)
 
     def test_the_model_refuses_a_change_or_a_delete(self):
         self.event.outcome = "FAILED"
@@ -324,6 +526,10 @@ class AppendOnlyTests(RoutingAuditCase):
         for sql in (
             "UPDATE routing_audit_event SET outcome = 'FAILED'",
             "DELETE FROM routing_audit_event",
+            "UPDATE routing_audit_outbox SET created_at = created_at",
+            "DELETE FROM routing_audit_outbox",
+            "UPDATE routing_audit_delivery SET delivered_at = delivered_at",
+            "DELETE FROM routing_audit_delivery",
         ):
             with self.subTest(sql=sql):
                 with self.assertRaises(DatabaseError) as caught:
@@ -333,6 +539,7 @@ class AppendOnlyTests(RoutingAuditCase):
                 self.assertEqual(caught.exception.args[0], 1644)
                 self.assertIn("append-only table", str(caught.exception))
         self.assertEqual(RoutingAuditEvent.objects.get().outcome, "SUCCEEDED")
+        self.assertEqual(RoutingAuditDelivery.objects.count(), 1)
 
     def test_the_database_refuses_malformed_rows(self):
         base = {
@@ -361,7 +568,7 @@ class AppendOnlyTests(RoutingAuditCase):
 class RoutingSchemaVerificationTests(RoutingAuditCase):
     def test_the_routing_database_passes(self):
         with connections[ROUTING_ALIAS].cursor() as cursor:
-            self.assertEqual(inspect_routing_audit_guards(cursor), {"routing_audit_event"})
+            self.assertEqual(inspect_routing_audit_guards(cursor), set(ROUTING_APPEND_ONLY))
 
     def test_a_missing_trigger_or_an_unclassified_table_fails(self):
         with connections[ROUTING_ALIAS].cursor() as cursor:
@@ -390,7 +597,7 @@ class RoutingSchemaVerificationTests(RoutingAuditCase):
             ),
         ):
             call_command("verify_audit_schema", stdout=out)
-        self.assertIn("Verified the routing database: 1 append-only tables", out.getvalue())
+        self.assertIn("Verified the routing database: 3 append-only tables", out.getvalue())
 
     def test_verify_audit_schema_on_the_routing_database_fails_without_its_guards(self):
         with connections[ROUTING_ALIAS].cursor() as cursor:

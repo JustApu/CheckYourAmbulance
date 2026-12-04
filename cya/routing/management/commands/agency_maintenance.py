@@ -1,6 +1,7 @@
 """Hold, release or lower an agency's TEN-11 fence (issues #363, #392).
 
     manage.py agency_maintenance --agency <id> (--on [--restore] | --restore-done | --off)
+        [--reason <text>]
 
 The fence has a holder (cya.routing.schema): a migration (MIGRATE), an operator (MANUAL) or a
 restore (RESTORE). For a restore:
@@ -31,10 +32,22 @@ every migration holds while it runs:
   one: it waits for the migration to end, and if the lock is not free within LOCK_TIMEOUT seconds
   it refuses and changes nothing. It refuses a fence a restore holds; run --restore-done first,
   once the restore has exited.
+
+Each change is an operator change to the agency, so it is recorded in the routing audit log and,
+through its outbox, in the agency's own audit log (TEN-9; issue #368): AGENCY_MAINTENANCE_ON,
+AGENCY_MAINTENANCE_RESTORE_DONE or AGENCY_MAINTENANCE_OFF, with the fence before and after. The
+event commits with the change. Its label names the option, who ran it ($SUDO_USER, else the login)
+and --reason, if given. --on records its first raise only; raising it again under the lock is
+part of the same change. A migration's own fence (for_agencies) is not recorded.
 """
+
+import getpass
+import os
 
 from django.core.management.base import BaseCommand, CommandError
 
+from cya.accounts.fields import new_id
+from cya.routing.audit import RoutingActor, record_change
 from cya.routing.schema import (
     FENCE_MANUAL,
     FENCE_RESTORE,
@@ -50,6 +63,34 @@ from cya.routing.schema import restore_done as release_restore
 
 # As long as for_agencies waits for running jobs before a migration (MIGRATE_LOCK_TIMEOUT).
 LOCK_TIMEOUT = 900
+REASON_MAX = 120
+
+
+def _who():
+    try:
+        return os.environ.get("SUDO_USER") or getpass.getuser()
+    except (KeyError, OSError):
+        return "unknown"
+
+
+def operator_audit(agency, action, option, reason):
+    """The audit hook for set_maintenance and restore_done: records the change as an OPERATOR
+    event for the agency, in the fence change's own transaction, and applies it."""
+    label = f"agency_maintenance {option} by {_who()}" + (f": {reason}" if reason else "")
+
+    def audit(prior, new, apply):
+        record_change(
+            operation_id=new_id(),
+            actor=RoutingActor.operator(label[:200]),
+            action=action,
+            target=("agency", agency),
+            agency=agency,
+            prior=prior,
+            new=new,
+            apply=apply,
+        )
+
+    return audit
 
 
 class Command(BaseCommand):
@@ -71,17 +112,28 @@ class Command(BaseCommand):
             help="With --on: hold the fence for a restore, so no migration runs until "
             "--restore-done.",
         )
+        parser.add_argument(
+            "--reason",
+            default="",
+            help=f"Why, for the audit log (at most {REASON_MAX} characters; never a secret).",
+        )
 
-    def handle(self, *args, agency, on, restore_done, off, restore, **options):
+    def handle(self, *args, agency, on, restore_done, off, restore, reason, **options):
         if restore and not on:
             raise CommandError("--restore goes with --on")
+        reason = " ".join(reason.split())
+        if len(reason) > REASON_MAX:
+            raise CommandError(f"--reason is at most {REASON_MAX} characters")
         holder = FENCE_RESTORE if restore else FENCE_MANUAL
         try:
             if on:
                 # Raised at once, so no new request, job or migration starts while it waits;
                 # raised again under the lock, so a concurrent --off (which holds the lock while it
-                # lowers) cannot leave it down when this returns.
-                set_maintenance(agency, True, holder)
+                # lowers) cannot leave it down when this returns. The first raise is the audited
+                # change.
+                option = "--on --restore" if restore else "--on"
+                audit = operator_audit(agency, "AGENCY_MAINTENANCE_ON", option, reason)
+                set_maintenance(agency, True, holder, audit=audit)
                 try:
                     with agency_lock(agency, LOCK_TIMEOUT):
                         # Every job or migration that held the lock has ended.
@@ -92,11 +144,15 @@ class Command(BaseCommand):
                         "do not start a restore until it ends (rerun --on to wait again)"
                     ) from error
             elif restore_done:
+                audit = operator_audit(
+                    agency, "AGENCY_MAINTENANCE_RESTORE_DONE", "--restore-done", reason
+                )
                 with agency_lock(agency, LOCK_TIMEOUT):
-                    release_restore(agency)
+                    release_restore(agency, audit=audit)
             else:
+                audit = operator_audit(agency, "AGENCY_MAINTENANCE_OFF", "--off", reason)
                 with agency_lock(agency, LOCK_TIMEOUT):
-                    set_maintenance(agency, False)
+                    set_maintenance(agency, False, audit=audit)
         except LookupError as error:
             raise CommandError("no such agency") from error
         except NotHeldForRestore as error:

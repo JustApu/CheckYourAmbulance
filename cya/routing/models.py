@@ -172,3 +172,64 @@ class RoutingAuditEvent(models.Model):
 
     def delete(self, *args, **kwargs):
         raise AppendOnly("append-only table")
+
+
+class AppendOnlyRow(models.Model):
+    """A row that is only ever inserted: saving an existing row or deleting one raises."""
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise AppendOnly("append-only table")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise AppendOnly("append-only table")
+
+
+class RoutingAuditOutbox(AppendOnlyRow):
+    """A routing audit event that affects an agency, to be copied into that agency's own audit log
+    (SPEC 9.0.0 TEN-9; issue #368).
+
+    record_change writes it in the same routing transaction as the event and the change, so the
+    three commit together. The agency copy is built from the event (cya.routing.audit_delivery), so
+    the outbox holds no second copy of the payload. Append-only: a row is delivered by adding its
+    RoutingAuditDelivery, never by changing it.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    event = models.OneToOneField(RoutingAuditEvent, on_delete=models.PROTECT, related_name="outbox")
+    # Always the event's agency (a BEFORE INSERT trigger refuses any other, migration 0006); kept
+    # here so that the delivery job finds an agency's pending rows without reading the events.
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_audit_outbox"
+        indexes = [models.Index(fields=["agency", "id"], name="routing_outbox_agency")]
+
+    def __str__(self):
+        return f"RoutingAuditOutbox {self.pk}"
+
+
+class RoutingAuditDelivery(AppendOnlyRow):
+    """The outbox row has been copied into the agency's audit log. Written only after the agency
+    commit, at most once per outbox row (unique). The agency row's id is the routing event's id
+    (issue #368, plan revision 2), so it is not stored again here."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    outbox = models.OneToOneField(
+        RoutingAuditOutbox, on_delete=models.PROTECT, related_name="delivery"
+    )
+    delivered_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_audit_delivery"
+
+    def __str__(self):
+        return f"RoutingAuditDelivery {self.pk}"

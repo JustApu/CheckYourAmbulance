@@ -142,7 +142,7 @@ class NotHeldForRestore(RuntimeError):
 FENCE_MIGRATE, FENCE_MANUAL, FENCE_RESTORE = "MIGRATE", "MANUAL", "RESTORE"
 
 
-def set_maintenance(agency_id, on, reason=FENCE_MANUAL):
+def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
     """Turn an agency's fence on (held by reason) or off in the routing database.
 
     Every change bumps the generation. The UPDATE needs the agency row's exclusive lock, so it waits
@@ -158,6 +158,8 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL):
     owner only) while the fence is still up, and the same UPDATE stores them as the agency's record
     (issue #392) and clears the reason. If they cannot be read, the error propagates and the fence
     stays up.
+
+    audit, if given, records the change in the routing audit log (see _change_fence_row).
     """
     if on:
 
@@ -174,7 +176,7 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL):
             _refuse_if_restoring((maintenance, held_by))
             return {"maintenance": False, "maintenance_reason": "", "applied_migrations": applied}
 
-    _change_fence_row(agency_id, decide)
+    _change_fence_row(agency_id, decide, audit)
 
 
 def fence_holder(agency_id):
@@ -233,23 +235,29 @@ def finish_migration(agency_id):
     return bool(lowered)
 
 
-def restore_done(agency_id):
+def restore_done(agency_id, audit=None):
     """Release a restore's hold under the caller's agency lock: the fence stays up, now an
-    operator's (MANUAL), so a migration may run and --off lowers it."""
+    operator's (MANUAL), so a migration may run and --off lowers it. audit as for set_maintenance."""
 
     def decide(maintenance, held_by):
         if not (maintenance and held_by == FENCE_RESTORE):
             raise NotHeldForRestore("the agency's fence is not held for a restore")
         return {"maintenance_reason": FENCE_MANUAL}
 
-    _change_fence_row(agency_id, decide)
+    _change_fence_row(agency_id, decide, audit)
 
 
-def _change_fence_row(agency_id, decide):
+def _change_fence_row(agency_id, decide, audit=None):
     """Lock the agency's routing row, pass decide(maintenance, maintenance_reason) the values read
     under that lock, and UPDATE the row with what it returns plus a new generation, which is
     returned. decide may raise to change nothing. Waits for in-flight request leases
-    (FENCE_LOCK_WAIT_SECONDS)."""
+    (FENCE_LOCK_WAIT_SECONDS).
+
+    With audit, the UPDATE is made by audit(prior, new, apply) instead, in the same transaction and
+    under the row lock: prior and new are {"maintenance", "reason"} before and after, and apply
+    makes the change. An operator command passes one that records the change with
+    cya.routing.audit.record_change (TEN-9; issue #368), so the change and its event commit together.
+    """
     from django.db import transaction
 
     from cya.routing.models import Agency
@@ -265,7 +273,19 @@ def _change_fence_row(agency_id, decide):
             if current is None:
                 raise LookupError("no such agency")
             values = decide(bool(current[0]), current[1])
-            rows.update(schema_generation=F("schema_generation") + 1, **values)
+
+            def apply():
+                rows.update(schema_generation=F("schema_generation") + 1, **values)
+
+            if audit is None:
+                apply()
+            else:
+                prior = {"maintenance": bool(current[0]), "reason": current[1]}
+                new = {
+                    "maintenance": values.get("maintenance", prior["maintenance"]),
+                    "reason": values.get("maintenance_reason", prior["reason"]),
+                }
+                audit(prior, new, apply)
             return rows.values_list("schema_generation", flat=True).get()
         finally:
             with connections[ROUTING_ALIAS].cursor() as cursor:

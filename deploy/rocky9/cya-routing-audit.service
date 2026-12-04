@@ -1,0 +1,24 @@
+[Unit]
+Description=Check Your Ambulance: copy routing audit events into agency audit logs (runtime role)
+After=mariadb.service
+# Skipped, not failed, on a release without the command (a rollback past issue #368).
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/deliver_routing_audit.py
+
+[Service]
+# Oneshot: a tick that arrives while a pass is still running starts no second pass (the command
+# also holds a MariaDB named lock). A failed pass is logged and the next tick runs again. The
+# command exits non-zero, so this unit fails and DEP-13 alerts, when an agency's audit row does not
+# match its routing event or a row has waited longer than CYA_ROUTING_AUDIT_ALERT_MINUTES (issue
+# #368). It selects each agency itself, so it is not wrapped in for_agencies.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py deliver_routing_audit --limit 200
