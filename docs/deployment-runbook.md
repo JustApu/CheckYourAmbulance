@@ -345,7 +345,7 @@ local/venv/bin/python manage.py migrate --database routing --plan
 local/venv/bin/python manage.py migrate --database routing --noinput
 local/venv/bin/python manage.py migrate_agencies
 local/venv/bin/python manage.py verify_audit_schema
-local/venv/bin/python manage.py for_agencies --all-agencies -- verify_audit_schema
+local/venv/bin/python manage.py for_agencies --all-agencies --include-suspended -- verify_audit_schema
 ```
 
 The routing database is migrated with `--database routing`, and the agency databases with
@@ -1744,7 +1744,7 @@ synthetic data and release `036d45c`. The installed files are in
    /usr/local/sbin/cya-manage owner migrate --database routing --noinput
    /usr/local/sbin/cya-manage owner migrate_agencies
    /usr/local/sbin/cya-manage owner verify_audit_schema
-   /usr/local/sbin/cya-manage owner for_agencies --all-agencies -- verify_audit_schema
+   /usr/local/sbin/cya-manage owner for_agencies --all-agencies --include-suspended -- verify_audit_schema
    /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1 --dry-run
    /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1
    /usr/local/sbin/cya-manage runtime verify_audit_runtime
