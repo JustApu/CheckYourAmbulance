@@ -44,8 +44,11 @@ re-keyed to the administrator identity. Each protected `/system-admin/` request
 loads the active entry from the routing database; deactivation therefore removes
 access on the next request. Invitations are matched by verified email only until
 the first successful binding; afterward only the Google issuer and subject are
-used. Every refused sign-in and first binding is recorded through the routing
-audit log, and an audit failure prevents access.
+used. Every refused sign-in, successful sign-in, and first binding is recorded
+through the routing audit log. Sign-outs are recorded before the administrator
+session is cleared; even if that audit write fails, access is still removed and
+the page reports that sign-out auditing was unavailable. These events target the
+system-administrator entry and are not assigned to an agency.
 
 `CYA_SYSTEM_ADMIN_DOMAIN`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`,
 `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` and `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` are
@@ -121,7 +124,7 @@ synthetic providers; the durable integration is described in the
 `python manage.py test cya` runs everything offline (see [CONTRIBUTING.md](../CONTRIBUTING.md#python-and-django)):
 - **Token checks:** `cya/tests/test_google_tokens.py` covers every check above with synthetic RSA keys, including tokens signed by another key, `alg=none` and HS256 key confusion.
 - **Full flow:** `cya/tests/test_signin_flow.py` runs on the MariaDB test database. It covers provisioning, refusals, code replay, cookie flags, rollback when a collaborator fails, revocation and CSRF on sign-out.
-- **System administrators:** `cya/routing/test_admin_signin.py` covers separate-domain verification, one-time invite binding, later issuer/subject matching, refusal auditing, per-request deactivation, first bootstrap, operator recovery attribution and last-admin protection.
+- **System administrators:** `cya/routing/test_admin_signin.py` covers separate-domain verification, one-time invite binding, later issuer/subject matching, refusal and successful sign-in auditing, sign-out auditing (including no administrator session), per-request deactivation, first bootstrap, operator recovery attribution and last-admin protection.
 - **Database rules:** `cya/tests/test_accounts_db.py` covers the identity-immutability triggers and the setup command.
 - **AC-22 scenario:** bound in `cya/accounts/scenario_steps.py`.
 

@@ -119,6 +119,22 @@ def record_signin_attempt(reason, *, outcome="DENIED", operation_id, correlation
         )
 
 
+def record_successful_authentication(administrator_id, *, action, correlation_id):
+    if action not in {"SYSTEM_ADMIN_SIGN_IN", "SYSTEM_ADMIN_SIGN_OUT"}:
+        raise ValueError("unknown system-administrator authentication action")
+    with transaction.atomic(using=ROUTING_ALIAS):
+        return record_change(
+            operation_id=new_id(),
+            actor=RoutingActor.system_admin(str(administrator_id)),
+            action=action,
+            target=("system_admin", str(administrator_id)),
+            prior=None,
+            new={"authenticated": action == "SYSTEM_ADMIN_SIGN_IN"},
+            outcome="SUCCEEDED",
+            correlation_id=correlation_id,
+        )
+
+
 def record_request_refusal(reason, *, administrator_id=None):
     """Audit a previously authenticated administrator whose request is now refused."""
     code = reason.upper()
@@ -209,6 +225,12 @@ def bind_or_find(identity, *, operation_id=None, correlation_id=None):
                 operation_id=operation_id,
                 correlation_id=correlation_id,
                 target=refusal_target,
+            )
+        else:
+            record_successful_authentication(
+                administrator.pk,
+                action="SYSTEM_ADMIN_SIGN_IN",
+                correlation_id=correlation_id,
             )
 
     if refusal is not None:

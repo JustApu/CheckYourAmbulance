@@ -309,6 +309,21 @@ def deactivate_administrator(request, administrator_id):
 @never_cache
 @require_POST
 def sign_out(request):
+    administrator = getattr(request, "cya_system_admin", None)
+    correlation_id = new_id()
+    audit_failed = False
+    if administrator is not None:
+        try:
+            admin_signin.record_successful_authentication(
+                administrator.pk,
+                action="SYSTEM_ADMIN_SIGN_OUT",
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            _log_failure("could not audit system-administrator sign-out", exc, correlation_id)
+            audit_failed = True
     request.session.pop(SESSION_ADMIN_ID_KEY, None)
     request.session.pop(SESSION_ADMIN_AUTH_TIME_KEY, None)
+    if audit_failed:
+        return _unavailable(request, correlation_id)
     return HttpResponseRedirect("/system-admin/sign-in/")

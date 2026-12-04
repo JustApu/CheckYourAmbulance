@@ -28,6 +28,7 @@ from cya.routing.admin_signin import (
     system_admin_google_config,
     verify_identity,
 )
+from cya.routing.admin_views import sign_out
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.middleware import SESSION_AGENCY_KEY, AgencyMiddleware
 from cya.routing.models import RoutingAuditEvent, SystemAdministrator
@@ -143,16 +144,106 @@ class SystemAdminRoutingCase(RoutingAuditCleanup, TransactionTestCase):
         result = bind_or_find(identity(), operation_id=new_id(), correlation_id=new_id())
         self.assertEqual(result.pk, invite.pk)
         self.assertEqual((result.issuer, result.subject), (ISSUER, "google-subject"))
-        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action="SYSTEM_ADMIN_BOUND")
-        self.assertEqual(event.actor_kind, RoutingAuditEvent.SYSTEM_ADMIN)
-        self.assertEqual(event.actor_id, invite.pk)
-        self.assertEqual(event.target_id, invite.pk)
+        bound_event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(
+            action="SYSTEM_ADMIN_BOUND"
+        )
+        signin_event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(
+            action="SYSTEM_ADMIN_SIGN_IN"
+        )
+        self.assertEqual(bound_event.actor_kind, RoutingAuditEvent.SYSTEM_ADMIN)
+        self.assertEqual(bound_event.actor_id, invite.pk)
+        self.assertEqual(bound_event.target_id, invite.pk)
+        self.assertEqual(signin_event.actor_id, invite.pk)
+        self.assertEqual(signin_event.target_id, invite.pk)
+        self.assertEqual(signin_event.actor_kind, RoutingAuditEvent.SYSTEM_ADMIN)
+        self.assertEqual(signin_event.outcome, "SUCCEEDED")
+        self.assertIsNone(signin_event.agency_id)
         # Once bound, changing the email no longer changes the identity key.
         second_identity = identity("other@system.example.test")
         self.assertEqual(
             bind_or_find(second_identity, operation_id=new_id(), correlation_id=new_id()).pk,
             invite.pk,
         )
+        self.assertEqual(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action="SYSTEM_ADMIN_SIGN_IN", outcome="SUCCEEDED")
+            .count(),
+            2,
+        )
+
+    def test_signin_audit_failure_rolls_back_first_binding(self):
+        invite = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="person@system.example.test"
+        )
+
+        with (
+            mock.patch(
+                "cya.routing.admin_signin.record_successful_authentication",
+                side_effect=RuntimeError("synthetic audit failure"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            bind_or_find(identity(), operation_id=new_id(), correlation_id=new_id())
+
+        invite.refresh_from_db(using=ROUTING_ALIAS)
+        self.assertIsNone(invite.issuer)
+        self.assertIsNone(invite.subject)
+        self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
+
+    def test_sign_out_is_audited_before_session_identity_is_removed(self):
+        administrator = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="person@system.example.test", issuer=ISSUER, subject="google-subject"
+        )
+        request = RequestFactory().post("/system-admin/sign-out/")
+        request.session = SessionStore()
+        request.session[SESSION_ADMIN_ID_KEY] = str(administrator.pk)
+        request.session[SESSION_ADMIN_AUTH_TIME_KEY] = int(time.time())
+        request.cya_system_admin = administrator
+
+        response = sign_out(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/system-admin/sign-in/")
+        self.assertNotIn(SESSION_ADMIN_ID_KEY, request.session)
+        self.assertNotIn(SESSION_ADMIN_AUTH_TIME_KEY, request.session)
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(
+            action="SYSTEM_ADMIN_SIGN_OUT"
+        )
+        self.assertEqual(event.actor_id, administrator.pk)
+        self.assertEqual(event.target_id, administrator.pk)
+        self.assertEqual(event.outcome, "SUCCEEDED")
+        self.assertIsNone(event.agency_id)
+
+    def test_sign_out_without_admin_session_writes_no_audit_event(self):
+        request = RequestFactory().post("/system-admin/sign-out/")
+        request.session = SessionStore()
+        request.cya_system_admin = None
+
+        response = sign_out(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/system-admin/sign-in/")
+        self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
+
+    def test_sign_out_clears_session_when_audit_write_fails(self):
+        administrator = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="person@system.example.test", issuer=ISSUER, subject="google-subject"
+        )
+        request = RequestFactory().post("/system-admin/sign-out/")
+        request.session = SessionStore()
+        request.session[SESSION_ADMIN_ID_KEY] = str(administrator.pk)
+        request.session[SESSION_ADMIN_AUTH_TIME_KEY] = int(time.time())
+        request.cya_system_admin = administrator
+
+        with mock.patch(
+            "cya.routing.admin_views.admin_signin.record_successful_authentication",
+            side_effect=RuntimeError("synthetic audit failure"),
+        ):
+            response = sign_out(request)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn(SESSION_ADMIN_ID_KEY, request.session)
+        self.assertNotIn(SESSION_ADMIN_AUTH_TIME_KEY, request.session)
 
     def test_unknown_email_is_refused_and_audited(self):
         with self.assertRaises(SystemAdminSignInRefused) as caught:
