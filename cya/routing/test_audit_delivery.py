@@ -37,6 +37,7 @@ from cya.routing.models import (
 )
 from cya.routing.names import database_name
 from cya.routing.tests import OTHER_AGENCY_ID, OtherAgencyDatabase
+from cya.testing.agency import TEST_AGENCY_ID
 
 ADMIN = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 # Registered, but its database was never created: delivery to it always fails.
@@ -132,6 +133,25 @@ class DeliverTests(DeliveryCase):
         self.assertEqual(self.agency_row(event.pk).action, "SOMETHING_ELSE")  # not overwritten
         with self.assertRaisesRegex(CommandError, "differ from their routing events"):
             call_command("deliver_routing_audit", stdout=io.StringIO())
+
+    def test_a_backlogged_agency_takes_only_its_share_of_the_limit(self):
+        """An agency whose backlog is older and at least the limit does not keep another agency
+        waiting (Codex, PR #407): each gets an equal share of the run."""
+        Organization.objects.create(id=TEST_AGENCY_ID, name="Agency A", station_zone="UTC")
+
+        def empty_test_agency_log():
+            # The test agency is the "default" test database: its append-only audit_event refuses
+            # the flush's DELETE.
+            with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+                cursor.execute("TRUNCATE TABLE audit_event")
+
+        self.addCleanup(empty_test_agency_log)
+        backlog = [self.record(agency=TEST_AGENCY_ID) for _ in range(4)]
+        event = self.record()
+        result = self.deliver(limit=2)
+        self.assertEqual(result.delivered, 2)
+        self.assertEqual(self.delivered(event), 1)
+        self.assertEqual([self.delivered(row) for row in backlog], [1, 0, 0, 0])
 
     def test_rows_are_delivered_oldest_first_up_to_the_limit(self):
         first, second = self.record(), self.record()

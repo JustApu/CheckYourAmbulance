@@ -160,12 +160,17 @@ def deliver(*, limit, alert_minutes, now=None):
 
     Agency by agency, the one with the oldest pending row first, and each agency's rows oldest
     first. Only the rows of an agency that is available count against limit, so an agency that is
-    busy, fenced, behind or unreachable never keeps the others waiting (Codex, PR #407).
+    busy, fenced, behind or unreachable never keeps the others waiting. No agency takes more than
+    an equal share of limit (at least one row), so one with a steady backlog cannot either; an
+    agency left out of a run because the limit ran out keeps its older row and comes first in the
+    next run (Codex, PR #407).
     """
     result = Delivery()
     with _job_lock():
+        agencies = agencies_with_pending()
+        share = max(1, limit // max(1, len(agencies)))
         remaining = limit
-        for agency_id, database_name in agencies_with_pending():
+        for agency_id, database_name in agencies:
             if remaining <= 0:
                 break
             try:
@@ -177,7 +182,7 @@ def deliver(*, limit, alert_minutes, now=None):
                         continue
                     with use_agency(agency_id, database_name):
                         require_current_schema(agency_id, maintenance, generation)
-                        for outbox in pending(agency_id, remaining):
+                        for outbox in pending(agency_id, min(share, remaining)):
                             # Counted once its agency write was attempted: an agency that turns
                             # out to be unreachable at its first write uses none of the limit.
                             try:
