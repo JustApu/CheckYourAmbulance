@@ -304,7 +304,13 @@ class NavigationTests(ShellTestCase):
             ],
         )
         self.assertEqual(
-            titles["system"], ["Outgoing mail", "Crew assignments", "Inspection sessions"]
+            titles["system"],
+            [
+                "Outgoing mail",
+                "Crew assignments",
+                "Inspection sessions",
+                "System administrator access",
+            ],
         )
 
     def test_only_administrators_see_the_inspection_session_settings(self):
