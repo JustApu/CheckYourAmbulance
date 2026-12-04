@@ -50,11 +50,15 @@ local/venv/bin/ruff check .                                         # lint
 local/venv/bin/ruff format --check .                                # formatting (ruff format . applies it)
 local/venv/bin/python manage.py check --fail-level WARNING          # Django system checks
 local/venv/bin/python manage.py makemigrations --check --dry-run    # fails if a model change lacks a migration
-local/venv/bin/python manage.py migrate --noinput                   # apply migrations (schema-owner account)
+local/venv/bin/python manage.py migrate --database routing --noinput  # routing database (schema-owner account)
 local/venv/bin/python manage.py test cya --noinput                  # offline tests against MariaDB
 
 docker compose down                                                 # stop; add -v to delete the dev database
 ```
+
+A bare `migrate` with no agency selected is refused. Agency databases are created and migrated by
+`provision_agency`, and later by `migrate_agencies`; the test runner creates and migrates its own
+test databases ([deployment runbook](docs/deployment-runbook.md#database-setup-and-migrations)).
 
 **Parallel and concurrent test runs** ([issue #158](https://github.com/JustApu/CheckYourAmbulance/issues/158)). `--parallel N` makes database clones (`test_cya_1` to `test_cya_N`) with the MariaDB client tools, so install them first (`mariadb-client` on Debian and Ubuntu). `tools/dev-db/accounts.sql` grants `cya_owner` every `test_cya…` database. The script runs only when the compose volume is first created, so a volume created before that grant refuses the clones with error 1044. Add the grant once:
 

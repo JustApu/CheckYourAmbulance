@@ -106,9 +106,14 @@ export CYA_SECRET_KEY=dev-only-not-a-secret CYA_DB_USER=cya_owner CYA_DB_PASSWOR
 local/venv/bin/ruff check . && local/venv/bin/ruff format --check .
 local/venv/bin/python manage.py check --fail-level WARNING
 local/venv/bin/python manage.py makemigrations --check --dry-run
-local/venv/bin/python manage.py migrate --noinput
+local/venv/bin/python manage.py migrate --database routing --noinput
 local/venv/bin/python manage.py test cya --noinput
 ```
+
+The routing database is migrated with `--database routing`; a bare `migrate` with no agency
+selected is refused. Agency databases are created and migrated by `provision_agency`, and later by
+`migrate_agencies` (see the [deployment runbook](docs/deployment-runbook.md#database-setup-and-migrations)).
+The test runner creates and migrates its own test databases.
 
 Live-update deployments must serve the HTTP publisher and WebSocket consumer
 from the same ASGI process, as the runbook's uvicorn launch command does. `CYA_ALLOWED_HOSTS` lists explicit host names and

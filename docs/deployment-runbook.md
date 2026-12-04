@@ -341,10 +341,23 @@ the selected protected maintenance environment is already loaded by the service
 manager/operator runner, not by placing secrets on the command line:
 
 ```sh
-local/venv/bin/python manage.py migrate --plan
-local/venv/bin/python manage.py migrate --noinput
-local/venv/bin/python manage.py verify_audit_schema
+local/venv/bin/python manage.py migrate --database routing --plan
+local/venv/bin/python manage.py migrate --database routing --noinput
+local/venv/bin/python manage.py migrate_agencies
+local/venv/bin/python manage.py for_agencies --all-agencies --include-suspended -- verify_audit_schema
 ```
+
+The routing database is migrated with `--database routing`, and the agency databases with
+`migrate_agencies`, which fences, migrates and records each agency in turn (see the per-agency
+paragraph of [Scheduled application jobs](#scheduled-application-jobs)). A bare `migrate` with no
+agency selected is refused (`migrate on 'default' needs a selected agency`), because it would
+record agency migrations in the routing database. A bare `migrate --plan` is not refused, but it
+plans against the routing database and so lists every agency migration as unapplied: plan the
+routing database with `--database routing`. There is no read-only plan for agency databases;
+`for_agencies -- migrate --plan` would fence each agency first. `provision_agency` migrates a new
+agency's database itself. `verify_audit_schema` checks an agency database's audit tables and
+guards, so it runs through `for_agencies`: run bare, it checks the routing database, which holds
+no audit tables, and fails (`Audit schema verification failed`).
 
 Stop application traffic before schema changes; confirm the backup/recovery
 procedure from [issue #7](https://github.com/JustApu/CheckYourAmbulance/issues/7) before touching a populated production schema.
@@ -901,11 +914,11 @@ uncertain whether its binary-log numbering continues, resume backups only under 
 The RPO is 15 minutes, RTO 24 hours; provider snapshots alone do not prove either.
 
 **An interrupted `migrate`** (a dropped session, a killed process, a reboot). MariaDB makes some single DDL statements atomic, but others are only crash-safe, and a Django migration can run several statements and data steps. So an interrupted migration can leave **some of its operations applied** and the migration itself unrecorded. Keep traffic closed, take a backup if none is current, and:
-1. **Find where it stopped:** `migrate --plan` (or `showmigrations`) shows the first unrecorded migration. Read that migration's operations and compare each one with the schema (`SHOW CREATE TABLE`, `information_schema`).
-2. **If none of its operations is present,** run `migrate` again.
+1. **Find where it stopped:** for the routing database, `migrate --database routing --plan` (or `showmigrations --database routing`) shows the first unrecorded migration. For an agency, the failed `for_agencies -- migrate` or `migrate_agencies` run names the agency and leaves its fence up, and `for_agencies` refuses every other command for a fenced agency: read that agency database's `django_migrations` table in a DBA or schema-owner SQL session and compare it with the release's migrations. Read that migration's operations and compare each one with the schema (`SHOW CREATE TABLE`, `information_schema`).
+2. **If none of its operations is present,** rerun the same command: `migrate --database routing --noinput`, or `for_agencies --agency <id> -- migrate --noinput` for an agency.
 3. **If some are present,** don't rerun blindly and don't fake it. Recover that migration operation by operation: finish or undo the remaining operations as the migration and its release notes describe, then rerun. Ask for review when unsure. A migration's own checks may refuse to run on a partly changed schema, which is intended.
-4. **Fake only when every operation is confirmed present** (`migrate <app> <migration> --fake`), then run `migrate` again.
-5. **When it completes,** run the usual post-migration checks: `migrate --check`, `verify_audit_schema`, runtime grants for the routing login and each agency, then `verify_audit_runtime` and `for_agencies --all-agencies -- verify_audit_runtime` (see [Database setup and migrations](#database-setup-and-migrations)).
+4. **Fake only when every operation is confirmed present** (`migrate --database routing <app> <migration> --fake`, or `for_agencies --agency <id> -- migrate <app> <migration> --fake` for an agency), then rerun the command from step 2.
+5. **When it completes,** run the usual post-migration checks: `migrate --database routing --check`, `for_agencies --all-agencies --include-suspended -- verify_audit_schema`, runtime grants for the routing login and each agency, then `verify_audit_runtime` and `for_agencies --all-agencies -- verify_audit_runtime` (see [Database setup and migrations](#database-setup-and-migrations)).
 
 **What was tested.** This covers only the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) chain (`cya_checks 0024`, `0025`, `cya_core 0007`), on 2026-11-30, on a throwaway database (MariaDB 10.11, synthetic schema). `0024` drops its keys and indexes in **one** `ALTER TABLE` statement, and `0025` and `cya_core 0007` change no SQL, so each of these is applied whole or not at all.
 - Nine `migrate` runs were killed with `kill -9` at different moments. They had applied none, two or all three migrations. Each rerun completed, and `migrate --check` and `verify_audit_schema` were clean.
@@ -992,7 +1005,7 @@ Run only one live copy at a time. The application, its timers and the alert chec
 1. Announce the outage and the paper procedure ([issue #9](https://github.com/JustApu/CheckYourAmbulance/issues/9)). Pick a time with no inspection in progress.
 2. **Old host:** stop and disable the application and **every** timer (application jobs, backups, alert checks, relay export). Leave MariaDB running.
 3. **Final copy:** take a consistent dump with writes stopped (`mariadb-dump --single-transaction --routines --triggers --events --hex-blob` of the application database). Record table counts and `CHECKSUM TABLE` for the audit and check tables. Copy the dump to the new host over SSH, load it into a fresh database, and compare the counts and checksums. A run of the full backup plus log shipping followed by `cya-restore` to the stop instant also works, and tests the recovery path as well.
-4. **New host:** as the schema owner, run `migrate_agencies` so that each agency's routing row records its loaded database's migrations ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). An agency that was fenced in the copied routing database stays fenced; one fenced for a restore is refused, so release it with `agency_maintenance --agency <id> --restore-done` and run `for_agencies --agency <id> -- migrate` for it. Lower each fenced agency with `agency_maintenance --agency <id> --off` once it checks out. Then install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --check`, `verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
+4. **New host:** as the schema owner, run `migrate_agencies` so that each agency's routing row records its loaded database's migrations ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). An agency that was fenced in the copied routing database stays fenced; one fenced for a restore is refused, so release it with `agency_maintenance --agency <id> --restore-done` and run `for_agencies --agency <id> -- migrate` for it. Lower each fenced agency with `agency_maintenance --agency <id> --off` once it checks out. Then install runtime grants (the routing login and each agency, as in [Database setup and migrations](#database-setup-and-migrations)) and run `migrate --database routing --check`, `for_agencies --all-agencies --include-suspended -- verify_audit_schema`, `verify_audit_runtime`, `for_agencies --all-agencies -- verify_audit_runtime`, `check --deploy` and the guard checks from the restore procedure. Run the [obligation projection rebuild and comparison](#obligation-projection-rebuild-and-comparison) if the projection was not carried in the dump.
 5. **Switch the name:** change the A/AAAA records to the new address. Point the hosted uptime monitor and the probe host at the new address if they use it directly.
 6. **Start on the new host only:** the application, then the timers. For the rclone backup store, set a new `BACKUP_SOURCE_ID` (a new binary-log history; never the old host's, which stays with its historical chain, as under [Backup and point-in-time recovery](#backup-and-point-in-time-recovery)) and run the first full backup at once, so log shipping has a chain to follow. Before that, once the application has stopped on the old host, run `cya-backup-binlog` there once more and confirm it succeeds: it closes the current log and ships every closed log not yet shipped. The store's retention check cannot tell whether an old source's last logs arrived.
 7. **Verify from outside:** HTTPS with a valid chain, port 80 serving only ACME challenges, a real sign-in, an application write, `cya-alerts send-test` delivered to the operator and deputy, an application notice delivered with SPF, DKIM and DMARC passing, `certbot renew --dry-run --run-deploy-hooks` succeeding on the new host (if it fails, fix the account or re-issue before the certificate's renewal window), and a successful backup and log-shipping run. Repeat the network exposure checks (listeners, IPv4 and IPv6 firewall, key-only SSH, fail2ban).
@@ -1024,6 +1037,16 @@ Deploying it, or rehearsing it on a VM, needs the owner's explicit go-ahead. The
 [Upgrade, failure and recovery](#upgrade-failure-and-recovery) and
 [Database setup and migrations](#database-setup-and-migrations) still apply. This section adds
 only what is specific to this release.
+
+**This is a historical procedure.** It was written for a release from before
+[issue #363](https://github.com/JustApu/CheckYourAmbulance/issues/363), when the application had
+one database, and it records what was run then. Its database commands no longer work as written:
+a bare `migrate --noinput` (step 3) is refused, a bare `migrate --plan` (step 2, the dry runs
+and post-deploy check 2) plans against the routing database, and a bare `verify_audit_schema`
+(step 3 and post-deploy check 1) checks the routing database and fails. To upgrade a current
+release, use the commands in [Database setup and migrations](#database-setup-and-migrations):
+`migrate --database routing`, then `migrate_agencies`, then
+`for_agencies --all-agencies --include-suspended -- verify_audit_schema`.
 
 ### Before the window
 
@@ -1502,9 +1525,10 @@ projection comparison ([evidence](#backup-and-restore-rehearsal-evidence-2026-11
    - **Logging:** restored writes are not binary-logged.
    - **Timings:** it reports the load and replay times and the last log replayed. The replay cannot reach past that log: compare its time with the stop instant.
 3. **Verify** before anything uses the restored database:
+   - **Traffic:** before `agency_maintenance --off` (in **Migration record** below), stop the application and its job timers with checks A to D of the stop-and-check script in [Upgrade, failure and recovery](#upgrade-failure-and-recovery). Keep them stopped until the **Schema owner**, **Runtime**, **Guards** and **Projection** checks below have passed, then start `cya.service` and the timers again for the **Writes** and **Cutoff** checks. The fence keeps migrations off the database while `cya-restore` runs; once `--off` lowers it, only the stopped application keeps requests and jobs off a database whose guards have not been checked yet. Stopping the application stops every agency on the host.
    - **Definers and setting:** every trigger's DEFINER exists, and `log_bin_trust_function_creators=1` is set.
-   - **Schema owner:** run `migrate --check` and `verify_audit_schema`.
-   - **Migration record:** the agency is fenced for the restore (`agency_maintenance --agency <id> --on --restore` before it, started only after it reported success, which means the agency's running jobs have ended). While the restore holds the fence, every migration refuses the agency and runs nothing for it ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)): `cya-restore` runs outside the application and holds no application lock, so this is what keeps a migration off a database still being restored. `agency_maintenance --off` also refuses the agency while the restore holds the fence, and `--on` without `--restore` leaves it the restore's, so the agency cannot be unfenced before the steps below, in this order. Until the steps below, the routing row's record describes the database from before the restore, and only the fence keeps the agency refused. After `cya-restore` has exited, as the schema owner: `agency_maintenance --agency <id> --restore-done`, which keeps the fence up but hands it to the operator; then `for_agencies --agency <id> -- migrate`, which brings the restored database to the release's schema and records its applied migrations in the routing row, leaving the fence on; then, once the checks in this step that need no application traffic have passed, `agency_maintenance --agency <id> --off`, which records the database again and unfences it. If the routing database was restored as well, every agency's record dates from that backup, so once the restore has exited, run `--restore-done` for each agency still fenced for it and `agency_maintenance --on` for each restored agency that is not fenced, then `migrate_agencies` instead (it leaves operator-fenced agencies fenced), then `--off` for each agency that was fenced.
+   - **Schema owner:** run `migrate --database routing --check` for the routing database. The restored agency's database is brought to the release's schema and recorded by `for_agencies --agency <id> -- migrate` in the next bullet. Run `for_agencies --agency <id> -- verify_audit_schema` after `agency_maintenance --agency <id> --off`, while the application is still stopped (**Traffic**): `for_agencies` refuses a fenced agency, and a bare `verify_audit_schema` checks the routing database instead.
+   - **Migration record:** the agency is fenced for the restore (`agency_maintenance --agency <id> --on --restore` before it, started only after it reported success, which means the agency's running jobs have ended). While the restore holds the fence, every migration refuses the agency and runs nothing for it ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)): `cya-restore` runs outside the application and holds no application lock, so this is what keeps a migration off a database still being restored. `agency_maintenance --off` also refuses the agency while the restore holds the fence, and `--on` without `--restore` leaves it the restore's, so the agency cannot be unfenced before the steps below, in this order. Until the steps below, the routing row's record describes the database from before the restore, and only the fence keeps the agency refused. After `cya-restore` has exited, as the schema owner: `agency_maintenance --agency <id> --restore-done`, which keeps the fence up but hands it to the operator; then `for_agencies --agency <id> -- migrate`, which brings the restored database to the release's schema and records its applied migrations in the routing row, leaving the fence on; then `agency_maintenance --agency <id> --off`, which records the database again and unfences it. The application and its job timers are stopped at that point (**Traffic**), so unfencing admits nothing until the checks below have passed. If the routing database was restored as well, every agency's record dates from that backup, so once the restore has exited, run `--restore-done` for each agency still fenced for it and `agency_maintenance --on` for each restored agency that is not fenced, then `migrate_agencies` instead (it leaves operator-fenced agencies fenced), then `--off` for each agency that was fenced.
    - **Runtime:** install the runtime grants for the distinct runtime accounts, previewing each with `--dry-run` before applying it, then verify them. Run each command from the release as `local/venv/bin/python manage.py ...`, or on a host installed from this runbook as `/usr/local/sbin/cya-manage <role> ...` with the role given below. The routing account is the routing database's runtime login ([Routing runtime login](#routing-runtime-login-issue-371)); the agency account is the `cyar<32 hex>` name in the restored agency's credentials file; `<account host>` is the MariaDB account host, not necessarily `CYA_DB_HOST`. Run the two `for_agencies` commands after `agency_maintenance --agency <id> --off`: `for_agencies` refuses an agency while it is fenced (`SchemaBehind`, a non-zero exit naming the agency), so they are not among the checks that run before `--off`.
 
      As the DBA (`cya-manage dba`) or the schema owner, install the grants:
@@ -1729,8 +1753,9 @@ synthetic data and release `036d45c`. The installed files are in
    There is no interactive input; use `sudo mariadb` for a SQL shell.
 
    ```sh
-   /usr/local/sbin/cya-manage owner migrate --noinput
-   /usr/local/sbin/cya-manage owner verify_audit_schema
+   /usr/local/sbin/cya-manage owner migrate --database routing --noinput
+   /usr/local/sbin/cya-manage owner migrate_agencies
+   /usr/local/sbin/cya-manage owner for_agencies --all-agencies --include-suspended -- verify_audit_schema
    /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1 --dry-run
    /usr/local/sbin/cya-manage dba audit_runtime_grants --routing --user cya_app --host 127.0.0.1
    /usr/local/sbin/cya-manage runtime verify_audit_runtime
