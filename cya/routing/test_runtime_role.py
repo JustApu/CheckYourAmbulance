@@ -312,15 +312,13 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "routing_audit_delivery",
                         "routing_audit_event",
                         "routing_audit_outbox",
+                        "routing_troubleshoot_access",
+                        "routing_troubleshoot_end",
                     )
                 ),
+                # Sorted lines: "SELECT, INSERT ON" sorts before "SELECT, INSERT, UPDATE ON".
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
                 f"TO `{self.username}`@`{HOST}`",
-                *(
-                    f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
-                    f"TO `{self.username}`@`{HOST}`"
-                    for table in ("routing_troubleshoot_access", "routing_troubleshoot_end")
-                ),
             ],
         )
         with self.routing_as_runtime() as wrapper:
@@ -501,7 +499,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 host=HOST,
                 stdout=io.StringIO(),
             )
-        self.assertEqual(len(self.grants()), 6)
+        self.assertEqual(len(self.grants()), 8)
 
     def test_installing_refuses_an_account_with_other_powers_and_grants_nothing(self):
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")
