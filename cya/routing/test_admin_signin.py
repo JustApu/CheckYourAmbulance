@@ -206,9 +206,7 @@ class SystemAdminRoutingCase(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(response["Location"], "/system-admin/sign-in/")
         self.assertNotIn(SESSION_ADMIN_ID_KEY, request.session)
         self.assertNotIn(SESSION_ADMIN_AUTH_TIME_KEY, request.session)
-        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(
-            action="SYSTEM_ADMIN_SIGN_OUT"
-        )
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action="SYSTEM_ADMIN_SIGN_OUT")
         self.assertEqual(event.actor_id, administrator.pk)
         self.assertEqual(event.target_id, administrator.pk)
         self.assertEqual(event.outcome, "SUCCEEDED")
