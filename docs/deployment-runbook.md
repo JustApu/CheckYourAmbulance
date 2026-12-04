@@ -170,11 +170,11 @@ System-administrator sign-in uses its own OAuth client and callback; see the
 [system-administrator procedure](google-workspace-signin.md#separate-system-administrator-mode-ten-8-issue-366).
 Do not substitute offline identity stubs for real-Workspace verification.
 
-System-administrator recovery is additive: it can restore an existing invitation
-for the same Google subject, but it cannot rebind an existing email to a new
-Google subject (for example, after a Workspace account is recreated). That case
-requires a separately reviewed, owner-authorized rebinding procedure; do not
-delete or rewrite the administrator row as an ad hoc recovery step.
+System-administrator recovery only adds a new administrator entry; it refuses an
+email that already has an entry. If a Workspace account is recreated with a new
+Google subject, that existing email cannot be rebound through recovery. Rebinding
+requires a separately reviewed, owner-authorized procedure; do not delete or
+rewrite the administrator row as an ad hoc recovery step.
 
 Rotate secrets yearly, on operator change and on suspected exposure (DEP-10).
 Privately inventory OAuth, database, session-signing, DNS, backup-store and selected
