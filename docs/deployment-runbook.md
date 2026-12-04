@@ -170,6 +170,12 @@ System-administrator sign-in uses its own OAuth client and callback; see the
 [system-administrator procedure](google-workspace-signin.md#separate-system-administrator-mode-ten-8-issue-366).
 Do not substitute offline identity stubs for real-Workspace verification.
 
+System-administrator recovery is additive: it can restore an existing invitation
+for the same Google subject, but it cannot rebind an existing email to a new
+Google subject (for example, after a Workspace account is recreated). That case
+requires a separately reviewed, owner-authorized rebinding procedure; do not
+delete or rewrite the administrator row as an ad hoc recovery step.
+
 Rotate secrets yearly, on operator change and on suspected exposure (DEP-10).
 Privately inventory OAuth, database, session-signing, DNS, backup-store and selected
 notification-transport credentials. Include the shared-store password (`CYA_SHARED_STORE_PASSWORD`),
@@ -194,8 +200,9 @@ lease every request holds on its agency's row (`SELECT … LOCK IN SHARE MODE`, 
 than `SELECT`). It may also append to the routing audit log, `routing_audit_event`, its outbox,
 `routing_audit_outbox`, and the outbox's delivery records, `routing_audit_delivery`
 ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)), whose triggers refuse
-any update or delete. So it holds `SELECT` on `routing_agency` and `SELECT` and `INSERT` on
-those three tables, and nothing else:
+any update or delete. So it holds `SELECT` on `routing_agency`, `SELECT` and `INSERT` on those
+three append-only tables, and `SELECT`, `INSERT` and `UPDATE` on `routing_system_administrator`
+for audited TEN-8 lifecycle changes, and nothing else:
 
 - **Install:** the DBA creates the account, then runs
   `manage.py audit_runtime_grants --routing --user <account> --host <account host>` in the
@@ -449,7 +456,10 @@ After the DBA creates the runtime accounts, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
 examples assume the DBA created exactly these accounts; the host is the MariaDB
 account host, not necessarily the application's `CYA_DB_HOST` value. The routing
-database's login gets only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`, `routing_audit_delivery`; see
+database's login gets `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the
+append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
+`routing_audit_delivery`) and `SELECT`, `INSERT`, `UPDATE` on
+`routing_system_administrator` for audited TEN-8 lifecycle changes (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh

@@ -277,6 +277,30 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
             {"email": "invite@system.example.test", "active": True},
         )
 
+    def test_add_refuses_unknown_or_inactive_actor(self):
+        inactive = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="inactive@system.example.test",
+            active=False,
+            deactivated_at=timezone.now(),
+        )
+        for actor_id in (new_id(), inactive.pk):
+            with self.subTest(actor_id=actor_id), self.assertRaises(
+                AdminLifecycleRefused
+            ) as caught:
+                add_system_administrator(
+                    "invite@system.example.test",
+                    actor_id=actor_id,
+                    operation_id=new_id(),
+                    administrator_id=new_id(),
+                )
+            self.assertEqual(caught.exception.args[0], "system_admin_actor_inactive")
+        self.assertFalse(
+            SystemAdministrator.objects.using(ROUTING_ALIAS)
+            .filter(email="invite@system.example.test")
+            .exists()
+        )
+        self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
+
     def test_recovery_audit_records_operator_and_reason(self):
         administrator = recover_system_administrator(
             "recovered@system.example.test",
@@ -296,7 +320,7 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
             email="last@system.example.test"
         )
         with self.assertRaises(AdminLifecycleRefused) as caught:
-            deactivate_system_administrator(last.pk, actor_id=new_id(), operation_id=new_id())
+            deactivate_system_administrator(last.pk, actor_id=last.pk, operation_id=new_id())
         self.assertEqual(caught.exception.args[0], "cannot_deactivate_last_system_admin")
         self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active)
 
@@ -307,10 +331,37 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
         second = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
             email="second@system.example.test"
         )
-        actor_id = new_id()
-        result = deactivate_system_administrator(first.pk, actor_id=actor_id, operation_id=new_id())
+        actor_id = second.pk
+        result = deactivate_system_administrator(
+            first.pk, actor_id=actor_id, operation_id=new_id()
+        )
         self.assertFalse(result.active)
         self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=second.pk).active)
         event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(event.action, "SYSTEM_ADMIN_DEACTIVATED")
         self.assertEqual(event.actor_id, actor_id)
+
+    def test_deactivate_refuses_unknown_or_inactive_actor(self):
+        target = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="target@system.example.test"
+        )
+        SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="other@system.example.test"
+        )
+        inactive = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="inactive@system.example.test",
+            active=False,
+            deactivated_at=timezone.now(),
+        )
+        for actor_id in (new_id(), inactive.pk):
+            with self.subTest(actor_id=actor_id), self.assertRaises(
+                AdminLifecycleRefused
+            ) as caught:
+                deactivate_system_administrator(
+                    target.pk, actor_id=actor_id, operation_id=new_id()
+                )
+            self.assertEqual(caught.exception.args[0], "system_admin_actor_inactive")
+        self.assertTrue(
+            SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=target.pk).active
+        )
+        self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())

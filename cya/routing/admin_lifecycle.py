@@ -64,6 +64,12 @@ def create_system_administrator(
     administrator_id = administrator_id or new_id()
     with _admin_change_lock(), transaction.atomic(using=ROUTING_ALIAS):
         administrators = SystemAdministrator.objects.using(ROUTING_ALIAS)
+        if actor.kind == RoutingAuditEvent.SYSTEM_ADMIN:
+            active_actor = administrators.select_for_update().filter(
+                pk=actor.id, active=True
+            ).first()
+            if active_actor is None:
+                raise AdminLifecycleRefused("system_admin_actor_inactive")
         administrator = SystemAdministrator(id=administrator_id, email=email)
 
         def insert():
@@ -143,10 +149,15 @@ def deactivate_system_administrator(administrator_id, *, actor_id, operation_id)
     with _admin_change_lock(), transaction.atomic(using=ROUTING_ALIAS):
         administrators = SystemAdministrator.objects.using(ROUTING_ALIAS)
         rows = list(administrators.select_for_update().order_by("pk"))
+        actor = next((row for row in rows if str(row.pk) == str(actor_id)), None)
+        if actor is None or not actor.active:
+            raise AdminLifecycleRefused("system_admin_actor_inactive")
         target = next((row for row in rows if str(row.pk) == str(administrator_id)), None)
         if target is None:
             raise AdminLifecycleRefused("system_admin_not_found")
         prior = {"email": target.email, "active": True, "deactivated_at": None}
+        # Keep the snapshot stable so an identical operation-id retry has
+        # the same audit digest.
         new = {"email": target.email, "active": False, "deactivated_at": "now"}
 
         if not target.active:
