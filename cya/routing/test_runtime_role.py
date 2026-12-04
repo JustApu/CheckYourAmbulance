@@ -60,7 +60,7 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_outbox` "
                 "TO 'cya_web'@'localhost'",
-                "GRANT SELECT, INSERT, UPDATE ON `cya_routing`.`routing_system_administrator` "
+                "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
                 "TO 'cya_web'@'localhost'",
             ],
         )
@@ -304,7 +304,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "routing_audit_outbox",
                     )
                 ),
-                f"GRANT INSERT, SELECT, UPDATE ON `{self.database}`.`routing_system_administrator` "
+                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
                 f"TO `{self.username}`@`{HOST}`",
             ],
         )
