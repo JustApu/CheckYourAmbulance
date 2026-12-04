@@ -1,0 +1,23 @@
+[Unit]
+Description=Check Your Ambulance: record the end of expired troubleshooting access (runtime role)
+After=mariadb.service
+# Skipped, not failed, on a release without the command (a rollback past issue #369).
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/close_troubleshooting_access.py
+
+[Service]
+# Oneshot: a tick that arrives while a pass is still running starts no second pass. Each end is
+# recorded once under a deterministic operation id, so an overlapping manual run is safe. A failed
+# pass is logged, DEP-13 alerts, and the next tick runs again (issue #369). It reads and writes only
+# the routing database, so it is not wrapped in for_agencies.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py close_troubleshooting_access

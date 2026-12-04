@@ -1,6 +1,6 @@
 """URLs for the separate system-administrator sign-in mode (SPEC TEN-8)."""
 
-from django.urls import path
+from django.urls import include, path
 
 from cya.routing import admin_views
 
@@ -15,4 +15,5 @@ urlpatterns = [
         admin_views.deactivate_administrator,
         name="system-admin-deactivate",
     ),
+    path("troubleshoot/", include("cya.routing.troubleshoot_urls")),
 ]

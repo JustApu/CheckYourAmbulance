@@ -62,6 +62,10 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_troubleshoot_access` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_troubleshoot_end` "
+                "TO 'cya_web'@'localhost'",
             ],
         )
 
@@ -247,7 +251,13 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
     def grant_routing(self):
         """Every privilege the routing login must hold (ROUTING_RUNTIME_PRIVILEGES)."""
         self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
-        for table in ("routing_audit_event", "routing_audit_outbox", "routing_audit_delivery"):
+        for table in (
+            "routing_audit_event",
+            "routing_audit_outbox",
+            "routing_audit_delivery",
+            "routing_troubleshoot_access",
+            "routing_troubleshoot_end",
+        ):
             self.grant(f"GRANT SELECT, INSERT ON `{{db}}`.`{table}` TO {{account}}")
         self.grant(
             "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_system_administrator` TO {account}"
@@ -306,6 +316,11 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 ),
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
                 f"TO `{self.username}`@`{HOST}`",
+                *(
+                    f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
+                    f"TO `{self.username}`@`{HOST}`"
+                    for table in ("routing_troubleshoot_access", "routing_troubleshoot_end")
+                ),
             ],
         )
         with self.routing_as_runtime() as wrapper:

@@ -37,6 +37,7 @@ from cya.operations import (
 )
 from cya.operations import views as operations_views
 from cya.paper import api as paper_api
+from cya.routing import troubleshoot_agency
 from cya.seals import api as seal_api
 from cya.seals import views as seal_views
 from cya.shell import brand_views
@@ -139,6 +140,11 @@ urlpatterns = [
         name="administration-role-history",
     ),
     path("administration/mail-relay/", relay_views.mail_relay, name="mail-relay"),
+    path(
+        "administration/system-administrator-access/",
+        troubleshoot_agency.system_administrator_access,
+        name="system-administrator-access",
+    ),
     path(
         "administration/crew-assignments/",
         crew_views.limit_settings,

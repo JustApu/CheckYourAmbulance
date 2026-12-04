@@ -3,6 +3,8 @@
 {% if error %}
   <p role="alert">The requested change was refused ({{ error }}).</p>
 {% endif %}
+<h2>Troubleshooting</h2>
+<p><a href="{% url 'system-admin-troubleshoot' %}">Troubleshooting access</a>: open scoped, read-only access to one agency.</p>
 <h2>System administrators</h2>
 <ul>
   {% for entry in administrators %}
