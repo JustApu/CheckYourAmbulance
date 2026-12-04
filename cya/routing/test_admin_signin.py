@@ -344,9 +344,7 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
         target = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
             email="target@system.example.test"
         )
-        SystemAdministrator.objects.using(ROUTING_ALIAS).create(
-            email="other@system.example.test"
-        )
+        SystemAdministrator.objects.using(ROUTING_ALIAS).create(email="other@system.example.test")
         inactive = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
             email="inactive@system.example.test",
             active=False,
@@ -357,9 +355,7 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
                 self.subTest(actor_id=actor_id),
                 self.assertRaises(AdminLifecycleRefused) as caught,
             ):
-                deactivate_system_administrator(
-                    target.pk, actor_id=actor_id, operation_id=new_id()
-                )
+                deactivate_system_administrator(target.pk, actor_id=actor_id, operation_id=new_id())
             self.assertEqual(caught.exception.args[0], "system_admin_actor_inactive")
         self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=target.pk).active)
         self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
