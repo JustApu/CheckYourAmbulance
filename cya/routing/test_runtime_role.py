@@ -2,7 +2,8 @@
 
 The application's routing login holds SELECT on routing_agency, and SELECT and INSERT on the
 append-only routing audit tables (routing_audit_event, routing_audit_outbox and
-routing_audit_delivery; issue #368), and nothing else. The database
+routing_audit_delivery; issue #368), plus SELECT, INSERT and UPDATE on system-administrator
+entries through the audited TEN-8 lifecycle services. The database
 tests create disposable accounts and grants, so they need a disposable DBA principal: CI opts in
 with CYA_DB_SECURITY_TESTS=1, as for cya.tests.test_audit_runtime_db.
 """
@@ -58,6 +59,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_event` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_outbox` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
                 "TO 'cya_web'@'localhost'",
             ],
         )
@@ -246,6 +249,9 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
         for table in ("routing_audit_event", "routing_audit_outbox", "routing_audit_delivery"):
             self.grant(f"GRANT SELECT, INSERT ON `{{db}}`.`{table}` TO {{account}}")
+        self.grant(
+            "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_system_administrator` TO {account}"
+        )
 
     def grants(self):
         return sorted(row[0] for row in self.sql("SHOW GRANTS FOR %s@%s", [self.username, HOST]))
@@ -298,6 +304,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "routing_audit_outbox",
                     )
                 ),
+                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
+                f"TO `{self.username}`@`{HOST}`",
             ],
         )
         with self.routing_as_runtime() as wrapper:
@@ -314,6 +322,36 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             finally:
                 connections[DEFAULT_DB_ALIAS].close()
                 connections[DEFAULT_DB_ALIAS] = previous
+
+    def test_runtime_can_change_admin_rows_but_cannot_delete_them(self):
+        administrator_id = str(uuid.uuid4())
+        email = f"runtime-{uuid.uuid4().hex}@system.example.test"
+
+        def cleanup():
+            with self.owner.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM routing_system_administrator WHERE id = %s", [administrator_id]
+                )
+
+        self.addCleanup(cleanup)
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO routing_system_administrator (id, email, active, created_at) "
+                    "VALUES (%s, %s, TRUE, UTC_TIMESTAMP())",
+                    [administrator_id, email],
+                )
+                cursor.execute(
+                    "UPDATE routing_system_administrator SET active = FALSE, "
+                    "deactivated_at = UTC_TIMESTAMP() WHERE id = %s",
+                    [administrator_id],
+                )
+                with self.assertRaises(OperationalError):
+                    cursor.execute(
+                        "DELETE FROM routing_system_administrator WHERE id = %s",
+                        [administrator_id],
+                    )
 
     def test_the_request_lease_needs_only_select(self):
         self.grant_routing()
@@ -448,7 +486,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 host=HOST,
                 stdout=io.StringIO(),
             )
-        self.assertEqual(len(self.grants()), 5)
+        self.assertEqual(len(self.grants()), 6)
 
     def test_installing_refuses_an_account_with_other_powers_and_grants_nothing(self):
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")

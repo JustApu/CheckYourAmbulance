@@ -101,6 +101,10 @@ class AgencyMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if getattr(request, "cya_system_admin_route", False):
+            # A system administrator has no agency context. Their routes access routing
+            # records only and must not acquire the deployment's default agency.
+            return self.get_response(request)
         selection, refused = agency_for_session(getattr(request, "session", None))
         if refused:
             request.session.flush()

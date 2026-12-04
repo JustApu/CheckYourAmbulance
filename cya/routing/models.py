@@ -8,7 +8,7 @@ cya.routing.audit.record_change is the only way to write it.
 
 from django.db import models
 
-from cya.accounts.fields import IdentityIDField, new_id, new_ordered_id
+from cya.accounts.fields import UUID_PATTERN, IdentityIDField, new_id, new_ordered_id
 
 # A synthetic agency holds only synthetic data and test accounts (SPEC 10.0.0 TEN-12), and its
 # name says so. It does not count as a production agency for the launch gate (#372).
@@ -233,3 +233,45 @@ class RoutingAuditDelivery(AppendOnlyRow):
 
     def __str__(self):
         return f"RoutingAuditDelivery {self.pk}"
+
+
+class SystemAdministrator(models.Model):
+    """A deployer-approved identity allowed to administer the system (TEN-8)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    email = models.EmailField(max_length=254, unique=True, db_collation="utf8mb4_bin")
+    issuer = models.CharField(  # noqa: DJ001 - NULL represents an unbound invitation.
+        max_length=255, null=True, blank=True, db_collation="utf8mb4_bin"
+    )
+    subject = models.CharField(  # noqa: DJ001 - NULL represents an unbound invitation.
+        max_length=255, null=True, blank=True, db_collation="utf8mb4_bin"
+    )
+    active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    deactivated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "routing_system_administrator"
+        constraints = [
+            models.UniqueConstraint(fields=["issuer", "subject"], name="routing_admin_identity"),
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN), name="routing_admin_id_uuid"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(issuer__isnull=True, subject__isnull=True)
+                    | models.Q(issuer__isnull=False, subject__isnull=False)
+                ),
+                name="routing_admin_binding_pair",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(active=True, deactivated_at__isnull=True)
+                    | models.Q(active=False, deactivated_at__isnull=False)
+                ),
+                name="routing_admin_active_timestamp",
+            ),
+        ]
+
+    def __str__(self):
+        return self.email

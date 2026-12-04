@@ -155,6 +155,11 @@ def stub_google_settings():
         "CYA_GOOGLE_CLIENT_SECRET": STUB_CLIENT_SECRET,
         "CYA_GOOGLE_HOSTED_DOMAIN": STUB_HOSTED_DOMAIN,
         "CYA_GOOGLE_REDIRECT_URI": STUB_REDIRECT_URI,
+        "CYA_SYSTEM_ADMIN_DOMAIN": STUB_HOSTED_DOMAIN,
+        "CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID": STUB_CLIENT_ID,
+        "CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET": STUB_CLIENT_SECRET,
+        "CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI": "https://cya.example/system-admin/callback/",
+        "CYA_SYSTEM_ADMIN_OIDC_PROVIDER": "cya.testing.stubs.active_stub_google",
         "CYA_AUTH_AUDIT_SINK": "cya.testing.stubs.AUDIT",
         "CYA_INITIAL_ROLE_GRANTER": "cya.testing.stubs.ROLE_GRANTER",
     }

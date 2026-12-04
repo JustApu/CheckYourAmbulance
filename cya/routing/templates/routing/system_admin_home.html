@@ -1,0 +1,34 @@
+<h1>System administration</h1>
+<p>Signed in as {{ administrator.email }}.</p>
+{% if error %}
+  <p role="alert">The requested change was refused ({{ error }}).</p>
+{% endif %}
+<h2>System administrators</h2>
+<ul>
+  {% for entry in administrators %}
+    <li>
+      {{ entry.email }} — {% if entry.active %}Active{% else %}Inactive{% endif %}
+      {% if entry.active %}
+        <form method="post" action="{% url 'system-admin-deactivate' entry.id %}">
+          {% csrf_token %}
+          <input type="hidden" name="operation_id" value="{{ entry.operation_id }}">
+          <button type="submit">Deactivate</button>
+        </form>
+      {% endif %}
+    </li>
+  {% empty %}
+    <li>No system administrators.</li>
+  {% endfor %}
+</ul>
+<h2>Add a system administrator</h2>
+<form method="post" action="{% url 'system-admin-add' %}">
+  {% csrf_token %}
+  <label>Email <input type="email" name="email" maxlength="254" required></label>
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="administrator_id" value="{{ new_administrator_id }}">
+  <button type="submit">Add invitation</button>
+</form>
+<form method="post" action="{% url 'system-admin-sign-out' %}">
+  {% csrf_token %}
+  <button type="submit">Sign out</button>
+</form>

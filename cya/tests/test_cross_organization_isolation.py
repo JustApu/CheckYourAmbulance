@@ -2,13 +2,14 @@
 
 Agency A is the shared crew-UI fixture: vehicles, a published checklist, kits, an inspection session,
 checks and a deficiency, created through the real commands. Agency B is a second organization whose
-one user holds every role. B's client calls every route that takes an object id in its path, using
-A's ids, and every write that takes A's ids in its body. Each must answer 404 ("not found", the same
-as an id that does not exist) and leave every one of A's rows unchanged.
+one user holds every role. B's client calls every agency route that takes an object id in its path,
+using A's ids, and every write that takes A's ids in its body. Each must answer 404 ("not found", the
+same as an id that does not exist) and leave every one of A's rows unchanged.
 
-The route list comes from the URL resolver, so a new route with an id parameter is covered
-automatically; a route whose parameter this test cannot fill with a real object of A fails
-`test_every_path_parameter_is_known` until it is added here.
+The agency route list comes from the URL resolver, so a new agency route with an id parameter is
+covered automatically; a route whose parameter this test cannot fill with a real object of A fails
+`test_every_path_parameter_is_known` until it is added here. Non-agency ID routes are listed
+explicitly because their identifiers belong to a different security boundary.
 """
 
 import hashlib
@@ -36,6 +37,7 @@ from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
+from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import real_collaborator_settings
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
@@ -84,9 +86,20 @@ BODY_FIRST_WRITES = {
 }
 
 
-# Routes without an object id that are not organization views: sign-in and sign-out, the web
-# manifest, and the parameterless POST-only writes (a GET answers 405 and does nothing).
-NOT_ORGANIZATION_VIEWS = {"sign-in", "sign-in-callback", "sign-out", "web-manifest"}
+# Routes without agency context: sign-in and sign-out, the web manifest, system-administrator
+# pages, and parameterless POST-only writes (a GET answers 405 and does nothing).
+NOT_ORGANIZATION_VIEWS = {
+    "sign-in",
+    "sign-in-callback",
+    "sign-out",
+    "web-manifest",
+    "system-admin-home",
+    "system-admin-sign-in",
+    "system-admin-callback",
+    "system-admin-sign-out",
+}
+# These identifiers belong to system-administrator records, not to either agency fixture.
+NON_AGENCY_ID_VIEWS = {"system-admin-deactivate"}
 
 
 def write_bodies(assignee_id):
@@ -247,7 +260,7 @@ def organization_rows(organization_id):
 
 
 @override_settings(**real_collaborator_settings())
-class CrossOrganizationIsolationTests(CrewUiCase):
+class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
     def setUp(self):
         super().setUp()
         self.objects_of_a = self.agency_a_objects()
@@ -337,7 +350,7 @@ class CrossOrganizationIsolationTests(CrewUiCase):
 
     def id_routes(self):
         for route, name, parameters in routes():
-            if set(parameters) - LITERAL_PARAMETERS:
+            if set(parameters) - LITERAL_PARAMETERS and name not in NON_AGENCY_ID_VIEWS:
                 yield route, name, parameters
 
     def path(self, route, parameters, unknown=False):

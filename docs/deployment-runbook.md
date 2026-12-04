@@ -137,9 +137,13 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_ALLOWED_HOSTS` | Exact approved hostname(s), comma-separated; no wildcard |
 | `CYA_DB_HOST`, `CYA_DB_PORT` | `127.0.0.1`, selected local port (normally `3306`) |
 | `CYA_ROUTING_DB_NAME` | The routing database (default `cya_routing`). Agency databases are not configured here: each is named `cyaa<32 hex>` and selected per request (SPEC TEN-4) |
-| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the append-only routing audit tables `routing_audit_event`, `routing_audit_outbox` and `routing_audit_delivery` (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
+| `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the append-only routing audit tables `routing_audit_event`, `routing_audit_outbox` and `routing_audit_delivery`, and `SELECT`, `INSERT`, `UPDATE` on `routing_system_administrator` for audited lifecycle commands (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
 | `CYA_DATABASE_ROLE` | `runtime` for the app; `schema_owner` only for maintenance commands |
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/` |
+| `CYA_SYSTEM_ADMIN_DOMAIN` | The Google Workspace domain for the separately configured system-administrator identity |
+| `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` | Separate OAuth Web application client for system-administrator sign-in |
+| `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` | Exact HTTPS callback `/system-admin/callback/` registered on that client |
+| `CYA_SYSTEM_ADMIN_OIDC_PROVIDER` | Optional provider factory; defaults to `cya.routing.admin_signin.system_admin_google_provider` |
 | `CYA_SESSION_MAX_AGE` | Explicitly chosen revocation bound in seconds; current range 300–86400, default 28800 |
 | `CYA_LATE_COMPLETION_HOURS` | `w_late` (SPEC SCH-2/SCH-3): hours after an obligation's grace deadline that a late check may still complete it; default 12, allowed 0–168 (0 turns late completion off) |
 | `CYA_CURRENT_FACTS_CACHE_ROWS` | Decoded obligation-projection rows each worker process keeps for current checklist and readiness reads (issue #99); default 50000, allowed 0–1000000 (0 turns it off). About 2.6 KB per row on the local synthetic set, so the default bounds it near 130 MB per worker; a page with more rows than this still answers correctly but gains less. On the Rocky rehearsal set a worker's peak memory under 1× load fell from about 1.2 GB to 0.6–0.7 GB with the cache, because rows are no longer decoded on every read (issue #99) |
@@ -162,7 +166,15 @@ does not claim a root-only source file prevents exposure by the running process.
 
 Register the callback and verify managed-account behavior using the
 [sign-in procedure](google-workspace-signin.md#configuration) and [issue #25](https://github.com/JustApu/CheckYourAmbulance-archive/issues/25).
+System-administrator sign-in uses its own OAuth client and callback; see the
+[system-administrator procedure](google-workspace-signin.md#separate-system-administrator-mode-ten-8-issue-366).
 Do not substitute offline identity stubs for real-Workspace verification.
+
+System-administrator recovery only adds a new administrator entry; it refuses an
+email that already has an entry. If a Workspace account is recreated with a new
+Google subject, that existing email cannot be rebound through recovery. Rebinding
+requires a separately reviewed, owner-authorized procedure; do not delete or
+rewrite the administrator row as an ad hoc recovery step.
 
 Rotate secrets yearly, on operator change and on suspected exposure (DEP-10).
 Privately inventory OAuth, database, session-signing, DNS, backup-store and selected
@@ -188,8 +200,9 @@ lease every request holds on its agency's row (`SELECT … LOCK IN SHARE MODE`, 
 than `SELECT`). It may also append to the routing audit log, `routing_audit_event`, its outbox,
 `routing_audit_outbox`, and the outbox's delivery records, `routing_audit_delivery`
 ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)), whose triggers refuse
-any update or delete. So it holds `SELECT` on `routing_agency` and `SELECT` and `INSERT` on
-those three tables, and nothing else:
+any update or delete. So it holds `SELECT` on `routing_agency`, `SELECT` and `INSERT` on those
+three append-only tables, and `SELECT`, `INSERT` and `UPDATE` on `routing_system_administrator`
+for audited TEN-8 lifecycle changes, and nothing else:
 
 - **Install:** the DBA creates the account, then runs
   `manage.py audit_runtime_grants --routing --user <account> --host <account host>` in the
@@ -443,7 +456,10 @@ After the DBA creates the runtime accounts, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
 examples assume the DBA created exactly these accounts; the host is the MariaDB
 account host, not necessarily the application's `CYA_DB_HOST` value. The routing
-database's login gets only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`, `routing_audit_delivery`; see
+database's login gets `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the
+append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
+`routing_audit_delivery`) and `SELECT`, `INSERT`, `UPDATE` on
+`routing_system_administrator` for audited TEN-8 lifecycle changes (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
@@ -966,6 +982,8 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 **Release step: the routing audit log** ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)). The release that adds `routing_audit_event` (migration `cya_routing 0005`) changes the routing login's grants: from it on, the routing login must also hold `SELECT` and `INSERT` on that table, and the application refuses a routing connection whose login lacks them, so until they are installed every request fails. With traffic and the scheduled jobs stopped, as the schema owner: `migrate --database routing`, then `migrate_agencies` (each agency's record must list the new migration, or the agency is refused as behind). Then, as the DBA, `audit_runtime_grants --routing --user <routing account> --host <account host>`, with `--dry-run` first; rerunning it adds only the missing privilege. Then `verify_audit_runtime` in the runtime role, and `verify_audit_schema` as the schema owner with no agency selected, which from this release checks the routing database's audit log and its append-only triggers. Start traffic only after these pass.
 
 **Release step: the routing audit outbox** ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368), part B). The release that adds `routing_audit_outbox` and `routing_audit_delivery` (migration `cya_routing 0006`) changes the routing login's grants again: it must also hold `SELECT` and `INSERT` on both tables, and until it does every request fails. Follow the same order as the routing audit log step above: with traffic and the scheduled jobs stopped, as the schema owner, `migrate --database routing`, then `migrate_agencies`; as the DBA, `audit_runtime_grants --routing --user <routing account> --host <account host>` (`--dry-run` first; rerunning adds only what is missing); then `verify_audit_runtime` in the runtime role and `verify_audit_schema` with no agency selected, which now checks all three routing audit tables. Then install `cya-routing-audit.service` and `.timer` from `deploy/rocky9` (both host profiles) in `/etc/systemd/system/`, run `systemctl daemon-reload`, run one pass by hand and read its counts (`systemctl start cya-routing-audit.service`, then `journalctl -u cya-routing-audit.service -n 20 --no-pager`), and `systemctl enable --now cya-routing-audit.timer` with the other timers. Add `cya-routing-audit.service` to the `jobs` in `monitor.json` (the example lists it), so a failed run alerts. From this release, each `agency_maintenance --on`, `--restore-done` and `--off` is recorded as an operator event for the agency, labelled with who ran it (`$SUDO_USER`, else the login) and, optionally, `--reason "<why>"` (at most 120 characters; never a secret).
+
+**Release step: system-administrator access** ([issue #366](https://github.com/JustApu/CheckYourAmbulance/issues/366)). The release adds `routing_system_administrator` in the next routing migration and extends the routing runtime login with `SELECT`, `INSERT` and `UPDATE` on that table; it still has no `DELETE`. With traffic stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, first preview the new grants with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` with no agency selected. Configure the separate system-administrator OAuth variables in the protected runtime file and register the exact `/system-admin/callback/` URI on its OAuth client. After the migration and grants are verified, seed the first invitation with `/usr/local/sbin/cya-manage runtime bootstrap_system_administrator --email <address-on-system-admin-domain>`; the command refuses if any system-administrator entry already exists. Keep at least two active administrators. If none can sign in, use `/usr/local/sbin/cya-manage runtime recover_system_administrator --email <address-on-system-admin-domain> --reason '<why>'`; the reason and operator identity are audited. For account binding, deactivation and sign-in verification, follow the [system-administrator procedure](google-workspace-signin.md#separate-system-administrator-mode-ten-8-issue-366). These system-administrator lifecycle events affect the routing database only, so they remain in the routing audit log; agency-affecting routing changes use the outbox delivery job installed in the preceding release step.
 
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 

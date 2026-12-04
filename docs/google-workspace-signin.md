@@ -4,7 +4,7 @@
 
 ## How it works
 
-Sign-in uses the OpenID Connect **authorization code flow with PKCE** against Google:
+Agency sign-in uses the OpenID Connect **authorization code flow with PKCE** against Google:
 
 1. `GET /auth/login/` creates a random `state`, `nonce` and PKCE verifier. It stores them in a signed, HttpOnly, Secure, `SameSite=Lax` cookie limited to `/auth/` for 10 minutes, then redirects to Google. The `hd` parameter is sent only as a hint for Google's account chooser.
 2. `GET /auth/callback/` checks `state` in constant time. It then exchanges the code once, over HTTPS, with the client secret and PKCE verifier, and verifies the returned ID token (`cya/accounts/google.py`):
@@ -26,7 +26,45 @@ Sign-in uses the OpenID Connect **authorization code flow with PKCE** against Go
 
 These rules were checked on 2026-10-20 against Google's [OpenID Connect documentation](https://developers.google.com/identity/openid-connect/openid-connect) (page last updated 2026-06-15) and its [discovery document](https://accounts.google.com/.well-known/openid-configuration). The documentation states that `hd` is "the domain associated with the Google Workspace or Cloud organization of the user", that "you must check this claim when restricting access … to only members of certain domains", and that its absence "indicates that the account does not belong to a Google hosted domain". It also says to "always use the `sub` field" as the identifier, never email. This is the verified organization claim that AUTH-3 and OQ-13 require. Personal accounts, and accounts that only use an address in the domain, have no matching `hd` and are refused (AC-22).
 
-There is no password login or any other way to sign in (AUTH-5, OQ-13). `POST /auth/logout/` (CSRF-protected) ends the session.
+There is no password login (AUTH-5, OQ-13). `POST /auth/logout/` (CSRF-protected) ends the agency session.
+
+## Separate system-administrator mode (TEN-8, issue #366)
+
+System administrators start at `/system-admin/sign-in/` and return to
+`/system-admin/callback/`. This path is independent of `/auth/`: email and domain
+never select a mode, a failure never falls back to agency sign-in, and the admin
+request middleware bypasses agency selection. The callback verifies the same OIDC
+claims as agency sign-in, then also requires the verified email domain to equal
+`CYA_SYSTEM_ADMIN_DOMAIN`. No agency user, role or agency is selected.
+
+The deployer configures a separate system-administrator OAuth client and callback.
+The signed, HttpOnly, Secure, `SameSite=Lax` transaction cookie is scoped to
+`/system-admin/` for 10 minutes. On a successful callback the signed session is
+re-keyed to the administrator identity. Each protected `/system-admin/` request
+loads the active entry from the routing database; deactivation therefore removes
+access on the next request. Invitations are matched by verified email only until
+the first successful binding; afterward only the Google issuer and subject are
+used. Every refused sign-in, successful sign-in, and first binding is recorded
+through the routing audit log. Sign-outs are recorded before the administrator
+session is cleared; even if that audit write fails, access is still removed and
+the page reports that sign-out auditing was unavailable. These events target the
+system-administrator entry and are not assigned to an agency.
+
+`CYA_SYSTEM_ADMIN_DOMAIN`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`,
+`CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` and `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` are
+deployment environment variables. The redirect must be exactly
+`https://<host>/system-admin/callback/` (localhost HTTP is for development only).
+The admin sign-in routes share the application's `CYA_SIGNIN_RATE_LIMIT` and
+`CYA_SIGNIN_RATE_WINDOW_SECONDS` limits.
+
+`python manage.py bootstrap_system_administrator --email <address>` creates the
+first unbound invitation and refuses if any administrator entry already exists.
+Signed-in system administrators can add invitations and deactivate entries from
+the system administration page; the last active administrator cannot be
+deactivated. If no administrator can sign in, the operator uses
+`python manage.py recover_system_administrator --email <address> --reason <why>`;
+the routing audit record contains the operator identity and reason. Both commands
+accept only addresses in the configured system-administration domain.
 
 ## Revocation (AUTH-2, AUTH-4)
 
@@ -61,6 +99,10 @@ All values are environment variables (nothing is committed; SPEC §17.6). If any
 | `CYA_GOOGLE_HOSTED_DOMAIN` | The Workspace domain users must belong to (the `hd` claim) |
 | `CYA_GOOGLE_REDIRECT_URI` | Exactly `https://<host>/auth/callback/`, registered on the OAuth client (`http://localhost:<port>/…` is allowed for development) |
 | `CYA_SESSION_MAX_AGE` | Session lifetime in seconds, i.e. the Workspace-revocation bound (default 28 800) |
+| `CYA_SYSTEM_ADMIN_DOMAIN` | The configured Workspace domain for system-administrator accounts |
+| `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` | Separate OAuth Web application client for system-administrator sign-in |
+| `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` | Exactly `https://<host>/system-admin/callback/`, registered on the system-administrator OAuth client (`http://localhost:<port>/…` is allowed for development) |
+| `CYA_SYSTEM_ADMIN_OIDC_PROVIDER` | Optional adapter factory path; defaults to `cya.routing.admin_signin.system_admin_google_provider` |
 
 `/auth/login/` and `/auth/callback/` are rate-limited in the application per client address ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): over `CYA_SIGNIN_RATE_LIMIT` requests in `CYA_SIGNIN_RATE_WINDOW_SECONDS` (default 30 per 60 seconds) answers 429 with `Retry-After`, before any sign-in cookie, session, audit record or call to Google. `/auth/status/` and sign-out are not limited: one only reads the session, the other only ends it. The key and the proxy rule are in the [deployment runbook](deployment-runbook.md#proxy-and-application-service). With several application processes (SPEC DEP-2, amendment 8.2.0) the counters are shared through the shared store; its windows start on the clock rather than at an address's first request, so up to twice the limit can pass across a window boundary, and the proxy's limit still applies.
 
@@ -82,6 +124,7 @@ synthetic providers; the durable integration is described in the
 `python manage.py test cya` runs everything offline (see [CONTRIBUTING.md](../CONTRIBUTING.md#python-and-django)):
 - **Token checks:** `cya/tests/test_google_tokens.py` covers every check above with synthetic RSA keys, including tokens signed by another key, `alg=none` and HS256 key confusion.
 - **Full flow:** `cya/tests/test_signin_flow.py` runs on the MariaDB test database. It covers provisioning, refusals, code replay, cookie flags, rollback when a collaborator fails, revocation and CSRF on sign-out.
+- **System administrators:** `cya/routing/test_admin_signin.py` covers separate-domain verification, one-time invite binding, later issuer/subject matching, refusal and successful sign-in auditing, sign-out auditing (including no administrator session), per-request deactivation, first bootstrap, operator recovery attribution and last-admin protection.
 - **Database rules:** `cya/tests/test_accounts_db.py` covers the identity-immutability triggers and the setup command.
 - **AC-22 scenario:** bound in `cya/accounts/scenario_steps.py`.
 
