@@ -3,13 +3,15 @@
 import time
 
 from django.test import RequestFactory
+from django.urls import reverse
 from django.utils import timezone
 
 from cya.accounts.middleware import view_as_target
 from cya.accounts.models import User
+from cya.routing import troubleshoot
 from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import SystemAdministrator, TroubleshootEnd
+from cya.routing.models import SystemAdministrator, TroubleshootEnd, TroubleshootRequest
 from cya.routing.test_troubleshoot_view_as import ViewAsCase
 from cya.view_as.context import ViewAsRefused, bind, from_access
 from cya.view_as.resolver import TROUBLESHOOT_HOME, ViewAsResolverMiddleware
@@ -76,3 +78,35 @@ class ResolverTests(ViewAsCase):
             User.objects.filter(pk=self.users[0].pk).update(active=False)
             with self.assertRaises(ViewAsRefused):
                 view_as_target(context)
+
+
+class ViewAsRequestLogTests(ViewAsCase):
+    """End to end: the administrator's own client, with no injected context."""
+
+    def test_each_request_is_logged_and_marked(self):
+        access = self.open_view_as()
+        response = self.client.get(reverse("status"))
+        self.assertIn(response.status_code, (200, 302))
+        self.assertEqual(response["X-CYA-View-As-Access"], str(access.pk))
+        refused = self.client.post(reverse("status"))
+        self.assertEqual(refused.status_code, 403)
+        rows = TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk)
+        self.assertEqual(
+            sorted((row.route_name, row.method, row.outcome) for row in rows),
+            sorted(
+                [
+                    ("status", "GET", "SHOWN" if response.status_code == 200 else "REDIRECTED"),
+                    ("status", "POST", "REFUSED"),
+                ]
+            ),
+        )
+
+    def test_an_ended_access_returns_to_troubleshooting_unlogged(self):
+        access = self.open_view_as()
+        troubleshoot.end_access(str(access.pk), administrator_id=str(self.admin.pk))
+        response = self.client.get(reverse("status"))
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("X-CYA-View-As-Access", response)
+        self.assertFalse(
+            TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).exists()
+        )

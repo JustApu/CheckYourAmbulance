@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 
 from django.db import DatabaseError
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseRedirect
 
 from cya.view_as.context import (
     ViewAsAuditUnavailable,
@@ -71,6 +71,52 @@ class ReadOnlySession(Mapping):
         refuse("SESSION_WRITE")
 
 
+def _outcome(status, denied):
+    if denied or status == 403:
+        return "REFUSED"
+    if 200 <= status < 300:
+        return "SHOWN"
+    if 300 <= status < 400:
+        return "REDIRECTED"
+    return "ERROR"
+
+
+def _path_ids(request):
+    """The record ids captured from the resolved path: never a query string or form value."""
+    from cya.routing.troubleshoot import PATH_ID, PATH_IDS_MAX
+
+    match = getattr(request, "resolver_match", None)
+    values = [str(value) for value in (match.kwargs.values() if match else ())]
+    return [value for value in values if PATH_ID.fullmatch(value)][:PATH_IDS_MAX]
+
+
+def _record(request, context, frame, status):
+    """Log this request on the access (TEN-15). A request that cannot be logged is not shown."""
+    from cya.routing import troubleshoot
+    from cya.view_as.resolver import TROUBLESHOOT_HOME
+
+    name = route_name(frame)
+    if not troubleshoot.ROUTE_NAME.fullmatch(name):
+        name = "unresolved"
+    method = request.method if troubleshoot.METHOD.fullmatch(request.method or "") else "OTHER"
+    try:
+        troubleshoot.record_request(
+            context.access_id,
+            administrator_id=context.administrator_id,
+            route_name=name,
+            path_ids=_path_ids(request),
+            method=method,
+            outcome=_outcome(status, frame.denied),
+        )
+    except troubleshoot.TroubleshootRefused as exc:
+        if exc.args and exc.args[0] == "troubleshoot_access_ended":
+            return HttpResponseRedirect(TROUBLESHOOT_HOME)
+        return HttpResponse("View-as access is unavailable.", status=503)
+    except DatabaseError:
+        return HttpResponse("View-as access is unavailable.", status=503)
+    return None
+
+
 def _read_only_write(error):
     """MariaDB error 1792 is a write rejected by the read-only agency transaction."""
     return bool(error.args) and error.args[0] == 1792
@@ -89,77 +135,85 @@ class ViewAsMiddleware:
         context = getattr(request, "cya_view_as_context", None)
         if context is None:
             return self.get_response(request)
+        with bind(context, request=request) as frame:
+            try:
+                response = self._handle(request, frame)
+            except Exception:
+                # An unexpected error is logged too, then raised as it would be otherwise.
+                _record(request, context, frame, 500)
+                raise
+            unlogged = _record(request, context, frame, response.status_code)
+            if unlogged is not None:
+                return unlogged
+            response["X-CYA-View-As-Access"] = context.access_id
+            return response
 
+    def _handle(self, request, frame):
         session = getattr(request, "session", None)
         saved_session = deepcopy(dict(session)) if session is not None else None
         session_modified = getattr(session, "modified", False) if session is not None else False
         if session is not None:
             request.session = ReadOnlySession(session)
-        with bind(context, request=request) as frame:
-            try:
-                if request.method not in {"GET", "HEAD"}:
-                    refuse("METHOD_NOT_READ_ONLY")
-                if not route_is_readable(route_name(frame)):
-                    refuse("ROUTE_NOT_READABLE")
-                response = self.get_response(request)
-                content_disposition = response.get("Content-Disposition", "")
-                disposition, _, parameters = content_disposition.partition(";")
-                has_filename = any(
-                    parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
-                    for parameter in parameters.split(";")
-                )
-                if disposition.strip().lower() == "attachment" or has_filename:
-                    try:
-                        response.close()
-                    finally:
-                        refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
-                if session is not None and (
-                    dict(session) != saved_session or session.modified != session_modified
-                ):
-                    refuse("SESSION_WRITE")
-            except ViewAsRefused:
-                response = HttpResponse(
-                    "Action is unavailable while viewing as a user.", status=403
-                )
-            except ViewAsAuditUnavailable:
-                response = HttpResponse("View-as access is unavailable.", status=503)
-            except DatabaseError as error:
-                if not _read_only_write(error):
-                    if not frame.denied:
-                        raise
-                    response = HttpResponse(
-                        "Action is unavailable while viewing as a user.", status=403
-                    )
-                else:
-                    try:
-                        refuse("AGENCY_STATE_WRITE")
-                    except ViewAsRefused:
-                        response = HttpResponse(
-                            "Action is unavailable while viewing as a user.", status=403
-                        )
-                    except ViewAsAuditUnavailable:
-                        response = HttpResponse("View-as access is unavailable.", status=503)
-            except Exception:
+        try:
+            if request.method not in {"GET", "HEAD"}:
+                refuse("METHOD_NOT_READ_ONLY")
+            if not route_is_readable(route_name(frame)):
+                refuse("ROUTE_NOT_READABLE")
+            response = self.get_response(request)
+            content_disposition = response.get("Content-Disposition", "")
+            disposition, _, parameters = content_disposition.partition(";")
+            has_filename = any(
+                parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
+                for parameter in parameters.split(";")
+            )
+            if disposition.strip().lower() == "attachment" or has_filename:
+                try:
+                    response.close()
+                finally:
+                    refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
+            if session is not None and (
+                dict(session) != saved_session or session.modified != session_modified
+            ):
+                refuse("SESSION_WRITE")
+        except ViewAsRefused:
+            response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
+        except ViewAsAuditUnavailable:
+            response = HttpResponse("View-as access is unavailable.", status=503)
+        except DatabaseError as error:
+            if not _read_only_write(error):
                 if not frame.denied:
                     raise
                 response = HttpResponse(
                     "Action is unavailable while viewing as a user.", status=403
                 )
-            finally:
-                if session is not None:
-                    request.session = session
-                    session.clear()
-                    session.update(saved_session)
-                    session.modified = session_modified
+            else:
+                try:
+                    refuse("AGENCY_STATE_WRITE")
+                except ViewAsRefused:
+                    response = HttpResponse(
+                        "Action is unavailable while viewing as a user.", status=403
+                    )
+                except ViewAsAuditUnavailable:
+                    response = HttpResponse("View-as access is unavailable.", status=503)
+        except Exception:
+            if not frame.denied:
+                raise
+            response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
+        finally:
+            if session is not None:
+                request.session = session
+                session.clear()
+                session.update(saved_session)
+                session.modified = session_modified
 
-            audit_pending_refusals(frame)
+        audit_pending_refusals(frame)
 
-            # A lower layer may catch an exception. A recorded denial still invalidates the page.
-            if frame.audit_failed:
-                return HttpResponse("View-as access is unavailable.", status=503)
-            if frame.denied:
-                return HttpResponse("Action is unavailable while viewing as a user.", status=403)
-            return response
+        # A lower layer may catch an exception. A recorded denial still invalidates the page.
+        if frame.audit_failed:
+            return HttpResponse("View-as access is unavailable.", status=503)
+        if frame.denied:
+            return HttpResponse("Action is unavailable while viewing as a user.", status=403)
+        return response
 
 
 class ViewAsASGIMiddleware:
