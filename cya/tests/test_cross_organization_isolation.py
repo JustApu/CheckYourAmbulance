@@ -102,6 +102,7 @@ NOT_ORGANIZATION_VIEWS = {
     "system-admin-callback",
     "system-admin-sign-out",
     "system-admin-troubleshoot",
+    "contact-intake",
 }
 # These identifiers belong to system-administrator records, not to either agency fixture.
 NON_AGENCY_ID_VIEWS = {
@@ -113,6 +114,15 @@ NON_AGENCY_ID_VIEWS = {
     "system-admin-troubleshoot-configuration",
     "system-admin-troubleshoot-vehicle",
     "system-admin-troubleshoot-user",
+    # Contact tickets (TEN-16) are routing records of CheckYour, not of any agency.
+    "system-admin-ticket",
+    "system-admin-ticket-classify",
+    "system-admin-ticket-reply",
+    "system-admin-ticket-reply-received",
+    "system-admin-ticket-note",
+    "system-admin-ticket-close",
+    "system-admin-ticket-reopen",
+    "system-admin-ticket-delete",
 }
 
 

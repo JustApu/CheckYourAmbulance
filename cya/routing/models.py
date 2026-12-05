@@ -460,3 +460,172 @@ class TroubleshootRequest(AppendOnlyRow):
 
     def __str__(self):
         return f"TroubleshootRequest {self.pk}"
+
+
+# Contact messages and their tickets (SPEC 12.1.0 TEN-16; issue #425). CheckYour's own
+# correspondence, kept only in the routing database. The intake's size limits are the columns'.
+CONTACT_NAME_MAX = 200
+CONTACT_EMAIL_MAX = 254
+CONTACT_TEXT_MAX = 10000
+# Every classification's retention period starts at three years (owner, 2026-12-05).
+CONTACT_RETENTION_DEFAULT_MONTHS = 36
+CONTACT_RETENTION_MAX_MONTHS = 1200
+
+
+class ContactTicket(models.Model):
+    """One message sent through the CheckYour website's contact form (TEN-16).
+
+    The id is opaque (random). message_id is the id the website's contact handler made, unique so
+    that a repeated delivery stores nothing new. Deleting (spam only, no reply sent) or the end of
+    the retention period empties the message and the sender's details and removes every entry; the id, the received instant and the routing audit events remain, and
+    content_removed_at/content_removed_by say when and how. last_event_at is when the ticket was
+    received or last acted on; its retention period runs from it.
+    """
+
+    NEW, OPEN, ANSWERED, CLOSED = "NEW", "OPEN", "ANSWERED", "CLOSED"
+    STATES = [(NEW, "New"), (OPEN, "Open"), (ANSWERED, "Answered"), (CLOSED, "Closed")]
+    SPAM, PRIVACY, SALES, SUPPORT, OTHER = "SPAM", "PRIVACY", "SALES", "SUPPORT", "OTHER"
+    CLASSIFICATIONS = [
+        (SPAM, "Spam"),
+        (PRIVACY, "Privacy"),
+        (SALES, "Sales"),
+        (SUPPORT, "Support"),
+        (OTHER, "Other"),
+    ]
+    DELETED, RETENTION = "DELETED", "RETENTION"
+    REMOVALS = [(DELETED, "Deleted"), (RETENTION, "Retention period ended")]
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    message_id = IdentityIDField(unique=True)
+    received_at = models.DateTimeField()
+    sender_name = models.CharField(max_length=CONTACT_NAME_MAX, blank=True, default="")
+    sender_email = models.CharField(max_length=CONTACT_EMAIL_MAX, blank=True, default="")
+    message = models.TextField(blank=True, default="")
+    state = models.CharField(max_length=8, choices=STATES, default=NEW)
+    classification = models.CharField(  # noqa: DJ001 - NULL is "unclassified".
+        max_length=8, choices=CLASSIFICATIONS, null=True, blank=True
+    )
+    last_event_at = models.DateTimeField()
+    content_removed_at = models.DateTimeField(null=True, blank=True)
+    content_removed_by = models.CharField(max_length=9, choices=REMOVALS, blank=True, default="")
+
+    class Meta:
+        db_table = "routing_contact_ticket"
+        indexes = [
+            models.Index(fields=["received_at"], name="routing_contact_received"),
+            models.Index(
+                fields=["content_removed_at", "last_event_at"], name="routing_contact_retention"
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN), name="routing_contact_id_uuid"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(message_id__regex=UUID_PATTERN),
+                name="routing_contact_message_id_uuid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(state__in=["NEW", "OPEN", "ANSWERED", "CLOSED"]),
+                name="routing_contact_state",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(classification__isnull=True)
+                    | models.Q(classification__in=["SPAM", "PRIVACY", "SALES", "SUPPORT", "OTHER"])
+                ),
+                name="routing_contact_classification",
+            ),
+            # Removed content is gone: the marker and the instant go together, and nothing of
+            # the message or the sender remains beside them.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(content_removed_at__isnull=True, content_removed_by="")
+                    | models.Q(
+                        content_removed_at__isnull=False,
+                        content_removed_by__in=["DELETED", "RETENTION"],
+                        sender_name="",
+                        sender_email="",
+                        message="",
+                    )
+                ),
+                name="routing_contact_removed",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ContactTicket {self.pk}"
+
+
+class ContactTicketEntry(models.Model):
+    """A reply sent, a reply received (pasted by an administrator) or an internal note (TEN-16).
+
+    created_at is when it was sent (REPLY_SENT) or entered. Deleting a ticket or the end of its
+    retention period deletes every entry of the ticket.
+
+    REPLY_PENDING marks a reply being sent: it is committed, with the reply's text, before the mail is
+    handed to the server, and replaced by the REPLY_SENT entry when the send is recorded. One left
+    behind means the send's outcome is unknown, so a retried form never sends a second copy.
+    """
+
+    REPLY_SENT, REPLY_RECEIVED, NOTE = "REPLY_SENT", "REPLY_RECEIVED", "NOTE"
+    REPLY_PENDING = "REPLY_PENDING"
+    KINDS = [
+        (REPLY_SENT, "Reply sent"),
+        (REPLY_RECEIVED, "Reply received by email"),
+        (NOTE, "Note"),
+        (REPLY_PENDING, "Reply being sent"),
+    ]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    ticket = models.ForeignKey(ContactTicket, on_delete=models.PROTECT, related_name="entries")
+    kind = models.CharField(max_length=14, choices=KINDS)
+    body = models.TextField()
+    administrator = models.ForeignKey(
+        SystemAdministrator, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_contact_ticket_entry"
+        indexes = [models.Index(fields=["ticket", "created_at"], name="routing_contact_entry")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    kind__in=["REPLY_SENT", "REPLY_RECEIVED", "NOTE", "REPLY_PENDING"]
+                ),
+                name="routing_contact_entry_kind",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ContactTicketEntry {self.pk}"
+
+
+class ContactRetention(models.Model):
+    """The retention period, in months, of one classification, or DEFAULT for an unclassified
+    ticket (TEN-16). Seeded by migration 0011 at three years each; changed only in the console."""
+
+    DEFAULT = "DEFAULT"
+    KEYS = [(DEFAULT, "Unclassified (default)"), *ContactTicket.CLASSIFICATIONS]
+
+    classification = models.CharField(primary_key=True, max_length=8, choices=KEYS)
+    months = models.PositiveSmallIntegerField(default=CONTACT_RETENTION_DEFAULT_MONTHS)
+
+    class Meta:
+        db_table = "routing_contact_retention"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    classification__in=["DEFAULT", "SPAM", "PRIVACY", "SALES", "SUPPORT", "OTHER"]
+                ),
+                name="routing_contact_retention_key",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(months__gte=1, months__lte=CONTACT_RETENTION_MAX_MONTHS),
+                name="routing_contact_retention_months",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ContactRetention {self.pk}"

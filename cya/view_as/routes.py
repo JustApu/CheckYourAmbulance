@@ -157,6 +157,19 @@ URL_ROUTE_NAMES = frozenset(
         "system-admin-troubleshoot-configuration",
         "system-admin-troubleshoot-vehicle",
         "system-admin-troubleshoot-user",
+        # Contact tickets (TEN-16, issue #425): the intake and the console are never readable
+        # under view-as; their views also refuse a view-as request themselves.
+        "contact-intake",
+        "system-admin-tickets",
+        "system-admin-ticket",
+        "system-admin-ticket-retention",
+        "system-admin-ticket-classify",
+        "system-admin-ticket-reply",
+        "system-admin-ticket-reply-received",
+        "system-admin-ticket-note",
+        "system-admin-ticket-close",
+        "system-admin-ticket-reopen",
+        "system-admin-ticket-delete",
     }
 )
 

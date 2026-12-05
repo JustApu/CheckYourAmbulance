@@ -1,0 +1,24 @@
+[Unit]
+Description=Check Your Ambulance: remove contact-ticket content past its retention period (runtime role)
+After=mariadb.service
+# Skipped, not failed, on a release without the command (a rollback past issue #425).
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/contact_ticket_retention.py
+
+[Service]
+# Oneshot: a tick that arrives while a pass is still running starts no second pass. Each removal
+# is recorded once under a deterministic operation id and re-checked under the ticket's lock, so
+# an overlapping manual run is safe. A failed pass is logged, DEP-13 alerts, and the next tick runs
+# again (issue #425). It reads and writes only the routing database, so it is not wrapped in
+# for_agencies.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py contact_ticket_retention

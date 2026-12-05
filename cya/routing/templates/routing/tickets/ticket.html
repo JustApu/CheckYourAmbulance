@@ -1,0 +1,95 @@
+<h1>Contact ticket {{ reference }}</h1>
+<p><a href="{% url 'system-admin-tickets' %}">Contact tickets</a></p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<dl>
+  <dt>Received</dt><dd>{{ received_at }}</dd>
+  <dt>State</dt><dd>{{ state }}</dd>
+  <dt>Classification</dt><dd>{{ classification }}</dd>
+  {% if removed %}
+    <dt>Content</dt><dd>Removed {{ removed_at }} ({{ removed_how }})</dd>
+  {% else %}
+    <dt>Name</dt><dd>{{ ticket.sender_name }}</dd>
+    <dt>Email</dt><dd>{{ ticket.sender_email }}</dd>
+  {% endif %}
+</dl>
+{% if not removed %}
+  <h2>Message</h2>
+  <pre class="ticket-text" style="white-space: pre-wrap">{{ ticket.message }}</pre>
+  <h2>Replies and notes</h2>
+  {% for entry in entries %}
+    <section>
+      <h3>{{ entry.kind }}, {{ entry.at }}{% if entry.by %}, {{ entry.by }}{% endif %}</h3>
+      {% if entry.pending %}<p role="status">A reply was being sent at this time and its outcome was not recorded. It may have been sent: check the team mailbox before replying again.</p>{% else %}
+      <pre class="ticket-text" style="white-space: pre-wrap">{{ entry.body }}</pre>{% endif %}
+    </section>
+  {% empty %}
+    <p>None yet.</p>
+  {% endfor %}
+  <h2>Actions</h2>
+  <form method="post" action="{% url 'system-admin-ticket-classify' ticket.id %}">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operations.classify }}">
+    <label>Classification
+      <select name="classification" required>
+        <option value="">Choose</option>
+        {% for key, label in classifications %}
+          <option value="{{ key }}"{% if ticket.classification == key %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Classify</button>
+  </form>
+  {% if closed %}
+    <form method="post" action="{% url 'system-admin-ticket-reopen' ticket.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operations.reopen }}">
+      <button type="submit">Reopen</button>
+    </form>
+  {% else %}
+    <form method="post" action="{% url 'system-admin-ticket-reply' ticket.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operations.reply }}">
+      <label>Reply to the sender (sent by email)
+        <textarea name="text" rows="8" maxlength="{{ text_max }}" required>{{ form.reply }}</textarea></label>
+      <button type="submit">Send reply</button>
+    </form>
+    <form method="post" action="{% url 'system-admin-ticket-reply-received' ticket.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operations.reply_received }}">
+      <label>Add a reply the sender sent to the team inbox (paste its text)
+        <textarea name="text" rows="6" maxlength="{{ text_max }}" required>{{ form.reply_received }}</textarea></label>
+      <button type="submit">Add reply received</button>
+    </form>
+    <form method="post" action="{% url 'system-admin-ticket-close' ticket.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operations.close }}">
+      <button type="submit">Close</button>
+    </form>
+  {% endif %}
+  <form method="post" action="{% url 'system-admin-ticket-note' ticket.id %}">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operations.note }}">
+    <label>Internal note (never sent)
+      <textarea name="text" rows="4" maxlength="{{ text_max }}" required>{{ form.note }}</textarea></label>
+    <button type="submit">Add note</button>
+  </form>
+  {% if deletable %}
+    <form method="post" action="{% url 'system-admin-ticket-delete' ticket.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operations.delete }}">
+      <p>Deleting removes the message, the sender's details and every note. It cannot be undone.</p>
+      <button type="submit">Delete spam</button>
+    </form>
+  {% endif %}
+{% endif %}
+<h2>History</h2>
+<table>
+  <caption>Events recorded for this ticket, oldest first</caption>
+  <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">By</th><th scope="col">Outcome</th></tr></thead>
+  <tbody>
+    <tr><td>{{ received_at }}</td><td>RECEIVED</td><td>Contact form</td><td></td></tr>
+    {% for event in history %}
+      <tr><td>{{ event.recorded_at }}</td><td>{{ event.action }}</td><td>{{ event.actor }}</td><td>{{ event.outcome }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

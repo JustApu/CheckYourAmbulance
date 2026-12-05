@@ -1,0 +1,10 @@
+[Unit]
+Description=Contact-ticket retention daily
+
+[Timer]
+OnCalendar=daily
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
