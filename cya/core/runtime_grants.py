@@ -9,7 +9,12 @@ database-level grants (see cya.routing.provisioning.grant_database for those).
 
 from cya.core.audit_schema import inspect_audit_guards
 from tools.audit_enforcement import quote_identifier
-from tools.audit_grants import feature_table_grants, quote_sql_string, runtime_grants
+from tools.audit_grants import (
+    feature_table_grants,
+    identity_table_grants,
+    quote_sql_string,
+    runtime_grants,
+)
 from tools.audit_runtime_verify import (
     ROUTING_RUNTIME_PRIVILEGES,
     check_runtime_connection,
@@ -38,10 +43,8 @@ def grant_statements(cursor, *, database, user, host):
         database=database, username=user, host=host, existing_tables=tables
     )
     account = quote_sql_string(user) + "@" + quote_sql_string(host)
-    statements += [
-        f"GRANT SELECT ON {db}.`organization` TO {account}",
-        f"GRANT SELECT, INSERT, UPDATE ON {db}.`user` TO {account}",
-    ]
+    # The organization row is read, and only its auto-enrollment setting changed (issue #365).
+    statements += identity_table_grants(database=database, username=user, host=host)
     if "schedule_rule" in tables:
         statements.append(f"GRANT SELECT, INSERT ON {db}.`schedule_rule` TO {account}")
     return statements, present

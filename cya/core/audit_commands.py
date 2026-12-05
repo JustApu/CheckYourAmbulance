@@ -66,6 +66,19 @@ class OperationConflict(ValueError):
     """Do not reveal another principal's receipt."""
 
 
+class CommandRefused(ValueError):
+    """prepare refused the request on a business rule; nothing was applied.
+
+    The failure audit records reason_code (a bounded code, never request text) instead of the
+    generic COMMAND_FAILED, so a refusal reads as what it was.
+    """
+
+    def __init__(self, reason_code, message=""):
+        _code(reason_code)
+        super().__init__(message or reason_code)
+        self.reason_code = reason_code
+
+
 class RetryLater(RuntimeError):
     """The fully rolled-back retry budget was exhausted."""
 
@@ -265,6 +278,8 @@ def _failure_kind(error, unknown, code):
         return "DENIED", "FORBIDDEN"
     if isinstance(error, OperationConflict):
         return "FAILED", "OPERATION_CONFLICT"
+    if isinstance(error, CommandRefused):
+        return "FAILED", error.reason_code
     return "FAILED", "RETRY_LATER" if code == 1213 else "COMMAND_FAILED"
 
 
