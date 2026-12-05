@@ -113,7 +113,6 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(caught.exception.args[0], "system_admin_actor_inactive")
         self.assertFalse(self.events())
 
-
     def test_verification_fails_closed_when_the_txt_value_is_wrong_or_dns_fails(self):
         row = self.add()
         for value in ("wrong-value", None):
