@@ -56,6 +56,9 @@ class SmtpSender:
     """Django email backend adapter; at-least-once, with no transport idempotency claim."""
 
     def send(self, message):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("SMTP_SEND")
         mail = EmailMessage(
             subject=message.subject,
             body=message.body,
@@ -112,6 +115,9 @@ class RelaySender:
         self.relay = relay
 
     def send(self, message):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("SMTP_SEND")
         from cya.notifications import relay as relay_rules
 
         try:
