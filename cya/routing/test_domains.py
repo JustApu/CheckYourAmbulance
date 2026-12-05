@@ -134,7 +134,7 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertIsNone(row.verified_at)
         self.assertEqual(len(self.events()), 1)
 
-    def test_matching_txt_verifies_and_makes_only_that_active_agency_resolvable(self):
+    def test_matching_txt_verifies_and_normalizes_case_and_trailing_dot_for_lookup(self):
         row = self.add()
         self.assertIsNone(domains.verified_agency_for_domain(row.domain))
         name, value = domains.txt_record(row)
@@ -164,6 +164,39 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(domains.verified_agency_for_domain(row.domain), self.agency)
         domains.remove_domain(str(row.pk), actor_id=str(self.admin.pk), operation_id=new_id())
         self.assertIsNone(domains.verified_agency_for_domain(row.domain))
+
+    def test_suspending_a_verified_domains_agency_stops_domain_resolution(self):
+        row = self.add()
+        _, value = domains.txt_record(row)
+        domains.verify_domain(
+            str(row.pk),
+            actor_id=str(self.admin.pk),
+            operation_id=new_id(),
+            resolver=StubTXTResolver(value),
+        )
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(
+            state=Agency.SUSPENDED
+        )
+        self.assertIsNone(domains.verified_agency_for_domain(row.domain))
+
+    def test_verification_refuses_reuse_of_an_operation_id_for_a_different_change(self):
+        row = self.add()
+        other = make_agency()
+        operation_id = new_id()
+        domains.set_host_alert_relay_agency(
+            str(other.pk), actor_id=str(self.admin.pk), operation_id=operation_id
+        )
+        _, value = domains.txt_record(row)
+        with self.assertRaises(domains.DomainChangeRefused) as caught:
+            domains.verify_domain(
+                str(row.pk),
+                actor_id=str(self.admin.pk),
+                operation_id=operation_id,
+                resolver=StubTXTResolver(value),
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        row.refresh_from_db(using=ROUTING_ALIAS)
+        self.assertIsNone(row.verified_at)
 
     def test_verification_refuses_a_domain_when_its_agency_is_not_active(self):
         row = self.add()

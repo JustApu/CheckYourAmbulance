@@ -4,6 +4,24 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 import cya.accounts.fields
+from cya.accounts.fields import UUID_PATTERN
+
+UUID_COLUMNS = {
+    "routing_agency_domain": ("id", "agency_id"),
+    "routing_host_alert_relay_agency": ("agency_id",),
+}
+
+UUID_CHECKS = [
+    f"ALTER TABLE `{table}` ADD CONSTRAINT `cya_{table}_{column}_uuid` "
+    f"CHECK (BINARY {column} REGEXP '{UUID_PATTERN}')"
+    for table, columns in UUID_COLUMNS.items()
+    for column in columns
+]
+UUID_CHECKS_REVERSE = [
+    f"ALTER TABLE `{table}` DROP CONSTRAINT `cya_{table}_{column}_uuid`"
+    for table, columns in reversed(UUID_COLUMNS.items())
+    for column in reversed(columns)
+]
 
 
 class Migration(migrations.Migration):
@@ -89,4 +107,5 @@ class Migration(migrations.Migration):
                 condition=models.Q(("id", 1)), name="routing_host_relay_singleton"
             ),
         ),
+        migrations.RunSQL(UUID_CHECKS, reverse_sql=UUID_CHECKS_REVERSE),
     ]
