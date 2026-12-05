@@ -60,6 +60,9 @@ class FixedWindowLimiter:
 
     def hit(self, key, limit, window):
         """(allowed, seconds until the window resets) after counting one request for key."""
+        from cya.view_as.context import guard_effect
+
+        guard_effect("SIGN_IN_COUNTER_WRITE")
         now = self._clock()
         with self._lock:
             start, count = self._counts.pop(key, (now, 0))
@@ -98,6 +101,9 @@ class SharedWindowLimiter:
         self._client, self._fallback, self._clock = client, fallback, clock
 
     def hit(self, key, limit, window):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("SIGN_IN_COUNTER_WRITE")
         import redis
 
         now = self._clock()

@@ -98,6 +98,9 @@ class GoogleOidcProvider:
         self._jwk_client = jwk_client
 
     def exchange_code(self, *, code, redirect_uri, code_verifier):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("OUTBOUND_NETWORK")
         body = urllib.parse.urlencode(
             {
                 "code": code,
@@ -135,6 +138,9 @@ class GoogleOidcProvider:
         return id_token
 
     def signing_key(self, id_token):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("OUTBOUND_NETWORK")
         client = self._jwk_client or _jwk_client()
         try:
             return client.get_signing_key_from_jwt(id_token).key

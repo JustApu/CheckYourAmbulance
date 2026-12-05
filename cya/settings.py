@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     "channels",
     # Agencies and the routing database; per-agency database selection (SPEC 9.0.0 §17.9, #363).
     "cya.routing",
+    "cya.view_as.apps.ViewAsConfig",
     # Workspace sign-in and identity anchors live in accounts (issue 21 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/21)); role
     # evidence and server-side authorization belong to authorization (issue 22 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/22)).
     # Conditional rules and roster integration belong to conditions (issue 58 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/58)).
@@ -93,6 +94,8 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     # Admin requests carry a separate identity and skip agency selection (#366, TEN-8).
     "cya.routing.admin_middleware.SystemAdministratorMiddleware",
+    # Bind view-as policy before agency database selection (#413, TEN-15).
+    "cya.view_as.middleware.ViewAsMiddleware",
     # Selects the request's agency database (from the session) before anything reads agency
     # data (#363). Synchronous only; must follow the session middleware.
     "cya.routing.middleware.AgencyMiddleware",

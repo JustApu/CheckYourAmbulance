@@ -295,6 +295,18 @@ def use_agency(agency_id, database_name=None, *, read_only=False):
     """
     _refuse_in_async()
     agency_id = str(agency_id)
+    # View-as may use an agency connection only through the verified read-only boundary, and it
+    # may never select a different agency than the one bound to the access.
+    from cya.view_as.context import current as current_view_as
+
+    view_as = current_view_as()
+    if view_as is not None:
+        from cya.view_as.context import guard_effect
+
+        if agency_id != view_as.agency_id:
+            guard_effect("AGENCY_SELECTION_MISMATCH")
+            raise RuntimeError("view-as agency selection mismatch")
+        read_only = True
     # The id and the name must be the deterministic TEN-4 pair, checked before any connection.
     name = names.matching(agency_id, database_name or names.database_name(agency_id))
     already = selected()

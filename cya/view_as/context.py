@@ -1,0 +1,151 @@
+"""Request-scoped context for a system administrator viewing as an agency user (TEN-15)."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+import uuid
+from uuid import uuid4
+
+
+@dataclass(frozen=True)
+class ViewAsContext:
+    """The administrator remains the actor; the target is context only."""
+
+    access_id: str
+    administrator_id: str
+    target_user_id: str
+    agency_id: str
+
+    def __post_init__(self):
+        for field in ("access_id", "administrator_id", "target_user_id", "agency_id"):
+            value = getattr(self, field)
+            if not isinstance(value, str) or str(uuid.UUID(value)) != value:
+                raise ValueError(f"{field} must be a canonical UUID")
+
+
+@dataclass
+class _Frame:
+    context: ViewAsContext
+    request: object = None
+    scope: object = None
+    denied: bool = False
+    audit_failed: bool = False
+    allowed_networks: set = field(default_factory=set)
+    pending_refusals: list = field(default_factory=list)
+
+
+_FRAME = ContextVar("cya_view_as_frame", default=None)
+
+
+class ViewAsRefused(Exception):
+    """An application action is not permitted while viewing as another user."""
+
+    def __init__(self, reason_code):
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+
+
+class ViewAsAuditUnavailable(Exception):
+    """The refusal could not be durably audited, so the request must fail closed."""
+
+
+def current_frame():
+    """The current request/connection frame, or None outside view-as."""
+    return _FRAME.get()
+
+
+def current():
+    """The current immutable view-as identity context, or None."""
+    frame = current_frame()
+    return frame.context if frame is not None else None
+
+
+@contextmanager
+def bind(context, *, request=None, scope=None):
+    """Bind one context for exactly this request or WebSocket task and always restore it."""
+    if not isinstance(context, ViewAsContext):
+        raise TypeError("a ViewAsContext is required")
+    token = _FRAME.set(
+        _Frame(context=context, request=request, scope=scope, allowed_networks=set())
+    )
+    try:
+        yield _FRAME.get()
+    finally:
+        _FRAME.reset(token)
+
+
+def route_name(frame=None):
+    """Return the resolved route name, never a path or query string."""
+    frame = frame or current_frame()
+    if frame is None:
+        return "unknown"
+    request = frame.request
+    match = getattr(request, "resolver_match", None)
+    if match is not None:
+        name = getattr(match, "view_name", None)
+        if name:
+            return str(name)[:200]
+    scope = frame.scope
+    if scope is not None:
+        route = scope.get("url_route", {})
+        name = route.get("url_name") or route.get("view_name")
+        if name:
+            return str(name)[:200]
+        if scope.get("type") == "websocket":
+            return "websocket"
+    return "unknown"
+
+
+def refuse(reason_code):
+    """Audit a refused side effect as the administrator, then raise unconditionally."""
+    frame = current_frame()
+    if frame is None:
+        return
+    frame.denied = True
+    try:
+        import asyncio
+
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        frame.pending_refusals.append(reason_code)
+        raise ViewAsRefused(reason_code)
+    _audit_refusal(frame, reason_code)
+    raise ViewAsRefused(reason_code)
+
+
+def _audit_refusal(frame, reason_code):
+    """Write one refusal to routing audit and its TEN-9 agency outbox."""
+    context = frame.context
+    try:
+        from django.db import transaction
+
+        from cya.routing.audit import RoutingActor, record_change
+        from cya.routing.context import ROUTING_ALIAS
+
+        with transaction.atomic(using=ROUTING_ALIAS):
+            record_change(
+                operation_id=str(uuid4()),
+                actor=RoutingActor.system_admin(context.administrator_id),
+                action="VIEW_AS_DENIED",
+                target=("troubleshoot_access", context.access_id),
+                prior=None,
+                new={
+                    "access_id": context.access_id,
+                    "route_name": route_name(frame),
+                    "refusal_code": reason_code,
+                },
+                agency=context.agency_id,
+                outcome="DENIED",
+                reason_code=reason_code,
+            )
+    except Exception as error:
+        frame.audit_failed = True
+        raise ViewAsAuditUnavailable("view-as refusal audit failed") from error
+
+
+def guard_effect(reason_code):
+    """Refuse and audit an effect only while a view-as request/connection is active."""
+    if current_frame() is not None:
+        refuse(reason_code)
