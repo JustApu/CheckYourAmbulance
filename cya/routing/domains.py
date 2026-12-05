@@ -189,6 +189,27 @@ def _dns_txt_matches(name, expected, *, resolver=None):
     return False
 
 
+def _check_verified_operation(row, *, actor_id, operation_id):
+    """Refuse conflicting operation ids even when verification is already complete."""
+    existing = (
+        RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
+    )
+    if existing is None:
+        return
+    try:
+        record_change(
+            operation_id=operation_id,
+            actor=RoutingActor.system_admin(actor_id),
+            action="AGENCY_DOMAIN_VERIFIED",
+            target=("agency_domain", str(row.pk)),
+            prior=None,
+            new=_snapshot(row),
+            agency=str(row.agency_id),
+        )
+    except OperationConflict:
+        raise DomainChangeRefused("operation_id_conflict") from None
+
+
 def verify_domain(domain_id, *, actor_id, operation_id, resolver=None, now=None):
     domain_id = _canonical_uuid(domain_id)
     operation_id = _canonical_uuid(operation_id)
@@ -198,7 +219,27 @@ def verify_domain(domain_id, *, actor_id, operation_id, resolver=None, now=None)
     if row is None:
         raise DomainChangeRefused("domain_not_found")
     if row.verified_at is not None:
-        return row
+        with transaction.atomic(using=ROUTING_ALIAS):
+            actor_id = _active_actor(actor_id)
+            agency = (
+                Agency.objects.using(ROUTING_ALIAS)
+                .select_for_update()
+                .filter(pk=row.agency_id, state=Agency.ACTIVE)
+                .first()
+            )
+            if agency is None:
+                raise DomainChangeRefused("agency_not_active")
+            row = (
+                AgencyDomain.objects.using(ROUTING_ALIAS)
+                .select_for_update()
+                .filter(pk=domain_id)
+                .first()
+            )
+            if row is None:
+                raise DomainChangeRefused("domain_not_found")
+            if row.verified_at is not None:
+                _check_verified_operation(row, actor_id=actor_id, operation_id=operation_id)
+                return row
     name, expected = txt_record(row)
     if not _dns_txt_matches(name, expected, resolver=resolver):
         raise DomainChangeRefused("verification_record_missing")
@@ -222,6 +263,7 @@ def verify_domain(domain_id, *, actor_id, operation_id, resolver=None, now=None)
         if row is None:
             raise DomainChangeRefused("domain_not_found")
         if row.verified_at is not None:
+            _check_verified_operation(row, actor_id=actor_id, operation_id=operation_id)
             return row
         prior = _snapshot(row)
         row.verified_at = now

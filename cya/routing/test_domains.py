@@ -195,6 +195,40 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         row.refresh_from_db(using=ROUTING_ALIAS)
         self.assertIsNone(row.verified_at)
 
+    def test_verification_checks_operation_id_conflicts_after_verification(self):
+        row = self.add()
+        other = make_agency()
+        conflicting_operation_id = new_id()
+        domains.set_host_alert_relay_agency(
+            str(other.pk),
+            actor_id=str(self.admin.pk),
+            operation_id=conflicting_operation_id,
+        )
+        _, value = domains.txt_record(row)
+        verification_operation_id = new_id()
+        verified = domains.verify_domain(
+            str(row.pk),
+            actor_id=str(self.admin.pk),
+            operation_id=verification_operation_id,
+            resolver=StubTXTResolver(value),
+        )
+        self.assertEqual(
+            domains.verify_domain(
+                str(row.pk),
+                actor_id=str(self.admin.pk),
+                operation_id=verification_operation_id,
+            ),
+            verified,
+        )
+        with self.assertRaises(domains.DomainChangeRefused) as caught:
+            domains.verify_domain(
+                str(row.pk),
+                actor_id=str(self.admin.pk),
+                operation_id=conflicting_operation_id,
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        self.assertEqual(len(self.events("AGENCY_DOMAIN_VERIFIED")), 1)
+
     def test_verification_refuses_a_domain_when_its_agency_is_not_active(self):
         row = self.add()
         name, value = domains.txt_record(row)
