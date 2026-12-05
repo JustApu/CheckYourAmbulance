@@ -1,0 +1,41 @@
+<h1>Contact tickets</h1>
+<p><a href="{% url 'system-admin-home' %}">System administration</a></p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<p>{% if show == "open" %}Showing new and open tickets. <a href="{% url 'system-admin-tickets' %}">Show all tickets</a>{% else %}Showing all tickets. <a href="{% url 'system-admin-tickets' %}?show=open">Show only new and open tickets</a>{% endif %}</p>
+<table>
+  <caption>Messages sent through the website's contact form, newest first</caption>
+  <thead>
+    <tr><th scope="col">Received</th><th scope="col">State</th><th scope="col">Classification</th><th scope="col">Message</th></tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+      <tr>
+        <td><a href="{% url 'system-admin-ticket' row.id %}">{{ row.received_at }}</a></td>
+        <td>{{ row.state }}</td>
+        <td>{{ row.classification }}</td>
+        <td>{{ row.first_line }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="4">No contact messages have been received.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p>{% if paged %}<a href="{% url 'system-admin-tickets' %}{% if show == "open" %}?show=open{% endif %}">Newest tickets</a>{% endif %}
+  {% if older %}<a href="{% url 'system-admin-tickets' %}?older={{ older }}{% if show == "open" %}&amp;show=open{% endif %}">Older tickets</a> (up to {{ limit }} a page){% endif %}</p>
+<h2>Retention periods</h2>
+<p>A ticket's content is removed once its classification's period has passed since its last
+  event. An unclassified ticket uses the default.</p>
+<ul>
+  {% for period in retention %}
+    <li>
+      <form method="post" action="{% url 'system-admin-ticket-retention' %}">
+        {% csrf_token %}
+        <input type="hidden" name="classification" value="{{ period.key }}">
+        <input type="hidden" name="operation_id" value="{{ period.operation_id }}">
+        <label>{{ period.label }}
+          <input type="number" name="months" min="1" max="{{ max_months }}" value="{{ period.months }}" required> months</label>
+        <button type="submit">Change</button>
+      </form>
+    </li>
+  {% endfor %}
+</ul>

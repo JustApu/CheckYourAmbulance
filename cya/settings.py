@@ -204,6 +204,24 @@ CYA_NOTIFICATION_RETRY_SECONDS = env_int("NOTIFICATION_RETRY_SECONDS", 60, 1, 86
 CYA_MAIL_RELAY_KEY = env("MAIL_RELAY_KEY", "")
 CYA_MAIL_RELAY_TRANSPORT = env("MAIL_RELAY_TRANSPORT", "cya.notifications.relay.SmtpTransport")
 
+# Contact messages and their tickets (SPEC 12.1.0 TEN-16; issue #425). The intake key is shared
+# with the website's contact handler and held in deployment configuration on both hosts, never in
+# the repository; unset, the intake refuses every request (fail closed). The support sender is
+# the From address of a reply sent from the console through the app host's outgoing mail
+# (DEP-13); unset, replies are refused with a fixed code. The intake is rate-limited per client
+# address, as the sign-in routes are (cya.accounts.ratelimit).
+CYA_CONTACT_INTAKE_KEY = env("CONTACT_INTAKE_KEY", "")
+if CYA_CONTACT_INTAKE_KEY and len(CYA_CONTACT_INTAKE_KEY) < 32:
+    raise ImproperlyConfigured("CYA_CONTACT_INTAKE_KEY must be at least 32 characters.")
+CYA_CONTACT_INTAKE_RATE_LIMIT = env_int("CONTACT_INTAKE_RATE_LIMIT", 20, 1, 1000)
+CYA_CONTACT_INTAKE_RATE_WINDOW_SECONDS = env_int("CONTACT_INTAKE_RATE_WINDOW_SECONDS", 60, 1, 3600)
+CYA_SUPPORT_SENDER = env("SUPPORT_SENDER", "").strip()
+if CYA_SUPPORT_SENDER:
+    try:
+        validate_email(CYA_SUPPORT_SENDER)
+    except ValidationError:
+        raise ImproperlyConfigured("CYA_SUPPORT_SENDER must be a valid email address.") from None
+
 ROOT_URLCONF = "cya.urls"
 ASGI_APPLICATION = "cya.asgi.application"
 

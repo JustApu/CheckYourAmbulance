@@ -1,0 +1,522 @@
+"""Contact messages and their tickets (SPEC 12.1.0 TEN-16; issue #425).
+
+The intake (contact_intake) is not a system-administration page: the website's contact handler
+posts each message to it as JSON over HTTPS with the shared intake key. It is CSRF-exempt, keyed
+only, rate-limited, and works on the routing database only (cya.routing.middleware); it stores
+nothing about the request itself.
+
+The console pages run in the separate system-administrator mode: request.cya_system_admin is the
+active administrator, checked on each request (cya.routing.admin_middleware). Every action is a
+POST with CSRF and an operation id. No page or action is served during view-as access (TEN-15):
+neither inside a view-as request nor while the administrator has a view-as access open. Stored
+text is shown as plain, escaped text only.
+"""
+
+import hmac
+import json
+from datetime import UTC
+from functools import wraps
+
+from django.conf import settings
+from django.db import DatabaseError
+from django.db.models import Q
+from django.db.models.functions import Substr
+from django.http import HttpResponseRedirect, JsonResponse
+from django.template.loader import render_to_string
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_POST
+
+from cya.accounts.fields import new_id
+from cya.accounts.ratelimit import LIMITER, client_address
+from cya.routing import tickets, troubleshoot
+from cya.routing.admin_views import _canonical_uuid, _log_failure, _page, _unavailable
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import (
+    CONTACT_RETENTION_MAX_MONTHS,
+    CONTACT_TEXT_MAX,
+    ContactRetention,
+    ContactTicket,
+    ContactTicketEntry,
+    RoutingAuditEvent,
+    SystemAdministrator,
+    TroubleshootAccess,
+)
+from cya.view_as.context import current as current_view_as
+from cya.view_as.context import refuse
+
+HOME = "/system-admin/tickets/"
+LIST_LIMIT = 200
+# The list reads only the start of each message, enough for its first line.
+LIST_MESSAGE_HEAD = 400
+# The intake's request body limit: the largest valid message, JSON-escaped, fits well within it.
+INTAKE_MAX_BODY_BYTES = 256 * 1024
+
+ERRORS = {
+    "invalid_operation": "The form expired. Try again.",
+    "operation_id_conflict": "The form was already used for a different request. Try again.",
+    "system_admin_actor_inactive": "Your administrator account is not active.",
+    "ticket_not_found": "That ticket was not found.",
+    "ticket_content_removed": "That ticket's content has been removed. Nothing can be changed.",
+    "ticket_closed": "That ticket is closed. Reopen it first.",
+    "ticket_not_closed": "Only a closed ticket can be reopened.",
+    "ticket_not_spam": "Only a ticket classified as spam can be deleted.",
+    "ticket_reply_sent": "A reply has been sent on this ticket, so it cannot be deleted.",
+    "invalid_classification": "Choose a classification.",
+    "invalid_text": f"Enter text of at most {CONTACT_TEXT_MAX} characters.",
+    "invalid_retention_period": (
+        f"Enter a retention period of 1 to {CONTACT_RETENTION_MAX_MONTHS} months."
+    ),
+    "retention_not_found": "That retention period was not found.",
+    tickets.REPLY_NOT_ACCEPTED: (
+        f"The reply was not sent: the mail server did not accept it ({tickets.REPLY_NOT_ACCEPTED})."
+        " Nothing was recorded as sent."
+    ),
+    tickets.REPLY_OUTCOME_UNKNOWN: (
+        "This reply may already have been sent: its outcome was not recorded"
+        f" ({tickets.REPLY_OUTCOME_UNKNOWN}). Nothing was sent again. Check the team mailbox"
+        " before replying again with a new form."
+    ),
+    tickets.REPLY_SENDER_NOT_CONFIGURED: (
+        "The reply was not sent: no support sender address is configured"
+        f" ({tickets.REPLY_SENDER_NOT_CONFIGURED}). Nothing was recorded as sent."
+    ),
+}
+STATUS = {"ticket_not_found": 404, "invalid_operation": 400}
+
+
+# The intake ------------------------------------------------------------------------------------
+
+
+def _intake_answer(status, code):
+    response = JsonResponse({"status": code}, status=status)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def _key_matches(request):
+    """The request carries the configured intake key (Authorization: Bearer), compared in
+    constant time. With no key configured nothing matches."""
+    expected = settings.CYA_CONTACT_INTAKE_KEY
+    presented = request.META.get("HTTP_AUTHORIZATION", "")
+    if not expected or not presented.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(
+        presented[len("Bearer ") :].encode("utf-8", "replace"), expected.encode("utf-8")
+    )
+
+
+@csrf_exempt
+@never_cache
+def contact_intake(request):
+    """Store one contact-form message as a ticket (TEN-16). JSON body: message_id (a UUID the
+    handler made), name, email and message, and no other field.
+
+    Answers 200 {"status": "accepted"} both for a new message and for a repeated message id, which
+    stores nothing new; 400 with a fixed code for a malformed message; 401 without the key (also
+    when no key is configured, so the answer does not say whether one is); 405 for any method but
+    POST; 413 for an oversized body; 429 over the rate limit; 503 when the routing database is
+    unavailable.
+    """
+    if current_view_as() is not None:
+        refuse("ROUTE_NOT_READABLE")
+    allowed, retry_after = LIMITER.hit(
+        ("contact-intake", client_address(request)),
+        settings.CYA_CONTACT_INTAKE_RATE_LIMIT,
+        settings.CYA_CONTACT_INTAKE_RATE_WINDOW_SECONDS,
+    )
+    if not allowed:
+        response = _intake_answer(429, "rate_limited")
+        response["Retry-After"] = str(retry_after)
+        return response
+    if request.method != "POST":
+        response = _intake_answer(405, "method_not_allowed")
+        response["Allow"] = "POST"
+        return response
+    if not _key_matches(request):
+        return _intake_answer(401, "unauthorized")
+    try:
+        length = int(request.META.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        return _intake_answer(400, "invalid_body")
+    if length > INTAKE_MAX_BODY_BYTES:
+        return _intake_answer(413, "too_large")
+    if request.content_type != "application/json":
+        return _intake_answer(400, "invalid_body")
+    body = request.body
+    if len(body) > INTAKE_MAX_BODY_BYTES:
+        return _intake_answer(413, "too_large")
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return _intake_answer(400, "invalid_encoding")
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return _intake_answer(400, "invalid_body")
+    try:
+        fields = tickets.validate_message(payload)
+    except tickets.IntakeRefused as exc:
+        return _intake_answer(400, exc.args[0])
+    try:
+        tickets.store_message(fields)
+    except DatabaseError as exc:
+        _log_failure("contact intake unavailable", exc, new_id())
+        return _intake_answer(503, "unavailable")
+    return _intake_answer(200, "accepted")
+
+
+# The console -----------------------------------------------------------------------------------
+
+
+def console(view):
+    """Refuse the page during view-as access (TEN-15, TEN-16), then run it."""
+
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        if current_view_as() is not None:
+            refuse("ROUTE_NOT_READABLE")
+        administrator = request.cya_system_admin
+        try:
+            access = troubleshoot.current_access(str(administrator.pk))
+        except DatabaseError as exc:
+            correlation_id = new_id()
+            _log_failure("contact tickets unavailable", exc, correlation_id)
+            return _unavailable(request, correlation_id)
+        if access is not None and access.scope_kind == TroubleshootAccess.VIEW_AS:
+            return _page(
+                request,
+                "Contact tickets",
+                format_html(
+                    "<h1>Contact tickets</h1><p>{}</p>",
+                    "Tickets are not available while you have view-as access open. End it first.",
+                ),
+                status=403,
+            )
+        return view(request, *args, **kwargs)
+
+    return wrapped
+
+
+def _utc(value):
+    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC") if value else ""
+
+
+def _labels(choices):
+    return dict(choices)
+
+
+STATE_LABELS = _labels(ContactTicket.STATES)
+CLASSIFICATION_LABELS = _labels(ContactTicket.CLASSIFICATIONS)
+RETENTION_LABELS = _labels(ContactRetention.KEYS)
+ENTRY_LABELS = _labels(ContactTicketEntry.KINDS)
+
+
+def _row(ticket):
+    return {
+        "id": str(ticket["id"]),
+        "received_at": _utc(ticket["received_at"]),
+        "state": STATE_LABELS.get(ticket["state"], ticket["state"]),
+        "classification": CLASSIFICATION_LABELS.get(ticket["classification"], "Unclassified"),
+        "first_line": tickets.first_line(ticket["head"])
+        if ticket["content_removed_at"] is None
+        else "(content removed)",
+    }
+
+
+OPEN_STATES = (ContactTicket.NEW, ContactTicket.OPEN)
+
+
+def _list_page(request):
+    """One page of the list, newest first: LIST_LIMIT tickets older than the one named by
+    ?older= (keyset paging on received_at, id), only new and open ones with ?show=open. Returns
+    (rows, next older id or None, show)."""
+    show = "open" if request.GET.get("show") == "open" else "all"
+    found = ContactTicket.objects.using(ROUTING_ALIAS)
+    if show == "open":
+        found = found.filter(state__in=OPEN_STATES)
+    older = request.GET.get("older", "")
+    if _canonical_uuid(older):
+        after = (
+            ContactTicket.objects.using(ROUTING_ALIAS)
+            .filter(pk=older)
+            .values_list("received_at", flat=True)
+            .first()
+        )
+        if after is not None:
+            found = found.filter(Q(received_at__lt=after) | Q(received_at=after, id__lt=older))
+    listed = list(
+        found.order_by("-received_at", "-id")
+        .annotate(head=Substr("message", 1, LIST_MESSAGE_HEAD))
+        .values("id", "received_at", "state", "classification", "head", "content_removed_at")[
+            : LIST_LIMIT + 1
+        ]
+    )
+    more = len(listed) > LIST_LIMIT
+    listed = listed[:LIST_LIMIT]
+    return listed, (str(listed[-1]["id"]) if more else None), show
+
+
+def _render_list(request, *, error="", status=200):
+    try:
+        listed, older, show = _list_page(request)
+        rows = [_row(ticket) for ticket in listed]
+        periods = tickets.retention_periods()
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure("contact ticket list unavailable", exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    retention = [
+        {
+            "key": key,
+            "label": label,
+            "months": periods.get(key),
+            "operation_id": new_id(),
+        }
+        for key, label in ContactRetention.KEYS
+    ]
+    body = render_to_string(
+        "routing/tickets/list.html",
+        {
+            "rows": rows,
+            "limit": LIST_LIMIT,
+            "older": older,
+            "show": show,
+            "paged": bool(request.GET.get("older")),
+            "retention": retention,
+            "max_months": CONTACT_RETENTION_MAX_MONTHS,
+            "error": ERRORS.get(error, error),
+        },
+        request=request,
+    )
+    return _page(request, "Contact tickets", mark_safe(body), status=status)
+
+
+@never_cache
+@require_GET
+@console
+def ticket_list(request):
+    return _render_list(request)
+
+
+def _history(ticket_id):
+    events = list(
+        RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+        .filter(target_type=tickets.TARGET_TYPE, target_id=ticket_id)
+        .order_by("recorded_at", "id")
+    )
+    admins = dict(
+        SystemAdministrator.objects.using(ROUTING_ALIAS)
+        .filter(pk__in={event.actor_id for event in events if event.actor_id})
+        .values_list("id", "email")
+    )
+    return [
+        {
+            "recorded_at": _utc(event.recorded_at),
+            "action": event.action,
+            "actor": admins.get(event.actor_id, "System administrator")
+            if event.actor_kind == RoutingAuditEvent.SYSTEM_ADMIN
+            else "System",
+            "outcome": event.outcome,
+        }
+        for event in events
+    ]
+
+
+def _render_ticket(request, ticket_id, *, error="", status=200, form=None):
+    if not _canonical_uuid(ticket_id):
+        return _render_list(request, error="ticket_not_found", status=404)
+    try:
+        ticket = ContactTicket.objects.using(ROUTING_ALIAS).filter(pk=ticket_id).first()
+        if ticket is None:
+            return _render_list(request, error="ticket_not_found", status=404)
+        entries = list(
+            ContactTicketEntry.objects.using(ROUTING_ALIAS)
+            .filter(ticket=ticket)
+            .order_by("created_at", "id")
+        )
+        admins = dict(
+            SystemAdministrator.objects.using(ROUTING_ALIAS)
+            .filter(pk__in={entry.administrator_id for entry in entries})
+            .values_list("id", "email")
+        )
+        history = _history(str(ticket.pk))
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure("contact ticket unavailable", exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    reply_sent = any(
+        entry.kind in (ContactTicketEntry.REPLY_SENT, ContactTicketEntry.REPLY_PENDING)
+        for entry in entries
+    )
+    body = render_to_string(
+        "routing/tickets/ticket.html",
+        {
+            "ticket": ticket,
+            "reference": tickets.reference(str(ticket.pk)),
+            "received_at": _utc(ticket.received_at),
+            "state": STATE_LABELS.get(ticket.state, ticket.state),
+            "classification": CLASSIFICATION_LABELS.get(ticket.classification, "Unclassified"),
+            "classifications": ContactTicket.CLASSIFICATIONS,
+            "removed": ticket.content_removed_at is not None,
+            "removed_at": _utc(ticket.content_removed_at),
+            "removed_how": dict(ContactTicket.REMOVALS).get(ticket.content_removed_by, ""),
+            "closed": ticket.state == ContactTicket.CLOSED,
+            "deletable": ticket.classification == ContactTicket.SPAM and not reply_sent,
+            "entries": [
+                {
+                    "kind": ENTRY_LABELS.get(entry.kind, entry.kind),
+                    "at": _utc(entry.created_at),
+                    "by": admins.get(entry.administrator_id, ""),
+                    "body": entry.body,
+                    "pending": entry.kind == ContactTicketEntry.REPLY_PENDING,
+                }
+                for entry in entries
+            ],
+            "history": history,
+            "operations": {
+                name: new_id()
+                for name in (
+                    "classify",
+                    "reply",
+                    "reply_received",
+                    "note",
+                    "close",
+                    "reopen",
+                    "delete",
+                )
+            },
+            "form": form or {},
+            "text_max": CONTACT_TEXT_MAX,
+            "error": ERRORS.get(error, error),
+        },
+        request=request,
+    )
+    return _page(request, "Contact ticket", mark_safe(body), status=status)
+
+
+@never_cache
+@require_GET
+@console
+def ticket_page(request, ticket_id):
+    return _render_ticket(request, ticket_id)
+
+
+def _action(request, ticket_id, run, *, form=None):
+    """Run one POST action and answer: back to the ticket, or the ticket page with the error."""
+    operation_id = request.POST.get("operation_id")
+    if not _canonical_uuid(ticket_id) or not _canonical_uuid(operation_id):
+        return _render_ticket(request, ticket_id, error="invalid_operation", status=400, form=form)
+    try:
+        run(actor_id=str(request.cya_system_admin.pk), operation_id=operation_id)
+    except tickets.TicketRefused as exc:
+        code = exc.args[0]
+        status = STATUS.get(code, 502 if code == tickets.REPLY_NOT_ACCEPTED else 409)
+        return _render_ticket(request, ticket_id, error=code, status=status, form=form)
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure("contact ticket action unavailable", exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    return HttpResponseRedirect(f"{HOME}{ticket_id}/")
+
+
+@never_cache
+@require_POST
+@console
+def classify(request, ticket_id):
+    classification = request.POST.get("classification", "")
+    return _action(
+        request,
+        ticket_id,
+        lambda **kw: tickets.classify(ticket_id, classification, **kw),
+    )
+
+
+@never_cache
+@require_POST
+@console
+def reply(request, ticket_id):
+    text = request.POST.get("text", "")
+    return _action(
+        request,
+        ticket_id,
+        lambda **kw: tickets.reply(ticket_id, text, **kw),
+        form={"reply": text},
+    )
+
+
+@never_cache
+@require_POST
+@console
+def reply_received(request, ticket_id):
+    text = request.POST.get("text", "")
+    return _action(
+        request,
+        ticket_id,
+        lambda **kw: tickets.add_reply_received(ticket_id, text, **kw),
+        form={"reply_received": text},
+    )
+
+
+@never_cache
+@require_POST
+@console
+def note(request, ticket_id):
+    text = request.POST.get("text", "")
+    return _action(
+        request,
+        ticket_id,
+        lambda **kw: tickets.add_note(ticket_id, text, **kw),
+        form={"note": text},
+    )
+
+
+@never_cache
+@require_POST
+@console
+def close(request, ticket_id):
+    return _action(request, ticket_id, lambda **kw: tickets.close(ticket_id, **kw))
+
+
+@never_cache
+@require_POST
+@console
+def reopen(request, ticket_id):
+    return _action(request, ticket_id, lambda **kw: tickets.reopen(ticket_id, **kw))
+
+
+@never_cache
+@require_POST
+@console
+def delete(request, ticket_id):
+    return _action(request, ticket_id, lambda **kw: tickets.delete(ticket_id, **kw))
+
+
+@never_cache
+@require_POST
+@console
+def set_retention(request):
+    operation_id = request.POST.get("operation_id")
+    classification = request.POST.get("classification", "")
+    raw = request.POST.get("months", "").strip()
+    if not _canonical_uuid(operation_id):
+        return _render_list(request, error="invalid_operation", status=400)
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 4:
+        return _render_list(request, error="invalid_retention_period", status=400)
+    try:
+        tickets.set_retention(
+            classification,
+            int(raw),
+            actor_id=str(request.cya_system_admin.pk),
+            operation_id=operation_id,
+        )
+    except tickets.TicketRefused as exc:
+        code = exc.args[0]
+        return _render_list(request, error=code, status=STATUS.get(code, 409))
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure("contact retention change unavailable", exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    return HttpResponseRedirect(HOME)
