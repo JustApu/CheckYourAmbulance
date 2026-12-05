@@ -12,4 +12,4 @@ NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
 TimeoutStartSec=2min
-ExecStart=/srv/cya/current/local/venv/bin/python manage.py export_mail_relay --organization __ORG_ID__ --output /etc/check-your-ambulance/mail-relay.json
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py export_mail_relay --output /etc/check-your-ambulance/mail-relay.json

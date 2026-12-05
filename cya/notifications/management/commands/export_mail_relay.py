@@ -6,8 +6,8 @@ alerts always read either the previous good copy or the new one, never a partial
 failure the previous copy is left in place and the command exits nonzero, which the timer's
 failure hook alerts on.
 
-The organization is the one designated for server operations (in the first release, the only
-organization). The command prints only the revision written, never the settings.
+The agency designated for host alerts supplies the relay. The command prints only the revision
+written, never the settings.
 """
 
 import os
@@ -15,28 +15,54 @@ import tempfile
 
 from django.core.management.base import BaseCommand, CommandError
 
-from cya.authorization.backend import canonical_id
 from cya.notifications.models import MailRelay
 from cya.notifications.relay import SendFailure, host_copy
+from cya.routing.context import ROUTING_ALIAS, use_agency
+from cya.routing.models import Agency, HostAlertRelayAgency
+from cya.routing.schema import SchemaBehind, require_current_schema
 
 
 class Command(BaseCommand):
     help = "Write the outgoing-mail relay host copy (root-owned, mode 0600) for host alerts."
 
     def add_arguments(self, parser):
-        parser.add_argument("--organization", required=True)
+        parser.add_argument(
+            "--organization", help="Deprecated check against the routing selection."
+        )
         parser.add_argument("--output", required=True)
 
-    def handle(self, *args, organization, output, **options):
+    def handle(self, *args, output, organization=None, **options):
+        selection = (
+            HostAlertRelayAgency.objects.using(ROUTING_ALIAS)
+            .select_related("agency")
+            .filter(pk=1)
+            .first()
+        )
+        if selection is None:
+            raise CommandError("no host-alert relay organization is designated; nothing written")
+        agency = selection.agency
+        agency_id = str(agency.pk)
+        if organization is not None and organization != agency_id:
+            raise CommandError(
+                "--organization does not match the routing selection; nothing written"
+            )
+        if agency.state != Agency.ACTIVE:
+            raise CommandError("the designated organization is not active; nothing written")
         try:
-            canonical_id(organization)
-        except ValueError:
-            raise CommandError("--organization must be a canonical UUID") from None
-        relay = MailRelay.objects.filter(organization_id=organization).first()
-        if relay is None:
-            raise CommandError("no relay is configured for that organization; nothing written")
-        try:
-            document = host_copy(relay, organization)
+            with use_agency(agency_id, agency.database_name):
+                require_current_schema(agency_id, agency.maintenance, agency.schema_generation)
+                relay = MailRelay.objects.filter(organization_id=agency_id).first()
+                if relay is None:
+                    raise CommandError(
+                        "no relay is configured for the designated organization; nothing written"
+                    )
+                document = host_copy(relay, agency_id)
+                revision = relay.revision
+        except SchemaBehind:
+            raise CommandError(
+                "the designated organization is in maintenance or behind schema; "
+                "the previous host copy is unchanged"
+            ) from None
         except SendFailure:
             raise CommandError(
                 "the relay password cannot be decrypted (CYA_MAIL_RELAY_KEY missing or wrong); "
@@ -57,4 +83,4 @@ class Command(BaseCommand):
             except FileNotFoundError:
                 pass
             raise
-        self.stdout.write(f"mail relay host copy written: revision {relay.revision}")
+        self.stdout.write(f"mail relay host copy written: revision {revision}")

@@ -87,6 +87,10 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
             "TO `cya_web`@`localhost`",
+            "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
+            "TO `cya_web`@`localhost`",
+            "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_host_alert_relay_agency` "
+            "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_access` "
             "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_end` "
@@ -119,6 +123,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "GRANT DELETE ON `cya_routing`.`routing_system_administrator` TO `cya_web`@`localhost`",
             "GRANT UPDATE ON `cya_routing`.`routing_troubleshoot_access` TO `cya_web`@`localhost`",
             "GRANT DELETE ON `cya_routing`.`routing_troubleshoot_end` TO `cya_web`@`localhost`",
+            "GRANT DELETE ON `cya_routing`.`routing_host_alert_relay_agency` "
+            "TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`django_migrations` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.* TO `cya_web`@`localhost`",
             "GRANT SELECT ON *.* TO `cya_web`@`localhost`",
@@ -147,6 +153,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_audit_outbox": {"SELECT", "INSERT"},
                 "routing_audit_delivery": {"SELECT", "INSERT"},
                 "routing_system_administrator": {"SELECT", "INSERT", "UPDATE"},
+                "routing_agency_domain": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+                "routing_host_alert_relay_agency": {"SELECT", "INSERT", "UPDATE"},
                 "routing_troubleshoot_access": {"SELECT", "INSERT"},
                 "routing_troubleshoot_end": {"SELECT", "INSERT"},
             },

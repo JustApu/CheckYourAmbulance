@@ -18,12 +18,17 @@ from django.core.management.base import CommandError
 from django.forms.models import model_to_dict
 from django.test import override_settings
 
+from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications.commands import configure_mail_relay, request_mail_relay_test
 from cya.notifications.models import MailRelay
 from cya.notifications.relay import RelayError, SendFailure, decrypt_password, send_test
 from cya.notifications.tests.support import NotificationCase
+from cya.routing import names, schema
+from cya.routing.context import ROUTING_ALIAS, use_agency
+from cya.routing.models import Agency, HostAlertRelayAgency
+from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 KEY = Fernet.generate_key().decode()
@@ -182,9 +187,29 @@ class RelayCommandTests(NotificationCase):
 
 @override_settings(CYA_MAIL_RELAY_KEY=KEY, CYA_MAIL_RELAY_TRANSPORT=STUB)
 class HostCopyTests(NotificationCase):
+    databases = {"default", ROUTING_ALIAS}
+
+    def make_org(self):
+        return Organization.objects.create(
+            id=TEST_AGENCY_ID,
+            name="Synthetic host-copy organization",
+            station_zone="UTC",
+        )
+
     def setUp(self):
         super().setUp()
         configure_mail_relay(**settings_for(), **self.context())
+        agency_id = str(self.org.pk)
+        database_name = names.database_name(agency_id)
+        with use_agency(agency_id, database_name):
+            applied_migrations = schema.database_migrations()
+        agency = Agency.objects.using(ROUTING_ALIAS).create(
+            id=agency_id,
+            name="Synthetic host-copy agency",
+            database_name=database_name,
+            applied_migrations=applied_migrations,
+        )
+        HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency=agency)
         self.directory = tempfile.mkdtemp()
         self.output = os.path.join(self.directory, "mail-relay.json")
 
@@ -196,12 +221,10 @@ class HostCopyTests(NotificationCase):
 
     def export(self, organization=None):
         out = StringIO()
-        call_command(
-            "export_mail_relay",
-            organization=organization or str(self.org.pk),
-            output=self.output,
-            stdout=out,
-        )
+        options = {"output": self.output, "stdout": out}
+        if organization is not None:
+            options["organization"] = organization
+        call_command("export_mail_relay", **options)
         return out.getvalue()
 
     def test_the_host_copy_is_mode_0600_and_holds_what_alerts_need(self):
@@ -227,9 +250,37 @@ class HostCopyTests(NotificationCase):
             self.assertEqual(handle.read(), good)
         self.assertEqual(os.listdir(self.directory), ["mail-relay.json"])
 
-    def test_an_unconfigured_organization_writes_nothing(self):
-        with self.assertRaisesRegex(CommandError, "no relay is configured"):
+    def test_a_mismatched_legacy_organization_argument_writes_nothing(self):
+        with self.assertRaisesRegex(CommandError, "does not match the routing selection"):
             self.export(organization=str(uuid.uuid4()))
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_an_unconfigured_designated_agency_writes_nothing(self):
+        MailRelay.objects.filter(organization=self.org).delete()
+        with self.assertRaisesRegex(CommandError, "no relay is configured"):
+            self.export()
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_a_missing_relay_selection_writes_nothing(self):
+        HostAlertRelayAgency.objects.using(ROUTING_ALIAS).filter(pk=1).delete()
+        with self.assertRaisesRegex(CommandError, "no host-alert relay organization is designated"):
+            self.export()
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_an_inactive_or_behind_designated_agency_writes_nothing(self):
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.org.pk).update(state=Agency.SUSPENDED)
+        with self.assertRaisesRegex(CommandError, "not active"):
+            self.export()
+        agency = Agency.objects.using(ROUTING_ALIAS).get(pk=self.org.pk)
+        agency.state = Agency.ACTIVE
+        agency.applied_migrations = []
+        agency.schema_generation += 1
+        agency.save(
+            using=ROUTING_ALIAS,
+            update_fields=("state", "applied_migrations", "schema_generation"),
+        )
+        with self.assertRaisesRegex(CommandError, "behind schema"):
+            self.export()
         self.assertFalse(os.path.exists(self.output))
 
 
