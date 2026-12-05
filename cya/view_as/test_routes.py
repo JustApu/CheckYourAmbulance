@@ -503,6 +503,10 @@ class ReadableRouteViewAsTests(ScopeCase):
                         if 200 <= response.status_code < 400:
                             successful_routes.add(route_name)
                         self._assert_page_redirect_or_refusal(self, response, route_name, role)
+                        # The access's own request log (TEN-15, #417) is the one write allowed.
+                        writes = [
+                            sql for sql in writes if "routing_troubleshoot_request" not in sql
+                        ]
                         self.assertEqual(writes, [], f"{role}/{route_name} issued a database write")
                         denial_records = list(
                             RoutingAuditEvent.objects.using(ROUTING_ALIAS)

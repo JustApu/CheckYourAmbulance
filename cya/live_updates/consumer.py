@@ -295,7 +295,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         ):
             logger.error("invalid live update rejected")
             return
-        if self.view_as is not None and not await self._view_as_still_valid():
+        if getattr(self, "view_as", None) is not None and not await self._view_as_still_valid():
             return  # TEN-15: checked before each update is sent
         frame = {"type": "vehicle.update", "event_id": event_id, "kind": kind}
         if item_id is not None:
@@ -320,7 +320,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         ):
             logger.error("invalid pushed rows rejected")
             return
-        if self.view_as is not None and not await self._view_as_still_valid():
+        if getattr(self, "view_as", None) is not None and not await self._view_as_still_valid():
             return  # TEN-15: checked before each update is sent
         await self._send_json(
             {

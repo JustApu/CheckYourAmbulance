@@ -44,6 +44,7 @@ from cya.routing.models import (
 )
 
 HOME = "/system-admin/troubleshoot/"
+VIEW_AS_LANDING = "/status/"
 # Vehicle.number's max_length.
 VEHICLE_NUMBER_MAX = 50
 
@@ -286,7 +287,9 @@ def open_access(request):
             raise troubleshoot.TroubleshootRefused("invalid_scope_kind")
         if form["scope_kind"] == TroubleshootAccess.VIEW_AS:
             _open_view_as(administrator_id, form, operation_id)
-            return HttpResponseRedirect(HOME)
+            # The console is refused while view-as is open (TEN-15, #417): land on the target's
+            # own vehicle list, which every role may read.
+            return HttpResponseRedirect(VIEW_AS_LANDING)
         troubleshoot.normalize_reason(form["reason"])
         named = _named(form)
         scope_ids = []
