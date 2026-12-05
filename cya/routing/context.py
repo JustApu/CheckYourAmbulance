@@ -314,8 +314,9 @@ def _view_as_read_only_execute(execute, sql, params, many, context):
     statement = re.sub(r"/\*.*?\*/|--[^\r\n]*|#[^\r\n]*", " ", statement, flags=re.DOTALL)
     command = statement.split(None, 1)[0].upper() if statement else ""
     requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
+    has_multiple_statements = any(part.strip() for part in statement.split(";")[1:])
     # MariaDB READ ONLY does not prevent writes to temporary tables or server-side files.
-    writes_agency_state = command in {
+    writes_agency_state = has_multiple_statements or command in {
         "ALTER",
         "ANALYZE",
         "CHANGE",
