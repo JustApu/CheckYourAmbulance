@@ -65,7 +65,10 @@ VIEW_AS_ROLES = frozenset({"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATO
 ROUTE_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 PATH_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 METHOD = re.compile(r"[A-Z]{1,10}")
-OUTCOME = re.compile(r"[A-Z][A-Z0-9_]{0,39}")
+# The outcome of one view-as request (agreed with #413): SHOWN for an allowed GET or HEAD answered
+# with a page, REDIRECTED for a redirect, REFUSED for a refused method, route or effect, and ERROR
+# for an internal or audit failure.
+REQUEST_OUTCOMES = frozenset({"SHOWN", "REDIRECTED", "REFUSED", "ERROR"})
 PATH_IDS_MAX = 10
 
 
@@ -572,8 +575,8 @@ def record_request(access_id, *, administrator_id, route_name, path_ids, method,
 
     route_name is the resolved URL route's name (a caller with no named route passes a fixed
     word such as "unresolved"); path_ids are the record ids captured from the path, never a query
-    string, form value or content; outcome is an upper-case code. Only these shapes are accepted
-    (ROUTE_NAME, PATH_ID, METHOD, OUTCOME), so nothing else can be written. Refused with
+    string, form value or content; outcome is one of REQUEST_OUTCOMES. Only these shapes are accepted
+    (ROUTE_NAME, PATH_ID, METHOD, REQUEST_OUTCOMES), so nothing else can be written. Refused with
     TroubleshootRefused for an access that is not this administrator's open view-as access.
     """
     access_id = _canonical_uuid(str(access_id))
@@ -587,7 +590,7 @@ def record_request(access_id, *, administrator_id, route_name, path_ids, method,
         or not isinstance(method, str)
         or not METHOD.fullmatch(method)
         or not isinstance(outcome, str)
-        or not OUTCOME.fullmatch(outcome)
+        or outcome not in REQUEST_OUTCOMES
         or len(path_ids) > PATH_IDS_MAX
         or not all(PATH_ID.fullmatch(value) for value in path_ids)
     ):

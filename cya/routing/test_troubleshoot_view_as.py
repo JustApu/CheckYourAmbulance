@@ -339,6 +339,7 @@ class ViewAsRequestLogTests(ViewAsCase):
             {"path_ids": [str(n) for n in range(11)]},
             {"method": "get"},
             {"outcome": "shown"},
+            {"outcome": "OPENED"},
         ):
             with (
                 self.subTest(fields=fields),

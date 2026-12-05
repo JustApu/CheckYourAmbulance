@@ -363,8 +363,10 @@ class OpenByNameTests(ScopeCase):
                 action=troubleshoot.OPENED,
                 outcome="DENIED",
                 recorded_at=timezone.now(),
+                reason_code=troubleshoot.SCOPE_NOT_FOUND,
                 new_snapshot={"values": {"state": state}},
-            )
+            ),
+            {},
         )
         self.assertTrue(refused["refused"])
         self.assertFalse(refused["opened"])
