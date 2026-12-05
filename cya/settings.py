@@ -237,7 +237,9 @@ CYA_LIVE_MAX_CONNECTIONS_PER_USER = env_int("LIVE_MAX_CONNECTIONS_PER_USER", 4, 
 CYA_LIVE_AUTH_RECHECK_SECONDS = env_int("LIVE_AUTH_RECHECK_SECONDS", 60, 10, 300)
 # A view-as connection checks its access again this often even with no update or message, so it
 # closes within this bound when a close or recheck message is lost (TEN-15, #417).
-CYA_VIEW_AS_LIVE_RECHECK_SECONDS = env_int("VIEW_AS_LIVE_RECHECK_SECONDS", 2, 1, 10)
+CYA_VIEW_AS_LIVE_RECHECK_SECONDS = env_int(
+    "VIEW_AS_LIVE_RECHECK_SECONDS", 2, 1, 2
+)  # TEN-15 bound (SPEC 12.2.0)
 CYA_LIVE_MAX_MESSAGE_BYTES = 64 * 1024
 
 TEMPLATES = [

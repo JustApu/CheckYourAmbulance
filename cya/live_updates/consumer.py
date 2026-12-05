@@ -245,11 +245,15 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             self.reserved = False
 
     async def _reauthorize_periodically(self):
+        loop = asyncio.get_running_loop()
+        next_check = loop.time()
         while True:
             if getattr(self, "view_as", None) is not None:
                 # Channels may drop a group message silently (a recipient over capacity), so a
-                # view-as connection does not rely on the close message alone (TEN-15).
-                await asyncio.sleep(settings.CYA_VIEW_AS_LIVE_RECHECK_SECONDS)
+                # view-as connection does not rely on the close message alone (TEN-15): it checks
+                # on a fixed schedule, so the time a check takes does not stretch the interval.
+                next_check += settings.CYA_VIEW_AS_LIVE_RECHECK_SECONDS
+                await asyncio.sleep(max(0.0, next_check - loop.time()))
                 if not await self._view_as_still_valid():
                     return
                 continue

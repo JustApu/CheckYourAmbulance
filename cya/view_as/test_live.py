@@ -185,11 +185,12 @@ class ViewAsLiveTests(ViewAsCase):
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
     def test_a_lost_close_message_still_closes_within_the_recheck_interval(self):
         # Channels may drop a group message silently; simulate every message being lost.
+        # TEN-15 (SPEC 12.2.0): with the message lost, the socket still closes within 2 seconds.
         access = self.open_view_as()
         end = sync_to_async(troubleshoot.end_access)
         with mock.patch("cya.view_as.closing._send"):
             self.run_socket(
-                lambda: end(str(access.pk), administrator_id=str(self.admin.pk)), wait=4
+                lambda: end(str(access.pk), administrator_id=str(self.admin.pk)), wait=2
             )
 
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
@@ -197,4 +198,4 @@ class ViewAsLiveTests(ViewAsCase):
         self.open_view_as()
         deactivate = sync_to_async(commands.set_user_active)
         with mock.patch("cya.view_as.closing._send"):
-            self.run_socket(lambda: deactivate(active=False, **self.command_context()), wait=4)
+            self.run_socket(lambda: deactivate(active=False, **self.command_context()), wait=2)
