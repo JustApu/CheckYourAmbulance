@@ -152,10 +152,13 @@ class ViewAsASGIMiddleware:
                     closed = True
                 await send(message)
 
+            unhandled_error = None
             try:
                 await self.app(scope, receive, guarded_send)
             except (ViewAsRefused, ViewAsAuditUnavailable):
                 pass
+            except BaseException as error:
+                unhandled_error = error
 
             for reason_code in frame.pending_refusals:
                 try:
@@ -167,3 +170,5 @@ class ViewAsASGIMiddleware:
             if frame.denied and not closed:
                 code = 1011 if frame.audit_failed else 4403
                 await send({"type": "websocket.close", "code": code})
+            if unhandled_error is not None:
+                raise unhandled_error
