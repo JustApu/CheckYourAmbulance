@@ -315,6 +315,9 @@ class RowsThreadTests(SimpleTestCase):
         from cya.live_updates import publish
 
         publish._submit(lambda: None)  # make sure the pool exists
+        # Let that job release its slot first: read while it runs, `before` would count it, and the
+        # count would then drop under the assertion below.
+        wait_for_idle_rows_thread(self)
         before = publish._pending
         with (
             patch.object(publish._executor, "submit", side_effect=RuntimeError("shut down")),
