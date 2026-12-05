@@ -125,6 +125,9 @@ class PersistentRoleTests(PersistentSetup, TestCase):
         self.assertEqual(current_role_codes(user), ("CREW",))
 
     def test_signin_real_adapters_commit_and_sink_failure_rolls_back_everything(self):
+        # A first sign-in creates an account only with auto-enrollment on (TEN-6, AUTH-6).
+        Organization.objects.filter(pk=self.org.pk).update(auto_enroll=True)
+        self.org.refresh_from_db()
         identity = VerifiedIdentity(
             "https://identity.example.test", "new", "new@example.test", "New Member", "example.test"
         )

@@ -52,7 +52,11 @@ def google_config():
         "hosted_domain": getattr(settings, "CYA_GOOGLE_HOSTED_DOMAIN", ""),
         "redirect_uri": getattr(settings, "CYA_GOOGLE_REDIRECT_URI", ""),
     }
-    missing = sorted(name for name, value in values.items() if not value)
+    # The hosted domain is only a hint for Google's account chooser: agency sign-in checks the hd
+    # claim against the verified agency domains (SPEC TEN-5, issue #365), so it may be empty.
+    missing = sorted(
+        name for name, value in values.items() if not value and name != "hosted_domain"
+    )
     if missing:
         raise IntegrationNotConfigured(
             "Google sign-in settings missing: "
@@ -68,20 +72,20 @@ def google_config():
 
 def authorization_url(config, *, state, nonce, code_challenge):
     """The URL that starts sign-in at Google (authorization code flow with PKCE)."""
-    query = urllib.parse.urlencode(
-        {
-            "client_id": config.client_id,
-            "response_type": "code",
-            "scope": "openid email profile",
-            "redirect_uri": config.redirect_uri,
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": code_challenge,
-            "code_challenge_method": "S256",
-            # Only a hint for Google's account chooser; the hd claim is what is enforced.
-            "hd": config.hosted_domain,
-        }
-    )
+    params = {
+        "client_id": config.client_id,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "redirect_uri": config.redirect_uri,
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+    }
+    if config.hosted_domain:
+        # Only a hint for Google's account chooser; the hd claim is what is enforced.
+        params["hd"] = config.hosted_domain
+    query = urllib.parse.urlencode(params)
     return f"{AUTHORIZATION_ENDPOINT}?{query}"
 
 
