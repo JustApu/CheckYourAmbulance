@@ -208,8 +208,8 @@ the management commands below.
 
    The preview reads schema/grants and prints SQL; it changes neither data nor
    privileges. Apply adds SELECT/INSERT to each existing A table, SELECT on
-   organization and SELECT/INSERT/UPDATE on user (whose identity trigger rejects
-   retargeting). It rejects pre-existing unsafe grants/roles and never revokes
+   organization plus UPDATE of its `auto_enroll` column only (issue #365), and
+   SELECT/INSERT/UPDATE on user (whose identity trigger rejects retargeting). It rejects pre-existing unsafe grants/roles and never revokes
    privileges or writes application rows. GRANT auto-commits: partial failure is
    reported, and the same command is safe to inspect and rerun. DBA actions need
    their separate operational record; no atomic application-audit claim is made.

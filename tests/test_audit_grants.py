@@ -4,6 +4,7 @@ from tools.audit_enforcement import APPEND_ONLY
 from tools.audit_grants import (
     assert_runtime_table_privileges,
     feature_table_grants,
+    identity_table_grants,
     quote_sql_string,
     runtime_grants,
 )
@@ -45,6 +46,16 @@ class AuditGrantTests(unittest.TestCase):
                 host="%",
                 existing_tables={"command_receipt", "audit_event", "unknown_table"},
             )
+
+    def test_identity_tables_get_exactly_their_listed_privileges(self):
+        # Issue #365: on organization, only the auto-enrollment column may be updated.
+        self.assertEqual(
+            identity_table_grants(database="cya", username="runtime", host="%"),
+            [
+                "GRANT SELECT, UPDATE (`auto_enroll`) ON `cya`.`organization` TO 'runtime'@'%'",
+                "GRANT SELECT, INSERT, UPDATE ON `cya`.`user` TO 'runtime'@'%'",
+            ],
+        )
 
     def test_feature_tables_get_no_delete_and_update_only_on_mutable(self):
         grants = feature_table_grants(

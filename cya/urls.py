@@ -2,6 +2,7 @@
 
 from django.urls import include, path
 
+from cya.accounts import admin_views as account_admin_views
 from cya.accounts import views as accounts
 from cya.attention import api as attention_api
 from cya.attention import readiness_views
@@ -134,6 +135,11 @@ urlpatterns = [
     ),
     path("administration/", shell.administration, name="administration"),
     path("administration/roles/", authorization.roles, name="administration-roles"),
+    path(
+        "administration/accounts/",
+        account_admin_views.accounts,
+        name="administration-accounts",
+    ),
     path(
         "administration/roles/<uuid:target_id>/history/",
         authorization.role_history,
