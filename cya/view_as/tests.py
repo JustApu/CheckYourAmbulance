@@ -622,6 +622,8 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 "SELECT GET_LOCK('view-as-lock', 0)",
                 "SELECT NEXT VALUE FOR agency_sequence",
                 "SELECT 1; UPDATE agency_state SET changed = 1",
+                "SELECT '--x'; UPDATE agency_state SET changed = 1",
+                "SELECT '#'; UPDATE agency_state SET changed = 1",
                 "EXPLAIN ANALYZE UPDATE agency_state SET changed = 1",
                 "USE cyaa00000000000000000000000000000000",
                 "SET GLOBAL transaction_read_only = 0",
@@ -634,11 +636,13 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                     _view_as_read_only_execute(execute, statement, None, False, None)
             _view_as_read_only_execute(execute, "SET NAMES utf8mb4", None, False, None)
             _view_as_read_only_execute(execute, "SELECT id FROM agency_state", None, False, None)
+            _view_as_read_only_execute(execute, "SELECT '--x'", None, False, None)
+            _view_as_read_only_execute(execute, "SELECT '#'", None, False, None)
 
         self.assertTrue(executed)
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
-            ["AGENCY_SESSION_CHANGE"] * 8 + ["AGENCY_STATE_WRITE"] * 13,
+            ["AGENCY_SESSION_CHANGE"] * 8 + ["AGENCY_STATE_WRITE"] * 15,
         )
 
     @mock.patch("cya.routing.audit.record_change")
@@ -694,3 +698,4 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             [reason for _attempt, reason in attempts],
         )
+
