@@ -11,9 +11,9 @@ import json
 from django.test import Client, RequestFactory, override_settings
 
 from cya.accounts.models import Organization, User
+from cya.accounts.views import SIGNIN_COOKIE, SIGNIN_COOKIE_SALT
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import RoutingAuditEvent
-from cya.accounts.views import SIGNIN_COOKIE, SIGNIN_COOKIE_SALT
 from cya.testing.scenarios import STEPS
 from cya.testing.stubs import (
     AUDIT,
