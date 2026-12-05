@@ -337,6 +337,7 @@ class OpenByNameTests(ScopeCase):
         self.assertEqual(str(event.actor_id), str(self.admin.pk))
         self.assertEqual(event.new_snapshot["reason"], REASON)
         self.assertEqual(event.new_snapshot["requested"], 1)
+        self.assertNotIn("matched", event.new_snapshot)
         self.assertNotIn("nobody", str(event.new_snapshot))
         self.assertTrue(
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event_id=event.pk).exists()
@@ -356,7 +357,7 @@ class OpenByNameTests(ScopeCase):
         from cya.routing.troubleshoot_agency import _entry
 
         state = {"administrator_email": "a@system.example.test", "scope_kind": "USER"}
-        state.update(reason=REASON, requested=1, matched=0)
+        state.update(reason=REASON, requested=1)
         refused = _entry(
             SimpleNamespace(
                 action=troubleshoot.OPENED,

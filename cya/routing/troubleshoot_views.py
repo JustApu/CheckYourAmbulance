@@ -207,7 +207,6 @@ def open_access(request):
                     reason=form["reason"],
                     operation_id=operation_id,
                     requested=len(named),
-                    matched=0,
                 )
                 raise troubleshoot.TroubleshootRefused("scope_not_found")
         troubleshoot.open_access(

@@ -224,13 +224,11 @@ def open_access(
         return access
 
 
-def refuse_open(
-    *, administrator_id, agency_id, scope_kind, reason, operation_id, requested, matched
-):
+def refuse_open(*, administrator_id, agency_id, scope_kind, reason, operation_id, requested):
     """Record a refused open whose named vehicles or user did not all match (SPEC TEN-8, TEN-9).
 
     The attempt read the agency, so it is audited like an open, with the agency named (the outbox
-    copies it into the agency's audit log) and the reason given. The snapshot holds counts only:
+    copies it into the agency's audit log) and the reason given. The snapshot holds the count named:
     never the vehicle numbers or the email that were tried. An identical retry records nothing new.
     """
     operation_id = _canonical_uuid(operation_id)
@@ -256,7 +254,6 @@ def refuse_open(
                     "scope_kind": scope_kind,
                     "reason": reason,
                     "requested": int(requested),
-                    "matched": int(matched),
                 },
                 agency=agency_id,
                 outcome="DENIED",
