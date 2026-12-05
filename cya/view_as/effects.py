@@ -65,8 +65,6 @@ def install():
     create_connection = socket.create_connection
     socket_connect = socket.socket.connect
     socket_connect_ex = socket.socket.connect_ex
-    socket_send = socket.socket.send
-    socket_sendall = socket.socket.sendall
     named_temporary_file = tempfile.NamedTemporaryFile
     temporary_file = tempfile.TemporaryFile
     spooled_temporary_file = tempfile.SpooledTemporaryFile
@@ -199,29 +197,6 @@ def install():
                 _refuse("OUTBOUND_NETWORK")
         return socket_sendto(sock, data, *args)
 
-    def guard_existing_peer(sock):
-        frame = _frame()
-        if frame is None:
-            return
-        try:
-            address = sock.getpeername()
-        except OSError:
-            _refuse("OUTBOUND_NETWORK")
-        if not isinstance(address, tuple) or len(address) < 2:
-            _refuse("OUTBOUND_NETWORK")
-        host, port = address[:2]
-        target = (str(host).strip("[]").lower(), str(port))
-        if target not in frame.allowed_networks and not database_target(host, port):
-            _refuse("OUTBOUND_NETWORK")
-
-    def guarded_send(sock, data, *args):
-        guard_existing_peer(sock)
-        return socket_send(sock, data, *args)
-
-    def guarded_sendall(sock, data, *args):
-        guard_existing_peer(sock)
-        return socket_sendall(sock, data, *args)
-
     builtins.open = guarded_open
     io.open = guarded_io_open
     os.open = guarded_os_open
@@ -246,6 +221,4 @@ def install():
     socket.socket.connect = guarded_connect
     socket.socket.connect_ex = guarded_connect_ex
     socket.socket.sendto = guarded_sendto
-    socket.socket.send = guarded_send
-    socket.socket.sendall = guarded_sendall
     _installed = True
