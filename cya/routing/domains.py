@@ -1,7 +1,6 @@
 """Agency-domain lifecycle and DNS TXT verification (SPEC TEN-2/TEN-8; issue #367)."""
 
 import ipaddress
-import re
 import secrets
 import uuid
 from contextlib import contextmanager
@@ -23,10 +22,6 @@ from cya.routing.models import (
 )
 
 TXT_PREFIX = "cya-verification="
-DOMAIN_PATTERN = re.compile(
-    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z"
-)
 
 
 class DomainChangeRefused(ValueError):
@@ -56,17 +51,32 @@ def normalize_domain(value):
     if not value or value.endswith(".."):
         raise DomainChangeRefused("invalid_domain")
     value = value[:-1] if value.endswith(".") else value
+    if len(value) > 253:
+        raise DomainChangeRefused("invalid_domain")
     try:
         value = value.encode("idna").decode("ascii")
     except UnicodeError:
         raise DomainChangeRefused("invalid_domain") from None
+    if len(value) > 253:
+        raise DomainChangeRefused("invalid_domain")
     try:
         ipaddress.ip_address(value)
     except ValueError:
         pass
     else:
         raise DomainChangeRefused("invalid_domain")
-    if not DOMAIN_PATTERN.fullmatch(value):
+    labels = value.split(".")
+    invalid_label = any(
+        not label
+        or len(label) > 63
+        or label.startswith("-")
+        or label.endswith("-")
+        or any(
+            character not in "abcdefghijklmnopqrstuvwxyz0123456789-" for character in label
+        )
+        for label in labels
+    )
+    if len(labels) < 2 or invalid_label:
         raise DomainChangeRefused("invalid_domain")
     return value
 

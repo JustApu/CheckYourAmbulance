@@ -88,7 +88,12 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual((outbox.event_id, str(outbox.agency_id)), (event.pk, str(self.agency.pk)))
 
     def test_domain_add_refuses_invalid_or_already_owned_domains_without_an_event(self):
-        for value in ("https://ems.example.test", "127.0.0.1", "bad_domain.example.test"):
+        for value in (
+            "https://ems.example.test",
+            "127.0.0.1",
+            "bad_domain.example.test",
+            "0." * 2000 + "example.test",
+        ):
             with self.subTest(value=value), self.assertRaises(domains.DomainChangeRefused):
                 self.add(value)
         row = self.add()
