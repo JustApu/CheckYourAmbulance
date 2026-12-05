@@ -1,0 +1,78 @@
+"""How an administrator's open view-as access reaches their agency requests (TEN-15, #417)."""
+
+import time
+
+from django.test import RequestFactory
+from django.utils import timezone
+
+from cya.accounts.middleware import view_as_target
+from cya.accounts.models import User
+from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import SystemAdministrator, TroubleshootEnd
+from cya.routing.test_troubleshoot_view_as import ViewAsCase
+from cya.view_as.context import ViewAsRefused, bind, from_access
+from cya.view_as.resolver import TROUBLESHOOT_HOME, ViewAsResolverMiddleware
+
+
+class ResolverTests(ViewAsCase):
+    def request(self, path="/", *, admin=True, auth_time=None, admin_route=False):
+        request = RequestFactory().get(path)
+        request.session = {}
+        if admin:
+            request.session[SESSION_ADMIN_ID_KEY] = str(self.admin.pk)
+            request.session[SESSION_ADMIN_AUTH_TIME_KEY] = (
+                int(time.time()) if auth_time is None else auth_time
+            )
+        request.cya_system_admin_route = admin_route
+        return request
+
+    def run_resolver(self, request):
+        seen = []
+
+        def downstream(req):
+            seen.append(getattr(req, "cya_view_as_context", None))
+            return "passed"
+
+        return ViewAsResolverMiddleware(downstream)(request), seen
+
+    def test_an_open_access_binds_the_target_to_agency_requests(self):
+        access = self.open_view_as()
+        response, seen = self.run_resolver(self.request())
+        self.assertEqual(response, "passed")
+        self.assertEqual(seen, [from_access(access, str(self.admin.pk))])
+
+    def test_no_session_no_access_or_stale_session_binds_nothing(self):
+        self.assertEqual(self.run_resolver(self.request(admin=False))[1], [None])
+        self.assertEqual(self.run_resolver(self.request())[1], [None])
+        self.open_view_as()
+        stale = int(time.time()) - 10**7
+        self.assertEqual(self.run_resolver(self.request(auth_time=stale))[1], [None])
+        SystemAdministrator.objects.using(ROUTING_ALIAS).filter(pk=self.admin.pk).update(
+            active=False, deactivated_at=timezone.now()
+        )
+        self.assertEqual(self.run_resolver(self.request())[1], [None])
+
+    def test_system_admin_paths_are_never_bound(self):
+        self.open_view_as()
+        request = self.request("/system-admin/troubleshoot/", admin_route=True)
+        self.assertEqual(self.run_resolver(request)[1], [None])
+
+    def test_an_access_that_stops_qualifying_ends_and_returns_to_troubleshooting(self):
+        access = self.open_view_as()
+        User.objects.filter(pk=self.users[0].pk).update(active=False)
+        response, seen = self.run_resolver(self.request())
+        self.assertEqual(seen, [])
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], TROUBLESHOOT_HOME)
+        end = TroubleshootEnd.objects.using(ROUTING_ALIAS).get(access_id=access.pk)
+        self.assertEqual(end.how, TroubleshootEnd.TARGET_INELIGIBLE)
+
+    def test_the_target_is_the_request_user_and_must_still_qualify(self):
+        access = self.open_view_as()
+        context = from_access(access, str(self.admin.pk))
+        with bind(context, request=object()):
+            self.assertEqual(view_as_target(context).pk, self.users[0].pk)
+            User.objects.filter(pk=self.users[0].pk).update(active=False)
+            with self.assertRaises(ViewAsRefused):
+                view_as_target(context)

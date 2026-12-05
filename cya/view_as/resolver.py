@@ -1,0 +1,122 @@
+"""Bind an administrator's open view-as access to their agency requests (TEN-15, issue #417).
+
+A system administrator who has opened a view-as access sees the ordinary application, as the
+target user sees it, on every page outside the system-administration console. There is nothing to
+carry in a URL or cookie: the administrator's own signed session names them, and an
+administrator has at most one view-as access open (TEN-15). For each request this middleware
+checks that session as SystemAdministratorMiddleware does, checks the access with
+troubleshoot.check_view_as (which ends an access whose administrator, target or agency no longer
+qualifies), and sets request.cya_view_as_context for ViewAsMiddleware, which runs next.
+
+System-administration paths are never bound, so ending the access and signing out stay outside
+view-as. An access that has just ended sends the administrator back to the troubleshooting page;
+the request never falls through to an ordinary agency request.
+"""
+
+import time
+
+from django.conf import settings
+from django.db import DatabaseError
+from django.http import HttpResponse, HttpResponseRedirect
+
+TROUBLESHOOT_HOME = "/system-admin/troubleshoot/"
+
+
+def _unavailable():
+    return HttpResponse(
+        "View-as access is unavailable.", status=503, content_type="text/plain; charset=utf-8"
+    )
+
+
+def session_administrator_id(session):
+    """The administrator id a signed session names while its sign-in is fresh, else None.
+
+    The same checks as SystemAdministratorMiddleware, without its side effects: this runs on
+    agency paths, where an absent or stale administrator session simply means no view-as.
+    """
+    from cya.routing.admin_middleware import (
+        SESSION_ADMIN_AUTH_TIME_KEY,
+        SESSION_ADMIN_ID_KEY,
+        _valid_uuid,
+    )
+
+    if session is None:
+        return None
+    admin_id = session.get(SESSION_ADMIN_ID_KEY)
+    auth_time = session.get(SESSION_ADMIN_AUTH_TIME_KEY)
+    if not _valid_uuid(admin_id) or type(auth_time) is not int:
+        return None
+    age = time.time() - auth_time
+    if not -60 <= age <= settings.CYA_SESSION_MAX_AGE:
+        return None
+    return admin_id
+
+
+def resolve(administrator_id):
+    """(access, context) for the administrator's open, qualifying view-as access.
+
+    Returns (None, None) when they have none, and ("ENDED", None) when one was open but has just
+    ended or stopped qualifying. Raises troubleshoot_read.AgencyUnavailable while the agency is
+    fenced or upgrading, and DatabaseError when routing cannot be read.
+    """
+    from cya.routing import troubleshoot
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.models import SystemAdministrator, TroubleshootAccess
+    from cya.view_as.context import from_access
+
+    if (
+        not SystemAdministrator.objects.using(ROUTING_ALIAS)
+        .filter(pk=administrator_id, active=True)
+        .exists()
+    ):
+        return None, None
+    candidate = (
+        troubleshoot._accesses()
+        .filter(
+            administrator_id=administrator_id,
+            scope_kind=TroubleshootAccess.VIEW_AS,
+            end__isnull=True,
+        )
+        .order_by("-opened_at", "-id")
+        .first()
+    )
+    if candidate is None:
+        return None, None
+    access = troubleshoot.check_view_as(str(candidate.pk), administrator_id)
+    if access is None:
+        if troubleshoot._accesses().filter(pk=candidate.pk, end__isnull=True).exists():
+            # Still open but not the administrator's current access: nothing to bind.
+            return None, None
+        return "ENDED", None
+    return access, from_access(access, administrator_id)
+
+
+class ViewAsResolverMiddleware:
+    sync_capable = True
+    async_capable = False
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if getattr(request, "cya_system_admin_route", False) or getattr(
+            request, "cya_view_as_context", None
+        ):
+            return self.get_response(request)
+        administrator_id = session_administrator_id(getattr(request, "session", None))
+        if administrator_id is None:
+            return self.get_response(request)
+        from cya.routing.troubleshoot_read import AgencyUnavailable
+
+        try:
+            access, context = resolve(administrator_id)
+        except AgencyUnavailable:
+            return _unavailable()
+        except DatabaseError:
+            return _unavailable()
+        if access == "ENDED":
+            return HttpResponseRedirect(TROUBLESHOOT_HOME)
+        if context is not None:
+            request.cya_view_as_context = context
+            request.cya_view_as_access = access
+        return self.get_response(request)

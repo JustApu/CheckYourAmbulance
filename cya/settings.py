@@ -94,6 +94,8 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     # Admin requests carry a separate identity and skip agency selection (#366, TEN-8).
     "cya.routing.admin_middleware.SystemAdministratorMiddleware",
+    # An administrator's open view-as access applies to their agency requests (#417, TEN-15).
+    "cya.view_as.resolver.ViewAsResolverMiddleware",
     # Bind view-as policy before agency database selection (#413, TEN-15).
     "cya.view_as.middleware.ViewAsMiddleware",
     # Selects the request's agency database (from the session) before anything reads agency
