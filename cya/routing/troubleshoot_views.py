@@ -13,6 +13,11 @@ agency's data in scope, read-only, and only to the administrator who opened it. 
 request checks the access again (open, unexpired, theirs, covering the object); anything else
 answers 404, the same as an unknown id. They are GET-only and offer no search, export or links
 into agency pages.
+
+View as a user (TEN-15; issue #415) opens from the same form: the administrator names one user by
+exact email in the POST body. Every outcome after the agency is chosen is either the open or a
+refusal audited with a fixed code and without the email (_open_view_as). The view-as pages
+themselves come with issue #417; until then an open view-as access shows only its record here.
 """
 
 from datetime import UTC, date, datetime, time
@@ -57,6 +62,24 @@ REFUSALS = {
         f"Give a reason of {TROUBLESHOOT_REASON_MIN} to {TROUBLESHOOT_REASON_MAX} characters."
     ),
     "troubleshoot_access_already_open": "You already have open access. End it first.",
+    "invalid_target_email": "Enter the email of the one user to view as.",
+    "view_as_no_match": (
+        "No user in that agency has that email. Nothing was opened; the attempt was recorded."
+    ),
+    "view_as_several_matches": (
+        "More than one user in that agency has that email. Nothing was opened; the attempt was"
+        " recorded."
+    ),
+    "view_as_target_inactive": (
+        "That user is not active. Nothing was opened; the attempt was recorded."
+    ),
+    "view_as_target_has_no_roles": (
+        "That user holds no role. Nothing was opened; the attempt was recorded."
+    ),
+    "agency_not_current": (
+        "That agency is being upgraded or is not at its current version. Nothing was opened;"
+        " the attempt was recorded."
+    ),
     "troubleshoot_access_not_found": "That access was not found.",
     "system_admin_actor_inactive": "Your administrator account is not active.",
     "operation_id_conflict": "The form was already used for a different request. Try again.",
@@ -129,6 +152,7 @@ def _render(request, *, error="", status=200, form=None):
             "max_vehicles": TROUBLESHOOT_MAX_VEHICLES,
             "reason_min": TROUBLESHOOT_REASON_MIN,
             "reason_max": TROUBLESHOOT_REASON_MAX,
+            "view_as": TroubleshootAccess.VIEW_AS,
         },
         request=request,
     )
@@ -172,6 +196,63 @@ def _resolve(agency_id, kind, named):
         return [found] if found is not None else None
 
 
+def _open_view_as(administrator_id, form, operation_id):
+    """Open view as a user (TEN-15), or raise TroubleshootRefused with a fixed code.
+
+    A malformed form or an unknown agency is refused before anything is read, and records
+    nothing. Every other refusal (the agency is not active or not current, the email matches no
+    user or several, the user is inactive or holds no role, another access is open, the form id is
+    reused) is recorded by refuse_open with the agency, the reason and the code, never the email.
+    The target is read through the read-only agency connection.
+    """
+    email = form["target_email"].strip()
+    if not 3 <= len(email) <= 254 or "@" not in email:
+        raise troubleshoot.TroubleshootRefused("invalid_target_email")
+    troubleshoot.normalize_reason(form["reason"])
+    agency_id = form["agency_id"]
+    agency = (
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=agency_id).only("id", "state").first()
+        if _canonical_uuid(agency_id)
+        else None
+    )
+    if agency is None:
+        raise troubleshoot.TroubleshootRefused("agency_not_found")
+    code = "agency_not_active" if agency.state != Agency.ACTIVE else None
+    if code is None:
+        try:
+            with read.agency_reader(agency_id):
+                code, user_id, roles = read.view_as_target(agency_id, email)
+        except read.AgencyUnavailable as exc:
+            code = (
+                "agency_not_active" if exc.args[0] == "agency_not_active" else "agency_not_current"
+            )
+    if code is None:
+        try:
+            # It refuses another open access; an identical retry returns the access it opened.
+            troubleshoot.open_access(
+                administrator_id=administrator_id,
+                agency_id=agency_id,
+                scope_kind=TroubleshootAccess.VIEW_AS,
+                scope_ids=[user_id],
+                target_roles=roles,
+                reason=form["reason"],
+                operation_id=operation_id,
+            )
+            return
+        except troubleshoot.TroubleshootRefused as exc:
+            code = exc.args[0]
+    troubleshoot.refuse_open(
+        administrator_id=administrator_id,
+        agency_id=agency_id,
+        scope_kind=TroubleshootAccess.VIEW_AS,
+        reason=form["reason"],
+        operation_id=operation_id,
+        named=[email],
+        code=code.upper(),
+    )
+    raise troubleshoot.TroubleshootRefused(code)
+
+
 def _refuse_after_read(administrator_id, form, operation_id, named, code=None):
     """Audit an attempt refused after its names were read from the agency (troubleshoot.py)."""
     troubleshoot.refuse_open(
@@ -195,6 +276,7 @@ def open_access(request):
         "reason": request.POST.get("reason", ""),
         "vehicles": request.POST.get("vehicles", ""),
         "user_email": request.POST.get("user_email", ""),
+        "target_email": request.POST.get("target_email", ""),
     }
     if not _canonical_uuid(operation_id):
         return _render(request, error="invalid_operation", status=400, form=form)
@@ -202,6 +284,9 @@ def open_access(request):
     try:
         if form["scope_kind"] not in {kind for kind, _label in TroubleshootAccess.SCOPES}:
             raise troubleshoot.TroubleshootRefused("invalid_scope_kind")
+        if form["scope_kind"] == TroubleshootAccess.VIEW_AS:
+            _open_view_as(administrator_id, form, operation_id)
+            return HttpResponseRedirect(HOME)
         troubleshoot.normalize_reason(form["reason"])
         named = _named(form)
         scope_ids = []

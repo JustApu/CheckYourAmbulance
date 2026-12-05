@@ -95,6 +95,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_end` "
             "TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_request` "
+            "TO `cya_web`@`localhost`",
         ]
 
     def test_the_listed_privileges_are_accepted(self):
@@ -157,6 +159,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_host_alert_relay_agency": {"SELECT", "INSERT", "UPDATE"},
                 "routing_troubleshoot_access": {"SELECT", "INSERT"},
                 "routing_troubleshoot_end": {"SELECT", "INSERT"},
+                "routing_troubleshoot_request": {"SELECT", "INSERT"},
             },
         )
 

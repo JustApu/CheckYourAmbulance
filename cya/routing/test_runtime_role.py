@@ -71,6 +71,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_troubleshoot_end` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_troubleshoot_request` "
+                "TO 'cya_web'@'localhost'",
             ],
         )
 
@@ -262,6 +264,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "routing_audit_delivery",
             "routing_troubleshoot_access",
             "routing_troubleshoot_end",
+            "routing_troubleshoot_request",
         ):
             self.grant(f"GRANT SELECT, INSERT ON `{{db}}`.`{table}` TO {{account}}")
         self.grant(
@@ -325,6 +328,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "routing_audit_outbox",
                         "routing_troubleshoot_access",
                         "routing_troubleshoot_end",
+                        "routing_troubleshoot_request",
                     )
                 ),
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
@@ -515,7 +519,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 host=HOST,
                 stdout=io.StringIO(),
             )
-        self.assertEqual(len(self.grants()), 10)
+        self.assertEqual(len(self.grants()), 11)
 
     def test_installing_refuses_an_account_with_other_powers_and_grants_nothing(self):
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")

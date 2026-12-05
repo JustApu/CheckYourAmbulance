@@ -5,12 +5,23 @@
 <h2>Your open access</h2>
 <dl>
   <dt>Agency</dt><dd>{{ agency_name|default:access.agency_id }}</dd>
+  {% if access.scope_kind == view_as %}
+  <dt>Form</dt><dd>View as a user</dd>
+  <dt>User</dt><dd>{{ access.scope_ids.0 }}</dd>
+  <dt>Their roles at opening</dt><dd>{{ access.target_roles|join:", " }}</dd>
+  {% else %}
   <dt>Scope</dt><dd>{{ access.get_scope_kind_display }}{% if access.scope_ids %} ({{ access.scope_ids|length }} selected){% endif %}</dd>
+  {% endif %}
   <dt>Reason</dt><dd>{{ access.reason }}</dd>
   <dt>Opened</dt><dd>{{ access.opened_at|utc|date:"Y-m-d H:i:s" }} UTC</dd>
   <dt>Ends at the latest</dt><dd>{{ access.expires_at|utc|date:"Y-m-d H:i:s" }} UTC</dd>
 </dl>
+{% if access.scope_kind == view_as %}
+<p>Read-only. The agency&#39;s administrators see this access, the user, the reason and the number
+of requests made. The user is not notified.</p>
+{% else %}
 <p><a href="{% url 'system-admin-troubleshoot-access' access.id %}">View what is in scope</a></p>
+{% endif %}
 <p>The agency's administrators can see this access, its scope and its reason.</p>
 <form method="post" action="{% url 'system-admin-troubleshoot-end' access.id %}">
   {% csrf_token %}
@@ -19,7 +30,7 @@
 {% else %}
 <h2>Open access</h2>
 <p>Access is read-only, limited to the scope you choose, and ends after {{ max_hours }} hours at
-the latest. The agency's administrators see who opened it, the scope and the reason.</p>
+the latest. Viewing as a user also ends when you sign out. The agency's administrators see who opened it, the scope and the reason.</p>
 {% if agencies %}
 <form method="post" action="{% url 'system-admin-troubleshoot-open' %}">
   {% csrf_token %}
@@ -32,15 +43,22 @@ the latest. The agency's administrators see who opened it, the scope and the rea
   </select></p>
   <fieldset>
     <legend>What to look at</legend>
-    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if form.scope_kind != "VEHICLES" and form.scope_kind != "USER" %} checked{% endif %}> The agency&#39;s configuration</label>
+    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if form.scope_kind != "VEHICLES" and form.scope_kind != "USER" and form.scope_kind != "VIEW_AS" %} checked{% endif %}> The agency&#39;s configuration</label>
     <label><input type="radio" name="scope_kind" value="VEHICLES"{% if form.scope_kind == "VEHICLES" %} checked{% endif %}> Named vehicles</label>
     <label><input type="radio" name="scope_kind" value="USER"{% if form.scope_kind == "USER" %} checked{% endif %}> One user&#39;s account</label>
+    <label><input type="radio" name="scope_kind" value="VIEW_AS"{% if form.scope_kind == "VIEW_AS" %} checked{% endif %}> View the application as one user</label>
   </fieldset>
   <p><label for="troubleshoot-vehicles">Vehicle numbers or VINs, for named vehicles</label>
   <span id="troubleshoot-vehicles-help">Up to {{ max_vehicles }} vehicles, each by its exact number or VIN, one per line or separated by commas.</span>
   <textarea id="troubleshoot-vehicles" name="vehicles" rows="3" aria-describedby="troubleshoot-vehicles-help">{{ form.vehicles }}</textarea></p>
   <p><label for="troubleshoot-user">Email, for one user&#39;s account</label>
   <input id="troubleshoot-user" name="user_email" type="email" maxlength="254" autocomplete="off" value="{{ form.user_email }}"></p>
+  <p><label for="troubleshoot-target">Email, for viewing as one user</label>
+  <span id="troubleshoot-target-help">The one active user of that agency with this exact email, holding at least one role. You see
+  the application as they do, read-only, and can change nothing. Text people typed, such as deficiency
+  descriptions and notes, is shown as they see it and may contain personal or patient information entered
+  by mistake: do not copy it out of the application. The email is not kept.</span>
+  <input id="troubleshoot-target" name="target_email" type="email" maxlength="254" autocomplete="off" aria-describedby="troubleshoot-target-help" value="{{ form.target_email }}"></p>
   <p>Each vehicle or the email must match exactly one record in that agency, or nothing opens. A refused
   attempt is still recorded, with its reason, and shown to the agency&#39;s administrators.</p>
   <p><label for="troubleshoot-reason">Reason</label>

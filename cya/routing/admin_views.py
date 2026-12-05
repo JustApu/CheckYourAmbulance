@@ -23,7 +23,7 @@ from cya.integrations import (
     IdentityRejected,
     get_system_admin_oidc_provider,
 )
-from cya.routing import admin_lifecycle, admin_signin
+from cya.routing import admin_lifecycle, admin_signin, troubleshoot
 from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import SystemAdministrator
@@ -321,6 +321,12 @@ def sign_out(request):
             )
         except Exception as exc:
             _log_failure("could not audit system-administrator sign-out", exc, correlation_id)
+            audit_failed = True
+        try:
+            # TEN-15: signing out ends the administrator's open view-as access.
+            troubleshoot.end_at_sign_out(administrator.pk)
+        except Exception as exc:
+            _log_failure("could not end view-as access at sign-out", exc, correlation_id)
             audit_failed = True
     request.session.pop(SESSION_ADMIN_ID_KEY, None)
     request.session.pop(SESSION_ADMIN_AUTH_TIME_KEY, None)

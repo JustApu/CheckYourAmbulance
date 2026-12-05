@@ -8,6 +8,7 @@ from django.core.validators import validate_email
 from django.db import connections, transaction
 
 from cya.accounts.fields import new_id
+from cya.routing import troubleshoot
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import RoutingAuditEvent, SystemAdministrator
@@ -201,4 +202,6 @@ def deactivate_system_administrator(administrator_id, *, actor_id, operation_id)
             )
         except OperationConflict:
             raise AdminLifecycleRefused("operation_id_conflict") from None
+        # TEN-15: deactivation ends the administrator's open view-as access, in this transaction.
+        troubleshoot.end_at_deactivation(target.pk, actor_id=actor_id, now=target.deactivated_at)
         return administrators.get(pk=target.pk)
