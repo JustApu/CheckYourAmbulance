@@ -2,7 +2,8 @@
 
 SPEC TEN-9; issue #369. It lists, from the agency's own audit log, the copies of the routing audit
 events TROUBLESHOOT_ACCESS_OPENED and TROUBLESHOOT_ACCESS_ENDED that the routing audit delivery
-wrote (#368): who opened access, when, the scope and reason, and when and how it ended. Read-only
+wrote (#368): who opened access, when, the scope and reason, and when and how it ended; also each
+refused attempt whose named vehicles or user did not match, with its reason. Read-only
 and Administrator-only (a refusal is audited by deny_section). A row appears once delivered,
 normally within a minute.
 """
@@ -39,7 +40,10 @@ def _entry(event):
     scope_ids = state.get("scope_ids") or []
     return {
         "recorded_at": event.recorded_at,
-        "opened": event.action == OPENED,
+        "opened": event.action == OPENED and event.outcome == "SUCCEEDED",
+        # An open refused because a named vehicle or user did not match (no ids or email kept).
+        "refused": event.action == OPENED and event.outcome != "SUCCEEDED",
+        "requested": state.get("requested", 0),
         "administrator": state.get("administrator_email") or actor.get("id") or "",
         "scope": SCOPE_LABELS.get(state.get("scope_kind"), state.get("scope_kind", "")),
         "scope_count": len(scope_ids),

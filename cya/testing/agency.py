@@ -18,7 +18,12 @@ TEST_SELECTION = context.Selection(TEST_AGENCY_ID, names.database_name(TEST_AGEN
 
 
 def _physical(name):
-    return f"{connections.settings[DEFAULT_DB_ALIAS]['NAME']}_{names.checked(name)}"
+    base = connections.settings[DEFAULT_DB_ALIAS]["NAME"]
+    if names.checked(name) == TEST_SELECTION.database_name:
+        # The test agency's database is the "default" test database itself, so a new
+        # connection to it (use_agency(..., read_only=True), issue #369) reaches the same data.
+        return base
+    return f"{base}_{names.checked(name)}"
 
 
 def allow_routing_in_tests():

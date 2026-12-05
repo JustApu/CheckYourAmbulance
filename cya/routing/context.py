@@ -226,10 +226,52 @@ def _agency_settings(name):
     return settings_dict
 
 
-def _agency_connection(name):
+def _agency_connection(name, *, read_only=False):
     settings_dict = _agency_settings(name)
     backend = load_backend(settings_dict["ENGINE"])
-    return backend.DatabaseWrapper(settings_dict, DEFAULT_DB_ALIAS)
+    connection = backend.DatabaseWrapper(settings_dict, DEFAULT_DB_ALIAS)
+    if read_only:
+        _make_read_only(connection)
+    return connection
+
+
+class ReadOnlyNotEnforced(RuntimeError):
+    """The session did not report read-only after SET SESSION TRANSACTION READ ONLY."""
+
+
+def _make_read_only(connection):
+    """Every physical connection this wrapper opens is read-only in MariaDB (issue #369).
+
+    The setting is applied when the connection is made, so a reconnect gets it too, and checked
+    before the wrapper is used: any INSERT, UPDATE or DELETE then fails with error 1792.
+    """
+    initialize = connection.init_connection_state
+
+    def init_connection_state():
+        initialize()
+        cursor = connection.connection.cursor()
+        try:
+            cursor.execute("SET SESSION TRANSACTION READ ONLY")
+            value = _session_read_only(cursor)
+        finally:
+            cursor.close()
+        if int(value) != 1:
+            raise ReadOnlyNotEnforced("the agency connection is not read-only")
+
+    connection.init_connection_state = init_connection_state
+
+
+def _session_read_only(cursor):
+    """The session's read-only flag: transaction_read_only from MariaDB 11.1, else tx_read_only."""
+    for variable in ("transaction_read_only", "tx_read_only"):
+        try:
+            cursor.execute(f"SELECT @@session.{variable}")
+        except Exception as error:  # 1193: unknown system variable on this server version
+            if getattr(error, "args", (None,))[0] == 1193:
+                continue
+            raise
+        return cursor.fetchone()[0]
+    raise ReadOnlyNotEnforced("the server reports no read-only session variable")
 
 
 def _refuse_in_async():
@@ -243,18 +285,20 @@ def _refuse_in_async():
 
 
 @contextmanager
-def use_agency(agency_id, database_name=None):
+def use_agency(agency_id, database_name=None, *, read_only=False):
     """Run the block against the agency's database; restore the previous connection afterwards.
 
     database_name defaults to the name derived from agency_id; either way it must match the
-    TEN-4 pattern. Selecting the agency that is already selected changes nothing.
+    TEN-4 pattern. Selecting the agency that is already selected changes nothing, unless
+    read_only is set: then the block always gets a new connection whose sessions are read-only
+    (troubleshooting access, issue #369).
     """
     _refuse_in_async()
     agency_id = str(agency_id)
     # The id and the name must be the deterministic TEN-4 pair, checked before any connection.
     name = names.matching(agency_id, database_name or names.database_name(agency_id))
     already = selected()
-    if already is not None and already.agency_id == agency_id:
+    if already is not None and already.agency_id == agency_id and not read_only:
         if already.database_name != name:
             raise names.InvalidDatabaseName("the selected agency has a different database name")
         yield already
@@ -263,7 +307,13 @@ def use_agency(agency_id, database_name=None):
     if previous.in_atomic_block:
         raise RuntimeError("cannot switch agency inside a transaction")
     selection = Selection(agency_id, name)
-    connection = _agency_connection(name)
+    connection = _agency_connection(name, read_only=read_only)
+    if read_only:
+        try:
+            connection.ensure_connection()  # fails here, before the block, if not read-only
+        except BaseException:
+            connection.close()
+            raise
     connections[DEFAULT_DB_ALIAS] = connection
     token = _selected.set(selection)
     try:

@@ -1,0 +1,15 @@
+<h1>{{ title }}</h1>
+<p><a href="{% url 'system-admin-troubleshoot-access' access.id %}">Back to the access</a></p>
+<p>Read-only troubleshooting view. Free-text notes and descriptions are not shown.</p>
+{% for section in sections %}
+<h2>{{ section.title }}</h2>
+{% if section.rows %}
+<table aria-label="{{ section.title }}">
+  <thead><tr>{% for column in section.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in section.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}
+  </tbody>
+</table>
+{% if section.note %}<p>{{ section.note }}</p>{% endif %}
+{% else %}<p>None.</p>{% endif %}
+{% endfor %}

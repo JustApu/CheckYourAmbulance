@@ -14,12 +14,14 @@ Rules kept here, under a row lock on the administrator's routing row:
 Both tables are append-only. An access is open while it has no end row and now < expires_at.
 """
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from cya.accounts.fields import new_ordered_id
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
@@ -38,7 +40,12 @@ from cya.routing.models import (
 OPENED = "TROUBLESHOOT_ACCESS_OPENED"
 ENDED = "TROUBLESHOOT_ACCESS_ENDED"
 TARGET_TYPE = "troubleshoot_access"
+# The reason code of an open refused because a named vehicle or user did not match.
+SCOPE_NOT_FOUND = "SCOPE_NOT_FOUND"
 EXPIRY_ACTOR_LABEL = "troubleshooting-expiry"
+# A refused attempt's operation id (attempt_operation_id).
+ATTEMPT_NAMESPACE = uuid.UUID("9b1e6c2a-4f3d-4e7b-8c21-0369a77e5b1d")
+ATTEMPT_SALT = "cya.routing.troubleshoot.attempt"
 # The namespace for an end's operation id: one end per access, whichever path records it.
 END_NAMESPACE = uuid.UUID("5f0c1a52-6b1e-4f0e-9a52-3690c0de0369")
 
@@ -220,6 +227,83 @@ def open_access(
         except OperationConflict:
             raise TroubleshootRefused("operation_id_conflict") from None
         return access
+
+
+def attempt_operation_id(
+    operation_id, *, administrator_id, agency_id, scope_kind, reason, named, code
+):
+    """The operation id of one refused attempt: a version 5 UUID of a keyed digest of the request.
+
+    The form's operation id alone cannot key a refusal, because the refusal does not record the
+    names tried: a reused form id with different names would then look like an identical retry
+    and hide the second probe (Codex, PR #410). The id is derived instead from the whole request,
+    names included, through an HMAC under the deployment's secret key. An identical retry gets the
+    same id and records nothing new; any other attempt gets a new id and a new event. Neither the
+    names nor the digest are stored, and the id cannot be tested against guessed names without
+    the key.
+    """
+    names = sorted({str(name).strip().casefold() for name in named})
+    message = json.dumps(
+        [operation_id, administrator_id, agency_id, scope_kind, reason, names, code],
+        separators=(",", ":"),
+    )
+    digest = salted_hmac(ATTEMPT_SALT, message, algorithm="sha256").hexdigest()
+    return str(uuid.uuid5(ATTEMPT_NAMESPACE, digest))
+
+
+def refuse_open(
+    *, administrator_id, agency_id, scope_kind, reason, operation_id, named, code=SCOPE_NOT_FOUND
+):
+    """Record an open refused after the agency was read (SPEC TEN-8, TEN-9).
+
+    code is SCOPE_NOT_FOUND when a named vehicle or user did not match, or the upper-case form of
+    the refusal open_access raised after the names were resolved. The attempt read the agency, so
+    it is audited like an open, with the agency named (the outbox copies it into the agency's
+    audit log) and the reason given. The snapshot holds the count named, never the vehicle names
+    or the email tried. Its operation id comes from attempt_operation_id.
+    """
+    operation_id = _canonical_uuid(operation_id)
+    administrator_id = _canonical_uuid(str(administrator_id))
+    agency_id = _canonical_uuid(agency_id)
+    if operation_id is None or administrator_id is None or agency_id is None:
+        raise TroubleshootRefused("invalid_operation")
+    if scope_kind not in (TroubleshootAccess.VEHICLES, TroubleshootAccess.USER):
+        raise TroubleshootRefused("invalid_scope_kind")
+    reason = normalize_reason(reason)
+    attempt_id = attempt_operation_id(
+        operation_id,
+        administrator_id=administrator_id,
+        agency_id=agency_id,
+        scope_kind=scope_kind,
+        reason=reason,
+        named=named,
+        code=code,
+    )
+    with transaction.atomic(using=ROUTING_ALIAS):
+        # The attempt already read the agency, so it is recorded even if the administrator was
+        # deactivated since: the actor is still the administrator who made it.
+        if _lock_administrator(administrator_id) is None:
+            raise TroubleshootRefused("system_admin_actor_inactive")
+        try:
+            record_change(
+                operation_id=attempt_id,
+                actor=RoutingActor.system_admin(administrator_id),
+                action=OPENED,
+                target=None,
+                prior=None,
+                new={
+                    "administrator_id": administrator_id,
+                    "administrator_email": _administrator_email(administrator_id),
+                    "scope_kind": scope_kind,
+                    "reason": reason,
+                    "requested": len(named),
+                },
+                agency=agency_id,
+                outcome="DENIED",
+                reason_code=code,
+            )
+        except OperationConflict:
+            raise TroubleshootRefused("operation_id_conflict") from None
 
 
 def _open_rows(*, administrator_id=None, expired_by=None):

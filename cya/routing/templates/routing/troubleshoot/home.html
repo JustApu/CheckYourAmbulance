@@ -10,6 +10,7 @@
   <dt>Opened</dt><dd>{{ access.opened_at|utc|date:"Y-m-d H:i:s" }} UTC</dd>
   <dt>Ends at the latest</dt><dd>{{ access.expires_at|utc|date:"Y-m-d H:i:s" }} UTC</dd>
 </dl>
+<p><a href="{% url 'system-admin-troubleshoot-access' access.id %}">View what is in scope</a></p>
 <p>The agency's administrators can see this access, its scope and its reason.</p>
 <form method="post" action="{% url 'system-admin-troubleshoot-end' access.id %}">
   {% csrf_token %}
@@ -31,8 +32,17 @@ the latest. The agency's administrators see who opened it, the scope and the rea
   </select></p>
   <fieldset>
     <legend>What to look at</legend>
-    <label><input type="radio" name="scope_kind" value="CONFIGURATION" checked> The agency's configuration</label>
+    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if form.scope_kind != "VEHICLES" and form.scope_kind != "USER" %} checked{% endif %}> The agency&#39;s configuration</label>
+    <label><input type="radio" name="scope_kind" value="VEHICLES"{% if form.scope_kind == "VEHICLES" %} checked{% endif %}> Named vehicles</label>
+    <label><input type="radio" name="scope_kind" value="USER"{% if form.scope_kind == "USER" %} checked{% endif %}> One user&#39;s account</label>
   </fieldset>
+  <p><label for="troubleshoot-vehicles">Vehicle numbers or VINs, for named vehicles</label>
+  <span id="troubleshoot-vehicles-help">Up to {{ max_vehicles }} vehicles, each by its exact number or VIN, one per line or separated by commas.</span>
+  <textarea id="troubleshoot-vehicles" name="vehicles" rows="3" aria-describedby="troubleshoot-vehicles-help">{{ form.vehicles }}</textarea></p>
+  <p><label for="troubleshoot-user">Email, for one user&#39;s account</label>
+  <input id="troubleshoot-user" name="user_email" type="email" maxlength="254" autocomplete="off" value="{{ form.user_email }}"></p>
+  <p>Each vehicle or the email must match exactly one record in that agency, or nothing opens. A refused
+  attempt is still recorded, with its reason, and shown to the agency&#39;s administrators.</p>
   <p><label for="troubleshoot-reason">Reason</label>
   <span id="troubleshoot-reason-help">{{ reason_min }} to {{ reason_max }} characters. Do not enter patient information.</span>
   <textarea id="troubleshoot-reason" name="reason" minlength="{{ reason_min }}" maxlength="{{ reason_max }}" required aria-describedby="troubleshoot-reason-help">{{ form.reason }}</textarea></p>

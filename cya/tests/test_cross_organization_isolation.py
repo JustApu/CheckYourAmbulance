@@ -109,6 +109,10 @@ NON_AGENCY_ID_VIEWS = {
     "system-admin-domain-remove",
     "system-admin-domain-verify",
     "system-admin-troubleshoot-end",
+    "system-admin-troubleshoot-access",
+    "system-admin-troubleshoot-configuration",
+    "system-admin-troubleshoot-vehicle",
+    "system-admin-troubleshoot-user",
 }
 
 
