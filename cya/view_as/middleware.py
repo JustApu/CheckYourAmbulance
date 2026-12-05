@@ -178,9 +178,7 @@ class ViewAsASGIMiddleware:
                     closed = True
                 await send(message)
 
-            application_task = asyncio.create_task(
-                self.app(scope, receive, guarded_send)
-            )
+            application_task = asyncio.create_task(self.app(scope, receive, guarded_send))
 
             async def audit_denial():
                 nonlocal closed
@@ -210,9 +208,7 @@ class ViewAsASGIMiddleware:
                 if current_task is not None and current_task.cancelling():
                     application_task.cancel()
                     audit_task.cancel()
-                    await asyncio.gather(
-                        application_task, audit_task, return_exceptions=True
-                    )
+                    await asyncio.gather(application_task, audit_task, return_exceptions=True)
                     raise
                 if not frame.denied:
                     unhandled_error = error

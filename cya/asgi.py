@@ -22,9 +22,7 @@ def _application():
         {
             "http": http_application,
             "websocket": AllowedHostsOriginValidator(
-                SessionMiddlewareStack(
-                    ViewAsASGIMiddleware(URLRouter(websocket_urlpatterns))
-                )
+                SessionMiddlewareStack(ViewAsASGIMiddleware(URLRouter(websocket_urlpatterns)))
             ),
         }
     )

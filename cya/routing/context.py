@@ -299,58 +299,57 @@ def _view_as_read_only_execute(execute, sql, params, many, context):
     requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
     has_multiple_statements = any(part.strip() for part in statement.split(";")[1:])
     # MariaDB READ ONLY does not prevent writes to temporary tables or server-side files.
-    writes_agency_state = has_multiple_statements or command in {
-        "ALTER",
-        "ANALYZE",
-        "CHANGE",
-        "CALL",
-        "CHECK",
-        "CREATE",
-        "DELETE",
-        "DROP",
-        "DO",
-        "FLUSH",
-        "GRANT",
-        "HANDLER",
-        "INSERT",
-        "INSTALL",
-        "KILL",
-        "LOAD",
-        "LOCK",
-        "OPTIMIZE",
-        "PURGE",
-        "RENAME",
-        "REPAIR",
-        "REPLACE",
-        "RESET",
-        "REVOKE",
-        "SHUTDOWN",
-        "STOP",
-        "TRUNCATE",
-        "UNINSTALL",
-        "UNLOCK",
-        "UPDATE",
-        "USE",
-        "XA",
-    } or (
-        command == "WITH"
-        and (
-            _VIEW_AS_SQL_DML.search(statement)
-            or _VIEW_AS_SQL_SELECT_EFFECT.search(statement)
+    writes_agency_state = (
+        has_multiple_statements
+        or command
+        in {
+            "ALTER",
+            "ANALYZE",
+            "CHANGE",
+            "CALL",
+            "CHECK",
+            "CREATE",
+            "DELETE",
+            "DROP",
+            "DO",
+            "FLUSH",
+            "GRANT",
+            "HANDLER",
+            "INSERT",
+            "INSTALL",
+            "KILL",
+            "LOAD",
+            "LOCK",
+            "OPTIMIZE",
+            "PURGE",
+            "RENAME",
+            "REPAIR",
+            "REPLACE",
+            "RESET",
+            "REVOKE",
+            "SHUTDOWN",
+            "STOP",
+            "TRUNCATE",
+            "UNINSTALL",
+            "UNLOCK",
+            "UPDATE",
+            "USE",
+            "XA",
+        }
+        or (
+            command == "WITH"
+            and (_VIEW_AS_SQL_DML.search(statement) or _VIEW_AS_SQL_SELECT_EFFECT.search(statement))
         )
-    ) or (
-        command == "SELECT"
-        and _VIEW_AS_SQL_SELECT_EFFECT.search(statement)
-    ) or (
-        command == "EXPLAIN"
-        and re.search(
-            r"\b(?:ANALYZE|CALL|DELETE|INSERT|REPLACE|UPDATE)\b",
-            statement,
-            re.IGNORECASE,
+        or (command == "SELECT" and _VIEW_AS_SQL_SELECT_EFFECT.search(statement))
+        or (
+            command == "EXPLAIN"
+            and re.search(
+                r"\b(?:ANALYZE|CALL|DELETE|INSERT|REPLACE|UPDATE)\b",
+                statement,
+                re.IGNORECASE,
+            )
         )
-    ) or (
-        command == "START"
-        and not re.match(r"START\s+TRANSACTION\b", statement, re.IGNORECASE)
+        or (command == "START" and not re.match(r"START\s+TRANSACTION\b", statement, re.IGNORECASE))
     )
     changes_session_policy = bool(
         (requests_read_write and command in {"SET", "START"})

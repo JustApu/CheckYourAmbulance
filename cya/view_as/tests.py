@@ -186,9 +186,9 @@ class ViewAsMiddlewareTests(SimpleTestCase):
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
     def test_session_flush_is_refused_before_it_can_delete(self, _atomic, record_change):
         request = self.request()
-        response = ViewAsMiddleware(
-            lambda current_request: current_request.session.flush()
-        )(request)
+        response = ViewAsMiddleware(lambda current_request: current_request.session.flush())(
+            request
+        )
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(request.session, {"existing": "value"})
@@ -211,9 +211,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
-    def test_read_only_write_remains_denied_if_the_view_catches_it(
-        self, _atomic, record_change
-    ):
+    def test_read_only_write_remains_denied_if_the_view_catches_it(self, _atomic, record_change):
         from cya.routing.context import _view_as_read_only_execute
 
         request = self.request()
@@ -223,9 +221,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 raise DatabaseError(1792, "read only")
 
             try:
-                _view_as_read_only_execute(
-                    fail_write, "UPDATE", None, False, None
-                )
+                _view_as_read_only_execute(fail_write, "UPDATE", None, False, None)
             except ViewAsRefused:
                 pass
             return HttpResponse("view caught the write failure")
@@ -435,15 +431,11 @@ class ViewAsMiddlewareTests(SimpleTestCase):
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
-    def test_view_as_live_membership_requires_target_allowed_group(
-        self, _atomic, record_change
-    ):
+    def test_view_as_live_membership_requires_target_allowed_group(self, _atomic, record_change):
         from cya.view_as.live import subscribe, unsubscribe
 
         sent = []
-        channel_layer = SimpleNamespace(
-            group_add=mock.AsyncMock(), group_discard=mock.AsyncMock()
-        )
+        channel_layer = SimpleNamespace(group_add=mock.AsyncMock(), group_discard=mock.AsyncMock())
         view_context = context()
         scope = {
             "type": "websocket",
@@ -532,9 +524,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             with self.assertRaises(ViewAsRefused):
                 with use_agency(str(uuid.uuid4())):
                     self.fail("mismatched agency reached a connection")
-        self.assertEqual(
-            record_change.call_args.kwargs["reason_code"], "AGENCY_SELECTION_MISMATCH"
-        )
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "AGENCY_SELECTION_MISMATCH")
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())

@@ -243,7 +243,11 @@ def install():
     def guarded_create_connection(address, *args, **kwargs):
         host, port = address[:2]
         target = _network_target(host, port)
-        if _active() and not database_target(host, port) and target not in _frame().allowed_networks:
+        if (
+            _active()
+            and not database_target(host, port)
+            and target not in _frame().allowed_networks
+        ):
             _refuse("OUTBOUND_NETWORK")
         return create_connection(address, *args, **kwargs)
 
