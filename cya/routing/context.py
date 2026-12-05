@@ -393,7 +393,7 @@ def _view_as_sql_code(sql):
             result.append(" ")
             index += 1
             while index < len(sql):
-                if sql[index] == "\\":
+                if sql[index] == "\\" and quote != "`":
                     result.append(" ")
                     index += 2
                 elif sql[index] == quote:
@@ -522,4 +522,3 @@ def no_agency():
             connection.close()
         finally:
             connections[DEFAULT_DB_ALIAS] = previous
-
