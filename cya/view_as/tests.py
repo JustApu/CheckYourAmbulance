@@ -258,7 +258,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 stream = io.BytesIO(b"synthetic file")
                 request = self.request()
 
-                def application(_request):
+                def application(_request, stream=stream, as_attachment=as_attachment):
                     return FileResponse(
                         stream, as_attachment=as_attachment, filename="synthetic.txt"
                     )

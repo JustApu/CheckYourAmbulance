@@ -555,15 +555,18 @@ class ReadableRouteViewAsTests(ScopeCase):
 
     def test_target_can_search_only_vehicles_in_their_agency(self):
         client, target = self.targets["ADMINISTRATOR"]
+        target_vehicle_name = self.vehicles[0].display_name
         other_agency = Organization.objects.create(
             name="Synthetic unrelated agency", station_zone="UTC"
         )
         Vehicle.objects.create(
-            organization=other_agency, display_name="Synthetic A hidden", number="H0"
+            organization=other_agency,
+            display_name=f"{target_vehicle_name} hidden",
+            number="H0",
         )
         access = self._enable_view_as(client, target)
         try:
-            response = client.get(reverse("vehicle-admin-list"), {"q": "Synthetic A"})
+            response = client.get(reverse("vehicle-admin-list"), {"q": target_vehicle_name})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
                 [vehicle["id"] for vehicle in response.context["vehicles"]],
