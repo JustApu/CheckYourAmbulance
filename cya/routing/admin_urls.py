@@ -17,4 +17,5 @@ urlpatterns = [
         name="system-admin-deactivate",
     ),
     path("troubleshoot/", include("cya.routing.troubleshoot_urls")),
+    path("tickets/", include("cya.routing.tickets_urls")),
 ]

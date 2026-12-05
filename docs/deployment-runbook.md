@@ -162,6 +162,10 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_SSL_REDIRECT` | `1`; needs `CYA_TRUST_PROXY_SSL_HEADER=1` (startup refuses it otherwise); default `0` |
 | `CYA_SIGNIN_RATE_LIMIT` | Sign-in requests allowed per route and client address per window; default 30, allowed 1–1000. Size it for a whole crew signing in from one station address |
 | `CYA_SIGNIN_RATE_WINDOW_SECONDS` | The limit's window; default 60 seconds, allowed 1–3600 |
+| `CYA_CONTACT_INTAKE_KEY` | Secret (TEN-16, [issue #425](https://github.com/JustApu/CheckYourAmbulance/issues/425)): the key the website's contact handler sends as `Authorization: Bearer <key>` to `POST /intake/contact/`; the same value is held in the website host's own configuration, never in the repository. At least 32 characters. Unset or empty, the intake refuses every request |
+| `CYA_CONTACT_INTAKE_RATE_LIMIT` | Contact intake requests allowed per client address per window; default 20, allowed 1–1000 |
+| `CYA_CONTACT_INTAKE_RATE_WINDOW_SECONDS` | The intake limit's window; default 60 seconds, allowed 1–3600 |
+| `CYA_SUPPORT_SENDER` | From address of a reply to a contact ticket, sent through the app host's local sending-only MTA (DEP-13). Unset or empty, replies are refused with `REPLY_SENDER_NOT_CONFIGURED` |
 | `CYA_HSTS_SECONDS` | Start at `300`, raise only after HTTPS sign-in, callback and form posts are checked; allowed 0–63072000, default 0 (off); needs `CYA_TRUST_PROXY_SSL_HEADER=1`. Subdomains and preload stay off unless the owner approves them |
 
 Register the callback and verify managed-account behavior using the
@@ -654,8 +658,10 @@ account host, not necessarily the application's `CYA_DB_HOST` value. The routing
 database's login gets `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the
 append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
 `routing_audit_delivery`) and troubleshooting tables (`routing_troubleshoot_access`,
-`routing_troubleshoot_end`, `routing_troubleshoot_request`), and `SELECT`, `INSERT`, `UPDATE` on
-`routing_system_administrator` for audited TEN-8 lifecycle changes (see
+`routing_troubleshoot_end`, `routing_troubleshoot_request`), `SELECT`, `INSERT`, `UPDATE` on
+`routing_system_administrator` for audited TEN-8 lifecycle changes, and, for contact tickets
+(TEN-16), `SELECT`, `INSERT`, `UPDATE` on `routing_contact_ticket`, `SELECT`, `INSERT`, `DELETE`
+on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention` (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
@@ -830,6 +836,15 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   so a rerun or an overlapping run is safe. It prints `closed=… already_ended=…`; `--dry-run`
   lists the accesses it would close and writes nothing. A failed run fails the unit, and DEP-13
   alerts.
+- **Contact-ticket retention** (TEN-16, [issue #425](https://github.com/JustApu/CheckYourAmbulance/issues/425)):
+  run `manage.py contact_ticket_retention` daily (`cya-contact-retention`). Once a ticket's
+  classification's retention period (or the default, for an unclassified ticket) has passed since
+  its last event, it removes the ticket's message, sender details and entries, keeps
+  its id, received instant and routing audit events, and records `CONTACT_TICKET_RETENTION_REMOVED`
+  with the system (operator label `contact-ticket-retention`) as actor. Each removal is recorded
+  once, so a rerun or an overlapping run is safe. It prints `removed=…`; `--dry-run` prints
+  `expired=…` and changes nothing. It is not wrapped in `for_agencies`. A failed run fails the
+  unit, and DEP-13 alerts.
 - **Routing audit delivery** (TEN-9, [issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)):
   run `manage.py deliver_routing_audit --limit 200` every minute (`cya-routing-audit`). It is
   not wrapped in `for_agencies`: it copies each routing audit event that affects an agency (a
@@ -1196,6 +1211,8 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 
 **Release step: viewing as a user, records** ([issue #415](https://github.com/JustApu/CheckYourAmbulance/issues/415)). Migration `cya_routing 0010` adds the view-as form of troubleshooting access (`target_roles` on `routing_troubleshoot_access`, four more ways an access ends) and the append-only `routing_troubleshoot_request`, and extends the routing runtime login with `SELECT` and `INSERT` on that table; until it holds them, ending a view-as access fails, and so does signing out while one is open. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new table's append-only triggers, before restarting traffic.
 
+**Release step: contact tickets** ([issue #425](https://github.com/JustApu/CheckYourAmbulance/issues/425)). Migration `cya_routing 0011` adds `routing_contact_ticket`, `routing_contact_ticket_entry` and `routing_contact_retention` (seeded with a three-year period for each classification and the default). With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; until the routing login holds the new grants, every request fails. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. Set `CYA_CONTACT_INTAKE_KEY` (the same value in the website host's contact handler configuration) and `CYA_SUPPORT_SENDER` in the root-owned runtime file. Install the `cya-contact-retention` service and timer (see [Recurring jobs](#scheduled-application-jobs)) and add `cya-contact-retention.service` to the `jobs` in `monitor.json`. Start traffic only after these pass.
+
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 
 **Release step: agency accounts and auto-enrollment** ([issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)). Each agency's runtime account gains one column privilege, `UPDATE (auto_enroll)` on its `organization` table, so its Administrators can turn auto-enrollment on or off; it still has no other `UPDATE` on that table, and the runtime check now refuses one. Migration `cya_authorization 0006` lets an Administrator's account creation record each new account's Crew grant. With traffic and the scheduled jobs stopped, as the schema owner run `migrate_agencies`. Then, as the DBA, for each agency preview `for_agencies --agency <agency id> -- audit_runtime_grants --user <agency account> --host <account host> --dry-run` (it now lists `SELECT, UPDATE (auto_enroll)` on `organization`), then run it without `--dry-run`. Run `verify_audit_runtime` in the runtime role. Until an agency's grant is installed, turning its auto-enrollment on or off fails with "could not be completed" and changes nothing; sign-in and adding accounts do not need it. Auto-enrollment stays off for every agency until its Administrators turn it on.
@@ -1203,7 +1220,7 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 Before step 1, no process of the previous release may still be running. This release renames the agency and provisioning locks (MariaDB named locks are server-wide, so their names now carry a hash of the routing database's name), so a job of the previous release would not exclude a migration of this one. Stopping a timer does not stop a job it already started, and `systemctl` does not show a command started by hand. First freeze such commands. Name one release operator for this procedure. Until step 3 of the release order below has passed, no one else starts a `manage.py` command (for example `for_agencies` or `provision_agency`), and the release operator starts none beyond those this procedure prescribes. The release operator runs, from this release and in this order: the stop-and-check script below (checks A to D), then steps 1 to 3 of the release order, starting step 1 only once checks C and D pass. The script, as root:
 
 ```sh
-JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export cya-routing-audit cya-troubleshooting"
+JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export cya-routing-audit cya-troubleshooting cya-contact-retention"
 # A. No new runs, and no new requests.
 for job in $JOBS; do systemctl stop "$job.timer"; done
 systemctl stop cya.service
@@ -2132,7 +2149,19 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-troubleshooting.timer
    ```
 
-   Check with `systemctl list-timers 'cya-*'`. Add the five services to the `jobs` in
+   The contact-ticket retention job (`cya-contact-retention`, daily, `contact_ticket_retention`;
+   see [Scheduled application jobs](#scheduled-application-jobs)) is installed the same way:
+
+   ```sh
+   install -m 0644 cya-contact-retention.service cya-contact-retention.timer /etc/systemd/system/
+   systemctl daemon-reload
+   /usr/local/sbin/cya-manage runtime contact_ticket_retention --dry-run
+   systemctl start cya-contact-retention.service
+   journalctl -u cya-contact-retention.service -n 20 --no-pager   # removed=…
+   systemctl enable --now cya-contact-retention.timer
+   ```
+
+   Check with `systemctl list-timers 'cya-*'`. Add the six services to the `jobs` in
    `monitor.json` (the example lists them) so a failed run alerts. To pause one, use
    `systemctl disable --now <name>.timer`.
 

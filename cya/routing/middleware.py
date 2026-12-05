@@ -23,6 +23,9 @@ from cya.routing.models import Agency
 from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 
 SESSION_AGENCY_KEY = "cya_agency_id"
+# Requests to exactly these paths use the routing database only (the contact intake, TEN-16).
+# An exact match, not a prefix, so that a route added later is never routing-only by accident.
+ROUTING_ONLY_PATHS = frozenset({"/intake/contact/"})
 # Agency sign-in starts and completes with no agency selected: the callback chooses the agency from
 # the verified identity (cya.accounts.signin.agency_for_identity) and selects it itself, through
 # agency_request. A session's earlier agency never applies to them.
@@ -173,6 +176,10 @@ class AgencyMiddleware:
         if getattr(request, "cya_system_admin_route", False):
             # A system administrator has no agency context. Their routes access routing
             # records only and must not acquire the deployment's default agency.
+            return self.get_response(request)
+        if request.path_info in ROUTING_ONLY_PATHS:
+            # The contact intake (TEN-16) writes routing records only, for no agency and no user.
+            request.cya_routing_only_route = True
             return self.get_response(request)
         if request.path_info in AGENCY_FREE_PATHS:
             return self.get_response(request)

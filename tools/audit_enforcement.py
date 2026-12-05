@@ -21,7 +21,9 @@ MUTABLE = frozenset(
 # audit log (TEN-9; issue #368); routing_agency is the agency register, changed only by operator
 # commands in the schema-owner role. System-administrator lifecycle rows are mutable only through
 # audited TEN-8 services. Troubleshooting access, its end (TEN-8; issue #369) and the requests
-# made during a view-as access (TEN-15; issue #415) are append-only.
+# made during a view-as access (TEN-15; issue #415) are append-only. Contact tickets, their
+# entries and retention periods (TEN-16; issue #425) are mutable only through the audited ticket
+# services.
 ROUTING_APPEND_ONLY = frozenset(
     {
         "routing_audit_event",
@@ -38,6 +40,9 @@ ROUTING_MUTABLE = frozenset(
         "routing_system_administrator",
         "routing_agency_domain",
         "routing_host_alert_relay_agency",
+        "routing_contact_ticket",
+        "routing_contact_ticket_entry",
+        "routing_contact_retention",
     }
 )
 

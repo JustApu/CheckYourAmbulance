@@ -38,7 +38,7 @@ from cya.operations import (
 )
 from cya.operations import views as operations_views
 from cya.paper import api as paper_api
-from cya.routing import troubleshoot_agency
+from cya.routing import tickets_views, troubleshoot_agency
 from cya.seals import api as seal_api
 from cya.seals import views as seal_views
 from cya.shell import brand_views
@@ -553,6 +553,8 @@ urlpatterns = [
     path("auth/login/", accounts.sign_in, name="sign-in"),
     path("auth/callback/", accounts.callback, name="sign-in-callback"),
     path("system-admin/", include("cya.routing.admin_urls")),
+    # SPEC 12.1.0 TEN-16 (issue #425): the website's contact handler posts each message here.
+    path("intake/contact/", tickets_views.contact_intake, name="contact-intake"),
     path("api/v1/notifications", notifications_api.notifications, name="api-notifications"),
     path(
         "api/v1/notifications/<str:notification_id>/reads",

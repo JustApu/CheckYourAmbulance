@@ -32,8 +32,11 @@ from tools.audit_enforcement import (
 # outbox's delivery records (TEN-9; issue #368) are append-only: runtime code may insert and read
 # their rows (a refused sign-in, an agency change and its outbox row, a delivery) but never
 # change them. Troubleshooting access grants, their ends (TEN-8; issue #369) and view-as
-# requests (TEN-15; issue #415) are append-only too. A routing table that runtime code needs
-# later gets its entry here; anything not listed is refused.
+# requests (TEN-15; issue #415) are append-only too. Contact tickets (TEN-16; issue #425) are
+# changed only through the audited ticket services: a ticket's content is emptied in place and its
+# entries deleted when it is deleted or its retention period ends, and a retention period is only
+# ever updated (its rows are seeded by migration). A routing table that runtime code needs later
+# gets its entry here; anything not listed is refused.
 ROUTING_RUNTIME_PRIVILEGES = {
     "routing_agency": frozenset({"SELECT"}),
     "routing_audit_event": frozenset({"SELECT", "INSERT"}),
@@ -45,6 +48,9 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_troubleshoot_request": frozenset({"SELECT", "INSERT"}),
     "routing_agency_domain": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
     "routing_host_alert_relay_agency": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "routing_contact_ticket": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "routing_contact_ticket_entry": frozenset({"SELECT", "INSERT", "DELETE"}),
+    "routing_contact_retention": frozenset({"SELECT", "UPDATE"}),
 }
 
 # An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).
