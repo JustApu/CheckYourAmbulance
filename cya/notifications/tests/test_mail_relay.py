@@ -271,8 +271,14 @@ class HostCopyTests(NotificationCase):
         Agency.objects.using(ROUTING_ALIAS).filter(pk=self.org.pk).update(state=Agency.SUSPENDED)
         with self.assertRaisesRegex(CommandError, "not active"):
             self.export()
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.org.pk).update(state=Agency.ACTIVE)
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.org.pk).update(applied_migrations=[])
+        agency = Agency.objects.using(ROUTING_ALIAS).get(pk=self.org.pk)
+        agency.state = Agency.ACTIVE
+        agency.applied_migrations = []
+        agency.schema_generation += 1
+        agency.save(
+            using=ROUTING_ALIAS,
+            update_fields=("state", "applied_migrations", "schema_generation"),
+        )
         with self.assertRaisesRegex(CommandError, "behind schema"):
             self.export()
         self.assertFalse(os.path.exists(self.output))

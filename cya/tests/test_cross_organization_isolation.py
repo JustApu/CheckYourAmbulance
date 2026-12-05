@@ -626,7 +626,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             output = os.path.join(directory, "relay.json")
-            with self.assertRaisesRegex(CommandError, "no host-alert relay organization is designated"):
+            with self.assertRaisesRegex(
+                CommandError, "no host-alert relay organization is designated"
+            ):
                 call_command(
                     "export_mail_relay", organization=other, output=output, stdout=StringIO()
                 )
@@ -637,7 +639,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
                 actor_id=str(self.admin.pk),
                 **ids(),
             )
-            with self.assertRaisesRegex(CommandError, "no host-alert relay organization is designated"):
+            with self.assertRaisesRegex(
+                CommandError, "no host-alert relay organization is designated"
+            ):
                 call_command(
                     "export_mail_relay", organization=other, output=output, stdout=StringIO()
                 )
@@ -648,13 +652,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
                 actor_id=actor,
                 **ids(),
             )
-            HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(
-                id=1, agency_id=other
-            )
+            HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency_id=other)
             with (
-                mock.patch(
-                    "cya.notifications.management.commands.export_mail_relay.use_agency"
-                ),
+                mock.patch("cya.notifications.management.commands.export_mail_relay.use_agency"),
                 mock.patch(
                     "cya.notifications.management.commands.export_mail_relay.require_current_schema"
                 ),
