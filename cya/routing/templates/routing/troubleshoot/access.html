@@ -1,0 +1,17 @@
+{% load tz %}<h1>Troubleshooting access</h1>
+<p><a href="{% url 'system-admin-troubleshoot' %}">Back to troubleshooting access</a></p>
+<p>Read-only. Ends at {{ access.expires_at|utc|date:"Y-m-d H:i:s" }} UTC at the latest.</p>
+<h2>In scope</h2>
+<ul>
+{% if access.scope_kind == "CONFIGURATION" %}
+  <li><a href="{% url 'system-admin-troubleshoot-configuration' access.id %}">The agency's configuration</a></li>
+{% elif access.scope_kind == "VEHICLES" %}
+  {% for vehicle_id in access.scope_ids %}
+  <li><a href="{% url 'system-admin-troubleshoot-vehicle' access.id vehicle_id %}">Vehicle {{ vehicle_id }}</a></li>
+  {% endfor %}
+{% else %}
+  {% for user_id in access.scope_ids %}
+  <li><a href="{% url 'system-admin-troubleshoot-user' access.id user_id %}">User {{ user_id }}</a></li>
+  {% endfor %}
+{% endif %}
+</ul>

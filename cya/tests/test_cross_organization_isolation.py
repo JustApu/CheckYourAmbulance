@@ -100,7 +100,14 @@ NOT_ORGANIZATION_VIEWS = {
     "system-admin-troubleshoot",
 }
 # These identifiers belong to system-administrator records, not to either agency fixture.
-NON_AGENCY_ID_VIEWS = {"system-admin-deactivate", "system-admin-troubleshoot-end"}
+NON_AGENCY_ID_VIEWS = {
+    "system-admin-deactivate",
+    "system-admin-troubleshoot-end",
+    "system-admin-troubleshoot-access",
+    "system-admin-troubleshoot-configuration",
+    "system-admin-troubleshoot-vehicle",
+    "system-admin-troubleshoot-user",
+}
 
 
 def write_bodies(assignee_id):

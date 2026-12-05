@@ -1,0 +1,385 @@
+"""Troubleshooting access reads only its scope, only read-only (SPEC TEN-8; issue #369 part B).
+
+The required test (TEN-8) walks every route under /system-admin/troubleshoot/<access-id>/ with ids
+outside the scope, another scope kind's pages, another administrator's access, and an expired or
+ended access: each answers 404 and nothing is written. A route added there fails the test until it
+is classified in SCOPE_ROUTES, and no export, download or search route is allowed.
+"""
+
+import time
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.sessions.backends.signed_cookies import SessionStore
+from django.core.management import call_command
+from django.db import DatabaseError, connections
+from django.test import Client, TransactionTestCase
+from django.urls import URLPattern, URLResolver, get_resolver
+from django.utils import timezone
+
+from cya.accounts.fields import new_id
+from cya.accounts.models import Organization, User
+from cya.checklists.models import Vehicle
+from cya.core.models import AuditEvent
+from cya.notifications.models import MailRelay
+from cya.routing import names, troubleshoot
+from cya.routing import troubleshoot_read as read
+from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
+from cya.routing.context import ROUTING_ALIAS, _session_read_only, use_agency
+from cya.routing.models import (
+    Agency,
+    RoutingAuditEvent,
+    SystemAdministrator,
+    TroubleshootAccess,
+    TroubleshootEnd,
+)
+from cya.routing.schema import code_migrations
+from cya.routing.tests import RoutingAuditCleanup
+from cya.testing.agency import TEST_AGENCY_ID
+
+REASON = "Checks are missing for the night shift vehicles."
+PREFIX = "/system-admin/troubleshoot/"
+# Every route under <access_id>/, by name: the scope kind it serves and its id parameter.
+SCOPE_ROUTES = {
+    "system-admin-troubleshoot-access": (None, None),
+    "system-admin-troubleshoot-configuration": ("CONFIGURATION", None),
+    "system-admin-troubleshoot-vehicle": ("VEHICLES", "vehicle_id"),
+    "system-admin-troubleshoot-user": ("USER", "user_id"),
+    "system-admin-troubleshoot-end": ("POST", None),
+}
+FORBIDDEN_WORDS = ("export", "download", "search", "csv", "print", "find")
+SECRET = "ciphertext-sentinel-must-never-appear"
+FREE_TEXT_KEYS = {
+    "password_ciphertext",
+    "summary",
+    "description",
+    "explanation",
+    "restrictions",
+    "confirmation_explanation",
+    "new_snapshot",
+    "prior_snapshot",
+}
+
+
+def troubleshoot_routes():
+    """(route, name) for every route under /system-admin/troubleshoot/."""
+
+    def walk(resolver, prefix):
+        for entry in resolver.url_patterns:
+            if isinstance(entry, URLResolver):
+                yield from walk(entry, prefix + str(entry.pattern))
+            elif isinstance(entry, URLPattern):
+                yield prefix + str(entry.pattern), entry.name
+
+    return [
+        (route, name)
+        for route, name in walk(get_resolver(), "")
+        if route.startswith("system-admin/troubleshoot/")
+    ]
+
+
+def admin_client(administrator):
+    store = SessionStore()
+    store[SESSION_ADMIN_ID_KEY] = str(administrator.pk)
+    store[SESSION_ADMIN_AUTH_TIME_KEY] = int(time.time())
+    store.save()
+    client = Client()
+    client.cookies[settings.SESSION_COOKIE_NAME] = store.session_key
+    return client
+
+
+def make_admin():
+    return SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+        id=new_id(), email=f"admin-{new_id()[:8]}@system.example.test"
+    )
+
+
+class ScopeCase(RoutingAuditCleanup, TransactionTestCase):
+    databases = {"default", ROUTING_ALIAS}
+
+    def setUp(self):
+        # The test agency, routed: its routing row records every migration, so the TEN-11 check
+        # passes as it does for a migrated agency.
+        self.agency = Agency.objects.using(ROUTING_ALIAS).create(
+            id=TEST_AGENCY_ID,
+            name="Agency 369 for tests",
+            database_name=names.database_name(TEST_AGENCY_ID),
+            applied_migrations=[list(pair) for pair in sorted(code_migrations())],
+        )
+        self.org = Organization.objects.create(
+            id=TEST_AGENCY_ID, name="Agency 369 for tests", station_zone="UTC"
+        )
+        self.vehicles = [
+            Vehicle.objects.create(organization=self.org, display_name=f"Unit {n}", number=f"M{n}")
+            for n in range(3)
+        ]
+        self.users = [
+            User.objects.create(
+                organization=self.org,
+                idp_issuer="https://accounts.google.com",
+                idp_subject=f"subject-{n}-{new_id()}",
+                email=f"crew{n}@example.test",
+                display_name=f"Crew {n}",
+            )
+            for n in range(2)
+        ]
+        MailRelay.objects.create(
+            organization=self.org,
+            host="relay.example.test",
+            port=587,
+            tls_mode="STARTTLS",
+            auth_mode="PASSWORD",
+            username="relay-user",
+            password_ciphertext=SECRET,
+            sender="alerts@example.test",
+        )
+        self.admin = make_admin()
+        self.client = admin_client(self.admin)
+
+    def tearDown(self):
+        # TRUNCATE (reset_sequences): users refuse DELETE (they keep attribution).
+        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
+
+    def open(self, kind, ids=(), administrator=None, now=None):
+        return troubleshoot.open_access(
+            administrator_id=str((administrator or self.admin).pk),
+            agency_id=TEST_AGENCY_ID,
+            scope_kind=kind,
+            scope_ids=[str(i) for i in ids],
+            reason=REASON,
+            operation_id=new_id(),
+            now=now,
+        )
+
+    def writes(self):
+        return (
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(),
+            TroubleshootAccess.objects.using(ROUTING_ALIAS).count(),
+            TroubleshootEnd.objects.using(ROUTING_ALIAS).count(),
+            AuditEvent.objects.count(),
+        )
+
+
+class ReadOnlyConnectionTests(ScopeCase):
+    def test_every_write_through_the_reader_fails(self):
+        with read.agency_reader(TEST_AGENCY_ID):
+            with self.assertRaises(DatabaseError):
+                Organization.objects.create(name="Should not exist", station_zone="UTC")
+            for statement in (
+                "UPDATE organization SET name = name",
+                "DELETE FROM vehicle WHERE 1 = 0",
+                "INSERT INTO organization (id, name, station_zone, active) "
+                "VALUES (UUID(), 'x', 'UTC', 1)",
+            ):
+                with self.subTest(statement=statement), self.assertRaises(DatabaseError):
+                    with connections["default"].cursor() as cursor:
+                        cursor.execute(statement)
+        self.assertFalse(Organization.objects.filter(name="Should not exist").exists())
+
+    def test_the_read_only_option_always_opens_a_new_connection(self):
+        before = connections["default"]
+        with use_agency(TEST_AGENCY_ID, read_only=True):
+            self.assertIsNot(connections["default"], before)
+            with connections["default"].cursor() as cursor:
+                self.assertEqual(int(_session_read_only(cursor)), 1)
+        self.assertIs(connections["default"], before)
+
+    def test_a_suspended_fenced_or_behind_agency_is_not_read(self):
+        cases = [
+            {"state": Agency.SUSPENDED},
+            {"maintenance": True},
+            {"applied_migrations": [["cya_accounts", "0001_initial"]], "schema_generation": 7},
+        ]
+        for change in cases:
+            with self.subTest(change=change):
+                Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(**change)
+                with self.assertRaises(read.AgencyUnavailable):
+                    with read.agency_reader(TEST_AGENCY_ID):
+                        pass
+                Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(
+                    state=Agency.ACTIVE,
+                    maintenance=False,
+                    applied_migrations=[list(pair) for pair in sorted(code_migrations())],
+                    schema_generation=0,
+                )
+
+    def test_the_read_functions_return_only_their_fixed_fields(self):
+        with read.agency_reader(TEST_AGENCY_ID):
+            data = [
+                read.configuration(TEST_AGENCY_ID),
+                read.vehicle(TEST_AGENCY_ID, str(self.vehicles[0].pk)),
+                read.user(TEST_AGENCY_ID, str(self.users[0].pk)),
+            ]
+
+        def keys(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield key
+                    yield from keys(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from keys(item)
+
+        found = {key for item in data for key in keys(item)}
+        self.assertFalse(found & FREE_TEXT_KEYS, found & FREE_TEXT_KEYS)
+        self.assertTrue(data[0]["mail_relay"]["password_set"])
+        self.assertNotIn(SECRET, repr(data))
+
+
+class ScopePageTests(ScopeCase):
+    def test_configuration_access_shows_the_configuration_and_never_the_password(self):
+        access = self.open("CONFIGURATION")
+        page = self.client.get(f"{PREFIX}{access.pk}/configuration/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "relay.example.test")
+        self.assertContains(page, "Agency 369 for tests")
+        self.assertNotContains(page, SECRET)
+        self.assertContains(self.client.get(f"{PREFIX}{access.pk}/"), "/configuration/")
+
+    def test_vehicle_and_user_access_show_only_the_named_records(self):
+        vehicle = self.vehicles[0]
+        access = self.open("VEHICLES", [vehicle.pk])
+        page = self.client.get(f"{PREFIX}{access.pk}/vehicles/{vehicle.pk}/")
+        self.assertContains(page, "Unit 0")
+        self.assertNotContains(page, "Unit 1")
+        troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
+        account = self.users[0]
+        access = self.open("USER", [account.pk])
+        page = self.client.get(f"{PREFIX}{access.pk}/users/{account.pk}/")
+        self.assertContains(page, "crew0@example.test")
+        self.assertNotContains(page, account.idp_subject)
+
+    def test_the_lookup_finds_ids_and_labels_before_access_opens_only(self):
+        page = self.client.get(
+            PREFIX, {"agency_id": TEST_AGENCY_ID, "scope_kind": "VEHICLES", "q": "Unit"}
+        )
+        for vehicle in self.vehicles:
+            self.assertContains(page, f'value="{vehicle.pk}"')
+        page = self.client.get(
+            PREFIX,
+            {"agency_id": TEST_AGENCY_ID, "scope_kind": "USER", "q": "CREW1@example.test"},
+        )
+        self.assertContains(page, f'value="{self.users[1].pk}"')
+        self.assertNotContains(page, f'value="{self.users[0].pk}"')
+        self.open("CONFIGURATION")
+        page = self.client.get(
+            PREFIX, {"agency_id": TEST_AGENCY_ID, "scope_kind": "VEHICLES", "q": "Unit"}
+        )
+        self.assertNotContains(page, f'value="{self.vehicles[0].pk}"')
+
+    def test_a_suspended_agency_answers_503(self):
+        access = self.open("CONFIGURATION")
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.SUSPENDED)
+        self.assertEqual(self.client.get(f"{PREFIX}{access.pk}/configuration/").status_code, 503)
+
+
+class RequiredOutOfScopeTests(ScopeCase):
+    """SPEC TEN-8: out-of-scope attempts are refused, and nothing is returned or written."""
+
+    def test_the_routes_are_classified_and_none_exports_downloads_or_searches(self):
+        routes = troubleshoot_routes()
+        scoped = {name for route, name in routes if "<str:access_id>" in route}
+        self.assertEqual(scoped, set(SCOPE_ROUTES))
+        for route, name in routes:
+            with self.subTest(route=route):
+                for word in FORBIDDEN_WORDS:
+                    self.assertNotIn(word, route.lower())
+                    self.assertNotIn(word, (name or "").lower())
+
+    def urls(self, access, vehicle_ids, user_ids):
+        """Every scoped GET URL of the access, with the given ids filled in."""
+        out = []
+        for name, (kind, parameter) in SCOPE_ROUTES.items():
+            if kind == "POST":
+                continue
+            base = f"{PREFIX}{access.pk}/"
+            if name.endswith("-access"):
+                out.append((name, base))
+            elif name.endswith("-configuration"):
+                out.append((name, base + "configuration/"))
+            elif parameter == "vehicle_id":
+                out.extend((name, f"{base}vehicles/{v}/") for v in vehicle_ids)
+            else:
+                out.extend((name, f"{base}users/{u}/") for u in user_ids)
+        return out
+
+    def assert_refused_without_writes(self, client, urls):
+        before = self.writes()
+        for name, url in urls:
+            with self.subTest(name=name, url=url):
+                response = client.get(url)
+                self.assertEqual(response.status_code, 404)
+                for secret in (SECRET, "relay.example.test", "Unit ", "crew"):
+                    self.assertNotContains(response, secret, status_code=404)
+                self.assertEqual(client.post(url).status_code, 405)
+        self.assertEqual(self.writes(), before)
+
+    def test_every_scoped_route_refuses_what_the_access_does_not_cover(self):
+        v0, v1, v2 = (str(v.pk) for v in self.vehicles)
+        u0, u1 = (str(u.pk) for u in self.users)
+        unknown = new_id()
+        vehicles = self.open("VEHICLES", [v0])
+        # Positive control: the access does work for what it covers.
+        self.assertEqual(self.client.get(f"{PREFIX}{vehicles.pk}/vehicles/{v0}/").status_code, 200)
+        self.assert_refused_without_writes(
+            self.client,
+            [
+                (n, u)
+                for n, u in self.urls(vehicles, [v1, v2, unknown, u0], [u0, v0, unknown])
+                if not n.endswith("-access")
+            ],
+        )
+        troubleshoot.end_access(vehicles.pk, administrator_id=str(self.admin.pk))
+
+        user = self.open("USER", [u0])
+        self.assertEqual(self.client.get(f"{PREFIX}{user.pk}/users/{u0}/").status_code, 200)
+        self.assert_refused_without_writes(
+            self.client,
+            [
+                (n, u)
+                for n, u in self.urls(user, [v0, u0], [u1, unknown, v0])
+                if not n.endswith("-access")
+            ],
+        )
+        troubleshoot.end_access(user.pk, administrator_id=str(self.admin.pk))
+
+        configuration = self.open("CONFIGURATION")
+        self.assertEqual(
+            self.client.get(f"{PREFIX}{configuration.pk}/configuration/").status_code, 200
+        )
+        self.assert_refused_without_writes(
+            self.client,
+            [
+                (n, u)
+                for n, u in self.urls(configuration, [v0], [u0])
+                if not n.endswith(("-access", "-configuration"))
+            ],
+        )
+
+    def test_another_administrators_access_and_unknown_ids_are_refused(self):
+        theirs = self.open("CONFIGURATION", administrator=make_admin())
+        v0, u0 = str(self.vehicles[0].pk), str(self.users[0].pk)
+        self.assert_refused_without_writes(self.client, self.urls(theirs, [v0], [u0]))
+        made_up = TroubleshootAccess(id=new_id())
+        self.assert_refused_without_writes(self.client, self.urls(made_up, [v0], [u0]))
+
+    def test_an_ended_or_expired_access_is_refused(self):
+        v0 = str(self.vehicles[0].pk)
+        ended = self.open("VEHICLES", [v0])
+        troubleshoot.end_access(ended.pk, administrator_id=str(self.admin.pk))
+        self.assert_refused_without_writes(self.client, self.urls(ended, [v0], []))
+        expired = self.open("VEHICLES", [v0], now=timezone.now() - timedelta(hours=4, minutes=1))
+        # The first request that finds it expired records its end; then nothing more is written.
+        self.assertEqual(self.client.get(f"{PREFIX}{expired.pk}/").status_code, 404)
+        self.assertTrue(
+            TroubleshootEnd.objects.using(ROUTING_ALIAS).filter(access_id=expired.pk).exists()
+        )
+        self.assert_refused_without_writes(self.client, self.urls(expired, [v0], []))
+
+    def test_signed_out_requests_never_reach_the_routes(self):
+        access = self.open("CONFIGURATION")
+        for _name, url in self.urls(access, [str(self.vehicles[0].pk)], []):
+            with self.subTest(url=url):
+                response = Client().get(url)
+                self.assertIn(response.status_code, (302, 303))
+                self.assertNotContains(response, "relay.example.test", status_code=302)

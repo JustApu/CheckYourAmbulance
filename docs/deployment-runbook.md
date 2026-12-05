@@ -304,6 +304,46 @@ Then run the same command without `--dry-run`. It prints the agency id, database
 account. A synthetic test agency takes `--synthetic`, and its name must start with
 "Synthetic test agency"; a production agency's name must not.
 
+### Troubleshooting access (SPEC TEN-8, TEN-9, issue #369)
+
+A system administrator reads one agency's data only through troubleshooting access, from
+`/system-admin/troubleshoot/`. Opening it needs:
+- one active agency;
+- a scope:
+  - the agency's configuration;
+  - 1 to 10 named vehicles;
+  - or one named user;
+- a reason of 10 to 500 characters.
+
+Access ends after 4 hours at the latest, or earlier when the administrator ends it. Each
+administrator can hold one open access at a time.
+
+Vehicles and the user are chosen before opening, through a read-only lookup that returns only
+ids and labels: vehicle number or name, or the user's exact email.
+
+**The agency's view.** Opening and ending are recorded in the routing audit log and copied into
+the agency's own audit log. The agency's Administrators see them under **Administration → System
+administrator access**.
+
+**What an open access can do.** Only read-only pages under
+`/system-admin/troubleshoot/<access id>/`. Each request:
+- checks again that the access is the administrator's own, open, unexpired, and covers the
+  requested object; anything else answers 404;
+- takes the agency's TEN-11 lease and checks the fence and migrations, as agency requests do;
+- reads through a new agency connection whose MariaDB session is `READ ONLY`, so any write fails.
+
+**What it shows.** Fixed field lists only, at most 50 history rows each. It never shows:
+- the relay password: only whether one is set;
+- free text: deficiency summaries and descriptions, check explanations, status explanations and
+  restrictions, odometer notes;
+- audit snapshots.
+
+There is no search, export or download once access is open. `cya.routing.test_troubleshoot_scope`
+fails if such a route is added.
+
+No release step beyond the troubleshooting-access step above. The read-only pages add no table,
+grant or job.
+
 ## Database setup and migrations
 
 Use the [audit operator procedure](audit-implementation-notes.md#operator-procedure)
