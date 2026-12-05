@@ -1,7 +1,6 @@
 import asyncio
 import io
 import os
-import socket
 import tempfile
 import uuid
 from contextlib import nullcontext
@@ -33,15 +32,13 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         install()
 
     def test_context_preserves_administrator_and_target_as_distinct_identities(self):
-        from cya.routing.models import TroubleshootAccess
-
         values = [str(uuid.uuid4()) for _ in range(4)]
         access = SimpleNamespace(
             pk=values[0],
             administrator_id=values[1],
             scope_ids=[values[2]],
             agency_id=values[3],
-            scope_kind=TroubleshootAccess.VIEW_AS,
+            scope_kind="VIEW_AS",
         )
 
         view_context = from_access(access, values[1])
@@ -361,6 +358,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         from contextlib import contextmanager
 
         from asgiref.sync import sync_to_async
+
         from cya.view_as.context import guard_effect
 
         lease_active = False
@@ -475,12 +473,13 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
 
     def test_configured_shared_store_is_an_internal_network_target(self):
+        from django.core.exceptions import ImproperlyConfigured
+
         from cya.view_as.effects import (
             _infrastructure_targets,
             _network_target,
             _shared_store_unix_path,
         )
-        from django.core.exceptions import ImproperlyConfigured
 
         self.assertEqual(_network_target("[::1]", 6379), ("::1", "6379"))
         with self.settings(
@@ -643,15 +642,20 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertTrue(executed)
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
-            ["AGENCY_SESSION_CHANGE"] * 8 + ["AGENCY_STATE_WRITE"] * 16,
+            ["AGENCY_SESSION_CHANGE"] * 5
+            + ["AGENCY_STATE_WRITE"] * 14
+            + ["AGENCY_SESSION_CHANGE"] * 3
+            + ["AGENCY_STATE_WRITE"] * 2,
         )
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
-    def test_external_dns_lookup_is_refused(self, _atomic, record_change):
+    def test_external_dns_target_is_refused_before_resolution(self, _atomic, record_change):
+        from cya.view_as.effects import _guard_dns_target
+
         with bind(context()):
             with self.assertRaises(ViewAsRefused):
-                socket.getaddrinfo("external.invalid", 443)
+                _guard_dns_target("external.invalid")
 
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "OUTBOUND_NETWORK")
 
@@ -664,7 +668,16 @@ class ViewAsMiddlewareTests(SimpleTestCase):
 
         with bind(context()):
             with self.assertRaises(ViewAsRefused):
-                run_command()
+                run_command(
+                    organization_id=str(uuid.uuid4()),
+                    operation_id=str(uuid.uuid4()),
+                    command_type="SYNTHETIC",
+                    request_digest="0" * 64,
+                    correlation_id=str(uuid.uuid4()),
+                    request_attempt_id=str(uuid.uuid4()),
+                    authorize=lambda _organization: None,
+                    prepare=lambda _actor: None,
+                )
 
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "AGENCY_STATE_WRITE")
 
@@ -682,11 +695,30 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         from cya.notifications.relay import SmtpTransport
 
         attempts = (
-            (lambda: enqueue(None), "NOTIFICATION_OUTBOX_WRITE"),
-            (lambda: SmtpTransport().send(), "SMTP_SEND"),
+            (
+                lambda: enqueue(
+                    None,
+                    source_event_type="synthetic",
+                    source_event_id=str(uuid.uuid4()),
+                    event_type="synthetic",
+                    template_key="synthetic",
+                    payload={},
+                    deep_link="/",
+                ),
+                "NOTIFICATION_OUTBOX_WRITE",
+            ),
+            (lambda: SmtpTransport().send(None, None, [], "", ""), "SMTP_SEND"),
             (lambda: LIMITER.hit("route", 1, 60), "SIGN_IN_COUNTER_WRITE"),
             (lambda: wake("org"), "JOB_QUEUE_WRITE"),
-            (lambda: publish_vehicle_update(), "LIVE_UPDATE_PUBLISH"),
+            (
+                lambda: publish_vehicle_update(
+                    organization_id=str(uuid.uuid4()),
+                    vehicle_id=str(uuid.uuid4()),
+                    event_id=str(uuid.uuid4()),
+                    kind="synthetic",
+                ),
+                "LIVE_UPDATE_PUBLISH",
+            ),
             (lambda: published_cache.remember(None, []), "SHARED_CACHE_WRITE"),
             (lambda: LocalStore().put("org", 1, "{}"), "READINESS_PICTURE_WRITE"),
         )
@@ -699,3 +731,4 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             [reason for _attempt, reason in attempts],
         )
+

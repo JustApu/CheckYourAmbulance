@@ -6,6 +6,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+VIEW_AS_SCOPE_KIND = "VIEW_AS"
+
 
 @dataclass(frozen=True)
 class ViewAsContext:
@@ -29,9 +31,7 @@ def from_access(access, administrator_id):
     Callers must first use ``troubleshoot.check_view_as``; this helper validates the identity
     shape but does not re-query or extend the access.
     """
-    from cya.routing.models import TroubleshootAccess
-
-    if access is None or access.scope_kind != TroubleshootAccess.VIEW_AS:
+    if access is None or access.scope_kind != VIEW_AS_SCOPE_KIND:
         raise ValueError("an open view-as access is required")
     if str(access.administrator_id) != str(administrator_id):
         raise ValueError("the access belongs to a different administrator")
@@ -211,3 +211,4 @@ def guard_effect(reason_code):
     """Refuse and audit an effect only while a view-as request/connection is active."""
     if current_frame() is not None:
         refuse(reason_code)
+

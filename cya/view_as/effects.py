@@ -72,6 +72,16 @@ def _network_target(host, port):
     return str(host).strip("[]").lower(), str(port)
 
 
+def _guard_dns_target(host):
+    """Refuse DNS lookups outside configured infrastructure before resolving a name."""
+    frame = _frame()
+    if frame is None:
+        return
+    normalized = str(host).strip("[]").lower()
+    if normalized not in {item[0] for item in _infrastructure_targets()}:
+        _refuse("OUTBOUND_NETWORK")
+
+
 def _frame():
     from cya.view_as.context import current_frame
 
@@ -173,16 +183,11 @@ def install():
     def database_target(host, port):
         return (str(host).strip("[]").lower(), str(port)) in _infrastructure_targets()
 
-    def database_host(host):
-        normalized = str(host).strip("[]").lower()
-        return normalized in {item[0] for item in _infrastructure_targets()}
-
     def guarded_getaddrinfo(host, port, *args, **kwargs):
         frame = _frame()
         if frame is None:
             return getaddrinfo(host, port, *args, **kwargs)
-        if not database_host(host):
-            _refuse("OUTBOUND_NETWORK")
+        _guard_dns_target(host)
         results = getaddrinfo(host, port, *args, **kwargs)
         normalized_host = str(host).strip("[]").lower()
         configured_ports = {
@@ -197,8 +202,7 @@ def install():
 
     def guarded_gethostbyname(host):
         frame = _frame()
-        if frame is not None and not database_host(host):
-            _refuse("OUTBOUND_NETWORK")
+        _guard_dns_target(host)
         address = gethostbyname(host)
         if frame is not None:
             normalized_host = str(host).strip("[]").lower()
@@ -212,8 +216,7 @@ def install():
 
     def guarded_gethostbyname_ex(host):
         frame = _frame()
-        if frame is not None and not database_host(host):
-            _refuse("OUTBOUND_NETWORK")
+        _guard_dns_target(host)
         result = gethostbyname_ex(host)
         if frame is not None:
             normalized_host = str(host).strip("[]").lower()
@@ -330,3 +333,4 @@ def install():
     socket.socket.connect_ex = guarded_connect_ex
     socket.socket.sendto = guarded_sendto
     _installed = True
+
