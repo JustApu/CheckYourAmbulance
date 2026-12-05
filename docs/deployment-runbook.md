@@ -318,12 +318,13 @@ A system administrator reads one agency's data only through troubleshooting acce
 Access ends after 4 hours at the latest, or earlier when the administrator ends it. Each
 administrator can hold one open access at a time.
 
-There is no lookup or search before opening. The open form names vehicles by their exact
-numbers, or one user by exact email (case ignored), in the form body, never in a URL. The open
-matches them read-only in the agency's database and opens the access with their ids. If any does
-not match, nothing opens. The refused attempt is still recorded, with the administrator, agency
-and reason, in both audit logs, but without the numbers or email tried. A vehicle with no number
-cannot be named.
+There is no lookup or search before opening. The open form names each vehicle by its exact
+number (case ignored) or its VIN, or one user by exact email (case ignored), in the form body,
+never in a URL. The open matches them read-only in the agency's database and opens the access with
+their ids. Each name must match exactly one record: if any matches none, or more than one (a
+number shared by two vehicles), nothing opens. The refused attempt is still recorded, with the
+administrator, agency and reason, in both audit logs, but without the names or email tried. A
+vehicle with neither a number nor a VIN (only possible before SPEC 2.1.0) cannot be named.
 
 **The agency's view.** Opening, ending and refused attempts are recorded in the routing audit
 log and copied into the agency's own audit log. The agency's Administrators see them under **Administration → System

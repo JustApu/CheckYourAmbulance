@@ -336,22 +336,29 @@ def user(organization_id, user_id):
     }
 
 
-def vehicle_ids_by_number(organization_id, numbers):
-    """The ids of the vehicles with exactly these numbers, or None unless every number matches.
+def vehicle_ids_by_name(organization_id, names):
+    """The ids of the vehicles named, each by its number or its VIN, or None unless all match.
 
-    Used only inside an audited open: no labels are returned, and a partial match is a refusal.
+    Each name must match exactly one vehicle: its number (case ignored) or its VIN. A name that
+    matches no vehicle, or more than one (a number shared by two vehicles), is a refusal. Used only
+    inside an audited open: no labels are returned.
     """
+    from django.db.models import Q
+
     from cya.checklists.models import Vehicle
 
-    rows = list(
-        Vehicle.objects.filter(
-            organization_id=organization_id, number__in=list(numbers)
-        ).values_list("id", "number")[: len(numbers) + 1]
-    )
-    # The collation may ignore case, so compare the same way: every number matched exactly once.
-    if sorted(number.casefold() for _id, number in rows) != sorted(n.casefold() for n in numbers):
-        return None
-    return [str(pk) for pk, _number in rows]
+    ids = []
+    for name in names:
+        rows = list(
+            Vehicle.objects.filter(organization_id=organization_id)
+            .filter(Q(number__iexact=name) | Q(key=name.upper()))
+            .values_list("id", flat=True)[:2]
+        )
+        if len(rows) != 1:
+            return None
+        if str(rows[0]) not in ids:
+            ids.append(str(rows[0]))
+    return ids
 
 
 def user_id_by_email(organization_id, email):

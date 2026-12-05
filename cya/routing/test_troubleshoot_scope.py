@@ -294,12 +294,27 @@ class OpenByNameTests(ScopeCase):
         self.assertNotContains(page, "Crew 1")
 
     def test_vehicles_named_by_exact_number_open_with_their_ids(self):
-        response = self.post_open("VEHICLES", vehicle_numbers="M0," + chr(10) + " m1 ")
+        response = self.post_open("VEHICLES", vehicles="M0," + chr(10) + " m1 ")
         self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
         access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(access.scope_ids, sorted(str(v.pk) for v in self.vehicles[:2]))
         self.assertEqual(len(self.opened()), 1)
         self.assertFalse(self.opened("DENIED"))
+
+    def test_a_vehicle_can_be_named_by_its_vin_and_a_shared_number_is_refused(self):
+        vin = "1FDXE4FS8KDC12345"
+        Vehicle.objects.filter(pk=self.vehicles[2].pk).update(number=None, key=vin)
+        response = self.post_open("VEHICLES", vehicles=f"{vin.lower()}, M0")
+        self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
+        access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
+        expected = sorted(str(v.pk) for v in (self.vehicles[0], self.vehicles[2]))
+        self.assertEqual(access.scope_ids, expected)
+        troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
+        Vehicle.objects.filter(pk=self.vehicles[1].pk).update(number="M0")
+        response = self.post_open("VEHICLES", vehicles="M0")
+        self.assertEqual(response.status_code, 409)
+        (event,) = self.opened("DENIED")
+        self.assertEqual(event.reason_code, troubleshoot.SCOPE_NOT_FOUND)
 
     def test_a_user_named_by_exact_email_opens_with_their_id(self):
         response = self.post_open("USER", user_email="CREW1@example.test")
@@ -327,7 +342,7 @@ class OpenByNameTests(ScopeCase):
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event_id=event.pk).exists()
         )
         # A partial match is refused too, and names no vehicle.
-        response = self.post_open("VEHICLES", vehicle_numbers="M0, M9")
+        response = self.post_open("VEHICLES", vehicles="M0, M9")
         self.assertEqual(response.status_code, 409)
         self.assertFalse(TroubleshootAccess.objects.using(ROUTING_ALIAS).exists())
         denied = self.opened("DENIED")
@@ -357,9 +372,9 @@ class OpenByNameTests(ScopeCase):
     def test_malformed_names_are_refused_before_the_agency_is_read_and_record_nothing(self):
         many = ",".join(f"M{n}" for n in range(11))
         for kind, fields in (
-            ("VEHICLES", {"vehicle_numbers": ""}),
-            ("VEHICLES", {"vehicle_numbers": many}),
-            ("VEHICLES", {"vehicle_numbers": "M" * 51}),
+            ("VEHICLES", {"vehicles": ""}),
+            ("VEHICLES", {"vehicles": many}),
+            ("VEHICLES", {"vehicles": "M" * 51}),
             ("USER", {"user_email": ""}),
             ("USER", {"user_email": "not-an-email"}),
         ):
@@ -376,7 +391,7 @@ class OpenByNameTests(ScopeCase):
     def test_no_name_ever_appears_in_a_url(self):
         responses = [
             self.post_open("USER", user_email="crew0@example.test"),
-            self.post_open("VEHICLES", vehicle_numbers="M0"),
+            self.post_open("VEHICLES", vehicles="M0"),
         ]
         for response in responses:
             location = response.get("Location", "")

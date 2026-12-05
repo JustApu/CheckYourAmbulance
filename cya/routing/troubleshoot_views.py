@@ -4,8 +4,8 @@ These pages run in the separate system-administrator mode: request.cya_system_ad
 signed-in administrator. Opening and ending are POSTs with CSRF and an operation id, so a
 resubmitted form is an identical retry.
 
-There is no lookup before access opens: the open form names vehicles by exact number or one user
-by exact email, in the POST body, never the URL. The open resolves them read-only and opens the
+There is no lookup before access opens: the open form names vehicles by exact number or VIN, or one
+user by exact email, in the POST body, never the URL. The open resolves them read-only and opens the
 access with their ids; if any does not match, the attempt is refused and still audited, with its
 reason and agency but without the numbers or email tried (troubleshoot.refuse_open). Once access
 is open, the pages under /<access-id>/ show the
@@ -47,10 +47,10 @@ REFUSALS = {
     "agency_not_active": "That agency is not active.",
     "invalid_scope_kind": "Choose what to look at.",
     "invalid_scope_ids": (
-        f"Name one user by email, or 1 to {TROUBLESHOOT_MAX_VEHICLES} vehicles by number."
+        f"Name one user by email, or 1 to {TROUBLESHOOT_MAX_VEHICLES} vehicles by number or VIN."
     ),
     "scope_not_found": (
-        "Not every vehicle number or the email matched exactly in that agency. Nothing was opened;"
+        "Not every vehicle or the email matched exactly one record in that agency. Nothing was opened;"
         " the attempt was recorded."
     ),
     "invalid_reason": (
@@ -146,7 +146,7 @@ def _named(form):
     """The identifiers the form names for its scope kind, or raise TroubleshootRefused."""
     if form["scope_kind"] == TroubleshootAccess.VEHICLES:
         numbers = []
-        for part in form["vehicle_numbers"].replace(",", "\n").splitlines():
+        for part in form["vehicles"].replace(",", "\n").splitlines():
             part = part.strip()
             if part and part.casefold() not in {n.casefold() for n in numbers}:
                 numbers.append(part)
@@ -167,7 +167,7 @@ def _resolve(agency_id, kind, named):
     """The ids named, read-only from the agency, or None unless every one matched."""
     with read.agency_reader(agency_id):
         if kind == TroubleshootAccess.VEHICLES:
-            return read.vehicle_ids_by_number(agency_id, named)
+            return read.vehicle_ids_by_name(agency_id, named)
         found = read.user_id_by_email(agency_id, named[0])
         return [found] if found is not None else None
 
@@ -180,7 +180,7 @@ def open_access(request):
         "agency_id": request.POST.get("agency_id", ""),
         "scope_kind": request.POST.get("scope_kind", ""),
         "reason": request.POST.get("reason", ""),
-        "vehicle_numbers": request.POST.get("vehicle_numbers", ""),
+        "vehicles": request.POST.get("vehicles", ""),
         "user_email": request.POST.get("user_email", ""),
     }
     if not _canonical_uuid(operation_id):
