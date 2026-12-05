@@ -519,7 +519,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 host=HOST,
                 stdout=io.StringIO(),
             )
-        self.assertEqual(len(self.grants()), 10)
+        self.assertEqual(len(self.grants()), 11)
 
     def test_installing_refuses_an_account_with_other_powers_and_grants_nothing(self):
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")
