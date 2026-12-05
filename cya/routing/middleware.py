@@ -101,6 +101,20 @@ class AgencyMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        # View-as ignores any agency id in the administrator's session. Resolve and hold the
+        # same checked read-only lease used by the approved troubleshooting reader.
+        from cya.view_as.context import current as current_view_as
+
+        view_as = current_view_as()
+        if view_as is not None:
+            from cya.routing.troubleshoot_read import AgencyUnavailable, agency_reader
+
+            try:
+                with agency_reader(view_as.agency_id):
+                    request.cya_agency_id = view_as.agency_id
+                    return self.get_response(request)
+            except AgencyUnavailable:
+                return _upgrading()
         if getattr(request, "cya_system_admin_route", False):
             # A system administrator has no agency context. Their routes access routing
             # records only and must not acquire the deployment's default agency.

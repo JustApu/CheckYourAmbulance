@@ -85,6 +85,9 @@ def enqueue(
     Must run inside the command's transaction (Plan.apply). exclude_user_ids lets a command skip
     the actor who caused the event. Replays never reach apply, so a replay enqueues nothing.
     """
+    from cya.view_as.context import guard_effect
+
+    guard_effect("NOTIFICATION_OUTBOX_WRITE")
     if not connection.in_atomic_block:
         raise RuntimeError("enqueue must run inside the causing command's transaction")
     if not isinstance(source_event_type, str) or not source_event_type.strip():

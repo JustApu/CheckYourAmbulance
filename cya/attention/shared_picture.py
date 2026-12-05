@@ -114,12 +114,18 @@ class LocalStore:
             return self._pictures.get(organization_id)
 
     def put(self, organization_id, micros, text):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("READINESS_PICTURE_WRITE")
         with self._lock:
             current = self._pictures.get(organization_id)
             if current is None or micros > current[0]:
                 self._pictures[organization_id] = (micros, text)
 
     def acquire(self, organization_id, token):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("READINESS_PICTURE_WRITE")
         now = self._clock()
         with self._lock:
             held = self._leases.get(organization_id)
@@ -129,6 +135,9 @@ class LocalStore:
             return True
 
     def release(self, organization_id, token):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("READINESS_PICTURE_WRITE")
         with self._lock:
             if self._leases.get(organization_id, (None,))[0] == token:
                 del self._leases[organization_id]
@@ -176,13 +185,22 @@ class SharedStore:
             raise Unreadable(type(failure).__name__) from failure
 
     def put(self, organization_id, micros, text):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("READINESS_PICTURE_WRITE")
         self._put(keys=[self._key("picture", organization_id)], args=[micros, text, KEEP_SECONDS])
 
     def acquire(self, organization_id, token):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("READINESS_PICTURE_WRITE")
         key = self._key("lease", organization_id)
         return bool(self._client.set(key, token, nx=True, ex=LEASE_SECONDS))
 
     def release(self, organization_id, token):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("READINESS_PICTURE_WRITE")
         self._release(keys=[self._key("lease", organization_id)], args=[token])
 
     def clear(self):

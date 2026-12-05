@@ -217,6 +217,9 @@ class SmtpTransport:
     """Send one message through a relay over TLS; map every failure to a safe code."""
 
     def send(self, relay, password, recipients, subject, body, headers=None):
+        from cya.view_as.context import guard_effect
+
+        guard_effect("SMTP_SEND")
         message = EmailMessage()
         message["From"] = relay.sender
         message["To"] = ", ".join(recipients)
@@ -271,6 +274,9 @@ def transport():
 
 def send_test(relay):
     """Send the test message to every operator and deputy address; return a SEND_CODES code."""
+    from cya.view_as.context import guard_effect
+
+    guard_effect("SMTP_SEND")
     try:
         password = decrypt_password(relay.password_ciphertext)
         recipients = list(dict.fromkeys([*relay.operator_addresses, *relay.deputy_addresses]))

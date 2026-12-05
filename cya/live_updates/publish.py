@@ -28,6 +28,9 @@ _executor = None
 
 def _submit(job):
     """Queue job on this process's rows thread; False when MAX_PENDING jobs already wait."""
+    from cya.view_as.context import guard_effect
+
+    guard_effect("JOB_QUEUE_WRITE")
     global _executor, _pending
     with _pending_lock:
         if _pending >= MAX_PENDING:
@@ -89,6 +92,9 @@ def publish_vehicle_update(*, organization_id, vehicle_id, event_id, kind, item_
     and need not re-read. A failure there only loses the rows: the hint is still sent. When the
     thread is too far behind, the hint goes out at once without rows.
     """
+    from cya.view_as.context import guard_effect
+
+    guard_effect("LIVE_UPDATE_PUBLISH")
     _valid_id(organization_id, "organization_id")
     _valid_id(vehicle_id, "vehicle_id")
     _valid_id(event_id, "event_id")

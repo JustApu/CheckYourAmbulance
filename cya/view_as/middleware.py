@@ -1,0 +1,230 @@
+"""Per-request view-as policy boundary (TEN-15)."""
+
+from collections.abc import Mapping
+from copy import deepcopy
+
+from django.db import DatabaseError
+from django.http import HttpResponse
+
+from cya.view_as.context import (
+    ViewAsAuditUnavailable,
+    ViewAsRefused,
+    audit_pending_refusals,
+    bind,
+    refuse,
+)
+
+
+class ReadOnlySession(Mapping):
+    """Expose session reads while refusing every SessionBase mutation method."""
+
+    _MUTATORS = frozenset(
+        {
+            "__delitem__",
+            "__setitem__",
+            "clear",
+            "cycle_key",
+            "delete",
+            "flush",
+            "pop",
+            "popitem",
+            "save",
+            "set_expiry",
+            "setdefault",
+            "update",
+        }
+    )
+
+    def __init__(self, session):
+        object.__setattr__(self, "_session", session)
+
+    def __getitem__(self, key):
+        return deepcopy(self._session[key])
+
+    def __setitem__(self, _key, _value):
+        refuse("SESSION_WRITE")
+
+    def __delitem__(self, _key):
+        refuse("SESSION_WRITE")
+
+    def __iter__(self):
+        return iter(self._session)
+
+    def __len__(self):
+        return len(self._session)
+
+    def get(self, key, default=None):
+        return deepcopy(self._session.get(key, default))
+
+    def __getattr__(self, name):
+        if name in self._MUTATORS:
+            return lambda *args, **kwargs: refuse("SESSION_WRITE")
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._session, name)
+
+    def __setattr__(self, name, _value):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        refuse("SESSION_WRITE")
+
+
+def _read_only_write(error):
+    """MariaDB error 1792 is a write rejected by the read-only agency transaction."""
+    return bool(error.args) and error.args[0] == 1792
+
+
+class ViewAsMiddleware:
+    """Bind a trusted access context and reject methods/effects before returning a page."""
+
+    sync_capable = True
+    async_capable = False
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        context = getattr(request, "cya_view_as_context", None)
+        if context is None:
+            return self.get_response(request)
+
+        session = getattr(request, "session", None)
+        saved_session = deepcopy(dict(session)) if session is not None else None
+        session_modified = getattr(session, "modified", False) if session is not None else False
+        if session is not None:
+            request.session = ReadOnlySession(session)
+        with bind(context, request=request) as frame:
+            try:
+                if request.method not in {"GET", "HEAD"}:
+                    refuse("METHOD_NOT_READ_ONLY")
+                response = self.get_response(request)
+                if session is not None and (
+                    dict(session) != saved_session or session.modified != session_modified
+                ):
+                    refuse("SESSION_WRITE")
+            except ViewAsRefused:
+                response = HttpResponse(
+                    "Action is unavailable while viewing as a user.", status=403
+                )
+            except ViewAsAuditUnavailable:
+                response = HttpResponse("View-as access is unavailable.", status=503)
+            except DatabaseError as error:
+                if not _read_only_write(error):
+                    if not frame.denied:
+                        raise
+                    response = HttpResponse(
+                        "Action is unavailable while viewing as a user.", status=403
+                    )
+                else:
+                    try:
+                        refuse("AGENCY_STATE_WRITE")
+                    except ViewAsRefused:
+                        response = HttpResponse(
+                            "Action is unavailable while viewing as a user.", status=403
+                        )
+                    except ViewAsAuditUnavailable:
+                        response = HttpResponse("View-as access is unavailable.", status=503)
+            except Exception:
+                if not frame.denied:
+                    raise
+                response = HttpResponse(
+                    "Action is unavailable while viewing as a user.", status=403
+                )
+            finally:
+                if session is not None:
+                    request.session = session
+                    session.clear()
+                    session.update(saved_session)
+                    session.modified = session_modified
+
+            audit_pending_refusals(frame)
+
+            # A lower layer may catch an exception. A recorded denial still invalidates the page.
+            if frame.audit_failed:
+                return HttpResponse("View-as access is unavailable.", status=503)
+            if frame.denied:
+                return HttpResponse("Action is unavailable while viewing as a user.", status=403)
+            return response
+
+
+class ViewAsASGIMiddleware:
+    """Bind one view-as context to one WebSocket task and clear it when the connection ends."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        context = scope.get("cya_view_as_context")
+        if context is None or scope.get("type") != "websocket":
+            return await self.app(scope, receive, send)
+        # Each connection task gets an isolated ContextVar token. The resolver added by #417
+        # must run outside this middleware but inside SessionMiddlewareStack.
+        import asyncio
+
+        from asgiref.sync import sync_to_async
+
+        from cya.view_as.context import audit_pending_refusals
+
+        with bind(context, scope=scope) as frame:
+            frame.audit_event = asyncio.Event()
+            frame.loop = asyncio.get_running_loop()
+            closed = False
+
+            async def guarded_send(message):
+                nonlocal closed
+                if frame.denied:
+                    return
+                if message.get("type") == "websocket.close":
+                    closed = True
+                await send(message)
+
+            application_task = asyncio.create_task(self.app(scope, receive, guarded_send))
+
+            async def audit_denial():
+                nonlocal closed
+                try:
+                    while True:
+                        await frame.audit_event.wait()
+                        frame.audit_event.clear()
+                        await sync_to_async(audit_pending_refusals, thread_sensitive=True)(frame)
+                        if frame.pending_refusals:
+                            continue
+                        if frame.denied:
+                            if not closed:
+                                code = 1011 if frame.audit_failed else 4403
+                                await send({"type": "websocket.close", "code": code})
+                                closed = True
+                            return
+                finally:
+                    if not application_task.done():
+                        application_task.cancel()
+
+            audit_task = asyncio.create_task(audit_denial())
+            unhandled_error = None
+            try:
+                await application_task
+            except asyncio.CancelledError as error:
+                current_task = asyncio.current_task()
+                if current_task is not None and current_task.cancelling():
+                    application_task.cancel()
+                    audit_task.cancel()
+                    await asyncio.gather(application_task, audit_task, return_exceptions=True)
+                    raise
+                if not frame.denied:
+                    unhandled_error = error
+            except (ViewAsRefused, ViewAsAuditUnavailable):
+                pass
+            except BaseException as error:
+                unhandled_error = error
+
+            if frame.denied:
+                frame.audit_event.set()
+                await audit_task
+            else:
+                audit_task.cancel()
+                try:
+                    await audit_task
+                except asyncio.CancelledError:
+                    pass
+            if unhandled_error is not None:
+                raise unhandled_error

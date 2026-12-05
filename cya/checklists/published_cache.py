@@ -90,6 +90,9 @@ def lookup(cache, key):
 
 def remember(cache, items):
     """Store (key, value) pairs once the reading transaction commits (at once in autocommit)."""
+    from cya.view_as.context import guard_effect
+
+    guard_effect("SHARED_CACHE_WRITE")
     if not _enabled:
         return
     items = [(_scoped(key), value) for key, value in items]

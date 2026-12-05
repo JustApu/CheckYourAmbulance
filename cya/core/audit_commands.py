@@ -288,6 +288,9 @@ def run_command(
     Errors propagate for the feature's sanitized HTTP mapping. No transport
     failure is blindly retried, and no raw exception is persisted in audit.
     """
+    from cya.view_as.context import guard_effect
+
+    guard_effect("AGENCY_STATE_WRITE")
     if connection.in_atomic_block or not connection.get_autocommit():
         raise RuntimeError("Audited commands require an outermost autocommit boundary")
     for value in (organization_id, operation_id, correlation_id, request_attempt_id):

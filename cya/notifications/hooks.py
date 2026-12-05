@@ -22,6 +22,9 @@ def clear_dispatchers():
 
 
 def wake(organization_id):
+    from cya.view_as.context import guard_effect
+
+    guard_effect("JOB_QUEUE_WRITE")
     for dispatcher in tuple(_DISPATCHERS):
         try:
             dispatcher(organization_id)

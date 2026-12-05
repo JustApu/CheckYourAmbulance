@@ -24,6 +24,7 @@ Rules (issue #363, plan revision 3):
 
 import asyncio
 import copy
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -34,6 +35,13 @@ from django.db.utils import load_backend
 from cya.routing import names
 
 ROUTING_ALIAS = "routing"
+
+_VIEW_AS_SQL_DML = re.compile(r"\b(?:DELETE|INSERT|REPLACE|UPDATE)\b", re.IGNORECASE)
+_VIEW_AS_SQL_SELECT_EFFECT = re.compile(
+    r"\b(?:INTO\s+(?:OUTFILE|DUMPFILE)|FOR\s+UPDATE|GET_LOCK|RELEASE_LOCK|"
+    r"RELEASE_ALL_LOCKS|NEXT\s+VALUE\s+FOR|NEXTVAL\s*\()\b",
+    re.IGNORECASE,
+)
 
 
 class AgencyNotSelected(RuntimeError):
@@ -284,6 +292,148 @@ def _refuse_in_async():
     )
 
 
+def _view_as_read_only_execute(execute, sql, params, many, context):
+    """Refuse database writes and changes that could weaken the read-only boundary."""
+    statement = _view_as_sql_code(sql.lstrip())
+    command = statement.split(None, 1)[0].upper() if statement else ""
+    requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
+    has_multiple_statements = any(part.strip() for part in statement.split(";")[1:])
+    # MariaDB READ ONLY does not prevent writes to temporary tables or server-side files.
+    writes_agency_state = (
+        has_multiple_statements
+        or command
+        in {
+            "ALTER",
+            "ANALYZE",
+            "CHANGE",
+            "CALL",
+            "CHECK",
+            "CREATE",
+            "DELETE",
+            "DROP",
+            "DO",
+            "FLUSH",
+            "GRANT",
+            "HANDLER",
+            "INSERT",
+            "INSTALL",
+            "KILL",
+            "LOAD",
+            "LOCK",
+            "OPTIMIZE",
+            "PURGE",
+            "RENAME",
+            "REPAIR",
+            "REPLACE",
+            "RESET",
+            "REVOKE",
+            "SHUTDOWN",
+            "STOP",
+            "TRUNCATE",
+            "UNINSTALL",
+            "UNLOCK",
+            "UPDATE",
+            "USE",
+            "XA",
+        }
+        or (
+            command == "WITH"
+            and (_VIEW_AS_SQL_DML.search(statement) or _VIEW_AS_SQL_SELECT_EFFECT.search(statement))
+        )
+        or (command == "SELECT" and _VIEW_AS_SQL_SELECT_EFFECT.search(statement))
+        or (
+            command == "EXPLAIN"
+            and re.search(
+                r"\b(?:ANALYZE|CALL|DELETE|INSERT|REPLACE|UPDATE)\b",
+                statement,
+                re.IGNORECASE,
+            )
+        )
+        or (command == "START" and not re.match(r"START\s+TRANSACTION\b", statement, re.IGNORECASE))
+    )
+    changes_session_policy = bool(
+        (requests_read_write and command in {"SET", "START"})
+        or (
+            command == "SET"
+            and re.search(
+                r"\b(?:GLOBAL|PASSWORD|PERSIST(?:_ONLY)?|ROLE|"
+                r"transaction_read_only|tx_read_only)\b",
+                statement,
+                re.IGNORECASE,
+            )
+        )
+    )
+    if writes_agency_state:
+        from cya.view_as.context import guard_effect
+
+        guard_effect("AGENCY_STATE_WRITE")
+    if changes_session_policy:
+        from cya.view_as.context import guard_effect
+
+        guard_effect("AGENCY_SESSION_CHANGE")
+    try:
+        return execute(sql, params, many, context)
+    except Exception as error:
+        if error.args and error.args[0] == 1792:
+            from cya.view_as.context import guard_effect
+
+            guard_effect("AGENCY_STATE_WRITE")
+        raise
+
+
+def _view_as_sql_code(sql):
+    """Keep executable SQL tokens while masking quoted values and ordinary comments."""
+    result = []
+    index = 0
+    while index < len(sql):
+        char = sql[index]
+        if char in "'\"`":
+            quote = char
+            result.append(" ")
+            index += 1
+            while index < len(sql):
+                if sql[index] == "\\" and quote != "`":
+                    result.append(" ")
+                    index += 2
+                elif sql[index] == quote:
+                    result.append(" ")
+                    index += 1
+                    if index < len(sql) and sql[index] == quote:
+                        result.append(" ")
+                        index += 1
+                    else:
+                        break
+                else:
+                    result.append(" " if sql[index] not in "\r\n" else sql[index])
+                    index += 1
+            continue
+        if sql.startswith("/*", index):
+            closing = sql.find("*/", index + 2)
+            if closing < 0:
+                result.append(" ")
+                break
+            body = sql[index + 2 : closing]
+            if body.startswith("!") or body[:2].lower() == "m!":
+                body = body[1:] if body.startswith("!") else body[2:]
+                body = re.sub(r"^\s*\d{5,6}\s*", "", body, count=1)
+                result.append(_view_as_sql_code(body))
+            else:
+                result.append(" ")
+            index = closing + 2
+            continue
+        if sql.startswith("#", index) or (
+            sql.startswith("--", index)
+            and (index + 2 == len(sql) or sql[index + 2].isspace() or ord(sql[index + 2]) < 32)
+        ):
+            newline = sql.find("\n", index)
+            result.append(" " if newline < 0 else "\n")
+            index = len(sql) if newline < 0 else newline + 1
+            continue
+        result.append(char)
+        index += 1
+    return "".join(result)
+
+
 @contextmanager
 def use_agency(agency_id, database_name=None, *, read_only=False):
     """Run the block against the agency's database; restore the previous connection afterwards.
@@ -295,6 +445,18 @@ def use_agency(agency_id, database_name=None, *, read_only=False):
     """
     _refuse_in_async()
     agency_id = str(agency_id)
+    # View-as may use an agency connection only through the verified read-only boundary, and it
+    # may never select a different agency than the one bound to the access.
+    from cya.view_as.context import current as current_view_as
+
+    view_as = current_view_as()
+    if view_as is not None:
+        from cya.view_as.context import guard_effect
+
+        if agency_id != view_as.agency_id:
+            guard_effect("AGENCY_SELECTION_MISMATCH")
+            raise RuntimeError("view-as agency selection mismatch")
+        read_only = True
     # The id and the name must be the deterministic TEN-4 pair, checked before any connection.
     name = names.matching(agency_id, database_name or names.database_name(agency_id))
     already = selected()
@@ -317,7 +479,11 @@ def use_agency(agency_id, database_name=None, *, read_only=False):
     connections[DEFAULT_DB_ALIAS] = connection
     token = _selected.set(selection)
     try:
-        yield selection
+        if view_as is None:
+            yield selection
+        else:
+            with connection.execute_wrapper(_view_as_read_only_execute):
+                yield selection
     finally:
         _selected.reset(token)
         try:
