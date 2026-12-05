@@ -488,8 +488,10 @@ administrator access**.
   restrictions, odometer notes;
 - audit snapshots.
 
-There is no search, export or download once access is open. `cya.routing.test_troubleshoot_scope`
-fails if such a route is added.
+These scoped pages do not support search, exports or downloads. A separate view-as access shows
+the ordinary application as the target user sees it: target-visible on-screen search, filters and
+sorting are allowed, while exports and downloads remain refused ([SPEC.md §17.9 TEN-15](../SPEC.md)).
+`cya.routing.test_troubleshoot_scope` fails if search, export or download routes are added here.
 
 No release step beyond the troubleshooting-access step above. The read-only pages add no table,
 grant or job.
