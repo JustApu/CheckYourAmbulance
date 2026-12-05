@@ -559,14 +559,16 @@ class ReadableRouteViewAsTests(ScopeCase):
             name="Synthetic unrelated agency", station_zone="UTC"
         )
         Vehicle.objects.create(
-            organization=other_agency, display_name="Unit 0 hidden", number="H0"
+            organization=other_agency, display_name="Synthetic A hidden", number="H0"
         )
         access = self._enable_view_as(client, target)
         try:
-            response = client.get(reverse("vehicle-admin-list"), {"q": "Unit 0"})
+            response = client.get(reverse("vehicle-admin-list"), {"q": "Synthetic A"})
             self.assertEqual(response.status_code, 200)
-            self.assertContains(response, "Unit 0")
-            self.assertNotContains(response, "Unit 0 hidden")
+            self.assertEqual(
+                [vehicle["id"] for vehicle in response.context["vehicles"]],
+                [self.vehicles[0].pk],
+            )
         finally:
             troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
             session = client.session

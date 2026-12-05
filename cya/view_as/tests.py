@@ -252,22 +252,28 @@ class ViewAsMiddlewareTests(SimpleTestCase):
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
-    def test_attachment_from_a_readable_route_is_closed_and_refused(self, _atomic, record_change):
-        stream = io.BytesIO(b"synthetic attachment")
-        request = self.request()
+    def test_named_file_from_a_readable_route_is_closed_and_refused(self, _atomic, record_change):
+        for as_attachment in (True, False):
+            with self.subTest(as_attachment=as_attachment):
+                stream = io.BytesIO(b"synthetic file")
+                request = self.request()
 
-        def application(_request):
-            return FileResponse(stream, as_attachment=True, filename="synthetic.txt")
+                def application(_request):
+                    return FileResponse(
+                        stream, as_attachment=as_attachment, filename="synthetic.txt"
+                    )
 
-        response = ViewAsMiddleware(application)(request)
+                response = ViewAsMiddleware(application)(request)
 
-        self.assertEqual(response.status_code, 403)
-        self.assertNotIn("attachment", response.get("Content-Disposition", "").lower())
-        self.assertTrue(stream.closed)
-        self.assertEqual(
-            record_change.call_args.kwargs["reason_code"], "FILE_DOWNLOAD_NOT_READ_ONLY"
-        )
-        self.assertEqual(record_change.call_args.kwargs["new"]["route_name"], "web-manifest")
+                self.assertEqual(response.status_code, 403)
+                self.assertTrue(stream.closed)
+                self.assertEqual(
+                    record_change.call_args.kwargs["reason_code"],
+                    "FILE_DOWNLOAD_NOT_READ_ONLY",
+                )
+                self.assertEqual(
+                    record_change.call_args.kwargs["new"]["route_name"], "web-manifest"
+                )
 
     def test_head_is_safe_get_and_context_is_cleared(self):
         request = self.request("HEAD")

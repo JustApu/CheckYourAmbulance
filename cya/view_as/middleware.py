@@ -102,8 +102,13 @@ class ViewAsMiddleware:
                 if not route_is_readable(route_name(frame)):
                     refuse("ROUTE_NOT_READABLE")
                 response = self.get_response(request)
-                disposition = response.get("Content-Disposition", "").partition(";")[0]
-                if disposition.strip().lower() == "attachment":
+                content_disposition = response.get("Content-Disposition", "")
+                disposition, _, parameters = content_disposition.partition(";")
+                has_filename = any(
+                    parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
+                    for parameter in parameters.split(";")
+                )
+                if disposition.strip().lower() == "attachment" or has_filename:
                     try:
                         response.close()
                     finally:
