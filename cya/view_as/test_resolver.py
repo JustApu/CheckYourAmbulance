@@ -18,7 +18,7 @@ from cya.view_as.resolver import TROUBLESHOOT_HOME, ViewAsResolverMiddleware
 
 
 class ResolverTests(ViewAsCase):
-    def request(self, path="/", *, admin=True, auth_time=None, admin_route=False):
+    def request(self, path="/", *, admin=True, auth_time=None):
         request = RequestFactory().get(path)
         request.session = {}
         if admin:
@@ -26,7 +26,6 @@ class ResolverTests(ViewAsCase):
             request.session[SESSION_ADMIN_AUTH_TIME_KEY] = (
                 int(time.time()) if auth_time is None else auth_time
             )
-        request.cya_system_admin_route = admin_route
         return request
 
     def run_resolver(self, request):
@@ -55,10 +54,18 @@ class ResolverTests(ViewAsCase):
         )
         self.assertEqual(self.run_resolver(self.request())[1], [None])
 
-    def test_system_admin_paths_are_never_bound(self):
-        self.open_view_as()
-        request = self.request("/system-admin/troubleshoot/", admin_route=True)
-        self.assertEqual(self.run_resolver(request)[1], [None])
+    def test_only_ending_and_signing_out_are_outside_view_as(self):
+        access = self.open_view_as()
+        context = from_access(access, str(self.admin.pk))
+        for path in (
+            reverse("system-admin-troubleshoot-end", args=[str(access.pk)]),
+            reverse("system-admin-sign-out"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_resolver(self.request(path))[1], [None])
+        for name in ("system-admin-home", "system-admin-troubleshoot", "system-admin-agencies"):
+            with self.subTest(name=name):
+                self.assertEqual(self.run_resolver(self.request(reverse(name)))[1], [context])
 
     def test_an_access_that_stops_qualifying_ends_and_returns_to_troubleshooting(self):
         access = self.open_view_as()
@@ -123,3 +130,27 @@ class ViewAsRequestLogTests(ViewAsCase):
         end = reverse("system-admin-troubleshoot-end", args=[str(access.pk)])
         self.assertIn(f'action="{end}"', page)
         self.assertNotIn(f'action="{reverse("sign-out")}"', page)
+
+    def test_the_console_cannot_act_during_the_access_and_its_requests_are_logged(self):
+        access = self.open_view_as()
+        page = self.client.get(reverse("system-admin-agencies"))
+        self.assertEqual(page.status_code, 403)
+        add = self.client.post(
+            reverse("system-admin-add"), {"email": "another@system.example.test"}
+        )
+        self.assertEqual(add.status_code, 403)
+        self.assertEqual(SystemAdministrator.objects.using(ROUTING_ALIAS).count(), 1)
+        rows = TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk)
+        self.assertEqual(
+            sorted((row.route_name, row.method, row.outcome) for row in rows),
+            [
+                ("system-admin-add", "POST", "REFUSED"),
+                ("system-admin-agencies", "GET", "REFUSED"),
+            ],
+        )
+        ended = self.client.post(reverse("system-admin-troubleshoot-end", args=[str(access.pk)]))
+        self.assertEqual(ended.status_code, 302)
+        self.assertTrue(
+            TroubleshootEnd.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).exists()
+        )
+        self.assertEqual(self.client.get(reverse("system-admin-agencies")).status_code, 200)

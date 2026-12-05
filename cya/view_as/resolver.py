@@ -8,8 +8,9 @@ checks that session as SystemAdministratorMiddleware does, checks the access wit
 troubleshoot.check_view_as (which ends an access whose administrator, target or agency no longer
 qualifies), and sets request.cya_view_as_context for ViewAsMiddleware, which runs next.
 
-System-administration paths are never bound, so ending the access and signing out stay outside
-view-as. An access that has just ended sends the administrator back to the troubleshooting page;
+Every request is bound while the access is open, system-administration pages included, so the
+console cannot be used to act during the access. The only exceptions are ending an access and
+signing out, which TEN-15 places outside view-as. An access that has just ended sends the administrator back to the troubleshooting page;
 the request never falls through to an ordinary agency request.
 """
 
@@ -20,6 +21,18 @@ from django.db import DatabaseError
 from django.http import HttpResponse, HttpResponseRedirect
 
 TROUBLESHOOT_HOME = "/system-admin/troubleshoot/"
+# TEN-15: "Ending the access and signing out are system-administration requests, outside the
+# view-as context." Nothing else is.
+OUTSIDE_VIEW_AS = frozenset({"system-admin-troubleshoot-end", "system-admin-sign-out"})
+
+
+def _outside_view_as(request):
+    from django.urls import Resolver404, resolve
+
+    try:
+        return resolve(request.path_info).url_name in OUTSIDE_VIEW_AS
+    except Resolver404:
+        return False
 
 
 def _unavailable():
@@ -99,9 +112,7 @@ class ViewAsResolverMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        if getattr(request, "cya_system_admin_route", False) or getattr(
-            request, "cya_view_as_context", None
-        ):
+        if getattr(request, "cya_view_as_context", None) or _outside_view_as(request):
             return self.get_response(request)
         administrator_id = session_administrator_id(getattr(request, "session", None))
         if administrator_id is None:
