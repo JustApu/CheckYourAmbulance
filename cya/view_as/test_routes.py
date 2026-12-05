@@ -536,7 +536,8 @@ class ReadableRouteViewAsTests(ScopeCase):
         self.assertEqual(
             successful_routes,
             set(READABLE_URL_ROUTE_NAMES),
-            "every route marked readable must reach its page or an in-app redirect for at least one role",
+            "every route marked readable must reach its page or an in-app redirect "
+            "for at least one role",
         )
 
     def test_readable_websocket_connects_for_each_target_role(self):

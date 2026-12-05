@@ -164,7 +164,7 @@ WEBSOCKET_ROUTE_NAMES = frozenset({"vehicle-live-updates"})
 
 # These object routes need persisted, cross-linked fixtures to reach their page bodies. Until the
 # route test supplies those records, a synthetic not-found response does not prove the read path
-# is safe, so keep the routes refused under view-as (issue #414; follow-up #428).
+# is safe, so keep the routes refused under view-as (issue #414).
 ROUTES_WITHOUT_SUCCESS_FIXTURES = frozenset(
     {
         "brand-icon",
