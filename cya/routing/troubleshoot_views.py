@@ -172,6 +172,23 @@ def _resolve(agency_id, kind, named):
         return [found] if found is not None else None
 
 
+def _refuse_after_read(administrator_id, form, operation_id, named, code=None):
+    """Audit an attempt refused after its names were read from the agency (troubleshoot.py)."""
+    try:
+        troubleshoot.refuse_open(
+            administrator_id=administrator_id,
+            agency_id=form["agency_id"],
+            scope_kind=form["scope_kind"],
+            reason=form["reason"],
+            operation_id=operation_id,
+            named=named,
+            code=code.upper() if code else troubleshoot.SCOPE_NOT_FOUND,
+        )
+    except troubleshoot.TroubleshootRefused:
+        # Only possible if the administrator was deactivated meanwhile; nothing can be recorded.
+        pass
+
+
 @never_cache
 @require_POST
 def open_access(request):
@@ -200,23 +217,22 @@ def open_access(request):
                 raise troubleshoot.TroubleshootRefused("troubleshoot_access_already_open")
             scope_ids = _resolve(form["agency_id"], form["scope_kind"], named)
             if scope_ids is None:
-                troubleshoot.refuse_open(
-                    administrator_id=administrator_id,
-                    agency_id=form["agency_id"],
-                    scope_kind=form["scope_kind"],
-                    reason=form["reason"],
-                    operation_id=operation_id,
-                    requested=len(named),
-                )
+                _refuse_after_read(administrator_id, form, operation_id, named)
                 raise troubleshoot.TroubleshootRefused("scope_not_found")
-        troubleshoot.open_access(
-            administrator_id=administrator_id,
-            agency_id=form["agency_id"],
-            scope_kind=form["scope_kind"],
-            scope_ids=scope_ids,
-            reason=form["reason"],
-            operation_id=operation_id,
-        )
+        try:
+            troubleshoot.open_access(
+                administrator_id=administrator_id,
+                agency_id=form["agency_id"],
+                scope_kind=form["scope_kind"],
+                scope_ids=scope_ids,
+                reason=form["reason"],
+                operation_id=operation_id,
+            )
+        except troubleshoot.TroubleshootRefused as exc:
+            if named:
+                # The agency was read for this attempt, so its refusal is audited too.
+                _refuse_after_read(administrator_id, form, operation_id, named, exc.args[0])
+            raise
     except troubleshoot.TroubleshootRefused as exc:
         return _render(request, error=exc.args[0], status=409, form=form)
     except read.AgencyUnavailable:

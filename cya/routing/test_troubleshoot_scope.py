@@ -370,6 +370,43 @@ class OpenByNameTests(ScopeCase):
         self.assertFalse(refused["opened"])
         self.assertEqual((refused["requested"], refused["reason"]), (1, REASON))
 
+    def test_a_reused_form_id_with_different_names_records_each_attempt(self):
+        operation_id = new_id()
+        for email in ("nobody@example.test", "someone@example.test", "nobody@example.test"):
+            response = self.post_open("USER", operation_id=operation_id, user_email=email)
+            self.assertEqual(response.status_code, 409)
+        denied = self.opened("DENIED")
+        # Two different attempts, two events; the third repeats the first and adds none.
+        self.assertEqual(len(denied), 2)
+        self.assertEqual(len({str(event.operation_id) for event in denied}), 2)
+        self.assertNotIn(operation_id, {str(event.operation_id) for event in denied})
+        outboxes = RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(
+            event_id__in=[event.pk for event in denied]
+        )
+        self.assertEqual(outboxes.count(), 2)
+        for event in denied:
+            self.assertEqual(event.new_snapshot["requested"], 1)
+            self.assertNotIn("nobody", str(event.new_snapshot))
+            self.assertNotIn("someone", str(event.new_snapshot))
+        # The same names under different form ids are different attempts too.
+        self.post_open("VEHICLES", vehicles="X1")
+        self.post_open("VEHICLES", vehicles="X1")
+        self.assertEqual(len(self.opened("DENIED")), 4)
+
+    def test_a_form_id_reused_for_a_different_match_is_refused_and_audited(self):
+        operation_id = new_id()
+        self.assertEqual(
+            self.post_open("VEHICLES", operation_id=operation_id, vehicles="M0").status_code, 302
+        )
+        access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
+        troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
+        response = self.post_open("VEHICLES", operation_id=operation_id, vehicles="M1")
+        self.assertEqual(response.status_code, 409)
+        (event,) = self.opened("DENIED")
+        self.assertEqual(event.reason_code, "OPERATION_ID_CONFLICT")
+        self.assertNotIn("M1", str(event.new_snapshot))
+        self.assertEqual(TroubleshootAccess.objects.using(ROUTING_ALIAS).count(), 1)
+
     def test_malformed_names_are_refused_before_the_agency_is_read_and_record_nothing(self):
         many = ",".join(f"M{n}" for n in range(11))
         for kind, fields in (
