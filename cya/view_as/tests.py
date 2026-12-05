@@ -356,6 +356,85 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(sent, [{"type": "websocket.close", "code": 4403}])
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
 
+    @mock.patch("cya.view_as.context._audit_refusal")
+    def test_sync_websocket_refusal_is_audited_after_request_lease(self, audit_refusal):
+        from contextlib import contextmanager
+
+        from asgiref.sync import sync_to_async
+        from cya.view_as.context import guard_effect
+
+        lease_active = False
+        sent = []
+
+        @contextmanager
+        def request_lease():
+            nonlocal lease_active
+            lease_active = True
+            try:
+                yield
+            finally:
+                lease_active = False
+
+        def audit_after_lease(_frame, reason_code):
+            self.assertFalse(lease_active)
+            self.assertEqual(reason_code, "SYNC_WEBSOCKET_EFFECT")
+
+        audit_refusal.side_effect = audit_after_lease
+
+        def refusing_sync_work():
+            with request_lease():
+                with self.assertRaises(ViewAsRefused):
+                    guard_effect("SYNC_WEBSOCKET_EFFECT")
+
+        async def app(_scope, _receive, _send):
+            await sync_to_async(refusing_sync_work, thread_sensitive=True)()
+            await asyncio.Event().wait()
+
+        async def run():
+            async def send(message):
+                sent.append(message)
+
+            await ViewAsASGIMiddleware(app)(
+                {"type": "websocket", "cya_view_as_context": context()},
+                lambda: None,
+                send,
+            )
+
+        asyncio.run(run())
+
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 4403}])
+        audit_refusal.assert_called_once()
+
+    def test_external_websocket_task_cancellation_propagates(self):
+        async def run():
+            started = asyncio.Event()
+            cleaned = asyncio.Event()
+
+            async def app(_scope, _receive, _send):
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cleaned.set()
+
+            async def send(_message):
+                pass
+
+            task = asyncio.create_task(
+                ViewAsASGIMiddleware(app)(
+                    {"type": "websocket", "cya_view_as_context": context()},
+                    lambda: None,
+                    send,
+                )
+            )
+            await started.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertTrue(cleaned.is_set())
+
+        asyncio.run(run())
+
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
     def test_view_as_live_membership_requires_target_allowed_group(
@@ -531,6 +610,8 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 "SET SESSION TRANSACTION READ WRITE",
                 "START TRANSACTION READ WRITE",
                 "SET @@SESSION.tx_read_only = 0",
+                "/*!100000 SET SESSION TRANSACTION READ WRITE */",
+                "/*M!100100 SET @@SESSION.tx_read_only = 0 */",
                 "CREATE TEMPORARY TABLE view_as_rows (id INT)",
                 "INSERT INTO view_as_rows VALUES (1)",
                 "WITH rows_to_update AS (SELECT id FROM view_as_rows) "
@@ -557,7 +638,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertTrue(executed)
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
-            ["AGENCY_SESSION_CHANGE"] * 6 + ["AGENCY_STATE_WRITE"] * 13,
+            ["AGENCY_SESSION_CHANGE"] * 8 + ["AGENCY_STATE_WRITE"] * 13,
         )
 
     @mock.patch("cya.routing.audit.record_change")

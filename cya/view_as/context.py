@@ -56,6 +56,7 @@ class _Frame:
     allowed_networks: set = field(default_factory=set)
     pending_refusals: list = field(default_factory=list)
     audit_event: object = None
+    loop: object = None
 
 
 _FRAME = ContextVar("cya_view_as_frame", default=None)
@@ -143,6 +144,13 @@ def refuse(reason_code):
     # yields back to the ASGI boundary.
     if frame.request is not None:
         frame.pending_refusals.append(reason_code)
+        raise ViewAsRefused(reason_code)
+    if frame.scope is not None:
+        frame.pending_refusals.append(reason_code)
+        if frame.loop is None or frame.audit_event is None:
+            frame.audit_failed = True
+            raise ViewAsAuditUnavailable("WebSocket refusal audit watcher is unavailable")
+        frame.loop.call_soon_threadsafe(frame.audit_event.set)
         raise ViewAsRefused(reason_code)
     try:
         import asyncio

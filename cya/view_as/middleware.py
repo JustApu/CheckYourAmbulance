@@ -103,7 +103,9 @@ class ViewAsMiddleware:
                 ):
                     refuse("SESSION_WRITE")
             except ViewAsRefused:
-                response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
+                response = HttpResponse(
+                    "Action is unavailable while viewing as a user.", status=403
+                )
             except ViewAsAuditUnavailable:
                 response = HttpResponse("View-as access is unavailable.", status=503)
             except DatabaseError as error:
@@ -165,6 +167,7 @@ class ViewAsASGIMiddleware:
 
         with bind(context, scope=scope) as frame:
             frame.audit_event = asyncio.Event()
+            frame.loop = asyncio.get_running_loop()
             closed = False
 
             async def guarded_send(message):
@@ -203,6 +206,14 @@ class ViewAsASGIMiddleware:
             try:
                 await application_task
             except asyncio.CancelledError as error:
+                current_task = asyncio.current_task()
+                if current_task is not None and current_task.cancelling():
+                    application_task.cancel()
+                    audit_task.cancel()
+                    await asyncio.gather(
+                        application_task, audit_task, return_exceptions=True
+                    )
+                    raise
                 if not frame.denied:
                     unhandled_error = error
             except (ViewAsRefused, ViewAsAuditUnavailable):

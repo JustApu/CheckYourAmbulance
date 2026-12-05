@@ -294,24 +294,20 @@ def _refuse_in_async():
 
 def _view_as_read_only_execute(execute, sql, params, many, context):
     """Refuse database writes and changes that could weaken the read-only boundary."""
-    # A caller must not be able to turn off MariaDB's session/transaction read-only mode.
-    statement = sql.lstrip()
-    while statement:
-        if statement.startswith("/*"):
-            end = statement.find("*/", 2)
-            if end < 0:
-                break
-            statement = statement[end + 2 :].lstrip()
-            continue
-        if statement.startswith("#") or statement.startswith("-- "):
-            newline = statement.find("\n")
-            if newline < 0:
-                statement = ""
-            else:
-                statement = statement[newline + 1 :].lstrip()
-            continue
-        break
-    statement = re.sub(r"/\*.*?\*/|--[^\r\n]*|#[^\r\n]*", " ", statement, flags=re.DOTALL)
+    def unwrap_comment(match):
+        body = match.group(1)
+        if body is None:
+            return " "
+        body = body[1:] if body.startswith("!") else body[2:]
+        return re.sub(r"^\s*\d{5,6}\s*", "", body, count=1)
+
+    # MariaDB executes /*! ... */ and /*M! ... */ comments, so classify their SQL contents.
+    statement = re.sub(
+        r"/\*((?:!|[mM]!).*?)\*/|/\*.*?\*/|--[^\r\n]*|#[^\r\n]*",
+        unwrap_comment,
+        sql.lstrip(),
+        flags=re.DOTALL,
+    )
     command = statement.split(None, 1)[0].upper() if statement else ""
     requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
     has_multiple_statements = any(part.strip() for part in statement.split(";")[1:])
