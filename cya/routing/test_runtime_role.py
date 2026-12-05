@@ -41,7 +41,7 @@ from cya.routing.context import (
 from cya.routing.middleware import SESSION_AGENCY_KEY, AgencyMiddleware
 from cya.routing.models import Agency
 from tools.audit_grants import quote_sql_string
-from tools.audit_runtime_verify import check_runtime_connection
+from tools.audit_runtime_verify import ROUTING_RUNTIME_PRIVILEGES, check_runtime_connection
 
 HOST = "%"
 
@@ -537,7 +537,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 host=HOST,
                 stdout=io.StringIO(),
             )
-        self.assertEqual(len(self.grants()), 11)
+        # One grant per listed routing table, plus the account's USAGE.
+        self.assertEqual(len(self.grants()), len(ROUTING_RUNTIME_PRIVILEGES) + 1)
 
     def test_installing_refuses_an_account_with_other_powers_and_grants_nothing(self):
         self.sql(f"GRANT SELECT ON `{self.agency_database}`.`organization` TO {self.account}")

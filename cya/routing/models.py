@@ -563,7 +563,7 @@ class ContactTicketEntry(models.Model):
     created_at is when it was sent (REPLY_SENT) or entered. Deleting a ticket or the end of its
     retention period deletes every entry of the ticket.
 
-    REPLY_PENDING marks a reply being sent: it is committed, with an empty body, before the mail is
+    REPLY_PENDING marks a reply being sent: it is committed, with the reply's text, before the mail is
     handed to the server, and replaced by the REPLY_SENT entry when the send is recorded. One left
     behind means the send's outcome is unknown, so a retried form never sends a second copy.
     """

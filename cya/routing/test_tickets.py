@@ -522,8 +522,9 @@ class TicketActionTests(TicketCase):
         self.assertEqual(caught.exception.args[0], tickets.REPLY_NOT_ACCEPTED)
         failures = (
             smtplib.SMTPRecipientsRefused({EMAIL: (550, b"synthetic")}),
-            smtplib.SMTPServerDisconnected("synthetic"),
-            OSError("synthetic"),
+            smtplib.SMTPSenderRefused(550, b"synthetic", SUPPORT),
+            smtplib.SMTPDataError(554, b"synthetic"),
+            ConnectionRefusedError("synthetic"),
         )
         for failure in failures:
             with (
@@ -556,7 +557,7 @@ class TicketActionTests(TicketCase):
         self.assertEqual(caught.exception.args[0], tickets.REPLY_OUTCOME_UNKNOWN)
         self.assertEqual(len(mailer.sent), 1)
         (pending,) = self.entries()
-        self.assertEqual((pending.kind, pending.body), (ContactTicketEntry.REPLY_PENDING, ""))
+        self.assertEqual((pending.kind, pending.body), (ContactTicketEntry.REPLY_PENDING, TYPED))
         self.assertEqual(events(self.ticket, tickets.REPLY_SENT), [])
         page = self.client.get(reverse("system-admin-ticket", args=[str(self.ticket.pk)]))
         self.assertContains(page, "check the team mailbox")
@@ -567,6 +568,80 @@ class TicketActionTests(TicketCase):
         response = self.post("system-admin-ticket-delete")
         self.assertContains(response, "cannot be deleted", status_code=409)
         self.assertEqual(self.reload().message, MESSAGE)
+
+    def test_a_reply_whose_send_may_have_reached_the_server_is_never_sent_again(self):
+        # A lost connection or a timeout while waiting for the server's answer: it may have taken
+        # the message, so the pending entry stays and nothing is ever resent under that form.
+        for failure in (
+            smtplib.SMTPServerDisconnected("synthetic"),
+            TimeoutError("synthetic"),
+            OSError("synthetic"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                ticket = make_ticket()
+                operation_id = new_id()
+                sends = []
+
+                class AmbiguousMailer:
+                    def send(inner, _sends=sends, _failure=failure, **message):
+                        _sends.append(message)
+                        raise _failure
+
+                for _ in range(2):
+                    with self.assertRaises(tickets.TicketRefused) as caught:
+                        tickets.reply(
+                            str(ticket.pk),
+                            TYPED,
+                            actor_id=str(self.admin.pk),
+                            operation_id=operation_id,
+                            mailer=AmbiguousMailer(),
+                        )
+                    self.assertEqual(caught.exception.args[0], tickets.REPLY_OUTCOME_UNKNOWN)
+                self.assertEqual(len(sends), 1)
+                (pending,) = self.entries(ticket)
+                self.assertEqual(pending.kind, ContactTicketEntry.REPLY_PENDING)
+                self.assertEqual(events(ticket, tickets.REPLY_SENT), [])
+        with mock.patch(
+            "django.core.mail.EmailMessage.send",
+            side_effect=smtplib.SMTPServerDisconnected("synthetic"),
+        ):
+            response = self.post("system-admin-ticket-reply", {"text": TYPED})
+        self.assertContains(response, tickets.REPLY_OUTCOME_UNKNOWN, status_code=409)
+
+    def test_a_reused_operation_id_with_different_text_is_refused(self):
+        actor = {"actor_id": str(self.admin.pk)}
+        for action in (tickets.add_note, tickets.add_reply_received):
+            with self.subTest(action=action.__name__):
+                operation_id = new_id()
+                action(str(self.ticket.pk), TYPED, operation_id=operation_id, **actor)
+                action(str(self.ticket.pk), TYPED, operation_id=operation_id, **actor)
+                with self.assertRaises(tickets.TicketRefused) as caught:
+                    action(str(self.ticket.pk), "Other text", operation_id=operation_id, **actor)
+                self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        mailer = AcceptingMailer()
+        operation_id = new_id()
+        tickets.reply(str(self.ticket.pk), TYPED, operation_id=operation_id, mailer=mailer, **actor)
+        with self.assertRaises(tickets.TicketRefused) as caught:
+            tickets.reply(
+                str(self.ticket.pk), "Other text", operation_id=operation_id, mailer=mailer, **actor
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        self.assertEqual(len(mailer.sent), 1)
+        # The same while the outcome is unknown: a pending entry with other text is a conflict.
+        operation_id = new_id()
+        with (
+            mock.patch.object(tickets, "record_change", side_effect=DatabaseError("synthetic")),
+            self.assertRaises(DatabaseError),
+        ):
+            tickets.reply(
+                str(self.ticket.pk), TYPED, operation_id=operation_id, mailer=mailer, **actor
+            )
+        with self.assertRaises(tickets.TicketRefused) as caught:
+            tickets.reply(
+                str(self.ticket.pk), "Other text", operation_id=operation_id, mailer=mailer, **actor
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        self.assertEqual(len(mailer.sent), 2)
 
     def test_the_mail_is_handed_over_with_no_lock_held(self):
         seen = {}
@@ -997,6 +1072,7 @@ class TicketRetentionTests(RoutingAuditCleanup, TransactionTestCase):
             administrator=self.admin,
             created_at=timezone.now() - timedelta(hours=1),
         )
+        self.assertIn("expired=0", self.run_job("--dry-run"))
         self.run_job()
         self.assertEqual(self.reload(ticket).message, MESSAGE)
         ContactTicketEntry.objects.using(ROUTING_ALIAS).filter(

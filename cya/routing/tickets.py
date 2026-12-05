@@ -19,6 +19,8 @@ is the id, the received instant, the state and classification, and the events.
 
 import calendar
 import logging
+import smtplib
+import socket
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -27,6 +29,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
@@ -67,6 +70,20 @@ REPLY_SENDER_NOT_CONFIGURED = "REPLY_SENDER_NOT_CONFIGURED"
 REPLY_OUTCOME_UNKNOWN = "REPLY_OUTCOME_UNKNOWN"
 # A reply being sent this recently may still be in flight: the retention job leaves its ticket alone.
 REPLY_IN_FLIGHT = timedelta(days=1)
+# Failures that show the mail server did not take the reply: it refused the sender, a recipient or
+# the message, or no session was ever established. Any other failure (a lost connection or a
+# timeout while waiting for the server's answer) leaves the outcome unknown.
+DEFINITE_NOT_SENT = (
+    smtplib.SMTPRecipientsRefused,
+    smtplib.SMTPSenderRefused,
+    smtplib.SMTPDataError,
+    smtplib.SMTPConnectError,
+    smtplib.SMTPHeloError,
+    smtplib.SMTPAuthenticationError,
+    smtplib.SMTPNotSupportedError,
+    ConnectionRefusedError,
+    socket.gaierror,
+)
 RETENTION_KEYS = frozenset(key for key, _label in ContactRetention.KEYS)
 CLASSIFICATIONS = frozenset(key for key, _label in ContactTicket.CLASSIFICATIONS)
 
@@ -248,7 +265,27 @@ def _replayed(*, operation_id, actor, action, target, prior, new):
     return True
 
 
-def _ticket_action(ticket_id, *, actor_id, operation_id, action, new, check, change):
+def _same_entry(operation_id, text):
+    """A replay check: the operation's entry holds exactly this text. A different text under the
+    same operation id is a different request (operation_id_conflict); so is a replay whose entry
+    has since been removed with the ticket's content."""
+
+    def matches(_ticket):
+        body = (
+            ContactTicketEntry.objects.using(ROUTING_ALIAS)
+            .filter(pk=entry_id(operation_id))
+            .values_list("body", flat=True)
+            .first()
+        )
+        if body != text:
+            raise TicketRefused("operation_id_conflict")
+
+    return matches
+
+
+def _ticket_action(
+    ticket_id, *, actor_id, operation_id, action, new, check, change, replay_check=None
+):
     """Run one console action on one ticket in one routing transaction.
 
     check(ticket) raises TicketRefused when the action is not permitted now; change(ticket, now)
@@ -269,6 +306,8 @@ def _ticket_action(ticket_id, *, actor_id, operation_id, action, new, check, cha
             prior=prior,
             new=new,
         ):
+            if replay_check is not None:
+                replay_check(ticket)
             return ticket
         if ticket.content_removed_at is not None:
             raise TicketRefused("ticket_content_removed")
@@ -377,6 +416,7 @@ def add_note(ticket_id, text, *, actor_id, operation_id):
         new={"entry_id": entry_id(operation_id)},
         check=_no_check,
         change=change,
+        replay_check=_same_entry(operation_id, text),
     )
 
 
@@ -398,6 +438,7 @@ def add_reply_received(ticket_id, text, *, actor_id, operation_id):
         new={"entry_id": entry_id(operation_id), "state": ContactTicket.OPEN},
         check=_not_closed,
         change=change,
+        replay_check=_same_entry(operation_id, text),
     )
 
 
@@ -490,6 +531,10 @@ def delete(ticket_id, *, actor_id, operation_id):
     )
 
 
+class ReplyNotAccepted(RuntimeError):
+    """The mail backend reported that it did not send the reply."""
+
+
 class Mailer:
     """The app host's outgoing mail (DEP-13): Django's configured email backend, which production
     points at the local sending-only MTA. send() returns only when the server accepted the
@@ -505,7 +550,7 @@ class Mailer:
             fail_silently=False
         )
         if sent != 1:
-            raise RuntimeError("the mail server did not accept the reply")
+            raise ReplyNotAccepted("the mail server did not accept the reply")
 
 
 def reply(ticket_id, text, *, actor_id, operation_id, mailer=None):
@@ -515,13 +560,17 @@ def reply(ticket_id, text, *, actor_id, operation_id, mailer=None):
     server is talking:
     1. Under the administrator's and the ticket's locks, check the request and commit a
        REPLY_PENDING entry for this operation id.
-    2. Hand the mail to the server, holding no lock. If it is not accepted, the pending entry is
-       removed, nothing is recorded as sent, and TicketRefused carries REPLY_NOT_ACCEPTED.
+    2. Hand the mail to the server, holding no lock. If the server definitely did not take it
+       (DEFINITE_NOT_SENT), the pending entry is removed, nothing is recorded as sent, and
+       TicketRefused carries REPLY_NOT_ACCEPTED. If the outcome is unknown (a lost connection or a
+       timeout while waiting for its answer), the pending entry stays and TicketRefused carries
+       REPLY_OUTCOME_UNKNOWN.
     3. Under the ticket's lock, replace the pending entry with the REPLY_SENT entry and record the
        event.
-    A retried form (same operation id) is answered from its event once step 3 has committed. If a
-    pending entry is still there (the send's outcome is unknown, for example because step 3 failed),
-    it is refused with REPLY_OUTCOME_UNKNOWN and nothing is sent.
+    A retried form (same operation id and text) is answered from its event once step 3 has
+    committed. If a pending entry is still there (the send's outcome is unknown, or step 3 failed),
+    it is refused with REPLY_OUTCOME_UNKNOWN and nothing is sent. The same operation id with other
+    text is refused as operation_id_conflict.
     """
     operation_id = _operation(operation_id)
     text = _typed(text, "invalid_text")
@@ -541,8 +590,17 @@ def reply(ticket_id, text, *, actor_id, operation_id, mailer=None):
             prior=_snapshot(ticket),
             new=new,
         ):
+            _same_entry(operation_id, text)(ticket)
             return ticket
-        if ContactTicketEntry.objects.using(ROUTING_ALIAS).filter(pk=pending_id).exists():
+        pending_text = (
+            ContactTicketEntry.objects.using(ROUTING_ALIAS)
+            .filter(pk=pending_id)
+            .values_list("body", flat=True)
+            .first()
+        )
+        if pending_text is not None:
+            if pending_text != text:
+                raise TicketRefused("operation_id_conflict")
             raise TicketRefused(REPLY_OUTCOME_UNKNOWN)
         if ticket.content_removed_at is not None:
             raise TicketRefused("ticket_content_removed")
@@ -552,7 +610,7 @@ def reply(ticket_id, text, *, actor_id, operation_id, mailer=None):
         _entry(
             ticket,
             ContactTicketEntry.REPLY_PENDING,
-            "",
+            text,
             actor_id,
             operation_id,
             timezone.now(),
@@ -561,13 +619,18 @@ def reply(ticket_id, text, *, actor_id, operation_id, mailer=None):
         to = ticket.sender_email
     try:
         mailer.send(to=to, subject=reply_subject(target[1]), body=text, from_email=sender)
-    except Exception as error:
+    except ViewAsRefused:
+        _forget_pending(pending_id)  # refused before any mail was handed over
+        raise
+    except (*DEFINITE_NOT_SENT, ReplyNotAccepted) as error:
         _forget_pending(pending_id)
-        if isinstance(error, ViewAsRefused):
-            raise
         # Only the failure's type is logged: no address or server reply is kept or shown.
         logger.warning("contact ticket reply not accepted (%s)", type(error).__name__)
         raise TicketRefused(REPLY_NOT_ACCEPTED) from None
+    except Exception as error:
+        # The server may have taken it: keep the pending entry, so no retry sends it again.
+        logger.warning("contact ticket reply outcome unknown (%s)", type(error).__name__)
+        raise TicketRefused(REPLY_OUTCOME_UNKNOWN) from None
     with transaction.atomic(using=ROUTING_ALIAS):
         ticket = _locked_ticket(target[1])
         pending = (
@@ -690,6 +753,7 @@ def expired_tickets(*, now=None):
     candidates = (
         ContactTicket.objects.using(ROUTING_ALIAS)
         .filter(content_removed_at__isnull=True, last_event_at__lte=cutoff)
+        .exclude(Exists(_reply_in_flight(now).filter(ticket=OuterRef("pk"))))
         .order_by("last_event_at", "id")
         .values_list("pk", "classification", "last_event_at")
     )
@@ -698,6 +762,13 @@ def expired_tickets(*, now=None):
         for pk, classification, last_event_at in candidates.iterator(chunk_size=500)
         if _past_retention(last_event_at, _period(periods, classification), now)
     ]
+
+
+def _reply_in_flight(now):
+    """Pending replies recent enough that their send may still be under way."""
+    return ContactTicketEntry.objects.using(ROUTING_ALIAS).filter(
+        kind=ContactTicketEntry.REPLY_PENDING, created_at__gt=now - REPLY_IN_FLIGHT
+    )
 
 
 def _locked_period(classification):
@@ -739,13 +810,7 @@ def remove_expired(*, now=None, dry_run=False):
                 or not _past_retention(
                     ticket.last_event_at, _locked_period(ticket.classification), now
                 )
-                or ContactTicketEntry.objects.using(ROUTING_ALIAS)
-                .filter(
-                    ticket=ticket,
-                    kind=ContactTicketEntry.REPLY_PENDING,
-                    created_at__gt=now - REPLY_IN_FLIGHT,
-                )
-                .exists()
+                or _reply_in_flight(now).filter(ticket=ticket).exists()
             ):
                 continue
             prior = _snapshot(ticket)

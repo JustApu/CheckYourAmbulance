@@ -23,6 +23,7 @@ from django.db.models import Q
 from django.db.models.functions import Substr
 from django.http import HttpResponseRedirect, JsonResponse
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.views.decorators.cache import never_cache
@@ -410,7 +411,7 @@ def _action(request, ticket_id, run, *, form=None):
     if not _canonical_uuid(ticket_id) or not _canonical_uuid(operation_id):
         return _render_ticket(request, ticket_id, error="invalid_operation", status=400, form=form)
     try:
-        run(actor_id=str(request.cya_system_admin.pk), operation_id=operation_id)
+        ticket = run(actor_id=str(request.cya_system_admin.pk), operation_id=operation_id)
     except tickets.TicketRefused as exc:
         code = exc.args[0]
         status = STATUS.get(code, 502 if code == tickets.REPLY_NOT_ACCEPTED else 409)
@@ -419,7 +420,8 @@ def _action(request, ticket_id, run, *, form=None):
         correlation_id = new_id()
         _log_failure("contact ticket action unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(f"{HOME}{ticket_id}/")
+    # The redirect names the stored ticket's own id, never the request's text.
+    return HttpResponseRedirect(reverse("system-admin-ticket", args=[str(ticket.pk)]))
 
 
 @never_cache
