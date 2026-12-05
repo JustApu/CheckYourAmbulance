@@ -1,6 +1,6 @@
 # /etc/systemd/system/cya-journal-retention.service (root, 0644)
 #
-# Issue #339: no journal entry older than 90 days on a NOC-run mail host.
+# Issue #339: no journal entry older than 90 days on a CheckYour-run mail host.
 # journald rotates only when it writes and vacuums only archived files, so a quiet
 # host could keep old entries in its active file. This forces a rotation, then
 # removes archived files past 87 days. Run daily by cya-journal-retention.timer.
