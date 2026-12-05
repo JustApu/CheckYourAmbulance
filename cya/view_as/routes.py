@@ -209,7 +209,8 @@ ROUTES_WITHOUT_SUCCESS_FIXTURES = frozenset(
 # These routes are the target user's readable application surface. URL methods other than GET
 # and HEAD are refused by ViewAsMiddleware. The refused routes cover downloads, authentication
 # and administration boundaries, write-only APIs, and other people's account/contact data.
-READABLE_ROUTE_NAMES = frozenset(
+# Candidates without valid fixture rows are withheld until the test reaches their page paths.
+READABLE_ROUTE_CANDIDATES = frozenset(
     {
         "web-manifest",
         "brand-icon",
@@ -277,7 +278,8 @@ READABLE_ROUTE_NAMES = frozenset(
         "sign-in-status",
         "vehicle-live-updates",
     }
-) - ROUTES_WITHOUT_SUCCESS_FIXTURES
+)
+READABLE_ROUTE_NAMES = READABLE_ROUTE_CANDIDATES - ROUTES_WITHOUT_SUCCESS_FIXTURES
 
 _ROUTE_MARKS = {name: READABLE for name in READABLE_ROUTE_NAMES}
 for name in sorted((URL_ROUTE_NAMES | WEBSOCKET_ROUTE_NAMES) - READABLE_ROUTE_NAMES):
