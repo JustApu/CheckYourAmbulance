@@ -14,7 +14,10 @@ These are the paths that send them:
   user active or inactive);
 - recheck, agency: recheck_agency, for any path that changes an agency's routing state. None
   changes an active agency's state today; such a path must call it.
-A connection also closes itself at the access's end instant, and checks again before each send.
+A connection also closes itself at the access's end instant, checks again before each send, and
+checks again every CYA_VIEW_AS_LIVE_RECHECK_SECONDS with nothing pending. Channels may drop a group
+message without an error (a recipient over capacity), so these messages make the close immediate
+when delivered, and that periodic check bounds it when one is lost.
 """
 
 import logging

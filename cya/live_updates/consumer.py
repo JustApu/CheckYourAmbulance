@@ -246,11 +246,14 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
 
     async def _reauthorize_periodically(self):
         while True:
-            await asyncio.sleep(settings.CYA_LIVE_AUTH_RECHECK_SECONDS)
             if getattr(self, "view_as", None) is not None:
+                # Channels may drop a group message silently (a recipient over capacity), so a
+                # view-as connection does not rely on the close message alone (TEN-15).
+                await asyncio.sleep(settings.CYA_VIEW_AS_LIVE_RECHECK_SECONDS)
                 if not await self._view_as_still_valid():
                     return
                 continue
+            await asyncio.sleep(settings.CYA_LIVE_AUTH_RECHECK_SECONDS)
             try:
                 valid = await socket_access_still_valid(
                     self.agency, self.user_id, self.organization_id, self.vehicle_id, self.auth_time

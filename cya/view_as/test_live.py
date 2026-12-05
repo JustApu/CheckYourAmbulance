@@ -9,6 +9,7 @@ import asyncio
 import io
 import uuid
 from datetime import timedelta
+from unittest import mock
 
 from asgiref.sync import sync_to_async
 from asgiref.testing import ApplicationCommunicator
@@ -18,6 +19,7 @@ from channels.sessions import SessionMiddlewareStack
 from django.conf import settings
 from django.core.management import call_command
 from django.db import transaction
+from django.test import override_settings
 from django.utils import timezone
 
 from cya.accounts.models import User
@@ -179,3 +181,20 @@ class ViewAsLiveTests(ViewAsCase):
             )
 
         self.run_socket(stale_update)
+
+    @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
+    def test_a_lost_close_message_still_closes_within_the_recheck_interval(self):
+        # Channels may drop a group message silently; simulate every message being lost.
+        access = self.open_view_as()
+        end = sync_to_async(troubleshoot.end_access)
+        with mock.patch("cya.view_as.closing._send"):
+            self.run_socket(
+                lambda: end(str(access.pk), administrator_id=str(self.admin.pk)), wait=4
+            )
+
+    @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
+    def test_a_lost_recheck_message_still_closes_within_the_recheck_interval(self):
+        self.open_view_as()
+        deactivate = sync_to_async(commands.set_user_active)
+        with mock.patch("cya.view_as.closing._send"):
+            self.run_socket(lambda: deactivate(active=False, **self.command_context()), wait=4)
