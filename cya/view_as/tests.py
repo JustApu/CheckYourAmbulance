@@ -189,7 +189,9 @@ class ViewAsMiddlewareTests(SimpleTestCase):
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
     def test_session_flush_is_refused_before_it_can_delete(self, _atomic, record_change):
         request = self.request()
-        response = ViewAsMiddleware(lambda current_request: current_request.session.flush())(request)
+        response = ViewAsMiddleware(
+            lambda current_request: current_request.session.flush()
+        )(request)
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(request.session, {"existing": "value"})
@@ -519,15 +521,30 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 "SET SESSION TRANSACTION READ WRITE",
                 "START TRANSACTION READ WRITE",
                 "SET @@SESSION.tx_read_only = 0",
+                "CREATE TEMPORARY TABLE view_as_rows (id INT)",
+                "INSERT INTO view_as_rows VALUES (1)",
+                "WITH rows_to_update AS (SELECT id FROM view_as_rows) "
+                "UPDATE view_as_rows SET id = 2",
+                "ALTER TABLE agency_state ADD COLUMN changed INT",
+                "SELECT 1 INTO OUTFILE '/tmp/view-as-dump'",
+                "SELECT GET_LOCK('view-as-lock', 0)",
+                "EXPLAIN ANALYZE UPDATE agency_state SET changed = 1",
+                "USE cyaa00000000000000000000000000000000",
+                "SET GLOBAL transaction_read_only = 0",
+                "SET PASSWORD = 'synthetic-password'",
+                "SET ROLE agency_writer",
+                "START SLAVE",
+                "KILL 99999",
             ):
                 with self.subTest(statement=statement), self.assertRaises(ViewAsRefused):
                     _view_as_read_only_execute(execute, statement, None, False, None)
             _view_as_read_only_execute(execute, "SET NAMES utf8mb4", None, False, None)
+            _view_as_read_only_execute(execute, "SELECT id FROM agency_state", None, False, None)
 
         self.assertTrue(executed)
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
-            ["AGENCY_SESSION_CHANGE"] * 3,
+            ["AGENCY_SESSION_CHANGE"] * 6 + ["AGENCY_STATE_WRITE"] * 10,
         )
 
     @mock.patch("cya.routing.audit.record_change")

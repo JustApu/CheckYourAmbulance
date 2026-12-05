@@ -286,7 +286,7 @@ def _refuse_in_async():
 
 
 def _view_as_read_only_execute(execute, sql, params, many, context):
-    """Guard session changes and audit MariaDB read-only violations."""
+    """Refuse database writes and changes that could weaken the read-only boundary."""
     # A caller must not be able to turn off MariaDB's session/transaction read-only mode.
     statement = sql.lstrip()
     while statement:
@@ -307,16 +307,78 @@ def _view_as_read_only_execute(execute, sql, params, many, context):
     statement = re.sub(r"/\*.*?\*/|--[^\r\n]*|#[^\r\n]*", " ", statement, flags=re.DOTALL)
     command = statement.split(None, 1)[0].upper() if statement else ""
     requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
-    changes_read_only = bool(
+    writes_agency_state = command in {
+        "ALTER",
+        "ANALYZE",
+        "CHANGE",
+        "CALL",
+        "CHECK",
+        "CREATE",
+        "DELETE",
+        "DROP",
+        "DO",
+        "FLUSH",
+        "GRANT",
+        "HANDLER",
+        "INSERT",
+        "INSTALL",
+        "KILL",
+        "LOAD",
+        "LOCK",
+        "OPTIMIZE",
+        "PURGE",
+        "RENAME",
+        "REPAIR",
+        "REPLACE",
+        "RESET",
+        "REVOKE",
+        "SHUTDOWN",
+        "STOP",
+        "TRUNCATE",
+        "UNINSTALL",
+        "UNLOCK",
+        "UPDATE",
+        "USE",
+        "XA",
+    } or (
+        command == "WITH"
+        and re.search(r"\b(?:DELETE|INSERT|REPLACE|UPDATE)\b", statement, re.IGNORECASE)
+    ) or (
+        command == "SELECT"
+        and re.search(
+            r"\b(?:INTO\s+(?:OUTFILE|DUMPFILE)|FOR\s+UPDATE|"
+            r"GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS)\b",
+            statement,
+            re.IGNORECASE,
+        )
+    ) or (
+        command == "EXPLAIN"
+        and re.search(
+            r"\b(?:ANALYZE|CALL|DELETE|INSERT|REPLACE|UPDATE)\b",
+            statement,
+            re.IGNORECASE,
+        )
+    ) or (
+        command == "START"
+        and not re.match(r"START\s+TRANSACTION\b", statement, re.IGNORECASE)
+    )
+    changes_session_policy = bool(
         (requests_read_write and command in {"SET", "START"})
         or (
             command == "SET"
             and re.search(
-                r"\b(?:transaction_read_only|tx_read_only)\b", statement, re.IGNORECASE
+                r"\b(?:GLOBAL|PASSWORD|PERSIST(?:_ONLY)?|ROLE|"
+                r"transaction_read_only|tx_read_only)\b",
+                statement,
+                re.IGNORECASE,
             )
         )
     )
-    if changes_read_only:
+    if writes_agency_state:
+        from cya.view_as.context import guard_effect
+
+        guard_effect("AGENCY_STATE_WRITE")
+    if changes_session_policy:
         from cya.view_as.context import guard_effect
 
         guard_effect("AGENCY_SESSION_CHANGE")
