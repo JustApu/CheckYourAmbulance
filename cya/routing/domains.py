@@ -249,9 +249,7 @@ def remove_domain(domain_id, *, actor_id, operation_id):
     with transaction.atomic(using=ROUTING_ALIAS):
         actor_id = _active_actor(actor_id)
         prior_event = (
-            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
-            .filter(operation_id=operation_id)
-            .first()
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
         )
         if prior_event is not None:
             if (
@@ -303,17 +301,13 @@ def set_host_alert_relay_agency(agency_id, *, actor_id, operation_id):
         )
         if agency is None:
             raise DomainChangeRefused("agency_not_active")
-        selection = (
-            HostAlertRelayAgency.objects.using(ROUTING_ALIAS).select_for_update().first()
-        )
+        selection = HostAlertRelayAgency.objects.using(ROUTING_ALIAS).select_for_update().first()
         prior = {"agency_id": str(selection.agency_id)} if selection else None
         new = {"agency_id": agency_id}
 
         def apply():
             if selection is None:
-                HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(
-                    id=1, agency_id=agency_id
-                )
+                HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency_id=agency_id)
             else:
                 selection.agency_id = agency_id
                 selection.save(update_fields=("agency",), using=ROUTING_ALIAS)
@@ -341,9 +335,10 @@ def verified_agency_for_domain(domain):
         domain = normalize_domain(domain)
     except DomainChangeRefused:
         return None
-    return (
+    row = (
         AgencyDomain.objects.using(ROUTING_ALIAS)
         .filter(domain=domain, verified_at__isnull=False, agency__state=Agency.ACTIVE)
         .select_related("agency")
         .first()
     )
+    return row.agency if row else None

@@ -26,7 +26,9 @@ class Command(BaseCommand):
     help = "Write the outgoing-mail relay host copy (root-owned, mode 0600) for host alerts."
 
     def add_arguments(self, parser):
-        parser.add_argument("--organization", help="Deprecated check against the routing selection.")
+        parser.add_argument(
+            "--organization", help="Deprecated check against the routing selection."
+        )
         parser.add_argument("--output", required=True)
 
     def handle(self, *args, output, organization=None, **options):
@@ -41,7 +43,9 @@ class Command(BaseCommand):
         agency = selection.agency
         agency_id = str(agency.pk)
         if organization is not None and organization != agency_id:
-            raise CommandError("--organization does not match the routing selection; nothing written")
+            raise CommandError(
+                "--organization does not match the routing selection; nothing written"
+            )
         if agency.state != Agency.ACTIVE:
             raise CommandError("the designated organization is not active; nothing written")
         try:

@@ -114,6 +114,9 @@ class HostAlertRelayAgency(models.Model):
             models.CheckConstraint(condition=models.Q(id=1), name="routing_host_relay_singleton")
         ]
 
+    def __str__(self):
+        return f"host alert relay agency: {self.agency_id}"
+
 
 class AppendOnly(RuntimeError):
     """An append-only routing row cannot be changed or deleted (the triggers refuse it too)."""

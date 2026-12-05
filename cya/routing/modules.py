@@ -17,9 +17,7 @@ def module_is_subscribed(module_key):
     in this release, so unknown or future module keys fail closed.
     """
     return (
-        isinstance(module_key, str)
-        and selected() is not None
-        and module_key in ALWAYS_SUBSCRIBED
+        isinstance(module_key, str) and selected() is not None and module_key in ALWAYS_SUBSCRIBED
     )
 
 

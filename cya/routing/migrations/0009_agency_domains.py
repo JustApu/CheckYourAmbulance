@@ -44,9 +44,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "domain",
-                    models.CharField(
-                        db_collation="ascii_bin", max_length=253, unique=True
-                    ),
+                    models.CharField(db_collation="ascii_bin", max_length=253, unique=True),
                 ),
                 ("verification_token", models.CharField(max_length=64)),
                 ("verified_at", models.DateTimeField(blank=True, null=True)),

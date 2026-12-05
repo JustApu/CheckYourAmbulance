@@ -60,11 +60,11 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.admin = make_admin()
         self.agency = make_agency()
 
-    def add(self, domain="ems.example.test", **kwargs):
+    def add(self, domain="ems.example.test", *, actor_id=None, **kwargs):
         return domains.add_domain(
             domain,
             agency_id=str(self.agency.pk),
-            actor_id=str(self.admin.pk),
+            actor_id=actor_id or str(self.admin.pk),
             operation_id=new_id(),
             **kwargs,
         )
@@ -174,9 +174,7 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
             operation_id=new_id(),
             resolver=StubTXTResolver(value),
         )
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(
-            state=Agency.SUSPENDED
-        )
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.SUSPENDED)
         self.assertIsNone(domains.verified_agency_for_domain(row.domain))
 
     def test_verification_refuses_reuse_of_an_operation_id_for_a_different_change(self):
@@ -216,12 +214,8 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
     def test_domain_removal_is_audited_and_identical_retry_is_idempotent(self):
         row = self.add()
         operation_id = new_id()
-        domains.remove_domain(
-            str(row.pk), actor_id=str(self.admin.pk), operation_id=operation_id
-        )
-        domains.remove_domain(
-            str(row.pk), actor_id=str(self.admin.pk), operation_id=operation_id
-        )
+        domains.remove_domain(str(row.pk), actor_id=str(self.admin.pk), operation_id=operation_id)
+        domains.remove_domain(str(row.pk), actor_id=str(self.admin.pk), operation_id=operation_id)
         self.assertFalse(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
         self.assertEqual(len(self.events("AGENCY_DOMAIN_REMOVED")), 1)
         self.assertEqual(self.outboxes().count(), 2)
