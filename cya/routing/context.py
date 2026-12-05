@@ -24,6 +24,7 @@ Rules (issue #363, plan revision 3):
 
 import asyncio
 import copy
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -285,7 +286,40 @@ def _refuse_in_async():
 
 
 def _view_as_read_only_execute(execute, sql, params, many, context):
-    """Audit a MariaDB read-only violation before application code can catch it."""
+    """Guard session changes and audit MariaDB read-only violations."""
+    # A caller must not be able to turn off MariaDB's session/transaction read-only mode.
+    statement = sql.lstrip()
+    while statement:
+        if statement.startswith("/*"):
+            end = statement.find("*/", 2)
+            if end < 0:
+                break
+            statement = statement[end + 2 :].lstrip()
+            continue
+        if statement.startswith("#") or statement.startswith("-- "):
+            newline = statement.find("\n")
+            if newline < 0:
+                statement = ""
+            else:
+                statement = statement[newline + 1 :].lstrip()
+            continue
+        break
+    statement = re.sub(r"/\*.*?\*/|--[^\r\n]*|#[^\r\n]*", " ", statement, flags=re.DOTALL)
+    command = statement.split(None, 1)[0].upper() if statement else ""
+    requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
+    changes_read_only = bool(
+        (requests_read_write and command in {"SET", "START"})
+        or (
+            command == "SET"
+            and re.search(
+                r"\b(?:transaction_read_only|tx_read_only)\b", statement, re.IGNORECASE
+            )
+        )
+    )
+    if changes_read_only:
+        from cya.view_as.context import guard_effect
+
+        guard_effect("AGENCY_SESSION_CHANGE")
     try:
         return execute(sql, params, many, context)
     except Exception as error:

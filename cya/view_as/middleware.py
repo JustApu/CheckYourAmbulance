@@ -9,6 +9,7 @@ from django.http import HttpResponse
 from cya.view_as.context import (
     ViewAsAuditUnavailable,
     ViewAsRefused,
+    audit_pending_refusals,
     bind,
     refuse,
 )
@@ -39,6 +40,12 @@ class ReadOnlySession(Mapping):
 
     def __getitem__(self, key):
         return deepcopy(self._session[key])
+
+    def __setitem__(self, _key, _value):
+        refuse("SESSION_WRITE")
+
+    def __delitem__(self, _key):
+        refuse("SESSION_WRITE")
 
     def __iter__(self):
         return iter(self._session)
@@ -101,21 +108,34 @@ class ViewAsMiddleware:
                 response = HttpResponse("View-as access is unavailable.", status=503)
             except DatabaseError as error:
                 if not _read_only_write(error):
-                    raise
-                try:
-                    refuse("AGENCY_STATE_WRITE")
-                except ViewAsRefused:
+                    if not frame.denied:
+                        raise
                     response = HttpResponse(
                         "Action is unavailable while viewing as a user.", status=403
                     )
-                except ViewAsAuditUnavailable:
-                    response = HttpResponse("View-as access is unavailable.", status=503)
+                else:
+                    try:
+                        refuse("AGENCY_STATE_WRITE")
+                    except ViewAsRefused:
+                        response = HttpResponse(
+                            "Action is unavailable while viewing as a user.", status=403
+                        )
+                    except ViewAsAuditUnavailable:
+                        response = HttpResponse("View-as access is unavailable.", status=503)
+            except Exception:
+                if not frame.denied:
+                    raise
+                response = HttpResponse(
+                    "Action is unavailable while viewing as a user.", status=403
+                )
             finally:
                 if session is not None:
                     request.session = session
                     session.clear()
                     session.update(saved_session)
                     session.modified = session_modified
+
+            audit_pending_refusals(frame)
 
             # A lower layer may catch an exception. A recorded denial still invalidates the page.
             if frame.audit_failed:
@@ -135,40 +155,69 @@ class ViewAsASGIMiddleware:
         context = scope.get("cya_view_as_context")
         if context is None or scope.get("type") != "websocket":
             return await self.app(scope, receive, send)
-        # Each connection task gets an isolated ContextVar token. WebSocket access resolution
-        # supplies the context in a later view-as integration issue.
+        # Each connection task gets an isolated ContextVar token. The resolver added by #417
+        # must run outside this middleware but inside SessionMiddlewareStack.
+        import asyncio
+
         from asgiref.sync import sync_to_async
 
-        from cya.view_as.context import _audit_refusal
+        from cya.view_as.context import audit_pending_refusals
 
         with bind(context, scope=scope) as frame:
+            frame.audit_event = asyncio.Event()
             closed = False
 
             async def guarded_send(message):
                 nonlocal closed
-                if frame.denied and message.get("type") != "websocket.close":
+                if frame.denied:
                     return
                 if message.get("type") == "websocket.close":
                     closed = True
                 await send(message)
 
+            application_task = asyncio.create_task(
+                self.app(scope, receive, guarded_send)
+            )
+
+            async def audit_denial():
+                nonlocal closed
+                try:
+                    while True:
+                        await frame.audit_event.wait()
+                        frame.audit_event.clear()
+                        await sync_to_async(audit_pending_refusals, thread_sensitive=True)(frame)
+                        if frame.pending_refusals:
+                            continue
+                        if frame.denied:
+                            if not closed:
+                                code = 1011 if frame.audit_failed else 4403
+                                await send({"type": "websocket.close", "code": code})
+                                closed = True
+                            return
+                finally:
+                    if not application_task.done():
+                        application_task.cancel()
+
+            audit_task = asyncio.create_task(audit_denial())
             unhandled_error = None
             try:
-                await self.app(scope, receive, guarded_send)
+                await application_task
+            except asyncio.CancelledError as error:
+                if not frame.denied:
+                    unhandled_error = error
             except (ViewAsRefused, ViewAsAuditUnavailable):
                 pass
             except BaseException as error:
                 unhandled_error = error
 
-            for reason_code in frame.pending_refusals:
+            if frame.denied:
+                frame.audit_event.set()
+                await audit_task
+            else:
+                audit_task.cancel()
                 try:
-                    await sync_to_async(_audit_refusal, thread_sensitive=True)(frame, reason_code)
-                except ViewAsAuditUnavailable:
-                    break
-            frame.pending_refusals.clear()
-
-            if frame.denied and not closed:
-                code = 1011 if frame.audit_failed else 4403
-                await send({"type": "websocket.close", "code": code})
+                    await audit_task
+                except asyncio.CancelledError:
+                    pass
             if unhandled_error is not None:
                 raise unhandled_error

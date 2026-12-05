@@ -18,14 +18,16 @@ def _application():
     from cya.live_updates.routing import websocket_urlpatterns
     from cya.view_as.middleware import ViewAsASGIMiddleware
 
-    return ViewAsASGIMiddleware(ProtocolTypeRouter(
+    return ProtocolTypeRouter(
         {
             "http": http_application,
             "websocket": AllowedHostsOriginValidator(
-                SessionMiddlewareStack(URLRouter(websocket_urlpatterns))
+                SessionMiddlewareStack(
+                    ViewAsASGIMiddleware(URLRouter(websocket_urlpatterns))
+                )
             ),
         }
-    ))
+    )
 
 
 application = _application()

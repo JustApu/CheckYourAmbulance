@@ -5,6 +5,7 @@ import io
 import os
 import socket
 import tempfile
+from urllib.parse import urlsplit
 
 _installed = False
 
@@ -32,6 +33,41 @@ def _database_hosts():
     return hosts
 
 
+def _infrastructure_targets():
+    """The agency/routing databases and configured same-host shared store endpoints."""
+    from django.conf import settings
+
+    from cya.core.shared_store import validated
+
+    targets = _database_hosts()
+    url = getattr(settings, "CYA_SHARED_STORE_URL", "")
+    store = validated(url, getattr(settings, "CYA_SHARED_STORE_PASSWORD", ""))
+    if store is not None:
+        try:
+            parts = urlsplit(store[0])
+            if parts.scheme == "redis" and parts.hostname:
+                targets.add((parts.hostname.lower(), str(parts.port or 6379)))
+        except ValueError:
+            pass
+    return targets
+
+
+def _shared_store_unix_path():
+    from django.conf import settings
+
+    from cya.core.shared_store import validated
+
+    url = getattr(settings, "CYA_SHARED_STORE_URL", "")
+    store = validated(url, getattr(settings, "CYA_SHARED_STORE_PASSWORD", ""))
+    if store is None:
+        return None
+    try:
+        parts = urlsplit(store[0])
+    except ValueError:
+        return None
+    return parts.path if parts.scheme == "unix" else None
+
+
 def _frame():
     from cya.view_as.context import current_frame
 
@@ -56,6 +92,8 @@ def install():
     os_mkdir = os.mkdir
     os_makedirs = os.makedirs
     os_rmdir = os.rmdir
+    os_fdopen = os.fdopen
+    file_io = io.FileIO
     socket_sendto = socket.socket.sendto
     getaddrinfo = socket.getaddrinfo
     gethostbyname = socket.gethostbyname
@@ -81,6 +119,17 @@ def install():
         if _active() and writable_mode(mode):
             _refuse("FILE_WRITE")
         return open_io(file, mode, *args, **kwargs)
+
+    def guarded_fdopen(fd, mode="r", *args, **kwargs):
+        if _active() and writable_mode(mode):
+            _refuse("FILE_WRITE")
+        return os_fdopen(fd, mode, *args, **kwargs)
+
+    class GuardedFileIO(file_io):
+        def __init__(self, file, mode="r", closefd=True, opener=None):
+            if _active() and writable_mode(mode):
+                _refuse("FILE_WRITE")
+            super().__init__(file, mode, closefd, opener)
 
     def guarded_os_open(path, flags, *args, **kwargs):
         write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
@@ -110,11 +159,11 @@ def install():
         return create
 
     def database_target(host, port):
-        return (str(host).strip("[]").lower(), str(port)) in _database_hosts()
+        return (str(host).strip("[]").lower(), str(port)) in _infrastructure_targets()
 
     def database_host(host):
         normalized = str(host).strip("[]").lower()
-        return normalized in {item[0] for item in _database_hosts()}
+        return normalized in {item[0] for item in _infrastructure_targets()}
 
     def guarded_getaddrinfo(host, port, *args, **kwargs):
         frame = _frame()
@@ -123,8 +172,13 @@ def install():
         if not database_host(host):
             _refuse("OUTBOUND_NETWORK")
         results = getaddrinfo(host, port, *args, **kwargs)
-        configured_ports = {item[1] for item in _database_hosts()}
-        for family, _kind, _proto, _canonname, address in results:
+        normalized_host = str(host).strip("[]").lower()
+        configured_ports = {
+            configured_port
+            for configured_host, configured_port in _infrastructure_targets()
+            if configured_host == normalized_host
+        }
+        for _family, _kind, _proto, _canonname, address in results:
             if len(address) > 1 and str(address[1]) in configured_ports:
                 frame.allowed_networks.add((str(address[0]).strip("[]").lower(), str(address[1])))
         return results
@@ -135,7 +189,13 @@ def install():
             _refuse("OUTBOUND_NETWORK")
         address = gethostbyname(host)
         if frame is not None:
-            frame.allowed_networks.update((address, port) for _host, port in _database_hosts())
+            normalized_host = str(host).strip("[]").lower()
+            ports = {
+                port
+                for configured_host, port in _infrastructure_targets()
+                if configured_host == normalized_host
+            }
+            frame.allowed_networks.update((address, port) for port in ports)
         return address
 
     def guarded_gethostbyname_ex(host):
@@ -144,8 +204,14 @@ def install():
             _refuse("OUTBOUND_NETWORK")
         result = gethostbyname_ex(host)
         if frame is not None:
+            normalized_host = str(host).strip("[]").lower()
+            ports = {
+                port
+                for configured_host, port in _infrastructure_targets()
+                if configured_host == normalized_host
+            }
             frame.allowed_networks.update(
-                (address, port) for address in result[2] for _host, port in _database_hosts()
+                (address, port) for address in result[2] for port in ports
             )
         return result
 
@@ -161,13 +227,16 @@ def install():
 
     def guarded_create_connection(address, *args, **kwargs):
         host, port = address[:2]
-        if _active() and not database_target(host, port) and (str(host).lower(), str(port)) not in _frame().allowed_networks:
+        target = (str(host).lower(), str(port))
+        if _active() and not database_target(host, port) and target not in _frame().allowed_networks:
             _refuse("OUTBOUND_NETWORK")
         return create_connection(address, *args, **kwargs)
 
     def guarded_connect(sock, address):
         frame = _frame()
         if frame is not None:
+            if address == _shared_store_unix_path():
+                return socket_connect(sock, address)
             if not isinstance(address, tuple) or len(address) < 2:
                 _refuse("OUTBOUND_NETWORK")
             host, port = address[:2]
@@ -179,10 +248,13 @@ def install():
     def guarded_connect_ex(sock, address):
         frame = _frame()
         if frame is not None:
+            if address == _shared_store_unix_path():
+                return socket_connect_ex(sock, address)
             if not isinstance(address, tuple) or len(address) < 2:
                 _refuse("OUTBOUND_NETWORK")
             host, port = address[:2]
-            if (str(host).strip("[]").lower(), str(port)) not in frame.allowed_networks and not database_target(host, port):
+            target = (str(host).strip("[]").lower(), str(port))
+            if target not in frame.allowed_networks and not database_target(host, port):
                 _refuse("OUTBOUND_NETWORK")
         return socket_connect_ex(sock, address)
 
@@ -193,13 +265,16 @@ def install():
             if address is None or len(address) < 2:
                 _refuse("OUTBOUND_NETWORK")
             host, port = address[:2]
-            if (str(host).strip("[]").lower(), str(port)) not in frame.allowed_networks and not database_target(host, port):
+            target = (str(host).strip("[]").lower(), str(port))
+            if target not in frame.allowed_networks and not database_target(host, port):
                 _refuse("OUTBOUND_NETWORK")
         return socket_sendto(sock, data, *args)
 
     builtins.open = guarded_open
     io.open = guarded_io_open
+    io.FileIO = GuardedFileIO
     os.open = guarded_os_open
+    os.fdopen = guarded_fdopen
     os.write = guarded_os_write
     os.unlink = guarded_file_mutation(os_unlink)
     os.remove = guarded_file_mutation(os_remove)
@@ -209,6 +284,27 @@ def install():
     os.mkdir = guarded_file_mutation(os_mkdir)
     os.makedirs = guarded_file_mutation(os_makedirs)
     os.rmdir = guarded_file_mutation(os_rmdir)
+    # Cover less common file mutation primitives too; otherwise a handler can bypass the
+    # open/remove/rename hooks with descriptor writes, metadata changes, or hard links.
+    for name in (
+        "writev",
+        "pwrite",
+        "pwritev",
+        "ftruncate",
+        "fchmod",
+        "chmod",
+        "chown",
+        "lchown",
+        "link",
+        "symlink",
+        "utime",
+        "mkfifo",
+        "mknod",
+        "chflags",
+    ):
+        function = getattr(os, name, None)
+        if function is not None:
+            setattr(os, name, guarded_file_mutation(function))
     tempfile.NamedTemporaryFile = guarded_temp(named_temporary_file)
     tempfile.TemporaryFile = guarded_temp(temporary_file)
     tempfile.SpooledTemporaryFile = guarded_temp(spooled_temporary_file)

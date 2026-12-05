@@ -1,9 +1,9 @@
 """Request-scoped context for a system administrator viewing as an agency user (TEN-15)."""
 
+import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-import uuid
 from uuid import uuid4
 
 
@@ -17,10 +17,10 @@ class ViewAsContext:
     agency_id: str
 
     def __post_init__(self):
-        for field in ("access_id", "administrator_id", "target_user_id", "agency_id"):
-            value = getattr(self, field)
+        for field_name in ("access_id", "administrator_id", "target_user_id", "agency_id"):
+            value = getattr(self, field_name)
             if not isinstance(value, str) or str(uuid.UUID(value)) != value:
-                raise ValueError(f"{field} must be a canonical UUID")
+                raise ValueError(f"{field_name} must be a canonical UUID")
 
 
 def from_access(access, administrator_id):
@@ -55,6 +55,7 @@ class _Frame:
     audit_failed: bool = False
     allowed_networks: set = field(default_factory=set)
     pending_refusals: list = field(default_factory=list)
+    audit_event: object = None
 
 
 _FRAME = ContextVar("cya_view_as_frame", default=None)
@@ -108,8 +109,20 @@ def route_name(frame=None):
         name = getattr(match, "view_name", None)
         if name:
             return str(name)[:200]
+    elif request is not None:
+        try:
+            from django.urls import Resolver404, resolve
+
+            match = resolve(request.path_info)
+        except Resolver404:
+            match = None
+        if match is not None and getattr(match, "view_name", None):
+            return str(match.view_name)[:200]
     scope = frame.scope
     if scope is not None:
+        name = scope.get("cya_view_as_route_name") or scope.get("cya_route_name")
+        if name:
+            return str(name)[:200]
         route = scope.get("url_route", {})
         name = route.get("url_name") or route.get("view_name")
         if name:
@@ -120,11 +133,17 @@ def route_name(frame=None):
 
 
 def refuse(reason_code):
-    """Audit a refused side effect as the administrator, then raise unconditionally."""
+    """Queue an HTTP/WebSocket audit or immediately audit an isolated sync refusal, then raise."""
     frame = current_frame()
     if frame is None:
         return
     frame.denied = True
+    # HTTP requests audit after the view stack unwinds, outside AgencyMiddleware's routing
+    # lease transaction. WebSocket tasks likewise defer sync ORM work until their event loop
+    # yields back to the ASGI boundary.
+    if frame.request is not None:
+        frame.pending_refusals.append(reason_code)
+        raise ViewAsRefused(reason_code)
     try:
         import asyncio
 
@@ -133,6 +152,8 @@ def refuse(reason_code):
         pass
     else:
         frame.pending_refusals.append(reason_code)
+        if frame.audit_event is not None:
+            frame.audit_event.set()
         raise ViewAsRefused(reason_code)
     _audit_refusal(frame, reason_code)
     raise ViewAsRefused(reason_code)
@@ -166,6 +187,16 @@ def _audit_refusal(frame, reason_code):
     except Exception as error:
         frame.audit_failed = True
         raise ViewAsAuditUnavailable("view-as refusal audit failed") from error
+
+
+def audit_pending_refusals(frame):
+    """Persist queued refusals after the request/connection stack has unwound."""
+    pending, frame.pending_refusals = frame.pending_refusals, []
+    for reason_code in pending:
+        try:
+            _audit_refusal(frame, reason_code)
+        except ViewAsAuditUnavailable:
+            break
 
 
 def guard_effect(reason_code):

@@ -1,4 +1,6 @@
 import asyncio
+import io
+import os
 import socket
 import tempfile
 import uuid
@@ -79,6 +81,92 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(kwargs["action"], "VIEW_AS_DENIED")
         self.assertEqual(kwargs["reason_code"], "METHOD_NOT_READ_ONLY")
         self.assertEqual(kwargs["new"]["access_id"], request.cya_view_as_context.access_id)
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_session_item_mutations_are_refused_and_audited(self, _atomic, record_change):
+        from cya.view_as.middleware import ReadOnlySession
+
+        with bind(context()):
+            session = ReadOnlySession(Session({"existing": "value"}))
+            with self.assertRaises(ViewAsRefused):
+                session["new"] = "value"
+            with self.assertRaises(ViewAsRefused):
+                del session["existing"]
+
+        self.assertEqual(
+            [call.kwargs["reason_code"] for call in record_change.call_args_list],
+            ["SESSION_WRITE", "SESSION_WRITE"],
+        )
+
+    @mock.patch("django.urls.resolve", return_value=SimpleNamespace(view_name="admin:overview"))
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_early_http_refusal_resolves_route_name(self, _atomic, record_change, _resolve):
+        request = self.request("POST")
+        request.resolver_match = None
+        response = ViewAsMiddleware(lambda _request: HttpResponse("unreachable"))(request)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(record_change.call_args.kwargs["new"]["route_name"], "admin:overview")
+
+    @mock.patch("cya.view_as.context._audit_refusal")
+    def test_http_async_refusal_is_audited_after_application_unwinds(self, audit_refusal):
+        from cya.view_as.context import guard_effect
+
+        inside_application = False
+
+        async def refuse_in_async_task():
+            guard_effect("ASYNC_HTTP_EFFECT")
+
+        def application(_request):
+            nonlocal inside_application
+            inside_application = True
+            try:
+                with self.assertRaises(ViewAsRefused):
+                    asyncio.run(refuse_in_async_task())
+            finally:
+                inside_application = False
+            return HttpResponse("caught refusal")
+
+        def assert_outside_application(frame, reason_code):
+            self.assertFalse(inside_application)
+            self.assertEqual(reason_code, "ASYNC_HTTP_EFFECT")
+
+        audit_refusal.side_effect = assert_outside_application
+        response = ViewAsMiddleware(application)(self.request())
+        self.assertEqual(response.status_code, 403)
+        audit_refusal.assert_called_once()
+
+    @mock.patch("cya.view_as.context._audit_refusal")
+    def test_http_refusal_audit_runs_after_request_lease_unwinds(self, audit_refusal):
+        from contextlib import contextmanager
+
+        from cya.view_as.context import guard_effect
+
+        lease_active = False
+
+        @contextmanager
+        def request_lease():
+            nonlocal lease_active
+            lease_active = True
+            try:
+                yield
+            finally:
+                lease_active = False
+
+        def application(_request):
+            with request_lease():
+                guard_effect("LEASED_HTTP_EFFECT")
+
+        def assert_after_lease(frame, reason_code):
+            self.assertFalse(lease_active)
+            self.assertEqual(reason_code, "LEASED_HTTP_EFFECT")
+
+        audit_refusal.side_effect = assert_after_lease
+        response = ViewAsMiddleware(application)(self.request())
+        self.assertEqual(response.status_code, 403)
+        audit_refusal.assert_called_once()
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
@@ -218,7 +306,11 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 sent.append(message)
 
             await ViewAsASGIMiddleware(app)(
-                {"type": "websocket", "cya_view_as_context": context()},
+                {
+                    "type": "websocket",
+                    "cya_view_as_context": context(),
+                    "cya_view_as_route_name": "vehicle-live",
+                },
                 lambda: None,
                 send,
             )
@@ -229,6 +321,99 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertTrue(called)
         self.assertIsNone(current())
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
+        self.assertEqual(record_change.call_args.kwargs["new"]["route_name"], "vehicle-live")
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_websocket_refusal_is_audited_and_closes_before_consumer_returns(
+        self, _atomic, record_change
+    ):
+        sent = []
+
+        async def app(_scope, _receive, send):
+            from cya.view_as.context import guard_effect
+
+            try:
+                guard_effect("CHANNEL_LAYER_WRITE")
+            except ViewAsRefused:
+                pass
+            await asyncio.Event().wait()
+
+        async def run():
+            async def send(message):
+                sent.append(message)
+
+            await ViewAsASGIMiddleware(app)(
+                {"type": "websocket", "cya_view_as_context": context()},
+                lambda: None,
+                send,
+            )
+
+        asyncio.run(run())
+
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 4403}])
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_view_as_live_membership_requires_target_allowed_group(
+        self, _atomic, record_change
+    ):
+        from cya.view_as.live import subscribe, unsubscribe
+
+        sent = []
+        channel_layer = SimpleNamespace(
+            group_add=mock.AsyncMock(), group_discard=mock.AsyncMock()
+        )
+        view_context = context()
+        scope = {
+            "type": "websocket",
+            "cya_view_as_context": view_context,
+            "cya_view_as_groups": {"vehicle.allowed"},
+            "cya_view_as_route_name": "vehicle-live",
+        }
+
+        async def app(_scope, _receive, send):
+            await subscribe(scope, channel_layer, "vehicle.allowed", "channel")
+            await unsubscribe(scope, channel_layer, "vehicle.allowed", "channel")
+            with self.assertRaises(ViewAsRefused):
+                await subscribe(scope, channel_layer, "vehicle.forbidden", "channel")
+            await asyncio.Event().wait()
+
+        async def run():
+            async def send(message):
+                sent.append(message)
+
+            await ViewAsASGIMiddleware(app)(scope, lambda: None, send)
+
+        asyncio.run(run())
+
+        channel_layer.group_add.assert_awaited_once_with("vehicle.allowed", "channel")
+        channel_layer.group_discard.assert_awaited_once_with("vehicle.allowed", "channel")
+        self.assertEqual(sent, [{"type": "websocket.close", "code": 4403}])
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
+
+    def test_configured_shared_store_is_an_internal_network_target(self):
+        from cya.view_as.effects import _infrastructure_targets, _shared_store_unix_path
+        from django.core.exceptions import ImproperlyConfigured
+
+        with self.settings(
+            CYA_SHARED_STORE_URL="redis://127.0.0.1:6381/0",
+            CYA_SHARED_STORE_PASSWORD="secret",
+        ):
+            self.assertIn(("127.0.0.1", "6381"), _infrastructure_targets())
+            self.assertIsNone(_shared_store_unix_path())
+        with self.settings(
+            CYA_SHARED_STORE_URL="unix:///run/cya/redis.sock",
+            CYA_SHARED_STORE_PASSWORD="secret",
+        ):
+            self.assertEqual(_shared_store_unix_path(), "/run/cya/redis.sock")
+        with self.settings(
+            CYA_SHARED_STORE_URL="redis://store.example.org:6379/0",
+            CYA_SHARED_STORE_PASSWORD="secret",
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                _infrastructure_targets()
 
     def test_agency_context_forces_a_new_read_only_connection(self):
         from unittest.mock import MagicMock
@@ -278,6 +463,71 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             ["FILE_WRITE", "TEMP_FILE_WRITE"],
+        )
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_descriptor_and_metadata_file_mutations_are_refused(self, _atomic, record_change):
+        attempts = [
+            ("writev", (-1, [])),
+            ("pwrite", (-1, b"x", 0)),
+            ("ftruncate", (-1, 0)),
+            ("fchmod", (-1, 0o600)),
+            ("chmod", ("view-as-path", 0o600)),
+            ("link", ("view-as-source", "view-as-link")),
+            ("symlink", ("view-as-target", "view-as-link")),
+            ("utime", ("view-as-path", None)),
+        ]
+        with bind(context()):
+            for name, args in attempts:
+                if hasattr(os, name):
+                    with self.subTest(operation=name), self.assertRaises(ViewAsRefused):
+                        getattr(os, name)(*args)
+
+        self.assertEqual(
+            [call.kwargs["reason_code"] for call in record_change.call_args_list],
+            ["FILE_WRITE"] * sum(hasattr(os, name) for name, _args in attempts),
+        )
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_file_io_and_fd_open_writes_are_refused(self, _atomic, record_change):
+        with bind(context()):
+            with self.assertRaises(ViewAsRefused):
+                io.FileIO("view-as-path", "w")
+            with self.assertRaises(ViewAsRefused):
+                os.fdopen(-1, "w")
+
+        self.assertEqual(
+            [call.kwargs["reason_code"] for call in record_change.call_args_list],
+            ["FILE_WRITE", "FILE_WRITE"],
+        )
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_sql_cannot_disable_agency_read_only_mode(self, _atomic, record_change):
+        from cya.routing.context import _view_as_read_only_execute
+
+        executed = False
+
+        def execute(*_args):
+            nonlocal executed
+            executed = True
+
+        with bind(context()):
+            for statement in (
+                "SET SESSION TRANSACTION READ WRITE",
+                "START TRANSACTION READ WRITE",
+                "SET @@SESSION.tx_read_only = 0",
+            ):
+                with self.subTest(statement=statement), self.assertRaises(ViewAsRefused):
+                    _view_as_read_only_execute(execute, statement, None, False, None)
+            _view_as_read_only_execute(execute, "SET NAMES utf8mb4", None, False, None)
+
+        self.assertTrue(executed)
+        self.assertEqual(
+            [call.kwargs["reason_code"] for call in record_change.call_args_list],
+            ["AGENCY_SESSION_CHANGE"] * 3,
         )
 
     @mock.patch("cya.routing.audit.record_change")

@@ -25,6 +25,7 @@ from cya.live_updates.auth import (
 )
 from cya.live_updates.events import EVENT_KINDS
 from cya.live_updates.groups import session_group, vehicle_group
+from cya.view_as import live as view_as_live
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,9 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             return
         self.reserved = True
         try:
-            await self.channel_layer.group_add(self.group_name, self.channel_name)
+            await view_as_live.subscribe(
+                self.scope, self.channel_layer, self.group_name, self.channel_name
+            )
             self.joined = True
             if self.session_id is not None and await session_participant(
                 self.agency, self.user_id, self.organization_id, self.vehicle_id, self.session_id
@@ -107,7 +110,9 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
                 self.session_group = session_group(
                     self.agency.agency_id, self.organization_id, self.session_id
                 )
-                await self.channel_layer.group_add(self.session_group, self.channel_name)
+                await view_as_live.subscribe(
+                    self.scope, self.channel_layer, self.session_group, self.channel_name
+                )
             await self.accept()
             await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})
             self.auth_task = asyncio.create_task(self._reauthorize_periodically())
@@ -126,9 +131,16 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             self.auth_task = None
         if getattr(self, "joined", False):
             try:
-                await self.channel_layer.group_discard(self.group_name, self.channel_name)
+                await view_as_live.unsubscribe(
+                    self.scope, self.channel_layer, self.group_name, self.channel_name
+                )
                 if getattr(self, "session_group", None) is not None:
-                    await self.channel_layer.group_discard(self.session_group, self.channel_name)
+                    await view_as_live.unsubscribe(
+                        self.scope,
+                        self.channel_layer,
+                        self.session_group,
+                        self.channel_name,
+                    )
             except Exception as error:
                 logger.error("live group cleanup failed (%s)", type(error).__name__)
             self.joined = False
