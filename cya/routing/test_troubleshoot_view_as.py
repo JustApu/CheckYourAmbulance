@@ -160,7 +160,7 @@ class ViewAsOpenTests(ViewAsCase):
             (
                 "crew0@example.test",
                 "AGENCY_NOT_CURRENT",
-                {"applied_migrations": [["cya_accounts", "0001_initial"]]},
+                {"applied_migrations": [["cya_accounts", "0001_initial"]], "schema_generation": 7},
                 None,
             ),
             ("crew0@example.test", "TROUBLESHOOT_ACCESS_ALREADY_OPEN", None, "CONFIGURATION"),
@@ -173,7 +173,9 @@ class ViewAsOpenTests(ViewAsCase):
                 try:
                     self.assert_refused(email, code)
                 finally:
-                    agencies.update(state=Agency.ACTIVE, applied_migrations=current)
+                    agencies.update(
+                        state=Agency.ACTIVE, applied_migrations=current, schema_generation=0
+                    )
                     if earlier is not None:
                         troubleshoot.end_access(earlier.pk, administrator_id=str(self.admin.pk))
         self.assertEqual(len(self.events(troubleshoot.OPENED, "DENIED")), len(cases))
