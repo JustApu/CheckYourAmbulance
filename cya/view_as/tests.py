@@ -624,6 +624,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 "SELECT 1; UPDATE agency_state SET changed = 1",
                 "SELECT '--x'; UPDATE agency_state SET changed = 1",
                 "SELECT '#'; UPDATE agency_state SET changed = 1",
+                "SELECT `x\\`; UPDATE agency_state SET changed = 1",
                 "EXPLAIN ANALYZE UPDATE agency_state SET changed = 1",
                 "USE cyaa00000000000000000000000000000000",
                 "SET GLOBAL transaction_read_only = 0",
@@ -642,7 +643,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertTrue(executed)
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
-            ["AGENCY_SESSION_CHANGE"] * 8 + ["AGENCY_STATE_WRITE"] * 15,
+            ["AGENCY_SESSION_CHANGE"] * 8 + ["AGENCY_STATE_WRITE"] * 16,
         )
 
     @mock.patch("cya.routing.audit.record_change")
@@ -698,4 +699,3 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             [reason for _attempt, reason in attempts],
         )
-
