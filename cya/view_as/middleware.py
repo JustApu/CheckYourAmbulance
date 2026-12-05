@@ -102,6 +102,12 @@ class ViewAsMiddleware:
                 if not route_is_readable(route_name(frame)):
                     refuse("ROUTE_NOT_READABLE")
                 response = self.get_response(request)
+                disposition = response.get("Content-Disposition", "").partition(";")[0]
+                if disposition.strip().lower() == "attachment":
+                    try:
+                        response.close()
+                    finally:
+                        refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
                 if session is not None and (
                     dict(session) != saved_session or session.modified != session_modified
                 ):
