@@ -333,4 +333,3 @@ def install():
     socket.socket.connect_ex = guarded_connect_ex
     socket.socket.sendto = guarded_sendto
     _installed = True
-

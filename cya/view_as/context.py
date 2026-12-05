@@ -211,4 +211,3 @@ def guard_effect(reason_code):
     """Refuse and audit an effect only while a view-as request/connection is active."""
     if current_frame() is not None:
         refuse(reason_code)
-

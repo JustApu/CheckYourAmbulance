@@ -228,4 +228,3 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
 
     async def _send_json(self, value):
         await self.send(text_data=json.dumps(value, ensure_ascii=True, separators=(",", ":")))
-
