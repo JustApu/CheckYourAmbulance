@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from tools.audit_enforcement import (
     APPEND_ONLY,
+    IDENTITY_RUNTIME_PRIVILEGES,
     INSERT_ONLY_HEADERS,
     MUTABLE,
     VERSIONED,
@@ -46,7 +47,32 @@ def runtime_grants(
 
 
 # Granted individually by the audit grant command (identity anchors have narrower grants).
-IDENTITY_TABLES = frozenset({"organization", "user"})
+IDENTITY_TABLES = frozenset(IDENTITY_RUNTIME_PRIVILEGES)
+
+PRIVILEGE_ORDER = ("SELECT", "INSERT", "UPDATE", "DELETE")
+
+
+def privilege_sql(privileges) -> str:
+    """The privilege list of a GRANT; a column privilege "UPDATE(col)" becomes UPDATE (`col`)."""
+
+    def order(privilege):
+        return PRIVILEGE_ORDER.index(privilege.partition("(")[0]), privilege
+
+    parts = []
+    for privilege in sorted(privileges, key=order):
+        name, _, column = privilege.partition("(")
+        parts.append(f"{name} ({quote_identifier(column[:-1])})" if column else name)
+    return ", ".join(parts)
+
+
+def identity_table_grants(*, database: str, username: str, host: str) -> list[str]:
+    """Grants on the identity anchors: exactly IDENTITY_RUNTIME_PRIVILEGES."""
+    account = quote_sql_string(username) + "@" + quote_sql_string(host)
+    db = quote_identifier(database)
+    return [
+        f"GRANT {privilege_sql(privileges)} ON {db}.{quote_identifier(table)} TO {account}"
+        for table, privileges in sorted(IDENTITY_RUNTIME_PRIVILEGES.items())
+    ]
 
 
 def feature_table_grants(

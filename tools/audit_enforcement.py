@@ -43,6 +43,16 @@ ROUTING_MUTABLE = frozenset(
 # Session and deficiency state live in their projections, so the runtime cannot UPDATE a header.
 INSERT_ONLY_HEADERS = frozenset({"inspection_session", "deficiency"})
 
+# The identity anchors' runtime privileges, exactly (SPEC 17.7 item 1). They are granted on their
+# own, not as M tables. The runtime reads its organization row and may change only the
+# organization's auto-enrollment setting, which its Administrators turn on or off (SPEC 9.0.0
+# TEN-6; issue #365): a column privilege, written "UPDATE(auto_enroll)". It reads, creates and
+# updates users; the identity guard keeps a user's identity fixed once set.
+IDENTITY_RUNTIME_PRIVILEGES = {
+    "organization": frozenset({"SELECT", "UPDATE(auto_enroll)"}),
+    "user": frozenset({"SELECT", "INSERT", "UPDATE"}),
+}
+
 # M headers also protect id and organization_id, and any creation facts.
 IMMUTABLE_HEADERS = {
     "user": ("idp_issuer", "idp_subject"),

@@ -288,7 +288,8 @@ class NavigationTests(ShellTestCase):
             key: re.findall(r'<span class="admin-card-title">([^<]+)</span>', body)
             for key, _, body in groups
         }
-        self.assertEqual(titles["people"], ["Role administration"])
+        # Issue #365: accounts are added before roles are given.
+        self.assertEqual(titles["people"], ["Accounts", "Role administration"])
         self.assertEqual(
             titles["vehicles"],
             ["Vehicles", "Compartments and systems", "Checklist templates", "Vehicle files"],

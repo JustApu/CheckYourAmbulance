@@ -53,6 +53,12 @@ ADMINISTRATION_LINKS = (
         None,
     ),
     (
+        "administration-accounts",
+        "Accounts",
+        "add or import accounts on the agency's domains, and turn auto-enrollment on or off.",
+        "create_import_user_accounts",
+    ),
+    (
         "vehicle-admin-list",
         "Vehicles",
         "add, search, rename, deactivate, reactivate and duplicate vehicles.",
@@ -130,7 +136,12 @@ ADMINISTRATION_LINKS = (
 # The landing page's groups, in order, and each group's pages in task order (issue #194):
 # people, then a vehicle's setup, then kits, then settings for the whole system.
 ADMINISTRATION_GROUPS = (
-    ("people", "People", "Who can do what.", ("administration-roles",)),
+    (
+        "people",
+        "People",
+        "Who can sign in, and who can do what.",
+        ("administration-accounts", "administration-roles"),
+    ),
     (
         "vehicles",
         "Vehicles",

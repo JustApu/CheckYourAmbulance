@@ -33,6 +33,41 @@ These rules were checked on 2026-10-20 against Google's [OpenID Connect document
 
 There is no password login (AUTH-5, OQ-13). `POST /auth/logout/` (CSRF-protected) ends the agency session.
 
+## Agency accounts and auto-enrollment (TEN-6, issue #365)
+
+An agency Administrator manages who can sign in on **Administration → Accounts**
+(`/administration/accounts/`; SPEC §3.3: only Administrators, and a refused attempt is audited).
+The page lists the agency's verified domains, and the active accounts that have not signed in yet.
+The rules are in `cya/accounts/administration.py`.
+
+- **Add an account** (email, optional name) or **import accounts** from a CSV file: one account
+  per row, the email and then, optionally, the name; a first row starting with `email` is a
+  header. At most 500 accounts and 256 KB per file.
+- **One request, one audited command** (`USER_ACCOUNTS_CREATE`): every listed account is created,
+  or none.
+  - Each email must be on one of the agency's **verified domains**, the same check sign-in makes.
+    Otherwise the request is refused, the page lists the addresses, and the refusal is audited
+    with reason `EMAIL_DOMAIN_NOT_VERIFIED`.
+  - An email is also refused (`EMAIL_IN_USE`) when sign-in would refuse it as ambiguous: an
+    active account bound to someone has it, or an unbound account (active or not) has it. An
+    inactive bound account does not block, so a reused address is retired by deactivating the
+    old account and adding a new one.
+  - A malformed request (an invalid address, a name with a line break, a duplicate row, a bad
+    file) is refused before the command runs and changes nothing.
+- **A created account is unbound.** It holds the email and name given, and its first verified
+  sign-in with that email binds it (step 4 above). It starts with **Crew only**, granted under
+  the Administrator's command receipt, so the role history shows who added it; other roles are
+  given on the role page. The audit log has one row per account (target the user) and one for
+  the request; it does not copy the emails.
+- **Auto-enrollment** is off for every agency until an Administrator turns it on, on the same
+  page (`AUTO_ENROLLMENT_SET`, audited with the value before and after; asking for the current
+  value is refused as `NO_CHANGE`). When it is on, a first sign-in with no matching account
+  creates one with Crew only (AUTH-6).
+- **Grants:** the agency's runtime account may update `organization.auto_enroll` and no other
+  column of that row (`tools.audit_enforcement.IDENTITY_RUNTIME_PRIVILEGES`). After the release,
+  rerun `audit_runtime_grants` for each agency (see the
+  [deployment runbook](deployment-runbook.md)).
+
 ## Separate system-administrator mode (TEN-8, issue #366)
 
 System administrators start at `/system-admin/sign-in/` and return to
@@ -146,6 +181,12 @@ synthetic providers; the durable integration is described in the
 - **Token checks:** `cya/tests/test_google_tokens.py` covers every check above with synthetic RSA keys, including tokens signed by another key, `alg=none` and HS256 key confusion.
 - **Full flow:** `cya/tests/test_signin_flow.py` runs on the MariaDB test database. It covers provisioning, refusals, code replay, cookie flags, rollback when a collaborator fails, revocation and CSRF on sign-out.
 - **Agency domain, binding and auto-enrollment:** `cya/tests/test_agency_signin.py` covers TEN-5 and TEN-6: both domains must match a verified domain of an active agency (refusals recorded in the routing database), first binding, duplicate and reused addresses, a changed email, inactive accounts, auto-enrollment off and on, and a callback with no agency selected.
+- **Accounts and auto-enrollment:** `cya/tests/test_account_administration.py` covers the
+  Accounts page: adding and importing accounts, refusals for other domains and ambiguous
+  addresses (audited), malformed requests, replay, the Administrator-only rule, binding a created
+  account at sign-in, and turning auto-enrollment on and off. The column grant is covered by
+  `tests/test_audit_runtime_verify.py`, `tests/test_audit_grants.py` and, with a disposable DBA,
+  `cya/tests/test_audit_runtime_db.py`.
 - **System administrators:** `cya/routing/test_admin_signin.py` covers separate-domain verification, one-time invite binding, later issuer/subject matching, refusal and successful sign-in auditing, sign-out auditing (including no administrator session), per-request deactivation, first bootstrap, operator recovery attribution and last-admin protection.
 - **Database rules:** `cya/tests/test_accounts_db.py` covers the identity-immutability triggers and the setup command.
 - **AC-22 scenario:** bound in `cya/accounts/scenario_steps.py`.
