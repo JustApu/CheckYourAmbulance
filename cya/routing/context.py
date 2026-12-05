@@ -284,6 +284,18 @@ def _refuse_in_async():
     )
 
 
+def _view_as_read_only_execute(execute, sql, params, many, context):
+    """Audit a MariaDB read-only violation before application code can catch it."""
+    try:
+        return execute(sql, params, many, context)
+    except Exception as error:
+        if error.args and error.args[0] == 1792:
+            from cya.view_as.context import guard_effect
+
+            guard_effect("AGENCY_STATE_WRITE")
+        raise
+
+
 @contextmanager
 def use_agency(agency_id, database_name=None, *, read_only=False):
     """Run the block against the agency's database; restore the previous connection afterwards.
@@ -329,7 +341,11 @@ def use_agency(agency_id, database_name=None, *, read_only=False):
     connections[DEFAULT_DB_ALIAS] = connection
     token = _selected.set(selection)
     try:
-        yield selection
+        if view_as is None:
+            yield selection
+        else:
+            with connection.execute_wrapper(_view_as_read_only_execute):
+                yield selection
     finally:
         _selected.reset(token)
         try:

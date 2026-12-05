@@ -122,6 +122,32 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "AGENCY_STATE_WRITE")
 
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_read_only_write_remains_denied_if_the_view_catches_it(
+        self, _atomic, record_change
+    ):
+        from cya.routing.context import _view_as_read_only_execute
+
+        request = self.request()
+
+        def application(_request):
+            def fail_write(*_args):
+                raise DatabaseError(1792, "read only")
+
+            try:
+                _view_as_read_only_execute(
+                    fail_write, "UPDATE", None, False, None
+                )
+            except ViewAsRefused:
+                pass
+            return HttpResponse("view caught the write failure")
+
+        response = ViewAsMiddleware(application)(request)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "AGENCY_STATE_WRITE")
+
     @mock.patch("cya.routing.audit.record_change", side_effect=RuntimeError("offline"))
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
     def test_audit_failure_fails_closed_and_context_is_cleared(self, _atomic, _record_change):
