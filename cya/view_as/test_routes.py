@@ -528,8 +528,13 @@ class ReadableRouteViewAsTests(ScopeCase):
                             ),
                             f"{role}/{route_name}: refusal audit event/outbox mismatch",
                         )
+                        # A page the target role may not open is refused as it would be for
+                        # the target (NOT_PERMITTED, 403); that is a refused read, not an effect.
+                        allowed_reasons = {"AGENCY_STATE_WRITE"}
+                        if response.status_code == 403:
+                            allowed_reasons.add("NOT_PERMITTED")
                         self.assertEqual(
-                            {reason for reason, _snapshot in new_denials} - {"AGENCY_STATE_WRITE"},
+                            {reason for reason, _snapshot in new_denials} - allowed_reasons,
                             set(),
                             f"{role}/{route_name} triggered a guarded effect",
                         )
