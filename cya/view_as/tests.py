@@ -10,6 +10,7 @@ from django.db import DatabaseError
 from django.http import HttpRequest, HttpResponse
 from django.test import SimpleTestCase
 
+from cya.core.middleware import HeadAsGetMiddleware
 from cya.view_as.context import ViewAsContext, ViewAsRefused, bind, current, from_access
 from cya.view_as.effects import install
 from cya.view_as.middleware import ViewAsASGIMiddleware, ViewAsMiddleware
@@ -137,6 +138,23 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         )
 
         self.assertEqual(response.content, b"True")
+        self.assertIsNone(current())
+
+    def test_head_is_safe_get_and_context_is_cleared(self):
+        request = self.request("HEAD")
+        methods = []
+
+        def view(current_request):
+            methods.append(current_request.method)
+            self.assertIsNotNone(current())
+            return HttpResponse("page")
+
+        response = HeadAsGetMiddleware(ViewAsMiddleware(view))(request)
+
+        self.assertEqual(methods, ["GET"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(request.method, "HEAD")
         self.assertIsNone(current())
 
     def test_context_is_cleared_when_application_raises(self):
