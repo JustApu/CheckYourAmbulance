@@ -68,6 +68,10 @@ def _shared_store_unix_path():
     return parts.path if parts.scheme == "unix" else None
 
 
+def _network_target(host, port):
+    return str(host).strip("[]").lower(), str(port)
+
+
 def _frame():
     from cya.view_as.context import current_frame
 
@@ -125,7 +129,15 @@ def install():
             _refuse("FILE_WRITE")
         return os_fdopen(fd, mode, *args, **kwargs)
 
-    class GuardedFileIO(file_io):
+    # Keep objects returned by ordinary open() recognizable as io.FileIO instances.
+    class GuardedFileIOMeta(type(file_io)):
+        def __instancecheck__(cls, instance):
+            return isinstance(instance, file_io)
+
+        def __subclasscheck__(cls, subclass):
+            return issubclass(subclass, file_io)
+
+    class GuardedFileIO(file_io, metaclass=GuardedFileIOMeta):
         def __init__(self, file, mode="r", closefd=True, opener=None):
             if _active() and writable_mode(mode):
                 _refuse("FILE_WRITE")
@@ -227,7 +239,7 @@ def install():
 
     def guarded_create_connection(address, *args, **kwargs):
         host, port = address[:2]
-        target = (str(host).lower(), str(port))
+        target = _network_target(host, port)
         if _active() and not database_target(host, port) and target not in _frame().allowed_networks:
             _refuse("OUTBOUND_NETWORK")
         return create_connection(address, *args, **kwargs)
@@ -240,7 +252,7 @@ def install():
             if not isinstance(address, tuple) or len(address) < 2:
                 _refuse("OUTBOUND_NETWORK")
             host, port = address[:2]
-            target = (str(host).strip("[]").lower(), str(port))
+            target = _network_target(host, port)
             if target not in frame.allowed_networks and not database_target(host, port):
                 _refuse("OUTBOUND_NETWORK")
         return socket_connect(sock, address)
@@ -253,7 +265,7 @@ def install():
             if not isinstance(address, tuple) or len(address) < 2:
                 _refuse("OUTBOUND_NETWORK")
             host, port = address[:2]
-            target = (str(host).strip("[]").lower(), str(port))
+            target = _network_target(host, port)
             if target not in frame.allowed_networks and not database_target(host, port):
                 _refuse("OUTBOUND_NETWORK")
         return socket_connect_ex(sock, address)
@@ -265,7 +277,7 @@ def install():
             if address is None or len(address) < 2:
                 _refuse("OUTBOUND_NETWORK")
             host, port = address[:2]
-            target = (str(host).strip("[]").lower(), str(port))
+            target = _network_target(host, port)
             if target not in frame.allowed_networks and not database_target(host, port):
                 _refuse("OUTBOUND_NETWORK")
         return socket_sendto(sock, data, *args)

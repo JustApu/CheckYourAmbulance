@@ -396,9 +396,14 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
 
     def test_configured_shared_store_is_an_internal_network_target(self):
-        from cya.view_as.effects import _infrastructure_targets, _shared_store_unix_path
+        from cya.view_as.effects import (
+            _infrastructure_targets,
+            _network_target,
+            _shared_store_unix_path,
+        )
         from django.core.exceptions import ImproperlyConfigured
 
+        self.assertEqual(_network_target("[::1]", 6379), ("::1", "6379"))
         with self.settings(
             CYA_SHARED_STORE_URL="redis://127.0.0.1:6381/0",
             CYA_SHARED_STORE_PASSWORD="secret",
@@ -504,6 +509,11 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             ["FILE_WRITE", "FILE_WRITE"],
         )
+
+    def test_file_io_type_checks_still_match_open_file_objects(self):
+        with bind(context()):
+            with open(__file__, "rb") as handle:
+                self.assertIsInstance(handle.raw, io.FileIO)
 
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
