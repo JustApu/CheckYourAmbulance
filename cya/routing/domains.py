@@ -71,9 +71,7 @@ def normalize_domain(value):
         or len(label) > 63
         or label.startswith("-")
         or label.endswith("-")
-        or any(
-            character not in "abcdefghijklmnopqrstuvwxyz0123456789-" for character in label
-        )
+        or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-" for character in label)
         for label in labels
     )
     if len(labels) < 2 or invalid_label:

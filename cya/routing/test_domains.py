@@ -76,6 +76,21 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
     def outboxes(self):
         return RoutingAuditOutbox.objects.using(ROUTING_ALIAS).order_by("created_at", "event_id")
 
+    def test_domain_normalization_enforces_total_and_label_boundaries(self):
+        domain_253 = ".".join(("a" * 63, "b" * 63, "c" * 63, "d" * 61))
+        domain_254 = ".".join(("a" * 63, "b" * 63, "c" * 63, "d" * 62))
+        self.assertEqual(len(domain_253), 253)
+        self.assertEqual(domains.normalize_domain(domain_253), domain_253)
+        with self.assertRaises(domains.DomainChangeRefused):
+            domains.normalize_domain(domain_254)
+
+        label_63 = f"{'a' * 63}.example.test"
+        label_64 = f"{'a' * 64}.example.test"
+        self.assertEqual(domains.normalize_domain(label_63), label_63)
+        for value in (label_64, "-a.example.test", "a-.example.test", "a..b"):
+            with self.subTest(value=value), self.assertRaises(domains.DomainChangeRefused):
+                domains.normalize_domain(value)
+
     def test_domain_add_is_unverified_unique_and_audited_without_the_token(self):
         row = self.add()
         self.assertIsNone(row.verified_at)
