@@ -21,7 +21,6 @@ target user or the agency stops qualifying (check_view_as). Each request made du
 recorded by record_request, and its end carries the number of requests.
 """
 
-import json
 import re
 import uuid
 from dataclasses import dataclass
@@ -29,7 +28,6 @@ from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
-from django.utils.crypto import salted_hmac
 
 from cya.accounts.fields import new_ordered_id
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
@@ -52,9 +50,6 @@ TARGET_TYPE = "troubleshoot_access"
 # The reason code of an open refused because a named vehicle or user did not match.
 SCOPE_NOT_FOUND = "SCOPE_NOT_FOUND"
 EXPIRY_ACTOR_LABEL = "troubleshooting-expiry"
-# A refused attempt's operation id (attempt_operation_id).
-ATTEMPT_NAMESPACE = uuid.UUID("9b1e6c2a-4f3d-4e7b-8c21-0369a77e5b1d")
-ATTEMPT_SALT = "cya.routing.troubleshoot.attempt"
 # The namespace for an end's operation id: one end per access, whichever path records it.
 END_NAMESPACE = uuid.UUID("5f0c1a52-6b1e-4f0e-9a52-3690c0de0369")
 
@@ -280,28 +275,6 @@ def open_access(
         return access
 
 
-def attempt_operation_id(
-    operation_id, *, administrator_id, agency_id, scope_kind, reason, named, code
-):
-    """The operation id of one refused attempt: a version 5 UUID of a keyed digest of the request.
-
-    The form's operation id alone cannot key a refusal, because the refusal does not record the
-    names tried: a reused form id with different names would then look like an identical retry
-    and hide the second probe (Codex, PR #410). The id is derived instead from the whole request,
-    names included, through an HMAC under the deployment's secret key. An identical retry gets the
-    same id and records nothing new; any other attempt gets a new id and a new event. Neither the
-    names nor the digest are stored, and the id cannot be tested against guessed names without
-    the key.
-    """
-    names = sorted({str(name).strip().casefold() for name in named})
-    message = json.dumps(
-        [operation_id, administrator_id, agency_id, scope_kind, reason, names, code],
-        separators=(",", ":"),
-    )
-    digest = salted_hmac(ATTEMPT_SALT, message, algorithm="sha256").hexdigest()
-    return str(uuid.uuid5(ATTEMPT_NAMESPACE, digest))
-
-
 def refuse_open(
     *, administrator_id, agency_id, scope_kind, reason, operation_id, named, code=SCOPE_NOT_FOUND
 ):
@@ -311,7 +284,7 @@ def refuse_open(
     the refusal open_access raised after the names were resolved. The attempt read the agency, so
     it is audited like an open, with the agency named (the outbox copies it into the agency's
     audit log) and the reason given. The snapshot holds the count named, never the vehicle names
-    or the email tried. Its operation id comes from attempt_operation_id.
+    or the email tried, and its operation id is fresh for every attempt (never derived from them).
     """
     operation_id = _canonical_uuid(operation_id)
     administrator_id = _canonical_uuid(str(administrator_id))
@@ -325,15 +298,10 @@ def refuse_open(
     ):
         raise TroubleshootRefused("invalid_scope_kind")
     reason = normalize_reason(reason)
-    attempt_id = attempt_operation_id(
-        operation_id,
-        administrator_id=administrator_id,
-        agency_id=agency_id,
-        scope_kind=scope_kind,
-        reason=reason,
-        named=named,
-        code=code,
-    )
+    # Each refused attempt is its own event under a fresh random id. Nothing derived from the names
+    # or the email tried is kept, not even a keyed hash of them (TEN-15), so a retried form is
+    # recorded again rather than recognised as a retry.
+    attempt_id = new_ordered_id()
     with transaction.atomic(using=ROUTING_ALIAS):
         # The attempt already read the agency, so it is recorded even if the administrator was
         # deactivated since: the actor is still the administrator who made it.

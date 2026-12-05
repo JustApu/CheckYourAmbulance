@@ -324,14 +324,17 @@ class OpenByNameTests(ScopeCase):
 
     def test_a_name_that_does_not_match_is_refused_and_audited_without_the_identifiers(self):
         operation_id = new_id()
-        for _attempt in range(2):  # the second is an identical retry: one event
+        for _attempt in range(2):  # a resubmitted form is a second recorded attempt
             response = self.post_open(
                 "USER", operation_id=operation_id, user_email="nobody@example.test"
             )
             self.assertEqual(response.status_code, 409)
             self.assertContains(response, "the attempt was recorded", status_code=409)
         self.assertFalse(TroubleshootAccess.objects.using(ROUTING_ALIAS).exists())
-        (event,) = self.opened("DENIED")
+        first, event = self.opened("DENIED")
+        # Nothing derived from the email is kept: each attempt has its own random id.
+        self.assertNotEqual(first.operation_id, event.operation_id)
+        self.assertNotIn(operation_id, (str(first.operation_id), str(event.operation_id)))
         self.assertEqual(event.reason_code, troubleshoot.SCOPE_NOT_FOUND)
         self.assertEqual(str(event.agency_id), TEST_AGENCY_ID)
         self.assertEqual(str(event.actor_id), str(self.admin.pk))
@@ -347,7 +350,7 @@ class OpenByNameTests(ScopeCase):
         self.assertEqual(response.status_code, 409)
         self.assertFalse(TroubleshootAccess.objects.using(ROUTING_ALIAS).exists())
         denied = self.opened("DENIED")
-        self.assertEqual(len(denied), 2)
+        self.assertEqual(len(denied), 3)
         self.assertNotIn("M0", str([e.new_snapshot for e in denied]))
         self.assertNotIn("M9", str([e.new_snapshot for e in denied]))
 
@@ -378,14 +381,14 @@ class OpenByNameTests(ScopeCase):
             response = self.post_open("USER", operation_id=operation_id, user_email=email)
             self.assertEqual(response.status_code, 409)
         denied = self.opened("DENIED")
-        # Two different attempts, two events; the third repeats the first and adds none.
-        self.assertEqual(len(denied), 2)
-        self.assertEqual(len({str(event.operation_id) for event in denied}), 2)
+        # Every attempt is its own event, a repeat of the first included.
+        self.assertEqual(len(denied), 3)
+        self.assertEqual(len({str(event.operation_id) for event in denied}), 3)
         self.assertNotIn(operation_id, {str(event.operation_id) for event in denied})
         outboxes = RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(
             event_id__in=[event.pk for event in denied]
         )
-        self.assertEqual(outboxes.count(), 2)
+        self.assertEqual(outboxes.count(), 3)
         for event in denied:
             self.assertEqual(event.new_snapshot["requested"], 1)
             self.assertNotIn("nobody", str(event.new_snapshot))
@@ -393,7 +396,7 @@ class OpenByNameTests(ScopeCase):
         # The same names under different form ids are different attempts too.
         self.post_open("VEHICLES", vehicles="X1")
         self.post_open("VEHICLES", vehicles="X1")
-        self.assertEqual(len(self.opened("DENIED")), 4)
+        self.assertEqual(len(self.opened("DENIED")), 5)
 
     def test_a_form_id_reused_for_a_different_match_is_refused_and_audited(self):
         operation_id = new_id()

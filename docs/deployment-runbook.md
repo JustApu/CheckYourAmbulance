@@ -327,9 +327,8 @@ their ids. Each name must match exactly one record: if any matches none, or more
 number shared by two vehicles), nothing opens. The refused attempt is still recorded, with the
 administrator, agency and reason, in both audit logs, but without the names or email tried. So is
 an open refused for any other reason after the names were read (for example, a reused form). Each
-attempt gets its own operation id, derived from the whole request by an HMAC under the
-deployment's secret key: an identical retry records nothing new, but reusing a form with
-different names records each attempt. A vehicle with neither a number nor a VIN (only possible
+attempt gets its own fresh random operation id, never derived from the names or email (TEN-15
+keeps no hash of them either), so every attempt is recorded, a resubmitted form included. A vehicle with neither a number nor a VIN (only possible
 before SPEC 2.1.0) cannot be named.
 
 **The agency's view.** Opening, ending and refused attempts are recorded in the routing audit
