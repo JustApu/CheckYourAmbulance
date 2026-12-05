@@ -123,10 +123,21 @@ class ConfigTests(SimpleTestCase):
         CYA_GOOGLE_REDIRECT_URI="https://cya.example/auth/callback/",
     )
     def test_missing_settings_are_named(self):
-        with self.assertRaisesRegex(
-            IntegrationNotConfigured, "missing: CYA_GOOGLE_CLIENT_ID, CYA_GOOGLE_HOSTED_DOMAIN$"
-        ):
+        with self.assertRaisesRegex(IntegrationNotConfigured, "missing: CYA_GOOGLE_CLIENT_ID$"):
             google_config()
+
+    @override_settings(
+        CYA_GOOGLE_CLIENT_ID="c",
+        CYA_GOOGLE_CLIENT_SECRET="s",
+        CYA_GOOGLE_HOSTED_DOMAIN="",
+        CYA_GOOGLE_REDIRECT_URI="https://cya.example/auth/callback/",
+    )
+    def test_the_hosted_domain_is_an_optional_hint(self):
+        # Agency sign-in checks the hd claim against verified agency domains (issue #365); the
+        # setting only fills Google's hd hint, and is left out of the URL when unset.
+        config = google_config()
+        url = authorization_url(config, state="s", nonce="n", code_challenge="c")
+        self.assertNotIn("hd", urllib.parse.parse_qs(urllib.parse.urlsplit(url).query))
 
     @override_settings(
         CYA_GOOGLE_CLIENT_ID="c",

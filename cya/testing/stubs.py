@@ -101,6 +101,45 @@ def activate_stub_google():
     return _ACTIVE_GOOGLE
 
 
+def register_stub_agency(domain=STUB_HOSTED_DOMAIN, *, auto_enroll=True):
+    """Make the test agency reachable by agency sign-in (SPEC TEN-5, TEN-6; issue #365).
+
+    Agency sign-in chooses the agency by the identity's verified domain in the routing database,
+    so the test agency gets a routing row (recording every migration, so the TEN-11 check passes
+    as for a migrated agency) and a verified domain. With auto_enroll, the test agency's active
+    organization has auto-enrollment on, so a first sign-in creates a Crew account as tests
+    expect. Idempotent; call it inside a test, after creating the organization.
+    """
+    from django.utils import timezone
+
+    from cya.accounts.models import Organization
+    from cya.routing import names
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.models import Agency, AgencyDomain
+    from cya.routing.schema import code_migrations
+    from cya.testing.agency import TEST_AGENCY_ID
+
+    agency, _ = Agency.objects.using(ROUTING_ALIAS).get_or_create(
+        id=TEST_AGENCY_ID,
+        defaults={
+            "name": "Test agency",
+            "database_name": names.database_name(TEST_AGENCY_ID),
+            "applied_migrations": [list(pair) for pair in sorted(code_migrations())],
+        },
+    )
+    AgencyDomain.objects.using(ROUTING_ALIAS).get_or_create(
+        domain=domain,
+        defaults={
+            "agency": agency,
+            "verification_token": secrets.token_urlsafe(32),
+            "verified_at": timezone.now(),
+        },
+    )
+    if auto_enroll:
+        Organization.objects.filter(active=True).update(auto_enroll=True)
+    return agency
+
+
 def active_stub_google():
     """Settings factory for CYA_OIDC_PROVIDER in tests."""
     if _ACTIVE_GOOGLE is None:

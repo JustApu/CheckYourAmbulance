@@ -28,6 +28,10 @@ from cya.integrations import IdentityRejected, VerifiedIdentity
 
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 CANONICAL_ISSUER = "https://accounts.google.com"
+# Passed as hosted_domain when the caller checks the hd claim itself: agency sign-in matches it
+# against the routing database's verified agency domains (SPEC TEN-5, issue #365). The claim must
+# still be present, so personal accounts are refused here.
+ANY_WORKSPACE_DOMAIN = "*"
 ALGORITHMS = ["RS256"]
 REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "sub"]
 # Allowance for clock differences between Google and this server.
@@ -90,7 +94,9 @@ class GoogleIdTokenVerifier:
         hosted_domain = claims.get("hd")
         if not isinstance(hosted_domain, str) or not hosted_domain:
             raise IdentityRejected("not_workspace_account")
-        if hosted_domain.lower() != self.hosted_domain.lower():
+        if self.hosted_domain != ANY_WORKSPACE_DOMAIN and (
+            not self.hosted_domain or hosted_domain.lower() != self.hosted_domain.lower()
+        ):
             raise IdentityRejected("wrong_workspace_domain")
         subject = claims.get("sub")
         email = claims.get("email")

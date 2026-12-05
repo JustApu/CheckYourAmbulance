@@ -26,6 +26,12 @@ from cya.integrations import (
     IntegrationNotConfigured,
     get_oidc_provider,
 )
+from cya.routing.middleware import (
+    SESSION_AGENCY_KEY,
+    AgencyUnavailable,
+    agency_request,
+    selection_for_agency,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +154,7 @@ def callback(request):
 def _callback_response(request, correlation_id, now):
     """Run the sign-in command and map every outcome to a safe page; never raises."""
     stored = _stored_transaction(request)
+    attempt = signin.SignInAttempt()
     try:
         transaction = signin.SignInTransaction.from_dict(stored)
         config = google_config()
@@ -158,10 +165,11 @@ def _callback_response(request, correlation_id, now):
             config=config,
             correlation_id=correlation_id,
             now=now,
+            attempt=attempt,
         )
     except (signin.SignInRefused, IdentityRejected) as exc:
         reason = signin.refusal_reason(exc)
-        if not _audit(signin.record_refusal, reason, correlation_id, now):
+        if not _audit(attempt, "REFUSED", reason, correlation_id, now):
             # A refusal that cannot be audited is not reported as one.
             return _unavailable(request, correlation_id)
         return _page(
@@ -175,21 +183,26 @@ def _callback_response(request, correlation_id, now):
             ),
             status=403,
         )
+    except AgencyUnavailable:
+        _audit(attempt, "FAILED", "agency_unavailable", correlation_id, now)
+        return _unavailable(request, correlation_id)
     except IdentityProviderUnavailable:
-        _audit(signin.record_failure, "provider_unavailable", correlation_id, now)
+        _audit(attempt, "FAILED", "provider_unavailable", correlation_id, now)
         return _unavailable(request, correlation_id)
     except IntegrationNotConfigured:
-        _audit(signin.record_failure, "not_configured", correlation_id, now)
+        _audit(attempt, "FAILED", "not_configured", correlation_id, now)
         return _unavailable(request, correlation_id)
     except Exception as exc:
         # Collaborator or storage failure (role grant, audit, database). The
         # sign-in transaction has rolled back; record the failure separately.
         _log_failure("sign-in failed", exc, correlation_id)
-        _audit(signin.record_failure, "internal_error", correlation_id, now)
+        _audit(attempt, "FAILED", "internal_error", correlation_id, now)
         return _unavailable(request, correlation_id)
     # Start an empty session under a new key: nothing from an earlier session
-    # (possibly another person on a shared device) carries over.
+    # (possibly another person on a shared device) carries over. The session names the agency
+    # whose verified domain the identity matched, and every later request selects it (TEN-4).
     request.session.flush()
+    request.session[SESSION_AGENCY_KEY] = str(attempt.agency.pk)
     request.session[SESSION_USER_KEY] = str(user.id)
     request.session[SESSION_AUTH_TIME_KEY] = int(now.timestamp())
     # A redirect would inherit the cross-site context of Google's redirect,
@@ -205,15 +218,42 @@ def _callback_response(request, correlation_id, now):
     )
 
 
-def _audit(recorder, reason, correlation_id, now):
-    """Record a refusal or failure outside any business transaction.
-    Returns False (and logs) if the audit sink is missing or failing."""
+def _audit(attempt, outcome, reason, correlation_id, now):
+    """Record a refusal or failure outside any business transaction (SPEC TEN-5).
+
+    Once the agency's organization was read, it goes to that agency's audit log, in the agency's
+    selection. Before that (a bad response or token, a domain that is not verified, an agency that
+    is unavailable), or if the agency's log cannot take it, it goes to the routing audit log.
+    Returns False (and logs) if neither can record it.
+    """
+    if attempt.organization_id is not None:
+        try:
+            _audit_in_agency(attempt, outcome, reason, correlation_id, now)
+            return True
+        except Exception as exc:
+            _log_failure(f"could not audit sign-in {reason} in the agency", exc, correlation_id)
     try:
-        recorder(reason, correlation_id=correlation_id, now=now)
+        signin.record_routing_attempt(
+            reason, outcome=outcome, correlation_id=correlation_id, attempt=attempt
+        )
     except Exception as exc:
         _log_failure(f"could not audit sign-in {reason}", exc, correlation_id)
         return False
     return True
+
+
+def _audit_in_agency(attempt, outcome, reason, correlation_id, now):
+    recorder = signin.record_refusal if outcome == "REFUSED" else signin.record_failure
+    selection = selection_for_agency(attempt.agency)
+    if selection is None:
+        raise AgencyUnavailable("agency no longer qualifies")
+    with agency_request(selection):
+        recorder(
+            reason,
+            correlation_id=correlation_id,
+            now=now,
+            organization_id=attempt.organization_id,
+        )
 
 
 @never_cache
