@@ -35,6 +35,7 @@ from cya.view_as.routes import (
     READABLE_ROUTE_NAMES,
     REFUSED,
     ROUTE_MARKS,
+    ROUTES_WITHOUT_SUCCESS_FIXTURES,
     URL_ROUTE_NAMES,
     WEBSOCKET_ROUTE_NAMES,
     mark_websocket_route,
@@ -246,6 +247,8 @@ class ViewAsRouteMarkTests(ScopeCase):
         self.assertTrue(READABLE_ROUTE_NAMES <= URL_ROUTE_NAMES | WEBSOCKET_ROUTE_NAMES)
         self.assertTrue(MUST_REFUSE_GET_ROUTE_NAMES <= set(ROUTE_MARKS))
         self.assertTrue(MUST_REFUSE_GET_ROUTE_NAMES.isdisjoint(READABLE_ROUTE_NAMES))
+        self.assertTrue(ROUTES_WITHOUT_SUCCESS_FIXTURES <= URL_ROUTE_NAMES)
+        self.assertTrue(ROUTES_WITHOUT_SUCCESS_FIXTURES.isdisjoint(READABLE_ROUTE_NAMES))
         self.assertEqual(set(ROUTE_MARKS.values()), {READABLE, REFUSED})
         self.assertTrue(
             {name for name in URL_ROUTE_NAMES if name.startswith("system-admin-")}.isdisjoint(
@@ -461,6 +464,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         test_case.fail(f"{role}/{route_name}: unexpected HTTP {status}")
 
     def test_every_readable_route_gets_a_target_role_request(self):
+        successful_routes = set()
         for role, (client, user) in self.targets.items():
             access = self._enable_view_as(client, user)
             try:
@@ -483,6 +487,8 @@ class ReadableRouteViewAsTests(ScopeCase):
                             for connection in connections.all():
                                 stack.enter_context(connection.execute_wrapper(capture_sql))
                             response = client.get(url, follow=False)
+                        if 200 <= response.status_code < 400:
+                            successful_routes.add(route_name)
                         self._assert_page_redirect_or_refusal(self, response, route_name, role)
                         self.assertEqual(writes, [], f"{role}/{route_name} issued a database write")
                         denial_records = list(
@@ -527,6 +533,11 @@ class ReadableRouteViewAsTests(ScopeCase):
                 session.pop("_cya_test_view_as_context", None)
                 session.save()
                 client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
+        self.assertEqual(
+            successful_routes,
+            set(READABLE_URL_ROUTE_NAMES),
+            "every route marked readable must reach its page or an in-app redirect for at least one role",
+        )
 
     def test_readable_websocket_connects_for_each_target_role(self):
         vehicle = self.vehicles[0]

@@ -162,6 +162,49 @@ URL_ROUTE_NAMES = frozenset(
 
 WEBSOCKET_ROUTE_NAMES = frozenset({"vehicle-live-updates"})
 
+# These object routes need persisted, cross-linked fixtures to reach their page bodies. Until the
+# route test supplies those records, a synthetic not-found response does not prove the read path
+# is safe, so keep the routes refused under view-as (issue #414; follow-up #428).
+ROUTES_WITHOUT_SUCCESS_FIXTURES = frozenset(
+    {
+        "brand-icon",
+        "inspection-vehicle-seals",
+        "inspection-session",
+        "inspection-paper-entry-new",
+        "inspection-paper-entry",
+        "inspection-paper-entry-seals",
+        "deficiency-verification",
+        "deficiencies-detail",
+        "kit-definition",
+        "kit-definition-content-new",
+        "kit-definition-content",
+        "kit-definition-duplicate",
+        "vehicle-kit-instances",
+        "vehicle-admin",
+        "vehicle-bindings",
+        "vehicle-duplicate",
+        "vehicle-item-requirements",
+        "vehicle-positions",
+        "checklist-template",
+        "checklist-template-item-new",
+        "checklist-template-item",
+        "checklist-template-duplicate",
+        "checklist-override",
+        "checklist-override-item-new",
+        "checklist-override-item",
+        "api-seal-subjects",
+        "api-deficiency-severity",
+        "api-deficiency-assignment",
+        "api-deficiency-dependency",
+        "api-deficiency-progress-notes",
+        "api-deficiency-deadline",
+        "api-deficiency-escalation-acknowledgement",
+        "api-deficiency-check-suspensions",
+        "api-vehicle-status",
+        "inspection-check-history",
+    }
+)
+
 # These routes are the target user's readable application surface. URL methods other than GET
 # and HEAD are refused by ViewAsMiddleware. The refused routes cover downloads, authentication
 # and administration boundaries, write-only APIs, and other people's account/contact data.
@@ -233,7 +276,7 @@ READABLE_ROUTE_NAMES = frozenset(
         "sign-in-status",
         "vehicle-live-updates",
     }
-)
+) - ROUTES_WITHOUT_SUCCESS_FIXTURES
 
 _ROUTE_MARKS = {name: READABLE for name in READABLE_ROUTE_NAMES}
 for name in sorted((URL_ROUTE_NAMES | WEBSOCKET_ROUTE_NAMES) - READABLE_ROUTE_NAMES):
