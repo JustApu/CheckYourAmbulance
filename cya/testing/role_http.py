@@ -20,7 +20,7 @@ from cya.accounts.views import SIGNIN_COOKIE, SIGNIN_COOKIE_SALT
 from cya.authorization.models import RoleGrant
 from cya.authorization.persistence import current_role_codes
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.testing.stubs import activate_stub_google, stub_google_settings
+from cya.testing.stubs import activate_stub_google, register_stub_agency, stub_google_settings
 
 URL = "/administration/roles/"
 
@@ -48,6 +48,7 @@ class RoleHttpHarness:
         )
 
     def sign_in(self, sub):
+        register_stub_agency()
         client = Client(enforce_csrf_checks=True)
         response = client.get("/auth/login/")
         request = RequestFactory().get("/")

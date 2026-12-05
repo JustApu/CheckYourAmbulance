@@ -5,14 +5,17 @@ Flow (OpenID Connect authorization code flow with PKCE):
 1. start_transaction() creates a random state, nonce and PKCE verifier. The
    view keeps them in a short-lived signed cookie and redirects to Google.
 2. complete_sign_in() checks the returned state, exchanges the code, verifies
-   the ID token (cya.accounts.google), then finds or provisions the user.
+   the ID token (cya.accounts.google), chooses the agency whose verified domain the
+   identity has (SPEC TEN-5, issue #365), then finds, binds or enrolls the user in
+   that agency's database (TEN-5, TEN-6, AUTH-6).
 
 Two collaborators are injected through settings and fail closed when unset:
 the initial role granter (issue 22 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/22) owns role grants; AUTH-6 "Crew only", formerly "EMT only") and
 the audit sink (issue 23 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/23) owns durable audit). Successful sign-ins and
 provisioning are audited inside the same transaction as the user write;
 refusals are audited after that transaction has rolled back, so the refusal
-record survives the rollback.
+record survives the rollback: in the agency's log once its organization was read,
+otherwise in the routing audit log (record_routing_attempt).
 """
 
 import base64
@@ -26,9 +29,10 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils.module_loading import import_string
 
-from cya.accounts.google import GoogleIdTokenVerifier
+from cya.accounts.google import ANY_WORKSPACE_DOMAIN, GoogleIdTokenVerifier
 from cya.accounts.models import Organization, User
 from cya.integrations import IdentityRejected, IntegrationNotConfigured
+from cya.routing.domains import verified_agency_for_domain
 
 MAX_CODE_LENGTH = 2048
 
@@ -74,7 +78,7 @@ class AuthAuditEvent:
     for every other action.
     """
 
-    action: str  # SIGN_IN, USER_PROVISIONED, USER_PROFILE_UPDATED, SIGN_OUT
+    action: str  # SIGN_IN, USER_PROVISIONED, USER_BOUND, USER_PROFILE_UPDATED, SIGN_OUT
     outcome: str  # SUCCEEDED, REFUSED, or FAILED (could not complete)
     reason_code: str
     organization_id: str | None
@@ -109,19 +113,64 @@ def record(event):
 
 
 def the_organization():
-    """R1 has exactly one organization; anything else fails closed."""
+    """An agency database has exactly one organization (TEN-3); anything else fails closed."""
     organizations = list(Organization.objects.filter(active=True)[:2])
     if len(organizations) != 1:
         raise SignInRefused("organization_not_configured")
     return organizations[0]
 
 
-def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=None):
+@dataclass
+class SignInAttempt:
+    """What one callback learned on the way, so its refusal or failure is audited in the right
+    place: the agency's audit log once the agency's organization was read, otherwise the routing
+    audit log (SPEC TEN-5). complete_sign_in fills it in."""
+
+    agency: object = None  # the routing Agency whose verified domain matched
+    organization_id: str | None = None
+
+
+def email_domain(email):
+    """The email's domain in lower case, or None if the address has no usable domain."""
+    if not isinstance(email, str):
+        return None
+    local, separator, domain = email.strip().rpartition("@")
+    if not separator or not local or not domain:
+        return None
+    return domain.lower()
+
+
+def agency_for_identity(identity):
+    """The active agency for a verified identity (SPEC TEN-5), or raise SignInRefused.
+
+    Google's verified hosted-domain claim and the email's domain must both equal one verified
+    domain of one active agency. The routing database decides; nothing is configured per
+    deployment.
+    """
+    domain = email_domain(identity.email)
+    if domain is None:
+        raise SignInRefused("invalid_email")
+    if domain != identity.hosted_domain.lower():
+        raise SignInRefused("wrong_email_domain")
+    agency = verified_agency_for_domain(domain)
+    if agency is None:
+        raise SignInRefused("domain_not_verified")
+    return agency
+
+
+def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=None, attempt=None):
     """Verify the provider's response and return the signed-in User.
 
+    The agency is chosen from the verified identity (agency_for_identity); the user is then found,
+    bound or enrolled in that agency's database, under the same TEN-11 checks as a request.
+    attempt (a SignInAttempt) records how far the callback got.
+
     Raises SignInRefused / IdentityRejected for refusals, and lets
-    IdentityProviderUnavailable / IntegrationNotConfigured propagate.
+    IdentityProviderUnavailable / IntegrationNotConfigured / AgencyUnavailable propagate.
     """
+    from cya.routing.middleware import agency_request, selection_for_agency
+
+    attempt = attempt if attempt is not None else SignInAttempt()
     now = now or datetime.now(UTC)
     if params.get("error"):
         raise SignInRefused("provider_error")
@@ -136,15 +185,22 @@ def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=N
     id_token = provider.exchange_code(
         code=code, redirect_uri=config.redirect_uri, code_verifier=sign_in.code_verifier
     )
-    verifier = GoogleIdTokenVerifier(config.client_id, config.hosted_domain, provider)
+    verifier = GoogleIdTokenVerifier(config.client_id, ANY_WORKSPACE_DOMAIN, provider)
     identity = verifier.verify(id_token, nonce=sign_in.nonce, now=now)
-    organization = the_organization()
-    try:
-        return _find_or_provision(identity, organization, correlation_id, now)
-    except IntegrityError:
-        # A concurrent first sign-in for the same identity inserted the row
-        # first; this transaction rolled back completely, so re-reading is safe.
-        return _find_or_provision(identity, organization, correlation_id, now)
+    agency = agency_for_identity(identity)
+    selection = selection_for_agency(agency)
+    if selection is None:
+        raise SignInRefused("agency_not_configured")
+    attempt.agency = agency
+    with agency_request(selection):
+        organization = the_organization()
+        attempt.organization_id = str(organization.pk)
+        try:
+            return _find_or_provision(identity, organization, correlation_id, now)
+        except IntegrityError:
+            # A concurrent first sign-in for the same identity inserted or bound the row first;
+            # this transaction rolled back completely, so re-reading is safe.
+            return _find_or_provision(identity, organization, correlation_id, now)
 
 
 def _find_or_provision(identity, organization, correlation_id, now):
@@ -152,7 +208,7 @@ def _find_or_provision(identity, organization, correlation_id, now):
     sink = audit_sink()
     with transaction.atomic():
         # Share the organization-first order with role/bootstrap commands.
-        # This also serializes concurrent first sign-ins before user creation.
+        # This also serializes concurrent first sign-ins before user creation or binding.
         organization = Organization.objects.select_for_update().get(pk=organization.pk)
         if not organization.active:
             raise SignInRefused("organization_not_configured")
@@ -166,64 +222,143 @@ def _find_or_provision(identity, organization, correlation_id, now):
             .first()
         )
         if user is None:
-            user = User(
-                organization=organization,
-                idp_issuer=identity.issuer,
-                idp_subject=identity.subject,
-                email=identity.email,
-                display_name=identity.display_name,
-            )
-            user.save(force_insert=True)
-            granter(user=user, command_id=correlation_id)
-            sink(
-                _event("USER_PROVISIONED", "SUCCEEDED", "", organization, user, correlation_id, now)
-            )
+            user = _bind_or_enroll(identity, organization, granter, sink, correlation_id, now)
         elif not user.active:
             raise SignInRefused("user_inactive")
         else:
-            changes = tuple(
-                (field, getattr(user, field), getattr(identity, field))
-                for field in ("email", "display_name")
-                if getattr(user, field) != getattr(identity, field)
-            )
-            if changes:
-                User.objects.filter(pk=user.pk).update(
-                    email=identity.email, display_name=identity.display_name
-                )
-                user.email, user.display_name = identity.email, identity.display_name
-                sink(
-                    _event(
-                        "USER_PROFILE_UPDATED",
-                        "SUCCEEDED",
-                        "",
-                        organization,
-                        user,
-                        correlation_id,
-                        now,
-                        changes=changes,
-                    )
-                )
+            _refresh_profile(user, identity, organization, sink, correlation_id, now)
         sink(_event("SIGN_IN", "SUCCEEDED", "", organization, user, correlation_id, now))
     return user
 
 
-def record_refusal(reason, *, correlation_id, now=None):
-    """Audit a refused sign-in. Call after any sign-in transaction has ended."""
-    record(_event("SIGN_IN", "REFUSED", reason, None, None, correlation_id, now))
+def _bind_or_enroll(identity, organization, granter, sink, correlation_id, now):
+    """First sign-in of an identity in this agency (SPEC TEN-5, TEN-6, AUTH-6).
+
+    The accounts with the same email, compared ignoring case, decide:
+    - an active account already bound to another subject: the address was reused; refused;
+    - more than one unbound account: refused, since either could be meant;
+    - one unbound account: bound to this identity if active, refused if inactive;
+    - none: created with Crew only if the agency has auto-enrollment on, refused otherwise.
+    An inactive account bound to another subject does not block: it is how an administrator
+    retires a reused address (deactivate the old account, create a new one).
+    Google has already marked the email verified (cya.accounts.google).
+    """
+    same_email = list(
+        User.objects.select_for_update()
+        .filter(organization=organization, email__iexact=identity.email)
+        .order_by("pk")
+    )
+    if any(u.idp_subject is not None and u.active for u in same_email):
+        raise SignInRefused("email_reused")
+    unbound = [u for u in same_email if u.idp_subject is None]
+    if len(unbound) > 1:
+        raise SignInRefused("duplicate_email")
+    if unbound:
+        candidate = unbound[0]
+        if not candidate.active:
+            raise SignInRefused("user_inactive")
+        bound = User.objects.filter(
+            pk=candidate.pk, idp_issuer__isnull=True, idp_subject__isnull=True
+        ).update(idp_issuer=identity.issuer, idp_subject=identity.subject)
+        if bound != 1:
+            # Bound meanwhile by another callback; the caller retries and finds it by identity.
+            raise IntegrityError("account bound concurrently")
+        candidate.idp_issuer, candidate.idp_subject = identity.issuer, identity.subject
+        sink(_event("USER_BOUND", "SUCCEEDED", "", organization, candidate, correlation_id, now))
+        _refresh_profile(candidate, identity, organization, sink, correlation_id, now)
+        return candidate
+    if not organization.auto_enroll:
+        raise SignInRefused("no_account")
+    user = User(
+        organization=organization,
+        idp_issuer=identity.issuer,
+        idp_subject=identity.subject,
+        email=identity.email,
+        display_name=identity.display_name,
+    )
+    user.save(force_insert=True)
+    granter(user=user, command_id=correlation_id)
+    sink(_event("USER_PROVISIONED", "SUCCEEDED", "", organization, user, correlation_id, now))
+    return user
 
 
-def record_failure(reason, *, correlation_id, now=None):
-    """Audit a sign-in that could not complete (outage, storage error).
-    Call after any sign-in transaction has rolled back."""
-    record(_event("SIGN_IN", "FAILED", reason, None, None, correlation_id, now))
+def _refresh_profile(user, identity, organization, sink, correlation_id, now):
+    """Update the email and name captured at sign-in; the identity never changes (AUTH-3)."""
+    changes = tuple(
+        (field, getattr(user, field), getattr(identity, field))
+        for field in ("email", "display_name")
+        if getattr(user, field) != getattr(identity, field)
+    )
+    if not changes:
+        return
+    User.objects.filter(pk=user.pk).update(email=identity.email, display_name=identity.display_name)
+    user.email, user.display_name = identity.email, identity.display_name
+    sink(
+        _event(
+            "USER_PROFILE_UPDATED",
+            "SUCCEEDED",
+            "",
+            organization,
+            user,
+            correlation_id,
+            now,
+            changes=changes,
+        )
+    )
+
+
+def record_refusal(reason, *, correlation_id, now=None, organization_id=None):
+    """Audit a refused sign-in in the agency's log. Call after any sign-in transaction has ended,
+    inside the agency's selection."""
+    record(_event("SIGN_IN", "REFUSED", reason, organization_id, None, correlation_id, now))
+
+
+def record_failure(reason, *, correlation_id, now=None, organization_id=None):
+    """Audit a sign-in that could not complete (outage, storage error) in the agency's log.
+    Call after any sign-in transaction has rolled back, inside the agency's selection."""
+    record(_event("SIGN_IN", "FAILED", reason, organization_id, None, correlation_id, now))
+
+
+ROUTING_OUTCOMES = {"REFUSED": "DENIED", "FAILED": "FAILED"}
+
+
+def record_routing_attempt(reason, *, outcome, correlation_id, attempt=None):
+    """Audit, in the routing database, a sign-in refused or failed before an agency's
+    organization was read (SPEC TEN-5): a bad response or token, or a domain that is not a
+    verified domain of an active agency. Holds the reason code and, once known, the agency;
+    never the token, code, email or name."""
+    from cya.accounts.fields import new_id
+    from cya.routing.audit import RoutingActor, record_change
+    from cya.routing.context import ROUTING_ALIAS
+
+    code = reason.upper() if isinstance(reason, str) else ""
+    if not code or len(code) > 100 or not code.replace("_", "").isalnum():
+        code = "SIGN_IN_REFUSED" if outcome == "REFUSED" else "SIGN_IN_FAILED"
+    agency = getattr(attempt, "agency", None)
+    with transaction.atomic(using=ROUTING_ALIAS):
+        record_change(
+            operation_id=new_id(),
+            actor=RoutingActor.anonymous(),
+            action="AGENCY_SIGN_IN",
+            target=("agency", str(agency.pk)) if agency is not None else None,
+            prior=None,
+            new={"reason": code},
+            outcome=ROUTING_OUTCOMES[outcome],
+            reason_code=code,
+            correlation_id=correlation_id,
+        )
 
 
 def _event(action, outcome, reason, organization, user, correlation_id, now, changes=()):
+    if organization is None or isinstance(organization, str):
+        organization_id = organization
+    else:
+        organization_id = str(organization.id)
     return AuthAuditEvent(
         action=action,
         outcome=outcome,
         reason_code=reason,
-        organization_id=str(organization.id) if organization else None,
+        organization_id=organization_id,
         user_id=str(user.id) if user else None,
         correlation_id=correlation_id,
         recorded_at=now or datetime.now(UTC),

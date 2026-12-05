@@ -1,8 +1,8 @@
 """Select the request's agency before any other middleware or view reads agency data (TEN-4).
 
-The agency comes from the session (SESSION_AGENCY_KEY), which agency sign-in (#365) will set.
-Until then, a session without it uses the deployment's one active agency, the rule sign-in already
-applies. A session naming an agency that is not active in the routing database is cleared and the
+The agency comes from the session (SESSION_AGENCY_KEY), which agency sign-in sets from the verified
+domain of the signed-in identity (#365, TEN-5). A session without it (signed out, or from before
+#365) uses the deployment's one active agency when there is exactly one. A session naming an agency that is not active in the routing database is cleared and the
 request refused (403); with no usable agency at all the request fails closed with 503.
 
 The middleware is synchronous only (sync_capable, not async_capable) and runs after the session
@@ -13,6 +13,7 @@ is placed after it.
 """
 
 import uuid
+from contextlib import contextmanager
 
 from django.http import HttpResponse
 
@@ -22,6 +23,14 @@ from cya.routing.models import Agency
 from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 
 SESSION_AGENCY_KEY = "cya_agency_id"
+# Agency sign-in starts and completes with no agency selected: the callback chooses the agency from
+# the verified identity (cya.accounts.signin.agency_for_identity) and selects it itself, through
+# agency_request. A session's earlier agency never applies to them.
+AGENCY_FREE_PATHS = frozenset({"/auth/login/", "/auth/callback/"})
+
+
+class AgencyUnavailable(RuntimeError):
+    """The agency is fenced, behind its schema, or its routing row went away (TEN-11)."""
 
 
 def the_active_agency():
@@ -46,6 +55,49 @@ def _canonical(value):
         return value if str(uuid.UUID(value)) == value else None
     except ValueError:
         return None
+
+
+def selection_for_agency(agency):
+    """The routed Selection for an active routing row, or None if its name does not match."""
+    if agency.state != Agency.ACTIVE or not _pair_ok(agency):
+        return None
+    return Selection(
+        str(agency.pk),
+        agency.database_name,
+        agency.maintenance,
+        agency.schema_generation,
+        routed=True,
+    )
+
+
+@contextmanager
+def agency_request(selection):
+    """Run the block in the selected agency as a request does (TEN-4, TEN-11).
+
+    A routed selection holds a shared lease on the agency's routing row for the whole block, and
+    the block runs only if the agency is not fenced and its schema is current; otherwise
+    AgencyUnavailable is raised before it starts. Synchronous only, like use_agency.
+    """
+    if selection.maintenance:
+        raise AgencyUnavailable("agency is in maintenance")
+    if not selection.routed:
+        # Only the test runner's agency: no routing row to lease, and the runner migrated it.
+        with use_agency(selection.agency_id, selection.database_name):
+            yield
+        return
+    # TEN-11: the lease is held until the block ends, so raising the fence waits for it; the
+    # fence is read again under the lease.
+    with request_lease(selection.agency_id) as live:
+        if live is None:  # the routing row went away after it was read
+            raise AgencyUnavailable("agency routing row is gone")
+        maintenance, generation = live
+        with use_agency(selection.agency_id, selection.database_name):
+            try:
+                require_current_schema(selection.agency_id, maintenance, generation)
+            except SchemaBehind:
+                # This agency waits for its migration; other agencies are unaffected.
+                raise AgencyUnavailable("agency schema is behind") from None
+            yield
 
 
 def agency_for_session(session):
@@ -105,6 +157,8 @@ class AgencyMiddleware:
             # A system administrator has no agency context. Their routes access routing
             # records only and must not acquire the deployment's default agency.
             return self.get_response(request)
+        if request.path_info in AGENCY_FREE_PATHS:
+            return self.get_response(request)
         selection, refused = agency_for_session(getattr(request, "session", None))
         if refused:
             request.session.flush()
@@ -115,24 +169,9 @@ class AgencyMiddleware:
             return HttpResponse(
                 "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
             )
-        if selection.maintenance:
+        try:
+            with agency_request(selection):
+                request.cya_agency_id = selection.agency_id
+                return self.get_response(request)
+        except AgencyUnavailable:
             return _upgrading()
-        if not selection.routed:
-            # Only the test runner's agency: no routing row to lease, and the runner migrated it.
-            with use_agency(selection.agency_id, selection.database_name):
-                request.cya_agency_id = selection.agency_id
-                return self.get_response(request)
-        # TEN-11: the request holds a shared lease on its agency's routing row until it ends, so
-        # raising the fence waits for it; the fence is read again under the lease.
-        with request_lease(selection.agency_id) as live:
-            if live is None:  # the routing row went away after the session was read
-                return _upgrading()
-            maintenance, generation = live
-            with use_agency(selection.agency_id, selection.database_name):
-                try:
-                    require_current_schema(selection.agency_id, maintenance, generation)
-                except SchemaBehind:
-                    # This agency waits for its migration; other agencies are unaffected.
-                    return _upgrading()
-                request.cya_agency_id = selection.agency_id
-                return self.get_response(request)

@@ -16,6 +16,8 @@ from django.urls import Resolver404, resolve
 from cya.accounts import returns, signin
 from cya.accounts.models import Organization, User
 from cya.accounts.views import SIGNIN_COOKIE, SIGNIN_COOKIE_SALT
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import RoutingAuditEvent
 from cya.testing.stubs import (
     AUDIT,
     ROLE_GRANTER,
@@ -23,6 +25,7 @@ from cya.testing.stubs import (
     STUB_HOSTED_DOMAIN,
     STUB_REDIRECT_URI,
     activate_stub_google,
+    register_stub_agency,
     stub_google_settings,
 )
 
@@ -40,6 +43,9 @@ class SignInFlowTests(TestCase):
         self.organization = Organization.objects.create(
             name="Sample Agency", station_zone="America/New_York"
         )
+        # The identity's verified domain chooses the agency (TEN-5); auto-enrollment is on, so a
+        # first sign-in creates a Crew account (TEN-6, AUTH-6; tests in test_agency_signin).
+        register_stub_agency()
 
     # Helpers -----------------------------------------------------------------
 
@@ -68,6 +74,23 @@ class SignInFlowTests(TestCase):
 
     def failures(self):
         return [e.reason_code for e in AUDIT.events if e.outcome == "FAILED"]
+
+    def routing_events(self, outcome):
+        # Refusals and failures before the agency's organization was read go to the routing
+        # audit log (TEN-5), with the reason code in upper case.
+        return [
+            code.lower()
+            for code in RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action="AGENCY_SIGN_IN", outcome=outcome)
+            .order_by("recorded_at", "id")
+            .values_list("reason_code", flat=True)
+        ]
+
+    def routing_refusals(self):
+        return self.routing_events("DENIED")
+
+    def routing_failures(self):
+        return self.routing_events("FAILED")
 
     def assert_unavailable_and_cookie_cleared(self, response):
         self.assertEqual(response.status_code, 503)
@@ -251,8 +274,14 @@ class SignInFlowTests(TestCase):
             ),
         )
         self.assertEqual(len(ROLE_GRANTER.grants), 1)  # provisioned once
-        self.sign_in(sub="2002", email=f"new@{STUB_HOSTED_DOMAIN}")
-        self.assertEqual(User.objects.count(), 2)  # same email, different person
+        # A different subject with an address bound to an active account is a reused address,
+        # refused (TEN-5): the administrator retires the old account first.
+        self.client = Client()
+        self.assertEqual(
+            self.sign_in(sub="2002", email=f"new@{STUB_HOSTED_DOMAIN}").status_code, 403
+        )
+        self.assertEqual(self.refusals(), ["email_reused"])
+        self.assertEqual(User.objects.count(), 1)
 
     # Refusals (AC-22, AUTH-1, AUTH-2) ------------------------------------------
 
@@ -261,7 +290,8 @@ class SignInFlowTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertFalse(User.objects.exists())
         self.assertEqual(ROLE_GRANTER.grants, [])
-        self.assertEqual(self.refusals(), ["not_workspace_account"])
+        self.assertEqual(self.routing_refusals(), ["not_workspace_account"])
+        self.assertEqual(self.refusals(), [])
         self.assertIn("Not signed in", self.status_text())
 
     def test_disabled_user_cannot_sign_in_and_history_is_kept(self):
@@ -277,7 +307,7 @@ class SignInFlowTests(TestCase):
     def test_state_mismatch_is_refused_before_any_code_exchange(self):
         response = self.sign_in(state="forged-state")
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.refusals(), ["state_mismatch"])
+        self.assertEqual(self.routing_refusals(), ["state_mismatch"])
         self.assertEqual(self.google.exchanges, [])
 
     def test_missing_or_tampered_transaction_cookie_is_refused(self):
@@ -287,7 +317,7 @@ class SignInFlowTests(TestCase):
         self.assertEqual(
             self.client.get("/auth/callback/", {"state": "s", "code": "c"}).status_code, 403
         )
-        self.assertEqual(self.refusals(), ["signin_expired", "signin_expired"])
+        self.assertEqual(self.routing_refusals(), ["signin_expired", "signin_expired"])
 
     def test_provider_error_and_missing_code_are_refused(self):
         _, transaction = self.start()
@@ -296,7 +326,7 @@ class SignInFlowTests(TestCase):
         )
         _, transaction = self.start()
         self.client.get("/auth/callback/", {"state": transaction["state"]})
-        self.assertEqual(self.refusals(), ["provider_error", "missing_code"])
+        self.assertEqual(self.routing_refusals(), ["provider_error", "missing_code"])
 
     def test_authorization_code_cannot_be_replayed(self):
         response, transaction = self.start()
@@ -307,7 +337,7 @@ class SignInFlowTests(TestCase):
         attacker = Client()
         attacker.cookies[SIGNIN_COOKIE] = raw_cookie
         self.assertEqual(attacker.get("/auth/callback/", params).status_code, 403)
-        self.assertEqual(self.refusals(), ["code_rejected"])
+        self.assertEqual(self.routing_refusals(), ["code_rejected"])
 
     def test_refusal_page_and_audit_never_contain_the_token_or_code(self):
         _, transaction = self.start()
@@ -318,20 +348,22 @@ class SignInFlowTests(TestCase):
         self.assertNotIn(code, page)
         self.assertNotIn(token, page)
         self.assertNotIn(code, repr(AUDIT.events))
-        self.assertIn("wrong_workspace_domain", page)
+        self.assertNotIn(code, repr(list(RoutingAuditEvent.objects.using(ROUTING_ALIAS).values())))
+        # The hd claim names another domain than the email's (TEN-5).
+        self.assertIn("wrong_email_domain", page)
 
     def test_sign_in_requires_exactly_one_active_organization(self):
         Organization.objects.create(name="Second", station_zone="America/New_York")
         self.assertEqual(self.sign_in().status_code, 403)
         Organization.objects.all().delete()
         self.assertEqual(self.sign_in().status_code, 403)
-        self.assertEqual(self.refusals(), ["organization_not_configured"] * 2)
+        self.assertEqual(self.routing_refusals(), ["organization_not_configured"] * 2)
 
     def test_unreachable_google_is_unavailable_not_refused(self):
         self.google.unavailable = True
         self.assert_unavailable_and_cookie_cleared(self.sign_in())
-        self.assertEqual(self.refusals(), [])
-        self.assertEqual(self.failures(), ["provider_unavailable"])
+        self.assertEqual(self.refusals() + self.routing_refusals(), [])
+        self.assertEqual(self.routing_failures(), ["provider_unavailable"])
         self.assertFalse(User.objects.exists())
 
     def test_role_grant_failure_rolls_back_and_is_audited_as_a_failure(self):
@@ -398,10 +430,16 @@ class SignInFlowTests(TestCase):
     def test_audit_failure_logs_never_contain_exception_text(self):
         _, transaction = self.start()
         AUDIT.fail_with = self.chained_error("SECRET-AUDIT")
-        with self.assertLogs("cya.accounts.views", "ERROR") as logs:
+        # A forged state is refused before any agency is chosen, so it is recorded in the
+        # routing audit log (TEN-5); that write fails here.
+        routing_error = self.chained_error("SECRET-ROUTING")
+        with (
+            mock.patch.object(signin, "record_routing_attempt", side_effect=routing_error),
+            self.assertLogs("cya.accounts.views", "ERROR") as logs,
+        ):
             response = self.client.get("/auth/callback/", {"state": "forged", "code": "x"})
         self.assert_unavailable_and_cookie_cleared(response)
-        self.assert_logs_hide(logs, "SECRET-AUDIT")
+        self.assert_logs_hide(logs, "SECRET-AUDIT", "SECRET-ROUTING")
 
     def test_sign_out_audit_failure_logs_never_contain_exception_text(self):
         client = Client(enforce_csrf_checks=True)
@@ -418,9 +456,24 @@ class SignInFlowTests(TestCase):
     def test_refusal_that_cannot_be_audited_returns_503(self):
         _, transaction = self.start()
         AUDIT.fail = True
-        with self.assertLogs("cya.accounts.views", "ERROR"):
+        with (
+            mock.patch.object(
+                signin, "record_routing_attempt", side_effect=RuntimeError("routing down")
+            ),
+            self.assertLogs("cya.accounts.views", "ERROR"),
+        ):
             response = self.client.get("/auth/callback/", {"state": "forged", "code": "unused"})
         self.assert_unavailable_and_cookie_cleared(response)
+
+    def test_a_refusal_the_agency_log_cannot_take_is_recorded_in_routing(self):
+        self.sign_in(sub="1001")
+        User.objects.update(active=False)
+        AUDIT.fail = True
+        self.client = Client()
+        with self.assertLogs("cya.accounts.views", "ERROR"):
+            response = self.sign_in(sub="1001")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.routing_refusals(), ["user_inactive"])
 
     @override_settings(CYA_INITIAL_ROLE_GRANTER=None)
     def test_new_user_cannot_be_provisioned_without_the_role_granter(self):

@@ -11,9 +11,17 @@ import json
 from django.test import Client, RequestFactory, override_settings
 
 from cya.accounts.models import Organization, User
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import RoutingAuditEvent
 from cya.accounts.views import SIGNIN_COOKIE, SIGNIN_COOKIE_SALT
 from cya.testing.scenarios import STEPS
-from cya.testing.stubs import AUDIT, ROLE_GRANTER, activate_stub_google, stub_google_settings
+from cya.testing.stubs import (
+    AUDIT,
+    ROLE_GRANTER,
+    activate_stub_google,
+    register_stub_agency,
+    stub_google_settings,
+)
 
 DOMAIN_EMAIL = "someone@agency.example"
 
@@ -29,6 +37,7 @@ def workspace_stub_identities(ctx):
     organization = Organization.objects.create(
         name="Sample Agency", station_zone="America/New_York"
     )
+    register_stub_agency()
     ctx["disabled_user"] = User.objects.create(
         organization=organization,
         idp_issuer="https://accounts.google.com",
@@ -67,8 +76,18 @@ def rejected(ctx):
     expected = {"managed": 200, "personal": 403, "domain_only": 403, "disabled": 403}
     if ctx["results"] != expected:
         raise AssertionError(f"sign-in results {ctx['results']} != {expected}")
+    # A personal or domain-only account is refused before any agency is chosen, so its refusal
+    # is in the routing audit log (TEN-5); the disabled user's is in the agency's.
+    routing = list(
+        RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+        .filter(action="AGENCY_SIGN_IN", outcome="DENIED")
+        .order_by("recorded_at", "id")
+        .values_list("reason_code", flat=True)
+    )
+    if routing != ["NOT_WORKSPACE_ACCOUNT", "NOT_WORKSPACE_ACCOUNT"]:
+        raise AssertionError(f"unexpected routing refusal reasons {routing}")
     reasons = [e.reason_code for e in AUDIT.events if e.outcome == "REFUSED"]
-    if reasons != ["not_workspace_account", "not_workspace_account", "user_inactive"]:
+    if reasons != ["user_inactive"]:
         raise AssertionError(f"unexpected refusal reasons {reasons}")
     subjects = set(User.objects.values_list("idp_subject", flat=True))
     if subjects != {"managed-1", "disabled-1"}:
