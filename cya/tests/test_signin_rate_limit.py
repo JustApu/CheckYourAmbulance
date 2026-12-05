@@ -12,6 +12,7 @@ from django.test import Client, RequestFactory, SimpleTestCase, override_setting
 from cya.accounts.ratelimit import LIMITER, FixedWindowLimiter, client_address
 from cya.checklists.tests.support import ChecklistCase
 from cya.core.models import AuditEvent
+from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 SETTINGS_FILE = Path(settings.BASE_DIR) / "cya" / "settings.py"
@@ -114,7 +115,9 @@ class SettingsTests(SimpleTestCase):
 
 
 @override_settings(**real_collaborator_settings())
-class HttpTests(ChecklistCase):
+class HttpTests(RoutingAuditCleanup, ChecklistCase):
+    """Sign-in may write routing audit rows (issue #365), which a flush cannot delete."""
+
     def make_org(self):
         self.harness = RoleHttpHarness()  # activates the stub provider, which resets LIMITER
         return self.harness.org
