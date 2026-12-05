@@ -110,3 +110,16 @@ class ViewAsRequestLogTests(ViewAsCase):
         self.assertFalse(
             TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).exists()
         )
+
+    def test_every_page_carries_the_banner_with_an_end_button(self):
+        access = self.open_view_as()
+        response = self.client.get(reverse("status"))
+        self.assertEqual(response.status_code, 200)
+        page = response.content.decode()
+        self.assertIn('class="view-as-banner"', page)
+        self.assertIn(self.users[0].display_name, page)
+        self.assertIn(self.agency.name, page)
+        self.assertIn(self.admin.email, page)
+        end = reverse("system-admin-troubleshoot-end", args=[str(access.pk)])
+        self.assertIn(f'action="{end}"', page)
+        self.assertNotIn(f'action="{reverse("sign-out")}"', page)
