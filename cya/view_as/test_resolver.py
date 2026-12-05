@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from cya.accounts.middleware import view_as_target
 from cya.accounts.models import User
+from cya.core.models import AuditEvent
 from cya.routing import troubleshoot
 from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
 from cya.routing.context import ROUTING_ALIAS
@@ -154,3 +155,20 @@ class ViewAsRequestLogTests(ViewAsCase):
             TroubleshootEnd.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).exists()
         )
         self.assertEqual(self.client.get(reverse("system-admin-agencies")).status_code, 200)
+
+    def test_a_permission_the_target_lacks_is_the_administrators_denied_action(self):
+        from cya.routing.models import RoutingAuditEvent
+
+        access = self.open_view_as()
+        agency_audit = AuditEvent.objects.count()
+        # In production the inner middleware turns the refusal into an error response, which
+        # ViewAsMiddleware replaces with 403; the test client would otherwise re-raise it.
+        self.client.raise_request_exception = False
+        response = self.client.get(reverse("vehicle-admin-list"))
+        self.assertEqual(response.status_code, 403)
+        (event,) = RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(action="VIEW_AS_DENIED")
+        self.assertEqual(event.new_snapshot["refusal_code"], "NOT_PERMITTED")
+        self.assertEqual(event.new_snapshot["access_id"], str(access.pk))
+        self.assertEqual(event.new_snapshot["target_user_id"], str(self.users[0].pk))
+        self.assertEqual(event.new_snapshot["method"], "GET")
+        self.assertEqual(AuditEvent.objects.count(), agency_audit)
