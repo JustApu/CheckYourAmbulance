@@ -29,7 +29,12 @@ NAME = SYNTHETIC_NAME_PREFIX + " (shared test data)"
 @override_settings(CYA_DATABASE_ROLE="schema_owner")
 class CopyRequestTests(SimpleTestCase):
     def request(self, **changes):
-        values = dict(source="cya", name=NAME, runtime_host="localhost")
+        values = dict(
+            source="cya",
+            source_organization=str(uuid.uuid4()),
+            name=NAME,
+            runtime_host="localhost",
+        )
         values.update(changes)
         return synthetic_copy.Request(**values)
 
@@ -48,6 +53,8 @@ class CopyRequestTests(SimpleTestCase):
             "wildcard source": (self.request(source="cya%"), {}),
             "empty source": (self.request(source=""), {}),
             "agency source": (self.request(source=names.database_name(uuid.uuid4())), {}),
+            "no designated organization": (self.request(source_organization=""), {}),
+            "designated organization not a UUID": (self.request(source_organization="cya"), {}),
         }
         for label, (request, overrides) in cases.items():
             with (
@@ -177,14 +184,19 @@ class SyntheticCopyTests(TransactionTestCase):
 
     def request(self, **changes):
         values = dict(
-            source=self.source, name=NAME, runtime_host=HOST, service_user=self.service_user()
+            source=self.source,
+            source_organization=self.agency_id,
+            name=NAME,
+            runtime_host=HOST,
+            service_user=self.service_user(),
         )
         values.update(changes)
         return synthetic_copy.Request(**values)
 
     def run_command(self, *extra):
         out = io.StringIO()
-        arguments = ["--source", self.source, "--name", NAME, "--runtime-host", HOST]
+        arguments = ["--source", self.source, "--source-organization", self.agency_id]
+        arguments += ["--name", NAME, "--runtime-host", HOST]
         if self.service_user():
             arguments += ["--service-user", self.service_user()]
         call_command("copy_synthetic_database", *arguments, *extra, stdout=out)
@@ -396,6 +408,12 @@ class SyntheticCopyTests(TransactionTestCase):
         with self.assertRaisesRegex(synthetic_copy.CopyRefused, "another routing entry"):
             synthetic_copy.copy(self.request())
         Agency.objects.filter(pk=self.agency_id).delete()
+        # A source whose organization is not the owner-designated one: nothing is copied, even
+        # though the source is otherwise acceptable.
+        with self.assertRaisesRegex(synthetic_copy.CopyRefused, "owner-designated"):
+            synthetic_copy.copy(self.request(source_organization=str(uuid.uuid4())))
+        with self.assertRaisesRegex(synthetic_copy.CopyRefused, "owner-designated"):
+            synthetic_copy.check_ready(self.request(source_organization=str(uuid.uuid4())))
         # A source with two organizations.
         self.sql(
             f"INSERT INTO `{self.source}`.`organization` (id, name, station_zone, active) "
@@ -413,6 +431,8 @@ class SyntheticCopyTests(TransactionTestCase):
                 "copy_synthetic_database",
                 "--source",
                 self.source,
+                "--source-organization",
+                self.agency_id,
                 "--name",
                 "Example Agency",
                 "--runtime-host",

@@ -320,7 +320,11 @@ the first included, is provisioned fresh with `provision_agency` instead.
 1. checks the request and the source, writing nothing (this is also the dry run):
    - the source is neither the routing database nor any agency database (`cyaa` + 32 hex), so no
      agency's data can be copied in;
-   - it holds exactly one organization, whose id becomes the agency id (TEN-3);
+   - it holds exactly one organization, whose id becomes the agency id (TEN-3), and that id is
+     the one passed as `--source-organization`: the organization the owner designated as the
+     synthetic test data on [#371](https://github.com/JustApu/CheckYourAmbulance/issues/371).
+     Nothing in the data itself proves it is synthetic, so a source with any other organization
+     is refused;
    - no routing entry, database `cyaa<32 hex>` or credentials file exists for that agency yet;
    - the launch gate and the 50-agency cap allow it (a synthetic agency never counts toward the
      gate, but counts toward the cap);
@@ -370,6 +374,9 @@ again from step 1.
 
 **The cutover,** in an owner-approved window (a deployment needs the owner's go-ahead):
 
+0. **Designate the source.** Before the window, read the source's one organization id
+   (`SELECT id FROM organization;` in the source database) and record it on #371, where the owner
+   confirms that it is the synthetic test data. Pass that id as `--source-organization`.
 1. **Stop writes.** Stop the previous release's application service, its timers and any running
    management command, as in [Upgrade, failure and recovery](#upgrade-failure-and-recovery)
    steps A, B and D. Leave the database server running.
@@ -380,6 +387,7 @@ again from step 1.
 
    ```sh
    local/venv/bin/python manage.py copy_synthetic_database --source cya \
+       --source-organization <organization id designated on #371> \
        --name "Synthetic test agency (shared test data)" \
        --runtime-host <host the application connects from> \
        --service-user <service user> --dry-run

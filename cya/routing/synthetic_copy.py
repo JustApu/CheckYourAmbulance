@@ -8,7 +8,8 @@ role, with the application's writes stopped. The steps, in order:
 
 1. Check the request and the source (check_ready; also the dry run). The source is neither the
    routing database nor an agency database, so no agency's data can be copied in. It holds
-   exactly one organization, whose id becomes the agency id (TEN-3). Nothing for that agency
+   exactly one organization, whose id becomes the agency id (TEN-3) and must be the one the
+   owner designated on #371 (passed as source_organization). Nothing for that agency
    exists yet: no routing entry, database or credentials file. The launch gate and the host's
    capacity must allow a new synthetic agency.
 2. Record every source table's row count and checksum.
@@ -104,6 +105,7 @@ class ClientFailed(RuntimeError):
 @dataclass(frozen=True)
 class Request:
     source: str
+    source_organization: str
     name: str
     runtime_host: str
     service_user: str | None = None
@@ -205,6 +207,18 @@ def _client(candidates):
     raise CopyRefused(f"none of {', '.join(candidates)} is installed")
 
 
+def designated_organization(request):
+    """The owner-designated source organization's id, normalized; refused unless a UUID.
+
+    Nothing in the data proves it is synthetic, so the operator names the one organization the
+    owner designated on issue #371, and the copy refuses any source whose organization differs.
+    """
+    try:
+        return str(uuid.UUID(str(request.source_organization or "")))
+    except ValueError:
+        raise CopyRefused("the designated source organization is not a UUID") from None
+
+
 def check_request(request):
     """Validate everything that needs no database; return the normalized name."""
     if settings.CYA_DATABASE_ROLE != "schema_owner":
@@ -217,6 +231,7 @@ def check_request(request):
     if not provisioning.RUNTIME_HOST.fullmatch(request.runtime_host or ""):
         raise CopyRefused("the runtime host is not a valid MariaDB host")
     _source_name(request.source)
+    designated_organization(request)
     _client(DUMP_CLIENTS)
     _client(LOAD_CLIENTS)
     return name
@@ -248,6 +263,8 @@ def check_ready(request):
     if not _exists(request.source):
         raise CopyRefused("the source database does not exist")
     agency_id = source_agency_id(request.source)
+    if agency_id != designated_organization(request):
+        raise CopyRefused("the source's organization is not the owner-designated one")
     the_plan = plan(request, agency_id)
     existing = Agency.objects.filter(pk=agency_id).first()
     if existing is not None:

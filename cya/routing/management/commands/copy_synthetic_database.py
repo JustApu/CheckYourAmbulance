@@ -1,7 +1,7 @@
 """Copy the synthetic database into a marked synthetic test agency (SPEC 10.0.0 TEN-12; #371).
 
-    manage.py copy_synthetic_database --source <database> --name "Synthetic test agency …" \\
-        --runtime-host <host> [--service-user <user>] [--dry-run]
+    manage.py copy_synthetic_database --source <database> --source-organization <uuid> \\
+        --name "Synthetic test agency …" --runtime-host <host> [--service-user <user>] [--dry-run]
 
 Operator only, schema-owner role, with the application's writes stopped. Dumps the source into a
 new TEN-4 database, checks the copy, gives it a new runtime account of its own (checked as
@@ -23,6 +23,11 @@ class Command(BaseCommand):
             "--source", required=True, help="The database the previous release used."
         )
         parser.add_argument(
+            "--source-organization",
+            required=True,
+            help="The id of the source's one organization, as the owner designated it (#371).",
+        )
+        parser.add_argument(
             "--name",
             required=True,
             help=f"The agency's name; it must start with {provisioning.SYNTHETIC_NAME_PREFIX!r}.",
@@ -40,9 +45,23 @@ class Command(BaseCommand):
             "--dry-run", action="store_true", help="Check and report; write nothing."
         )
 
-    def handle(self, *args, source, name, runtime_host, service_user, dry_run, **options):
+    def handle(
+        self,
+        *args,
+        source,
+        source_organization,
+        name,
+        runtime_host,
+        service_user,
+        dry_run,
+        **options,
+    ):
         request = synthetic_copy.Request(
-            source=source, name=name, runtime_host=runtime_host, service_user=service_user
+            source=source,
+            source_organization=source_organization,
+            name=name,
+            runtime_host=runtime_host,
+            service_user=service_user,
         )
         try:
             if dry_run:
