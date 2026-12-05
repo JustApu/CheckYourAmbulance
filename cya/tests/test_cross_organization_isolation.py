@@ -19,6 +19,7 @@ import tempfile
 import time
 from datetime import timedelta
 from io import StringIO
+from unittest import mock
 from uuid import uuid4
 
 from django.apps import apps
@@ -37,6 +38,9 @@ from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
+from cya.routing import names
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import Agency, HostAlertRelayAgency
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import real_collaborator_settings
 
@@ -100,7 +104,12 @@ NOT_ORGANIZATION_VIEWS = {
     "system-admin-troubleshoot",
 }
 # These identifiers belong to system-administrator records, not to either agency fixture.
-NON_AGENCY_ID_VIEWS = {"system-admin-deactivate", "system-admin-troubleshoot-end"}
+NON_AGENCY_ID_VIEWS = {
+    "system-admin-deactivate",
+    "system-admin-domain-remove",
+    "system-admin-domain-verify",
+    "system-admin-troubleshoot-end",
+}
 
 
 def write_bodies(assignee_id):
@@ -598,14 +607,28 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
 
     @override_settings(CYA_MAIL_RELAY_KEY=RELAY_KEY, CYA_NOTIFICATION_SENDER="")
     def test_the_relay_export_for_one_agency_never_carries_anothers_relay(self):
-        """export_mail_relay writes the named organization's relay only, or nothing."""
+        """export_mail_relay writes the selected agency's relay only, or nothing."""
         from cya.notifications.commands import configure_mail_relay
         from cya.notifications.tests.test_mail_relay import settings_for
 
         other, actor = str(self.foreign_user.organization_id), str(self.foreign_user.pk)
+        Agency.objects.using(ROUTING_ALIAS).create(
+            id=str(self.org.pk),
+            name="Synthetic relay agency A",
+            database_name=names.database_name(self.org.pk),
+            applied_migrations=[],
+        )
+        Agency.objects.using(ROUTING_ALIAS).create(
+            id=other,
+            name="Synthetic relay agency B",
+            database_name=names.database_name(other),
+            applied_migrations=[],
+        )
         with tempfile.TemporaryDirectory() as directory:
             output = os.path.join(directory, "relay.json")
-            with self.assertRaisesRegex(CommandError, "no relay is configured"):
+            with self.assertRaisesRegex(
+                CommandError, "no host-alert relay organization is designated"
+            ):
                 call_command(
                     "export_mail_relay", organization=other, output=output, stdout=StringIO()
                 )
@@ -616,7 +639,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
                 actor_id=str(self.admin.pk),
                 **ids(),
             )
-            with self.assertRaisesRegex(CommandError, "no relay is configured"):
+            with self.assertRaisesRegex(
+                CommandError, "no host-alert relay organization is designated"
+            ):
                 call_command(
                     "export_mail_relay", organization=other, output=output, stdout=StringIO()
                 )
@@ -627,7 +652,16 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
                 actor_id=actor,
                 **ids(),
             )
-            call_command("export_mail_relay", organization=other, output=output, stdout=StringIO())
+            HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency_id=other)
+            with (
+                mock.patch("cya.notifications.management.commands.export_mail_relay.use_agency"),
+                mock.patch(
+                    "cya.notifications.management.commands.export_mail_relay.require_current_schema"
+                ),
+            ):
+                call_command(
+                    "export_mail_relay", organization=other, output=output, stdout=StringIO()
+                )
             with open(output) as handle:
                 written = handle.read()
         self.assertIn("relay-b.example.test", written)
