@@ -18,8 +18,10 @@ from django.db import connections, transaction
 from django.test import RequestFactory, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
 
+from cya.accounts.models import Organization
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
+from cya.checklists.models import Vehicle
 from cya.live_updates.groups import vehicle_group
 from cya.live_updates.routing import websocket_urlpatterns
 from cya.routing import troubleshoot
@@ -87,6 +89,15 @@ MUST_REFUSE_GET_ROUTE_NAMES = frozenset(
         "deficiency-verification-items",
         "api-seal-scope",
         "api-vehicle-checklist",
+    }
+)
+DOWNLOAD_ROUTE_NAMES = frozenset(
+    {
+        "inspection-vehicle-print",
+        "kit-library-export",
+        "kit-library-template",
+        "vehicle-file-export",
+        "vehicle-file-template",
     }
 )
 
@@ -247,6 +258,8 @@ class ViewAsRouteMarkTests(ScopeCase):
         self.assertTrue(READABLE_ROUTE_NAMES <= URL_ROUTE_NAMES | WEBSOCKET_ROUTE_NAMES)
         self.assertTrue(MUST_REFUSE_GET_ROUTE_NAMES <= set(ROUTE_MARKS))
         self.assertTrue(MUST_REFUSE_GET_ROUTE_NAMES.isdisjoint(READABLE_ROUTE_NAMES))
+        self.assertTrue(DOWNLOAD_ROUTE_NAMES <= set(ROUTE_MARKS))
+        self.assertTrue(DOWNLOAD_ROUTE_NAMES.isdisjoint(READABLE_ROUTE_NAMES))
         self.assertTrue(ROUTES_WITHOUT_SUCCESS_FIXTURES <= URL_ROUTE_NAMES)
         self.assertTrue(ROUTES_WITHOUT_SUCCESS_FIXTURES.isdisjoint(READABLE_ROUTE_NAMES))
         self.assertEqual(set(ROUTE_MARKS.values()), {READABLE, REFUSED})
@@ -539,6 +552,32 @@ class ReadableRouteViewAsTests(ScopeCase):
             "every route marked readable must reach its page or an in-app redirect "
             "for at least one role",
         )
+
+    def test_target_can_search_only_vehicles_in_their_agency(self):
+        client, target = self.targets["ADMINISTRATOR"]
+        target_vehicle_name = self.vehicles[0].display_name
+        other_agency = Organization.objects.create(
+            name="Synthetic unrelated agency", station_zone="UTC"
+        )
+        Vehicle.objects.create(
+            organization=other_agency,
+            display_name=f"{target_vehicle_name} hidden",
+            number="H0",
+        )
+        access = self._enable_view_as(client, target)
+        try:
+            response = client.get(reverse("vehicle-admin-list"), {"q": target_vehicle_name})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                [vehicle["id"] for vehicle in response.context["vehicles"]],
+                [self.vehicles[0].pk],
+            )
+        finally:
+            troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
+            session = client.session
+            session.pop("_cya_test_view_as_context", None)
+            session.save()
+            client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
 
     def test_readable_websocket_connects_for_each_target_role(self):
         vehicle = self.vehicles[0]
