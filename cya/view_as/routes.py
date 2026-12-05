@@ -23,6 +23,7 @@ URL_ROUTE_NAMES = frozenset(
         "inspection-paper-entry-new",
         "inspection-paper-entry",
         "inspection-paper-entry-seals",
+        "inspection-paper-entries",
         "deficiencies",
         "deficiency-queue",
         "deficiency-verification",
