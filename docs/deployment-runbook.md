@@ -226,8 +226,8 @@ for audited TEN-8 lifecycle changes, and nothing else:
 
 ### Agency runtime credentials (SPEC 9.0.0 TEN-10, issue #363)
 
-Not in use until the synthetic database is moved (#371). `manage.py provision_agency` writes
-these files for new agencies (see [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364)). Each
+`manage.py provision_agency` writes these files for new agencies, and
+`manage.py copy_synthetic_database` for the synthetic test agency (#371) (see [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364)). Each
 agency database has its own runtime account, so the application reads that account's login per
 agency instead of from `runtime.env`. Set `CYA_AGENCY_CREDENTIALS_DIR` in the runtime environment
 file to a directory such as `/etc/check-your-ambulance/agencies`. For each agency database, put
@@ -305,6 +305,146 @@ local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-z
 Then run the same command without `--dry-run`. It prints the agency id, database and runtime
 account. A synthetic test agency takes `--synthetic`, and its name must start with
 "Synthetic test agency"; a production agency's name must not.
+
+### Copying the synthetic database into a synthetic test agency (SPEC 10.0.0 TEN-12, issue #371)
+
+The database the single-organization releases used (`cya` in the examples) holds only synthetic
+test data; it is not any agency's records. It is kept as a **synthetic test agency** until the
+owner retires it. `manage.py copy_synthetic_database` copies it into a new database named by
+TEN-4, gives the copy a new runtime account of its own, and registers it in the routing database
+with a name that starts with "Synthetic test agency" and the synthetic mark. Every real agency,
+the first included, is provisioned fresh with `provision_agency` instead.
+
+**What the command does,** in the schema-owner role, one run at a time (the provisioning lock):
+
+1. checks the request and the source, writing nothing (this is also the dry run):
+   - the source is neither the routing database nor any agency database (`cyaa` + 32 hex), so no
+     agency's data can be copied in;
+   - it holds exactly one organization, whose id becomes the agency id (TEN-3), and that id is
+     the one passed as `--source-organization`: the organization the owner designated as the
+     synthetic test data on [#371](https://github.com/JustApu/CheckYourAmbulance/issues/371).
+     Nothing in the data itself proves it is synthetic, so a source with any other organization
+     is refused;
+   - no routing entry, database `cyaa<32 hex>` or credentials file exists for that agency yet;
+   - the launch gate and the 50-agency cap allow it (a synthetic agency never counts toward the
+     gate, but counts toward the cap);
+2. records the row count and `CHECKSUM TABLE … EXTENDED` of every source table;
+3. creates the copy with `utf8mb4_unicode_ci` and loads it from `mariadb-dump --single-transaction
+   --triggers` streamed straight into the `mariadb` client. No dump file is written to disk, and
+   the password travels in the clients' environment, never on a command line;
+4. compares the copy with step 2: the same tables, row counts and checksums, so the stored
+   obligation projection matches too;
+5. applies any migration of this release the copy lacks (TEN-11), then checks that the copy
+   holds exactly one organization and that its id is the agency id (TEN-3), which agency
+   sign-in relies on;
+6. creates the copy's runtime account `cyar<32 hex>@<runtime host>` with table grants on the copy
+   only, and checks, exactly as provisioning does (TEN-10), that it reaches no other database: its
+   grants and the `PUBLIC` role's, and, logged in as it, `verify_audit_runtime`'s privilege check
+   and `SHOW DATABASES`;
+7. runs `verify_audit_schema` on the copy and the AC-26 projection comparison,
+   `rebuild_obligation_projection --organization <agency id> --verify`;
+8. records the source again: it must be unchanged, which shows that no write reached it while the
+   copy was made;
+9. writes the credentials file `<database>.env`, read back as the service user, and last the
+   routing entry, `ACTIVE`, synthetic, with the copy's migrations as its TEN-11 record.
+
+The source database and the previous release's runtime account are only read, never changed. If
+any step fails, everything the run created is removed in reverse, the command exits nonzero
+saying which step failed (by type only, never with names or values), and nothing else changes.
+A rerun after success prints `Already done` and changes nothing; a rerun after a failure starts
+again from step 1.
+
+**Configuration.**
+- **Where it runs:** the protected maintenance environment of the **new** release, with
+  `CYA_DATABASE_ROLE=schema_owner`, `CYA_ROUTING_DB_NAME` and `CYA_AGENCY_CREDENTIALS_DIR`, on a host
+  with the MariaDB client tools (`mariadb-dump` and `mariadb`, from the server's major version).
+  As root, pass `--service-user <service user>`, as for provisioning.
+- **Schema-owner privileges:** what [provisioning](#provisioning-an-agency-spec-900-ten-10-issue-364)
+  needs on `` `cyaa%`.* `` and globally, plus `SELECT` and `TRIGGER` on the source database (the
+  migration account of the previous release already holds them). The dump keeps each trigger's
+  `DEFINER`, which is the schema owner that installed it. Loading a trigger whose definer is
+  another account needs MariaDB's `SET USER` privilege, so run the copy as the account that owns
+  the source's triggers. Record the grants used the first time; CI runs the tests as `root`.
+- **The new release's runtime environment:** `CYA_AGENCY_CREDENTIALS_DIR` set (see
+  [Agency runtime credentials](#agency-runtime-credentials-spec-900-ten-10-issue-363)) and the
+  [routing runtime login](#routing-runtime-login-issue-371) installed.
+- **Name:** `--name` must start with `Synthetic test agency`, for example
+  `"Synthetic test agency (shared test data)"`. The organization row inside the copy keeps its old
+  name; only the routing entry's name is the agency's name.
+
+**The cutover,** in an owner-approved window (a deployment needs the owner's go-ahead):
+
+0. **Designate the source.** Before the window, read the source's one organization id
+   (`SELECT id FROM organization;` in the source database) and record it on #371, where the owner
+   confirms that it is the synthetic test data. Pass that id as `--source-organization`.
+1. **Stop writes.** Stop the previous release's application service, its timers and any running
+   management command, as in [Upgrade, failure and recovery](#upgrade-failure-and-recovery)
+   steps A, B and D. Leave the database server running.
+2. **Back up** the source with the normal full backup and confirm it completed (DEP-6).
+3. **Install the new release without starting it.** Migrate the routing database
+   (`manage.py migrate --database routing`) and install the routing runtime login.
+4. **Dry run.** It prints the table and row counts, the agency id, the database and the account:
+
+   ```sh
+   local/venv/bin/python manage.py copy_synthetic_database --source cya \
+       --source-organization <organization id designated on #371> \
+       --name "Synthetic test agency (shared test data)" \
+       --runtime-host <host the application connects from> \
+       --service-user <service user> --dry-run
+   ```
+
+5. **Copy.** Run the same command without `--dry-run`. Expect it to take about as long as a
+   restore of the source plus its projection comparison; time it on the rehearsal host first and
+   record the time.
+6. **Verify again with the release's own commands**, before starting the application:
+
+   ```sh
+   # runtime environment, the copy's own login from its credentials file:
+   local/venv/bin/python manage.py for_agencies --agency <agency id> -- verify_audit_runtime
+   # schema-owner environment:
+   local/venv/bin/python manage.py for_agencies --agency <agency id> -- verify_audit_schema
+   ```
+
+7. **Start the new release.** A system administrator adds the synthetic agency's test domain and
+   verifies it (TEN-8; DNS TXT record). Then, through the router, a test account signs in to the
+   synthetic agency and records a check.
+8. **Record** the agency id, database name, timings and the outputs of steps 4–7 on issue #371.
+
+**If anything fails.** Do not start the new release. The command has already removed what it
+created; if it names leftovers, remove exactly those by hand. Restart the previous release: its
+database, runtime account and configuration are unchanged. Fix the cause and repeat from step 1
+of the cutover in a new window. A failure at **"source unchanged"** means a write reached the
+source during the copy: find what was still running before retrying.
+
+**Rollback after the new release has started.** The previous release can still run against the
+unchanged source until the source is dropped (retirement, below). Writes made in the synthetic
+agency since the cutover are not in the source; they are synthetic, so nothing real is lost.
+
+**Using it.** Only synthetic data and test accounts are entered in the synthetic agency. Never
+load, import or copy a real agency's data into it, and never give it a real agency's domain. It
+does not count toward the launch gate (#372) but counts toward the 50-agency cap.
+
+**Retiring it (TEN-14), on the date the owner sets.** The date is recorded on issue #371 first.
+Changing an agency's state needs an audited operator path; until the offboarding command of
+[#335](https://github.com/JustApu/CheckYourAmbulance/issues/335) exists, there is none, so
+retirement waits for it (or for an owner-approved audited procedure). The steps:
+
+1. **Close sign-in.** Suspend the synthetic agency through the audited path, so every request
+   for it is refused (TEN-4).
+2. **Drop the copy.** As the schema owner, `DROP DATABASE cyaa<32 hex>`. Record the drop instant
+   in the offboarding record; TEN-14's deletion clock starts there.
+3. **Remove its access.** `DROP USER 'cyar<32 hex>'@'<runtime host>'`, and delete
+   `<CYA_AGENCY_CREDENTIALS_DIR>/cyaa<32 hex>.env`.
+4. **Delete its full backups** from the store at the same time (the custodian, DEP-7): the
+   `daily/` and `monthly/` objects of that database. Its binary-log entries expire with the logs
+   within 30 days ([Retention and pruning](#retention-and-pruning-dep-8-ten-14)).
+5. **Close the routing entry.** It stays, marked `CLOSED`, with only the agency's name, domains and
+   dates; it then no longer counts toward the cap.
+6. **Drop the source.** Once no release can be rolled back to it, drop the previous release's
+   database (`cya`) and its runtime account, take the source out of the backup configuration
+   (`DATABASES=`), and delete its full backups as in step 4.
+7. **Check 31 days later** that no copy of either database from before its drop remains in the
+   store or in host binary logs, and record the check in the offboarding record.
 
 ### Troubleshooting access (SPEC TEN-8, TEN-9, issue #369)
 
