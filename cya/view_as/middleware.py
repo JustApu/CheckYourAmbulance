@@ -12,7 +12,9 @@ from cya.view_as.context import (
     audit_pending_refusals,
     bind,
     refuse,
+    route_name,
 )
+from cya.view_as.routes import route_is_readable
 
 
 class ReadOnlySession(Mapping):
@@ -97,6 +99,8 @@ class ViewAsMiddleware:
             try:
                 if request.method not in {"GET", "HEAD"}:
                     refuse("METHOD_NOT_READ_ONLY")
+                if not route_is_readable(route_name(frame)):
+                    refuse("ROUTE_NOT_READABLE")
                 response = self.get_response(request)
                 if session is not None and (
                     dict(session) != saved_session or session.modified != session_modified
