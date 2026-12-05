@@ -159,13 +159,16 @@ class AgencyMiddleware:
 
         view_as = current_view_as()
         if view_as is not None:
-            from cya.routing.troubleshoot_read import AgencyUnavailable, agency_reader
+            # Aliased: a bare import would make AgencyUnavailable local to the whole method and
+            # break the `except AgencyUnavailable` of the ordinary path below (UnboundLocalError).
+            from cya.routing.troubleshoot_read import AgencyUnavailable as ReaderUnavailable
+            from cya.routing.troubleshoot_read import agency_reader
 
             try:
                 with agency_reader(view_as.agency_id):
                     request.cya_agency_id = view_as.agency_id
                     return self.get_response(request)
-            except AgencyUnavailable:
+            except ReaderUnavailable:
                 return _upgrading()
         if getattr(request, "cya_system_admin_route", False):
             # A system administrator has no agency context. Their routes access routing
