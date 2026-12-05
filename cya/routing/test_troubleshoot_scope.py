@@ -407,6 +407,22 @@ class OpenByNameTests(ScopeCase):
         self.assertNotIn("M1", str(event.new_snapshot))
         self.assertEqual(TroubleshootAccess.objects.using(ROUTING_ALIAS).count(), 1)
 
+    def test_a_refusal_after_the_read_is_recorded_even_if_the_administrator_was_deactivated(self):
+        SystemAdministrator.objects.using(ROUTING_ALIAS).filter(pk=self.admin.pk).update(
+            active=False, deactivated_at=timezone.now()
+        )
+        troubleshoot.refuse_open(
+            administrator_id=str(self.admin.pk),
+            agency_id=TEST_AGENCY_ID,
+            scope_kind="USER",
+            reason=REASON,
+            operation_id=new_id(),
+            named=["nobody@example.test"],
+        )
+        (event,) = self.opened("DENIED")
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+        self.assertNotIn("nobody", str(event.new_snapshot))
+
     def test_malformed_names_are_refused_before_the_agency_is_read_and_record_nothing(self):
         many = ",".join(f"M{n}" for n in range(11))
         for kind, fields in (

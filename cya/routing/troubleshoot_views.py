@@ -174,19 +174,15 @@ def _resolve(agency_id, kind, named):
 
 def _refuse_after_read(administrator_id, form, operation_id, named, code=None):
     """Audit an attempt refused after its names were read from the agency (troubleshoot.py)."""
-    try:
-        troubleshoot.refuse_open(
-            administrator_id=administrator_id,
-            agency_id=form["agency_id"],
-            scope_kind=form["scope_kind"],
-            reason=form["reason"],
-            operation_id=operation_id,
-            named=named,
-            code=code.upper() if code else troubleshoot.SCOPE_NOT_FOUND,
-        )
-    except troubleshoot.TroubleshootRefused:
-        # Only possible if the administrator was deactivated meanwhile; nothing can be recorded.
-        pass
+    troubleshoot.refuse_open(
+        administrator_id=administrator_id,
+        agency_id=form["agency_id"],
+        scope_kind=form["scope_kind"],
+        reason=form["reason"],
+        operation_id=operation_id,
+        named=named,
+        code=code.upper() if code else troubleshoot.SCOPE_NOT_FOUND,
+    )
 
 
 @never_cache

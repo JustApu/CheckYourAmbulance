@@ -280,7 +280,10 @@ def refuse_open(
         code=code,
     )
     with transaction.atomic(using=ROUTING_ALIAS):
-        _lock_active_administrator(administrator_id)
+        # The attempt already read the agency, so it is recorded even if the administrator was
+        # deactivated since: the actor is still the administrator who made it.
+        if _lock_administrator(administrator_id) is None:
+            raise TroubleshootRefused("system_admin_actor_inactive")
         try:
             record_change(
                 operation_id=attempt_id,
