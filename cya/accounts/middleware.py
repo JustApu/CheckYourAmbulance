@@ -80,6 +80,11 @@ class CurrentUserMiddleware:
     def __call__(self, request):
         from django.conf import settings
 
+        if getattr(request, "cya_routing_only_route", False):
+            # No agency is selected on a routing-only route (the contact intake, TEN-16), so no
+            # agency user is read; the session is left as it is.
+            request.cya_user = None
+            return self.get_response(request)
         from cya.view_as.context import current as current_view_as
 
         view_as = current_view_as()
