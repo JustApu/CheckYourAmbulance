@@ -21,25 +21,6 @@
 <p>Access is read-only, limited to the scope you choose, and ends after {{ max_hours }} hours at
 the latest. The agency's administrators see who opened it, the scope and the reason.</p>
 {% if agencies %}
-<h3>Find vehicles or a user</h3>
-<p>To look at vehicles or a user, find them first. Up to {{ max_vehicles }} vehicles, or one user by exact email.</p>
-<form method="get" action="{% url 'system-admin-troubleshoot' %}">
-  <p><label for="troubleshoot-find-agency">Agency</label>
-  <select id="troubleshoot-find-agency" name="agency_id" required>
-    {% for agency in agencies %}
-      <option value="{{ agency.id }}"{% if form.agency_id == agency.id|stringformat:"s" %} selected{% endif %}>{{ agency.name }}</option>
-    {% endfor %}
-  </select></p>
-  <fieldset>
-    <legend>Find</legend>
-    <label><input type="radio" name="scope_kind" value="VEHICLES"{% if form.scope_kind != "USER" %} checked{% endif %}> Vehicles by number or name</label>
-    <label><input type="radio" name="scope_kind" value="USER"{% if form.scope_kind == "USER" %} checked{% endif %}> A user by email</label>
-  </fieldset>
-  <p><label for="troubleshoot-find-q">Search for</label>
-  <input id="troubleshoot-find-q" name="q" maxlength="254" value="{{ form.q }}" required></p>
-  <button type="submit">Find</button>
-</form>
-<h3>Choose the scope</h3>
 <form method="post" action="{% url 'system-admin-troubleshoot-open' %}">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
@@ -51,21 +32,17 @@ the latest. The agency's administrators see who opened it, the scope and the rea
   </select></p>
   <fieldset>
     <legend>What to look at</legend>
-    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if not found %} checked{% endif %}> The agency's configuration</label>
-    {% if found %}
-    <label><input type="radio" name="scope_kind" value="{{ form.scope_kind }}" checked> {% if form.scope_kind == "USER" %}The user chosen below{% else %}The vehicles chosen below{% endif %}</label>
-    {% endif %}
+    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if form.scope_kind != "VEHICLES" and form.scope_kind != "USER" %} checked{% endif %}> The agency&#39;s configuration</label>
+    <label><input type="radio" name="scope_kind" value="VEHICLES"{% if form.scope_kind == "VEHICLES" %} checked{% endif %}> Named vehicles</label>
+    <label><input type="radio" name="scope_kind" value="USER"{% if form.scope_kind == "USER" %} checked{% endif %}> One user&#39;s account</label>
   </fieldset>
-  {% if found is not None %}
-  <fieldset>
-    <legend>Found</legend>
-    {% for item in found %}
-      <label><input type="{% if form.scope_kind == 'USER' %}radio{% else %}checkbox{% endif %}" name="scope_id" value="{{ item.id }}"> {{ item.label }}</label>
-    {% empty %}
-      <p>Nothing found.</p>
-    {% endfor %}
-  </fieldset>
-  {% endif %}
+  <p><label for="troubleshoot-vehicles">Vehicle numbers, for named vehicles</label>
+  <span id="troubleshoot-vehicles-help">Up to {{ max_vehicles }} exact vehicle numbers, one per line or separated by commas.</span>
+  <textarea id="troubleshoot-vehicles" name="vehicle_numbers" rows="3" aria-describedby="troubleshoot-vehicles-help">{{ form.vehicle_numbers }}</textarea></p>
+  <p><label for="troubleshoot-user">Email, for one user&#39;s account</label>
+  <input id="troubleshoot-user" name="user_email" type="email" maxlength="254" autocomplete="off" value="{{ form.user_email }}"></p>
+  <p>Every number or the email must match exactly in that agency, or nothing opens. A refused
+  attempt is still recorded, with its reason, and shown to the agency&#39;s administrators.</p>
   <p><label for="troubleshoot-reason">Reason</label>
   <span id="troubleshoot-reason-help">{{ reason_min }} to {{ reason_max }} characters. Do not enter patient information.</span>
   <textarea id="troubleshoot-reason" name="reason" minlength="{{ reason_min }}" maxlength="{{ reason_max }}" required aria-describedby="troubleshoot-reason-help">{{ form.reason }}</textarea></p>

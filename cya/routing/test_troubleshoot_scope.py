@@ -29,6 +29,7 @@ from cya.routing.context import ROUTING_ALIAS, _session_read_only, use_agency
 from cya.routing.models import (
     Agency,
     RoutingAuditEvent,
+    RoutingAuditOutbox,
     SystemAdministrator,
     TroubleshootAccess,
     TroubleshootEnd,
@@ -249,28 +250,139 @@ class ScopePageTests(ScopeCase):
         self.assertContains(page, "crew0@example.test")
         self.assertNotContains(page, account.idp_subject)
 
-    def test_the_lookup_finds_ids_and_labels_before_access_opens_only(self):
-        page = self.client.get(
-            PREFIX, {"agency_id": TEST_AGENCY_ID, "scope_kind": "VEHICLES", "q": "Unit"}
-        )
-        for vehicle in self.vehicles:
-            self.assertContains(page, f'value="{vehicle.pk}"')
-        page = self.client.get(
-            PREFIX,
-            {"agency_id": TEST_AGENCY_ID, "scope_kind": "USER", "q": "CREW1@example.test"},
-        )
-        self.assertContains(page, f'value="{self.users[1].pk}"')
-        self.assertNotContains(page, f'value="{self.users[0].pk}"')
-        self.open("CONFIGURATION")
-        page = self.client.get(
-            PREFIX, {"agency_id": TEST_AGENCY_ID, "scope_kind": "VEHICLES", "q": "Unit"}
-        )
-        self.assertNotContains(page, f'value="{self.vehicles[0].pk}"')
-
     def test_a_suspended_agency_answers_503(self):
         access = self.open("CONFIGURATION")
         Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.SUSPENDED)
         self.assertEqual(self.client.get(f"{PREFIX}{access.pk}/configuration/").status_code, 503)
+
+
+class OpenByNameTests(ScopeCase):
+    """Vehicles and users are named exactly in the open, never looked up first (#410 review)."""
+
+    def post_open(self, kind, operation_id=None, **fields):
+        return self.client.post(
+            f"{PREFIX}open/",
+            {
+                "operation_id": operation_id or new_id(),
+                "agency_id": TEST_AGENCY_ID,
+                "scope_kind": kind,
+                "reason": REASON,
+                **fields,
+            },
+        )
+
+    def opened(self, outcome="SUCCEEDED"):
+        return list(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(
+                action=troubleshoot.OPENED, outcome=outcome
+            )
+        )
+
+    def test_the_home_page_has_no_lookup_and_ignores_lookup_parameters(self):
+        page = self.client.get(
+            PREFIX, {"agency_id": TEST_AGENCY_ID, "scope_kind": "VEHICLES", "q": "Unit"}
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'method="get"')
+        for vehicle in self.vehicles:
+            self.assertNotContains(page, str(vehicle.pk))
+            self.assertNotContains(page, vehicle.display_name)
+        page = self.client.get(
+            PREFIX, {"agency_id": TEST_AGENCY_ID, "scope_kind": "USER", "q": "crew1@example.test"}
+        )
+        self.assertNotContains(page, str(self.users[1].pk))
+        self.assertNotContains(page, "Crew 1")
+
+    def test_vehicles_named_by_exact_number_open_with_their_ids(self):
+        response = self.post_open("VEHICLES", vehicle_numbers="M0," + chr(10) + " m1 ")
+        self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
+        access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
+        self.assertEqual(access.scope_ids, sorted(str(v.pk) for v in self.vehicles[:2]))
+        self.assertEqual(len(self.opened()), 1)
+        self.assertFalse(self.opened("DENIED"))
+
+    def test_a_user_named_by_exact_email_opens_with_their_id(self):
+        response = self.post_open("USER", user_email="CREW1@example.test")
+        self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
+        access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
+        self.assertEqual(access.scope_ids, [str(self.users[1].pk)])
+
+    def test_a_name_that_does_not_match_is_refused_and_audited_without_the_identifiers(self):
+        operation_id = new_id()
+        for _attempt in range(2):  # the second is an identical retry: one event
+            response = self.post_open(
+                "USER", operation_id=operation_id, user_email="nobody@example.test"
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertContains(response, "the attempt was recorded", status_code=409)
+        self.assertFalse(TroubleshootAccess.objects.using(ROUTING_ALIAS).exists())
+        (event,) = self.opened("DENIED")
+        self.assertEqual(event.reason_code, troubleshoot.SCOPE_NOT_FOUND)
+        self.assertEqual(str(event.agency_id), TEST_AGENCY_ID)
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+        self.assertEqual(event.new_snapshot["reason"], REASON)
+        self.assertEqual(event.new_snapshot["requested"], 1)
+        self.assertNotIn("nobody", str(event.new_snapshot))
+        self.assertTrue(
+            RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event_id=event.pk).exists()
+        )
+        # A partial match is refused too, and names no vehicle.
+        response = self.post_open("VEHICLES", vehicle_numbers="M0, M9")
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(TroubleshootAccess.objects.using(ROUTING_ALIAS).exists())
+        denied = self.opened("DENIED")
+        self.assertEqual(len(denied), 2)
+        self.assertNotIn("M0", str([e.new_snapshot for e in denied]))
+        self.assertNotIn("M9", str([e.new_snapshot for e in denied]))
+
+    def test_the_agency_log_shows_a_refused_attempt_as_refused(self):
+        from types import SimpleNamespace
+
+        from cya.routing.troubleshoot_agency import _entry
+
+        state = {"administrator_email": "a@system.example.test", "scope_kind": "USER"}
+        state.update(reason=REASON, requested=1, matched=0)
+        refused = _entry(
+            SimpleNamespace(
+                action=troubleshoot.OPENED,
+                outcome="DENIED",
+                recorded_at=timezone.now(),
+                new_snapshot={"values": {"state": state}},
+            )
+        )
+        self.assertTrue(refused["refused"])
+        self.assertFalse(refused["opened"])
+        self.assertEqual((refused["requested"], refused["reason"]), (1, REASON))
+
+    def test_malformed_names_are_refused_before_the_agency_is_read_and_record_nothing(self):
+        many = ",".join(f"M{n}" for n in range(11))
+        for kind, fields in (
+            ("VEHICLES", {"vehicle_numbers": ""}),
+            ("VEHICLES", {"vehicle_numbers": many}),
+            ("VEHICLES", {"vehicle_numbers": "M" * 51}),
+            ("USER", {"user_email": ""}),
+            ("USER", {"user_email": "not-an-email"}),
+        ):
+            with self.subTest(kind=kind, fields=fields):
+                self.assertEqual(self.post_open(kind, **fields).status_code, 409)
+        self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
+
+    def test_names_are_not_resolved_while_access_is_open(self):
+        self.open("CONFIGURATION")
+        response = self.post_open("USER", user_email="crew0@example.test")
+        self.assertContains(response, "already have open access", status_code=409)
+        self.assertFalse(self.opened("DENIED"))
+
+    def test_no_name_ever_appears_in_a_url(self):
+        responses = [
+            self.post_open("USER", user_email="crew0@example.test"),
+            self.post_open("VEHICLES", vehicle_numbers="M0"),
+        ]
+        for response in responses:
+            location = response.get("Location", "")
+            self.assertNotIn("crew0", location)
+            self.assertNotIn("M0", location)
+        self.assertNotContains(self.client.get(PREFIX), 'method="get"')
 
 
 class RequiredOutOfScopeTests(ScopeCase):

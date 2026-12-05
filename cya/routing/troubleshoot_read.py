@@ -21,7 +21,6 @@ from cya.routing.schema import SchemaBehind, request_lease, require_current_sche
 
 HISTORY_LIMIT = 50
 CONFIG_LIMIT = 200
-LOOKUP_LIMIT = 20
 SIGN_IN_ACTIONS = ("SIGN_IN", "SIGN_IN_FAILED", "SIGN_IN_REFUSED", "SIGN_OUT", "USER_PROVISIONED")
 
 
@@ -337,37 +336,31 @@ def user(organization_id, user_id):
     }
 
 
-def find_vehicles(organization_id, query):
-    """Vehicles whose number or name contains query: ids and labels only, for choosing a scope."""
-    from django.db.models import Q
+def vehicle_ids_by_number(organization_id, numbers):
+    """The ids of the vehicles with exactly these numbers, or None unless every number matches.
 
+    Used only inside an audited open: no labels are returned, and a partial match is a refusal.
+    """
     from cya.checklists.models import Vehicle
 
-    query = (query or "").strip()
-    if not 1 <= len(query) <= 100:
-        return []
-    return _rows(
-        Vehicle.objects.filter(organization_id=organization_id)
-        .filter(Q(number__icontains=query) | Q(display_name__icontains=query))
-        .order_by("number", "id"),
-        "id",
-        "number",
-        "display_name",
-        limit=LOOKUP_LIMIT,
+    rows = list(
+        Vehicle.objects.filter(
+            organization_id=organization_id, number__in=list(numbers)
+        ).values_list("id", "number")[: len(numbers) + 1]
     )
+    # The collation may ignore case, so compare the same way: every number matched exactly once.
+    if sorted(number.casefold() for _id, number in rows) != sorted(n.casefold() for n in numbers):
+        return None
+    return [str(pk) for pk, _number in rows]
 
 
-def find_user(organization_id, email):
-    """The user with exactly this email: id and label only, for choosing a scope."""
+def user_id_by_email(organization_id, email):
+    """The id of the one user with exactly this email (case ignored), or None."""
     from cya.accounts.models import User
 
-    email = (email or "").strip()
-    if not 3 <= len(email) <= 254:
-        return []
-    return _rows(
-        User.objects.filter(organization_id=organization_id, email__iexact=email).order_by("id"),
-        "id",
-        "email",
-        "display_name",
-        limit=1,
+    rows = list(
+        User.objects.filter(organization_id=organization_id, email__iexact=email).values_list(
+            "id", flat=True
+        )[:2]
     )
+    return str(rows[0]) if len(rows) == 1 else None

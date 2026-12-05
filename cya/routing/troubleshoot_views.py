@@ -4,8 +4,11 @@ These pages run in the separate system-administrator mode: request.cya_system_ad
 signed-in administrator. Opening and ending are POSTs with CSRF and an operation id, so a
 resubmitted form is an identical retry.
 
-Before access opens, the open form can look up the vehicles or the user to name in the scope:
-ids and labels only, read-only. Once access is open, the pages under /<access-id>/ show the
+There is no lookup before access opens: the open form names vehicles by exact number or one user
+by exact email, in the POST body, never the URL. The open resolves them read-only and opens the
+access with their ids; if any does not match, the attempt is refused and still audited, with its
+reason and agency but without the numbers or email tried (troubleshoot.refuse_open). Once access
+is open, the pages under /<access-id>/ show the
 agency's data in scope, read-only, and only to the administrator who opened it. Every such
 request checks the access again (open, unexpired, theirs, covering the object); anything else
 answers 404, the same as an unknown id. They are GET-only and offer no search, export or links
@@ -36,12 +39,20 @@ from cya.routing.models import (
 )
 
 HOME = "/system-admin/troubleshoot/"
+# Vehicle.number's max_length.
+VEHICLE_NUMBER_MAX = 50
 
 REFUSALS = {
     "agency_not_found": "That agency was not found.",
     "agency_not_active": "That agency is not active.",
     "invalid_scope_kind": "Choose what to look at.",
-    "invalid_scope_ids": "Choose the items to look at: one user, or 1 to 10 vehicles.",
+    "invalid_scope_ids": (
+        f"Name one user by email, or 1 to {TROUBLESHOOT_MAX_VEHICLES} vehicles by number."
+    ),
+    "scope_not_found": (
+        "Not every vehicle number or the email matched exactly in that agency. Nothing was opened;"
+        " the attempt was recorded."
+    ),
     "invalid_reason": (
         f"Give a reason of {TROUBLESHOOT_REASON_MIN} to {TROUBLESHOOT_REASON_MAX} characters."
     ),
@@ -79,7 +90,7 @@ def _section(title, columns, rows, *, limit=None):
     }
 
 
-def _render(request, *, error="", status=200, form=None, found=None):
+def _render(request, *, error="", status=200, form=None):
     administrator = request.cya_system_admin
     try:
         access = troubleshoot.current_access(str(administrator.pk))
@@ -112,7 +123,6 @@ def _render(request, *, error="", status=200, form=None, found=None):
             "agency_name": agency_name,
             "agencies": agencies,
             "form": form or {},
-            "found": found,
             "error": REFUSALS.get(error, error),
             "operation_id": new_id(),
             "max_hours": TROUBLESHOOT_MAX_HOURS,
@@ -128,38 +138,38 @@ def _render(request, *, error="", status=200, form=None, found=None):
 @never_cache
 @require_GET
 def home(request):
-    """The open form or the open access. With agency_id, scope_kind and q, it looks up candidates."""
-    form = {
-        "agency_id": request.GET.get("agency_id", ""),
-        "scope_kind": request.GET.get("scope_kind", ""),
-        "q": request.GET.get("q", ""),
-    }
-    if form["scope_kind"] not in (TroubleshootAccess.VEHICLES, TroubleshootAccess.USER):
-        return _render(request, form=form)
-    if not _canonical_uuid(form["agency_id"]) or not form["q"].strip():
-        return _render(request, form=form)
-    try:
-        if troubleshoot.current_access(str(request.cya_system_admin.pk)) is not None:
-            # The lookup is only for choosing a scope; open access has no search.
-            return _render(request, form=form)
-        with read.agency_reader(form["agency_id"]):
-            if form["scope_kind"] == TroubleshootAccess.VEHICLES:
-                found = [
-                    {"id": row["id"], "label": f"{row['number']} {row['display_name']}".strip()}
-                    for row in read.find_vehicles(form["agency_id"], form["q"])
-                ]
-            else:
-                found = [
-                    {"id": row["id"], "label": f"{row['email']} ({row['display_name']})"}
-                    for row in read.find_user(form["agency_id"], form["q"])
-                ]
-    except read.AgencyUnavailable:
-        return _render(request, error="agency_unavailable", status=503, form=form)
-    except DatabaseError as exc:
-        correlation_id = new_id()
-        _log_failure("troubleshooting lookup unavailable", exc, correlation_id)
-        return _unavailable(request, correlation_id)
-    return _render(request, form=form, found=found)
+    """The open form, or the administrator's open access. It reads no agency data."""
+    return _render(request)
+
+
+def _named(form):
+    """The identifiers the form names for its scope kind, or raise TroubleshootRefused."""
+    if form["scope_kind"] == TroubleshootAccess.VEHICLES:
+        numbers = []
+        for part in form["vehicle_numbers"].replace(",", "\n").splitlines():
+            part = part.strip()
+            if part and part.casefold() not in {n.casefold() for n in numbers}:
+                numbers.append(part)
+        if not 1 <= len(numbers) <= TROUBLESHOOT_MAX_VEHICLES or any(
+            len(n) > VEHICLE_NUMBER_MAX for n in numbers
+        ):
+            raise troubleshoot.TroubleshootRefused("invalid_scope_ids")
+        return numbers
+    if form["scope_kind"] == TroubleshootAccess.USER:
+        email = form["user_email"].strip()
+        if not 3 <= len(email) <= 254 or "@" not in email:
+            raise troubleshoot.TroubleshootRefused("invalid_scope_ids")
+        return [email]
+    return []
+
+
+def _resolve(agency_id, kind, named):
+    """The ids named, read-only from the agency, or None unless every one matched."""
+    with read.agency_reader(agency_id):
+        if kind == TroubleshootAccess.VEHICLES:
+            return read.vehicle_ids_by_number(agency_id, named)
+        found = read.user_id_by_email(agency_id, named[0])
+        return [found] if found is not None else None
 
 
 @never_cache
@@ -170,13 +180,38 @@ def open_access(request):
         "agency_id": request.POST.get("agency_id", ""),
         "scope_kind": request.POST.get("scope_kind", ""),
         "reason": request.POST.get("reason", ""),
+        "vehicle_numbers": request.POST.get("vehicle_numbers", ""),
+        "user_email": request.POST.get("user_email", ""),
     }
     if not _canonical_uuid(operation_id):
         return _render(request, error="invalid_operation", status=400, form=form)
-    scope_ids = request.POST.getlist("scope_id")
+    administrator_id = str(request.cya_system_admin.pk)
     try:
+        if form["scope_kind"] not in {kind for kind, _label in TroubleshootAccess.SCOPES}:
+            raise troubleshoot.TroubleshootRefused("invalid_scope_kind")
+        troubleshoot.normalize_reason(form["reason"])
+        named = _named(form)
+        scope_ids = []
+        if named:
+            # Checked before the agency is read, so a refused open reads nothing.
+            if not _canonical_uuid(form["agency_id"]):
+                raise troubleshoot.TroubleshootRefused("agency_not_found")
+            if troubleshoot.current_access(administrator_id) is not None:
+                raise troubleshoot.TroubleshootRefused("troubleshoot_access_already_open")
+            scope_ids = _resolve(form["agency_id"], form["scope_kind"], named)
+            if scope_ids is None:
+                troubleshoot.refuse_open(
+                    administrator_id=administrator_id,
+                    agency_id=form["agency_id"],
+                    scope_kind=form["scope_kind"],
+                    reason=form["reason"],
+                    operation_id=operation_id,
+                    requested=len(named),
+                    matched=0,
+                )
+                raise troubleshoot.TroubleshootRefused("scope_not_found")
         troubleshoot.open_access(
-            administrator_id=str(request.cya_system_admin.pk),
+            administrator_id=administrator_id,
             agency_id=form["agency_id"],
             scope_kind=form["scope_kind"],
             scope_ids=scope_ids,
@@ -185,6 +220,8 @@ def open_access(request):
         )
     except troubleshoot.TroubleshootRefused as exc:
         return _render(request, error=exc.args[0], status=409, form=form)
+    except read.AgencyUnavailable:
+        return _render(request, error="agency_unavailable", status=503, form=form)
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("troubleshooting access could not be opened", exc, correlation_id)

@@ -5,7 +5,7 @@
 <p>When the system's administrators need to troubleshoot your agency, they open read-only access
 to one part of it (your configuration, named vehicles, or one user's account) for at most 4 hours,
 and give a reason. Each time access opens or ends, it is recorded here, normally within a
-minute.</p>
+minute. An attempt refused because a named vehicle or user did not match is recorded here too.</p>
 <p><a href="{% url 'administration' %}">Back to administration</a></p>
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>
 {% elif entries %}
@@ -17,7 +17,7 @@ minute.</p>
   {% for entry in entries %}
     <tr>
       <td>{{ entry.recorded_at|station_time:"seconds" }}</td>
-      <td>{% if entry.opened %}Access opened, ending by {{ entry.expires_at }}{% else %}Access ended ({{ entry.how }}) at {{ entry.ended_at }}{% endif %}</td>
+      <td>{% if entry.refused %}Access refused: not every named vehicle or user matched ({{ entry.requested }} named){% elif entry.opened %}Access opened, ending by {{ entry.expires_at }}{% else %}Access ended ({{ entry.how }}) at {{ entry.ended_at }}{% endif %}</td>
       <td>{{ entry.administrator }}</td>
       <td>{{ entry.scope }}{% if entry.scope_count %} ({{ entry.scope_count }}){% endif %}</td>
       <td>{{ entry.reason }}</td>

@@ -38,6 +38,8 @@ from cya.routing.models import (
 OPENED = "TROUBLESHOOT_ACCESS_OPENED"
 ENDED = "TROUBLESHOOT_ACCESS_ENDED"
 TARGET_TYPE = "troubleshoot_access"
+# The reason code of an open refused because a named vehicle or user did not match.
+SCOPE_NOT_FOUND = "SCOPE_NOT_FOUND"
 EXPIRY_ACTOR_LABEL = "troubleshooting-expiry"
 # The namespace for an end's operation id: one end per access, whichever path records it.
 END_NAMESPACE = uuid.UUID("5f0c1a52-6b1e-4f0e-9a52-3690c0de0369")
@@ -220,6 +222,48 @@ def open_access(
         except OperationConflict:
             raise TroubleshootRefused("operation_id_conflict") from None
         return access
+
+
+def refuse_open(
+    *, administrator_id, agency_id, scope_kind, reason, operation_id, requested, matched
+):
+    """Record a refused open whose named vehicles or user did not all match (SPEC TEN-8, TEN-9).
+
+    The attempt read the agency, so it is audited like an open, with the agency named (the outbox
+    copies it into the agency's audit log) and the reason given. The snapshot holds counts only:
+    never the vehicle numbers or the email that were tried. An identical retry records nothing new.
+    """
+    operation_id = _canonical_uuid(operation_id)
+    administrator_id = _canonical_uuid(str(administrator_id))
+    agency_id = _canonical_uuid(agency_id)
+    if operation_id is None or administrator_id is None or agency_id is None:
+        raise TroubleshootRefused("invalid_operation")
+    if scope_kind not in (TroubleshootAccess.VEHICLES, TroubleshootAccess.USER):
+        raise TroubleshootRefused("invalid_scope_kind")
+    reason = normalize_reason(reason)
+    with transaction.atomic(using=ROUTING_ALIAS):
+        _lock_active_administrator(administrator_id)
+        try:
+            record_change(
+                operation_id=operation_id,
+                actor=RoutingActor.system_admin(administrator_id),
+                action=OPENED,
+                target=None,
+                prior=None,
+                new={
+                    "administrator_id": administrator_id,
+                    "administrator_email": _administrator_email(administrator_id),
+                    "scope_kind": scope_kind,
+                    "reason": reason,
+                    "requested": int(requested),
+                    "matched": int(matched),
+                },
+                agency=agency_id,
+                outcome="DENIED",
+                reason_code=SCOPE_NOT_FOUND,
+            )
+        except OperationConflict:
+            raise TroubleshootRefused("operation_id_conflict") from None
 
 
 def _open_rows(*, administrator_id=None, expired_by=None):
