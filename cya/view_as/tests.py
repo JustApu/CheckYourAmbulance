@@ -3,12 +3,14 @@ import socket
 import tempfile
 import uuid
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest import mock
 
+from django.db import DatabaseError
 from django.http import HttpRequest, HttpResponse
 from django.test import SimpleTestCase
 
-from cya.view_as.context import ViewAsContext, ViewAsRefused, bind, current
+from cya.view_as.context import ViewAsContext, ViewAsRefused, bind, current, from_access
 from cya.view_as.effects import install
 from cya.view_as.middleware import ViewAsASGIMiddleware, ViewAsMiddleware
 
@@ -26,6 +28,27 @@ class ViewAsMiddlewareTests(SimpleTestCase):
     def setUpClass(cls):
         super().setUpClass()
         install()
+
+    def test_context_preserves_administrator_and_target_as_distinct_identities(self):
+        from cya.routing.models import TroubleshootAccess
+
+        values = [str(uuid.uuid4()) for _ in range(4)]
+        access = SimpleNamespace(
+            pk=values[0],
+            administrator_id=values[1],
+            scope_ids=[values[2]],
+            agency_id=values[3],
+            scope_kind=TroubleshootAccess.VIEW_AS,
+        )
+
+        view_context = from_access(access, values[1])
+
+        self.assertEqual(view_context.access_id, values[0])
+        self.assertEqual(view_context.administrator_id, values[1])
+        self.assertEqual(view_context.target_user_id, values[2])
+        self.assertNotEqual(view_context.administrator_id, view_context.target_user_id)
+        with self.assertRaises(ValueError):
+            from_access(access, str(uuid.uuid4()))
 
     def request(self, method="GET"):
         request = HttpRequest()
@@ -83,6 +106,21 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertEqual(request.session, {"existing": "value"})
         self.assertEqual(record_change.call_args.kwargs["reason_code"], "SESSION_WRITE")
 
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_database_read_only_write_is_audited_and_page_fails_closed(
+        self, _atomic, record_change
+    ):
+        request = self.request()
+
+        def application(_request):
+            raise DatabaseError(1792, "read only transaction")
+
+        response = ViewAsMiddleware(application)(request)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "AGENCY_STATE_WRITE")
+
     @mock.patch("cya.routing.audit.record_change", side_effect=RuntimeError("offline"))
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
     def test_audit_failure_fails_closed_and_context_is_cleared(self, _atomic, _record_change):
@@ -122,6 +160,13 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         async def app(_scope, _receive, send):
             nonlocal called
             called = True
+            self.assertIsNotNone(current())
+            from cya.view_as.context import guard_effect
+
+            try:
+                guard_effect("CHANNEL_LAYER_WRITE")
+            except ViewAsRefused:
+                pass
             await send({"type": "websocket.accept"})
 
         async def run():
@@ -137,11 +182,9 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         asyncio.run(run())
 
         self.assertEqual(sent, [{"type": "websocket.close", "code": 4403}])
-        self.assertFalse(called)
+        self.assertTrue(called)
         self.assertIsNone(current())
-        self.assertEqual(
-            record_change.call_args.kwargs["reason_code"], "WEBSOCKET_CHANNEL_WRITE"
-        )
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "CHANNEL_LAYER_WRITE")
 
     def test_agency_context_forces_a_new_read_only_connection(self):
         from unittest.mock import MagicMock

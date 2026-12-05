@@ -23,6 +23,29 @@ class ViewAsContext:
                 raise ValueError(f"{field} must be a canonical UUID")
 
 
+def from_access(access, administrator_id):
+    """Build the identity frame from an access already checked open for this administrator.
+
+    Callers must first use ``troubleshoot.check_view_as``; this helper validates the identity
+    shape but does not re-query or extend the access.
+    """
+    from cya.routing.models import TroubleshootAccess
+
+    if access is None or access.scope_kind != TroubleshootAccess.VIEW_AS:
+        raise ValueError("an open view-as access is required")
+    if str(access.administrator_id) != str(administrator_id):
+        raise ValueError("the access belongs to a different administrator")
+    targets = access.scope_ids
+    if not isinstance(targets, list) or len(targets) != 1:
+        raise ValueError("a view-as access must name one target")
+    return ViewAsContext(
+        str(access.pk),
+        str(administrator_id),
+        str(targets[0]),
+        str(access.agency_id),
+    )
+
+
 @dataclass
 class _Frame:
     context: ViewAsContext

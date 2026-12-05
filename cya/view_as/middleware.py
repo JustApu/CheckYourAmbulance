@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from copy import deepcopy
 
+from django.db import DatabaseError
 from django.http import HttpResponse
 
 from cya.view_as.context import (
@@ -61,6 +62,11 @@ class ReadOnlySession(Mapping):
         refuse("SESSION_WRITE")
 
 
+def _read_only_write(error):
+    """MariaDB error 1792 is a write rejected by the read-only agency transaction."""
+    return bool(error.args) and error.args[0] == 1792
+
+
 class ViewAsMiddleware:
     """Bind a trusted access context and reject methods/effects before returning a page."""
 
@@ -93,6 +99,17 @@ class ViewAsMiddleware:
                 response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
             except ViewAsAuditUnavailable:
                 response = HttpResponse("View-as access is unavailable.", status=503)
+            except DatabaseError as error:
+                if not _read_only_write(error):
+                    raise
+                try:
+                    refuse("AGENCY_STATE_WRITE")
+                except ViewAsRefused:
+                    response = HttpResponse(
+                        "Action is unavailable while viewing as a user.", status=403
+                    )
+                except ViewAsAuditUnavailable:
+                    response = HttpResponse("View-as access is unavailable.", status=503)
             finally:
                 if session is not None:
                     request.session = session
@@ -109,7 +126,7 @@ class ViewAsMiddleware:
 
 
 class ViewAsASGIMiddleware:
-    """Fail closed on a view-as socket because every current consumer writes channel state."""
+    """Bind one view-as context to one WebSocket task and clear it when the connection ends."""
 
     def __init__(self, app):
         self.app = app
@@ -125,11 +142,19 @@ class ViewAsASGIMiddleware:
         from cya.view_as.context import _audit_refusal
 
         with bind(context, scope=scope) as frame:
+            closed = False
+
+            async def guarded_send(message):
+                nonlocal closed
+                if frame.denied and message.get("type") != "websocket.close":
+                    return
+                if message.get("type") == "websocket.close":
+                    closed = True
+                await send(message)
+
             try:
-                # The live-update consumer joins channel groups, which writes shared channel
-                # state. Do not enter any consumer until a read-only subscription exists.
-                refuse("WEBSOCKET_CHANNEL_WRITE")
-            except ViewAsRefused:
+                await self.app(scope, receive, guarded_send)
+            except (ViewAsRefused, ViewAsAuditUnavailable):
                 pass
 
             for reason_code in frame.pending_refusals:
@@ -139,6 +164,6 @@ class ViewAsASGIMiddleware:
                     break
             frame.pending_refusals.clear()
 
-            if frame.denied:
+            if frame.denied and not closed:
                 code = 1011 if frame.audit_failed else 4403
                 await send({"type": "websocket.close", "code": code})
