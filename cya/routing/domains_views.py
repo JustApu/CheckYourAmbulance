@@ -111,7 +111,8 @@ def verify(request, domain_id):
             operation_id=operation_id,
         )
     except domains.DomainChangeRefused as exc:
-        return _render(request, error=exc.args[0], status=409)
+        status = 404 if exc.args[0] == "domain_not_found" else 409
+        return _render(request, error=exc.args[0], status=status)
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("agency domain verification unavailable", exc, correlation_id)

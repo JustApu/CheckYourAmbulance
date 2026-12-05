@@ -3,7 +3,7 @@
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase
 
-from cya.routing.context import use_agency
+from cya.routing.context import no_agency, use_agency
 from cya.routing.modules import VEHICLE_CHECKLIST, module_is_subscribed, require_module
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
 
@@ -28,5 +28,6 @@ class ModuleAvailabilityTests(SimpleTestCase):
         def checklist_view(request):
             return HttpResponse("checklist")
 
-        response = checklist_view(RequestFactory().get("/checklist/"))
+        with no_agency():
+            response = checklist_view(RequestFactory().get("/checklist/"))
         self.assertEqual(response.status_code, 404)

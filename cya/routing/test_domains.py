@@ -297,3 +297,17 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertIsNone(row.verified_at)
         self.assertEqual(RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(), 1)
         self.assertEqual(RoutingAuditOutbox.objects.using(ROUTING_ALIAS).count(), 1)
+
+    def test_verify_and_remove_unknown_domains_return_not_found_without_audit(self):
+        domain_id = new_id()
+        for view in (domains_views.verify, domains_views.remove):
+            response = view(
+                self.request(
+                    f"/system-admin/agencies/domains/{domain_id}/",
+                    {"operation_id": new_id()},
+                ),
+                domain_id,
+            )
+            self.assertEqual(response.status_code, 404)
+        self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
+        self.assertFalse(RoutingAuditOutbox.objects.using(ROUTING_ALIAS).exists())

@@ -18,6 +18,7 @@ from django.core.management.base import CommandError
 from django.forms.models import model_to_dict
 from django.test import override_settings
 
+from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications.commands import configure_mail_relay, request_mail_relay_test
@@ -27,6 +28,7 @@ from cya.notifications.tests.support import NotificationCase
 from cya.routing import names, schema
 from cya.routing.context import ROUTING_ALIAS, use_agency
 from cya.routing.models import Agency, HostAlertRelayAgency
+from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 KEY = Fernet.generate_key().decode()
@@ -186,6 +188,13 @@ class RelayCommandTests(NotificationCase):
 @override_settings(CYA_MAIL_RELAY_KEY=KEY, CYA_MAIL_RELAY_TRANSPORT=STUB)
 class HostCopyTests(NotificationCase):
     databases = {"default", ROUTING_ALIAS}
+
+    def make_org(self):
+        return Organization.objects.create(
+            id=TEST_AGENCY_ID,
+            name="Synthetic host-copy organization",
+            station_zone="UTC",
+        )
 
     def setUp(self):
         super().setUp()
