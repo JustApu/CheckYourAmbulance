@@ -54,6 +54,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         request = HttpRequest()
         request.method = method
         request.cya_view_as_context = context()
+        request.resolver_match = SimpleNamespace(view_name="web-manifest")
         request.session = Session({"existing": "value"})
         return request
 

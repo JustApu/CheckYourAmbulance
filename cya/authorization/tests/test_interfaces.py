@@ -81,6 +81,9 @@ class AuthorizationInterfaceTests(TestCase):
         AUDIT.fail = False
         AUDIT.fail_with = None
         AUDIT.events.clear()
+        # A first sign-in creates an account only with auto-enrollment on (TEN-6, AUTH-6).
+        Organization.objects.filter(pk=self.org.pk).update(auto_enroll=True)
+        self.org.refresh_from_db()
         identity = VerifiedIdentity(
             "https://identity.example.test",
             "new-subject",
@@ -104,6 +107,9 @@ class AuthorizationInterfaceTests(TestCase):
     )
     def test_role_writer_failure_rolls_back_provisioned_user(self):
         self.backend.fail_append = True
+        # A first sign-in creates an account only with auto-enrollment on (TEN-6, AUTH-6).
+        Organization.objects.filter(pk=self.org.pk).update(auto_enroll=True)
+        self.org.refresh_from_db()
         identity = VerifiedIdentity(
             "https://identity.example.test",
             "failed-subject",
