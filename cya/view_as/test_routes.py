@@ -160,23 +160,26 @@ def _sql_write_capture(writes, audit_inserts):
         )
         result = execute(sql, params, many, context)
         if write_statement:
-            audit_table = next(
-                (
-                    table
-                    for table in (
-                        RoutingAuditEvent._meta.db_table,
-                        RoutingAuditOutbox._meta.db_table,
-                    )
-                    if re.search(
-                        rf"(?<!\w){re.escape(table)}(?!\w)",
-                        sql,
-                        flags=re.IGNORECASE,
-                    )
-                ),
-                None,
+            audit_tables = (
+                RoutingAuditEvent._meta.db_table,
+                RoutingAuditOutbox._meta.db_table,
             )
-            if write_statement.group(1).upper() == "INSERT" and audit_table:
-                audit_inserts.append(audit_table)
+            audit_insert = None
+            if write_statement.group(1).upper() == "INSERT":
+                audit_insert = next(
+                    (
+                        table
+                        for table in audit_tables
+                        if re.match(
+                            rf"INSERT\s+INTO\s+`?{re.escape(table)}`?(?=\s|\(|$)",
+                            statement,
+                            flags=re.IGNORECASE,
+                        )
+                    ),
+                    None,
+                )
+            if audit_insert:
+                audit_inserts.append(audit_insert)
             else:
                 writes.append(sql)
         return result
@@ -199,6 +202,41 @@ class ViewAsContextMiddleware:
 
 class ViewAsRouteMarkTests(ScopeCase):
     databases = {"default", ROUTING_ALIAS}
+
+    def test_sql_write_capture_only_allows_inserts_into_audit_tables(self):
+        writes = []
+        audit_inserts = []
+        capture_sql = _sql_write_capture(writes, audit_inserts)
+
+        def execute(sql, _params, _many, _context):
+            return sql
+
+        event_table = RoutingAuditEvent._meta.db_table
+        other_table = "unrelated_data"
+        for table, quoted in (
+            (event_table, False),
+            (RoutingAuditOutbox._meta.db_table, True),
+        ):
+            identifier = f"`{table}`" if quoted else table
+            capture_sql(
+                execute,
+                f"INSERT INTO {identifier} (id) VALUES (1)",
+                (),
+                False,
+                None,
+            )
+
+        source_reference = (
+            f"INSERT INTO {other_table} (id) "
+            f"SELECT id FROM {event_table}"
+        )
+        capture_sql(execute, source_reference, (), False, None)
+
+        self.assertEqual(
+            audit_inserts,
+            [event_table, RoutingAuditOutbox._meta.db_table],
+        )
+        self.assertEqual(writes, [source_reference])
 
     def test_every_url_and_websocket_route_has_one_valid_mark(self):
         routes = _named_routes()
