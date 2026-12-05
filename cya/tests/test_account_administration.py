@@ -168,6 +168,8 @@ class AccountAdministrationTests(RoutingAuditCleanup, TransactionTestCase):
             ),
             (self.upload(f"a@{DOMAIN},Name,extra\n"), "Line 1: use two columns"),
             (self.upload("email,name\n"), "The file lists no accounts."),
+            (self.upload(f'a@{DOMAIN},"Unterminated name\n'), "The file is not valid CSV."),
+            (self.upload(f'b@{DOMAIN},"Na"me\n'), "The file is not valid CSV."),
             (self.post(self.admin_client, "import"), "Choose a CSV file to import."),
             (
                 self.post(self.admin_client, "create", operation_id="not-a-uuid"),

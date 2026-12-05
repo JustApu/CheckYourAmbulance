@@ -133,7 +133,8 @@ def parse_import(data):
         raise AccountRequestInvalid(["The file must be UTF-8 text (CSV)."]) from None
     accounts, problems = [], []
     try:
-        rows = list(csv.reader(io.StringIO(text, newline="")))
+        # strict: malformed quoting is an error, never a row read some other way.
+        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
     except csv.Error:
         raise AccountRequestInvalid(["The file is not valid CSV."]) from None
     for number, row in enumerate(rows, start=1):
