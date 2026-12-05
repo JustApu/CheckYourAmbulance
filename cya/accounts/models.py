@@ -21,11 +21,18 @@ class Organization(models.Model):
     name = models.CharField(max_length=200)
     station_zone = models.CharField(max_length=100)  # IANA zone of the station (OQ-25)
     active = models.BooleanField(default=True)
+    # TEN-6, AUTH-6: when on, a person who signs in with a Workspace account of one of the
+    # agency's verified domains and has no account is created with the Crew role only. Off until
+    # the agency's administrators turn it on (migration 0004).
+    auto_enroll = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = "organization"
         constraints = [
             models.CheckConstraint(condition=models.Q(active__in=[True, False]), name="org_bool"),
+            models.CheckConstraint(
+                condition=models.Q(auto_enroll__in=[True, False]), name="org_auto_enroll_bool"
+            ),
         ]
 
     def __str__(self):

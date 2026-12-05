@@ -17,7 +17,9 @@ from cya.core.audit_repository import append_audit
 from cya.core.audit_transactions import AuditPersistenceFailure
 
 logger = logging.getLogger(__name__)
-ACTIONS = frozenset({"SIGN_IN", "SIGN_OUT", "USER_PROVISIONED", "USER_PROFILE_UPDATED"})
+ACTIONS = frozenset(
+    {"SIGN_IN", "SIGN_OUT", "USER_PROVISIONED", "USER_BOUND", "USER_PROFILE_UPDATED"}
+)
 OUTCOMES = {"SUCCEEDED": "SUCCEEDED", "REFUSED": "DENIED", "FAILED": "FAILED"}
 
 
