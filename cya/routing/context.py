@@ -294,20 +294,7 @@ def _refuse_in_async():
 
 def _view_as_read_only_execute(execute, sql, params, many, context):
     """Refuse database writes and changes that could weaken the read-only boundary."""
-    def unwrap_comment(match):
-        body = match.group(1)
-        if body is None:
-            return " "
-        body = body[1:] if body.startswith("!") else body[2:]
-        return re.sub(r"^\s*\d{5,6}\s*", "", body, count=1)
-
-    # MariaDB executes /*! ... */ and /*M! ... */ comments, so classify their SQL contents.
-    statement = re.sub(
-        r"/\*((?:!|[mM]!).*?)\*/|/\*.*?\*/|--[^\r\n]*|#[^\r\n]*",
-        unwrap_comment,
-        sql.lstrip(),
-        flags=re.DOTALL,
-    )
+    statement = _view_as_sql_code(sql.lstrip())
     command = statement.split(None, 1)[0].upper() if statement else ""
     requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
     has_multiple_statements = any(part.strip() for part in statement.split(";")[1:])
@@ -393,6 +380,59 @@ def _view_as_read_only_execute(execute, sql, params, many, context):
 
             guard_effect("AGENCY_STATE_WRITE")
         raise
+
+
+def _view_as_sql_code(sql):
+    """Keep executable SQL tokens while masking quoted values and ordinary comments."""
+    result = []
+    index = 0
+    while index < len(sql):
+        char = sql[index]
+        if char in "'\"`":
+            quote = char
+            result.append(" ")
+            index += 1
+            while index < len(sql):
+                if sql[index] == "\\":
+                    result.append(" ")
+                    index += 2
+                elif sql[index] == quote:
+                    result.append(" ")
+                    index += 1
+                    if index < len(sql) and sql[index] == quote:
+                        result.append(" ")
+                        index += 1
+                    else:
+                        break
+                else:
+                    result.append(" " if sql[index] not in "\r\n" else sql[index])
+                    index += 1
+            continue
+        if sql.startswith("/*", index):
+            closing = sql.find("*/", index + 2)
+            if closing < 0:
+                result.append(" ")
+                break
+            body = sql[index + 2 : closing]
+            if body.startswith("!") or body[:2].lower() == "m!":
+                body = body[1:] if body.startswith("!") else body[2:]
+                body = re.sub(r"^\s*\d{5,6}\s*", "", body, count=1)
+                result.append(_view_as_sql_code(body))
+            else:
+                result.append(" ")
+            index = closing + 2
+            continue
+        if sql.startswith("#", index) or (
+            sql.startswith("--", index)
+            and (index + 2 == len(sql) or sql[index + 2].isspace() or ord(sql[index + 2]) < 32)
+        ):
+            newline = sql.find("\n", index)
+            result.append(" " if newline < 0 else "\n")
+            index = len(sql) if newline < 0 else newline + 1
+            continue
+        result.append(char)
+        index += 1
+    return "".join(result)
 
 
 @contextmanager
@@ -482,3 +522,4 @@ def no_agency():
             connection.close()
         finally:
             connections[DEFAULT_DB_ALIAS] = previous
+
