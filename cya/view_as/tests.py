@@ -535,9 +535,11 @@ class ViewAsMiddlewareTests(SimpleTestCase):
                 "INSERT INTO view_as_rows VALUES (1)",
                 "WITH rows_to_update AS (SELECT id FROM view_as_rows) "
                 "UPDATE view_as_rows SET id = 2",
+                "WITH rows AS (SELECT 1) SELECT * INTO OUTFILE '/tmp/view-as-cte-dump' FROM rows",
                 "ALTER TABLE agency_state ADD COLUMN changed INT",
                 "SELECT 1 INTO OUTFILE '/tmp/view-as-dump'",
                 "SELECT GET_LOCK('view-as-lock', 0)",
+                "SELECT NEXT VALUE FOR agency_sequence",
                 "EXPLAIN ANALYZE UPDATE agency_state SET changed = 1",
                 "USE cyaa00000000000000000000000000000000",
                 "SET GLOBAL transaction_read_only = 0",
@@ -554,7 +556,7 @@ class ViewAsMiddlewareTests(SimpleTestCase):
         self.assertTrue(executed)
         self.assertEqual(
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
-            ["AGENCY_SESSION_CHANGE"] * 6 + ["AGENCY_STATE_WRITE"] * 10,
+            ["AGENCY_SESSION_CHANGE"] * 6 + ["AGENCY_STATE_WRITE"] * 12,
         )
 
     @mock.patch("cya.routing.audit.record_change")

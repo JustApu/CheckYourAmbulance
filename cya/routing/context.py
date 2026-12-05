@@ -36,6 +36,13 @@ from cya.routing import names
 
 ROUTING_ALIAS = "routing"
 
+_VIEW_AS_SQL_DML = re.compile(r"\b(?:DELETE|INSERT|REPLACE|UPDATE)\b", re.IGNORECASE)
+_VIEW_AS_SQL_SELECT_EFFECT = re.compile(
+    r"\b(?:INTO\s+(?:OUTFILE|DUMPFILE)|FOR\s+UPDATE|GET_LOCK|RELEASE_LOCK|"
+    r"RELEASE_ALL_LOCKS|NEXT\s+VALUE\s+FOR|NEXTVAL\s*\()\b",
+    re.IGNORECASE,
+)
+
 
 class AgencyNotSelected(RuntimeError):
     """Agency data was requested with no agency selected."""
@@ -307,6 +314,7 @@ def _view_as_read_only_execute(execute, sql, params, many, context):
     statement = re.sub(r"/\*.*?\*/|--[^\r\n]*|#[^\r\n]*", " ", statement, flags=re.DOTALL)
     command = statement.split(None, 1)[0].upper() if statement else ""
     requests_read_write = re.search(r"\bTRANSACTION\s+READ\s+WRITE\b", statement, re.IGNORECASE)
+    # MariaDB READ ONLY does not prevent writes to temporary tables or server-side files.
     writes_agency_state = command in {
         "ALTER",
         "ANALYZE",
@@ -342,15 +350,13 @@ def _view_as_read_only_execute(execute, sql, params, many, context):
         "XA",
     } or (
         command == "WITH"
-        and re.search(r"\b(?:DELETE|INSERT|REPLACE|UPDATE)\b", statement, re.IGNORECASE)
+        and (
+            _VIEW_AS_SQL_DML.search(statement)
+            or _VIEW_AS_SQL_SELECT_EFFECT.search(statement)
+        )
     ) or (
         command == "SELECT"
-        and re.search(
-            r"\b(?:INTO\s+(?:OUTFILE|DUMPFILE)|FOR\s+UPDATE|"
-            r"GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS)\b",
-            statement,
-            re.IGNORECASE,
-        )
+        and _VIEW_AS_SQL_SELECT_EFFECT.search(statement)
     ) or (
         command == "EXPLAIN"
         and re.search(
