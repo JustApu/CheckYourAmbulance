@@ -4,7 +4,7 @@
 {% for section in sections %}
 <h2>{{ section.title }}</h2>
 {% if section.rows %}
-<table>
+<table aria-label="{{ section.title }}">
   <thead><tr>{% for column in section.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
   <tbody>
   {% for row in section.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}
