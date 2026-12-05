@@ -66,6 +66,20 @@ deactivated. If no administrator can sign in, the operator uses
 the routing audit record contains the operator identity and reason. Both commands
 accept only addresses in the configured system-administration domain.
 
+## Agency domain registration (TEN-2/TEN-8, issue #367)
+
+A system administrator adds an agency-owned domain at `/system-admin/agencies/`. The console
+shows an unverified domain's one-time TXT challenge: publish the name `_cya-verify.<domain>`
+with the exact value `cya-verification=<token>`, then choose **Check DNS record**. Verification
+queries the deployment's configured DNS resolver and only then marks the domain usable for agency
+sign-in. A failed or unavailable DNS lookup leaves it unverified; retry after the record is
+published and visible to that resolver. The domain is globally unique across agencies. Removing
+one is an audited change and immediately removes it from the allowed sign-in domains.
+
+Google Workspace is the only agency identity provider in this release; its OAuth credentials and
+callback settings remain deployment configuration. The vehicle checklist is always subscribed for
+every agency, and no optional modules are available in this release.
+
 ## Revocation (AUTH-2, AUTH-4)
 
 - **Deactivated in this application** (`user.active = false`): refused at sign-in. An existing session ends on its next request, because every request re-reads the user and organization. The user row is kept, so attribution stays intact.

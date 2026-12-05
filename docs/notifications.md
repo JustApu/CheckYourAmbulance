@@ -211,8 +211,9 @@ The settings live in `mail_relay`, one row per organization:
   §4.2.1): 5xx is permanent (`REJECTED`), 4xx is temporary (`DEFERRED`). A failed login keeps
   `AUTH_FAILED`; a relay without STARTTLS, or a TLS error, is `TLS_FAILED`; a reply without a
   valid code, a dropped connection or a network error is `CONNECT_FAILED`.
-- **The host copy.** `manage.py export_mail_relay --organization <id> --output <file>` writes the
-  settings the host alerts need, including the decrypted password, as JSON. It writes mode 0600
+- **The host copy.** `manage.py export_mail_relay --output <file>` reads the designated agency from
+  the routing database and writes the settings the host alerts need, including the decrypted
+  password, as JSON. It writes mode 0600
   through a temporary file and an atomic rename. On any failure, such as a missing or wrong key, it
   exits nonzero and leaves the previous copy untouched. It runs as root from a timer (see the
   [deployment runbook](deployment-runbook.md)), so host alerts still send while the app or database

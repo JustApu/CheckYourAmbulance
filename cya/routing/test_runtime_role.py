@@ -54,11 +54,16 @@ class RoutingGrantStatementTests(SimpleTestCase):
             routing_grant_statements(database="cya_routing", user="cya_web", host="localhost"),
             [
                 "GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'",
+                "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_delivery` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_event` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_outbox` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT, UPDATE ON `cya_routing`"
+                ".`routing_host_alert_relay_agency` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
                 "TO 'cya_web'@'localhost'",
@@ -262,6 +267,12 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant(
             "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_system_administrator` TO {account}"
         )
+        self.grant(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON `{db}`.`routing_agency_domain` TO {account}"
+        )
+        self.grant(
+            "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_host_alert_relay_agency` TO {account}"
+        )
 
     def grants(self):
         return sorted(row[0] for row in self.sql("SHOW GRANTS FOR %s@%s", [self.username, HOST]))
@@ -316,8 +327,13 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "routing_troubleshoot_end",
                     )
                 ),
-                # Sorted lines: "SELECT, INSERT ON" sorts before "SELECT, INSERT, UPDATE ON".
+                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
+                ".`routing_host_alert_relay_agency` "
+                f"TO `{self.username}`@`{HOST}`",
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
+                f"TO `{self.username}`@`{HOST}`",
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{self.database}`"
+                ".`routing_agency_domain` "
                 f"TO `{self.username}`@`{HOST}`",
             ],
         )

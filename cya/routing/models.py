@@ -1,9 +1,8 @@
 """Routing database models (SPEC 9.0.0 TEN-2). They live only in the routing database.
 
 An agency's id equals the id of the one organization row in its own database (TEN-3).
-Domains, the identity-provider configuration, modules and system administrators are added by
-later issues (#365, #366, #367). The routing audit log (TEN-9) is RoutingAuditEvent (#368);
-cya.routing.audit.record_change is the only way to write it.
+The routing audit log (TEN-9) is RoutingAuditEvent (#368); cya.routing.audit.record_change is the
+only way to write it.
 """
 
 from django.db import models
@@ -69,6 +68,51 @@ class Agency(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class AgencyDomain(models.Model):
+    """A globally unique agency sign-in domain, usable only after TXT verification (TEN-2)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="domains")
+    domain = models.CharField(max_length=253, unique=True, db_collation="ascii_bin")
+    verification_token = models.CharField(max_length=64)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "routing_agency_domain"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    domain__regex=(
+                        r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+                        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+                    )
+                ),
+                name="routing_agency_domain_name",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(verification_token__regex=r"^[A-Za-z0-9_-]{32,64}$"),
+                name="routing_agency_domain_token",
+            ),
+        ]
+
+    def __str__(self):
+        return self.domain
+
+
+class HostAlertRelayAgency(models.Model):
+    """The agency whose relay supplies host alerts (SPEC DEP-13; TEN-2)."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    agency = models.OneToOneField(Agency, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "routing_host_alert_relay_agency"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(id=1), name="routing_host_relay_singleton")
+        ]
 
 
 class AppendOnly(RuntimeError):

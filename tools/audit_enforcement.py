@@ -30,7 +30,14 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_troubleshoot_end",
     }
 )
-ROUTING_MUTABLE = frozenset({"routing_agency", "routing_system_administrator"})
+ROUTING_MUTABLE = frozenset(
+    {
+        "routing_agency",
+        "routing_system_administrator",
+        "routing_agency_domain",
+        "routing_host_alert_relay_agency",
+    }
+)
 
 # M classification includes immutable creation headers as well as updateable rows.
 # Session and deficiency state live in their projections, so the runtime cannot UPDATE a header.

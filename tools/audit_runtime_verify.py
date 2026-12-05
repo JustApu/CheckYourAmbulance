@@ -41,6 +41,8 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_system_administrator": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "routing_troubleshoot_access": frozenset({"SELECT", "INSERT"}),
     "routing_troubleshoot_end": frozenset({"SELECT", "INSERT"}),
+    "routing_agency_domain": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+    "routing_host_alert_relay_agency": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }
 
 # An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).

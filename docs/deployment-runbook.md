@@ -869,7 +869,7 @@ application, its virtual environment or the database is down.
 | File | Install as | Purpose |
 |---|---|---|
 | `cya-alerts` | `/usr/local/sbin/cya-alerts`, root, mode 0755 | `check`, `probe URL` and `send-test` |
-| `cya-mail-relay-export.service` and `.timer` | `/etc/systemd/system/` (replace `__ORG_ID__`) | Root runs `manage.py export_mail_relay` every 5 minutes. It writes `/etc/check-your-ambulance/mail-relay.json` (root, 0600), the host copy |
+| `cya-mail-relay-export.service` and `.timer` | `/etc/systemd/system/` | Root runs `manage.py export_mail_relay` every 5 minutes. It reads the host-alert relay organization from the routing database and writes `/etc/check-your-ambulance/mail-relay.json` (root, 0600), the host copy |
 | `cya-monitor.service` and `.timer` | `/etc/systemd/system/` | Root runs `cya-alerts check` every 5 minutes. No dependency on MariaDB or the application |
 | `monitor.json.example` | `/etc/check-your-ambulance/monitor.json` (root, 0644; no secrets) | Certificate paths (replace `__HOSTNAME__`), disks and their thresholds, the jobs to watch |
 | `cya-probe.service` and `.timer` | On **another** host the agency controls (replace `__SITE_URL__`) | `cya-alerts probe https://…` every 5 minutes. It alerts after 2 failures in a row |
@@ -877,14 +877,15 @@ application, its virtual environment or the database is down.
 **Setup:**
 1. Set `CYA_MAIL_RELAY_KEY` in the runtime environment file, if the relay uses a password.
 2. Save the relay on the Outgoing mail page, and use **Send test email** there.
-3. Run `systemctl start cya-mail-relay-export.service` once.
-4. Run `/usr/local/sbin/cya-alerts send-test`. This checks the host path end to end.
-5. Enable both timers.
-6. On the probe host:
+3. In the system-administrator console, select the organization whose relay serves host alerts.
+4. Run `systemctl start cya-mail-relay-export.service` once.
+5. Run `/usr/local/sbin/cya-alerts send-test`. This checks the host path end to end.
+6. Enable both timers.
+7. On the probe host:
    - copy the relay host copy, root-owned and mode 0600, to the path in its `monitor.json`;
    - re-copy it after any relay change;
    - enable `cya-probe.timer`.
-7. Set up the hosted uptime monitor as well. The owner holds the account and sets its recipients to the operator and deputy-role recipient described above. Until a human deputy is appointed in M7, use the configured synthetic deputy mailbox; after appointment, use the appointed human deputy. Set its re-notification interval to no less than 6 hours. It counts toward the DEP-12 delivery gate (owner decision 2026-11-16).
+8. Set up the hosted uptime monitor as well. The owner holds the account and sets its recipients to the operator and deputy-role recipient described above. Until a human deputy is appointed in M7, use the configured synthetic deputy mailbox; after appointment, use the appointed human deputy. Set its re-notification interval to no less than 6 hours. It counts toward the DEP-12 delivery gate (owner decision 2026-11-16).
 
 **What alerts** (DEP-10 and DEP-13):
 - a certificate expiring within 14 days, or one that cannot be read;

@@ -28,6 +28,7 @@ from cya.checks.api import Rejected, _reply
 from cya.checks.models import CheckRecord
 from cya.deficiencies.api import _json_body, _run, _stamp
 from cya.inspections.models import InspectionSession, SessionParticipant
+from cya.routing.modules import VEHICLE_CHECKLIST, require_module
 from tools.command_identity import human_operation_id
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,7 @@ def _flag(value):
 
 @never_cache
 @require_http_methods(["GET"])
+@require_module(VEHICLE_CHECKLIST)
 def checklist(request, vehicle_id):
     correlation_id = str(uuid.uuid4())
     user = request.cya_user
