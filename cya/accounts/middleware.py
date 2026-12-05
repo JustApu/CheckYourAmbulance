@@ -24,9 +24,15 @@ CLOCK_SKEW_SECONDS = 60
 
 
 def session_user(request, max_age):
+    from cya.routing.context import selected
+
     session = request.session
     user_id = session.get(SESSION_USER_KEY)
     if user_id is None:
+        return None
+    if selected() is None:
+        # Agency sign-in's own pages run with no agency selected (cya.routing.middleware
+        # AGENCY_FREE_PATHS): no user is read there, and the session is left for the callback.
         return None
     auth_time = session.get(SESSION_AUTH_TIME_KEY)
     age = time.time() - auth_time if isinstance(auth_time, int) else None

@@ -14,9 +14,14 @@ Agency sign-in uses the OpenID Connect **authorization code flow with PKCE** aga
    - `exp` and `iat` are present and valid, with 60 s of clock leeway;
    - the `nonce` matches;
    - `email_verified` is true;
-   - **`hd` equals the configured Workspace domain**.
-3. The user is found by **issuer + subject** (`sub`), never by email. A new user is created and granted **Crew only**, in one transaction (AUTH-6). An existing user's email and name are refreshed. An inactive user is refused.
-4. A new session starts. The session cookie is signed, Secure, HttpOnly and `SameSite=Strict`, so the callback answers with a page that refreshes to the page that asked for sign-in, or to `/auth/status/` (a redirect would not carry the Strict cookie).
+   - **`hd` is present** (a Workspace account, not a personal one).
+3. **The agency is chosen by the domain** (SPEC TEN-5, [issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)): the `hd` claim and the email's domain must be equal, ignoring case, and must be a **verified domain of an active agency** in the routing database (`routing_agency_domain`, verified by DNS TXT in the system-administration console, [issue #367](https://github.com/JustApu/CheckYourAmbulance/issues/367)). Otherwise the sign-in is refused and recorded in the routing audit log. The callback then selects that agency's database itself, under the same schema and fence checks as a request (TEN-11); `/auth/login/` and `/auth/callback/` never use an agency from an earlier session.
+4. In that agency's database the user is found by **issuer + subject** (`sub`), never by email; an existing user's email and name are refreshed, and an inactive user is refused. With no account for that identity (first sign-in), the accounts with the same email, compared ignoring case, decide:
+   - one **unbound** account (created or imported by the agency's administrator, or the agency's first administrator): it is **bound** to this identity, once (`USER_BOUND`); an inactive one is refused;
+   - two or more unbound accounts: refused (`duplicate_email`);
+   - an **active account already bound to another subject**: the address was reused; refused (`email_reused`). The administrator deactivates the old account and creates a new one; an inactive bound account does not block;
+   - none: if the agency has **auto-enrollment** on (TEN-6, `organization.auto_enroll`, off by default), the person is created with **Crew only** (AUTH-6); otherwise refused (`no_account`).
+5. A new session starts and records the agency. The session cookie is signed, Secure, HttpOnly and `SameSite=Strict`, so the callback answers with a page that refreshes to the page that asked for sign-in, or to `/auth/status/` (a redirect would not carry the Strict cookie).
 
 **Returning to the requested page** ([issue #52](https://github.com/JustApu/CheckYourAmbulance/issues/52), `cya/accounts/returns.py`). A page that needs a session redirects to `/auth/login/?next=<its path and query>` (only for `GET`; a form submission starts sign-in plainly, and a background re-read still answers 401, issue #37).
 - **Storage:** the sign-in view keeps the path in the signed sign-in transaction cookie (10 minutes, `/auth/` only). The callback checks it again and refreshes to it; otherwise it refreshes to `/auth/status/`.
@@ -91,11 +96,13 @@ every agency, and no optional modules are available in this release.
 Sign-in reports `AuthAuditEvent`s to the configured audit sink. They never contain tokens or authorization codes.
 - **Inside the sign-in transaction** (if auditing fails, the whole sign-in rolls back):
   - `USER_PROVISIONED`;
+  - `USER_BOUND`, when a first sign-in binds an account the administrator created;
   - `SIGN_IN` with outcome `SUCCEEDED`;
   - `USER_PROFILE_UPDATED`, which carries each changed field's prior and new value, because email and display name are mutable attributes (SPEC AUD-3).
 - **After that transaction has ended:**
   - `SIGN_IN` with outcome `REFUSED` and a reason code;
   - `SIGN_IN` with outcome `FAILED`, for `provider_unavailable`, `not_configured` or `internal_error`.
+- **Where a refusal or failure is recorded** (TEN-5): once the agency's organization was read, in that agency's audit log as above. Before that (a bad state or code, an invalid token, a personal account, an email whose domain differs from `hd`, a domain that is not a verified domain of an active agency, or an agency that is unavailable), it is an `AGENCY_SIGN_IN` event in the **routing audit log**, with outcome `DENIED` or `FAILED`, an upper-case reason code and, once the domain matched, the agency as its target. It never holds the token, code, email or name. If the agency's log cannot take a refusal, it is recorded in the routing log instead.
 
 Every callback outcome is a page, never an unhandled error, and every outcome removes the one-time transaction cookie:
 - **403:** the sign-in was refused, and the refusal was audited.
@@ -110,7 +117,7 @@ All values are environment variables (nothing is committed; SPEC §17.6). If any
 | Variable | Meaning |
 |---|---|
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET` | OAuth client of type "Web application", owned by the organization |
-| `CYA_GOOGLE_HOSTED_DOMAIN` | The Workspace domain users must belong to (the `hd` claim) |
+| `CYA_GOOGLE_HOSTED_DOMAIN` | Optional. Only a hint for Google's account chooser (the `hd` parameter); it decides nothing. Which domains may sign in is the routing database's verified agency domains ([issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)) |
 | `CYA_GOOGLE_REDIRECT_URI` | Exactly `https://<host>/auth/callback/`, registered on the OAuth client (`http://localhost:<port>/…` is allowed for development) |
 | `CYA_SESSION_MAX_AGE` | Session lifetime in seconds, i.e. the Workspace-revocation bound (default 28 800) |
 | `CYA_SYSTEM_ADMIN_DOMAIN` | The configured Workspace domain for system-administrator accounts |
@@ -122,7 +129,7 @@ All values are environment variables (nothing is committed; SPEC §17.6). If any
 
 Behind the TLS-terminating proxy, the application must also recognize HTTPS, or Django refuses HTTPS-origin posts such as sign-out with a CSRF error. Set `CYA_TRUST_PROXY_SSL_HEADER`, `CYA_SSL_REDIRECT` and `CYA_HSTS_SECONDS` as the [deployment runbook](deployment-runbook.md#proxy-and-application-service) describes ([issue #25](https://github.com/JustApu/CheckYourAmbulance/issues/25)).
 
-Exactly one active organization row must exist: `python manage.py create_organization --name "<name>" --time-zone <IANA zone>`. The command is idempotent and has `--dry-run`.
+Each agency database has exactly one active organization row (TEN-3), created when the agency is provisioned. **Before an agency's users can sign in, its Workspace domain must be added and verified** in the system-administration console (TEN-2, TEN-8). Deploying [issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365) to an existing deployment therefore needs that domain verified first, or every agency sign-in is refused as `domain_not_verified`; existing sessions continue until they expire.
 
 Sign-in collaborators are installed as dotted paths in settings:
 - `CYA_INITIAL_ROLE_GRANTER`: `cya.authorization.roles.grant_initial_crew`, backed by `CYA_AUTHORIZATION_BACKEND=cya.authorization.persistence.DatabaseRoleBackend`.
@@ -138,11 +145,27 @@ synthetic providers; the durable integration is described in the
 `python manage.py test cya` runs everything offline (see [CONTRIBUTING.md](../CONTRIBUTING.md#python-and-django)):
 - **Token checks:** `cya/tests/test_google_tokens.py` covers every check above with synthetic RSA keys, including tokens signed by another key, `alg=none` and HS256 key confusion.
 - **Full flow:** `cya/tests/test_signin_flow.py` runs on the MariaDB test database. It covers provisioning, refusals, code replay, cookie flags, rollback when a collaborator fails, revocation and CSRF on sign-out.
+- **Agency domain, binding and auto-enrollment:** `cya/tests/test_agency_signin.py` covers TEN-5 and TEN-6: both domains must match a verified domain of an active agency (refusals recorded in the routing database), first binding, duplicate and reused addresses, a changed email, inactive accounts, auto-enrollment off and on, and a callback with no agency selected.
 - **System administrators:** `cya/routing/test_admin_signin.py` covers separate-domain verification, one-time invite binding, later issuer/subject matching, refusal and successful sign-in auditing, sign-out auditing (including no administrator session), per-request deactivation, first bootstrap, operator recovery attribution and last-admin protection.
 - **Database rules:** `cya/tests/test_accounts_db.py` covers the identity-immutability triggers and the setup command.
 - **AC-22 scenario:** bound in `cya/accounts/scenario_steps.py`.
 
 The Google side is replaced by `cya.testing.stubs.StubGoogle`; no test reaches Google.
+
+## Google project evidence for agency sign-in (owner-controlled; issue #365)
+
+Agency sign-in for agencies outside the owner's own Workspace needs the Google Cloud project's OAuth consent screen set for an **External** (or production) audience, which Google reviews. App tests are not proof of the console configuration, and Google verification is **not** claimed complete until Google has finished its review. The owner fills in this checklist from the console; record values and dates only, never secrets.
+
+| Item | Owner's record | Date |
+|---|---|---|
+| Audience: External, publishing status In production (or the stage reached) | _to be recorded by the owner_ | |
+| Consent screen app name, support email and developer contact set | _to be recorded by the owner_ | |
+| Scopes requested: exactly `openid`, `email`, `profile` (the application asks for no others) | _to be recorded by the owner_ | |
+| Public Privacy Policy link | _to be recorded by the owner_ | |
+| Public Terms of Service link | _to be recorded by the owner_ | |
+| Authorized domains | _to be recorded by the owner_ | |
+| Google verification status (submitted, in review, verified) | _to be recorded by the owner_ | |
+| Rollback: how to return to the Internal client (restore the previous `CYA_GOOGLE_CLIENT_ID`/secret and restart; agency domains stay in the routing database) | _to be confirmed by the owner_ | |
 
 ## Manual verification with real accounts (owner decision, option B)
 
