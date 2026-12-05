@@ -226,10 +226,7 @@ class ViewAsRouteMarkTests(ScopeCase):
                 None,
             )
 
-        source_reference = (
-            f"INSERT INTO {other_table} (id) "
-            f"SELECT id FROM {event_table}"
-        )
+        source_reference = f"INSERT INTO {other_table} (id) SELECT id FROM {event_table}"
         capture_sql(execute, source_reference, (), False, None)
 
         self.assertEqual(
