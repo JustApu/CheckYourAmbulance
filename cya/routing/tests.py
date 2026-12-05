@@ -316,6 +316,7 @@ ROUTING_AUDIT_TABLES = (
     "routing_audit_delivery",
     "routing_audit_outbox",
     "routing_audit_event",
+    "routing_troubleshoot_request",
     "routing_troubleshoot_end",
     "routing_troubleshoot_access",
 )

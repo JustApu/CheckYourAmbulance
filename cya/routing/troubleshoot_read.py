@@ -371,3 +371,41 @@ def user_id_by_email(organization_id, email):
         )[:2]
     )
     return str(rows[0]) if len(rows) == 1 else None
+
+
+def _current_roles(account):
+    from cya.authorization.persistence import current_role_codes
+
+    return sorted(current_role_codes(account))
+
+
+def view_as_target(organization_id, email):
+    """(refusal code or None, user id, roles) for a view-as target named by email (TEN-15).
+
+    The email is matched exactly, ignoring case. Only one active account holding at least one
+    role is a target; agency Administrators may be. The refusal codes are fixed, and none carries
+    the email: view_as_no_match, view_as_several_matches, view_as_target_inactive and
+    view_as_target_has_no_roles. Used only inside an audited open.
+    """
+    from cya.accounts.models import User
+
+    rows = list(User.objects.filter(organization_id=organization_id, email__iexact=email)[:2])
+    if not rows:
+        return "view_as_no_match", None, []
+    if len(rows) > 1:
+        return "view_as_several_matches", None, []
+    account = rows[0]
+    if not account.active:
+        return "view_as_target_inactive", None, []
+    roles = _current_roles(account)
+    if not roles:
+        return "view_as_target_has_no_roles", None, []
+    return None, str(account.pk), roles
+
+
+def view_as_target_qualifies(organization_id, user_id):
+    """True while the target user exists in the agency, is active and holds at least one role."""
+    from cya.accounts.models import User
+
+    account = User.objects.filter(organization_id=organization_id, pk=user_id).first()
+    return account is not None and account.active and bool(_current_roles(account))

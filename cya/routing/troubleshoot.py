@@ -12,9 +12,17 @@ Rules kept here, under a row lock on the administrator's routing row:
 - an access past its expiry is ended as EXPIRED, never as ENDED_BY_ADMINISTRATOR.
 
 Both tables are append-only. An access is open while it has no end row and now < expires_at.
+
+View as a user (SPEC 12.0.0 TEN-15; issue #415) is the VIEW_AS form: its scope is one target user
+of the agency, and the access records the roles that user held at opening. The email used to open
+it is never stored. Besides the endings above, a view-as access ends when the administrator signs
+out (end_at_sign_out) or is deactivated (admin_lifecycle), and at the next request after the
+target user or the agency stops qualifying (check_view_as). Each request made during it is
+recorded by record_request, and its end carries the number of requests.
 """
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -35,6 +43,7 @@ from cya.routing.models import (
     SystemAdministrator,
     TroubleshootAccess,
     TroubleshootEnd,
+    TroubleshootRequest,
 )
 
 OPENED = "TROUBLESHOOT_ACCESS_OPENED"
@@ -48,6 +57,16 @@ ATTEMPT_NAMESPACE = uuid.UUID("9b1e6c2a-4f3d-4e7b-8c21-0369a77e5b1d")
 ATTEMPT_SALT = "cya.routing.troubleshoot.attempt"
 # The namespace for an end's operation id: one end per access, whichever path records it.
 END_NAMESPACE = uuid.UUID("5f0c1a52-6b1e-4f0e-9a52-3690c0de0369")
+
+
+# The role codes a view-as target may hold (current_role_codes canonicalises EMT to CREW).
+VIEW_AS_ROLES = frozenset({"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"})
+# What record_request accepts: shapes only, so no name, email or free text fits.
+ROUTE_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+PATH_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+METHOD = re.compile(r"[A-Z]{1,10}")
+OUTCOME = re.compile(r"[A-Z][A-Z0-9_]{0,39}")
+PATH_IDS_MAX = 10
 
 
 class TroubleshootRefused(ValueError):
@@ -93,11 +112,23 @@ def normalize_scope(scope_kind, scope_ids):
         raise TroubleshootRefused("invalid_scope_ids")
     if scope_kind == TroubleshootAccess.CONFIGURATION and ids:
         raise TroubleshootRefused("invalid_scope_ids")
-    if scope_kind == TroubleshootAccess.USER and len(ids) != 1:
+    if scope_kind in (TroubleshootAccess.USER, TroubleshootAccess.VIEW_AS) and len(ids) != 1:
         raise TroubleshootRefused("invalid_scope_ids")
     if scope_kind == TroubleshootAccess.VEHICLES and not 1 <= len(ids) <= TROUBLESHOOT_MAX_VEHICLES:
         raise TroubleshootRefused("invalid_scope_ids")
     return scope_kind, ids
+
+
+def normalize_roles(scope_kind, target_roles):
+    """The target's roles as stored: sorted role codes for VIEW_AS (at least one), else []."""
+    roles = sorted(set(target_roles or ()))
+    if scope_kind != TroubleshootAccess.VIEW_AS:
+        if roles:
+            raise TroubleshootRefused("invalid_target_roles")
+        return []
+    if not roles or not set(roles) <= VIEW_AS_ROLES:
+        raise TroubleshootRefused("view_as_target_has_no_roles")
+    return roles
 
 
 def normalize_reason(reason):
@@ -151,6 +182,11 @@ def _open_snapshot(access):
         "administrator_email": _administrator_email(access.administrator_id),
         "scope_kind": access.scope_kind,
         "scope_ids": list(access.scope_ids),
+        **(
+            {"target_roles": list(access.target_roles)}
+            if access.scope_kind == TroubleshootAccess.VIEW_AS
+            else {}
+        ),
         "reason": access.reason,
         "opened_at": access.opened_at.isoformat(),
         "expires_at": access.expires_at.isoformat(),
@@ -158,12 +194,22 @@ def _open_snapshot(access):
 
 
 def open_access(
-    *, administrator_id, agency_id, scope_kind, scope_ids, reason, operation_id, now=None
+    *,
+    administrator_id,
+    agency_id,
+    scope_kind,
+    scope_ids,
+    reason,
+    operation_id,
+    target_roles=(),
+    now=None,
 ):
     """Open access and record TROUBLESHOOT_ACCESS_OPENED. Returns the access.
 
     An identical retry with the same operation id returns the access it opened; a different
-    request with that operation id is refused as operation_id_conflict.
+    request with that operation id is refused as operation_id_conflict. target_roles is given for
+    VIEW_AS only: the target's roles, as read at opening (the retry check ignores them, since a
+    retry may read them again after they changed).
     """
     operation_id = _canonical_uuid(operation_id)
     administrator_id = _canonical_uuid(str(administrator_id))
@@ -173,6 +219,7 @@ def open_access(
     if agency_id is None:
         raise TroubleshootRefused("agency_not_found")
     scope_kind, scope_ids = normalize_scope(scope_kind, scope_ids)
+    target_roles = normalize_roles(scope_kind, target_roles)
     reason = normalize_reason(reason)
     now = now or timezone.now()
     with transaction.atomic(using=ROUTING_ALIAS):
@@ -208,6 +255,7 @@ def open_access(
             agency_id=agency_id,
             scope_kind=scope_kind,
             scope_ids=scope_ids,
+            target_roles=target_roles,
             reason=reason,
             opened_at=now,
             expires_at=now + timedelta(hours=TROUBLESHOOT_MAX_HOURS),
@@ -267,7 +315,11 @@ def refuse_open(
     agency_id = _canonical_uuid(agency_id)
     if operation_id is None or administrator_id is None or agency_id is None:
         raise TroubleshootRefused("invalid_operation")
-    if scope_kind not in (TroubleshootAccess.VEHICLES, TroubleshootAccess.USER):
+    if scope_kind not in (
+        TroubleshootAccess.VEHICLES,
+        TroubleshootAccess.USER,
+        TroubleshootAccess.VIEW_AS,
+    ):
         raise TroubleshootRefused("invalid_scope_kind")
     reason = normalize_reason(reason)
     attempt_id = attempt_operation_id(
@@ -330,6 +382,11 @@ def _record_end(access, *, how, actor_id, now):
     end = TroubleshootEnd(id=new_ordered_id(), access=access, ended_at=ended_at, how=how)
     prior = _open_snapshot(access)
     new = {**prior, "ended_at": ended_at.isoformat(), "how": how}
+    if access.scope_kind == TroubleshootAccess.VIEW_AS:
+        # record_request takes the same administrator lock, so the count is final.
+        new["requests"] = (
+            TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).count()
+        )
     try:
         record_change(
             operation_id=end_operation_id(access.pk),
@@ -404,3 +461,162 @@ def close_expired(*, now=None, dry_run=False):
             ended = _record_end(access, how=TroubleshootEnd.EXPIRED, actor_id=None, now=now)
         results.append((access, ended.recorded_now))
     return results
+
+
+def _end_open_view_as(administrator_id, *, how, actor_id, now):
+    """End the administrator's open view-as access, as how; an expired one as EXPIRED.
+
+    Runs in the caller's routing transaction, which holds the administrator's row lock.
+    """
+    ended = []
+    for access in _open_rows(administrator_id=administrator_id):
+        if access.scope_kind != TroubleshootAccess.VIEW_AS:
+            continue
+        if access.expires_at <= now:
+            ended.append(_record_end(access, how=TroubleshootEnd.EXPIRED, actor_id=None, now=now))
+        else:
+            ended.append(_record_end(access, how=how, actor_id=actor_id, now=now))
+    return ended
+
+
+def end_at_sign_out(administrator_id, *, now=None):
+    """End the administrator's open view-as access as SIGNED_OUT (TEN-15). Returns the ends."""
+    administrator_id = _canonical_uuid(str(administrator_id))
+    if administrator_id is None:
+        return []
+    now = now or timezone.now()
+    with transaction.atomic(using=ROUTING_ALIAS):
+        if _lock_administrator(administrator_id) is None:
+            return []
+        return _end_open_view_as(
+            administrator_id, how=TroubleshootEnd.SIGNED_OUT, actor_id=administrator_id, now=now
+        )
+
+
+def end_at_deactivation(administrator_id, *, actor_id, now=None):
+    """End a deactivated administrator's open view-as access as ADMIN_DEACTIVATED (TEN-15).
+
+    Called by admin_lifecycle inside the deactivation's transaction, which holds every
+    administrator's row lock; the actor is the administrator who deactivated them.
+    """
+    now = now or timezone.now()
+    return _end_open_view_as(
+        str(administrator_id),
+        how=TroubleshootEnd.ADMIN_DEACTIVATED,
+        actor_id=str(actor_id),
+        now=now,
+    )
+
+
+def _end_ineligible(access, *, how, now):
+    with transaction.atomic(using=ROUTING_ALIAS):
+        _lock_administrator(access.administrator_id)
+        access = _accesses().get(pk=access.pk)
+        if access.expires_at <= now:
+            how = TroubleshootEnd.EXPIRED
+        actor_id = None if how == TroubleshootEnd.EXPIRED else str(access.administrator_id)
+        return _record_end(access, how=how, actor_id=actor_id, now=now)
+
+
+def check_view_as(access_id, administrator_id, *, now=None):
+    """The administrator's open view-as access with this id while it qualifies, else None.
+
+    For each view-as request (TEN-15, #417). It records an expiry it finds (current_access), and
+    ends the access, recording how, when the administrator is no longer active, the agency is no
+    longer active, or the target user is gone, inactive or holds no role. The target is read
+    through the read-only agency connection (troubleshoot_read.agency_reader). An agency that is
+    fenced, upgrading or behind on migrations raises troubleshoot_read.AgencyUnavailable and ends
+    nothing: the request fails, but the agency has not stopped qualifying.
+    """
+    from cya.routing import troubleshoot_read as read
+
+    access_id = _canonical_uuid(str(access_id))
+    administrator_id = _canonical_uuid(str(administrator_id))
+    if access_id is None or administrator_id is None:
+        return None
+    now = now or timezone.now()
+    access = current_access(administrator_id, now=now)
+    if (
+        access is None
+        or str(access.pk) != access_id
+        or access.scope_kind != TroubleshootAccess.VIEW_AS
+    ):
+        return None
+    how = None
+    admins = SystemAdministrator.objects.using(ROUTING_ALIAS)
+    if not admins.filter(pk=administrator_id, active=True).exists():
+        how = TroubleshootEnd.ADMIN_DEACTIVATED
+    elif (
+        not Agency.objects.using(ROUTING_ALIAS)
+        .filter(pk=access.agency_id, state=Agency.ACTIVE)
+        .exists()
+    ):
+        how = TroubleshootEnd.AGENCY_INELIGIBLE
+    else:
+        try:
+            with read.agency_reader(str(access.agency_id)):
+                if not read.view_as_target_qualifies(str(access.agency_id), access.scope_ids[0]):
+                    how = TroubleshootEnd.TARGET_INELIGIBLE
+        except read.AgencyUnavailable as exc:
+            if exc.args[0] != "agency_not_active":
+                raise
+            how = TroubleshootEnd.AGENCY_INELIGIBLE
+    if how is None:
+        return access
+    _end_ineligible(access, how=how, now=now)
+    return None
+
+
+def record_request(access_id, *, administrator_id, route_name, path_ids, method, outcome, now=None):
+    """Record one request made during the administrator's open view-as access (TEN-15).
+
+    route_name is the resolved URL route's name (a caller with no named route passes a fixed
+    word such as "unresolved"); path_ids are the record ids captured from the path, never a query
+    string, form value or content; outcome is an upper-case code. Only these shapes are accepted
+    (ROUTE_NAME, PATH_ID, METHOD, OUTCOME), so nothing else can be written. Refused with
+    TroubleshootRefused for an access that is not this administrator's open view-as access.
+    """
+    access_id = _canonical_uuid(str(access_id))
+    administrator_id = _canonical_uuid(str(administrator_id))
+    path_ids = [str(value) for value in path_ids]
+    if (
+        access_id is None
+        or administrator_id is None
+        or not isinstance(route_name, str)
+        or not ROUTE_NAME.fullmatch(route_name)
+        or not isinstance(method, str)
+        or not METHOD.fullmatch(method)
+        or not isinstance(outcome, str)
+        or not OUTCOME.fullmatch(outcome)
+        or len(path_ids) > PATH_IDS_MAX
+        or not all(PATH_ID.fullmatch(value) for value in path_ids)
+    ):
+        raise TroubleshootRefused("invalid_request_record")
+    now = now or timezone.now()
+    with transaction.atomic(using=ROUTING_ALIAS):
+        _lock_administrator(administrator_id)
+        access = (
+            _accesses()
+            .filter(
+                pk=access_id,
+                administrator_id=administrator_id,
+                scope_kind=TroubleshootAccess.VIEW_AS,
+            )
+            .first()
+        )
+        if access is None:
+            raise TroubleshootRefused("troubleshoot_access_not_found")
+        ended = TroubleshootEnd.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).exists()
+        if ended or access.expires_at <= now:
+            raise TroubleshootRefused("troubleshoot_access_ended")
+        row = TroubleshootRequest(
+            id=new_ordered_id(),
+            access=access,
+            route_name=route_name,
+            path_ids=path_ids,
+            method=method,
+            outcome=outcome,
+            requested_at=now,
+        )
+        row.save(using=ROUTING_ALIAS)
+    return row

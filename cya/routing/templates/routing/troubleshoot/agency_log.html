@@ -3,9 +3,11 @@
 {% load station_time %}
 {% block content %}
 <p>When the system's administrators need to troubleshoot your agency, they open read-only access
-to one part of it (your configuration, named vehicles, or one user's account) for at most 4 hours,
-and give a reason. Each time access opens or ends, it is recorded here, normally within a
-minute. An attempt refused because a named vehicle or user did not match is recorded here too.</p>
+for at most 4 hours and give a reason. Access is either to one part of your agency (your
+configuration, named vehicles, or one user's account), or to view the application as one of your
+users sees it, read-only. Each time access opens or ends, it is recorded here, normally within a
+minute, with the number of pages requested while viewing as a user. A refused attempt is recorded
+here too. The user is not notified.</p>
 <p><a href="{% url 'administration' %}">Back to administration</a></p>
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>
 {% elif entries %}
@@ -17,9 +19,9 @@ minute. An attempt refused because a named vehicle or user did not match is reco
   {% for entry in entries %}
     <tr>
       <td>{{ entry.recorded_at|station_time:"seconds" }}</td>
-      <td>{% if entry.refused %}Access refused: not every named vehicle or user matched ({{ entry.requested }} named){% elif entry.opened %}Access opened, ending by {{ entry.expires_at }}{% else %}Access ended ({{ entry.how }}) at {{ entry.ended_at }}{% endif %}</td>
+      <td>{% if entry.refused %}{% if entry.view_as %}Viewing as a user refused: {{ entry.refusal }}{% else %}Access refused: not every named vehicle or user matched ({{ entry.requested }} named){% endif %}{% elif entry.opened %}Access opened, ending by {{ entry.expires_at }}{% else %}Access ended ({{ entry.how }}) at {{ entry.ended_at }}{% if entry.view_as %}, {{ entry.requests|default:0 }} request{{ entry.requests|default:0|pluralize }}{% endif %}{% endif %}</td>
       <td>{{ entry.administrator }}</td>
-      <td>{{ entry.scope }}{% if entry.scope_count %} ({{ entry.scope_count }}){% endif %}</td>
+      <td>{{ entry.scope }}{% if entry.scope_count %} ({{ entry.scope_count }}){% endif %}{% if entry.target %}: {{ entry.target }}{% if entry.target_roles %}, roles {{ entry.target_roles }}{% endif %}{% endif %}</td>
       <td>{{ entry.reason }}</td>
     </tr>
   {% endfor %}

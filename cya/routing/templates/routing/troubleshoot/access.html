@@ -9,9 +9,11 @@
   {% for vehicle_id in access.scope_ids %}
   <li><a href="{% url 'system-admin-troubleshoot-vehicle' access.id vehicle_id %}">Vehicle {{ vehicle_id }}</a></li>
   {% endfor %}
-{% else %}
+{% elif access.scope_kind == "USER" %}
   {% for user_id in access.scope_ids %}
   <li><a href="{% url 'system-admin-troubleshoot-user' access.id user_id %}">User {{ user_id }}</a></li>
   {% endfor %}
+{% else %}
+  <li>Viewing as user {{ access.scope_ids.0 }}. The view-as pages are not available yet.</li>
 {% endif %}
 </ul>

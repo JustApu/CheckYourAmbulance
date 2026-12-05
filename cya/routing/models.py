@@ -337,13 +337,18 @@ class TroubleshootAccess(AppendOnlyRow):
     scope_ids names what the scope covers: 1 to TROUBLESHOOT_MAX_VEHICLES vehicle ids for
     VEHICLES, one user id for USER, nothing for CONFIGURATION (CHECKs in migration 0008). Every
     troubleshooting request reads only within it (cya.routing.troubleshoot).
+
+    VIEW_AS is the view-as form (SPEC 12.0.0 TEN-15; issue #415): scope_ids holds the target
+    user's stable id and target_roles the roles that user held at opening. The email used to open
+    it is never stored, in any form (CHECKs in migration 0010).
     """
 
-    CONFIGURATION, VEHICLES, USER = "CONFIGURATION", "VEHICLES", "USER"
+    CONFIGURATION, VEHICLES, USER, VIEW_AS = "CONFIGURATION", "VEHICLES", "USER", "VIEW_AS"
     SCOPES = [
         (CONFIGURATION, "The agency's configuration"),
         (VEHICLES, "Named vehicles"),
         (USER, "One user's account"),
+        (VIEW_AS, "View as a user"),
     ]
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
@@ -353,6 +358,8 @@ class TroubleshootAccess(AppendOnlyRow):
     agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
     scope_kind = models.CharField(max_length=13, choices=SCOPES)
     scope_ids = models.JSONField(default=list)
+    # VIEW_AS only: the target's role codes at opening, sorted; empty for every other form.
+    target_roles = models.JSONField(default=list)
     reason = models.CharField(max_length=TROUBLESHOOT_REASON_MAX)
     opened_at = models.DateTimeField()
     expires_at = models.DateTimeField()
@@ -368,7 +375,7 @@ class TroubleshootAccess(AppendOnlyRow):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(scope_kind__in=["CONFIGURATION", "VEHICLES", "USER"]),
+                condition=models.Q(scope_kind__in=["CONFIGURATION", "VEHICLES", "USER", "VIEW_AS"]),
                 name="routing_troubleshoot_scope_kind",
             ),
         ]
@@ -378,10 +385,24 @@ class TroubleshootAccess(AppendOnlyRow):
 
 
 class TroubleshootEnd(AppendOnlyRow):
-    """The access has ended: the administrator ended it, or it expired. At most one per access."""
+    """The access has ended, and how. At most one per access.
+
+    Every form ends when the administrator ends it or when it expires. A view-as access
+    (TEN-15) also ends when the administrator signs out or is deactivated, and at the next
+    request after the target user or the agency stops qualifying.
+    """
 
     ENDED_BY_ADMINISTRATOR, EXPIRED = "ENDED_BY_ADMINISTRATOR", "EXPIRED"
-    HOWS = [(ENDED_BY_ADMINISTRATOR, "Ended by the administrator"), (EXPIRED, "Expired")]
+    SIGNED_OUT, ADMIN_DEACTIVATED = "SIGNED_OUT", "ADMIN_DEACTIVATED"
+    TARGET_INELIGIBLE, AGENCY_INELIGIBLE = "TARGET_INELIGIBLE", "AGENCY_INELIGIBLE"
+    HOWS = [
+        (ENDED_BY_ADMINISTRATOR, "Ended by the administrator"),
+        (EXPIRED, "Expired"),
+        (SIGNED_OUT, "The administrator signed out"),
+        (ADMIN_DEACTIVATED, "The administrator was deactivated"),
+        (TARGET_INELIGIBLE, "The user no longer qualified"),
+        (AGENCY_INELIGIBLE, "The agency no longer qualified"),
+    ]
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     access = models.OneToOneField(TroubleshootAccess, on_delete=models.PROTECT, related_name="end")
@@ -392,10 +413,50 @@ class TroubleshootEnd(AppendOnlyRow):
         db_table = "routing_troubleshoot_end"
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(how__in=["ENDED_BY_ADMINISTRATOR", "EXPIRED"]),
+                condition=models.Q(
+                    how__in=[
+                        "ENDED_BY_ADMINISTRATOR",
+                        "EXPIRED",
+                        "SIGNED_OUT",
+                        "ADMIN_DEACTIVATED",
+                        "TARGET_INELIGIBLE",
+                        "AGENCY_INELIGIBLE",
+                    ]
+                ),
                 name="routing_troubleshoot_end_how",
             ),
         ]
 
     def __str__(self):
         return f"TroubleshootEnd {self.pk}"
+
+
+# One request made during a view-as access (TEN-15): never query strings, content or form values.
+TROUBLESHOOT_ROUTE_MAX = 200
+TROUBLESHOOT_PATH_IDS_MAX = 10
+
+
+class TroubleshootRequest(AppendOnlyRow):
+    """One request made during a view-as access (SPEC 12.0.0 TEN-15; issue #415). Append-only.
+
+    It records the route's name, the record ids in its path, the method, the outcome and the
+    instant, and nothing else: no query string, form value or response content. The ending
+    copied to the agency's audit log carries the number of these rows; they are not copied.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    access = models.ForeignKey(TroubleshootAccess, on_delete=models.PROTECT, related_name="+")
+    route_name = models.CharField(max_length=TROUBLESHOOT_ROUTE_MAX)
+    path_ids = models.JSONField(default=list)
+    method = models.CharField(max_length=10)
+    outcome = models.CharField(max_length=40)
+    requested_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_troubleshoot_request"
+        indexes = [
+            models.Index(fields=["access", "requested_at"], name="routing_troubleshoot_req"),
+        ]
+
+    def __str__(self):
+        return f"TroubleshootRequest {self.pk}"

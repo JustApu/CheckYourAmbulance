@@ -6,6 +6,10 @@ wrote (#368): who opened access, when, the scope and reason, and when and how it
 refused attempt whose named vehicles or user did not match, with its reason. Read-only
 and Administrator-only (a refusal is audited by deny_section). A row appears once delivered,
 normally within a minute.
+
+For view as a user (SPEC 12.0.0 TEN-15; issue #415) it also shows the form, the target user
+(named from the agency's own user list), how the access ended, the number of requests made, and
+each refused attempt with its fixed refusal code. The target user is not notified.
 """
 
 import logging
@@ -16,6 +20,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.core.models import AuditEvent
 from cya.routing.audit import SERVICE_IDENTITY
@@ -29,16 +34,42 @@ SCOPE_LABELS = {
     "CONFIGURATION": "Configuration",
     "VEHICLES": "Named vehicles",
     "USER": "One user's account",
+    "VIEW_AS": "View as a user",
 }
-HOW_LABELS = {"ENDED_BY_ADMINISTRATOR": "Ended by the administrator", "EXPIRED": "Expired"}
+HOW_LABELS = {
+    "ENDED_BY_ADMINISTRATOR": "Ended by the administrator",
+    "EXPIRED": "Expired",
+    "SIGNED_OUT": "The administrator signed out",
+    "ADMIN_DEACTIVATED": "The administrator was deactivated",
+    "TARGET_INELIGIBLE": "The user no longer qualified",
+    "AGENCY_INELIGIBLE": "The agency no longer qualified",
+}
+# Why a view-as open was refused (TEN-15): the fixed reason codes, never the email entered.
+REFUSAL_LABELS = {
+    "SCOPE_NOT_FOUND": "not every named vehicle or user matched",
+    "VIEW_AS_NO_MATCH": "no user has the email entered",
+    "VIEW_AS_SEVERAL_MATCHES": "several users have the email entered",
+    "VIEW_AS_TARGET_INACTIVE": "the user is not active",
+    "VIEW_AS_TARGET_HAS_NO_ROLES": "the user holds no role",
+    "AGENCY_NOT_ACTIVE": "the agency is not active",
+    "AGENCY_NOT_CURRENT": "the agency was being upgraded",
+    "TROUBLESHOOT_ACCESS_ALREADY_OPEN": "the administrator already had open access",
+    "OPERATION_ID_CONFLICT": "the form was reused for a different request",
+}
 
 
-def _entry(event):
+def _entry(event, users):
     values = (event.new_snapshot or {}).get("values", {})
     state = values.get("state") or {}
     actor = values.get("actor") or {}
     scope_ids = state.get("scope_ids") or []
+    view_as = state.get("scope_kind") == "VIEW_AS"
     return {
+        "view_as": view_as,
+        "target": users.get(scope_ids[0], scope_ids[0]) if view_as and scope_ids else "",
+        "target_roles": ", ".join(state.get("target_roles") or []),
+        "requests": state.get("requests"),
+        "refusal": REFUSAL_LABELS.get(event.reason_code, event.reason_code or ""),
         "recorded_at": event.recorded_at,
         "opened": event.action == OPENED and event.outcome == "SUCCEEDED",
         # An open refused because a named vehicle or user did not match (no ids or email kept).
@@ -46,7 +77,7 @@ def _entry(event):
         "requested": state.get("requested", 0),
         "administrator": state.get("administrator_email") or actor.get("id") or "",
         "scope": SCOPE_LABELS.get(state.get("scope_kind"), state.get("scope_kind", "")),
-        "scope_count": len(scope_ids),
+        "scope_count": 0 if view_as else len(scope_ids),
         "scope_ids": scope_ids,
         "reason": state.get("reason", ""),
         "opened_at": state.get("opened_at", ""),
@@ -54,6 +85,23 @@ def _entry(event):
         "ended_at": state.get("ended_at", ""),
         "how": HOW_LABELS.get(state.get("how"), state.get("how", "")),
     }
+
+
+def _entries(events, organization_id):
+    """The page's rows, with each view-as target named from the agency's own user list."""
+    events = list(events)
+    targets = set()
+    for event in events:
+        state = ((event.new_snapshot or {}).get("values") or {}).get("state") or {}
+        if state.get("scope_kind") == "VIEW_AS" and state.get("scope_ids"):
+            targets.add(state["scope_ids"][0])
+    users = {
+        str(pk): f"{name} ({email})" if name else email
+        for pk, name, email in User.objects.filter(
+            organization_id=organization_id, pk__in=targets
+        ).values_list("pk", "display_name", "email")
+    }
+    return [_entry(event, users) for event in events]
 
 
 @never_cache
@@ -73,7 +121,7 @@ def system_administrator_access(request):
             action__in=(OPENED, ENDED),
         ).order_by("-recorded_at", "-id")
         page = Paginator(events, PAGE_SIZE).get_page(request.GET.get("page"))
-        context.update(page=page, entries=[_entry(event) for event in page.object_list])
+        context.update(page=page, entries=_entries(page.object_list, user.organization_id))
     except DatabaseError:
         logger.error("system administrator access log unavailable")
         context["error"] = "The access log could not be loaded. Reload the page to try again."
