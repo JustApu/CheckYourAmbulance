@@ -22,9 +22,11 @@ from cya.live_updates.auth import (
     socket_access,
     socket_access_still_valid,
     socket_agency,
+    view_as_access,
+    view_as_participant,
 )
 from cya.live_updates.events import EVENT_KINDS
-from cya.live_updates.groups import session_group, vehicle_group
+from cya.live_updates.groups import session_group, vehicle_group, view_as_group
 from cya.view_as import live as view_as_live
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,10 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
 
     async def connect(self):
         self.vehicle_id = str(self.scope["url_route"]["kwargs"]["vehicle_id"])
+        self.view_as = self.scope.get("cya_view_as_context")
+        if self.view_as is not None:
+            await self._connect_view_as()
+            return
         session = self.scope.get("session")
         if session is None:
             await self.close(code=4401)
@@ -121,14 +127,100 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await self.close(code=1011)
             await self._cleanup()
 
+    async def _connect_view_as(self):
+        """A socket bound to a view-as access (TEN-15): the target's own groups, read-only."""
+        context = self.view_as
+        self.reserved = self.joined = False
+        self.auth_task = self.expiry_task = None
+        self.session_id = self.session_group = None
+        self.access_group = view_as_group(context.access_id)
+        try:
+            access = await view_as_access(context, self.vehicle_id)
+        except Exception as error:
+            logger.error("live connection authorization unavailable (%s)", type(error).__name__)
+            await self.close(code=1011)
+            return
+        if access is None:
+            await self.close(code=4403)
+            return
+        self.user_id, self.organization_id = access
+        self.agency_id = context.agency_id
+        self.group_name = vehicle_group(self.agency_id, self.organization_id, self.vehicle_id)
+        requested = parse_qs(self.scope.get("query_string", b"").decode("latin-1")).get("session")
+        if requested and len(requested) == 1 and _canonical_uuid(requested[0]):
+            self.session_id = requested[0]
+        # Counted against the administrator, never the target user.
+        self.reserve_key = f"view-as:{context.administrator_id}"
+        if not _reserve_connection(self.reserve_key):
+            await self.close(code=4429)
+            return
+        self.reserved = True
+        try:
+            await view_as_live.subscribe(
+                self.scope, self.channel_layer, self.access_group, self.channel_name
+            )
+            await view_as_live.subscribe(
+                self.scope, self.channel_layer, self.group_name, self.channel_name
+            )
+            self.joined = True
+            if self.session_id is not None and await view_as_participant(
+                context, self.organization_id, self.vehicle_id, self.session_id
+            ):
+                self.session_group = session_group(
+                    self.agency_id, self.organization_id, self.session_id
+                )
+                await view_as_live.subscribe(
+                    self.scope, self.channel_layer, self.session_group, self.channel_name
+                )
+            await self.accept()
+            await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})
+            self.auth_task = asyncio.create_task(self._reauthorize_periodically())
+            self.expiry_task = asyncio.create_task(self._close_at_expiry())
+        except Exception as error:
+            logger.error("live connection setup failed (%s)", type(error).__name__)
+            await self.close(code=1011)
+            await self._cleanup()
+
+    async def _close_at_expiry(self):
+        """An expired access closes its connections at its end instant (TEN-15)."""
+        from django.utils import timezone
+
+        expires_at = self.scope.get("cya_view_as_expires_at")
+        if expires_at is None:
+            return
+        await asyncio.sleep(max(0.0, (expires_at - timezone.now()).total_seconds()))
+        await self.close(code=4403)
+
+    async def _view_as_still_valid(self):
+        """Recheck the access, administrator, target, agency and group; close if any fails."""
+        try:
+            access = await view_as_access(self.view_as, self.vehicle_id)
+        except Exception as error:
+            logger.error("view-as recheck unavailable (%s)", type(error).__name__)
+            await self.close(code=1011)
+            return False
+        if access != (self.user_id, self.organization_id):
+            await self.close(code=4403)
+            return False
+        return True
+
+    async def view_as_close(self, _event):
+        """The access ended: close now, whatever else is pending."""
+        await self.close(code=4403)
+
+    async def view_as_recheck(self, _event):
+        if getattr(self, "view_as", None) is not None:
+            await self._view_as_still_valid()
+
     async def disconnect(self, close_code):
         await self._cleanup()
 
     async def _cleanup(self):
-        task = getattr(self, "auth_task", None)
-        if task is not None and task is not asyncio.current_task():
-            task.cancel()
-            self.auth_task = None
+        for name in ("auth_task", "expiry_task"):
+            task = getattr(self, name, None)
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+                setattr(self, name, None)
         if getattr(self, "joined", False):
             try:
                 await view_as_live.unsubscribe(
@@ -141,16 +233,24 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
                         self.session_group,
                         self.channel_name,
                     )
+                if getattr(self, "view_as", None) is not None:
+                    await view_as_live.unsubscribe(
+                        self.scope, self.channel_layer, self.access_group, self.channel_name
+                    )
             except Exception as error:
                 logger.error("live group cleanup failed (%s)", type(error).__name__)
             self.joined = False
         if getattr(self, "reserved", False):
-            _release_connection(self.user_id)
+            _release_connection(getattr(self, "reserve_key", None) or self.user_id)
             self.reserved = False
 
     async def _reauthorize_periodically(self):
         while True:
             await asyncio.sleep(settings.CYA_LIVE_AUTH_RECHECK_SECONDS)
+            if getattr(self, "view_as", None) is not None:
+                if not await self._view_as_still_valid():
+                    return
+                continue
             try:
                 valid = await socket_access_still_valid(
                     self.agency, self.user_id, self.organization_id, self.vehicle_id, self.auth_time
@@ -192,6 +292,8 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         ):
             logger.error("invalid live update rejected")
             return
+        if self.view_as is not None and not await self._view_as_still_valid():
+            return  # TEN-15: checked before each update is sent
         frame = {"type": "vehicle.update", "event_id": event_id, "kind": kind}
         if item_id is not None:
             frame["item_id"] = item_id  # issue #278: only this item's rows can have changed
@@ -215,6 +317,8 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         ):
             logger.error("invalid pushed rows rejected")
             return
+        if self.view_as is not None and not await self._view_as_still_valid():
+            return  # TEN-15: checked before each update is sent
         await self._send_json(
             {
                 "type": "checklist.rows",

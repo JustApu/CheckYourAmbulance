@@ -134,3 +134,44 @@ def socket_access_still_valid(agency, user_id, organization_id, vehicle_id, auth
             return False
         access = _current_access(user_id, vehicle_id, auth_time)
     return access == (str(user_id), str(organization_id))
+
+
+# View-as (TEN-15, #417): the socket is the system administrator's, bound to one access. It is
+# authorized as the target user's own socket would be, read through the read-only agency
+# connection, and only while the access is open and the administrator, the target and the agency
+# all still qualify (troubleshoot.check_view_as ends the access when one does not).
+
+
+def _view_as_access(context, vehicle_id):
+    from cya.routing import troubleshoot
+    from cya.routing import troubleshoot_read as read
+
+    if troubleshoot.check_view_as(context.access_id, context.administrator_id) is None:
+        return None
+    try:
+        with read.agency_reader(context.agency_id):
+            access = _current_access(context.target_user_id, vehicle_id, time.time())
+    except read.AgencyUnavailable:
+        return None
+    if access is None or access[0] != context.target_user_id:
+        return None
+    return access
+
+
+@database_sync_to_async
+def view_as_access(context, vehicle_id):
+    """(target id, organization id) while the target may read the vehicle, else None."""
+    return _view_as_access(context, vehicle_id)
+
+
+@database_sync_to_async
+def view_as_participant(context, organization_id, vehicle_id, session_id):
+    from cya.routing import troubleshoot_read as read
+
+    try:
+        with read.agency_reader(context.agency_id):
+            return _session_participant(
+                context.target_user_id, organization_id, vehicle_id, session_id
+            )
+    except read.AgencyUnavailable:
+        return False

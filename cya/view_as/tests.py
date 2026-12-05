@@ -30,6 +30,15 @@ class ViewAsMiddlewareTests(SimpleTestCase):
     def setUpClass(cls):
         super().setUpClass()
         install()
+        # These tests have no database: the per-request log (#417) is covered end to end in
+        # cya.view_as.test_resolver, so it is stubbed here.
+        cls._record_request = mock.patch("cya.routing.troubleshoot.record_request")
+        cls.record_request = cls._record_request.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._record_request.stop()
+        super().tearDownClass()
 
     def test_context_preserves_administrator_and_target_as_distinct_identities(self):
         values = [str(uuid.uuid4()) for _ in range(4)]
@@ -747,3 +756,22 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             [reason for _attempt, reason in attempts],
         )
+
+
+class RequestOutcomeTests(SimpleTestCase):
+    def test_only_a_server_failure_is_an_error(self):
+        from cya.view_as.middleware import _outcome
+
+        cases = {
+            (200, False): "SHOWN",
+            (404, False): "SHOWN",
+            (400, False): "SHOWN",
+            (302, False): "REDIRECTED",
+            (403, False): "REFUSED",
+            (200, True): "REFUSED",
+            (500, False): "ERROR",
+            (503, False): "ERROR",
+        }
+        for (status, denied), outcome in cases.items():
+            with self.subTest(status=status, denied=denied):
+                self.assertEqual(_outcome(status, denied), outcome)

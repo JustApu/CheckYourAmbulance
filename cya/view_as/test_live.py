@@ -1,0 +1,181 @@
+"""View-as WebSockets: bound to the access, checked before each send, closed at once (TEN-15, #417).
+
+Each test opens the administrator's own socket through the production ASGI stack (session, the
+view-as resolver, the view-as boundary, the router) and then makes one transition with no update
+pending. The connection must close by itself.
+"""
+
+import asyncio
+import io
+import uuid
+from datetime import timedelta
+
+from asgiref.sync import sync_to_async
+from asgiref.testing import ApplicationCommunicator
+from channels.layers import get_channel_layer
+from channels.routing import URLRouter
+from channels.sessions import SessionMiddlewareStack
+from django.conf import settings
+from django.core.management import call_command
+from django.db import transaction
+from django.utils import timezone
+
+from cya.accounts.models import User
+from cya.authorization import commands
+from cya.authorization.policy import Role
+from cya.live_updates.groups import vehicle_group
+from cya.live_updates.routing import websocket_urlpatterns
+from cya.routing import admin_lifecycle, troubleshoot
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import Agency
+from cya.routing.test_troubleshoot_scope import make_admin
+from cya.routing.test_troubleshoot_view_as import ViewAsCase, grant_crew
+from cya.testing.agency import TEST_AGENCY_ID
+from cya.view_as import closing
+from cya.view_as.middleware import ViewAsASGIMiddleware
+from cya.view_as.resolver import ViewAsASGIResolver
+
+CLOSED = {"type": "websocket.close", "code": 4403}
+
+
+def _application():
+    return SessionMiddlewareStack(
+        ViewAsASGIResolver(ViewAsASGIMiddleware(URLRouter(websocket_urlpatterns)))
+    )
+
+
+class ViewAsLiveTests(ViewAsCase):
+    def setUp(self):
+        super().setUp()
+        self.vehicle = self.vehicles[0]
+        grant_crew(self.users[1])  # the bootstrap promotes an active Crew member
+        call_command(
+            "bootstrap_administrator",
+            organization=self.org.pk,
+            user=self.users[1].pk,
+            stdout=io.StringIO(),
+        )
+        self.agency_admin = self.users[1]
+
+    def communicator(self):
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+        return ApplicationCommunicator(
+            _application(),
+            {
+                "type": "websocket",
+                "path": f"/ws/v1/vehicles/{self.vehicle.pk}/live/",
+                "headers": [
+                    (b"host", b"testserver"),
+                    (b"cookie", f"{settings.SESSION_COOKIE_NAME}={cookie}".encode()),
+                ],
+                "query_string": b"",
+                "subprotocols": [],
+            },
+        )
+
+    def run_socket(self, transition, *, expect=CLOSED, wait=5):
+        """Connect as the administrator, make one transition, return what the socket did next."""
+
+        async def scenario():
+            socket = self.communicator()
+            await socket.send_input({"type": "websocket.connect"})
+            accepted = await socket.receive_output(timeout=5)
+            self.assertEqual(accepted["type"], "websocket.accept")
+            ready = await socket.receive_output(timeout=5)
+            self.assertIn('"type":"connection.ready"', ready["text"])
+            if transition is not None:
+                await transition()
+            after = await socket.receive_output(timeout=wait)
+            await socket.send_input({"type": "websocket.disconnect", "code": 1000})
+            await socket.wait(timeout=5)
+            return after
+
+        after = asyncio.run(scenario())
+        self.assertEqual(after, expect)
+
+    def command_context(self):
+        return {
+            "organization_id": str(self.org.pk),
+            "actor_id": str(self.agency_admin.pk),
+            "target_id": str(self.users[0].pk),
+            "operation_id": str(uuid.uuid4()),
+            "correlation_id": str(uuid.uuid4()),
+            "request_attempt_id": str(uuid.uuid4()),
+        }
+
+    def test_without_an_open_access_the_socket_is_not_view_as(self):
+        async def scenario():
+            socket = self.communicator()
+            await socket.send_input({"type": "websocket.connect"})
+            return await socket.receive_output(timeout=5)
+
+        # The administrator's session names no agency user: not a member, so refused.
+        self.assertEqual(asyncio.run(scenario())["type"], "websocket.close")
+
+    def test_ending_the_access_closes_the_socket(self):
+        access = self.open_view_as()
+        end = sync_to_async(troubleshoot.end_access)
+        self.run_socket(lambda: end(str(access.pk), administrator_id=str(self.admin.pk)))
+
+    def test_signing_out_closes_the_socket(self):
+        self.open_view_as()
+        self.run_socket(lambda: sync_to_async(troubleshoot.end_at_sign_out)(str(self.admin.pk)))
+
+    def test_deactivating_the_administrator_closes_the_socket(self):
+        self.open_view_as()
+
+        other = make_admin()
+        deactivate = sync_to_async(admin_lifecycle.deactivate_system_administrator)
+        self.run_socket(
+            lambda: deactivate(
+                str(self.admin.pk), actor_id=str(other.pk), operation_id=str(uuid.uuid4())
+            )
+        )
+
+    def test_deactivating_the_target_closes_the_socket(self):
+        self.open_view_as()
+        deactivate = sync_to_async(commands.set_user_active)
+        self.run_socket(lambda: deactivate(active=False, **self.command_context()))
+
+    def test_the_target_losing_every_role_closes_the_socket(self):
+        self.open_view_as()
+        revoke = sync_to_async(commands.change_role)
+        self.run_socket(lambda: revoke(role=Role.CREW, action="REVOKE", **self.command_context()))
+
+    def test_the_agency_leaving_the_active_state_closes_the_socket(self):
+        self.open_view_as()
+
+        def suspend():
+            with transaction.atomic(using=ROUTING_ALIAS):
+                Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(
+                    state=Agency.SUSPENDED
+                )
+                closing.recheck_agency(TEST_AGENCY_ID)
+
+        self.run_socket(sync_to_async(suspend))
+
+    def test_an_expired_access_closes_at_its_end_instant(self):
+        # Opened so that it expires two seconds from now; nothing else happens.
+        self.open_view_as(now=timezone.now() - timedelta(hours=4) + timedelta(seconds=2))
+        self.run_socket(None, wait=8)
+
+    def test_an_update_is_not_sent_once_the_target_stops_qualifying(self):
+        self.open_view_as()
+
+        async def stale_update():
+            # No hook runs: the account changes underneath, then an update arrives.
+            await sync_to_async(
+                lambda: User.objects.filter(pk=self.users[0].pk).update(active=False)
+            )()
+            await get_channel_layer().group_send(
+                vehicle_group(TEST_AGENCY_ID, str(self.org.pk), str(self.vehicle.pk)),
+                {
+                    "type": "live.update",
+                    "organization_id": str(self.org.pk),
+                    "vehicle_id": str(self.vehicle.pk),
+                    "event_id": str(uuid.uuid4()),
+                    "kind": "check.recorded",
+                },
+            )
+
+        self.run_socket(stale_update)

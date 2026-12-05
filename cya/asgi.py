@@ -17,12 +17,15 @@ def _application():
 
     from cya.live_updates.routing import websocket_urlpatterns
     from cya.view_as.middleware import ViewAsASGIMiddleware
+    from cya.view_as.resolver import ViewAsASGIResolver
 
     return ProtocolTypeRouter(
         {
             "http": http_application,
             "websocket": AllowedHostsOriginValidator(
-                SessionMiddlewareStack(ViewAsASGIMiddleware(URLRouter(websocket_urlpatterns)))
+                SessionMiddlewareStack(
+                    ViewAsASGIResolver(ViewAsASGIMiddleware(URLRouter(websocket_urlpatterns)))
+                )
             ),
         }
     )

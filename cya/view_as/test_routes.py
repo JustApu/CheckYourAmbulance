@@ -22,7 +22,7 @@ from cya.accounts.models import Organization
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
 from cya.checklists.models import Vehicle
-from cya.live_updates.groups import vehicle_group
+from cya.live_updates.groups import vehicle_group, view_as_group
 from cya.live_updates.routing import websocket_urlpatterns
 from cya.routing import troubleshoot
 from cya.routing.context import ROUTING_ALIAS
@@ -598,7 +598,7 @@ class ReadableRouteViewAsTests(ScopeCase):
                     "query_string": b"",
                     "subprotocols": [],
                     "cya_view_as_context": context,
-                    "cya_view_as_groups": {group},
+                    "cya_view_as_groups": {group, view_as_group(context.access_id)},
                 },
             )
             await communicator.send_input({"type": "websocket.connect"})

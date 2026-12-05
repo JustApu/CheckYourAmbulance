@@ -15,6 +15,7 @@ the request never falls through to an ordinary agency request.
 """
 
 import time
+import uuid
 
 from django.conf import settings
 from django.db import DatabaseError
@@ -131,3 +132,92 @@ class ViewAsResolverMiddleware:
             request.cya_view_as_context = context
             request.cya_view_as_access = access
         return self.get_response(request)
+
+
+def _socket_groups(context, scope):
+    """The groups the target's own socket on this route could join, plus the access's group."""
+    import time as _time
+    from urllib.parse import parse_qs
+
+    from cya.live_updates.auth import _current_access, _session_participant
+    from cya.live_updates.groups import session_group, vehicle_group, view_as_group
+    from cya.live_updates.routing import websocket_urlpatterns
+    from cya.routing import troubleshoot_read as read
+
+    groups = {view_as_group(context.access_id)}
+    path = scope.get("path", "").lstrip("/")
+    for pattern in websocket_urlpatterns:
+        match = pattern.pattern.match(path)
+        if match is None or pattern.name != "vehicle-live-updates":
+            continue
+        vehicle_id = str(match[2]["vehicle_id"])
+        with read.agency_reader(context.agency_id):
+            access = _current_access(context.target_user_id, vehicle_id, _time.time())
+            if access is None:
+                break
+            organization_id = access[1]
+            groups.add(vehicle_group(context.agency_id, organization_id, vehicle_id))
+            requested = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("session")
+            if requested and len(requested) == 1:
+                try:
+                    session_id = str(uuid.UUID(requested[0]))
+                except ValueError:
+                    session_id = None
+                if session_id == requested[0] and _session_participant(
+                    context.target_user_id, organization_id, vehicle_id, session_id
+                ):
+                    groups.add(session_group(context.agency_id, organization_id, session_id))
+        break
+    return frozenset(groups)
+
+
+def _resolve_socket(administrator_id, scope):
+    access, context = resolve(administrator_id)
+    if context is None:
+        return access, None, frozenset()
+    return access, context, _socket_groups(context, scope)
+
+
+async def _refuse_socket(receive, send, code):
+    message = await receive()
+    if message.get("type") == "websocket.connect":
+        await send({"type": "websocket.close", "code": code})
+
+
+class ViewAsASGIResolver:
+    """Bind a WebSocket to the administrator's open view-as access (TEN-15, #417).
+
+    Runs inside SessionMiddlewareStack and outside ViewAsASGIMiddleware. The access comes only
+    from the signed administrator session, as for HTTP; the scope then carries the context, the
+    groups the target's own socket could join on this route (and the access's own group, which
+    closes every connection when the access ends) and the access's end instant. A connection is
+    never treated as the target's own: one whose access has just ended or cannot be checked is
+    closed before it is accepted.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "websocket" or scope.get("cya_view_as_context") is not None:
+            return await self.app(scope, receive, send)
+        administrator_id = session_administrator_id(scope.get("session"))
+        if administrator_id is None:
+            return await self.app(scope, receive, send)
+        from channels.db import database_sync_to_async
+
+        try:
+            access, context, groups = await database_sync_to_async(_resolve_socket)(
+                administrator_id, scope
+            )
+        except Exception:
+            return await _refuse_socket(receive, send, 1011)
+        if access == "ENDED":
+            return await _refuse_socket(receive, send, 4403)
+        if context is None:
+            return await self.app(scope, receive, send)
+        bound = dict(scope)
+        bound["cya_view_as_context"] = context
+        bound["cya_view_as_groups"] = groups
+        bound["cya_view_as_expires_at"] = access.expires_at
+        return await self.app(bound, receive, send)

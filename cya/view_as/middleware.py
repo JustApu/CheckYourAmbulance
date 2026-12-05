@@ -72,13 +72,16 @@ class ReadOnlySession(Mapping):
 
 
 def _outcome(status, denied):
+    """REFUSED for a view-as refusal or a 403; REDIRECTED for 3xx; ERROR only for a server-side
+    failure (5xx). Any other answer, including an ordinary 400 or 404 page, was shown to the
+    administrator as the target would see it (Codex suggestion on #433)."""
     if denied or status == 403:
         return "REFUSED"
-    if 200 <= status < 300:
-        return "SHOWN"
     if 300 <= status < 400:
         return "REDIRECTED"
-    return "ERROR"
+    if status >= 500:
+        return "ERROR"
+    return "SHOWN"
 
 
 def _path_ids(request):
@@ -86,7 +89,8 @@ def _path_ids(request):
     from cya.routing.troubleshoot import PATH_ID, PATH_IDS_MAX
 
     match = getattr(request, "resolver_match", None)
-    values = [str(value) for value in (match.kwargs.values() if match else ())]
+    kwargs = getattr(match, "kwargs", None) or {}
+    values = [str(value) for value in kwargs.values()]
     return [value for value in values if PATH_ID.fullmatch(value)][:PATH_IDS_MAX]
 
 
@@ -226,8 +230,8 @@ class ViewAsASGIMiddleware:
         context = scope.get("cya_view_as_context")
         if context is None or scope.get("type") != "websocket":
             return await self.app(scope, receive, send)
-        # Each connection task gets an isolated ContextVar token. The resolver added by #417
-        # must run outside this middleware but inside SessionMiddlewareStack.
+        # Each connection task gets an isolated ContextVar token. resolver.ViewAsASGIResolver
+        # (#417) runs outside this middleware and inside SessionMiddlewareStack.
         import asyncio
 
         from asgiref.sync import sync_to_async
