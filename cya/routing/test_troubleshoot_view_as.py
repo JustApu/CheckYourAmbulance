@@ -11,6 +11,7 @@ from datetime import timedelta
 from django.core.management import call_command
 from django.db import DatabaseError, connections, transaction
 from django.test import TransactionTestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -93,7 +94,8 @@ class ViewAsCase(ScopeCase):
 class ViewAsOpenTests(ViewAsCase):
     def test_it_opens_for_one_active_user_with_a_role_matched_ignoring_case(self):
         response = self.post_view_as(" CREW0@Example.TEST ")
-        self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
+        # It lands on the target's own vehicle list (#417).
+        self.assertRedirects(response, "/status/", fetch_redirect_response=False)
         access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(access.scope_kind, "VIEW_AS")
         self.assertEqual(access.scope_ids, [str(self.users[0].pk)])
@@ -106,9 +108,12 @@ class ViewAsOpenTests(ViewAsCase):
         )
         self.assertNotIn("crew0", repr(event.new_snapshot).lower())
         self.assertNotIn("crew0", repr(access.__dict__).lower())
-        home = self.client.get(PREFIX)
-        self.assertContains(home, "View as a user")
-        self.assertContains(home, str(self.users[0].pk))
+        # While it is open the console is refused (TEN-15, #417): the banner's End is the way out.
+        self.assertEqual(self.client.get(PREFIX).status_code, 403)
+        page = self.client.get("/status/")
+        self.assertContains(page, 'class="view-as-banner"')
+        end = reverse("system-admin-troubleshoot-end", args=[str(access.pk)])
+        self.assertContains(page, f'action="{end}"')
 
     def test_an_agency_administrator_may_be_a_target(self):
         grant_crew(self.users[1])
@@ -119,7 +124,7 @@ class ViewAsOpenTests(ViewAsCase):
             stdout=io.StringIO(),
         )
         self.assertRedirects(
-            self.post_view_as("crew1@example.test"), PREFIX, fetch_redirect_response=False
+            self.post_view_as("crew1@example.test"), "/status/", fetch_redirect_response=False
         )
         access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
         self.assertIn("ADMINISTRATOR", access.target_roles)
@@ -127,8 +132,21 @@ class ViewAsOpenTests(ViewAsCase):
     def test_an_identical_retry_returns_the_access_it_opened(self):
         operation_id = new_id()
         self.post_view_as("crew0@example.test", operation_id=operation_id)
+        # A resubmitted form reaches the console while the access is open, so it is refused
+        # and logged there (TEN-15, #417); the service still returns the access it opened.
         response = self.post_view_as("crew0@example.test", operation_id=operation_id)
-        self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
+        self.assertEqual(response.status_code, 403)
+        access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
+        again = troubleshoot.open_access(
+            administrator_id=str(self.admin.pk),
+            agency_id=TEST_AGENCY_ID,
+            scope_kind="VIEW_AS",
+            scope_ids=[str(self.users[0].pk)],
+            target_roles=["CREW"],
+            reason=REASON,
+            operation_id=operation_id,
+        )
+        self.assertEqual(again.pk, access.pk)
         self.assertEqual(TroubleshootAccess.objects.using(ROUTING_ALIAS).count(), 1)
         self.assertEqual(self.events(troubleshoot.OPENED, "DENIED"), [])
 
@@ -246,14 +264,22 @@ class ViewAsEndingTests(ViewAsCase):
         self.assertEqual(event.new_snapshot["requests"], 0)
         self.assertIsNone(troubleshoot.check_view_as(access.pk, self.admin.pk))
 
-    def test_signing_out_ends_view_as_but_not_scoped_pages(self):
+    def test_signing_out_ends_view_as_and_scoped_pages(self):
         access = self.open_view_as()
         self.client.post("/system-admin/sign-out/")
         self.assertEqual(self.end_of(access).how, "SIGNED_OUT")
         other = make_admin()
         scoped = self.open("CONFIGURATION", administrator=other)
         troubleshoot.end_at_sign_out(other.pk)
-        self.assertIsNone(self.end_of(scoped))
+        self.assertEqual(self.end_of(scoped).how, "SIGNED_OUT")
+
+    def test_deactivating_the_administrator_ends_scoped_pages_too(self):
+        other = make_admin()
+        scoped = self.open("CONFIGURATION", administrator=other)
+        admin_lifecycle.deactivate_system_administrator(
+            other.pk, actor_id=self.admin.pk, operation_id=new_id()
+        )
+        self.assertEqual(self.end_of(scoped).how, "ADMIN_DEACTIVATED")
 
     def test_deactivating_the_administrator_ends_it_with_the_deactivator_as_actor(self):
         access = self.open_view_as()

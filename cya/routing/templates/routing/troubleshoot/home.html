@@ -30,7 +30,7 @@ of requests made. The user is not notified.</p>
 {% else %}
 <h2>Open access</h2>
 <p>Access is read-only, limited to the scope you choose, and ends after {{ max_hours }} hours at
-the latest. Viewing as a user also ends when you sign out. The agency's administrators see who opened it, the scope and the reason.</p>
+the latest, and also ends when you sign out. The agency's administrators see who opened it, the scope and the reason.</p>
 {% if agencies %}
 <form method="post" action="{% url 'system-admin-troubleshoot-open' %}">
   {% csrf_token %}
