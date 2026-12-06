@@ -38,7 +38,8 @@
 <h2 id="pending-heading">Pending requests</h2>
 {% for r in pending %}
 <div class="panel">
-<p><strong>{{ r.label }}</strong> requested by {{ r.requested_by }} <span class="muted">{{ r.recorded_at|station_time }}</span></p>
+<h3>{{ r.label }} requested by {{ r.requested_by }}</h3>
+<p class="muted">{{ r.recorded_at|station_time }}</p>
 <p>{{ r.reason }}</p>
 {% if can_set %}
 <form class="status-write" data-kind="decide" data-decision="APPROVE" data-request="{{ r.request_id }}">
@@ -74,3 +75,4 @@
 {% endif %}
 {% if history_truncated %}<p class="muted">Only the newest changes are shown.</p>{% endif %}
 </section>
+
