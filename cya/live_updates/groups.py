@@ -24,3 +24,8 @@ def vehicle_group(agency_id, organization_id, vehicle_id):
 
 def session_group(agency_id, organization_id, session_id):
     return _name("session", agency_id, organization_id, session_id)
+
+
+def view_as_group(access_id):
+    """Every connection bound to one view-as access (TEN-15): closed together when it ends."""
+    return _name("viewas", access_id)

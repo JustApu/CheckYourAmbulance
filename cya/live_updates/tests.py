@@ -339,10 +339,30 @@ class SocketAuthorizationTests(ChecklistCase):
             await communicator.wait()
             return accepted, ready
 
-        accepted, ready = async_to_sync(connect)()
+        from cya.view_as import live as view_as_live
+
+        real_subscribe, real_unsubscribe = view_as_live.subscribe, view_as_live.unsubscribe
+        joined, left = [], []
+
+        async def subscribe(scope, layer, group, channel):
+            await real_subscribe(scope, layer, group, channel)
+            joined.append(group)
+
+        async def unsubscribe(scope, layer, group, channel):
+            left.append(group)
+            await real_unsubscribe(scope, layer, group, channel)
+
+        with (
+            patch.object(view_as_live, "subscribe", subscribe),
+            patch.object(view_as_live, "unsubscribe", unsubscribe),
+        ):
+            accepted, ready = async_to_sync(connect)()
         self.assertEqual(accepted["type"], "websocket.accept")
         self.assertIn('"type":"connection.ready"', ready["text"])
         self.assertIn(str(self.vehicles[0].pk), ready["text"])
+        # The disconnect leaves the vehicle group it joined (#433 Codex 7451348660).
+        self.assertEqual(len(joined), 1)
+        self.assertEqual(left, joined)
 
     def test_unauthenticated_disabled_and_stale_sessions_are_denied(self):
         self.assertIsNone(

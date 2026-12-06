@@ -48,6 +48,21 @@ def session_user(request, max_age):
     return user
 
 
+def view_as_target(view_as):
+    """The view-as target as an active user of an active organization in the bound agency,
+    read through the request's read-only connection; refused if they no longer qualify."""
+    from cya.view_as.context import refuse
+
+    user = (
+        User.objects.select_related("organization")
+        .filter(pk=view_as.target_user_id, active=True, organization__active=True)
+        .first()
+    )
+    if user is None:
+        refuse("TARGET_NOT_AVAILABLE")
+    return user
+
+
 def _is_uuid(value):
     if not isinstance(value, str):
         return False
@@ -69,6 +84,14 @@ class CurrentUserMiddleware:
             # No agency is selected on a routing-only route (the contact intake, TEN-16), so no
             # agency user is read; the session is left as it is.
             request.cya_user = None
+            return self.get_response(request)
+        from cya.view_as.context import current as current_view_as
+
+        view_as = current_view_as()
+        if view_as is not None:
+            # TEN-15: the request is authorized as the target user's own would be. The session
+            # is the administrator's and is never read for an agency identity here.
+            request.cya_user = view_as_target(view_as)
             return self.get_response(request)
         request.cya_user = session_user(request, settings.CYA_SESSION_MAX_AGE)
         return self.get_response(request)

@@ -358,6 +358,11 @@ def _record_end(access, *, how, actor_id, now):
         new["requests"] = (
             TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).count()
         )
+    if access.scope_kind == TroubleshootAccess.VIEW_AS:
+        # TEN-15: every connection bound to the access closes once the ending commits.
+        from cya.view_as.closing import close_access
+
+        close_access(access.pk)
     try:
         record_change(
             operation_id=end_operation_id(access.pk),

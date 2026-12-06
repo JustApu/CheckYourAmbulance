@@ -22,7 +22,7 @@ from cya.accounts.models import Organization
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
 from cya.checklists.models import Vehicle
-from cya.live_updates.groups import vehicle_group
+from cya.live_updates.groups import vehicle_group, view_as_group
 from cya.live_updates.routing import websocket_urlpatterns
 from cya.routing import troubleshoot
 from cya.routing.context import ROUTING_ALIAS
@@ -504,6 +504,10 @@ class ReadableRouteViewAsTests(ScopeCase):
                         if 200 <= response.status_code < 400:
                             successful_routes.add(route_name)
                         self._assert_page_redirect_or_refusal(self, response, route_name, role)
+                        # The access's own request log (TEN-15, #417) is the one write allowed.
+                        writes = [
+                            sql for sql in writes if "routing_troubleshoot_request" not in sql
+                        ]
                         self.assertEqual(writes, [], f"{role}/{route_name} issued a database write")
                         denial_records = list(
                             RoutingAuditEvent.objects.using(ROUTING_ALIAS)
@@ -525,8 +529,13 @@ class ReadableRouteViewAsTests(ScopeCase):
                             ),
                             f"{role}/{route_name}: refusal audit event/outbox mismatch",
                         )
+                        # A page the target role may not open is refused as it would be for
+                        # the target (NOT_PERMITTED, 403); that is a refused read, not an effect.
+                        allowed_reasons = {"AGENCY_STATE_WRITE"}
+                        if response.status_code == 403:
+                            allowed_reasons.add("NOT_PERMITTED")
                         self.assertEqual(
-                            {reason for reason, _snapshot in new_denials} - {"AGENCY_STATE_WRITE"},
+                            {reason for reason, _snapshot in new_denials} - allowed_reasons,
                             set(),
                             f"{role}/{route_name} triggered a guarded effect",
                         )
@@ -599,7 +608,7 @@ class ReadableRouteViewAsTests(ScopeCase):
                     "query_string": b"",
                     "subprotocols": [],
                     "cya_view_as_context": context,
-                    "cya_view_as_groups": {group},
+                    "cya_view_as_groups": {group, view_as_group(context.access_id)},
                 },
             )
             await communicator.send_input({"type": "websocket.connect"})
