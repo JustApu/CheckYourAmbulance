@@ -199,6 +199,11 @@ class SystemAdminRoutingCase(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<a href="/system-admin/">Continue</a>', html=True)
         self.assertEqual(self.client.session.get(SESSION_ADMIN_ID_KEY), str(invite.pk))
+        # The one-time transaction cookie is removed, so a replayed callback cannot reuse it
+        # (Codex suggestion 7451003535).
+        removed = response.cookies[admin_views.COOKIE_NAME]
+        self.assertEqual((removed.value, removed["max-age"]), ("", 0))
+        self.assertEqual(removed["path"], admin_views.COOKIE_PATH)
         console = self.client.get("/system-admin/", secure=True)
         self.assertEqual(console.status_code, 200)
 
