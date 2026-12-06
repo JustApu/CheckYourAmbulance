@@ -201,6 +201,57 @@ class ServerRelayCommandTests(RoutingAuditCleanup, TransactionTestCase):
         relay = self.relay()
         self.assertEqual((relay.username, relay.password_ciphertext), ("", ""))
 
+    def test_a_retried_save_returns_its_revision_and_changes_nothing_more(self):
+        # Codex 2026-12-06: a retry after the save committed replays it, not "changed".
+        operation_id = new_id()
+        first = server_relay.set_server_relay(
+            **settings_for(),
+            base_revision=0,
+            actor_id=str(self.admin.pk),
+            operation_id=operation_id,
+        )
+        again = server_relay.set_server_relay(
+            **settings_for(),
+            base_revision=0,
+            actor_id=str(self.admin.pk),
+            operation_id=operation_id,
+        )
+        self.assertEqual((first, again), (1, 1))
+        self.assertEqual(ServerRelay.objects.using(ROUTING_ALIAS).get().revision, 1)
+        self.assertEqual(len(events("SERVER_RELAY_CHANGED")), 1)
+        with self.assertRaises(server_relay.ServerRelayRefused) as caught:
+            server_relay.set_server_relay(
+                **settings_for(host="other.example.test"),
+                base_revision=0,
+                actor_id=str(self.admin.pk),
+                operation_id=operation_id,
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        # Codex 2026-12-06: the same fields with a different password are not a replay.
+        with self.assertRaises(server_relay.ServerRelayRefused) as caught:
+            server_relay.set_server_relay(
+                **{**settings_for(), "password": "synthetic-other-password-4"},
+                base_revision=0,
+                actor_id=str(self.admin.pk),
+                operation_id=operation_id,
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        server_relay.set_server_relay(
+            **settings_for(), base_revision=1, actor_id=str(self.admin.pk), operation_id=new_id()
+        )
+        with self.assertRaises(server_relay.ServerRelayRefused) as caught:
+            server_relay.set_server_relay(
+                **settings_for(),
+                base_revision=0,
+                actor_id=str(self.admin.pk),
+                operation_id=operation_id,
+            )
+        self.assertEqual(caught.exception.args[0], "server_relay_changed")
+        self.assertEqual(
+            decrypt_password(ServerRelay.objects.using(ROUTING_ALIAS).get().password_ciphertext),
+            SECRET,
+        )
+
     def test_a_stale_save_is_refused(self):
         self.save()
         with self.assertRaises(server_relay.ServerRelayRefused) as caught:
@@ -407,6 +458,21 @@ class ServerMailPageTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(errors, [])
         self.assertTrue(opened.is_set())
         self.assertContains(results["page"], "operator@example.test")
+
+    def test_a_retried_test_request_sends_nothing_more(self):
+        # Codex 2026-12-06: a retry with the same operation id is recorded once and sends once.
+        server_relay_views.save(self.request("/system-admin/server-mail/save/", self.form()))
+        operation_id = new_id()
+        first = server_relay_views.test(
+            self.request("/system-admin/server-mail/test/", {"operation_id": operation_id})
+        )
+        again = server_relay_views.test(
+            self.request("/system-admin/server-mail/test/", {"operation_id": operation_id})
+        )
+        self.assertContains(first, "Test email sent to every operator and deputy address.")
+        self.assertContains(again, "This test was already requested, so nothing more was sent.")
+        self.assertEqual(len(StubTransport.sent), 1)
+        self.assertEqual(len(events("SERVER_RELAY_TEST_REQUESTED")), 1)
 
     def test_the_test_button_reports_a_safe_result(self):
         server_relay_views.save(self.request("/system-admin/server-mail/save/", self.form()))

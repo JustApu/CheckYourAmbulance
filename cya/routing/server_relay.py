@@ -18,6 +18,7 @@ notifications and has nothing to do with host alerts.
 - **base_revision** refuses a save over a change made since the page was shown.
 """
 
+import hmac
 from contextlib import contextmanager
 
 from django.db import connections, transaction
@@ -26,7 +27,7 @@ from cya.notifications import relay as relay_rules
 from cya.routing import troubleshoot
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import ServerRelay, SystemAdministrator
+from cya.routing.models import RoutingAuditEvent, ServerRelay, SystemAdministrator
 
 LOCK_NAME = "cya:server-relay"
 LOCK_SECONDS = 10
@@ -79,6 +80,44 @@ def _active_actor(actor_id):
     if troubleshoot.current_access(actor_id) is not None:
         raise ServerRelayRefused("troubleshooting_access_open")
     return actor_id
+
+
+def _earlier_save(operation_id, actor_id, values, password, row):
+    """The revision an identical earlier save with this operation id produced, or None.
+
+    A retry after the save committed returns that save's revision instead of being refused as
+    stale (Codex 2026-12-06): its snapshot is not recomputed, since the relay has moved on. A
+    different request with the same operation id is refused as operation_id_conflict. The
+    password is never in the snapshot, so a retry that types one replays only while that save
+    is still the current relay and its stored password is the one typed; after a later save it
+    is refused as server_relay_changed, so a changed password is never silently dropped.
+    """
+    earlier = (
+        RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
+    )
+    if earlier is None:
+        return None
+    recorded = (earlier.new_snapshot or {}).get("values", {})
+
+    def same(value):
+        return list(value) if isinstance(value, (list, tuple)) else value
+
+    if (
+        earlier.action != "SERVER_RELAY_CHANGED"
+        or str(earlier.actor_id) != str(actor_id)
+        or any(same(recorded.get(field)) != same(values[field]) for field in FIELDS)
+    ):
+        raise ServerRelayRefused("operation_id_conflict")
+    if password and values["auth_mode"] == "PASSWORD":
+        if row is None or row.revision != recorded["revision"]:
+            raise ServerRelayRefused("server_relay_changed")
+        try:
+            stored = relay_rules.decrypt_password(row.password_ciphertext)
+        except Exception:  # an unreadable stored password cannot show the retry is the same
+            raise ServerRelayRefused("operation_id_conflict") from None
+        if not hmac.compare_digest(stored.encode(), password.encode()):
+            raise ServerRelayRefused("operation_id_conflict")
+    return recorded["revision"]
 
 
 def current():
@@ -138,6 +177,9 @@ def set_server_relay(
     with _lock(), transaction.atomic(using=ROUTING_ALIAS):
         actor_id = _active_actor(actor_id)
         row = ServerRelay.objects.using(ROUTING_ALIAS).select_for_update().filter(pk=1).first()
+        earlier = _earlier_save(operation_id, actor_id, values, password, row)
+        if earlier is not None:
+            return earlier
         if (row.revision if row else 0) != base_revision:
             raise ServerRelayRefused("server_relay_changed")
         if values["auth_mode"] == "IP":
@@ -181,6 +223,8 @@ def request_test(*, actor_id, operation_id):
 
     The caller sends after this commits (send_test), so no transaction is held open during SMTP,
     and sends only through this revision: a save that lands in between is never tested under it.
+    A retry with the same operation id returns None: that request was recorded once and its
+    message already sent, so nothing is sent again (Codex 2026-12-06).
     """
     with transaction.atomic(using=ROUTING_ALIAS):
         actor_id = _active_actor(actor_id)
@@ -188,7 +232,7 @@ def request_test(*, actor_id, operation_id):
         if row is None:
             raise ServerRelayRefused("server_relay_not_set")
         try:
-            record_change(
+            recorded = record_change(
                 operation_id=operation_id,
                 actor=RoutingActor.system_admin(actor_id),
                 action="SERVER_RELAY_TEST_REQUESTED",
@@ -198,7 +242,7 @@ def request_test(*, actor_id, operation_id):
             )
         except OperationConflict:
             raise ServerRelayRefused("operation_id_conflict") from None
-        return row.revision
+        return None if recorded.replayed else row.revision
 
 
 def send_test(revision):

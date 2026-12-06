@@ -58,6 +58,8 @@ TEST_RESULTS = {
     "secrets file.",
     "UNKNOWN": "The test email could not be sent.",
     "CHANGED": "The server relay changed while the test was starting. Nothing was sent; try again.",
+    "REPLAYED": "This test was already requested, so nothing more was sent. Check that it "
+    "arrived, or send a new test.",
 }
 
 
@@ -198,7 +200,7 @@ def test(request):
         revision = server_relay.request_test(
             actor_id=str(request.cya_system_admin.pk), operation_id=operation_id
         )
-        code = server_relay.send_test(revision)
+        code = "REPLAYED" if revision is None else server_relay.send_test(revision)
     except server_relay.ServerRelayRefused as refused:
         code = refused.args[0]
         status = (
