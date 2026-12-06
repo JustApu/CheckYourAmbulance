@@ -101,7 +101,10 @@ class RoutingTests(unittest.TestCase):
         for path in ci_lanes.SCRIPT_HARNESSES:
             with self.subTest(path=path):
                 decision = ci_lanes.classify([path])
-                self.assertEqual(decision["django-mode"], "focused")
+                # An app without a focused UI suite fails closed to the full suite.
+                app = path.split("/")[1]
+                expected = "focused" if app in ci_lanes.UI_TESTS else "full"
+                self.assertEqual(decision["django-mode"], expected)
                 self.assertTrue(decision["run-client-scripts"])
                 self.assertFalse(decision["run-browser-smoke"])
 
