@@ -150,14 +150,16 @@ def _view_as_access(context, vehicle_id):
         with read.agency_reader(context.agency_id):
             access = _current_access(context.target_user_id, vehicle_id, time.time())
     except read.AgencyUnavailable:
-        return None
-    if access is None or access[0] != context.target_user_id:
+        access = None
+    # check_view_as runs whatever the target check found (#433 7449982931): it is the step that
+    # ends the access, recording how, when the target or the agency has stopped qualifying. A
+    # failed target check that returned first would close the socket and leave the access open.
+    qualifies = troubleshoot.check_view_as(context.access_id, context.administrator_id)
+    if access is None or access[0] != context.target_user_id or qualifies is None:
         return None
     # The routing access is read last (SPEC 12.2.1, #433 7449535369 and 7449711316): after every
     # other check, one read confirms that this access is still open and unexpired, so an access
     # that ends while any earlier step runs fails this check instead of passing it.
-    if troubleshoot.check_view_as(context.access_id, context.administrator_id) is None:
-        return None
     from django.utils import timezone
 
     from cya.routing.context import ROUTING_ALIAS

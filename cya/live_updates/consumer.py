@@ -219,6 +219,10 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
 
     async def view_as_close(self, _event):
         """The access ended: close now, whatever else is pending."""
+        task = getattr(self, "send_task", None)
+        if task is not None:
+            task.cancel()  # a pending send never goes out after the close
+            self.send_task = None
         await self.close(code=4403)
 
     async def view_as_recheck(self, _event):
@@ -229,7 +233,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         await self._cleanup()
 
     async def _cleanup(self):
-        for name in ("auth_task", "expiry_task"):
+        for name in ("auth_task", "expiry_task", "send_task"):
             task = getattr(self, name, None)
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
@@ -316,11 +320,12 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         ):
             logger.error("invalid live update rejected")
             return
-        if getattr(self, "view_as", None) is not None and not await self._view_as_still_valid():
-            return  # TEN-15: checked before each update is sent
         frame = {"type": "vehicle.update", "event_id": event_id, "kind": kind}
         if item_id is not None:
             frame["item_id"] = item_id  # issue #278: only this item's rows can have changed
+        if getattr(self, "view_as", None) is not None:
+            self._queue_view_as_send(frame)  # TEN-15: checked before each update is sent
+            return
         await self._send_json(frame)
 
     async def live_rows(self, event):
@@ -341,18 +346,40 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         ):
             logger.error("invalid pushed rows rejected")
             return
-        if getattr(self, "view_as", None) is not None and not await self._view_as_still_valid():
-            return  # TEN-15: checked before each update is sent
-        await self._send_json(
-            {
-                "type": "checklist.rows",
-                "event_id": event["event_id"],
-                "session_id": self.session_id,
-                "item_id": event["item_id"],
-                "as_of": event["as_of"],
-                "items": items,
-            }
-        )
+        frame = {
+            "type": "checklist.rows",
+            "event_id": event["event_id"],
+            "session_id": self.session_id,
+            "item_id": event["item_id"],
+            "as_of": event["as_of"],
+            "items": items,
+        }
+        if getattr(self, "view_as", None) is not None:
+            self._queue_view_as_send(frame)  # TEN-15: checked before each update is sent
+            return
+        await self._send_json(frame)
+
+    def _queue_view_as_send(self, frame):
+        """Check the access, then send, in a task of its own (TEN-15, #433 7449920628).
+
+        Channels runs one handler at a time, so a pre-send check awaited in the handler would
+        hold a delivered view_as.close behind it. Here the handler returns at once and the close
+        runs when it arrives, cancelling every check and send still pending. Updates keep their order: each
+        send waits for the one before it. The check is bounded like the periodic one.
+        """
+        previous = getattr(self, "send_task", None)
+        timeout = settings.CYA_VIEW_AS_LIVE_RECHECK_SECONDS / 2
+
+        async def checked_send():
+            if previous is not None:
+                try:
+                    await previous  # cancelling this send cancels the ones before it too
+                except Exception:
+                    pass  # its outcome is its own; only the order matters here
+            if await self._view_as_still_valid(timeout=timeout):
+                await self._send_json(frame)
+
+        self.send_task = asyncio.create_task(checked_send())
 
     async def _send_json(self, value):
         await self.send(text_data=json.dumps(value, ensure_ascii=True, separators=(",", ":")))

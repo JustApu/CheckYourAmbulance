@@ -359,7 +359,7 @@ class ViewAsLiveTests(ViewAsCase):
         self.assert_no_update_after(sync_to_async(suspend))
 
     def test_an_update_is_not_sent_once_the_target_stops_qualifying(self):
-        self.open_view_as()
+        access = self.open_view_as()
 
         async def stale_update():
             # No hook runs: the account changes underneath, then an update arrives.
@@ -378,6 +378,9 @@ class ViewAsLiveTests(ViewAsCase):
             )
 
         self.run_socket(stale_update)
+        # The access ends too, not only the socket (#433 7449982931): left open, it would keep
+        # this administrator from opening another view-as access until it expired.
+        self.assertEqual(self.end_of(access).how, "TARGET_INELIGIBLE")
 
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
     def test_a_lost_close_message_still_closes_within_the_recheck_interval(self):
@@ -413,6 +416,41 @@ class ViewAsLiveTests(ViewAsCase):
                 expect={"type": "websocket.close", "code": 1011},
                 wait=2,
             )
+
+    def test_a_delivered_close_is_not_held_behind_a_stalled_update_check(self):
+        # TEN-15 (SPEC 12.2.0, #433 7449920628): an update's pre-send check stalls; the close
+        # message, delivered, still closes the socket at once, before any check's deadline.
+        access = self.open_view_as()
+        real = consumer_module.view_as_access
+        calls = []
+
+        async def stalling(*args, **kwargs):
+            calls.append(None)
+            if len(calls) == 1:
+                return await real(*args, **kwargs)
+            await asyncio.sleep(30)
+
+        end = sync_to_async(troubleshoot.end_access)
+
+        async def update_then_end():
+            await get_channel_layer().group_send(
+                vehicle_group(TEST_AGENCY_ID, str(self.org.pk), str(self.vehicle.pk)),
+                {
+                    "type": "live.update",
+                    "organization_id": str(self.org.pk),
+                    "vehicle_id": str(self.vehicle.pk),
+                    "event_id": str(uuid.uuid4()),
+                    "kind": "check.recorded",
+                },
+            )
+            await asyncio.sleep(0.1)  # the update's check is now in flight, and stalled
+            await end(str(access.pk), administrator_id=str(self.admin.pk))
+
+        with mock.patch.object(consumer_module, "view_as_access", stalling):
+            # A stalled check closes with 1011 at its deadline (1 s after the update); the close
+            # message closes with 4403 well before it.
+            self.run_socket(update_then_end, wait=0.8)
+        self.assertGreaterEqual(len(calls), 2)  # the update's check did start, and stalled
 
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
     def test_a_lost_recheck_message_still_closes_within_the_recheck_interval(self):
