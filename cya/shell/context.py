@@ -22,6 +22,7 @@ def shell(request):
         _problems_badge(user, nav)
     more = nav["more"] if nav else ()
     return {
+        "cya_view_as": view_as_banner(request, user),
         "cya_user": user,
         "cya_menu": navigation.menu(user, current),
         "cya_nav": nav,
@@ -29,6 +30,38 @@ def shell(request):
         # Development pages mark <html data-cya-debug>: shared scripts fail loudly there (issue #314).
         "cya_debug": settings.DEBUG,
         "cya_admin_url": next((m["url"] for m in more if m["key"] == "administration"), None),
+    }
+
+
+def view_as_banner(request, user):
+    """What the view-as banner shows (TEN-15), or None outside view-as.
+
+    The target user, the agency and the system administrator, the instant the access ends and
+    the access id the End button posts to. Read from routing for the access the request is bound to.
+    """
+    from cya.view_as.context import current
+
+    context = current()
+    if context is None:
+        return None
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.models import Agency, SystemAdministrator, TroubleshootAccess
+
+    access = getattr(request, "cya_view_as_access", None)
+    if access is None or str(access.pk) != context.access_id:
+        access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get(pk=context.access_id)
+    agency = Agency.objects.using(ROUTING_ALIAS).only("name").get(pk=context.agency_id)
+    administrator = (
+        SystemAdministrator.objects.using(ROUTING_ALIAS)
+        .only("email")
+        .get(pk=context.administrator_id)
+    )
+    return {
+        "access_id": context.access_id,
+        "target": (user.display_name or user.email) if user is not None else "",
+        "agency": agency.name,
+        "administrator": administrator.email,
+        "ends_at": access.expires_at,
     }
 
 

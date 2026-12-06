@@ -387,9 +387,9 @@ class TroubleshootAccess(AppendOnlyRow):
 class TroubleshootEnd(AppendOnlyRow):
     """The access has ended, and how. At most one per access.
 
-    Every form ends when the administrator ends it or when it expires. A view-as access
-    (TEN-15) also ends when the administrator signs out or is deactivated, and at the next
-    request after the target user or the agency stops qualifying.
+    Every form ends when the administrator ends it, signs out or is deactivated, or when it
+    expires (TEN-8). A view-as access (TEN-15) also ends at the next request after the target
+    user or the agency stops qualifying.
     """
 
     ENDED_BY_ADMINISTRATOR, EXPIRED = "ENDED_BY_ADMINISTRATOR", "EXPIRED"
