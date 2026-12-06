@@ -18,6 +18,7 @@ from django.db import connection
 
 from tools.audit_enforcement import (
     APPEND_ONLY,
+    IDENTITY_RUNTIME_PRIVILEGES,
     INSERT_ONLY_HEADERS,
     MUTABLE,
     VERSIONED,
@@ -61,6 +62,30 @@ def is_agency_runtime_account(user) -> bool:
     return isinstance(user, str) and AGENCY_RUNTIME_ACCOUNT.fullmatch(user) is not None
 
 
+def _privileges(text: str) -> set[str]:
+    """The privilege names of one grant, upper case.
+
+    A column privilege, as MariaDB reports it on the table's line (UPDATE (`auto_enroll`)),
+    becomes one name per column, "UPDATE(auto_enroll)". Commas inside the parentheses separate
+    columns, not privileges.
+    """
+    names = set()
+    for item in re.split(r",(?![^()]*\))", text):
+        match = re.fullmatch(r"\s*([A-Za-z][A-Za-z ]*?)\s*(?:\(([^()]*)\))?\s*", item)
+        if match is None:
+            raise ValueError("unparseable runtime grant")
+        name, columns = match.group(1).upper(), match.group(2)
+        if columns is None:
+            names.add(name)
+            continue
+        for column in columns.split(","):
+            column = column.strip().strip("`").lower()
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", column):
+                raise ValueError("unparseable runtime grant")
+            names.add(f"{name}({column})")
+    return names
+
+
 def _table_grants(grant_lines: list[str], *, database: str):
     """Yield (table, privileges) for each table-level grant on the database.
 
@@ -83,7 +108,7 @@ def _table_grants(grant_lines: list[str], *, database: str):
         if match is None:
             raise ValueError("unparseable runtime grant")
         privileges, scope, _principal = match.groups()
-        names = {name.strip().upper() for name in privileges.split(",")}
+        names = _privileges(privileges)
         if scope.strip() in ("*.*", f"`{database}`.*", f"{database}.*"):
             if names != {"USAGE"}:
                 raise ValueError("broad runtime grant")
@@ -104,10 +129,16 @@ def validate_runtime_grants(
 
     Only exact table-level grants are accepted for append-only tables.
     The account may hold additional grants for M/V tables; those grants must
-    never be global or database-wide.
+    never be global or database-wide. The identity anchors allow at most
+    IDENTITY_RUNTIME_PRIVILEGES: on organization, no UPDATE but of its
+    auto-enrollment column (issue #365). Any other column privilege is refused.
     """
     allowed = set()
     for table, names in _table_grants(grant_lines, database=database):
+        if table in IDENTITY_RUNTIME_PRIVILEGES:
+            if not names <= IDENTITY_RUNTIME_PRIVILEGES[table]:
+                raise ValueError("forbidden or unclassified runtime table privilege")
+            continue
         limits = {"SELECT", "INSERT"}
         if table in MUTABLE - INSERT_ONLY_HEADERS:
             limits.add("UPDATE")

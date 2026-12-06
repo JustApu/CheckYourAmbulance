@@ -224,6 +224,20 @@ class RuntimePrivilegeTests(TransactionTestCase):
             self.assertEqual(CommandReceipt.objects.count(), 1)
             self.assertEqual(AuditEvent.objects.count(), 1)
 
+    def test_runtime_may_change_only_the_organizations_auto_enrollment(self):
+        # Issue #365: the installed grants add UPDATE on organization.auto_enroll, a column
+        # privilege the runtime check must accept as MariaDB reports it, and nothing else.
+        call_command("audit_runtime_grants", user=self.username, host="%", stdout=io.StringIO())
+        with self.runtime() as wrapper:
+            wrapper.ensure_connection()
+            Organization.objects.filter(pk=self.org.pk).update(auto_enroll=True)
+            for field, value in (("name", "Renamed"), ("active", False), ("station_zone", "UTC")):
+                with self.subTest(field=field), self.assertRaises(DatabaseError) as caught:
+                    Organization.objects.filter(pk=self.org.pk).update(**{field: value})
+                self.assertEqual(caught.exception.args[0], 1143)
+        organization = Organization.objects.get(pk=self.org.pk)
+        self.assertEqual((organization.auto_enroll, organization.name), (True, "Sample Agency"))
+
     def test_existing_identity_guard_allows_audited_mutable_fields_not_retargeting(self):
         with self.runtime():
             with transaction.atomic():

@@ -65,6 +65,7 @@ MUST_REFUSE_GET_ROUTE_NAMES = frozenset(
         "api-notification-failures",
         "api-paper-entry-performers",
         "api-view-preferences",
+        "administration-accounts",
         "administration-role-history",
         "administration-roles",
         "inspection-vehicle-print",
