@@ -31,7 +31,6 @@ from cya.inspections.models import (
     InspectionSession,
     SessionEvent,
     SessionParticipant,
-    SessionProjection,
 )
 from cya.inspections.projections import INACTIVITY, current_state, deadline_passed, is_expired
 from cya.inspections.workflows import report_options
@@ -154,25 +153,40 @@ def _session_rows(user, vehicle, instant):
     The cap (owner decision on PR #442): every session in progress is listed; the user's own
     sessions that ended most recently fill the remaining rows up to MAX_SESSIONS. So the list is
     longer than MAX_SESSIONS only when more than MAX_SESSIONS sessions are in progress. older
-    says whether any of the user's own ended sessions were left out for being older: past
-    their deadline they are history, not work.
+    is True when one of the user's own ended sessions was left out for being older (past
+    their deadline they are history, not work), "limited" when the scan stopped at
+    MAX_SESSION_SCAN before it could show the unread sessions do not matter, and False
+    otherwise.
     """
     sessions = InspectionSession.objects.filter(
         organization_id=user.organization_id, vehicle=vehicle
     ).select_related("checklist_version__template")
     order = ("-opened_at", "-pk")
-    # Sessions in progress: the projection names Open sessions; it is a cache, so the newest
-    # sessions are read too, and current_state below decides.
-    open_ids = SessionProjection.objects.filter(
-        organization_id=user.organization_id, session__vehicle=vehicle, state="OPEN"
-    ).values_list("session_id", flat=True)
-    candidates = list(sessions.order_by(*order)[:MAX_SESSIONS])
-    seen = {session.pk for session in candidates}
-    candidates += [s for s in sessions.filter(pk__in=list(open_ids)) if s.pk not in seen]
+    # Each session's latest moment from the authoritative records only (the projection is a
+    # cache, Codex 2026-12-06): its latest event or check.
+    last_event = (
+        SessionEvent.objects.filter(session=OuterRef("pk"))
+        .order_by("-effective_at")
+        .values("effective_at")[:1]
+    )
+    last_check = (
+        CheckRecord.objects.filter(session=OuterRef("pk"))
+        .order_by("-recorded_at")
+        .values("recorded_at")[:1]
+    )
+    sessions = sessions.annotate(
+        last_event=Subquery(last_event), last_check=Subquery(last_check)
+    ).annotate(latest=Greatest("last_event", Coalesce("last_check", "last_event")))
+    # Sessions in progress: one still Open ends at E = min(A + INACTIVITY, R*) > instant, with A
+    # its latest activity (an event or check), so its latest moment is after instant -
+    # INACTIVITY. Every such session is read, and current_state below decides.
+    candidates = list(sessions.filter(latest__gt=instant - INACTIVITY).order_by(*order))
+    # The user's participation is read only for these candidates; the user's own sessions
+    # below are a subquery, so a long history is never loaded (Codex 2026-12-06).
     mine = set(
-        SessionParticipant.objects.filter(session__vehicle=vehicle, user=user).values_list(
-            "session_id", flat=True
-        )
+        SessionParticipant.objects.filter(
+            user=user, session_id__in=[session.pk for session in candidates]
+        ).values_list("session_id", flat=True)
     )
     in_progress, older = [], False
     states = {}
@@ -189,22 +203,11 @@ def _session_rows(user, vehicle, instant):
     # an expired session ends at E = min(A + 6 h, R*) with A its latest activity. Reading the
     # sessions by that latest moment, newest first, can stop once no unread session can have
     # ended after the rows already kept. At most MAX_SESSION_SCAN are read.
-    last_event = (
-        SessionEvent.objects.filter(session=OuterRef("pk"))
-        .order_by("-effective_at")
-        .values("effective_at")[:1]
-    )
-    last_check = (
-        CheckRecord.objects.filter(session=OuterRef("pk"))
-        .order_by("-recorded_at")
-        .values("recorded_at")[:1]
-    )
-    own = (
-        sessions.filter(pk__in=mine)
-        .annotate(last_event=Subquery(last_event), last_check=Subquery(last_check))
-        .annotate(latest=Greatest("last_event", Coalesce("last_check", "last_event")))
-        .order_by(F("latest").desc(nulls_last=True), *order)
-    )
+    own = sessions.filter(
+        pk__in=SessionParticipant.objects.filter(session__vehicle=vehicle, user=user).values(
+            "session_id"
+        )
+    ).order_by(F("latest").desc(nulls_last=True), *order)
     kept = []  # (ended_at, row)
     for scanned, session in enumerate(own.iterator(chunk_size=MAX_SESSIONS)):
         if room <= 0:
@@ -214,7 +217,10 @@ def _session_rows(user, vehicle, instant):
             if session.latest + INACTIVITY < cutoff:
                 break
         if scanned >= MAX_SESSION_SCAN:
-            older = True
+            # The bound above has not proved that the unread sessions cannot matter, and they
+            # were not seen to be older than 14 days: say only that some are not listed
+            # (Codex 2026-12-06).
+            older = "limited"
             break
         state = states.get(session.pk) or current_state(session)
         if state.state == "OPEN" and not is_expired(state, instant):
