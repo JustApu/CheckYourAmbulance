@@ -227,7 +227,9 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
 
     async def view_as_recheck(self, _event):
         if getattr(self, "view_as", None) is not None:
-            await self._view_as_still_valid()
+            # Off the handler, like a pre-send check, so a delivered view_as.close is never held
+            # behind a stalled recheck (#433 Codex finding on view_as_recheck).
+            self._queue_view_as_send(None)
 
     async def disconnect(self, close_code):
         await self._cleanup()
@@ -360,7 +362,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         await self._send_json(frame)
 
     def _queue_view_as_send(self, frame):
-        """Check the access, then send, in a task of its own (TEN-15, #433 7449920628).
+        """Check the access, then send the frame if any, in a task of its own (TEN-15, #433).
 
         Channels runs one handler at a time, so a pre-send check awaited in the handler would
         hold a delivered view_as.close behind it. Here the handler returns at once and the close
@@ -376,7 +378,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
                     await previous  # cancelling this send cancels the ones before it too
                 except Exception:
                     pass  # its outcome is its own; only the order matters here
-            if await self._view_as_still_valid(timeout=timeout):
+            if await self._view_as_still_valid(timeout=timeout) and frame is not None:
                 await self._send_json(frame)
 
         self.send_task = asyncio.create_task(checked_send())

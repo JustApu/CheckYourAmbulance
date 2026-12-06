@@ -452,6 +452,32 @@ class ViewAsLiveTests(ViewAsCase):
             self.run_socket(update_then_end, wait=0.8)
         self.assertGreaterEqual(len(calls), 2)  # the update's check did start, and stalled
 
+    def test_a_delivered_close_is_not_held_behind_a_stalled_recheck(self):
+        # TEN-15 (SPEC 12.2.0, #433): a target change's recheck stalls; the close message,
+        # delivered, still closes the socket at once, before any check's deadline.
+        access = self.open_view_as()
+        real = consumer_module.view_as_access
+        calls = []
+
+        async def stalling(*args, **kwargs):
+            calls.append(None)
+            if len(calls) == 1:
+                return await real(*args, **kwargs)
+            await asyncio.sleep(30)
+
+        role_change = sync_to_async(commands.change_role)
+        end = sync_to_async(troubleshoot.end_access)
+
+        async def recheck_then_end():
+            # A role grant keeps the target qualifying; its commit sends view_as.recheck.
+            await role_change(role=Role.SUPERVISOR, action="GRANT", **self.command_context())
+            await asyncio.sleep(0.1)  # the recheck is now in flight, and stalled
+            await end(str(access.pk), administrator_id=str(self.admin.pk))
+
+        with mock.patch.object(consumer_module, "view_as_access", stalling):
+            self.run_socket(recheck_then_end, wait=0.8)
+        self.assertGreaterEqual(len(calls), 2)  # the recheck did start, and stalled
+
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
     def test_a_lost_recheck_message_still_closes_within_the_recheck_interval(self):
         self.open_view_as()
