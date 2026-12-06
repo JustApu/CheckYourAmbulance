@@ -151,10 +151,10 @@ class ViewAsLiveTests(ViewAsCase):
             self.assertEqual((await socket.receive_output(timeout=5))["type"], "websocket.accept")
             await socket.receive_output(timeout=5)  # connection.ready
             layer = get_channel_layer()
-            await layer.group_send(session_group(org_id, org_id, session_id), update())
+            await layer.group_send(session_group(TEST_AGENCY_ID, org_id, session_id), update())
             nothing = await socket.receive_nothing(timeout=0.5)
             # Control: the same update on the vehicle group the target may join does arrive.
-            await layer.group_send(vehicle_group(org_id, org_id, vehicle_id), update())
+            await layer.group_send(vehicle_group(TEST_AGENCY_ID, org_id, vehicle_id), update())
             delivered = await socket.receive_output(timeout=5)
             await socket.send_input({"type": "websocket.disconnect", "code": 1000})
             await socket.wait(timeout=5)
