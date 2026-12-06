@@ -392,5 +392,19 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 /* Focus-managed dialogs (window.CyaDialogs, issue #314) on every screen: a backdrop while open;
    while a closing dialog settles it stays in the accessibility tree but is invisible and takes no
    pointer input. */
-.focus-managed-dialog[open] { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .6); }
+.focus-managed-dialog[open] {
+  position: fixed; left: 50%; top: 50%; z-index: 31; transform: translate(-50%, -50%);
+  box-sizing: border-box; width: min(calc(100vw - 2rem), 40rem);
+  max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow: auto; margin: 0;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .6);
+}
 .focus-managed-dialog.cya-dialog-closing[open] { opacity: 0; pointer-events: none; box-shadow: none; }
+
+/* TEN-15: the view-as banner stays on screen; pages cannot hide or scroll it away. */
+.view-as-banner {
+  position: sticky; top: 0; z-index: 2147483647;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem;
+  padding: .5rem 1rem; background: #7A1F00; color: #FFFFFF;
+}
+.view-as-banner-text { margin: 0; }
+.view-as-banner form { margin: 0; }

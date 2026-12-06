@@ -94,6 +94,8 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     # Admin requests carry a separate identity and skip agency selection (#366, TEN-8).
     "cya.routing.admin_middleware.SystemAdministratorMiddleware",
+    # An administrator's open view-as access applies to their agency requests (#417, TEN-15).
+    "cya.view_as.resolver.ViewAsResolverMiddleware",
     # Bind view-as policy before agency database selection (#413, TEN-15).
     "cya.view_as.middleware.ViewAsMiddleware",
     # Selects the request's agency database (from the session) before anything reads agency
@@ -233,6 +235,11 @@ CYA_SHARED_STORE_PASSWORD = env("SHARED_STORE_PASSWORD", "")
 CHANNEL_LAYERS = channel_layers(CYA_SHARED_STORE_URL, CYA_SHARED_STORE_PASSWORD)
 CYA_LIVE_MAX_CONNECTIONS_PER_USER = env_int("LIVE_MAX_CONNECTIONS_PER_USER", 4, 1, 32)
 CYA_LIVE_AUTH_RECHECK_SECONDS = env_int("LIVE_AUTH_RECHECK_SECONDS", 60, 10, 300)
+# A view-as connection checks its access again this often even with no update or message, so it
+# closes within this bound when a close or recheck message is lost (TEN-15, #417).
+CYA_VIEW_AS_LIVE_RECHECK_SECONDS = env_int(
+    "VIEW_AS_LIVE_RECHECK_SECONDS", 2, 1, 2
+)  # TEN-15 bound (SPEC 12.2.0)
 CYA_LIVE_MAX_MESSAGE_BYTES = 64 * 1024
 
 TEMPLATES = [

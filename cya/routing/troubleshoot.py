@@ -358,6 +358,11 @@ def _record_end(access, *, how, actor_id, now):
         new["requests"] = (
             TroubleshootRequest.objects.using(ROUTING_ALIAS).filter(access_id=access.pk).count()
         )
+    if access.scope_kind == TroubleshootAccess.VIEW_AS:
+        # TEN-15: every connection bound to the access closes once the ending commits.
+        from cya.view_as.closing import close_access
+
+        close_access(access.pk)
     try:
         record_change(
             operation_id=end_operation_id(access.pk),
@@ -434,15 +439,14 @@ def close_expired(*, now=None, dry_run=False):
     return results
 
 
-def _end_open_view_as(administrator_id, *, how, actor_id, now):
-    """End the administrator's open view-as access, as how; an expired one as EXPIRED.
+def _end_open(administrator_id, *, how, actor_id, now):
+    """End the administrator's open access of either form, as how; an expired one as EXPIRED.
 
-    Runs in the caller's routing transaction, which holds the administrator's row lock.
+    Both forms end when the administrator signs out or is deactivated (TEN-8, TEN-15). Runs in
+    the caller's routing transaction, which holds the administrator's row lock.
     """
     ended = []
     for access in _open_rows(administrator_id=administrator_id):
-        if access.scope_kind != TroubleshootAccess.VIEW_AS:
-            continue
         if access.expires_at <= now:
             ended.append(_record_end(access, how=TroubleshootEnd.EXPIRED, actor_id=None, now=now))
         else:
@@ -451,7 +455,7 @@ def _end_open_view_as(administrator_id, *, how, actor_id, now):
 
 
 def end_at_sign_out(administrator_id, *, now=None):
-    """End the administrator's open view-as access as SIGNED_OUT (TEN-15). Returns the ends."""
+    """End the administrator's open access as SIGNED_OUT (TEN-8, TEN-15). Returns the ends."""
     administrator_id = _canonical_uuid(str(administrator_id))
     if administrator_id is None:
         return []
@@ -459,19 +463,19 @@ def end_at_sign_out(administrator_id, *, now=None):
     with transaction.atomic(using=ROUTING_ALIAS):
         if _lock_administrator(administrator_id) is None:
             return []
-        return _end_open_view_as(
+        return _end_open(
             administrator_id, how=TroubleshootEnd.SIGNED_OUT, actor_id=administrator_id, now=now
         )
 
 
 def end_at_deactivation(administrator_id, *, actor_id, now=None):
-    """End a deactivated administrator's open view-as access as ADMIN_DEACTIVATED (TEN-15).
+    """End a deactivated administrator's open access as ADMIN_DEACTIVATED (TEN-8, TEN-15).
 
     Called by admin_lifecycle inside the deactivation's transaction, which holds every
     administrator's row lock; the actor is the administrator who deactivated them.
     """
     now = now or timezone.now()
-    return _end_open_view_as(
+    return _end_open(
         str(administrator_id),
         how=TroubleshootEnd.ADMIN_DEACTIVATED,
         actor_id=str(actor_id),

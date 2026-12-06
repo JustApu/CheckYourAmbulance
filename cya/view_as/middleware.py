@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 
 from django.db import DatabaseError
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseRedirect
 
 from cya.view_as.context import (
     ViewAsAuditUnavailable,
@@ -18,30 +18,76 @@ from cya.view_as.routes import route_is_readable
 
 
 class ReadOnlySession(Mapping):
-    """Expose session reads while refusing every SessionBase mutation method."""
+    """Expose session reads; refuse everything else, the backing session included (TEN-15).
 
-    _MUTATORS = frozenset(
+    Only the reads in _READS reach the backing session. Every other attribute, private names
+    included, is refused as SESSION_WRITE, so a view cannot reach the real session object and
+    save it before the middleware restores it (#433 Codex finding on _session). Mapping reads
+    (get, keys, values, items, membership) go through __getitem__, which returns copies.
+
+    Dunder names are allowlisted too: __getstate__, __reduce_ex__ and the like would hand out the
+    slot's value (Codex finding on 83daed3). Implicit protocol use (len(), iteration, ==, in)
+    goes through the type's slots, not through this lookup. The guard stops ordinary code from
+    reaching the session; deliberate introspection of the class is not a supported code path.
+    """
+
+    __slots__ = ("_ReadOnlySession__backing",)
+
+    _READS = frozenset(
         {
-            "__delitem__",
-            "__setitem__",
-            "clear",
-            "cycle_key",
-            "delete",
-            "flush",
-            "pop",
-            "popitem",
-            "save",
-            "set_expiry",
-            "setdefault",
-            "update",
+            "accessed",
+            "modified",
+            "session_key",
+            "is_empty",
+            "get_expiry_age",
+            "get_expiry_date",
+            "get_expire_at_browser_close",
+            "test_cookie_worked",
+            "aget_expiry_age",
+            "aget_expiry_date",
+            "aget_expire_at_browser_close",
+            "atest_cookie_worked",
+        }
+    )
+    _MAPPING = frozenset({"get", "keys", "values", "items", "aget", "akeys", "avalues", "aitems"})
+    _DUNDERS = frozenset(
+        {
+            "__class__",
+            "__contains__",
+            "__doc__",
+            "__eq__",
+            "__format__",
+            "__getitem__",
+            "__hash__",
+            "__iter__",
+            "__len__",
+            "__ne__",
+            "__repr__",
+            "__str__",
         }
     )
 
     def __init__(self, session):
-        object.__setattr__(self, "_session", session)
+        object.__setattr__(self, "_ReadOnlySession__backing", session)
+
+    def __getattribute__(self, name):
+        if name in ReadOnlySession._DUNDERS or name in ReadOnlySession._MAPPING:
+            return object.__getattribute__(self, name)
+        if name in ReadOnlySession._READS:
+            return getattr(_backing(self), name)
+        refuse("SESSION_WRITE")
+        raise AttributeError(name)  # outside a view-as frame refuse() does not raise
+
+    def __setattr__(self, _name, _value):
+        refuse("SESSION_WRITE")
+        raise AttributeError(_name)
+
+    def __delattr__(self, _name):
+        refuse("SESSION_WRITE")
+        raise AttributeError(_name)
 
     def __getitem__(self, key):
-        return deepcopy(self._session[key])
+        return deepcopy(_backing(self)[key])
 
     def __setitem__(self, _key, _value):
         refuse("SESSION_WRITE")
@@ -50,25 +96,79 @@ class ReadOnlySession(Mapping):
         refuse("SESSION_WRITE")
 
     def __iter__(self):
-        return iter(self._session)
+        return iter(list(_backing(self)))
 
     def __len__(self):
-        return len(self._session)
+        return len(_backing(self))
 
     def get(self, key, default=None):
-        return deepcopy(self._session.get(key, default))
+        return deepcopy(_backing(self).get(key, default))
 
-    def __getattr__(self, name):
-        if name in self._MUTATORS:
-            return lambda *args, **kwargs: refuse("SESSION_WRITE")
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return getattr(self._session, name)
+    async def aget(self, key, default=None):
+        return self.get(key, default)
 
-    def __setattr__(self, name, _value):
-        if name.startswith("_"):
-            raise AttributeError(name)
-        refuse("SESSION_WRITE")
+    async def akeys(self):
+        return list(self.keys())
+
+    async def avalues(self):
+        return list(self.values())
+
+    async def aitems(self):
+        return list(self.items())
+
+
+def _backing(wrapper):
+    return object.__getattribute__(wrapper, "_ReadOnlySession__backing")
+
+
+def _outcome(status, denied):
+    """REFUSED for a view-as refusal or a 403; REDIRECTED for 3xx; ERROR only for a server-side
+    failure (5xx). Any other answer, including an ordinary 400 or 404 page, was shown to the
+    administrator as the target would see it (Codex suggestion on #433)."""
+    if denied or status == 403:
+        return "REFUSED"
+    if 300 <= status < 400:
+        return "REDIRECTED"
+    if status >= 500:
+        return "ERROR"
+    return "SHOWN"
+
+
+def _path_ids(request):
+    """The record ids captured from the resolved path: never a query string or form value."""
+    from cya.routing.troubleshoot import PATH_ID, PATH_IDS_MAX
+
+    match = getattr(request, "resolver_match", None)
+    kwargs = getattr(match, "kwargs", None) or {}
+    values = [str(value) for value in kwargs.values()]
+    return [value for value in values if PATH_ID.fullmatch(value)][:PATH_IDS_MAX]
+
+
+def _record(request, context, frame, status):
+    """Log this request on the access (TEN-15). A request that cannot be logged is not shown."""
+    from cya.routing import troubleshoot
+    from cya.view_as.resolver import TROUBLESHOOT_HOME
+
+    name = route_name(frame)
+    if not troubleshoot.ROUTE_NAME.fullmatch(name):
+        name = "unresolved"
+    method = request.method if troubleshoot.METHOD.fullmatch(request.method or "") else "OTHER"
+    try:
+        troubleshoot.record_request(
+            context.access_id,
+            administrator_id=context.administrator_id,
+            route_name=name,
+            path_ids=_path_ids(request),
+            method=method,
+            outcome=_outcome(status, frame.denied),
+        )
+    except troubleshoot.TroubleshootRefused as exc:
+        if exc.args and exc.args[0] == "troubleshoot_access_ended":
+            return HttpResponseRedirect(TROUBLESHOOT_HOME)
+        return HttpResponse("View-as access is unavailable.", status=503)
+    except DatabaseError:
+        return HttpResponse("View-as access is unavailable.", status=503)
+    return None
 
 
 def _read_only_write(error):
@@ -89,77 +189,85 @@ class ViewAsMiddleware:
         context = getattr(request, "cya_view_as_context", None)
         if context is None:
             return self.get_response(request)
+        with bind(context, request=request) as frame:
+            try:
+                response = self._handle(request, frame)
+            except Exception:
+                # An unexpected error is logged too, then raised as it would be otherwise.
+                _record(request, context, frame, 500)
+                raise
+            unlogged = _record(request, context, frame, response.status_code)
+            if unlogged is not None:
+                return unlogged
+            response["X-CYA-View-As-Access"] = context.access_id
+            return response
 
+    def _handle(self, request, frame):
         session = getattr(request, "session", None)
         saved_session = deepcopy(dict(session)) if session is not None else None
         session_modified = getattr(session, "modified", False) if session is not None else False
         if session is not None:
             request.session = ReadOnlySession(session)
-        with bind(context, request=request) as frame:
-            try:
-                if request.method not in {"GET", "HEAD"}:
-                    refuse("METHOD_NOT_READ_ONLY")
-                if not route_is_readable(route_name(frame)):
-                    refuse("ROUTE_NOT_READABLE")
-                response = self.get_response(request)
-                content_disposition = response.get("Content-Disposition", "")
-                disposition, _, parameters = content_disposition.partition(";")
-                has_filename = any(
-                    parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
-                    for parameter in parameters.split(";")
-                )
-                if disposition.strip().lower() == "attachment" or has_filename:
-                    try:
-                        response.close()
-                    finally:
-                        refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
-                if session is not None and (
-                    dict(session) != saved_session or session.modified != session_modified
-                ):
-                    refuse("SESSION_WRITE")
-            except ViewAsRefused:
-                response = HttpResponse(
-                    "Action is unavailable while viewing as a user.", status=403
-                )
-            except ViewAsAuditUnavailable:
-                response = HttpResponse("View-as access is unavailable.", status=503)
-            except DatabaseError as error:
-                if not _read_only_write(error):
-                    if not frame.denied:
-                        raise
-                    response = HttpResponse(
-                        "Action is unavailable while viewing as a user.", status=403
-                    )
-                else:
-                    try:
-                        refuse("AGENCY_STATE_WRITE")
-                    except ViewAsRefused:
-                        response = HttpResponse(
-                            "Action is unavailable while viewing as a user.", status=403
-                        )
-                    except ViewAsAuditUnavailable:
-                        response = HttpResponse("View-as access is unavailable.", status=503)
-            except Exception:
+        try:
+            if request.method not in {"GET", "HEAD"}:
+                refuse("METHOD_NOT_READ_ONLY")
+            if not route_is_readable(route_name(frame)):
+                refuse("ROUTE_NOT_READABLE")
+            response = self.get_response(request)
+            content_disposition = response.get("Content-Disposition", "")
+            disposition, _, parameters = content_disposition.partition(";")
+            has_filename = any(
+                parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
+                for parameter in parameters.split(";")
+            )
+            if disposition.strip().lower() == "attachment" or has_filename:
+                try:
+                    response.close()
+                finally:
+                    refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
+            if session is not None and (
+                dict(session) != saved_session or session.modified != session_modified
+            ):
+                refuse("SESSION_WRITE")
+        except ViewAsRefused:
+            response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
+        except ViewAsAuditUnavailable:
+            response = HttpResponse("View-as access is unavailable.", status=503)
+        except DatabaseError as error:
+            if not _read_only_write(error):
                 if not frame.denied:
                     raise
                 response = HttpResponse(
                     "Action is unavailable while viewing as a user.", status=403
                 )
-            finally:
-                if session is not None:
-                    request.session = session
-                    session.clear()
-                    session.update(saved_session)
-                    session.modified = session_modified
+            else:
+                try:
+                    refuse("AGENCY_STATE_WRITE")
+                except ViewAsRefused:
+                    response = HttpResponse(
+                        "Action is unavailable while viewing as a user.", status=403
+                    )
+                except ViewAsAuditUnavailable:
+                    response = HttpResponse("View-as access is unavailable.", status=503)
+        except Exception:
+            if not frame.denied:
+                raise
+            response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
+        finally:
+            if session is not None:
+                request.session = session
+                session.clear()
+                session.update(saved_session)
+                session.modified = session_modified
 
-            audit_pending_refusals(frame)
+        audit_pending_refusals(frame)
 
-            # A lower layer may catch an exception. A recorded denial still invalidates the page.
-            if frame.audit_failed:
-                return HttpResponse("View-as access is unavailable.", status=503)
-            if frame.denied:
-                return HttpResponse("Action is unavailable while viewing as a user.", status=403)
-            return response
+        # A lower layer may catch an exception. A recorded denial still invalidates the page.
+        if frame.audit_failed:
+            return HttpResponse("View-as access is unavailable.", status=503)
+        if frame.denied:
+            return HttpResponse("Action is unavailable while viewing as a user.", status=403)
+        return response
 
 
 class ViewAsASGIMiddleware:
@@ -172,8 +280,8 @@ class ViewAsASGIMiddleware:
         context = scope.get("cya_view_as_context")
         if context is None or scope.get("type") != "websocket":
             return await self.app(scope, receive, send)
-        # Each connection task gets an isolated ContextVar token. The resolver added by #417
-        # must run outside this middleware but inside SessionMiddlewareStack.
+        # Each connection task gets an isolated ContextVar token. resolver.ViewAsASGIResolver
+        # (#417) runs outside this middleware and inside SessionMiddlewareStack.
         import asyncio
 
         from asgiref.sync import sync_to_async

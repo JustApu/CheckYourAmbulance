@@ -158,6 +158,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_MAIL_RELAY_KEY` | Fernet key for the outgoing-mail relay password (SPEC DEP-10 exception, DEP-13). Generate privately with `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` and keep it only in the root-owned runtime file. Rotating it means re-entering the relay password on **Administration → Outgoing mail**. Not needed when the relay authenticates by IP address |
 | `CYA_LIVE_MAX_CONNECTIONS_PER_USER` | WebSocket connection limit per user per process; default 4, allowed 1–32 |
 | `CYA_LIVE_AUTH_RECHECK_SECONDS` | WebSocket authorization recheck interval; default 60 seconds, allowed 10–300 |
+| `CYA_VIEW_AS_LIVE_RECHECK_SECONDS` | The bound within which a view-as WebSocket closes when its close message is dropped (TEN-15): it checks its access every half of this, and a check that takes longer than the other half closes the connection; default 2 seconds, allowed 1–2, the bound SPEC TEN-15 sets for a lost close message |
 | `CYA_TRUST_PROXY_SSL_HEADER` | `1`, only with the proxy rule below (the proxy overwrites `X-Forwarded-Proto` and the app is reachable only through it); default `0` |
 | `CYA_SSL_REDIRECT` | `1`; needs `CYA_TRUST_PROXY_SSL_HEADER=1` (startup refuses it otherwise); default `0` |
 | `CYA_SIGNIN_RATE_LIMIT` | Sign-in requests allowed per route and client address per window; default 30, allowed 1–1000. Size it for a whole crew signing in from one station address |
@@ -234,12 +235,17 @@ for audited TEN-8 lifecycle changes, and nothing else:
 `manage.py copy_synthetic_database` for the synthetic test agency (#371) (see [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364)). Each
 agency database has its own runtime account, so the application reads that account's login per
 agency instead of from `runtime.env`. Set `CYA_AGENCY_CREDENTIALS_DIR` in the runtime environment
-file to a directory such as `/etc/check-your-ambulance/agencies`. For each agency database, put
+file to a directory such as `/etc/cya-agencies`. Not a folder inside the root-only `0700`
+configuration directory: the service user must be able to reach the file, and cannot traverse
+that directory (the #371 cutover's first copy was refused for this). For each agency database, put
 the file `<database name>.env` in it, for example `cyaa<32 hex>.env`. The file holds exactly two
 lines, `CYA_DB_USER=<account>` and `CYA_DB_PASSWORD=<password>`.
 
 - **Directory:** a real directory owned by `root` (or the service user), with no group or other
   write permission. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
+- **Root readers:** the host-alert relay export runs as root and reads the relay agency's file
+  (#439). A root process may read a file the service user owns, but only when the directory
+  is owned by root, as in the example above.
 - **Each file:** a regular file (not a symlink), owned by the **service user**, mode `0400` or
   `0600`. For example: `install -o <service user> -g <service group> -m 0400 <file> <dir>/`.
 - **Fails closed:** the application refuses the agency's connection if the directory or the file

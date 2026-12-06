@@ -176,7 +176,10 @@ def runtime_credentials(name):
     - the directory is a real directory owned by root or the service user, and not writable by
       group or others;
     - the file is a regular file, not a symlink, owned by the service user (the process's
-      effective uid), with no group or other permissions (0400 or 0600);
+      effective uid), with no group or other permissions (0400 or 0600). A root process (the
+      host-alert relay export, which writes a root-only host copy, #439) may read a file the
+      service user owns: as root the directory must be root's own and writable by no one else,
+      so only root can have placed the file;
     - it holds exactly CYA_DB_USER and CYA_DB_PASSWORD, once each.
     """
     import os
@@ -203,7 +206,7 @@ def runtime_credentials(name):
         raise AgencyCredentialsMissing("no runtime credentials for this agency") from error
     if not stat.S_ISREG(status.st_mode):
         raise AgencyCredentialsMissing("agency credentials file is not a regular file")
-    if status.st_uid != service_uid:
+    if status.st_uid != service_uid and service_uid != 0:
         raise AgencyCredentialsMissing("agency credentials file is not owned by the service")
     if status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise AgencyCredentialsMissing("agency credentials file is readable by others")

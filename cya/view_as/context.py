@@ -167,6 +167,13 @@ def refuse(reason_code):
     raise ViewAsRefused(reason_code)
 
 
+def _method(frame):
+    request = frame.request
+    if request is not None:
+        return str(getattr(request, "method", "") or "")[:10]
+    return "WEBSOCKET" if frame.scope is not None else ""
+
+
 def _audit_refusal(frame, reason_code):
     """Write one refusal to routing audit and its TEN-9 agency outbox."""
     context = frame.context
@@ -185,7 +192,9 @@ def _audit_refusal(frame, reason_code):
                 prior=None,
                 new={
                     "access_id": context.access_id,
+                    "target_user_id": context.target_user_id,
                     "route_name": route_name(frame),
+                    "method": _method(frame),
                     "refusal_code": reason_code,
                 },
                 agency=context.agency_id,

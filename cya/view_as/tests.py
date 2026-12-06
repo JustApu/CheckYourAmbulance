@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import io
 import os
 import tempfile
@@ -30,6 +31,15 @@ class ViewAsMiddlewareTests(SimpleTestCase):
     def setUpClass(cls):
         super().setUpClass()
         install()
+        # These tests have no database: the per-request log (#417) is covered end to end in
+        # cya.view_as.test_resolver, so it is stubbed here.
+        cls._record_request = mock.patch("cya.routing.troubleshoot.record_request")
+        cls.record_request = cls._record_request.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._record_request.stop()
+        super().tearDownClass()
 
     def test_context_preserves_administrator_and_target_as_distinct_identities(self):
         values = [str(uuid.uuid4()) for _ in range(4)]
@@ -96,6 +106,50 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             ["SESSION_WRITE", "SESSION_WRITE"],
         )
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_the_backing_session_cannot_be_reached(self, _atomic, record_change):
+        # #433 Codex finding: the wrapper's backing session was reachable as _session, so a
+        # view could change it and save() it before the middleware restored it.
+        from cya.view_as.middleware import ReadOnlySession
+
+        with bind(context()):
+            session = ReadOnlySession(Session({"existing": "value"}))
+            for name in ("_session", "_ReadOnlySession__backing", "asave", "aset", "create"):
+                with self.subTest(name=name), self.assertRaises(ViewAsRefused):
+                    getattr(session, name)
+            for name in ("__dict__", "__getstate__", "__reduce__", "__reduce_ex__", "__slots__"):
+                with self.subTest(name=name), self.assertRaises(ViewAsRefused):
+                    getattr(session, name)
+            with self.assertRaises(ViewAsRefused):
+                copy.copy(session)
+            self.assertEqual(len(session), 1)
+            self.assertIn("existing", session)
+            self.assertEqual(session, {"existing": "value"})
+            self.assertEqual(session.get("existing"), "value")
+            self.assertEqual(dict(session.items()), {"existing": "value"})
+            self.assertFalse(session.modified)
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_a_view_cannot_save_the_backing_session(self, _atomic, record_change):
+        request = self.request()
+        backing = request.session
+        backing.save = mock.Mock()
+
+        def application(current_request):
+            real = current_request.session._session
+            real["target-preference"] = "changed"
+            real.save()
+            return HttpResponse("page")
+
+        response = ViewAsMiddleware(application)(request)
+
+        self.assertEqual(response.status_code, 403)
+        backing.save.assert_not_called()
+        self.assertEqual(request.session, {"existing": "value"})
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "SESSION_WRITE")
 
     @mock.patch("django.urls.resolve", return_value=SimpleNamespace(view_name="admin:overview"))
     @mock.patch("cya.routing.audit.record_change")
@@ -747,3 +801,22 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             [call.kwargs["reason_code"] for call in record_change.call_args_list],
             [reason for _attempt, reason in attempts],
         )
+
+
+class RequestOutcomeTests(SimpleTestCase):
+    def test_only_a_server_failure_is_an_error(self):
+        from cya.view_as.middleware import _outcome
+
+        cases = {
+            (200, False): "SHOWN",
+            (404, False): "SHOWN",
+            (400, False): "SHOWN",
+            (302, False): "REDIRECTED",
+            (403, False): "REFUSED",
+            (200, True): "REFUSED",
+            (500, False): "ERROR",
+            (503, False): "ERROR",
+        }
+        for (status, denied), outcome in cases.items():
+            with self.subTest(status=status, denied=denied):
+                self.assertEqual(_outcome(status, denied), outcome)

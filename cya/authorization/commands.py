@@ -14,6 +14,7 @@ from cya.authorization.persistence import DatabaseRoleBackend, append_change, di
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.core.audit_repository import append_audit
+from cya.view_as.closing import recheck_target as recheck_view_as_target
 
 # The roles an Administrator can choose. EMT is a legacy alias of Crew.
 SELECTABLE_ROLES = tuple(role.value for role in Role if role != Role.EMT)
@@ -123,6 +124,8 @@ def _execute(
                 )
             elif "active" in intent and target.active != intent["active"]:
                 User.objects.filter(pk=target.pk).update(active=intent["active"])
+            # TEN-15: connections viewing as this user recheck once this commits.
+            recheck_view_as_target(target_id)
 
         return Plan(
             response_body={"code": "SAVED", "user_id": target_id, **after},
@@ -256,6 +259,8 @@ def change_roles(
                         "values": {"role": change.role.value, "action": change.action},
                     },
                 )
+            # TEN-15: connections viewing as this user recheck once this commits.
+            recheck_view_as_target(target_id)
 
         return Plan(
             response_body={
