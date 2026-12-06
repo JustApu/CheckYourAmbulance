@@ -22,11 +22,12 @@ from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
 
-from cya.accounts.models import User
+from cya.accounts.models import Organization, User
 from cya.authorization import commands
 from cya.authorization.policy import Role
+from cya.checklists.models import Vehicle
 from cya.live_updates import consumer as consumer_module
-from cya.live_updates.groups import vehicle_group
+from cya.live_updates.groups import session_group, vehicle_group
 from cya.live_updates.routing import websocket_urlpatterns
 from cya.routing import admin_lifecycle, troubleshoot
 from cya.routing.context import ROUTING_ALIAS
@@ -60,7 +61,7 @@ class ViewAsLiveTests(ViewAsCase):
         )
         self.agency_admin = self.users[1]
 
-    def communicator(self):
+    def communicator(self, query=b""):
         cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
         return ApplicationCommunicator(
             _application(),
@@ -71,7 +72,7 @@ class ViewAsLiveTests(ViewAsCase):
                     (b"host", b"testserver"),
                     (b"cookie", f"{settings.SESSION_COOKIE_NAME}={cookie}".encode()),
                 ],
-                "query_string": b"",
+                "query_string": query,
                 "subprotocols": [],
             },
         )
@@ -114,6 +115,54 @@ class ViewAsLiveTests(ViewAsCase):
 
         # The administrator's session names no agency user: not a member, so refused.
         self.assertEqual(asyncio.run(scenario())["type"], "websocket.close")
+
+    def test_a_vehicle_the_target_cannot_read_is_refused(self):
+        # TEN-15: a bound connection joins only groups the target's own connection could join.
+        self.open_view_as()
+        other = Organization.objects.create(name="Synthetic other organization", station_zone="UTC")
+        self.vehicle = Vehicle.objects.create(
+            organization=other, display_name="Synthetic hidden vehicle", number="H1"
+        )
+
+        async def scenario():
+            socket = self.communicator()
+            await socket.send_input({"type": "websocket.connect"})
+            return await socket.receive_output(timeout=5)
+
+        self.assertEqual(asyncio.run(scenario())["type"], "websocket.close")
+
+    def test_a_session_the_target_has_not_joined_is_not_joined(self):
+        self.open_view_as()
+        session_id = str(uuid.uuid4())
+        org_id, vehicle_id = str(self.org.pk), str(self.vehicle.pk)
+
+        def update():
+            return {
+                "type": "live.update",
+                "organization_id": org_id,
+                "vehicle_id": vehicle_id,
+                "event_id": str(uuid.uuid4()),
+                "kind": "check.recorded",
+            }
+
+        async def scenario():
+            socket = self.communicator(query=f"session={session_id}".encode())
+            await socket.send_input({"type": "websocket.connect"})
+            self.assertEqual((await socket.receive_output(timeout=5))["type"], "websocket.accept")
+            await socket.receive_output(timeout=5)  # connection.ready
+            layer = get_channel_layer()
+            await layer.group_send(session_group(org_id, org_id, session_id), update())
+            nothing = await socket.receive_nothing(timeout=0.5)
+            # Control: the same update on the vehicle group the target may join does arrive.
+            await layer.group_send(vehicle_group(org_id, org_id, vehicle_id), update())
+            delivered = await socket.receive_output(timeout=5)
+            await socket.send_input({"type": "websocket.disconnect", "code": 1000})
+            await socket.wait(timeout=5)
+            return nothing, delivered
+
+        nothing, delivered = asyncio.run(scenario())
+        self.assertTrue(nothing)
+        self.assertEqual(delivered["type"], "websocket.send")
 
     def test_ending_the_access_closes_the_socket(self):
         access = self.open_view_as()

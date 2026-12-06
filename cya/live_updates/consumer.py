@@ -15,6 +15,7 @@ from urllib.parse import parse_qs
 
 from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
+from django.utils import timezone
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY
 from cya.live_updates.auth import (
@@ -206,6 +207,12 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await self.close(code=1011)
             return False
         if access != (self.user_id, self.organization_id):
+            await self.close(code=4403)
+            return False
+        # The cut-off is this check (SPEC 12.2.1): its last step, with nothing awaited between it
+        # and the send that follows, confirms the access has not reached its end instant.
+        expires_at = self.scope.get("cya_view_as_expires_at")
+        if expires_at is not None and timezone.now() >= expires_at:
             await self.close(code=4403)
             return False
         return True
