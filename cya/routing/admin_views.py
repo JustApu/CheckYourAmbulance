@@ -191,7 +191,8 @@ def callback(request):
         response = _page(
             request,
             "Signed in",
-            format_html('<p><a href="/system-admin/">Continue</a></p>'),
+            # format_html needs an argument (Django 6 raises TypeError without one).
+            format_html('<p><a href="{}">Continue</a></p>', "/system-admin/"),
             refresh_to="/system-admin/",
         )
     response.delete_cookie(COOKIE_NAME, path=COOKIE_PATH, samesite="Lax")
