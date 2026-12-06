@@ -7,6 +7,35 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../..");
+const shellCss = fs.readFileSync(path.join(root, "cya/shell/templates/shell/shell.css"), "utf8");
+
+// The dialog must paint above fixed navigation and transient toasts so phone actions stay
+// visible, while the TEN-15 view-as banner remains above it.
+function cssRule(selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = shellCss.match(new RegExp(escaped + "\\s*\\{([^}]*)\\}"));
+  assert(match, `missing CSS rule for ${selector}`);
+  return match[1];
+}
+function cssValue(rule, property) {
+  const match = rule.match(new RegExp("(?:^|;)\\s*" + property + "\\s*:\\s*([^;]+)"));
+  assert(match, `missing ${property} declaration`);
+  return match[1].trim();
+}
+{
+  const dialog = cssRule(".focus-managed-dialog[open]");
+  const nav = cssRule(".js .has-app-nav .app-nav");
+  const banner = cssRule(".view-as-banner");
+  assert.equal(cssValue(dialog, "position"), "fixed");
+  assert.match(dialog, /max-height:\s*calc\(100dvh\s*-\s*2rem\)/);
+  assert.equal(cssValue(dialog, "overflow"), "auto");
+  assert(Number(cssValue(dialog, "z-index")) > Number(cssValue(nav, "z-index")),
+    "focus-managed dialogs must paint above fixed navigation");
+  assert(Number(cssValue(dialog, "z-index")) > Number(cssValue(cssRule(".toast"), "z-index")),
+    "focus-managed dialogs must paint above transient toasts");
+  assert(Number(cssValue(dialog, "z-index")) < Number(cssValue(banner, "z-index")),
+    "the TEN-15 view-as banner must remain above focus-managed dialogs");
+}
 
 class Node {
   constructor(tagName, id = "") {
@@ -186,4 +215,4 @@ function page({nested = false, strict = true, debug = false} = {}) {
   assert.deepEqual([p.header.inert, p.nav.inert, p.main.inert], [false, true, false]);
 }
 
-console.log("Shared dialog helper regressions passed: open and inerting, Tab trap and Escape, page restored before focus return, settling delay and single close, reopen during settling, stale and detached invokers, nested dialog placement, strict by default on development pages, and prior inert state.");
+console.log("Shared dialog regressions passed: CSS viewport bounds and stacking, open and inerting, Tab trap and Escape, page restored before focus return, settling delay and single close, reopen during settling, stale and detached invokers, nested dialog placement, strict development pages, and prior inert state.");
