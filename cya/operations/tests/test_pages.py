@@ -148,4 +148,3 @@ class StatusPageTests(StatusHttpCase):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 503, url)
                 self.assertIn("could not be loaded completely", response.content.decode())
-
