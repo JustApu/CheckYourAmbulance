@@ -25,6 +25,7 @@ from django.utils import timezone
 from cya.accounts.models import User
 from cya.authorization import commands
 from cya.authorization.policy import Role
+from cya.live_updates import consumer as consumer_module
 from cya.live_updates.groups import vehicle_group
 from cya.live_updates.routing import websocket_urlpatterns
 from cya.routing import admin_lifecycle, troubleshoot
@@ -191,6 +192,30 @@ class ViewAsLiveTests(ViewAsCase):
         with mock.patch("cya.view_as.closing._send"):
             self.run_socket(
                 lambda: end(str(access.pk), administrator_id=str(self.admin.pk)), wait=2
+            )
+
+    @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
+    def test_a_stalled_check_with_the_close_message_lost_still_closes_within_the_bound(self):
+        # TEN-15 (SPEC 12.2.0): the bound holds end to end, even when the check itself stalls.
+        access = self.open_view_as()
+        real = consumer_module.view_as_access
+        calls = []
+
+        async def stalling(*args, **kwargs):
+            calls.append(None)
+            if len(calls) == 1:
+                return await real(*args, **kwargs)
+            await asyncio.sleep(30)
+
+        end = sync_to_async(troubleshoot.end_access)
+        with (
+            mock.patch("cya.view_as.closing._send"),
+            mock.patch.object(consumer_module, "view_as_access", stalling),
+        ):
+            self.run_socket(
+                lambda: end(str(access.pk), administrator_id=str(self.admin.pk)),
+                expect={"type": "websocket.close", "code": 1011},
+                wait=2,
             )
 
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)

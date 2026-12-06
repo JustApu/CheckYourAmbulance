@@ -191,10 +191,16 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         await asyncio.sleep(max(0.0, (expires_at - timezone.now()).total_seconds()))
         await self.close(code=4403)
 
-    async def _view_as_still_valid(self):
-        """Recheck the access, administrator, target, agency and group; close if any fails."""
+    async def _view_as_still_valid(self, timeout=None):
+        """Recheck the access, administrator, target, agency and group; close if any fails.
+
+        With a timeout, a check that has not finished in time counts as one that cannot be
+        made, so the connection closes at that deadline (TEN-15).
+        """
         try:
-            access = await view_as_access(self.view_as, self.vehicle_id)
+            access = await asyncio.wait_for(
+                view_as_access(self.view_as, self.vehicle_id), timeout=timeout
+            )
         except Exception as error:
             logger.error("view-as recheck unavailable (%s)", type(error).__name__)
             await self.close(code=1011)
@@ -250,11 +256,15 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         while True:
             if getattr(self, "view_as", None) is not None:
                 # Channels may drop a group message silently (a recipient over capacity), so a
-                # view-as connection does not rely on the close message alone (TEN-15): it checks
-                # on a fixed schedule, so the time a check takes does not stretch the interval.
-                next_check += settings.CYA_VIEW_AS_LIVE_RECHECK_SECONDS
+                # view-as connection does not rely on the close message alone. TEN-15 bounds the
+                # close at CYA_VIEW_AS_LIVE_RECHECK_SECONDS when that message is lost: a check
+                # starts every half of it on a fixed schedule and must finish within the other
+                # half, or the connection closes. A change just after one check starts is seen
+                # by the next, which starts within half the bound and ends within the bound.
+                half = settings.CYA_VIEW_AS_LIVE_RECHECK_SECONDS / 2
+                next_check += half
                 await asyncio.sleep(max(0.0, next_check - loop.time()))
-                if not await self._view_as_still_valid():
+                if not await self._view_as_still_valid(timeout=half):
                     return
                 continue
             await asyncio.sleep(settings.CYA_LIVE_AUTH_RECHECK_SECONDS)
