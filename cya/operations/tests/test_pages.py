@@ -83,6 +83,15 @@ class StatusPageTests(StatusHttpCase):
             html.count('name="restrictions"'), 2
         )  # set form + limited-service approval
 
+    def test_supervisor_can_navigate_pending_requests_by_heading(self):
+        self.request("LIMITED_SERVICE", actor=self.crew)
+        self.request("OUT_OF_SERVICE", actor=self.crew)
+        client, _token = self.as_role("SUPERVISOR", "status-sup-heading")
+        html = client.get(self.url).content.decode()
+        self.assertRegex(html, r"<h3>Limited Service requested by [^<]+</h3>")
+        self.assertRegex(html, r"<h3>Out of Service requested by [^<]+</h3>")
+        self.assertIn("Synthetic request.", html)
+
     def test_page_config_names_only_same_origin_paths_for_this_vehicle(self):
         found = re.search(
             r'<script id="status-config" type="application/json">(.*?)</script>',
@@ -139,3 +148,4 @@ class StatusPageTests(StatusHttpCase):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 503, url)
                 self.assertIn("could not be loaded completely", response.content.decode())
+
