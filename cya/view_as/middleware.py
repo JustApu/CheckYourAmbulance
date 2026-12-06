@@ -24,6 +24,11 @@ class ReadOnlySession(Mapping):
     included, is refused as SESSION_WRITE, so a view cannot reach the real session object and
     save it before the middleware restores it (#433 Codex finding on _session). Mapping reads
     (get, keys, values, items, membership) go through __getitem__, which returns copies.
+
+    Dunder names are allowlisted too: __getstate__, __reduce_ex__ and the like would hand out the
+    slot's value (Codex finding on 83daed3). Implicit protocol use (len(), iteration, ==, in)
+    goes through the type's slots, not through this lookup. The guard stops ordinary code from
+    reaching the session; deliberate introspection of the class is not a supported code path.
     """
 
     __slots__ = ("_ReadOnlySession__backing",)
@@ -45,14 +50,28 @@ class ReadOnlySession(Mapping):
         }
     )
     _MAPPING = frozenset({"get", "keys", "values", "items", "aget", "akeys", "avalues", "aitems"})
+    _DUNDERS = frozenset(
+        {
+            "__class__",
+            "__contains__",
+            "__doc__",
+            "__eq__",
+            "__format__",
+            "__getitem__",
+            "__hash__",
+            "__iter__",
+            "__len__",
+            "__ne__",
+            "__repr__",
+            "__str__",
+        }
+    )
 
     def __init__(self, session):
         object.__setattr__(self, "_ReadOnlySession__backing", session)
 
     def __getattribute__(self, name):
-        if name.startswith("__") and name.endswith("__"):
-            return object.__getattribute__(self, name)
-        if name in ReadOnlySession._MAPPING or name in ("_READS", "_MAPPING"):
+        if name in ReadOnlySession._DUNDERS or name in ReadOnlySession._MAPPING:
             return object.__getattribute__(self, name)
         if name in ReadOnlySession._READS:
             return getattr(_backing(self), name)

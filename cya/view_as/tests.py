@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import io
 import os
 import tempfile
@@ -118,8 +119,14 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             for name in ("_session", "_ReadOnlySession__backing", "asave", "aset", "create"):
                 with self.subTest(name=name), self.assertRaises(ViewAsRefused):
                     getattr(session, name)
-            with self.assertRaises(AttributeError):
-                _ = session.__dict__
+            for name in ("__dict__", "__getstate__", "__reduce__", "__reduce_ex__", "__slots__"):
+                with self.subTest(name=name), self.assertRaises(ViewAsRefused):
+                    getattr(session, name)
+            with self.assertRaises(ViewAsRefused):
+                copy.copy(session)
+            self.assertEqual(len(session), 1)
+            self.assertIn("existing", session)
+            self.assertEqual(session, {"existing": "value"})
             self.assertEqual(session.get("existing"), "value")
             self.assertEqual(dict(session.items()), {"existing": "value"})
             self.assertFalse(session.modified)
