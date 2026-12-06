@@ -94,7 +94,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             self.agency.agency_id, self.organization_id, self.vehicle_id
         )
         self.reserved = False
-        self.joined = False
+        self.subscribed = []
         self.auth_task = None
         self.session_id = None
         self.session_group = None
@@ -107,19 +107,14 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             return
         self.reserved = True
         try:
-            await view_as_live.subscribe(
-                self.scope, self.channel_layer, self.group_name, self.channel_name
-            )
-            self.joined = True
+            await self._subscribe(self.group_name)
             if self.session_id is not None and await session_participant(
                 self.agency, self.user_id, self.organization_id, self.vehicle_id, self.session_id
             ):
                 self.session_group = session_group(
                     self.agency.agency_id, self.organization_id, self.session_id
                 )
-                await view_as_live.subscribe(
-                    self.scope, self.channel_layer, self.session_group, self.channel_name
-                )
+                await self._subscribe(self.session_group)
             await self.accept()
             await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})
             self.auth_task = asyncio.create_task(self._reauthorize_periodically())
@@ -131,7 +126,8 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
     async def _connect_view_as(self):
         """A socket bound to a view-as access (TEN-15): the target's own groups, read-only."""
         context = self.view_as
-        self.reserved = self.joined = False
+        self.reserved = False
+        self.subscribed = []
         self.auth_task = self.expiry_task = None
         self.session_id = self.session_group = None
         self.access_group = view_as_group(context.access_id)
@@ -157,22 +153,15 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             return
         self.reserved = True
         try:
-            await view_as_live.subscribe(
-                self.scope, self.channel_layer, self.access_group, self.channel_name
-            )
-            await view_as_live.subscribe(
-                self.scope, self.channel_layer, self.group_name, self.channel_name
-            )
-            self.joined = True
+            await self._subscribe(self.access_group)
+            await self._subscribe(self.group_name)
             if self.session_id is not None and await view_as_participant(
                 context, self.organization_id, self.vehicle_id, self.session_id
             ):
                 self.session_group = session_group(
                     self.agency_id, self.organization_id, self.session_id
                 )
-                await view_as_live.subscribe(
-                    self.scope, self.channel_layer, self.session_group, self.channel_name
-                )
+                await self._subscribe(self.session_group)
             await self.accept()
             await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})
             self.auth_task = asyncio.create_task(self._reauthorize_periodically())
@@ -181,6 +170,11 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             logger.error("live connection setup failed (%s)", type(error).__name__)
             await self.close(code=1011)
             await self._cleanup()
+
+    async def _subscribe(self, group):
+        """Join a group, and record it at once so cleanup leaves it even if setup fails later."""
+        await view_as_live.subscribe(self.scope, self.channel_layer, group, self.channel_name)
+        self.subscribed.append(group)
 
     async def _close_at_expiry(self):
         """An expired access closes its connections at its end instant (TEN-15)."""
@@ -240,25 +234,16 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
                 setattr(self, name, None)
-        if getattr(self, "joined", False):
+        # Leave every group joined so far, the newest first, also after a partial setup (#433
+        # Codex finding 7451199367); a failure to leave one group does not skip the others.
+        subscribed, self.subscribed = getattr(self, "subscribed", None) or [], []
+        for group in reversed(subscribed):
             try:
                 await view_as_live.unsubscribe(
-                    self.scope, self.channel_layer, self.group_name, self.channel_name
+                    self.scope, self.channel_layer, group, self.channel_name
                 )
-                if getattr(self, "session_group", None) is not None:
-                    await view_as_live.unsubscribe(
-                        self.scope,
-                        self.channel_layer,
-                        self.session_group,
-                        self.channel_name,
-                    )
-                if getattr(self, "view_as", None) is not None:
-                    await view_as_live.unsubscribe(
-                        self.scope, self.channel_layer, self.access_group, self.channel_name
-                    )
             except Exception as error:
                 logger.error("live group cleanup failed (%s)", type(error).__name__)
-            self.joined = False
         if getattr(self, "reserved", False):
             _release_connection(getattr(self, "reserve_key", None) or self.user_id)
             self.reserved = False

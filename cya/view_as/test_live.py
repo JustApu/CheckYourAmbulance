@@ -478,6 +478,41 @@ class ViewAsLiveTests(ViewAsCase):
             self.run_socket(recheck_then_end, wait=0.8)
         self.assertGreaterEqual(len(calls), 2)  # the recheck did start, and stalled
 
+    def test_a_partial_subscription_failure_leaves_the_groups_already_joined(self):
+        # #433 (Codex 7451199367): the access group is joined, then the vehicle group fails;
+        # the connection closes 1011 and the access group is left, not kept until expiry.
+        self.open_view_as()
+        real_subscribe = consumer_module.view_as_live.subscribe
+        real_unsubscribe = consumer_module.view_as_live.unsubscribe
+        joined, left = [], []
+
+        async def subscribe(scope, layer, group, channel):
+            if joined:
+                raise RuntimeError("synthetic group_add failure")
+            await real_subscribe(scope, layer, group, channel)
+            joined.append(group)
+
+        async def unsubscribe(scope, layer, group, channel):
+            left.append(group)
+            await real_unsubscribe(scope, layer, group, channel)
+
+        async def scenario():
+            socket = self.communicator()
+            await socket.send_input({"type": "websocket.connect"})
+            closed = await socket.receive_output(timeout=5)
+            await socket.wait(timeout=5)
+            return closed
+
+        with (
+            mock.patch.object(consumer_module.view_as_live, "subscribe", subscribe),
+            mock.patch.object(consumer_module.view_as_live, "unsubscribe", unsubscribe),
+            self.assertLogs("cya.live_updates.consumer", "ERROR"),
+        ):
+            closed = asyncio.run(scenario())
+        self.assertEqual(closed, {"type": "websocket.close", "code": 1011})
+        self.assertEqual(len(joined), 1)  # the access group, before the vehicle group failed
+        self.assertEqual(left, joined)
+
     def test_a_client_message_is_refused_and_recorded(self):
         # TEN-15: any message the client sends is refused, and recorded as a denied action of
         # the administrator with the access id, the route name and a refusal code (#433).
