@@ -327,6 +327,70 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertIn("Google Workspace is the only supported agency identity provider", body)
         self.assertIn("Vehicle checklist is always subscribed", body)
 
+    def add_domain(self, name="ems.example.test"):
+        response = domains_views.add(
+            self.request(
+                "/system-admin/agencies/domains/",
+                {
+                    "agency_id": str(self.agency.pk),
+                    "domain": name,
+                    "domain_id": new_id(),
+                    "operation_id": new_id(),
+                },
+            )
+        )
+        self.assertEqual(response.status_code, 302)
+        return response
+
+    def test_each_console_page_has_one_heading(self):
+        # #438: the shell prints the page title as the one <h1>; no page adds its own.
+        from cya.routing import admin_views, tickets_views, troubleshoot_views
+
+        pages = {
+            "home": admin_views.home(self.request("/system-admin/")),
+            "agencies": domains_views.home(self.request("/system-admin/agencies/")),
+            "tickets": tickets_views.ticket_list(self.request("/system-admin/tickets/")),
+            "troubleshooting": troubleshoot_views.home(self.request("/system-admin/troubleshoot/")),
+        }
+        for name, response in pages.items():
+            with self.subTest(page=name):
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content.decode().count("<h1"), 1)
+
+    def test_an_unverified_domain_shows_its_txt_record_as_two_copyable_values(self):
+        # #438 owner feedback: Name and Value on their own, with no punctuation to copy by mistake.
+        location = self.add_domain()["Location"]
+        self.assertEqual(location, "/system-admin/agencies/?saved=domain_added")
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        body = domains_views.home(self.request(location)).content.decode()
+        self.assertIn(f'<code id="txt-name-{row.pk}">_cya-verify.ems.example.test</code>', body)
+        self.assertIn(
+            f'<code id="txt-value-{row.pk}">cya-verification={row.verification_token}</code>', body
+        )
+        self.assertIn("Domain added. Add its TXT record, then check it.", body)
+        self.assertIn('data-copy="txt-value-', body)
+
+    def test_saving_the_relay_organization_is_confirmed(self):
+        # #438 owner feedback: the save was recorded but the page did not say so.
+        response = domains_views.set_relay_agency(
+            self.request(
+                "/system-admin/agencies/host-relay/",
+                {"agency_id": str(self.agency.pk), "operation_id": new_id()},
+            )
+        )
+        self.assertEqual(response["Location"], "/system-admin/agencies/?saved=relay_saved")
+        body = domains_views.home(self.request(response["Location"])).content.decode()
+        self.assertIn("Host-alert relay organization saved.", body)
+        self.assertIn('role="status"', body)
+        self.assertIn(f"Current: <strong>{self.agency.name}</strong>", body)
+
+    def test_an_unknown_confirmation_is_not_shown(self):
+        body = domains_views.home(
+            self.request("/system-admin/agencies/?saved=<script>")
+        ).content.decode()
+        self.assertNotIn("<script>alert", body)
+        self.assertNotIn('class="save-state', body)
+
     def test_anonymous_console_requests_redirect_to_separate_admin_sign_in(self):
         request = self.factory.get("/system-admin/agencies/")
         request.session = SessionStore()

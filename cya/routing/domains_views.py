@@ -14,6 +14,13 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, AgencyDomain, HostAlertRelayAgency
 
 HOME = "/system-admin/agencies/"
+# Confirmations after a change (#438): the redirect names one of these, never free text.
+SAVED = {
+    "domain_added": "Domain added. Add its TXT record, then check it.",
+    "domain_verified": "Domain verified.",
+    "domain_removed": "Domain removed.",
+    "relay_saved": "Host-alert relay organization saved.",
+}
 ERRORS = {
     "agency_not_active": "Domains can only be added to an active agency.",
     "domain_already_owned": "That domain already belongs to an agency.",
@@ -58,6 +65,7 @@ def _render(request, *, error="", form=None, status=200):
             "domain_id": new_id(),
             "relay_selection": relay_selection,
             "relay_operation_id": new_id(),
+            "saved": "" if error else SAVED.get(request.GET.get("saved", ""), ""),
         },
         request=request,
     )
@@ -95,7 +103,7 @@ def add(request):
         correlation_id = new_id()
         _log_failure("agency domain could not be added", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=domain_added")
 
 
 @never_cache
@@ -117,7 +125,7 @@ def verify(request, domain_id):
         correlation_id = new_id()
         _log_failure("agency domain verification unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=domain_verified")
 
 
 @never_cache
@@ -139,7 +147,7 @@ def remove(request, domain_id):
         correlation_id = new_id()
         _log_failure("agency domain could not be removed", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=domain_removed")
 
 
 @never_cache
@@ -161,4 +169,4 @@ def set_relay_agency(request):
         correlation_id = new_id()
         _log_failure("host-alert relay selection unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=relay_saved")

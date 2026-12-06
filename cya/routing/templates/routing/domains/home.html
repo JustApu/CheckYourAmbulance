@@ -1,84 +1,110 @@
-<h1>Agencies and domains</h1>
 <p><a href="{% url 'system-admin-home' %}">System administration</a></p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
-<h2>Agencies</h2>
-<ul>
-  {% for agency in agencies %}
-    <li>{{ agency.name }} — {{ agency.state }}</li>
-  {% empty %}
-    <li>No agencies have been provisioned.</li>
-  {% endfor %}
-</ul>
-<h2>Identity provider configuration</h2>
-<p>Google Workspace is the only supported agency identity provider in this release. OAuth
-  credentials and callback settings are supplied by deployment configuration.</p>
-<h2>Modules</h2>
-<p>Vehicle checklist is always subscribed for every agency. No optional modules are available
-  in this release.</p>
-<h2>Host-alert relay organization</h2>
-{% if relay_selection %}
-  <p>Current organization: {{ relay_selection.agency.name }}</p>
-{% else %}
-  <p>No organization is designated to supply the host-alert relay.</p>
-{% endif %}
-<form method="post" action="{% url 'system-admin-host-relay-set' %}">
-  {% csrf_token %}
-  <label>Organization
-    <select name="agency_id" required>
-      <option value="">Choose an active agency</option>
+{% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
+<section class="admin-group" aria-labelledby="console-agencies">
+  <h2 id="console-agencies">Agencies</h2>
+  {% if agencies %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">Agencies</caption>
+      <thead><tr><th scope="col">Agency</th><th scope="col">State</th></tr></thead>
+      <tbody>
       {% for agency in agencies %}
-        {% if agency.state == "ACTIVE" %}
-          <option value="{{ agency.id }}" {% if relay_selection.agency_id == agency.id %}selected{% endif %}>
-            {{ agency.name }}
-          </option>
-        {% endif %}
+        <tr><td>{{ agency.name }}</td><td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% else %}pill-neutral{% endif %}">{{ agency.state|lower|capfirst }}</span></td></tr>
       {% endfor %}
-    </select>
-  </label>
-  <input type="hidden" name="operation_id" value="{{ relay_operation_id }}">
-  <button type="submit">Set host-alert relay organization</button>
-</form>
-<h2>Agency domains</h2>
-<ul>
-  {% for domain in domains %}
-    <li>
-      {{ domain.domain }} — {{ domain.agency.name }} —
-      {% if domain.verified_at %}
-        Verified {{ domain.verified_at }}
-      {% else %}
-        Unverified. Add TXT record <code>_cya-verify.{{ domain.domain }}</code> with value
-        <code>cya-verification={{ domain.verification_token }}</code>.
-        <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
-          {% csrf_token %}
-          <input type="hidden" name="operation_id" value="{{ domain.verify_operation_id }}">
-          <button type="submit">Check DNS record</button>
-        </form>
-      {% endif %}
-      <form method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
-        {% csrf_token %}
-        <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
-        <button type="submit">Remove domain</button>
-      </form>
-    </li>
-  {% empty %}
-    <li>No agency domains.</li>
-  {% endfor %}
-</ul>
-<h2>Add a domain</h2>
-<form method="post" action="{% url 'system-admin-domain-add' %}">
-  {% csrf_token %}
-  <label>Agency
-    <select name="agency_id" required>
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {% include "shell/empty_state.html" with message="No agencies have been provisioned." %}
+  {% endif %}
+</section>
+<section class="admin-group" aria-labelledby="console-domains">
+  <h2 id="console-domains">Agency domains</h2>
+  <p class="muted">People sign in to an agency with Google accounts on its verified domains.</p>
+  {% if domains %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">Agency domains</caption>
+      <thead><tr><th scope="col">Domain</th><th scope="col">Agency</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+      {% for domain in domains %}
+        <tr>
+          <td>{{ domain.domain }}</td>
+          <td>{{ domain.agency.name }}</td>
+          <td>{% if domain.verified_at %}<span class="pill pill-ok">Verified</span>{% else %}<span class="pill pill-wait">Waiting for its TXT record</span>{% endif %}</td>
+          <td>
+            <form class="console-inline-form" method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
+              <button type="submit" class="button danger">Remove<span class="visually-hidden"> {{ domain.domain }}</span></button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% for domain in domains %}{% if not domain.verified_at %}
+  <div class="txt-record" aria-labelledby="txt-heading-{{ domain.id }}">
+    <h3 id="txt-heading-{{ domain.id }}">Add this TXT record for {{ domain.domain }}</h3>
+    <dl>
+      <dt>Name</dt>
+      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden>Copy<span class="visually-hidden"> the name</span></button></dd>
+      <dt>Value</dt>
+      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden>Copy<span class="visually-hidden"> the value</span></button></dd>
+    </dl>
+    <p class="muted">Some DNS providers add the domain to the name for you. If yours does, enter only <code>_cya-verify</code> as the name.</p>
+    <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ domain.verify_operation_id }}">
+      <button type="submit" class="button primary">Check the TXT record<span class="visually-hidden"> for {{ domain.domain }}</span></button>
+    </form>
+  </div>
+  {% endif %}{% endfor %}
+  <p class="visually-hidden" id="copy-status" role="status"></p>
+  {% else %}
+  {% include "shell/empty_state.html" with message="No agency domains." hint="Add a domain below." %}
+  {% endif %}
+  <h3>Add a domain</h3>
+  <form class="admin-form" method="post" action="{% url 'system-admin-domain-add' %}">
+    {% csrf_token %}
+    <p><label for="console-domain-agency">Agency</label><br>
+    <select id="console-domain-agency" name="agency_id" required>
       <option value="">Choose an active agency</option>
-      {% for agency in agencies %}
-        {% if agency.state == "ACTIVE" %}
-          <option value="{{ agency.id }}">{{ agency.name }}</option>
-        {% endif %}
-      {% endfor %}
-    </select>
-  </label>
-  <label>Domain <input type="text" name="domain" maxlength="253" required></label>
-  <input type="hidden" name="domain_id" value="{{ domain_id }}">
-  <input type="hidden" name="operation_id" value="{{ operation_id }}">
-  <button type="submit">Add domain</button>
-</form>
+      {% for agency in agencies %}{% if agency.state == "ACTIVE" %}
+        <option value="{{ agency.id }}">{{ agency.name }}</option>
+      {% endif %}{% endfor %}
+    </select></p>
+    <p><label for="console-domain-name">Domain</label><br>
+    <input id="console-domain-name" type="text" name="domain" maxlength="253" autocomplete="off" required></p>
+    <input type="hidden" name="domain_id" value="{{ domain_id }}">
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button primary">Add domain</button></p>
+  </form>
+</section>
+<section class="admin-group" aria-labelledby="console-relay">
+  <h2 id="console-relay">Host-alert relay organization</h2>
+  <p class="muted">The agency whose mail relay sends host alerts.</p>
+  <p id="console-relay-current">Current: {% if relay_selection %}<strong>{{ relay_selection.agency.name }}</strong>{% else %}none chosen{% endif %}</p>
+  <form class="admin-form" method="post" action="{% url 'system-admin-host-relay-set' %}">
+    {% csrf_token %}
+    <p><label for="console-relay-agency">Organization</label><br>
+    <select id="console-relay-agency" name="agency_id" required aria-describedby="console-relay-current">
+      <option value="">Choose an active agency</option>
+      {% for agency in agencies %}{% if agency.state == "ACTIVE" %}
+        <option value="{{ agency.id }}"{% if relay_selection.agency_id == agency.id %} selected{% endif %}>{{ agency.name }}</option>
+      {% endif %}{% endfor %}
+    </select></p>
+    <input type="hidden" name="operation_id" value="{{ relay_operation_id }}">
+    <p><button type="submit" class="button primary">Save relay organization</button></p>
+  </form>
+</section>
+<section class="admin-group" aria-labelledby="console-release">
+  <h2 id="console-release">This release</h2>
+  <p>Google Workspace is the only supported agency identity provider in this release. OAuth
+    credentials and callback settings are supplied by deployment configuration.</p>
+  <p>Vehicle checklist is always subscribed for every agency. No optional modules are available
+    in this release.</p>
+</section>
+<script>{% include "routing/console_copy.js" %}</script>

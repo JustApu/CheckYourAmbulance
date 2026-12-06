@@ -233,6 +233,13 @@ def home(request):
     return _home(request)
 
 
+# Confirmations after a change (#438): the redirect names one of these, never free text.
+HOME_SAVED = {
+    "added": "Invitation added. It is bound when they first sign in.",
+    "deactivated": "System administrator deactivated.",
+}
+
+
 def _home(request, *, error="", status=200):
     try:
         administrators = list(SystemAdministrator.objects.using(ROUTING_ALIAS).order_by("email"))
@@ -257,6 +264,7 @@ def _home(request, *, error="", status=200):
             "operation_id": new_id(),
             "new_administrator_id": new_id(),
             "error": error,
+            "saved": "" if error else HOME_SAVED.get(request.GET.get("saved", ""), ""),
         },
         request=request,
     )
@@ -283,7 +291,7 @@ def add_administrator(request):
         correlation_id = new_id()
         _log_failure("system-administrator add unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect("/system-admin/")
+    return HttpResponseRedirect("/system-admin/?saved=added")
 
 
 @never_cache
@@ -304,7 +312,7 @@ def deactivate_administrator(request, administrator_id):
         correlation_id = new_id()
         _log_failure("system-administrator deactivation unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect("/system-admin/")
+    return HttpResponseRedirect("/system-admin/?saved=deactivated")
 
 
 @never_cache

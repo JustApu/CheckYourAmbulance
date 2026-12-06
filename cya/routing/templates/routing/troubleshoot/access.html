@@ -1,5 +1,4 @@
-{% load tz %}<h1>Troubleshooting access</h1>
-<p><a href="{% url 'system-admin-troubleshoot' %}">Back to troubleshooting access</a></p>
+{% load tz %}<p><a href="{% url 'system-admin-troubleshoot' %}">Back to troubleshooting access</a></p>
 <p>Read-only. Ends at {{ access.expires_at|utc|date:"Y-m-d H:i:s" }} UTC at the latest.</p>
 <h2>In scope</h2>
 <ul>
