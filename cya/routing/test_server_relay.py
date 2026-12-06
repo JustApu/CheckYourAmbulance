@@ -315,6 +315,43 @@ class ServerMailPageTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(ServerRelay.objects.using(ROUTING_ALIAS).get().revision, 1)
         self.assertEqual(StubTransport.sent, [])
 
+    def test_an_access_opened_after_the_early_check_still_hides_the_settings(self):
+        # Codex's #450 race: the decorator's check passes, then an access opens before the
+        # relay is read. The read rechecks under the administrator's row lock and refuses.
+        server_relay_views.save(self.request("/system-admin/server-mail/save/", self.form()))
+        troubleshoot.open_access(
+            administrator_id=str(self.admin.pk),
+            agency_id=str(make_agency().pk),
+            scope_kind=TroubleshootAccess.CONFIGURATION,
+            scope_ids=[],
+            reason=REASON,
+            operation_id=new_id(),
+        )
+        real = troubleshoot.current_access
+
+        def opened_after_the_check():
+            calls = []
+
+            def current_access(*args, **kwargs):
+                calls.append(1)
+                return None if len(calls) == 1 else real(*args, **kwargs)
+
+            return mock.patch.object(troubleshoot, "current_access", side_effect=current_access)
+
+        with opened_after_the_check():
+            shown = server_relay_views.home(self.request("/system-admin/server-mail/"))
+        with opened_after_the_check():
+            failed = server_relay_views.save(
+                self.request(
+                    "/system-admin/server-mail/save/", self.form(base_revision="1", tls_mode="NONE")
+                )
+            )
+        for response in (shown, failed):
+            self.assertContains(response, "troubleshooting access open", status_code=403)
+            for value in ("operator@example.test", "deputy2@example.test", "smtp-relay"):
+                self.assertNotContains(response, value, status_code=403)
+        self.assertEqual(ServerRelay.objects.using(ROUTING_ALIAS).get().revision, 1)
+
     def test_the_test_button_reports_a_safe_result(self):
         server_relay_views.save(self.request("/system-admin/server-mail/save/", self.form()))
         sent = server_relay_views.test(

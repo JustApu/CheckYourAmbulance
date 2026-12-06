@@ -86,6 +86,18 @@ def current():
     return ServerRelay.objects.using(ROUTING_ALIAS).filter(pk=1).first()
 
 
+def console_read(actor_id):
+    """The server relay for the console page, read under the acting administrator's row lock.
+
+    Refuses (ServerRelayRefused) an inactive administrator or one with troubleshooting access
+    open. The check and the read share one transaction holding the row lock that
+    troubleshoot.open_access takes first, so an access cannot open between them (TEN-8, TEN-15).
+    """
+    with transaction.atomic(using=ROUTING_ALIAS):
+        _active_actor(actor_id)
+        return current()
+
+
 def set_server_relay(
     *,
     host,

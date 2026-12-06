@@ -61,8 +61,21 @@ TEST_RESULTS = {
 }
 
 
+def _refused(request, code):
+    return _page(
+        request,
+        TITLE,
+        format_html("<h1>{}</h1><p>{}</p>", TITLE, ERRORS.get(code, code)),
+        status=403,
+    )
+
+
 def console(view):
-    """Refuse the page during troubleshooting access of either form, then run it."""
+    """Refuse the page during troubleshooting access of either form, then run it.
+
+    This early check is not the protection: _render reads the relay through
+    server_relay.console_read, which checks again under the administrator's row lock.
+    """
 
     @wraps(view)
     def wrapped(request, *args, **kwargs):
@@ -75,12 +88,7 @@ def console(view):
             _log_failure("server mail unavailable", exc, correlation_id)
             return _unavailable(request, correlation_id)
         if access is not None:
-            return _page(
-                request,
-                TITLE,
-                format_html("<h1>{}</h1><p>{}</p>", TITLE, ERRORS["troubleshooting_access_open"]),
-                status=403,
-            )
+            return _refused(request, "troubleshooting_access_open")
         return view(request, *args, **kwargs)
 
     return wrapped
@@ -103,7 +111,9 @@ def _form_from(relay):
 
 def _render(request, *, status=200, errors=None, form=None, test_result=None):
     try:
-        relay = server_relay.current()
+        relay = server_relay.console_read(str(request.cya_system_admin.pk))
+    except server_relay.ServerRelayRefused as refused:
+        return _refused(request, refused.args[0])
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("server mail unavailable", exc, correlation_id)
