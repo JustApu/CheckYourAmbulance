@@ -163,16 +163,35 @@
   // checklist is not announced: it arrives with its text already in it. The text is cleared first
   // and set on the next tick, so the same message is announced again; messages sent in the same
   // moment (a refused save and the sign-out it reveals) are joined, not lost.
-  var alertNode = document.createElement("div"), alertTimer = null, alertPending = "";
+  var alertNode = document.createElement("div"), alertTimer = null, alertPending = [], alertCurrent = [];
   alertNode.id = "cya-alert";
   alertNode.className = "visually-hidden";
   alertNode.setAttribute("role", "alert");
   document.body.appendChild(alertNode);
+  function flushAlerts() {
+    alertTimer = null;
+    alertCurrent = alertPending;
+    alertPending = [];
+    alertNode.textContent = alertCurrent.join(" ");
+  }
   function announceAlert(text) {
     clearTimeout(alertTimer);
-    alertPending = alertPending ? alertPending + " " + text : text;
+    alertCurrent = [];
+    alertPending.push(String(text));
     alertNode.textContent = "";
-    alertTimer = setTimeout(function () { alertNode.textContent = alertPending; alertPending = ""; }, 50);
+    alertTimer = setTimeout(flushAlerts, 50);
+  }
+  function clearAlert(text) {
+    var pendingLength = alertPending.length, currentLength = alertCurrent.length;
+    alertPending = alertPending.filter(function (message) { return message !== text; });
+    alertCurrent = alertCurrent.filter(function (message) { return message !== text; });
+    if (pendingLength !== alertPending.length) {
+      clearTimeout(alertTimer);
+      alertTimer = alertPending.length ? setTimeout(flushAlerts, 50) : null;
+    }
+    if (pendingLength !== alertPending.length || currentLength !== alertCurrent.length) {
+      alertNode.textContent = alertCurrent.join(" ");
+    }
   }
   function showToast(text, options) {
     if (options && options.announce === false) { toastNode.setAttribute("aria-hidden", "true"); }
@@ -263,6 +282,7 @@
   window.cyaShell = {
     toast: showToast,
     alert: announceAlert,
+    clearAlert: clearAlert,
     setSaveState: function (el, state) {
       if (!labels[state]) { state = "failed"; }
       el.className = "save-state save-state-" + state;
