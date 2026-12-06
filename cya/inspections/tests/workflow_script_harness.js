@@ -809,6 +809,36 @@ function generic(kind) {
     assert(run.window.cyaShell.clearedAlerts.includes(staleAlert), "the stale alert stays cleared after the retry is recorded");
   }
   {
+    // Issue #112: a slow close must not allow a second Record mine too request, duplicate rows,
+    // or leave the temporary missing-item focus message after the row returns.
+    const run = checklist();
+    run.context.testUI.setRows([row]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    response(run.posts()[0], 409, {status: "CONFLICT", newest_check: {check_id: "single-flight-basis", outcome: "PASSED"}}); await tick();
+    assert.equal(run.get("conflict-dialog").open, true);
+
+    // Simulate a repeated identical row in the refresh delivered while its modal is open.
+    run.context.testUI.setRows([row, {...row}]); run.context.testUI.render();
+    assert.equal(run.elements.items.children.filter(child => child.dataset.itemKey === "item|kit-a").length, 1,
+      "a conflict modal keeps only one rendered row for a logical item key");
+
+    // If a refresh temporarily removes the item, the dialog falls back to the status region.
+    run.context.testUI.setRows([]); run.context.testUI.render();
+    run.get("conflict-proceed").fire("click");
+    const saved = run.posts()[1];
+    assert.equal(run.get("conflict-proceed").textContent, "Recording…");
+    run.get("conflict-proceed").fire("click");
+    assert.equal(run.posts().length, 2, "a second activation while the first request is pending does not duplicate the write");
+    assert.equal(run.get("session-message").textContent, "This item is no longer on the checklist. Refresh and try again.");
+
+    run.context.testUI.setRows([{...row, obligation_state: "DUE"}]); run.context.testUI.render();
+    assert.equal(run.get("session-message").textContent, "", "the temporary missing-item message clears when the item returns");
+    response(saved, 201, {status: "COMMITTED", result: {check_id: "single-flight-saved", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"}}); await tick();
+    flushFrames(run);
+    assert.equal(run.posts().length, 2, "the conflict confirmation made exactly one post");
+    assert.equal(run.get("conflict-dialog").open, false);
+  }
+  {
     const run = checklist(); run.context.testUI.openOutcome(row, "UNABLE_TO_INSPECT"); newReport(run);
     run.get("outcome-form").fire("submit"); assert.equal(run.posts().length, 0); assert(run.get("outcome-error").textContent.includes("reason"));
     run.get("outcome-form").fields.outcome_explanation.value = "Synthetic access restriction.";
