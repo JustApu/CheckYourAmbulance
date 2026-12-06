@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 MAX_VEHICLES = 200
 MAX_SESSIONS = 20
+RECENT_SESSION_DAYS = 14  # issue #441: as recent paper entries (RECENT_PAPER_DAYS)
 STATUS_LABELS = {
     "IN_SERVICE": "In Service",
     "LIMITED_SERVICE": "Limited Service",
@@ -132,7 +133,15 @@ def _templates(user, vehicle, instant):
 
 
 def _session_rows(user, vehicle, instant):
-    """Open sessions anyone may join, and the user's own ended ones they may reopen."""
+    """(rows, older): open sessions, and the user's own recent ended ones (issue #441).
+
+    Listed: sessions in progress, which anyone may join; the user's own ended sessions still
+    resumable (before their resume deadline, SES-8); and the user's own sessions that ended in
+    the last RECENT_SESSION_DAYS days. A session ends at its END event, or at its end instant E
+    when it expired and the closing job has not run yet. END is not activity (SES-1), so the
+    last activity can be up to six hours before the end. older says whether any of the user's own
+    ended sessions were left out for being older: past their deadline they are history, not work.
+    """
     found = (
         InspectionSession.objects.filter(organization_id=user.organization_id, vehicle=vehicle)
         .select_related("checklist_version__template")
@@ -143,7 +152,8 @@ def _session_rows(user, vehicle, instant):
             "session_id", flat=True
         )
     )
-    rows = []
+    rows, older = [], False
+    recent_from = instant - timedelta(days=RECENT_SESSION_DAYS)
     for session in found:
         state = current_state(session)
         shown = (
@@ -152,11 +162,20 @@ def _session_rows(user, vehicle, instant):
         participant = session.pk in mine
         if shown != "OPEN" and not participant:
             continue  # only a participant may reopen it (SES-3)
+        resumable = shown != "OPEN" and not deadline_passed(state, instant)
+        ended_at = state.ends_at if state.state == "OPEN" else state.ended_at
+        if shown != "OPEN" and not resumable and ended_at < recent_from:
+            older = True
+            continue
         rows.append(
             {
                 "id": str(session.pk),
                 "state": shown,
-                "state_label": STATE_LABELS[shown],
+                "state_label": (
+                    "Incomplete, cannot be resumed"
+                    if shown == "INCOMPLETE" and not resumable
+                    else STATE_LABELS[shown]
+                ),
                 "template_id": str(session.checklist_version.template_id),
                 "template_label": session.checklist_version.template.label,
                 "template_active": session.checklist_version.template.active,
@@ -165,10 +184,10 @@ def _session_rows(user, vehicle, instant):
                 "url": reverse("inspection-session", args=[session.pk]) if participant else None,
                 # SES-8, SES-9: an ended session may be resumed only before its deadline R*.
                 "resume_until": state.resume_deadline_at,
-                "resumable": shown != "OPEN" and not deadline_passed(state, instant),
+                "resumable": resumable,
             }
         )
-    return rows
+    return rows, older
 
 
 def _checklists(templates, sessions):
@@ -264,7 +283,7 @@ def vehicle(request, vehicle_id):
     found = _vehicle(user, vehicle_id)
     now = timezone.now()
     templates = _templates(user, found, now)
-    sessions = _session_rows(user, found, now)
+    sessions, older_sessions = _session_rows(user, found, now)
     can_paper, paper_batches = _paper_entries(user, found, now)
     context = {
         "title": found.display_name,
@@ -273,6 +292,8 @@ def vehicle(request, vehicle_id):
         "templates": templates,
         "checklists": _checklists(templates, sessions),
         "sessions": sessions,
+        "older_sessions": older_sessions,
+        "recent_session_days": RECENT_SESSION_DAYS,
         "can_paper": can_paper,
         "paper_batches": paper_batches,
         "config": {

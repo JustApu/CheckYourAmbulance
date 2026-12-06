@@ -190,6 +190,35 @@ class LongLimitTests(DeadlineCase):
         self.assertNotEqual(other, self.session_id)
         self.refused_reopen("SESSION_IN_PROGRESS")
 
+    def test_the_vehicle_list_counts_14_days_from_the_end_not_the_last_activity(self):
+        # Issue #441, Codex 6211861848: END is not activity (SES-1). A session that ends at its
+        # inactivity limit E = A + 6 h is listed for 14 days from E, not from A.
+        from cya.inspections.views import _session_rows
+
+        activity = self.state().last_activity_at
+        ends_at = self.state().ends_at
+        self.assertEqual(ends_at, activity + 6 * HOUR)
+        inside = ends_at + 14 * 24 * HOUR - HOUR  # the activity is over 14 days old here
+        outside = ends_at + 14 * 24 * HOUR + HOUR
+
+        def listed(at):
+            rows, older = _session_rows(self.crew, self.vehicle, at)
+            shown = [row["id"] for row in rows] == [self.session_id]
+            self.assertNotEqual(shown, older)
+            return shown
+
+        # Expired, with the closing job not yet run: the end is E.
+        self.assertTrue(listed(inside))
+        self.assertFalse(listed(outside))
+        self.advance(hours=7)
+        self.assertEqual(self.close_job()["closed"], 1)
+        state = self.state()
+        self.assertEqual((state.state, state.ended_at), ("INCOMPLETE", ends_at))
+        self.assertEqual(state.last_activity_at, activity)
+        # Ended by the job at E: the same boundary.
+        self.assertTrue(listed(inside))
+        self.assertFalse(listed(outside))
+
 
 class ResumeLimitSettingTests(DeadlineCase):
     """AC-41(5): the setting, its permission, its range and capture at open."""
@@ -337,6 +366,33 @@ class ExpiredSessionPageTests(CrewUiCase):
             self.assertNotContains(page, 'id="reopen-session"')
             self.assertNotContains(page, 'id="odometer-form"')
             self.assertNotContains(self.client.get(vehicle_url), "Resume incomplete")
+
+    def test_an_ended_session_is_listed_for_14_days_then_left_out(self):
+        # Issue #441: past its resume deadline an incomplete session is history; the vehicle
+        # page lists it, marked as not resumable, only while its activity is recent.
+        session_id = self.open().json()["result"]["session_id"]
+        ended = self.post(
+            reverse("api-inspection-session-end", args=[session_id]),
+            {"operation_id": str(uuid4()), "state": "INCOMPLETE"},
+        )
+        self.assertEqual(ended.status_code, 200, ended.content)
+        vehicle_url = reverse("inspection-vehicle", args=[self.vehicle.pk])
+        page = self.client.get(vehicle_url)
+        self.assertContains(page, "Incomplete · opened")
+        self.assertNotContains(page, "cannot be resumed")
+        self.assertNotContains(page, 'id="older-sessions-note"')
+        now = timezone.now()
+        with mock.patch("cya.inspections.views.timezone") as clock:
+            clock.now.return_value = now + 13 * 24 * HOUR
+            page = self.client.get(vehicle_url)
+            self.assertContains(page, "Incomplete, cannot be resumed · opened")
+            self.assertContains(page, "Open incomplete inspection")
+            self.assertNotContains(page, 'id="older-sessions-note"')
+            clock.now.return_value = now + 15 * 24 * HOUR
+            page = self.client.get(vehicle_url)
+            self.assertNotContains(page, "Open incomplete inspection")
+            self.assertContains(page, "No recent inspections on this vehicle.")
+            self.assertContains(page, 'id="older-sessions-note"')
 
     def test_a_reopen_past_the_deadline_is_refused_on_the_wire(self):
         session_id = self.open().json()["result"]["session_id"]
