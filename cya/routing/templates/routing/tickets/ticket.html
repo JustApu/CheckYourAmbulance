@@ -1,6 +1,5 @@
-<h1>Contact ticket {{ reference }}</h1>
 <p><a href="{% url 'system-admin-tickets' %}">Contact tickets</a></p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
 <dl>
   <dt>Received</dt><dd>{{ received_at }}</dd>
   <dt>State</dt><dd>{{ state }}</dd>
@@ -26,7 +25,7 @@
     <p>None yet.</p>
   {% endfor %}
   <h2>Actions</h2>
-  <form method="post" action="{% url 'system-admin-ticket-classify' ticket.id %}">
+  <form class="admin-form" method="post" action="{% url 'system-admin-ticket-classify' ticket.id %}">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operations.classify }}">
     <label>Classification
@@ -37,52 +36,53 @@
         {% endfor %}
       </select>
     </label>
-    <button type="submit">Classify</button>
+    <button type="submit" class="button">Classify</button>
   </form>
   {% if closed %}
-    <form method="post" action="{% url 'system-admin-ticket-reopen' ticket.id %}">
+    <form class="admin-form" method="post" action="{% url 'system-admin-ticket-reopen' ticket.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ operations.reopen }}">
-      <button type="submit">Reopen</button>
+      <button type="submit" class="button">Reopen</button>
     </form>
   {% else %}
-    <form method="post" action="{% url 'system-admin-ticket-reply' ticket.id %}">
+    <form class="admin-form" method="post" action="{% url 'system-admin-ticket-reply' ticket.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ operations.reply }}">
       <label>Reply to the sender (sent by email)
         <textarea name="text" rows="8" maxlength="{{ text_max }}" required>{{ form.reply }}</textarea></label>
-      <button type="submit">Send reply</button>
+      <button type="submit" class="button primary">Send reply</button>
     </form>
-    <form method="post" action="{% url 'system-admin-ticket-reply-received' ticket.id %}">
+    <form class="admin-form" method="post" action="{% url 'system-admin-ticket-reply-received' ticket.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ operations.reply_received }}">
       <label>Add a reply the sender sent to the team inbox (paste its text)
         <textarea name="text" rows="6" maxlength="{{ text_max }}" required>{{ form.reply_received }}</textarea></label>
-      <button type="submit">Add reply received</button>
+      <button type="submit" class="button">Add reply received</button>
     </form>
-    <form method="post" action="{% url 'system-admin-ticket-close' ticket.id %}">
+    <form class="admin-form" method="post" action="{% url 'system-admin-ticket-close' ticket.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ operations.close }}">
-      <button type="submit">Close</button>
+      <button type="submit" class="button">Close</button>
     </form>
   {% endif %}
-  <form method="post" action="{% url 'system-admin-ticket-note' ticket.id %}">
+  <form class="admin-form" method="post" action="{% url 'system-admin-ticket-note' ticket.id %}">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operations.note }}">
     <label>Internal note (never sent)
       <textarea name="text" rows="4" maxlength="{{ text_max }}" required>{{ form.note }}</textarea></label>
-    <button type="submit">Add note</button>
+    <button type="submit" class="button">Add note</button>
   </form>
   {% if deletable %}
-    <form method="post" action="{% url 'system-admin-ticket-delete' ticket.id %}">
+    <form class="admin-form" method="post" action="{% url 'system-admin-ticket-delete' ticket.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ operations.delete }}">
       <p>Deleting removes the message, the sender's details and every note. It cannot be undone.</p>
-      <button type="submit">Delete spam</button>
+      <button type="submit" class="button danger">Delete spam</button>
     </form>
   {% endif %}
 {% endif %}
 <h2>History</h2>
+<div class="table-scroll">
 <table>
   <caption>Events recorded for this ticket, oldest first</caption>
   <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">By</th><th scope="col">Outcome</th></tr></thead>
@@ -93,3 +93,4 @@
     {% endfor %}
   </tbody>
 </table>
+</div>

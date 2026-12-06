@@ -191,7 +191,7 @@ def console(view):
                 request,
                 "Contact tickets",
                 format_html(
-                    "<h1>Contact tickets</h1><p>{}</p>",
+                    "<p>{}</p>",
                     "Tickets are not available while you have view-as access open. End it first.",
                 ),
                 status=403,
@@ -395,7 +395,12 @@ def _render_ticket(request, ticket_id, *, error="", status=200, form=None):
         },
         request=request,
     )
-    return _page(request, "Contact ticket", mark_safe(body), status=status)
+    return _page(
+        request,
+        f"Contact ticket {tickets.reference(str(ticket.pk))}",
+        mark_safe(body),
+        status=status,
+    )
 
 
 @never_cache

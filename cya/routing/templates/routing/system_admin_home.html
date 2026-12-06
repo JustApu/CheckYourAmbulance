@@ -1,39 +1,54 @@
-<h1>System administration</h1>
 <p>Signed in as {{ administrator.email }}.</p>
-{% if error %}
-  <p role="alert">The requested change was refused ({{ error }}).</p>
-{% endif %}
-<h2>Troubleshooting</h2>
-<p><a href="{% url 'system-admin-troubleshoot' %}">Troubleshooting access</a>: open scoped, read-only access to one agency.</p>
-<p><a href="{% url 'system-admin-agencies' %}">Agencies and domains</a></p>
-<h2>Contact messages</h2>
-<p><a href="{% url 'system-admin-tickets' %}">Contact tickets</a>: messages sent through the website's contact form.</p>
-<h2>System administrators</h2>
-<ul>
-  {% for entry in administrators %}
-    <li>
-      {{ entry.email }} — {% if entry.active %}Active{% else %}Inactive{% endif %}
-      {% if entry.active %}
-        <form method="post" action="{% url 'system-admin-deactivate' entry.id %}">
-          {% csrf_token %}
-          <input type="hidden" name="operation_id" value="{{ entry.operation_id }}">
-          <button type="submit">Deactivate</button>
-        </form>
-      {% endif %}
-    </li>
-  {% empty %}
-    <li>No system administrators.</li>
-  {% endfor %}
-</ul>
-<h2>Add a system administrator</h2>
-<form method="post" action="{% url 'system-admin-add' %}">
-  {% csrf_token %}
-  <label>Email <input type="email" name="email" maxlength="254" required></label>
-  <input type="hidden" name="operation_id" value="{{ operation_id }}">
-  <input type="hidden" name="administrator_id" value="{{ new_administrator_id }}">
-  <button type="submit">Add invitation</button>
-</form>
+{% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>The requested change was refused ({{ error }}).</p></div>{% endif %}
+<section class="admin-group" aria-labelledby="console-areas">
+  <h2 id="console-areas">Manage</h2>
+  <ul class="admin-cards">
+    <li><a href="{% url 'system-admin-agencies' %}" class="admin-card"><span class="admin-card-title">Agencies and domains</span> <span class="admin-card-text">Agencies, their sign-in domains and the host-alert relay</span></a></li>
+    <li><a href="{% url 'system-admin-troubleshoot' %}" class="admin-card"><span class="admin-card-title">Troubleshooting access</span> <span class="admin-card-text">Open scoped, read-only access to one agency</span></a></li>
+    <li><a href="{% url 'system-admin-tickets' %}" class="admin-card"><span class="admin-card-title">Contact tickets</span> <span class="admin-card-text">Messages sent through the website's contact form</span></a></li>
+  </ul>
+</section>
+<section class="admin-group" aria-labelledby="console-administrators">
+  <h2 id="console-administrators">System administrators</h2>
+  {% if administrators %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">System administrators</caption>
+      <thead><tr><th scope="col">Email</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+      {% for entry in administrators %}
+        <tr>
+          <td>{{ entry.email }}</td>
+          <td>{% if entry.active %}<span class="pill pill-ok">Active</span>{% else %}<span class="pill pill-neutral">Inactive</span>{% endif %}</td>
+          <td>{% if entry.active %}
+            <form class="console-inline-form" method="post" action="{% url 'system-admin-deactivate' entry.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ entry.operation_id }}">
+              <button type="submit" class="button danger">Deactivate<span class="visually-hidden"> {{ entry.email }}</span></button>
+            </form>
+          {% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {% include "shell/empty_state.html" with message="No system administrators." %}
+  {% endif %}
+</section>
+<section class="admin-group" aria-labelledby="console-add">
+  <h2 id="console-add">Add a system administrator</h2>
+  <form class="admin-form" method="post" action="{% url 'system-admin-add' %}">
+    {% csrf_token %}
+    <p><label for="console-add-email">Email</label><br>
+    <input id="console-add-email" type="email" name="email" maxlength="254" autocomplete="off" required></p>
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="administrator_id" value="{{ new_administrator_id }}">
+    <p><button type="submit" class="button primary">Add invitation</button></p>
+  </form>
+</section>
 <form method="post" action="{% url 'system-admin-sign-out' %}">
   {% csrf_token %}
-  <button type="submit">Sign out</button>
+  <button type="submit" class="button">Sign out of system administration</button>
 </form>

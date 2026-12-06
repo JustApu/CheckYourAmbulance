@@ -1,6 +1,5 @@
-{% load tz %}<h1>Troubleshooting access</h1>
-<p><a href="{% url 'system-admin-home' %}">Back to system administration</a></p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% load tz %}<p><a href="{% url 'system-admin-home' %}">Back to system administration</a></p>
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
 {% if access %}
 <h2>Your open access</h2>
 <dl>
@@ -25,14 +24,14 @@ of requests made. The user is not notified.</p>
 <p>The agency's administrators can see this access, its scope and its reason.</p>
 <form method="post" action="{% url 'system-admin-troubleshoot-end' access.id %}">
   {% csrf_token %}
-  <button type="submit">End access</button>
+  <button type="submit" class="button danger">End access</button>
 </form>
 {% else %}
 <h2>Open access</h2>
 <p>Access is read-only, limited to the scope you choose, and ends after {{ max_hours }} hours at
 the latest. Viewing as a user also ends when you sign out. The agency's administrators see who opened it, the scope and the reason.</p>
 {% if agencies %}
-<form method="post" action="{% url 'system-admin-troubleshoot-open' %}">
+<form class="admin-form" method="post" action="{% url 'system-admin-troubleshoot-open' %}">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <p><label for="troubleshoot-agency">Agency</label>
@@ -64,9 +63,9 @@ the latest. Viewing as a user also ends when you sign out. The agency's administ
   <p><label for="troubleshoot-reason">Reason</label>
   <span id="troubleshoot-reason-help">{{ reason_min }} to {{ reason_max }} characters. Do not enter patient information.</span>
   <textarea id="troubleshoot-reason" name="reason" minlength="{{ reason_min }}" maxlength="{{ reason_max }}" required aria-describedby="troubleshoot-reason-help">{{ form.reason }}</textarea></p>
-  <button type="submit">Open access</button>
+  <button type="submit" class="button primary">Open access</button>
 </form>
 {% else %}
-<p>No active agencies.</p>
+{% include "shell/empty_state.html" with message="No active agencies." %}
 {% endif %}
 {% endif %}

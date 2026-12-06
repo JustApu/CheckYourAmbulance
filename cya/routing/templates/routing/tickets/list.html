@@ -1,7 +1,7 @@
-<h1>Contact tickets</h1>
 <p><a href="{% url 'system-admin-home' %}">System administration</a></p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
 <p>{% if show == "open" %}Showing new and open tickets. <a href="{% url 'system-admin-tickets' %}">Show all tickets</a>{% else %}Showing all tickets. <a href="{% url 'system-admin-tickets' %}?show=open">Show only new and open tickets</a>{% endif %}</p>
+<div class="table-scroll">
 <table>
   <caption>Messages sent through the website's contact form, newest first</caption>
   <thead>
@@ -20,6 +20,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 <p>{% if paged %}<a href="{% url 'system-admin-tickets' %}{% if show == "open" %}?show=open{% endif %}">Newest tickets</a>{% endif %}
   {% if older %}<a href="{% url 'system-admin-tickets' %}?older={{ older }}{% if show == "open" %}&amp;show=open{% endif %}">Older tickets</a> (up to {{ limit }} a page){% endif %}</p>
 <h2>Retention periods</h2>
@@ -28,13 +29,13 @@
 <ul>
   {% for period in retention %}
     <li>
-      <form method="post" action="{% url 'system-admin-ticket-retention' %}">
+      <form class="admin-form" method="post" action="{% url 'system-admin-ticket-retention' %}">
         {% csrf_token %}
         <input type="hidden" name="classification" value="{{ period.key }}">
         <input type="hidden" name="operation_id" value="{{ period.operation_id }}">
         <label>{{ period.label }}
           <input type="number" name="months" min="1" max="{{ max_months }}" value="{{ period.months }}" required> months</label>
-        <button type="submit">Change</button>
+        <button type="submit" class="button">Change<span class="visually-hidden"> {{ period.label }}</span></button>
       </form>
     </li>
   {% endfor %}
