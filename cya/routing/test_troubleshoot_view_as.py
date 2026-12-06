@@ -246,14 +246,22 @@ class ViewAsEndingTests(ViewAsCase):
         self.assertEqual(event.new_snapshot["requests"], 0)
         self.assertIsNone(troubleshoot.check_view_as(access.pk, self.admin.pk))
 
-    def test_signing_out_ends_view_as_but_not_scoped_pages(self):
+    def test_signing_out_ends_view_as_and_scoped_pages(self):
         access = self.open_view_as()
         self.client.post("/system-admin/sign-out/")
         self.assertEqual(self.end_of(access).how, "SIGNED_OUT")
         other = make_admin()
         scoped = self.open("CONFIGURATION", administrator=other)
         troubleshoot.end_at_sign_out(other.pk)
-        self.assertIsNone(self.end_of(scoped))
+        self.assertEqual(self.end_of(scoped).how, "SIGNED_OUT")
+
+    def test_deactivating_the_administrator_ends_scoped_pages_too(self):
+        other = make_admin()
+        scoped = self.open("CONFIGURATION", administrator=other)
+        admin_lifecycle.deactivate_system_administrator(
+            other.pk, actor_id=self.admin.pk, operation_id=new_id()
+        )
+        self.assertEqual(self.end_of(scoped).how, "ADMIN_DEACTIVATED")
 
     def test_deactivating_the_administrator_ends_it_with_the_deactivator_as_actor(self):
         access = self.open_view_as()
