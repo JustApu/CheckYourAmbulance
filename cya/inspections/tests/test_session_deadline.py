@@ -276,6 +276,20 @@ class LongLimitTests(DeadlineCase):
         self.assertEqual(older, "limited")
         self.assertIn(self.session_id, [row["id"] for row in rows])
 
+    def test_the_older_note_shows_when_recent_rows_fill_the_list(self):
+        # Codex 2026-12-06 (7466847450): 20 recent ended rows stop the scan early; the user's
+        # session that ended over 14 days ago is still reported by the note.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        self.advance(hours=15 * 24)  # self.session_id ended at E and is past its deadline
+        other = self._published_checklist("Synthetic other")
+        for _ in range(MAX_SESSIONS):
+            self.end(self._open(other))
+        rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        self.assertNotIn(self.session_id, [row["id"] for row in rows])
+        self.assertIs(older, True)
+
     def _published_checklist(self, label):
         from cya.checklists import commands as checklist_commands
         from cya.checklists.models import ChecklistTemplate

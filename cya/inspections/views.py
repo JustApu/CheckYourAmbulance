@@ -232,6 +232,17 @@ def _session_rows(user, vehicle, instant):
             older = True
             continue
         kept.append((ended_at, _session_row(session, state, shown, True, resumable)))
+    if older is False:
+        # The scan may stop before it reaches an older session (Codex 2026-12-06). One that
+        # ended over RECENT_SESSION_DAYS ago has its latest moment before recent_from -
+        # INACTIVITY; the newest such session is read, and the note is shown only if it can no
+        # longer be resumed. One row is enough: R = opened_at + resume_limit_hours, at most 24 h
+        # (MAX_RESUME_LIMIT_HOURS, a database check), and opened_at <= latest, so for such a
+        # session R < instant - 14 d - 6 h + 24 h < instant. It and every older one are past
+        # their deadline; deadline_passed below is only a guard.
+        probe = own.filter(latest__lt=recent_from - INACTIVITY).first()
+        if probe is not None and deadline_passed(current_state(probe), instant):
+            older = True
     kept.sort(key=lambda pair: (pair[0], pair[1]["id"]), reverse=True)
     ended = [row for _ended_at, row in kept[: max(room, 0)]]
     # Shown newest opened first, as each row says when it was opened.
