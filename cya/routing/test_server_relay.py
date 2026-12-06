@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import tempfile
+import threading
 from io import StringIO
 from types import SimpleNamespace
 from unittest import mock
@@ -17,6 +18,7 @@ from unittest import mock
 from cryptography.fernet import Fernet
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connections
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -351,6 +353,60 @@ class ServerMailPageTests(RoutingAuditCleanup, TransactionTestCase):
             for value in ("operator@example.test", "deputy2@example.test", "smtp-relay"):
                 self.assertNotContains(response, value, status_code=403)
         self.assertEqual(ServerRelay.objects.using(ROUTING_ALIAS).get().revision, 1)
+
+    def test_opening_access_waits_while_the_page_reads_the_relay(self):
+        # Real lock contention: while console_read holds the administrator's row lock, a
+        # concurrent open_access blocks until the read's transaction ends.
+        server_relay_views.save(self.request("/system-admin/server-mail/save/", self.form()))
+        agency_id = str(make_agency().pk)
+        reading, release, opened = threading.Event(), threading.Event(), threading.Event()
+        results, errors = {}, []
+        real = server_relay.current
+
+        def held_read():
+            reading.set()
+            release.wait(30)
+            return real()
+
+        def page():
+            try:
+                with mock.patch.object(server_relay, "current", side_effect=held_read):
+                    results["page"] = server_relay_views.home(
+                        self.request("/system-admin/server-mail/")
+                    )
+            except Exception as exc:  # reported below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        def open_access():
+            try:
+                reading.wait(30)
+                troubleshoot.open_access(
+                    administrator_id=str(self.admin.pk),
+                    agency_id=agency_id,
+                    scope_kind=TroubleshootAccess.CONFIGURATION,
+                    scope_ids=[],
+                    reason=REASON,
+                    operation_id=new_id(),
+                )
+                opened.set()
+            except Exception as exc:  # reported below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        threads = [threading.Thread(target=page), threading.Thread(target=open_access)]
+        for thread in threads:
+            thread.start()
+        self.assertTrue(reading.wait(30))
+        self.assertFalse(opened.wait(1.5), "access opened while the page held the lock")
+        release.set()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(errors, [])
+        self.assertTrue(opened.is_set())
+        self.assertContains(results["page"], "operator@example.test")
 
     def test_the_test_button_reports_a_safe_result(self):
         server_relay_views.save(self.request("/system-admin/server-mail/save/", self.form()))
