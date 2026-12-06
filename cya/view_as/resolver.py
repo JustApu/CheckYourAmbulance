@@ -184,6 +184,18 @@ async def _refuse_socket(receive, send, code):
         await send({"type": "websocket.close", "code": code})
 
 
+def _socket_route_name(scope):
+    """The matched WebSocket route's view-as name, never its path or query string."""
+    from cya.live_updates.routing import websocket_urlpatterns
+
+    path = scope.get("path", "").lstrip("/")
+    for pattern in websocket_urlpatterns:
+        if pattern.pattern.match(path) is not None:
+            name = getattr(pattern.callback, "cya_view_as_route_name", None) or pattern.name
+            return str(name)[:200] if name else None
+    return None
+
+
 class ViewAsASGIResolver:
     """Bind a WebSocket to the administrator's open view-as access (TEN-15, #417).
 
@@ -220,4 +232,8 @@ class ViewAsASGIResolver:
         bound["cya_view_as_context"] = context
         bound["cya_view_as_groups"] = groups
         bound["cya_view_as_expires_at"] = access.expires_at
+        # The audit frame is bound on this scope, before the router adds url_route (#417).
+        route = _socket_route_name(scope)
+        if route:
+            bound["cya_view_as_route_name"] = route
         return await self.app(bound, receive, send)

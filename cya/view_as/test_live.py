@@ -36,6 +36,7 @@ from cya.routing.test_troubleshoot_scope import make_admin
 from cya.routing.test_troubleshoot_view_as import ViewAsCase, grant_crew
 from cya.testing.agency import TEST_AGENCY_ID
 from cya.view_as import closing
+from cya.view_as.context import bind, route_name
 from cya.view_as.middleware import ViewAsASGIMiddleware
 from cya.view_as.resolver import ViewAsASGIResolver
 
@@ -115,6 +116,39 @@ class ViewAsLiveTests(ViewAsCase):
 
         # The administrator's session names no agency user: not a member, so refused.
         self.assertEqual(asyncio.run(scenario())["type"], "websocket.close")
+
+    def test_the_socket_audit_frame_carries_the_route_name_only(self):
+        # #417: audits name the WebSocket route, never its path or query string.
+        self.open_view_as()
+        seen = {}
+
+        async def capture(scope, _receive, send):
+            seen.update(scope)
+            await send({"type": "websocket.close", "code": 1000})
+
+        async def scenario():
+            cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+            socket = ApplicationCommunicator(
+                SessionMiddlewareStack(ViewAsASGIResolver(capture)),
+                {
+                    "type": "websocket",
+                    "path": f"/ws/v1/vehicles/{self.vehicle.pk}/live/",
+                    "headers": [
+                        (b"host", b"testserver"),
+                        (b"cookie", f"{settings.SESSION_COOKIE_NAME}={cookie}".encode()),
+                    ],
+                    "query_string": f"session={uuid.uuid4()}".encode(),
+                    "subprotocols": [],
+                },
+            )
+            await socket.send_input({"type": "websocket.connect"})
+            return await socket.receive_output(timeout=5)
+
+        asyncio.run(scenario())
+        self.assertEqual(seen["cya_view_as_route_name"], "vehicle-live-updates")
+        self.assertNotIn("url_route", seen)  # bound before the router adds it
+        with bind(seen["cya_view_as_context"], scope=seen) as frame:
+            self.assertEqual(route_name(frame), "vehicle-live-updates")
 
     def test_a_vehicle_the_target_cannot_read_is_refused(self):
         # TEN-15: a bound connection joins only groups the target's own connection could join.
