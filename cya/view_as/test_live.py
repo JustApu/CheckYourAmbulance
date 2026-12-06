@@ -32,7 +32,7 @@ from cya.live_updates.groups import session_group, vehicle_group
 from cya.live_updates.routing import websocket_urlpatterns
 from cya.routing import admin_lifecycle, troubleshoot, troubleshoot_read
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import Agency
+from cya.routing.models import Agency, RoutingAuditEvent
 from cya.routing.test_troubleshoot_scope import make_admin
 from cya.routing.test_troubleshoot_view_as import ViewAsCase, grant_crew
 from cya.testing.agency import TEST_AGENCY_ID
@@ -477,6 +477,30 @@ class ViewAsLiveTests(ViewAsCase):
         with mock.patch.object(consumer_module, "view_as_access", stalling):
             self.run_socket(recheck_then_end, wait=0.8)
         self.assertGreaterEqual(len(calls), 2)  # the recheck did start, and stalled
+
+    def test_a_client_message_is_refused_and_recorded(self):
+        # TEN-15: any message the client sends is refused, and recorded as a denied action of
+        # the administrator with the access id, the route name and a refusal code (#433).
+        access = self.open_view_as()
+
+        async def scenario():
+            socket = self.communicator()
+            await socket.send_input({"type": "websocket.connect"})
+            self.assertEqual((await socket.receive_output(timeout=5))["type"], "websocket.accept")
+            await socket.receive_output(timeout=5)  # connection.ready
+            await socket.send_input({"type": "websocket.receive", "text": '{"type":"ping"}'})
+            closed = await socket.receive_output(timeout=5)
+            await socket.wait(timeout=5)
+            return closed
+
+        self.assertEqual(asyncio.run(scenario()), CLOSED)
+        (event,) = RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(
+            action="VIEW_AS_DENIED", target_id=access.pk
+        )
+        self.assertEqual(event.reason_code, "CLIENT_MESSAGE")
+        self.assertEqual(event.new_snapshot["route_name"], "vehicle-live-updates")
+        self.assertEqual(event.new_snapshot["method"], "WEBSOCKET")
+        self.assertEqual(str(event.agency_id), str(TEST_AGENCY_ID))
 
     @override_settings(CYA_VIEW_AS_LIVE_RECHECK_SECONDS=1)
     def test_a_lost_recheck_message_still_closes_within_the_recheck_interval(self):

@@ -296,6 +296,21 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
                 return
 
     async def receive(self, text_data=None, bytes_data=None):
+        if getattr(self, "view_as", None) is not None:
+            # TEN-15: a client message is refused and recorded as a denied action of the
+            # administrator (#433). The view-as watcher writes the VIEW_AS_DENIED record, then
+            # closes the connection (4403, or 1011 if the record cannot be written).
+            from cya.view_as.context import ViewAsAuditUnavailable, ViewAsRefused, refuse
+
+            try:
+                refuse("CLIENT_MESSAGE")
+            except ViewAsRefused:
+                return
+            except ViewAsAuditUnavailable:
+                await self.close(code=1011)
+                return
+            await self.close(code=4403)  # not bound to a frame: refuse without a record
+            return
         if (
             text_data is not None
             and len(text_data.encode("utf-8")) > settings.CYA_LIVE_MAX_MESSAGE_BYTES
