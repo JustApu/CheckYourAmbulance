@@ -18,30 +18,57 @@ from cya.view_as.routes import route_is_readable
 
 
 class ReadOnlySession(Mapping):
-    """Expose session reads while refusing every SessionBase mutation method."""
+    """Expose session reads; refuse everything else, the backing session included (TEN-15).
 
-    _MUTATORS = frozenset(
+    Only the reads in _READS reach the backing session. Every other attribute, private names
+    included, is refused as SESSION_WRITE, so a view cannot reach the real session object and
+    save it before the middleware restores it (#433 Codex finding on _session). Mapping reads
+    (get, keys, values, items, membership) go through __getitem__, which returns copies.
+    """
+
+    __slots__ = ("_ReadOnlySession__backing",)
+
+    _READS = frozenset(
         {
-            "__delitem__",
-            "__setitem__",
-            "clear",
-            "cycle_key",
-            "delete",
-            "flush",
-            "pop",
-            "popitem",
-            "save",
-            "set_expiry",
-            "setdefault",
-            "update",
+            "accessed",
+            "modified",
+            "session_key",
+            "is_empty",
+            "get_expiry_age",
+            "get_expiry_date",
+            "get_expire_at_browser_close",
+            "test_cookie_worked",
+            "aget_expiry_age",
+            "aget_expiry_date",
+            "aget_expire_at_browser_close",
+            "atest_cookie_worked",
         }
     )
+    _MAPPING = frozenset({"get", "keys", "values", "items", "aget", "akeys", "avalues", "aitems"})
 
     def __init__(self, session):
-        object.__setattr__(self, "_session", session)
+        object.__setattr__(self, "_ReadOnlySession__backing", session)
+
+    def __getattribute__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            return object.__getattribute__(self, name)
+        if name in ReadOnlySession._MAPPING or name in ("_READS", "_MAPPING"):
+            return object.__getattribute__(self, name)
+        if name in ReadOnlySession._READS:
+            return getattr(_backing(self), name)
+        refuse("SESSION_WRITE")
+        raise AttributeError(name)  # outside a view-as frame refuse() does not raise
+
+    def __setattr__(self, _name, _value):
+        refuse("SESSION_WRITE")
+        raise AttributeError(_name)
+
+    def __delattr__(self, _name):
+        refuse("SESSION_WRITE")
+        raise AttributeError(_name)
 
     def __getitem__(self, key):
-        return deepcopy(self._session[key])
+        return deepcopy(_backing(self)[key])
 
     def __setitem__(self, _key, _value):
         refuse("SESSION_WRITE")
@@ -50,25 +77,29 @@ class ReadOnlySession(Mapping):
         refuse("SESSION_WRITE")
 
     def __iter__(self):
-        return iter(self._session)
+        return iter(list(_backing(self)))
 
     def __len__(self):
-        return len(self._session)
+        return len(_backing(self))
 
     def get(self, key, default=None):
-        return deepcopy(self._session.get(key, default))
+        return deepcopy(_backing(self).get(key, default))
 
-    def __getattr__(self, name):
-        if name in self._MUTATORS:
-            return lambda *args, **kwargs: refuse("SESSION_WRITE")
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return getattr(self._session, name)
+    async def aget(self, key, default=None):
+        return self.get(key, default)
 
-    def __setattr__(self, name, _value):
-        if name.startswith("_"):
-            raise AttributeError(name)
-        refuse("SESSION_WRITE")
+    async def akeys(self):
+        return list(self.keys())
+
+    async def avalues(self):
+        return list(self.values())
+
+    async def aitems(self):
+        return list(self.items())
+
+
+def _backing(wrapper):
+    return object.__getattribute__(wrapper, "_ReadOnlySession__backing")
 
 
 def _outcome(status, denied):

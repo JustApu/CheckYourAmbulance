@@ -106,6 +106,44 @@ class ViewAsMiddlewareTests(SimpleTestCase):
             ["SESSION_WRITE", "SESSION_WRITE"],
         )
 
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_the_backing_session_cannot_be_reached(self, _atomic, record_change):
+        # #433 Codex finding: the wrapper's backing session was reachable as _session, so a
+        # view could change it and save() it before the middleware restored it.
+        from cya.view_as.middleware import ReadOnlySession
+
+        with bind(context()):
+            session = ReadOnlySession(Session({"existing": "value"}))
+            for name in ("_session", "_ReadOnlySession__backing", "asave", "aset", "create"):
+                with self.subTest(name=name), self.assertRaises(ViewAsRefused):
+                    getattr(session, name)
+            with self.assertRaises(AttributeError):
+                _ = session.__dict__
+            self.assertEqual(session.get("existing"), "value")
+            self.assertEqual(dict(session.items()), {"existing": "value"})
+            self.assertFalse(session.modified)
+
+    @mock.patch("cya.routing.audit.record_change")
+    @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
+    def test_a_view_cannot_save_the_backing_session(self, _atomic, record_change):
+        request = self.request()
+        backing = request.session
+        backing.save = mock.Mock()
+
+        def application(current_request):
+            real = current_request.session._session
+            real["target-preference"] = "changed"
+            real.save()
+            return HttpResponse("page")
+
+        response = ViewAsMiddleware(application)(request)
+
+        self.assertEqual(response.status_code, 403)
+        backing.save.assert_not_called()
+        self.assertEqual(request.session, {"existing": "value"})
+        self.assertEqual(record_change.call_args.kwargs["reason_code"], "SESSION_WRITE")
+
     @mock.patch("django.urls.resolve", return_value=SimpleNamespace(view_name="admin:overview"))
     @mock.patch("cya.routing.audit.record_change")
     @mock.patch("django.db.transaction.atomic", return_value=nullcontext())
