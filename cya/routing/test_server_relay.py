@@ -241,10 +241,10 @@ class ServerMailPageTests(RoutingAuditCleanup, TransactionTestCase):
         request.cya_system_admin = self.admin
         return request
 
-    def form(self, **extra):
+    def form(self, operation_id=None, **extra):
         values = settings_for(**extra)
         return {
-            "operation_id": new_id(),
+            "operation_id": operation_id or new_id(),
             "base_revision": "0",
             "host": values["host"],
             "port": str(values["port"]),
