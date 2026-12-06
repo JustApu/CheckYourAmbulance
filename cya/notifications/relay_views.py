@@ -1,9 +1,13 @@
-"""Outgoing-mail relay settings page (SPEC 4.2.0 DEP-13, AC-38; issue #8).
+"""Outgoing-mail relay settings page (SPEC DEP-13, AC-38; issues #8 and #445).
+
+The agency's own relay, for its notification email only. It has no alert recipients: host alerts
+use the server relay set in the system-administration console (SPEC 13.0.0).
 
 Administrators only (configure_schedules_thresholds_notifications); anyone else gets 403 and an
 audited denial, and the command refuses a direct post the same way. The password is write-only:
 the form never contains it, and leaving the field blank keeps the stored one. "Send test email"
-records an audited request, then sends through the saved relay and reports a fixed safe code.
+records an audited request, then sends through the saved relay to the Administrator who asked,
+and reports a fixed safe code.
 "Email not sent" lists notification email that gave up; "Try again" (audited) sends it again on
 the next delivery run (SPEC 13 NOT-4; issue #224).
 """
@@ -35,7 +39,7 @@ logger = logging.getLogger(__name__)
 DENIAL = "CONFIGURE_NOTIFICATIONS"
 SAVED = {"saved": "Relay settings saved."}
 TEST_RESULTS = {
-    "SENT": "Test email sent to every operator and deputy address. Check that it arrived.",
+    "SENT": "Test email sent to your email address. Check that it arrived.",
     "CONNECT_FAILED": "The relay could not be reached. Check the host and port.",
     "TLS_FAILED": "The relay did not accept an encrypted connection. Check the TLS setting.",
     "AUTH_FAILED": "The relay refused the username or password.",
@@ -85,8 +89,6 @@ def _form_from(relay):
         "auth_mode": relay.auth_mode,
         "username": relay.username,
         "sender": relay.sender,
-        "operator": "\n".join(relay.operator_addresses),
-        "deputy": "\n".join(relay.deputy_addresses),
     }
 
 
@@ -110,7 +112,6 @@ def _page(request, user, *, status=200, errors=None, form=None, test_result=None
         "errors": errors or [],
         "saved": SAVED.get(request.GET.get("saved", "")),
         "test_result": test_result,
-        "max_recipients": relay_rules.MAX_RECIPIENTS,
     }
     return render(request, "notifications/mail_relay.html", context, status=status)
 
@@ -159,8 +160,6 @@ def mail_relay(request):
             "auth_mode",
             "username",
             "sender",
-            "operator",
-            "deputy",
         )
     }
 
@@ -187,7 +186,11 @@ def mail_relay(request):
         relay = MailRelay.objects.filter(
             organization_id=user.organization_id, revision=result.body["revision"]
         ).first()
-        code = relay_rules.send_test(relay) if relay is not None else "CHANGED"
+        code = (
+            relay_rules.send_test(relay, [user.email], relay_rules.AGENCY_TEST_BODY)
+            if relay is not None
+            else "CHANGED"
+        )
         logger.info("mail relay test: %s", code)
         return _page(request, user, test_result={"ok": code == "SENT", "text": TEST_RESULTS[code]})
     try:
@@ -206,8 +209,6 @@ def mail_relay(request):
             username=form["username"],
             password=password or None,
             sender=form["sender"],
-            operator_addresses=form["operator"],
-            deputy_addresses=form["deputy"],
             base_revision=base_revision,
             **ids,
         ),

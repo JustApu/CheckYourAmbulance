@@ -7,7 +7,7 @@
 
 <div class="kit-library">
 <p><a href="{% url 'administration' %}">Administration</a> · Outgoing mail</p>
-<p>The relay this server sends email through: operations alerts to the operator and deputy, and email notifications. The connection must be encrypted.</p>
+<p>The relay this agency's notification email is sent through. Without one, email is sent through this server's own mail service. The connection must be encrypted. Alerts about the server itself are set by system administrators, not here.</p>
 
 <h2 id="relay-heading">Relay settings</h2>
 <form method="post" action="{% url 'mail-relay' %}" class="admin-form" aria-labelledby="relay-heading" autocomplete="off">
@@ -29,14 +29,12 @@
   <p><label for="relay-password">Password</label><br><input id="relay-password" name="password" type="password" maxlength="1024" autocomplete="new-password" aria-describedby="relay-password-help">
   <span id="relay-password-help" class="hint">{% if password_set %}A password is saved and is never shown. Leave this blank to keep it.{% else %}No password is saved.{% endif %}</span></p>
   <p><label for="relay-sender">Sender address</label><br><input id="relay-sender" name="sender" type="email" value="{{ form.sender }}" maxlength="254" required></p>
-  <p><label for="relay-operator">Operator addresses (one per line, at most {{ max_recipients }})</label><br><textarea id="relay-operator" name="operator" rows="3" required>{{ form.operator }}</textarea></p>
-  <p><label for="relay-deputy">Deputy addresses (one per line, at most {{ max_recipients }})</label><br><textarea id="relay-deputy" name="deputy" rows="3" required>{{ form.deputy }}</textarea></p>
   <p><button type="submit" class="button">Save</button></p>
 </form>
 
 {% if relay %}
 <h2 id="test-heading">Test</h2>
-<p>Sends one message through the saved relay to every operator and deputy address.</p>
+<p>Sends one message through the saved relay to your own email address.</p>
 <form method="post" action="{% url 'mail-relay' %}" aria-labelledby="test-heading">
   {% csrf_token %}
   <input type="hidden" name="stage" value="test">

@@ -3,11 +3,10 @@
 import ipaddress
 import secrets
 import uuid
-from contextlib import contextmanager
 
 import dns.exception
 import dns.resolver
-from django.db import IntegrityError, connections, transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -16,7 +15,6 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
     AgencyDomain,
-    HostAlertRelayAgency,
     RoutingAuditEvent,
     SystemAdministrator,
 )
@@ -26,22 +24,6 @@ TXT_PREFIX = "cya-verification="
 
 class DomainChangeRefused(ValueError):
     """A domain change is not permitted; args[0] is a safe reason code."""
-
-
-@contextmanager
-def _host_relay_lock():
-    connection = connections[ROUTING_ALIAS]
-    name = "cya:host-alert-relay"
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT GET_LOCK(%s, %s)", [name, 10])
-        acquired = cursor.fetchone()[0]
-    if acquired != 1:
-        raise DomainChangeRefused("host_relay_change_busy")
-    try:
-        yield
-    finally:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
 
 
 def normalize_domain(value):
@@ -333,50 +315,6 @@ def remove_domain(domain_id, *, actor_id, operation_id):
             )
         except OperationConflict:
             raise DomainChangeRefused("operation_id_conflict") from None
-
-
-def set_host_alert_relay_agency(agency_id, *, actor_id, operation_id):
-    """Select which agency supplies the host-alert relay (TEN-2, DEP-13)."""
-    agency_id = _canonical_uuid(agency_id)
-    operation_id = _canonical_uuid(operation_id)
-    if agency_id is None or operation_id is None:
-        raise DomainChangeRefused("invalid_operation")
-    with _host_relay_lock(), transaction.atomic(using=ROUTING_ALIAS):
-        actor_id = _active_actor(actor_id)
-        agency = (
-            Agency.objects.using(ROUTING_ALIAS)
-            .select_for_update()
-            .filter(pk=agency_id, state=Agency.ACTIVE)
-            .first()
-        )
-        if agency is None:
-            raise DomainChangeRefused("agency_not_active")
-        selection = HostAlertRelayAgency.objects.using(ROUTING_ALIAS).select_for_update().first()
-        prior = {"agency_id": str(selection.agency_id)} if selection else None
-        new = {"agency_id": agency_id}
-
-        def apply():
-            if selection is None:
-                HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency_id=agency_id)
-            else:
-                selection.agency_id = agency_id
-                selection.save(update_fields=("agency",), using=ROUTING_ALIAS)
-
-        try:
-            with transaction.atomic(using=ROUTING_ALIAS):
-                record_change(
-                    operation_id=operation_id,
-                    actor=RoutingActor.system_admin(actor_id),
-                    action="HOST_ALERT_RELAY_AGENCY_CHANGED",
-                    target=("host_alert_relay_agency", agency_id),
-                    prior=prior,
-                    new=new,
-                    apply=apply,
-                    agency=agency_id,
-                )
-        except OperationConflict:
-            raise DomainChangeRefused("operation_id_conflict") from None
-        return HostAlertRelayAgency.objects.using(ROUTING_ALIAS).get(pk=1)
 
 
 def verified_agency_for_domain(domain):

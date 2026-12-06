@@ -287,12 +287,17 @@ AUTH_MODES = ("PASSWORD", "IP")
 
 
 class MailRelay(models.Model):
-    """The organization's outgoing-mail relay and operations-alert recipients (DEP-13, issue #8).
+    """The organization's outgoing-mail relay for its notification email (DEP-13, issue #8).
 
     One row per organization, set by an Administrator through an audited command. The password,
     when the relay uses one, is stored only as Fernet ciphertext under the key from the root-owned
     secrets file (DEP-10 exception); it is never shown back. With IP authentication nothing is
-    stored for it. Recipient addresses are configuration, never repository content (DEP-3).
+    stored for it.
+
+    operator_addresses and deputy_addresses are no longer used: since SPEC 13.0.0 (#445) host
+    alerts use the server relay and its recipients in the routing database, and routing migration
+    0013 copied the designated organization's addresses there. Nothing reads or writes these
+    columns now; a later release drops them.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)

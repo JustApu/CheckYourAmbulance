@@ -1,0 +1,43 @@
+<h1>Server mail</h1>
+<p><a href="{% url 'system-admin-home' %}">System administration</a> · Server mail</p>
+{% if saved %}<p role="status">Server relay saved.</p>{% endif %}
+{% if errors %}<div role="alert"><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+{% if test_result %}<p role="status" id="test-result">{{ test_result.text }}</p>{% endif %}
+<p>Host alerts about this server are sent through the server relay to the operator and deputy addresses below. Each agency's own relay, on its Outgoing mail page, is used only for that agency's notification email. The connection must be encrypted.</p>
+{% if not relay %}<p>No server relay is saved yet, so host alerts cannot be sent.</p>{% endif %}
+
+<h2 id="relay-heading">Server relay</h2>
+<form method="post" action="{% url 'system-admin-server-mail-save' %}" aria-labelledby="relay-heading" autocomplete="off">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="base_revision" value="{{ revision }}">
+  <p><label for="relay-host">Relay host</label><br><input id="relay-host" name="host" value="{{ form.host }}" maxlength="253" required></p>
+  <p><label for="relay-port">Port</label><br><input id="relay-port" name="port" value="{{ form.port }}" inputmode="numeric" pattern="[0-9]*" size="6" required></p>
+  <fieldset><legend>Encryption</legend>
+    <div><label><input type="radio" name="tls_mode" value="STARTTLS"{% if form.tls_mode != "TLS" %} checked{% endif %}> STARTTLS (usually port 587)</label></div>
+    <div><label><input type="radio" name="tls_mode" value="TLS"{% if form.tls_mode == "TLS" %} checked{% endif %}> TLS from the start (usually port 465)</label></div>
+  </fieldset>
+  <fieldset><legend>How the relay recognizes this server</legend>
+    <div><label><input type="radio" name="auth_mode" value="PASSWORD"{% if form.auth_mode != "IP" %} checked{% endif %}> Username and password</label></div>
+    <div><label><input type="radio" name="auth_mode" value="IP"{% if form.auth_mode == "IP" %} checked{% endif %}> This server's IP address (no login; the relay must allow it)</label></div>
+  </fieldset>
+  <p><label for="relay-username">Username (for username and password)</label><br><input id="relay-username" name="username" value="{{ form.username }}" maxlength="254" autocomplete="off"></p>
+  <p><label for="relay-password">Password</label><br><input id="relay-password" name="password" type="password" maxlength="1024" autocomplete="new-password" aria-describedby="relay-password-help">
+  <span id="relay-password-help">{% if password_set %}A password is saved and is never shown. Leave this blank to keep it.{% else %}No password is saved.{% endif %}</span></p>
+  <p><label for="relay-sender">Sender address</label><br><input id="relay-sender" name="sender" type="email" value="{{ form.sender }}" maxlength="254" required></p>
+  <h2 id="recipients-heading">Alert recipients</h2>
+  <p><label for="relay-operator">Operator addresses (one per line, at most {{ max_recipients }})</label><br><textarea id="relay-operator" name="operator" rows="3" required>{{ form.operator }}</textarea></p>
+  <p><label for="relay-deputy">Deputy addresses (one per line, at most {{ max_recipients }})</label><br><textarea id="relay-deputy" name="deputy" rows="3" required aria-describedby="relay-deputy-help">{{ form.deputy }}</textarea>
+  <span id="relay-deputy-help">Until a human deputy is appointed, the synthetic deputy mailbox is the deputy address. It is not a human deputy.</span></p>
+  <p><button type="submit">Save</button></p>
+</form>
+
+{% if relay %}
+<h2 id="test-heading">Test</h2>
+<p>Sends one message through the saved server relay to every operator and deputy address.</p>
+<form method="post" action="{% url 'system-admin-server-mail-test' %}" aria-labelledby="test-heading">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ test_operation_id }}">
+  <p><button type="submit">Send test email</button></p>
+</form>
+{% endif %}

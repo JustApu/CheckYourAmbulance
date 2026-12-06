@@ -293,13 +293,13 @@ def configure_mail_relay(
     username,
     password,
     sender,
-    operator_addresses,
-    deputy_addresses,
     base_revision=None,
     **context,
 ):
     """Administrator sets the organization's outgoing-mail relay (SPEC DEP-13, issue #8).
 
+    The relay serves only this agency's notification email. It has no alert recipients: host
+    alerts use the server relay set in the system-administration console (SPEC 13.0.0, #445).
     password=None keeps the stored password; a string replaces it. With IP authentication any
     stored password is dropped. The audit snapshots record that a password is set, never it.
     base_revision refuses a save over a change made since the page was shown.
@@ -307,15 +307,13 @@ def configure_mail_relay(
     from cya.notifications import relay as rules_relay
     from cya.notifications.models import MailRelay
 
-    values = rules_relay.validate(
+    values = rules_relay.validate_connection(
         host=host,
         port=port,
         tls_mode=tls_mode,
         auth_mode=auth_mode,
         username=username,
         sender=sender,
-        operator=operator_addresses,
-        deputy=deputy_addresses,
     )
     if password is not None and not isinstance(password, str):
         raise rules_relay.RelayError("the password is not valid")
@@ -341,7 +339,7 @@ def configure_mail_relay(
             stored = row.password_ciphertext if row else ""
         if values["auth_mode"] == "PASSWORD" and not stored:
             raise rules_relay.RelayError("enter the relay password")
-        prior = rules_relay.snapshot(row)
+        prior = rules_relay.snapshot(row, recipients=False)
         revision = (row.revision + 1) if row else 1
 
         def apply(receipt, current):
@@ -357,7 +355,7 @@ def configure_mail_relay(
             target_type="ORGANIZATION",
             target_id=org,
             prior_snapshot=prior,
-            new_snapshot=rules_relay.snapshot(after),
+            new_snapshot=rules_relay.snapshot(after, recipients=False),
         )
 
     return _execute(

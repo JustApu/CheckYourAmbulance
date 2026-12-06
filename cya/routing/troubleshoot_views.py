@@ -413,8 +413,6 @@ def _configuration_sections(agency_id):
                 ("username", "Username"),
                 ("password_set", "Password set"),
                 ("sender", "Sender"),
-                ("operator_addresses", "Operator addresses"),
-                ("deputy_addresses", "Deputy addresses"),
                 ("revision", "Revision"),
             ],
             data["mail_relay"],

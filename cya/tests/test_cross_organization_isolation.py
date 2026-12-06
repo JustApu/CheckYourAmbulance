@@ -19,7 +19,6 @@ import tempfile
 import time
 from datetime import timedelta
 from io import StringIO
-from unittest import mock
 from uuid import uuid4
 
 from django.apps import apps
@@ -38,9 +37,8 @@ from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
-from cya.routing import names
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import Agency, HostAlertRelayAgency
+from cya.routing.models import ServerRelay
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import real_collaborator_settings
 
@@ -620,64 +618,52 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         self.assert_rows_unchanged(before)
 
     @override_settings(CYA_MAIL_RELAY_KEY=RELAY_KEY, CYA_NOTIFICATION_SENDER="")
-    def test_the_relay_export_for_one_agency_never_carries_anothers_relay(self):
-        """export_mail_relay writes the selected agency's relay only, or nothing."""
+    def test_the_relay_export_never_carries_an_agencys_relay(self):
+        """export_mail_relay writes the server relay only, never an agency's (SPEC 13.0.0)."""
         from cya.notifications.commands import configure_mail_relay
+        from cya.notifications.relay import encrypt_password
         from cya.notifications.tests.test_mail_relay import settings_for
 
         other, actor = str(self.foreign_user.organization_id), str(self.foreign_user.pk)
-        Agency.objects.using(ROUTING_ALIAS).create(
-            id=str(self.org.pk),
-            name="Synthetic relay agency A",
-            database_name=names.database_name(self.org.pk),
-            applied_migrations=[],
+        configure_mail_relay(
+            **settings_for(host="relay-a.example.test", username="agency-a-relay"),
+            organization_id=str(self.org.pk),
+            actor_id=str(self.admin.pk),
+            **ids(),
         )
-        Agency.objects.using(ROUTING_ALIAS).create(
-            id=other,
-            name="Synthetic relay agency B",
-            database_name=names.database_name(other),
-            applied_migrations=[],
+        configure_mail_relay(
+            **settings_for(host="relay-b.example.test", username="agency-b-relay"),
+            organization_id=other,
+            actor_id=actor,
+            **ids(),
         )
         with tempfile.TemporaryDirectory() as directory:
             output = os.path.join(directory, "relay.json")
-            with self.assertRaisesRegex(
-                CommandError, "no host-alert relay organization is designated"
-            ):
-                call_command(
-                    "export_mail_relay", organization=other, output=output, stdout=StringIO()
-                )
-            self.assertFalse(os.path.exists(output), "nothing is written for B")
-            configure_mail_relay(
-                **settings_for(host="relay-a.example.test", username="agency-a-relay"),
-                organization_id=str(self.org.pk),
-                actor_id=str(self.admin.pk),
-                **ids(),
+            with self.assertRaisesRegex(CommandError, "no server relay is set"):
+                call_command("export_mail_relay", output=output, stdout=StringIO())
+            self.assertFalse(os.path.exists(output), "no agency relay stands in for it")
+            ServerRelay.objects.using(ROUTING_ALIAS).create(
+                id=1,
+                host="server-relay.example.test",
+                port=587,
+                tls_mode="STARTTLS",
+                auth_mode="PASSWORD",
+                username="server-relay-user",
+                password_ciphertext=encrypt_password("synthetic-server-password"),
+                sender="alerts@example.test",
+                operator_addresses=["operator@example.test"],
+                deputy_addresses=["deputy@example.test"],
             )
-            with self.assertRaisesRegex(
-                CommandError, "no host-alert relay organization is designated"
-            ):
-                call_command(
-                    "export_mail_relay", organization=other, output=output, stdout=StringIO()
-                )
-            self.assertFalse(os.path.exists(output), "A's relay is not B's")
-            configure_mail_relay(
-                **settings_for(host="relay-b.example.test", username="agency-b-relay"),
-                organization_id=other,
-                actor_id=actor,
-                **ids(),
-            )
-            HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency_id=other)
-            with (
-                mock.patch("cya.notifications.management.commands.export_mail_relay.use_agency"),
-                mock.patch(
-                    "cya.notifications.management.commands.export_mail_relay.require_current_schema"
-                ),
-            ):
-                call_command(
-                    "export_mail_relay", organization=other, output=output, stdout=StringIO()
-                )
+            call_command("export_mail_relay", output=output, stdout=StringIO())
             with open(output) as handle:
                 written = handle.read()
-        self.assertIn("relay-b.example.test", written)
-        for marker in ("relay-a.example.test", "agency-a-relay", str(self.org.pk)):
+        self.assertIn("server-relay.example.test", written)
+        for marker in (
+            "relay-a.example.test",
+            "agency-a-relay",
+            "relay-b.example.test",
+            "agency-b-relay",
+            str(self.org.pk),
+            other,
+        ):
             self.assertNotIn(marker, written)
