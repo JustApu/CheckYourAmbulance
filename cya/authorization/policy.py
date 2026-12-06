@@ -64,6 +64,10 @@ POLICY = MappingProxyType(
         "approve_stock_deviation": ("deny", "allow", "deny", "allow"),
         "approve_early_deviation_termination": ("deny", "allow", "deny", "allow"),
         "manage_users_roles": ("deny", "deny", "deny", "allow"),
+        # SPEC 9.0.0 3.3, TEN-6 (issue #365): accounts on the agency's verified domains, and the
+        # agency's auto-enrollment setting.
+        "create_import_user_accounts": ("deny", "deny", "deny", "allow"),
+        "set_auto_enrollment": ("deny", "deny", "deny", "allow"),
         "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "allow"),
         "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "allow"),
         "export_saved_filters": ("role_controlled",) * 4,

@@ -37,6 +37,7 @@ URL_ROUTE_NAMES = frozenset(
         "vehicle-crew",
         "administration",
         "administration-roles",
+        "administration-accounts",
         "administration-role-history",
         "mail-relay",
         "system-administrator-access",

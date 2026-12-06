@@ -58,6 +58,38 @@ class RuntimeGrantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_runtime_grants(self.good[:2], database="cya")
 
+    def test_organization_allows_only_the_auto_enrollment_column_update(self):
+        # Issue #365: Administrators turn auto-enrollment on or off; nothing else on the row.
+        for line in (
+            "GRANT SELECT, UPDATE (`auto_enroll`) ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT SELECT, UPDATE (auto_enroll) ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT SELECT ON `cya`.`organization` TO 'runtime'@'%'",
+        ):
+            with self.subTest(line=line):
+                validate_runtime_grants(self.good + [line], database="cya")
+        for line in (
+            "GRANT SELECT, UPDATE ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT UPDATE (`auto_enroll`, `name`) ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT UPDATE (`active`) ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT INSERT ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON `cya`.`user` TO 'runtime'@'%'",
+            "GRANT UPDATE (`auto_enroll`) ON `cya`.`audit_event` TO 'runtime'@'%'",
+            "GRANT SELECT (`id`) ON `cya`.`vehicle` TO 'runtime'@'%'",
+            "GRANT UPDATE (`auto enroll`) ON `cya`.`organization` TO 'runtime'@'%'",
+            "GRANT UPDATE () ON `cya`.`organization` TO 'runtime'@'%'",
+        ):
+            with self.subTest(line=line):
+                with self.assertRaises(ValueError):
+                    validate_runtime_grants(self.good + [line], database="cya")
+
+    def test_the_routing_rules_refuse_any_column_privilege(self):
+        with self.assertRaises(ValueError):
+            validate_routing_runtime_grants(
+                ["GRANT UPDATE (`state`) ON `cya_routing`.`routing_agency` TO 'web'@'%'"],
+                database="cya_routing",
+                require_all=False,
+            )
+
     def test_grant_option_and_unclassified_or_cross_database_scopes_are_denied(self):
         bad = [
             self.good[-1] + " WITH GRANT OPTION",
