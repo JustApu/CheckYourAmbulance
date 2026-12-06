@@ -80,4 +80,4 @@ The Privacy Policy names providers by function only and says provider identities
 
 ## Open questions (saved for later)
 
-Not answered by the Privacy Policy, the Terms or SPEC TEN-16; to be settled with the owner later:
+None open. A question that the Privacy Policy, the Terms or SPEC TEN-16 does not answer is listed here until the owner settles it.
