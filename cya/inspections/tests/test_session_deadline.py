@@ -246,6 +246,71 @@ class LongLimitTests(DeadlineCase):
         # The oldest ended session gives way to it; the newest ones stay, newest first.
         self.assertEqual(rows[-1]["id"], self.session_id)
 
+    def _published_checklist(self, label):
+        from cya.checklists import commands as checklist_commands
+        from cya.checklists.models import ChecklistTemplate
+
+        template = ChecklistTemplate.objects.create(organization=self.org, label=label)
+        version = checklist_commands.save_template_draft(
+            template_id=str(template.pk), items=self.base_items(), **self.context(self.admin)
+        ).body["version_id"]
+        checklist_commands.publish_template_version(version_id=version, **self.context(self.admin))
+        return str(template.pk)
+
+    def _open(self, template_id):
+        self.advance(minutes=1)
+        return commands.open_or_join_session(
+            vehicle_id=str(self.vehicle.pk), template_id=template_id, **self.context(self.crew)
+        ).body["session_id"]
+
+    def test_every_session_in_progress_is_listed_past_20_and_ended_ones_give_way(self):
+        # Owner decision on PR #442 (Codex 7463841757): every session in progress is listed;
+        # ended sessions fill only the rows left up to 20. With more than 20 in progress the
+        # list is longer than 20 and holds no ended session.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        ended_template = self._published_checklist("Synthetic ended")
+        self.end(self._open(ended_template))
+        # self.session_id is in progress; MAX_SESSIONS more checklists make 21 (SES-7: one
+        # session in progress per checklist).
+        in_progress = {self.session_id}
+        for number in range(MAX_SESSIONS):
+            in_progress.add(self._open(self._published_checklist(f"Synthetic {number:02}")))
+        rows, _older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS + 1)
+        self.assertEqual({row["id"] for row in rows}, in_progress)
+        self.assertTrue(all(row["state"] == "OPEN" for row in rows))
+        opened = [row["opened_at"] for row in rows]
+        self.assertEqual(opened, sorted(opened, reverse=True))
+
+    def test_ended_rows_fill_the_room_and_the_list_never_passes_20_below_it(self):
+        # Owner decision on PR #442: with fewer than 20 in progress the list is at most 20,
+        # even when the sessions in progress are older than 20 ended ones; and the user's own
+        # ended sessions fill the room even behind 20 newer sessions of another user.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        second = self._open(self._published_checklist("Synthetic second"))
+        ended_template = self._published_checklist("Synthetic ended")
+        own_ended = []
+        for _ in range(MAX_SESSIONS):
+            own_ended.append(self._open(ended_template))
+            self.end(own_ended[-1])
+        for _ in range(MAX_SESSIONS):  # newer ended sessions the crew member is not in
+            self.advance(minutes=1)
+            other = commands.open_or_join_session(
+                vehicle_id=str(self.vehicle.pk),
+                template_id=ended_template,
+                **self.context(self.admin),
+            ).body["session_id"]
+            self.end(other, actor=self.admin)
+        rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        self.assertFalse(older)
+        ids = [row["id"] for row in rows]
+        self.assertEqual(set(ids[-2:]), {self.session_id, second})  # the oldest, both listed
+        # The newest 18 of the user's own ended sessions fill the room, newest first.
+        self.assertEqual(ids[:-2], own_ended[::-1][: MAX_SESSIONS - 2])
+
 
 class ResumeLimitSettingTests(DeadlineCase):
     """AC-41(5): the setting, its permission, its range and capture at open."""

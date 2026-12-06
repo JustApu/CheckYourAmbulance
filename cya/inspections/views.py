@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 MAX_VEHICLES = 200
 MAX_SESSIONS = 20
+MAX_SESSION_SCAN = 200  # the user's own sessions read to fill the ended rows
 RECENT_SESSION_DAYS = 14  # issue #441: as recent paper entries (RECENT_PAPER_DAYS)
 STATUS_LABELS = {
     "IN_SERVICE": "In Service",
@@ -139,70 +140,84 @@ def _session_rows(user, vehicle, instant):
     resumable (before their resume deadline, SES-8); and the user's own sessions that ended in
     the last RECENT_SESSION_DAYS days. A session ends at its END event, or at its end instant E
     when it expired and the closing job has not run yet. END is not activity (SES-1), so the
-    last activity can be up to six hours before the end. At most MAX_SESSIONS rows are listed,
-    but a session in progress always is: the cap never lets ended sessions crowd one out
-    (issue #441; Codex 7461660918). There is at most one per checklist (SES-7). older says whether any of the user's own
-    ended sessions were left out for being older: past their deadline they are history, not work.
+    last activity can be up to six hours before the end. There is at most one session in
+    progress per checklist (SES-7).
+
+    The cap (owner decision on PR #442): every session in progress is listed; the newest of
+    the user's own ended sessions fill the remaining rows up to MAX_SESSIONS. So the list is
+    longer than MAX_SESSIONS only when more than MAX_SESSIONS sessions are in progress. older
+    says whether any of the user's own ended sessions were left out for being older: past
+    their deadline they are history, not work.
     """
     sessions = InspectionSession.objects.filter(
         organization_id=user.organization_id, vehicle=vehicle
     ).select_related("checklist_version__template")
-    found = list(sessions.order_by("-opened_at", "-pk")[:MAX_SESSIONS])
-    # The projection is a cache that may name an Open session; current_state below decides.
+    order = ("-opened_at", "-pk")
+    # Sessions in progress: the projection names Open sessions; it is a cache, so the newest
+    # sessions are read too, and current_state below decides.
     open_ids = SessionProjection.objects.filter(
         organization_id=user.organization_id, session__vehicle=vehicle, state="OPEN"
     ).values_list("session_id", flat=True)
-    seen = {session.pk for session in found}
-    found += [s for s in sessions.filter(pk__in=list(open_ids)) if s.pk not in seen]
-    found.sort(key=lambda s: (s.opened_at, str(s.pk)), reverse=True)
+    candidates = list(sessions.order_by(*order)[:MAX_SESSIONS])
+    seen = {session.pk for session in candidates}
+    candidates += [s for s in sessions.filter(pk__in=list(open_ids)) if s.pk not in seen]
     mine = set(
-        SessionParticipant.objects.filter(session__in=[s.pk for s in found], user=user).values_list(
+        SessionParticipant.objects.filter(session__vehicle=vehicle, user=user).values_list(
             "session_id", flat=True
         )
     )
-    rows, older = [], False
+    in_progress, ended, older = [], [], False
+    states = {}
+    for session in candidates:
+        state = states[session.pk] = current_state(session)
+        if state.state == "OPEN" and not is_expired(state, instant):
+            in_progress.append(_session_row(session, state, "OPEN", session.pk in mine, False))
+    room = MAX_SESSIONS - len(in_progress)
     recent_from = instant - timedelta(days=RECENT_SESSION_DAYS)
-    for session in found:
-        state = current_state(session)
-        shown = (
-            "INCOMPLETE" if state.state == "OPEN" and is_expired(state, instant) else state.state
-        )
-        participant = session.pk in mine
-        if shown != "OPEN" and not participant:
-            continue  # only a participant may reopen it (SES-3)
-        resumable = shown != "OPEN" and not deadline_passed(state, instant)
+    # The user's own ended sessions, newest first, until the room is filled. A user's sessions
+    # past their deadline are skipped, so at most MAX_SESSION_SCAN of them are read.
+    own = sessions.filter(pk__in=mine).order_by(*order)
+    for scanned, session in enumerate(own.iterator(chunk_size=MAX_SESSIONS)):
+        if room <= 0:
+            break
+        if scanned >= MAX_SESSION_SCAN:
+            older = True
+            break
+        state = states.get(session.pk) or current_state(session)
+        if state.state == "OPEN" and not is_expired(state, instant):
+            continue  # in progress: listed above
+        shown = "INCOMPLETE" if state.state == "OPEN" else state.state
+        resumable = not deadline_passed(state, instant)
         ended_at = state.ends_at if state.state == "OPEN" else state.ended_at
-        if shown != "OPEN" and not resumable and ended_at < recent_from:
+        if not resumable and ended_at < recent_from:
             older = True
             continue
-        rows.append(
-            {
-                "id": str(session.pk),
-                "state": shown,
-                "state_label": (
-                    "Incomplete, cannot be resumed"
-                    if shown == "INCOMPLETE" and not resumable
-                    else STATE_LABELS[shown]
-                ),
-                "template_id": str(session.checklist_version.template_id),
-                "template_label": session.checklist_version.template.label,
-                "template_active": session.checklist_version.template.active,
-                "opened_at": session.opened_at,
-                "participant": participant,
-                "url": reverse("inspection-session", args=[session.pk]) if participant else None,
-                # SES-8, SES-9: an ended session may be resumed only before its deadline R*.
-                "resume_until": state.resume_deadline_at,
-                "resumable": resumable,
-            }
-        )
-    # Sessions in progress are always kept; the other rows fill what the cap leaves.
-    room = MAX_SESSIONS - sum(row["state"] == "OPEN" for row in rows)
-    kept = []
-    for row in rows:
-        if row["state"] == "OPEN" or room > 0:
-            kept.append(row)
-            room -= row["state"] != "OPEN"
-    return kept, older
+        ended.append(_session_row(session, state, shown, True, resumable))
+        room -= 1
+    rows = in_progress + ended
+    rows.sort(key=lambda row: (row["opened_at"], row["id"]), reverse=True)
+    return rows, older
+
+
+def _session_row(session, state, shown, participant, resumable):
+    return {
+        "id": str(session.pk),
+        "state": shown,
+        "state_label": (
+            "Incomplete, cannot be resumed"
+            if shown == "INCOMPLETE" and not resumable
+            else STATE_LABELS[shown]
+        ),
+        "template_id": str(session.checklist_version.template_id),
+        "template_label": session.checklist_version.template.label,
+        "template_active": session.checklist_version.template.active,
+        "opened_at": session.opened_at,
+        "participant": participant,
+        "url": reverse("inspection-session", args=[session.pk]) if participant else None,
+        # SES-8, SES-9: an ended session may be resumed only before its deadline R*.
+        "resume_until": state.resume_deadline_at,
+        "resumable": resumable,
+    }
 
 
 def _checklists(templates, sessions):
