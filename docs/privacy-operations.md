@@ -42,7 +42,7 @@ Steps and verification commands: the runbook's [mail-host log retention](deploym
 | Operator | Whoever runs the hosts | Carries out host-side actions the privacy contact asks for (for example, finding mail-log lines for an address), and reports what was done |
 
 **Working procedure (adopted by the owner, 2026-12-05, [#339](https://github.com/JustApu/CheckYourAmbulance/issues/339)).** These steps are how the Policy is met in practice. They are internal practice, not a commitment to requesters beyond the Policy.
-1. **Receive.** A request arrives through the contact form (email to the team inbox), or an agency administrator forwards one. A message sent through the contact form becomes a ticket on its own (TEN-16 intake). Classify it *privacy* the same day. The ticket keeps the date received, the requester and the message; record the request type, and the agency if one is involved, in a note. Tickets live in the application's system-administration console, never in GitHub. TEN-16 creates tickets only from the contact form; see [open questions](#open-questions-saved-for-later) for a request that arrives another way.
+1. **Receive.** Privacy requests are accepted only through the CheckYour contact form, as the Privacy Policy says (owner decision, 2026-12-06). A message sent through the form becomes a ticket on its own (TEN-16 intake). Classify it *privacy* the same day. The ticket keeps the date received, the requester and the message; record the request type, and the agency if one is involved, in a note. Tickets live in the application's system-administration console, never in GitHub. A request that arrives another way, for example by email or forwarded by an agency administrator, is not logged as a request: reply asking the requester to submit it through the contact form, and handle it once it arrives there.
 2. **Sort.** Decide whose data it is:
    - *Agency records* (vehicles, checks, deficiencies, explanations, audit history, and the user's role history within an agency): the agency controls these. Refer the requester to their agency administrator and tell the administrator, unless the request is the administrator's own. CheckYour acts on agency records only at the agency's direction or as required by law.
    - *CheckYour's own data* (contact-form correspondence, mail-host logs, website access logs, and support records): the privacy contact handles the request.
@@ -80,5 +80,4 @@ The Privacy Policy names providers by function only and says provider identities
 
 ## Open questions (saved for later)
 
-Not answered by the Privacy Policy, the Terms or SPEC TEN-16; to be settled with the owner later:
-- How to log a privacy request that does not arrive through the contact form, for example one an agency administrator forwards by email. TEN-16 creates tickets only from the form and has no way to add one by hand.
+None open. A question that the Privacy Policy, the Terms or SPEC TEN-16 does not answer is listed here until the owner settles it.
