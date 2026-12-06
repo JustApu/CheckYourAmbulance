@@ -2,6 +2,7 @@
 
 import time
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.http import HttpResponse
@@ -10,6 +11,7 @@ from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.integrations import IdentityRejected, VerifiedIdentity
+from cya.routing import admin_signin, admin_views
 from cya.routing.admin_lifecycle import (
     AdminLifecycleRefused,
     add_system_administrator,
@@ -170,6 +172,40 @@ class SystemAdminRoutingCase(RoutingAuditCleanup, TransactionTestCase):
             .count(),
             2,
         )
+
+    @override_settings(
+        CYA_SYSTEM_ADMIN_DOMAIN=DOMAIN,
+        CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID="synthetic-admin-client",
+        CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET="synthetic-admin-secret",
+        CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI="https://testserver/system-admin/callback/",
+    )
+    def test_a_successful_callback_signs_in_and_opens_the_console(self):
+        # The whole callback through the URL and middleware, with only Google stubbed: the
+        # success page once raised TypeError (format_html without arguments), so every
+        # successful sign-in answered 500 after it was bound and audited (#371 cutover).
+        invite = SystemAdministrator.objects.using(ROUTING_ALIAS).create(email=identity().email)
+        start = self.client.get("/system-admin/sign-in/", secure=True)
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlparse(start["Location"]).query)["state"][0]
+        provider = mock.Mock()
+        provider.exchange_code.return_value = "synthetic-id-token"
+        with (
+            mock.patch.object(admin_views, "get_system_admin_oidc_provider", return_value=provider),
+            mock.patch.object(admin_signin, "verify_identity", return_value=identity()),
+        ):
+            response = self.client.get(
+                f"/system-admin/callback/?state={state}&code=synthetic-code", secure=True
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<a href="/system-admin/">Continue</a>', html=True)
+        self.assertEqual(self.client.session.get(SESSION_ADMIN_ID_KEY), str(invite.pk))
+        # The one-time transaction cookie is removed, so a replayed callback cannot reuse it
+        # (Codex suggestion 7451003535).
+        removed = response.cookies[admin_views.COOKIE_NAME]
+        self.assertEqual((removed.value, removed["max-age"]), ("", 0))
+        self.assertEqual(removed["path"], admin_views.COOKIE_PATH)
+        console = self.client.get("/system-admin/", secure=True)
+        self.assertEqual(console.status_code, 200)
 
     def test_signin_audit_failure_rolls_back_first_binding(self):
         invite = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
