@@ -219,6 +219,33 @@ class LongLimitTests(DeadlineCase):
         self.assertTrue(listed(inside))
         self.assertFalse(listed(outside))
 
+    def test_a_session_in_progress_is_listed_behind_20_newer_ended_ones(self):
+        # Issue #441, Codex 7461660918: the 20-row cap must not let ended sessions crowd out a
+        # session in progress. self.session_id is in progress on the first checklist.
+        from cya.checklists import commands as checklist_commands
+        from cya.checklists.models import ChecklistTemplate
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        other = ChecklistTemplate.objects.create(organization=self.org, label="Synthetic other")
+        version = checklist_commands.save_template_draft(
+            template_id=str(other.pk), items=self.base_items(), **self.context(self.admin)
+        ).body["version_id"]
+        checklist_commands.publish_template_version(version_id=version, **self.context(self.admin))
+        for _ in range(MAX_SESSIONS):
+            self.advance(minutes=1)
+            ended = commands.open_or_join_session(
+                vehicle_id=str(self.vehicle.pk),
+                template_id=str(other.pk),
+                **self.context(self.crew),
+            ).body["session_id"]
+            self.end(ended)
+        rows, _older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        in_progress = [row["id"] for row in rows if row["state"] == "OPEN"]
+        self.assertEqual(in_progress, [self.session_id])
+        # The oldest ended session gives way to it; the newest ones stay, newest first.
+        self.assertEqual(rows[-1]["id"], self.session_id)
+
 
 class ResumeLimitSettingTests(DeadlineCase):
     """AC-41(5): the setting, its permission, its range and capture at open."""

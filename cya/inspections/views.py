@@ -24,7 +24,7 @@ from cya.attention.checklist import vehicle_checklist
 from cya.authorization.backend import canonical_id
 from cya.checklists.models import ChecklistTemplate, Vehicle
 from cya.inspections import printable
-from cya.inspections.models import InspectionSession, SessionParticipant
+from cya.inspections.models import InspectionSession, SessionParticipant, SessionProjection
 from cya.inspections.projections import current_state, deadline_passed, is_expired
 from cya.inspections.workflows import report_options
 from cya.obligations.requirements import bound_template_ids
@@ -139,14 +139,22 @@ def _session_rows(user, vehicle, instant):
     resumable (before their resume deadline, SES-8); and the user's own sessions that ended in
     the last RECENT_SESSION_DAYS days. A session ends at its END event, or at its end instant E
     when it expired and the closing job has not run yet. END is not activity (SES-1), so the
-    last activity can be up to six hours before the end. older says whether any of the user's own
+    last activity can be up to six hours before the end. At most MAX_SESSIONS rows are listed,
+    but a session in progress always is: the cap never lets ended sessions crowd one out
+    (issue #441; Codex 7461660918). There is at most one per checklist (SES-7). older says whether any of the user's own
     ended sessions were left out for being older: past their deadline they are history, not work.
     """
-    found = (
-        InspectionSession.objects.filter(organization_id=user.organization_id, vehicle=vehicle)
-        .select_related("checklist_version__template")
-        .order_by("-opened_at", "-pk")[:MAX_SESSIONS]
-    )
+    sessions = InspectionSession.objects.filter(
+        organization_id=user.organization_id, vehicle=vehicle
+    ).select_related("checklist_version__template")
+    found = list(sessions.order_by("-opened_at", "-pk")[:MAX_SESSIONS])
+    # The projection is a cache that may name an Open session; current_state below decides.
+    open_ids = SessionProjection.objects.filter(
+        organization_id=user.organization_id, session__vehicle=vehicle, state="OPEN"
+    ).values_list("session_id", flat=True)
+    seen = {session.pk for session in found}
+    found += [s for s in sessions.filter(pk__in=list(open_ids)) if s.pk not in seen]
+    found.sort(key=lambda s: (s.opened_at, str(s.pk)), reverse=True)
     mine = set(
         SessionParticipant.objects.filter(session__in=[s.pk for s in found], user=user).values_list(
             "session_id", flat=True
@@ -187,7 +195,14 @@ def _session_rows(user, vehicle, instant):
                 "resumable": resumable,
             }
         )
-    return rows, older
+    # Sessions in progress are always kept; the other rows fill what the cap leaves.
+    room = MAX_SESSIONS - sum(row["state"] == "OPEN" for row in rows)
+    kept = []
+    for row in rows:
+        if row["state"] == "OPEN" or room > 0:
+            kept.append(row)
+            room -= row["state"] != "OPEN"
+    return kept, older
 
 
 def _checklists(templates, sessions):
