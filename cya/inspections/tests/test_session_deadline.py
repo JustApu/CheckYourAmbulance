@@ -311,6 +311,41 @@ class LongLimitTests(DeadlineCase):
         # The newest 18 of the user's own ended sessions fill the room, newest first.
         self.assertEqual(ids[:-2], own_ended[::-1][: MAX_SESSIONS - 2])
 
+    def test_a_session_reopened_and_ended_again_counts_from_its_latest_end(self):
+        # Codex 2026-12-06 on PR #442: recency is the latest END, not when the session opened.
+        # A session opened before 20 others but reopened and ended after them is kept; the
+        # earliest-ended of the others gives way.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        reopened = self._open(self._published_checklist("Synthetic reopened"))
+        self.end(reopened)
+        others_template = self._published_checklist("Synthetic others")
+        others = []
+        for _ in range(MAX_SESSIONS):
+            others.append(self._open(others_template))
+            self.end(others[-1])
+        self.advance(minutes=1)
+        self.reopen(reopened)
+        self.advance(minutes=1)
+        self.end(reopened)
+        # The projection is a cache (Codex 2026-12-06): a stale one must not hide the session.
+        from cya.inspections.models import SessionProjection
+
+        SessionProjection.objects.filter(session_id=reopened).update(
+            last_activity_at=self.clock.now - 30 * 24 * HOUR
+        )
+        rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        ids = [row["id"] for row in rows]
+        # self.session_id is in progress, so 19 ended rows fit.
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        self.assertIn(self.session_id, ids)
+        self.assertIn(reopened, ids)
+        self.assertNotIn(others[0], ids)
+        self.assertEqual(set(ids) - {self.session_id, reopened}, set(others[2:]))
+        self.assertFalse(older)
+        # Shown newest opened first: the session in progress opened first, then the reopened one.
+        self.assertEqual(ids[-2:], [reopened, self.session_id])
+
 
 class ResumeLimitSettingTests(DeadlineCase):
     """AC-41(5): the setting, its permission, its range and capture at open."""

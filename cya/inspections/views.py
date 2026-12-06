@@ -11,6 +11,8 @@ import logging
 from datetime import timedelta
 
 from django.db import DatabaseError
+from django.db.models import F, OuterRef, Subquery
+from django.db.models.functions import Coalesce, Greatest
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -23,9 +25,15 @@ from cya.attention import preferences
 from cya.attention.checklist import vehicle_checklist
 from cya.authorization.backend import canonical_id
 from cya.checklists.models import ChecklistTemplate, Vehicle
+from cya.checks.models import CheckRecord
 from cya.inspections import printable
-from cya.inspections.models import InspectionSession, SessionParticipant, SessionProjection
-from cya.inspections.projections import current_state, deadline_passed, is_expired
+from cya.inspections.models import (
+    InspectionSession,
+    SessionEvent,
+    SessionParticipant,
+    SessionProjection,
+)
+from cya.inspections.projections import INACTIVITY, current_state, deadline_passed, is_expired
 from cya.inspections.workflows import report_options
 from cya.obligations.requirements import bound_template_ids
 from cya.odometer.models import OdometerEntry
@@ -143,8 +151,8 @@ def _session_rows(user, vehicle, instant):
     last activity can be up to six hours before the end. There is at most one session in
     progress per checklist (SES-7).
 
-    The cap (owner decision on PR #442): every session in progress is listed; the newest of
-    the user's own ended sessions fill the remaining rows up to MAX_SESSIONS. So the list is
+    The cap (owner decision on PR #442): every session in progress is listed; the user's own
+    sessions that ended most recently fill the remaining rows up to MAX_SESSIONS. So the list is
     longer than MAX_SESSIONS only when more than MAX_SESSIONS sessions are in progress. older
     says whether any of the user's own ended sessions were left out for being older: past
     their deadline they are history, not work.
@@ -166,7 +174,7 @@ def _session_rows(user, vehicle, instant):
             "session_id", flat=True
         )
     )
-    in_progress, ended, older = [], [], False
+    in_progress, older = [], False
     states = {}
     for session in candidates:
         state = states[session.pk] = current_state(session)
@@ -174,12 +182,37 @@ def _session_rows(user, vehicle, instant):
             in_progress.append(_session_row(session, state, "OPEN", session.pk in mine, False))
     room = MAX_SESSIONS - len(in_progress)
     recent_from = instant - timedelta(days=RECENT_SESSION_DAYS)
-    # The user's own ended sessions, newest first, until the room is filled. A user's sessions
-    # past their deadline are skipped, so at most MAX_SESSION_SCAN of them are read.
-    own = sessions.filter(pk__in=mine).order_by(*order)
+    # The user's own sessions that ended most recently fill the room (Codex 2026-12-06: a
+    # session reopened and ended again is recent by its latest END, not by when it opened).
+    # Bound, from the authoritative records only (the projection is a cache): a session ends no
+    # later than its latest event or check plus INACTIVITY, because an END is itself an event and
+    # an expired session ends at E = min(A + 6 h, R*) with A its latest activity. Reading the
+    # sessions by that latest moment, newest first, can stop once no unread session can have
+    # ended after the rows already kept. At most MAX_SESSION_SCAN are read.
+    last_event = (
+        SessionEvent.objects.filter(session=OuterRef("pk"))
+        .order_by("-effective_at")
+        .values("effective_at")[:1]
+    )
+    last_check = (
+        CheckRecord.objects.filter(session=OuterRef("pk"))
+        .order_by("-recorded_at")
+        .values("recorded_at")[:1]
+    )
+    own = (
+        sessions.filter(pk__in=mine)
+        .annotate(last_event=Subquery(last_event), last_check=Subquery(last_check))
+        .annotate(latest=Greatest("last_event", Coalesce("last_check", "last_event")))
+        .order_by(F("latest").desc(nulls_last=True), *order)
+    )
+    kept = []  # (ended_at, row)
     for scanned, session in enumerate(own.iterator(chunk_size=MAX_SESSIONS)):
         if room <= 0:
             break
+        if len(kept) >= room and session.latest is not None:
+            cutoff = sorted((ended_at for ended_at, _row in kept), reverse=True)[room - 1]
+            if session.latest + INACTIVITY < cutoff:
+                break
         if scanned >= MAX_SESSION_SCAN:
             older = True
             break
@@ -192,8 +225,10 @@ def _session_rows(user, vehicle, instant):
         if not resumable and ended_at < recent_from:
             older = True
             continue
-        ended.append(_session_row(session, state, shown, True, resumable))
-        room -= 1
+        kept.append((ended_at, _session_row(session, state, shown, True, resumable)))
+    kept.sort(key=lambda pair: (pair[0], pair[1]["id"]), reverse=True)
+    ended = [row for _ended_at, row in kept[: max(room, 0)]]
+    # Shown newest opened first, as each row says when it was opened.
     rows = in_progress + ended
     rows.sort(key=lambda row: (row["opened_at"], row["id"]), reverse=True)
     return rows, older
