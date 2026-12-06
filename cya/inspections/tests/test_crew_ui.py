@@ -397,6 +397,8 @@ class PageTests(CrewUiCase):
         self.assertIn('id="odo-unit"', html)
         self.assertIn("Distance unit", html)
         self.assertIn('id="conflict-dialog"', html)
+        self.assertIn('aria-describedby="conflict-text conflict-help"', html)
+        self.assertIn('id="conflict-help"', html)
         self.assertIn('id="layout-compartments"', html)
         self.assertIn('id="layout-flat"', html)
         self.assertIn('id="area-overview"', html)
