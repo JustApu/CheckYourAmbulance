@@ -26,7 +26,8 @@ class SessionState:
     that carry an activity receipt; JOIN and END never do) or the session's latest committed
     check, whichever is later. resume_deadline_at is the effective deadline R* = max(R, A), where
     R is opened_at plus the captured resume limit. ends_at is the end instant
-    E = min(A + 6 h, R*): an Open session is in progress only before it.
+    E = min(A + 6 h, R*): an Open session is in progress only before it. ended_at is when
+    the session last ended (its latest END event's instant), or None while it is Open.
     """
 
     state: str
@@ -36,6 +37,7 @@ class SessionState:
     sequence: int
     resume_deadline_at: object = None
     ends_at: object = None
+    ended_at: object = None
 
     @property
     def deadline_reached_first(self):
@@ -58,6 +60,7 @@ def fold_session(events, latest_check=None, *, deadline):
     state = None
     activity_at = None
     activity_command_id = None
+    ended_at = None
     prior = None
     for index, event in enumerate(events, start=1):
         if event.sequence != index or event.prior_event_id != prior:
@@ -76,6 +79,7 @@ def fold_session(events, latest_check=None, *, deadline):
             if state == "OPEN" or event.persisted_activity_command_id != event.command_id:
                 raise ValueError("REOPEN requires an ended session and activity receipt")
             state = "OPEN"
+            ended_at = None
         elif event.event_type in (
             "END_INCOMPLETE",
             "END_CLOSED",
@@ -85,6 +89,7 @@ def fold_session(events, latest_check=None, *, deadline):
             if state != "OPEN" or event.persisted_activity_command_id is not None:
                 raise ValueError("END requires OPEN and is not activity")
             state = "CLOSED" if event.event_type == "END_CLOSED" else "INCOMPLETE"
+            ended_at = event.effective_at
         else:
             raise ValueError("unknown session event")
         if event.persisted_activity_command_id is not None:
@@ -100,7 +105,14 @@ def fold_session(events, latest_check=None, *, deadline):
     effective_deadline = max(deadline, activity_at)
     ends_at = min(activity_at + INACTIVITY, effective_deadline)
     return SessionState(
-        state, activity_at, activity_command_id, prior, index, effective_deadline, ends_at
+        state,
+        activity_at,
+        activity_command_id,
+        prior,
+        index,
+        effective_deadline,
+        ends_at,
+        ended_at,
     )
 
 

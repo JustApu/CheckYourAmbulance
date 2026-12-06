@@ -136,8 +136,10 @@ def _session_rows(user, vehicle, instant):
     """(rows, older): open sessions, and the user's own recent ended ones (issue #441).
 
     Listed: sessions in progress, which anyone may join; the user's own ended sessions still
-    resumable (before their resume deadline, SES-8); and the user's own ended sessions with
-    activity in the last RECENT_SESSION_DAYS days. older says whether any of the user's own
+    resumable (before their resume deadline, SES-8); and the user's own sessions that ended in
+    the last RECENT_SESSION_DAYS days. A session ends at its END event, or at its end instant E
+    when it expired and the closing job has not run yet. END is not activity (SES-1), so the
+    last activity can be up to six hours before the end. older says whether any of the user's own
     ended sessions were left out for being older: past their deadline they are history, not work.
     """
     found = (
@@ -161,7 +163,8 @@ def _session_rows(user, vehicle, instant):
         if shown != "OPEN" and not participant:
             continue  # only a participant may reopen it (SES-3)
         resumable = shown != "OPEN" and not deadline_passed(state, instant)
-        if shown != "OPEN" and not resumable and state.last_activity_at < recent_from:
+        ended_at = state.ends_at if state.state == "OPEN" else state.ended_at
+        if shown != "OPEN" and not resumable and ended_at < recent_from:
             older = True
             continue
         rows.append(
