@@ -146,8 +146,6 @@ def _view_as_access(context, vehicle_id):
     from cya.routing import troubleshoot
     from cya.routing import troubleshoot_read as read
 
-    if troubleshoot.check_view_as(context.access_id, context.administrator_id) is None:
-        return None
     try:
         with read.agency_reader(context.agency_id):
             access = _current_access(context.target_user_id, vehicle_id, time.time())
@@ -155,7 +153,22 @@ def _view_as_access(context, vehicle_id):
         return None
     if access is None or access[0] != context.target_user_id:
         return None
-    return access
+    # The routing access is read last (SPEC 12.2.1, #433 7449535369 and 7449711316): after every
+    # other check, one read confirms that this access is still open and unexpired, so an access
+    # that ends while any earlier step runs fails this check instead of passing it.
+    if troubleshoot.check_view_as(context.access_id, context.administrator_id) is None:
+        return None
+    from django.utils import timezone
+
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.models import TroubleshootAccess
+
+    still_open = (
+        TroubleshootAccess.objects.using(ROUTING_ALIAS)
+        .filter(pk=context.access_id, end__isnull=True, expires_at__gt=timezone.now())
+        .exists()
+    )
+    return access if still_open else None
 
 
 @database_sync_to_async

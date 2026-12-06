@@ -26,17 +26,18 @@ from cya.accounts.models import Organization, User
 from cya.authorization import commands
 from cya.authorization.policy import Role
 from cya.checklists.models import Vehicle
+from cya.live_updates import auth as live_auth
 from cya.live_updates import consumer as consumer_module
 from cya.live_updates.groups import session_group, vehicle_group
 from cya.live_updates.routing import websocket_urlpatterns
-from cya.routing import admin_lifecycle, troubleshoot
+from cya.routing import admin_lifecycle, troubleshoot, troubleshoot_read
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency
 from cya.routing.test_troubleshoot_scope import make_admin
 from cya.routing.test_troubleshoot_view_as import ViewAsCase, grant_crew
 from cya.testing.agency import TEST_AGENCY_ID
 from cya.view_as import closing
-from cya.view_as.context import bind, route_name
+from cya.view_as.context import bind, from_access, route_name
 from cya.view_as.middleware import ViewAsASGIMiddleware
 from cya.view_as.resolver import ViewAsASGIResolver
 
@@ -150,6 +151,33 @@ class ViewAsLiveTests(ViewAsCase):
         with bind(seen["cya_view_as_context"], scope=seen) as frame:
             self.assertEqual(route_name(frame), "vehicle-live-updates")
 
+    def test_an_access_ended_during_the_check_fails_that_check(self):
+        # SPEC 12.2.1: a check that is still running when the access ends must not pass.
+        access = self.open_view_as()
+        context = from_access(access, str(self.admin.pk))
+        real = live_auth._current_access
+
+        def ending_meanwhile(*args, **kwargs):
+            troubleshoot.end_access(str(access.pk), administrator_id=str(self.admin.pk))
+            return real(*args, **kwargs)
+
+        self.assertIsNotNone(live_auth._view_as_access(context, str(self.vehicle.pk)))
+        with mock.patch.object(live_auth, "_current_access", ending_meanwhile):
+            self.assertIsNone(live_auth._view_as_access(context, str(self.vehicle.pk)))
+
+    def test_an_access_ended_inside_the_routing_check_fails_that_check(self):
+        # The last step re-reads the access, so an end during check_view_as's own steps fails too.
+        access = self.open_view_as()
+        context = from_access(access, str(self.admin.pk))
+        real = troubleshoot_read.view_as_target_qualifies
+
+        def ending_meanwhile(*args, **kwargs):
+            troubleshoot.end_access(str(access.pk), administrator_id=str(self.admin.pk))
+            return real(*args, **kwargs)
+
+        with mock.patch.object(troubleshoot_read, "view_as_target_qualifies", ending_meanwhile):
+            self.assertIsNone(live_auth._view_as_access(context, str(self.vehicle.pk)))
+
     def test_a_vehicle_the_target_cannot_read_is_refused(self):
         # TEN-15: a bound connection joins only groups the target's own connection could join.
         self.open_view_as()
@@ -244,6 +272,91 @@ class ViewAsLiveTests(ViewAsCase):
         # Opened so that it expires two seconds from now; nothing else happens.
         self.open_view_as(now=timezone.now() - timedelta(hours=4) + timedelta(seconds=2))
         self.run_socket(None, wait=8)
+
+    def assert_no_update_after(self, transition, *, before_update=0.0):
+        """With the close message lost, an update enqueued after the transition is never sent."""
+        org_id, vehicle_id = str(self.org.pk), str(self.vehicle.pk)
+
+        async def scenario():
+            socket = self.communicator()
+            await socket.send_input({"type": "websocket.connect"})
+            self.assertEqual((await socket.receive_output(timeout=5))["type"], "websocket.accept")
+            await socket.receive_output(timeout=5)  # connection.ready
+            await transition()
+            await asyncio.sleep(before_update)
+            await get_channel_layer().group_send(
+                vehicle_group(TEST_AGENCY_ID, org_id, vehicle_id),
+                {
+                    "type": "live.update",
+                    "organization_id": org_id,
+                    "vehicle_id": vehicle_id,
+                    "event_id": str(uuid.uuid4()),
+                    "kind": "check.recorded",
+                },
+            )
+            outputs = []
+            while True:
+                output = await socket.receive_output(timeout=5)
+                outputs.append(output)
+                if output["type"] == "websocket.close":
+                    break
+            await socket.send_input({"type": "websocket.disconnect", "code": 1000})
+            await socket.wait(timeout=5)
+            return outputs
+
+        with mock.patch("cya.view_as.closing._send"):
+            outputs = asyncio.run(scenario())
+        self.assertEqual([o["type"] for o in outputs][-1], "websocket.close")
+        self.assertNotIn("websocket.send", [o["type"] for o in outputs])
+
+    def test_no_update_is_sent_after_the_access_is_ended(self):
+        access = self.open_view_as()
+        end = sync_to_async(troubleshoot.end_access)
+        self.assert_no_update_after(
+            lambda: end(str(access.pk), administrator_id=str(self.admin.pk))
+        )
+
+    def test_no_update_is_sent_after_the_access_expires(self):
+        self.open_view_as(now=timezone.now() - timedelta(hours=4) + timedelta(seconds=1))
+
+        async def wait_past_the_end():
+            await asyncio.sleep(1.2)
+
+        self.assert_no_update_after(wait_past_the_end)
+
+    def test_no_update_is_sent_after_the_administrator_signs_out(self):
+        self.open_view_as()
+        self.assert_no_update_after(
+            lambda: sync_to_async(troubleshoot.end_at_sign_out)(str(self.admin.pk))
+        )
+
+    def test_no_update_is_sent_after_the_administrator_is_deactivated(self):
+        self.open_view_as()
+        other = make_admin()
+        deactivate = sync_to_async(admin_lifecycle.deactivate_system_administrator)
+        self.assert_no_update_after(
+            lambda: deactivate(
+                str(self.admin.pk), actor_id=str(other.pk), operation_id=str(uuid.uuid4())
+            )
+        )
+
+    def test_no_update_is_sent_after_the_target_loses_every_role(self):
+        self.open_view_as()
+        revoke = sync_to_async(commands.change_role)
+        self.assert_no_update_after(
+            lambda: revoke(role=Role.CREW, action="REVOKE", **self.command_context())
+        )
+
+    def test_no_update_is_sent_after_the_agency_is_suspended(self):
+        self.open_view_as()
+
+        def suspend():
+            with transaction.atomic(using=ROUTING_ALIAS):
+                Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(
+                    state=Agency.SUSPENDED
+                )
+
+        self.assert_no_update_after(sync_to_async(suspend))
 
     def test_an_update_is_not_sent_once_the_target_stops_qualifying(self):
         self.open_view_as()
