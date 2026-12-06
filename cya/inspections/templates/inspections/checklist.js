@@ -16,7 +16,8 @@
   var entries = {};       // item key -> {status, payload, text, operationId}
   var verificationRows = {}, verificationNotice = "";
   var drafts = {};        // item key -> typed value, kept across re-renders
-  var rows = [], groupProgressRows = [], focusIntent = null;
+  var rows = [], groupProgressRows = [], focusIntent = null, focusMessageKey = null;
+  var ITEM_MISSING_MESSAGE = "This item is no longer on the checklist. Refresh and try again.";
   var view = config.view, onlyAttention = config.needs_attention_only;
   var pendingNavigation = readNavigation();
   var layoutMode = pendingNavigation ? pendingNavigation.mode : "COMPARTMENTS";
@@ -87,10 +88,13 @@
   }
   function rememberFocus(row, action) { focusIntent = {key: key(row), action: action}; }
   var focusRestoreScheduled = false;
-  function focusStatusMessage(message) {
+  function focusStatusMessage(message, itemKey) {
     var status = $("session-message");
     if (!status) { return; }
-    if (message) { status.textContent = message; }
+    if (message) {
+      status.textContent = message;
+      focusMessageKey = message === ITEM_MISSING_MESSAGE ? (itemKey || null) : null;
+    }
     status.tabIndex = -1;
     if (document.activeElement !== status) { status.focus({preventScroll: true}); }
   }
@@ -100,7 +104,7 @@
   function restoreFocusIntent(afterRender) {
     if (!focusIntent) { return; }
     var item = itemForKey(focusIntent.key), target = item && actionIn(item, focusIntent.action);
-    if (!target) { focusStatusMessage("This item is no longer on the checklist. Refresh and try again."); focusIntent = null; return; }
+    if (!target) { focusStatusMessage(ITEM_MISSING_MESSAGE, focusIntent.key); focusIntent = null; return; }
     // Busy actions remain focusable and keep their name stable while a save is pending.
     // Their click handlers reject duplicate attempts before sending another request.
     if (target.disabled) { if (!afterRender) { focusStatusMessage("This checklist action is no longer available."); focusIntent = null; } return; }
@@ -120,7 +124,8 @@
         if (document.activeElement !== target) { target.focus({preventScroll: true}); }
         focusIntent = null;
       } else {
-        focusStatusMessage(target ? "This checklist action is no longer available." : "This item is no longer on the checklist. Refresh and try again.");
+        focusStatusMessage(target ? "This checklist action is no longer available." : ITEM_MISSING_MESSAGE,
+          target ? null : intent.key);
         focusIntent = null;
       }
     });
@@ -180,6 +185,11 @@
   function toast(text, options) { if (window.cyaShell && window.cyaShell.toast) { window.cyaShell.toast(text, options); } }
   // An urgent announcement (issue #317): the shell's role="alert" region; absent without the shell.
   function alertNow(text) { if (window.cyaShell && window.cyaShell.alert) { window.cyaShell.alert(text); } }
+  function clearEntryAlert(entry) {
+    if (!entry || !entry.alertText) { return; }
+    if (window.cyaShell && window.cyaShell.clearAlert) { window.cyaShell.clearAlert(entry.alertText); }
+    entry.alertText = "";
+  }
   // ---- sending ---------------------------------------------------------------------------
   // Outcome of one POST: {kind: "committed"|"conflict"|"rejected"|"unconfirmed", ...}.
   // Anything that is not a definite answer from the server is "unconfirmed": the write may or
@@ -240,6 +250,7 @@
     if (!row) { return; }
     var k = key(row);
     if (entries[k] && (entries[k].status === "pending" || entries[k].status === "unconfirmed")) { return; }
+    clearEntryAlert(entries[k]);
     if (k === targetKey) { targetKey = null; }
     decision = decision || visibleCheckContext(row);
     var entry = {status: "pending", operationId: uuid4(), basis: decision.basis, value: value,
@@ -264,6 +275,11 @@
   function retryCheck(row) {
     var entry = entries[key(row)];
     if (!entry || entry.status === "pending") { return; }
+    var returnAction = entry.outcome === "PASSED" ? "pass" :
+      entry.outcome === "FAILED" ? "failed" : entry.outcome === "UNABLE_TO_INSPECT" ? "unable_to_inspect" :
+      row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "record" : "pass";
+    rememberFocus(row, returnAction);
+    clearEntryAlert(entry);
     entry.status = "pending";   // same operation id and request: a retry, not a new decision
     send(row, entry);
   }
@@ -273,6 +289,7 @@
     savesInFlight += 1;
     post(config.urls.checks, entry.payload).then(function (answer) {
       savesInFlight -= 1;
+      if (answer.kind !== "unconfirmed") { clearEntryAlert(entry); }
       // Issue #278 A: this page's own push needs no read of its own; the reload below covers it.
       if (answer.kind === "committed" && answer.body.result.check_id) { rememberOwn(answer.body.result.check_id); }
       if (answer.kind !== "committed" && hintWaiting && !savesInFlight) { scheduleRead(250); }
@@ -338,8 +355,9 @@
       var what = (entry.outcome ? outcomeWords[entry.outcome] :
         row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "reading" : "Pass") +
         " for " + row.item_label + (row.kit_label ? " (" + row.kit_label + ")" : "");
-      alertNow(entry.status === "failed" ? "Not saved: " + what + ". " + (entry.text || "") :
-        "Unconfirmed: " + what + " may or may not have been recorded. Use its Retry button, not a new tap.");
+      entry.alertText = entry.status === "failed" ? "Not saved: " + what + ". " + (entry.text || "") :
+        "Unconfirmed: " + what + " may or may not have been recorded. Use its Retry button, not a new tap.";
+      alertNow(entry.alertText);
       return;
     }
     if (shown || entry.status === "pending" || entry.status === "idle") { return; }
@@ -354,6 +372,8 @@
   function askConflict(row, entry, newest) {
     if (conflictShowing || outcomeDialog && outcomeDialog.open) { conflictQueue.push({row: row, entry: entry, newest: newest}); return; }
     conflictShowing = true;
+    dialog.proceeding = false;
+    $("conflict-proceed").textContent = "Record mine too";
     $("conflict-text").textContent = (newest.actor && newest.actor.display_name ? newest.actor.display_name : "Another crew member") +
       " recorded " + (newest.outcome || "a check").replace(/_/g, " ").toLowerCase() + " for \"" + row.item_label +
       "\" at " + when(newest.server_recorded_at) +
@@ -376,7 +396,10 @@
     var target = invoker && document.contains(invoker) ? invoker : item && actionIn(item, focusIntent.action);
     if (!target) {
       var status = $("session-message");
-      if (status) { status.textContent = "This item is no longer on the checklist. Refresh and try again."; status.tabIndex = -1; }
+      if (status) {
+        status.textContent = ITEM_MISSING_MESSAGE; status.tabIndex = -1;
+        focusMessageKey = dialog.dataset.key || null;
+      }
       target = status;
       focusIntent = null;
     } else if (!keepFocusIntent) { focusIntent = null; }
@@ -398,6 +421,9 @@
   $("conflict-cancel").addEventListener("click", cancelConflict);
   dialogs.bind(dialog, cancelConflict);
   $("conflict-proceed").addEventListener("click", function () {
+    if (dialog.proceeding) { return; }
+    dialog.proceeding = true;
+    $("conflict-proceed").textContent = "Recording…";
     var k = dialog.dataset.key, row = dialog.row, previous = dialog.entry, warned = dialog.newest;
     // Proceed is a new decision, preserving the full Failed/Unable report and the warning basis.
     // Never substitute a newer background row: another check must receive its own warning.
@@ -464,7 +490,10 @@
     var target = invoker && document.contains(invoker) ? invoker : item && actionIn(item, focusIntent.action);
     if (!target) {
       var status = $("session-message");
-      if (status) { status.textContent = "This item is no longer on the checklist. Refresh and try again."; status.tabIndex = -1; }
+      if (status) {
+        status.textContent = ITEM_MISSING_MESSAGE; status.tabIndex = -1;
+        focusMessageKey = key(outcomeDialog.row);
+      }
       target = status;
       focusIntent = null;
     } else if (!keepFocusIntent) {
@@ -496,7 +525,8 @@
     }
     row = latestRow(row);
     if (!row) {
-      $("session-message").textContent = "This item is no longer on the checklist. Refresh and try again.";
+      $("session-message").textContent = ITEM_MISSING_MESSAGE;
+      focusMessageKey = key(outcomeDialog.row);
       closeOutcome(false);
       return;
     }
@@ -657,7 +687,7 @@
       retry.type = "button";
       retry.dataset.action = "retry";
       retry.setAttribute("aria-label", "Retry " + label);
-      retry.addEventListener("click", function () { rememberFocus(row, "retry"); retryCheck(row); });
+      retry.addEventListener("click", function () { retryCheck(row); });
       box.appendChild(retry);
     }
     return box;
@@ -1063,6 +1093,16 @@
       else { shown.forEach(function (row, index) { replacement.appendChild(itemNode(row, index)); }); }
     }
     replacementNodes = Array.prototype.slice.call(replacement.children);
+    // A refresh can temporarily include the same logical row twice while a conflict keeps its
+    // invoker attached. Identical item keys share one action entry and must render only once.
+    var renderedKeys = Object.create(null);
+    replacementNodes.forEach(function (node) {
+      var itemKey = node.dataset && node.dataset.itemKey;
+      if (!itemKey) { return; }
+      if (renderedKeys[itemKey]) { replacement.removeChild(node); }
+      else { renderedKeys[itemKey] = true; }
+    });
+    replacementNodes = Array.prototype.slice.call(replacement.children);
     var preservedIndex = -1;
     var preserveKey = focusIntent && focusKey === focusIntent.key ? focusIntent.key : focusKey;
     var preserveAction = focusIntent && focusKey === focusIntent.key ? focusIntent.action : focusAction;
@@ -1079,7 +1119,10 @@
           if (dialogRowExists) {
             preservedRow = itemForKey(dialogKey);
             preservedIndex = modalIndex;
-            if (preservedRow) { replacement.removeChild(replacementNodes[modalIndex]); }
+            if (preservedRow) {
+              replacement.removeChild(replacementNodes[modalIndex]);
+              replacementNodes[modalIndex] = preservedRow;
+            }
           }
           break;
         }
@@ -1095,11 +1138,15 @@
         if (nextRow.dataset && nextRow.dataset.itemKey === preserveKey) {
           var nextAction = actionIn(nextRow, preserveAction);
           if (nextAction) {
+            var retryFocusFallback = focusAction === "retry" && focusIntent &&
+              focusIntent.key === preserveKey && focusIntent.action !== "retry";
             var previousRow = itemForKey(preserveKey);
             if (previousRow && preserveFocusedItem(previousRow, nextRow, preserveAction)) {
               preservedRow = previousRow;
               replacement.removeChild(nextRow);
               replacementNodes[nextIndex] = preservedRow;
+              if (retryFocusFallback && (!document.activeElement || document.activeElement === document.body ||
+                  !document.contains(document.activeElement))) { actionIn(preservedRow, preserveAction).focus({preventScroll: true}); }
             } else {
               preservedRow = nextRow;
             }
@@ -1125,6 +1172,12 @@
       if (preservedRow && index < preservedIndex) { list.insertBefore(child, preservedRow); }
       else { list.appendChild(child); }
     });
+    var sessionMessage = $("session-message");
+    if (focusMessageKey && sessionMessage && sessionMessage.textContent === ITEM_MISSING_MESSAGE &&
+        itemForKey(focusMessageKey)) {
+      sessionMessage.textContent = "";
+      focusMessageKey = null;
+    }
     list.hidden = overview;
     var message = "";
     if (rows.length && !allShown.length) {
