@@ -384,9 +384,9 @@ class AgencyBackupExpiryTests(unittest.TestCase):
 
     def test_malformed_prior_journal_prevents_deletion(self):
         with tempfile.TemporaryDirectory() as directory:
-            broken = Path(directory) / (
-                "agency-expiry-20261207T070809123456Z-"
-                "00000000-0000-0000-0000-000000000001.jsonl"
+            broken = (
+                Path(directory)
+                / "agency-expiry-20261207T070809123456Z-00000000-0000-0000-0000-000000000001.jsonl"
             )
             broken.write_text("{not-json}\n", encoding="utf-8")
             if EXPIRY.os.name != "nt":
@@ -410,9 +410,9 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         if EXPIRY.os.name == "nt":
             self.skipTest("POSIX journal permissions are unavailable")
         with tempfile.TemporaryDirectory() as directory:
-            unsafe = Path(directory) / (
-                "agency-expiry-20261207T070809123456Z-"
-                "00000000-0000-0000-0000-000000000002.jsonl"
+            unsafe = (
+                Path(directory)
+                / "agency-expiry-20261207T070809123456Z-00000000-0000-0000-0000-000000000002.jsonl"
             )
             unsafe.write_text("{}\n", encoding="utf-8")
             unsafe.chmod(0o644)
@@ -443,6 +443,9 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         class BrokenJournal:
             path = "synthetic-receipt-path"
             run_id = "00000000-0000-0000-0000-000000000000"
+
+            def prior_attempts(self, database, config):
+                return []
 
             def record(self, event, fields=None):
                 if event == "delete_attempt":
