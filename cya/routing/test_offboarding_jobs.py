@@ -120,6 +120,10 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
         self.uploads = os.path.join(self.upload_dir, "uploads")
         self.uploader = os.path.join(self.upload_dir, "upload")
         self.write_uploader(0)
+        self.backup_state = os.path.join(self.upload_dir, "backup-state")
+        state = override_settings(CYA_BACKUP_STATE=self.backup_state)
+        state.enable()
+        self.addCleanup(state.disable)
 
     def write_uploader(self, status):
         with open(self.uploader, "w") as handle:
@@ -284,6 +288,27 @@ class DropTests(JobCase):
         with other.cursor() as cursor:
             cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
         self.assertEqual(self.run_job(self.due + timedelta(minutes=10)).dropped, 1)
+
+    def test_the_drop_begins_only_once_no_full_backup_of_the_agency_runs(self):
+        """A backup holding the barrier uploads before the drop begins (Codex on #463)."""
+        import fcntl
+
+        self.create_database()
+        self.send_all_warnings()
+        directory = os.path.join(self.backup_state, "agency")
+        os.makedirs(directory, mode=0o700)
+        # cya-backup-full's hold on the barrier: flock on the same file, another open file.
+        path = os.path.join(directory, f"{self.agency.database_name}.lock")
+        backup = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, backup)
+        fcntl.flock(backup, fcntl.LOCK_EX)
+        result = self.run_job(self.due + timedelta(minutes=5))
+        alerts = " ".join(result.alerts)
+        self.assertIn("the drop waits for the agency's full backup to finish", alerts)
+        self.assertFalse(AgencyDrop.objects.using(ROUTING_ALIAS).exists())
+        self.assertEqual(self.state(), Agency.OFFBOARDING)
+        fcntl.flock(backup, fcntl.LOCK_UN)
+        self.assertEqual(self.run_job(self.due + timedelta(minutes=65)).dropped, 1)
 
     def test_the_drop_begins_drops_uploads_the_marker_and_closes(self):
         physical = self.create_database()

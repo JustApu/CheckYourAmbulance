@@ -308,6 +308,10 @@ CYA_AGENCY_CREDENTIALS_DIR = env("AGENCY_CREDENTIALS_DIR", "")
 # #335): the backup upload helper, run as root with the backup upload key. Not configurable from
 # the environment; the tests replace it.
 CYA_BACKUP_UPLOAD_COMMAND = ["/usr/local/sbin/cya-backup-upload"]
+# The backup scripts' state directory on the database host (cya-backup-full's CYA_BACKUP_STATE):
+# the offboarding drop takes an agency's backup barrier, <this>/agency/<database>.lock, there
+# (issue #335; Codex on #463).
+CYA_BACKUP_STATE = env("BACKUP_STATE", "/var/lib/cya-backup")
 # The backup store whose deletion receipts record_backup_deletion accepts (issue #335, #336): the
 # B2 bucket ID and store prefix the backups are uploaded to. A receipt naming another store (a
 # rehearsal one, say) is refused; with either unset, every receipt is refused.

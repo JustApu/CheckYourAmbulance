@@ -5,6 +5,7 @@ against the stand-ins of cya.tests.test_backup_scripts, with a test-only clock (
 """
 
 import ast
+import fcntl
 import gzip
 import os
 import re
@@ -1177,6 +1178,56 @@ DROPPED = "cyaa" + "d" * 32  # a CLOSED agency whose database was dropped (#336)
 class CycleTests(StoreCase):
     """cya-backup-full-all: the routing database and each agency database, one cycle (#370)."""
 
+    def test_an_agency_whose_drop_begins_during_the_cycle_is_not_backed_up(self):
+        """Codex on #463: the cycle reads the routing table once, hours before it reaches an
+        agency; cya-backup-full re-reads the drop-begun records under the agency's barrier."""
+        (self.dir / "dropping").write_text(f"{AGENCIES[1]}\n")
+        result = self.cycle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", AGENCIES[0], AGENCIES[2]])
+        self.assertFalse([key for key in self.keys("daily") if f"full-{AGENCIES[1]}-" in key])
+        self.assertIn("succeeded=3 failed=0", self.summary(result))
+        self.assertIn("dropping=1", self.summary(result))
+        self.assertIn(f"{AGENCIES[1]}'s offboarding drop has begun; not backed up", result.stdout)
+        self.assertEqual(
+            self.lines("drop-queries")[0],
+            "SELECT database_name FROM `cya_synthetic`.`routing_agency_drop`",
+        )
+
+    def test_an_agency_backup_holds_its_barrier_until_its_last_upload(self):
+        """The drop's backup_barrier (run_offboarding) cannot be taken while the full uploads."""
+        agency = AGENCIES[0]
+        process = subprocess.Popen(
+            ["bash", str(SCRIPTS / "cya-backup-full"), agency],
+            env={**self.env, "RCLONE_UPLOAD_BLOCK_MATCH": ".sql.gz.gpg"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        for _ in range(300):
+            if (self.dir / "upload-blocked").exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue((self.dir / "upload-blocked").exists())
+        barrier = self.state / "agency" / f"{agency}.lock"
+        self.assertEqual(oct((self.state / "agency").stat().st_mode & 0o777), oct(0o700))
+        descriptor = os.open(barrier, os.O_RDWR)
+        self.addCleanup(os.close, descriptor)
+        with self.assertRaises(BlockingIOError):
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        (self.dir / "upload-release").touch()
+        _out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, err)
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free once the run ends
+
+    def test_an_agency_backup_stops_if_the_drop_records_cannot_be_read(self):
+        result = self.run_script("cya-backup-full", AGENCIES[0], DROP_LIST_FAIL="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not read whether", result.stderr)
+        self.assertFalse((self.dir / "dump-args").exists())
+        self.assertEqual(self.lines("flushes"), [])
+
     def setUp(self):
         super().setUp()
         (self.dir / "routing").write_text(
@@ -1526,6 +1577,31 @@ class CycleCheckTests(HealthyStore):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("other_database_objects=2", result.stdout)
+
+    def test_a_removed_database_is_no_longer_expected(self):
+        """Issue #335 (Codex on #463): a cycle recorded before an agency's drop began still names
+        it, and #336 deletes its fulls; its removal marker ends the expectation."""
+        self.build()
+        self.put_cycle(NOW - HOUR, ["cya_synthetic", self.AGENCY])
+        self.assert_fails(self.check(), f"{self.AGENCY}: no daily full backup")
+        dropped = datetime.fromtimestamp(NOW - 30 * 60, UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        self.put(f"removed/{self.AGENCY}--{dropped}", "")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("databases=1 ", result.stdout)
+        self.assertIn("removed=1", result.stdout)
+
+    def test_malformed_removal_markers_are_unknown(self):
+        self.build()
+        for key in (
+            f"removed/{self.AGENCY}--20261215T113000Z",  # no microseconds
+            "removed/cya_synthetic--20261215T113000000000Z",  # not an agency database
+            f"removed/{self.AGENCY}--20261215T113000000000Z.gpg",
+        ):
+            with self.subTest(key):
+                self.put(key, "")
+                self.assert_fails(self.check(), f"unknown object {key}")
+                (self.remote / key).unlink()
 
     def test_malformed_cycle_records_are_unknown(self):
         self.build()

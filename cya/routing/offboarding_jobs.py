@@ -17,7 +17,10 @@ One run at a time (a MariaDB named lock). Each run, in order:
      entry's and the 1-day warning was recorded as sent at least 24 hours ago (otherwise the run
      alerts while it waits);
    - the drop-begun record is committed first: its instant is the drop instant (the deletion
-     clock) and names the marker, and from then on offboarding cannot be cancelled;
+     clock) and names the marker, and from then on offboarding cannot be cancelled. It commits
+     only while the run holds the agency's backup barrier (backup_barrier), so no full backup of
+     the agency is still dumping or uploading, and none starts later (cya-backup-full re-checks
+     under the barrier); if a backup holds it, the run alerts and retries next hour;
    - the database is dropped and confirmed absent, under the agency's lock;
    - only then the empty marker removed/<database>--<instant> is uploaded (cya-backup-upload);
    - then the drop is recorded done in one routing transaction: the DROPPED end, the agency
@@ -29,6 +32,7 @@ One run at a time (a MariaDB named lock). Each run, in order:
    run, until one is recorded (record_backup_deletion).
 """
 
+import fcntl
 import hashlib
 import hmac
 import json
@@ -371,16 +375,53 @@ def _ready_to_begin(agency, offboarding, now):
         raise DropRefused("waiting: 24 hours have not passed since the 1-day warning")
 
 
+class BackupRunning(Exception):
+    """A full backup of the agency holds its backup barrier; the drop waits for it."""
+
+
+@contextmanager
+def backup_barrier(database_name):
+    """Hold the agency's backup barrier, CYA_BACKUP_STATE/agency/<database>.lock, or raise
+    BackupRunning at once.
+
+    cya-backup-full holds the same file lock (flock) from before an agency backup's fresh log to
+    its last upload, and re-reads the drop-begun records once it has it (Codex on #463). So a
+    drop-begun record committed under this lock is never followed by an upload of that agency's
+    backup: one already running has finished, and one that starts later backs nothing up.
+    Both run as root on the database host. Never waits: a backup may hold it for hours.
+    """
+    directory = os.path.join(settings.CYA_BACKUP_STATE, "agency")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    path = os.path.join(directory, names.checked(database_name) + ".lock")
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BackupRunning(database_name) from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def begin_drop(agency_id, offboarding_id, now):
     """Commit the drop-begun record (or find it); returns the AgencyDrop.
 
     Held under the agency's lock (agency_lock), which jobs, migrations and audit delivery hold
     while they work in the agency: the record commits only once none of them is still running,
     and each checks for it (schema.drop_begun) once it has the lock. Raises AgencyBusy if the
-    lock stays taken. Requests drain through the routing row's lock (request_lease).
+    lock stays taken. Requests drain through the routing row's lock (request_lease). Also held
+    under the agency's backup barrier (backup_barrier), which raises BackupRunning while a full
+    backup of the agency runs.
     """
     with agency_lock(str(agency_id), AGENCY_LOCK_TIMEOUT):
-        return _begin_drop(agency_id, offboarding_id, now)
+        database_name = (
+            Agency.objects.using(ROUTING_ALIAS)
+            .values_list("database_name", flat=True)
+            .get(pk=agency_id)
+        )
+        with backup_barrier(database_name):
+            return _begin_drop(agency_id, offboarding_id, now)
 
 
 def _begin_drop(agency_id, offboarding_id, now):
@@ -521,6 +562,11 @@ def run_drop(agency, offboarding, now, result):
             drop = begin_drop(str(agency.pk), str(offboarding.pk), now)
         except AgencyBusy:
             result.alerts.append(f"agency {agency.pk}: the drop waits for the agency's lock")
+            return
+        except BackupRunning:
+            result.alerts.append(
+                f"agency {agency.pk}: the drop waits for the agency's full backup to finish"
+            )
             return
         except DropRefused as refusal:
             reason = str(refusal)

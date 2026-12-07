@@ -36,6 +36,10 @@
 # reported as skipped and fails the run. A database whose backup starts more than 6 hours later than the
 # night before is also caught by the restore host's 30-hour gap check between its daily fulls.
 #
+# The list is read once, so an agency's drop can begin while the cycle runs: cya-backup-full
+# re-checks under the agency's barrier and exits 3 if it has, which is counted as dropping=, not
+# as a failure (Codex on #463).
+#
 # A database that fails is reported and the cycle goes on with the rest. The run exits 1 if any
 # database failed, a marker upload failed, a routing row named an invalid database, or the
 # routing table could not be read, so the unit's failure alerts (deploy/monitoring).
@@ -148,6 +152,10 @@ for name in "${databases[@]}"; do
     ok=$((ok + 1))
   else
     status=$?
+    if [ "$status" = 3 ]; then
+      dropping=$((dropping + 1))
+      continue
+    fi
     if [ "$status" = 124 ] || [ "$status" = 137 ]; then
       echo "cya-backup-full-all: the full backup of $name did not finish within $((DB_LIMIT / 3600)) h; stopped" >&2
     fi
