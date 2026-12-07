@@ -674,7 +674,18 @@ class RecoveryConsoleTests(RecoveryCase):
             response = self.client.post(self.path, attempt)
             self.assertEqual(response.status_code, 302)
             self.assertEqual(response["Location"], "/system-admin/sign-in/")
-        self.assertEqual(self.writes(), before)
+        # Nothing in the agency, no outbox row and no recovery event. The middleware records the
+        # first refusal, then clears the session, so the second request is simply signed out.
+        after = self.writes()
+        self.assertEqual(after[:4], before[:4])
+        self.assertEqual(after[4:], (before[4] + 1, before[5]))
+        refusal = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(
+            action="SYSTEM_ADMIN_REQUEST", outcome="DENIED"
+        )
+        self.assertEqual(refusal.reason_code, "ADMINISTRATOR_INACTIVE")
+        self.assertFalse(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(action=recovery.ACTION).exists()
+        )
 
     def test_anonymous_requests_go_to_the_system_sign_in(self):
         from django.test import Client
