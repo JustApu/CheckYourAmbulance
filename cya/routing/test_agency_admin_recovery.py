@@ -190,9 +190,20 @@ class RecoveryServiceTests(RecoveryCase):
         # The agency's change committed; the routing record did not.
         user = User.objects.get(email=EMAIL)
         self.assertEqual(RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(), 0)
+        # Another administrator retrying the same request is refused: the agency's receipt binds
+        # the actor, so the original grant is never attributed to someone else.
+        other = make_admin()
+        before = self.writes()
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
+            self.recover(operation_id=operation_id, actor=RoutingActor.system_admin(str(other.pk)))
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
+            self.recover(operation_id=operation_id, actor=RoutingActor.operator("someone else"))
+        self.assertEqual(self.writes(), before)
         again = self.recover(operation_id=operation_id)
         self.assertTrue(again.replayed)
         self.assertEqual(again.user_id, str(user.pk))
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
         self.assertEqual(User.objects.count(), 1)
         self.assertEqual(
             CommandReceipt.objects.filter(command_type="RECOVER_ADMINISTRATOR").count(), 1

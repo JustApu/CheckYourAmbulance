@@ -89,13 +89,23 @@ def _check_actor(actor, *, lock=False):
         raise RecoveryRefused("system_admin_actor_inactive")
 
 
-def _request_digest(email, reason):
+def _request_digest(email, reason, actor):
+    """The agency receipt's digest. It binds the actor too, so a retry by anyone else, or by an
+    operator under another label, is a conflict rather than a replay that would record them as the
+    one who acted (Codex, PR #454 comment 7471102323)."""
     from cya.authorization.persistence import digest
 
-    return digest({"command": COMMAND_TYPE, "email": email.lower(), "reason": reason})
+    return digest(
+        {
+            "command": COMMAND_TYPE,
+            "email": email.lower(),
+            "reason": reason,
+            "actor": [actor.kind, actor.id, actor.label],
+        }
+    )
 
 
-def _apply_in_agency(agency_id, email, reason, operation_id, *, dry_run, reserve):
+def _apply_in_agency(agency_id, email, reason, operation_id, *, actor, dry_run, reserve):
     """The agency's part, in the selected agency database; returns Recovery.
 
     reserve(recovery) records the routing event in the caller's open routing transaction. It runs
@@ -116,7 +126,7 @@ def _apply_in_agency(agency_id, email, reason, operation_id, *, dry_run, reserve
     # A JSON array, as worker job keys are (tools.command_identity).
     job_key = json.dumps([operation_id], separators=(",", ":"))
     receipt_operation = str(worker_operation_id(agency_id, SERVICE_IDENTITY, COMMAND_TYPE, job_key))
-    request_digest = _request_digest(email, reason)
+    request_digest = _request_digest(email, reason, actor)
     backend = DatabaseRoleBackend()
     with transaction.atomic(durable=True):
         from cya.accounts.models import Organization
@@ -293,6 +303,12 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
             except SchemaBehind:
                 raise RecoveryRefused("agency_unavailable") from None
             recovery = _apply_in_agency(
-                agency_id, email, reason, operation_id, dry_run=dry_run, reserve=reserve
+                agency_id,
+                email,
+                reason,
+                operation_id,
+                actor=actor,
+                dry_run=dry_run,
+                reserve=reserve,
             )
     return recovery
