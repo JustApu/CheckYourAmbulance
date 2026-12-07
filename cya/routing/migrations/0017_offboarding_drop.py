@@ -60,7 +60,10 @@ BEGIN
       SELECT 1 FROM `{START}` o JOIN `{END}` e ON e.offboarding_id = o.id
       WHERE o.agency_id = NEW.id AND e.outcome = 'CANCELLED'
         AND BINARY o.prior_state = BINARY NEW.state
-        AND o.started_at = (SELECT MAX(l.started_at) FROM `{START}` l WHERE l.agency_id = NEW.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM `{START}` l WHERE l.agency_id = NEW.id
+            AND (l.started_at > o.started_at OR (l.started_at = o.started_at AND l.id > o.id))
+        )
         AND NOT EXISTS (
           SELECT 1 FROM `{START}` p WHERE p.agency_id = NEW.id
             AND NOT EXISTS (SELECT 1 FROM `{END}` q WHERE q.offboarding_id = p.id)
@@ -91,7 +94,10 @@ BEGIN
       SELECT 1 FROM `{START}` o JOIN `{END}` e ON e.offboarding_id = o.id
         JOIN `{DROP}` d ON d.offboarding_id = o.id
       WHERE o.agency_id = NEW.id AND e.outcome = 'DROPPED'
-        AND o.started_at = (SELECT MAX(l.started_at) FROM `{START}` l WHERE l.agency_id = NEW.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM `{START}` l WHERE l.agency_id = NEW.id
+            AND (l.started_at > o.started_at OR (l.started_at = o.started_at AND l.id > o.id))
+        )
     ) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'closing an offboarding agency needs its drop';
     END IF;
@@ -99,7 +105,10 @@ BEGIN
       SELECT 1 FROM `{START}` o JOIN `{END}` e ON e.offboarding_id = o.id
       WHERE o.agency_id = NEW.id AND e.outcome = 'CANCELLED'
         AND BINARY o.prior_state = BINARY NEW.state
-        AND o.started_at = (SELECT MAX(l.started_at) FROM `{START}` l WHERE l.agency_id = NEW.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM `{START}` l WHERE l.agency_id = NEW.id
+            AND (l.started_at > o.started_at OR (l.started_at = o.started_at AND l.id > o.id))
+        )
         AND NOT EXISTS (SELECT 1 FROM `{DROP}` d WHERE d.offboarding_id = o.id)
         AND NOT EXISTS (
           SELECT 1 FROM `{START}` p WHERE p.agency_id = NEW.id
