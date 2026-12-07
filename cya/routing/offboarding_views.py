@@ -1,4 +1,4 @@
-"""Starting and cancelling an agency's offboarding in the console (SPEC 13.1.0 TEN-14; #335).
+"""Starting and cancelling an agency's offboarding in the console (SPEC 14.0.0 TEN-14; #335).
 
 Both are forms on the agencies page, sent by POST with CSRF protection and a one-time operation
 id, like the domain forms beside them (cya.routing.domains_views).

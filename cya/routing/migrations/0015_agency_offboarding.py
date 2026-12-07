@@ -1,4 +1,4 @@
-"""Agency offboarding (SPEC 13.1.0 TEN-14; issue #335, part A). Routing only.
+"""Agency offboarding (SPEC 14.0.0 TEN-14; issue #335, part A). Routing only.
 
 routing_agency gains the OFFBOARDING state (the column grows to 12 characters for it).
 routing_agency_offboarding records each start of an offboarding period and

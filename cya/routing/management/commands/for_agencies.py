@@ -5,7 +5,7 @@
 Each run is inside cya.routing.context.use_agency; "{agency}" in the arguments becomes the agency
 id. --all-agencies takes the active agencies from the routing database, plus suspended and
 offboarding ones with --include-suspended; closed agencies are never included. The recurring jobs
-run without it, so none of them writes to an offboarding agency (SPEC 13.1.0 TEN-14; issue #335);
+run without it, so none of them writes to an offboarding agency (SPEC 14.0.0 TEN-14; issue #335);
 the maintenance commands (migrate_agencies, verify_audit_schema) run with it, so an offboarding
 agency's database stays at the code's schema while its Administrators can still read it. Agencies run one after another, each with
 its own connection, closed afterwards. A command other than migrate is skipped for an agency whose

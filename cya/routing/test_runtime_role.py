@@ -1,7 +1,7 @@
 """The routing database in the runtime role (SPEC 9.0.0 §17.9, §17.7 item 1; issue #371).
 
 The application's routing login holds SELECT on routing_agency and UPDATE on its state column
-(offboarding, SPEC 13.1.0 TEN-14; issue #335), and SELECT and INSERT on the
+(offboarding, SPEC 14.0.0 TEN-14; issue #335), and SELECT and INSERT on the
 append-only routing audit tables (routing_audit_event, routing_audit_outbox and
 routing_audit_delivery; issue #368), plus SELECT, INSERT and UPDATE on system-administrator
 entries through the audited TEN-8 lifecycle services. The database

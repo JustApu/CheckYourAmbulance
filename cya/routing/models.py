@@ -17,7 +17,7 @@ SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
 class Agency(models.Model):
     """One agency in the routing register (TEN-2).
 
-    OFFBOARDING (SPEC 13.1.0 TEN-14; issue #335) is the period between the end of the agency's
+    OFFBOARDING (SPEC 14.0.0 TEN-14; issue #335) is the period between the end of the agency's
     subscription and the drop of its database. Every check that requires ACTIVE refuses it, so an
     offboarding agency fails closed wherever its state is read. Its state changes only together
     with an AgencyOffboarding or AgencyOffboardingEnd row: a trigger on routing_agency (migration
@@ -684,7 +684,7 @@ class ContactRetention(models.Model):
         return f"ContactRetention {self.pk}"
 
 
-# Offboarding (SPEC 13.1.0 TEN-14; issue #335): the read-only period between the end of an
+# Offboarding (SPEC 14.0.0 TEN-14; issue #335): the read-only period between the end of an
 # agency's subscription and the drop of its database.
 OFFBOARDING_DAYS = 90
 OFFBOARDING_REASON_MIN, OFFBOARDING_REASON_MAX = 10, 500

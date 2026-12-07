@@ -87,7 +87,7 @@ def inspect_routing_audit_guards(cursor):
         raise ValueError("unclassified routing tables: " + ", ".join(sorted(unknown)))
     _require_append_only_triggers(cursor, ROUTING_APPEND_ONLY)
     # The runtime may update routing_agency.state; this trigger keeps every change backed by the
-    # offboarding records (SPEC 13.1.0 TEN-14; issue #335, migration cya_routing 0014).
+    # offboarding records (SPEC 14.0.0 TEN-14; issue #335, migration cya_routing 0014).
     cursor.execute(
         "SELECT ACTION_TIMING, EVENT_MANIPULATION FROM information_schema.TRIGGERS "
         "WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = 'routing_agency' "

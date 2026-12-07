@@ -29,7 +29,7 @@ from tools.audit_enforcement import (
 # Runtime code reads agencies there: the request middleware, its TEN-11 lease
 # (SELECT ... LOCK IN SHARE MODE) and the job runner's fence read. Every change to routing_agency
 # is an operator command in the schema-owner role, except its state: a system administrator starts
-# and cancels an agency's offboarding (SPEC 13.1.0 TEN-14; issue #335), so the runtime may update
+# and cancels an agency's offboarding (SPEC 14.0.0 TEN-14; issue #335), so the runtime may update
 # that one column, and a trigger (migration cya_routing 0014) refuses any state change that the
 # offboarding records do not back. Offboarding starts and ends are append-only. The routing audit log, its outbox and the
 # outbox's delivery records (TEN-9; issue #368) are append-only: runtime code may insert and read
