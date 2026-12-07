@@ -433,9 +433,15 @@ class ReceiptJournal:
             raise ExpiryError(
                 f"cannot safely read a prior spooled receipt ({type(error).__name__})"
             ) from None
+        if not isinstance(receipt, dict):
+            raise ExpiryError("a prior spooled receipt has an invalid id")
         if (
-            not isinstance(receipt, dict)
-            or set(receipt)
+            receipt.get("bucket_id") != config["bucket_id"]
+            or receipt.get("store_prefix") != config["store_prefix"]
+        ):
+            raise ExpiryError("a prior spooled receipt belongs to a different storage location")
+        if (
+            set(receipt)
             != {
                 "schema",
                 "receipt_id",
@@ -466,8 +472,6 @@ class ReceiptJournal:
             or not isinstance(receipt.get("uncertain"), list)
             or not isinstance(receipt.get("remaining"), list)
             or not isinstance(receipt.get("complete"), bool)
-            or receipt.get("bucket_id") != config["bucket_id"]
-            or receipt.get("store_prefix") != config["store_prefix"]
             or not isinstance(receipt.get("overflow"), dict)
             or set(receipt["overflow"]) != {"uncertain", "remaining"}
             or any(
