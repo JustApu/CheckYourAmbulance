@@ -526,6 +526,59 @@ sorting are allowed, while exports and downloads remain refused ([SPEC.md §17.9
 No release step beyond the troubleshooting-access step above. The read-only pages add no table,
 grant or job.
 
+### Recovering an agency's administrator access (issue #453)
+
+When none of an agency's own Administrators can act (all have left, lost their accounts or been
+deactivated), a system administrator can add one. The owner decided on 2026-12-06 that one system
+administrator is enough, and that the action goes to the logs only: no email is sent to the
+agency's Administrators.
+
+**What it does.** The email must be on a domain verified for the agency. If no account has the
+email, a new unbound account gets Crew and Administrator and binds at its first verified sign-in.
+If exactly one active account has it, that account is granted Administrator. It is refused, and
+writes nothing, when the account is already an Administrator; when only inactive accounts, or
+several active accounts, have the email; when the agency is not active, is under maintenance or
+is behind on migrations; or when the reason is empty or longer than 120 characters. The routing
+audit log records who did it and why, and its copy is delivered to the agency's own audit log,
+normally within a minute. The agency's Administrators see it under **Administration → System
+administrator access**, with the system administrator's email (or "The server operator" for a
+run from the server), the account and the reason. Role history shows the grant.
+
+**From the console.** Agencies and domains links **Recover administrator access** for each active
+agency. The form takes the email and a reason and lists the agency's verified domains. If a
+submission is refused or fails, the form comes back with the same operation id; submit it again.
+An id already used for a different request comes back fresh instead. For a suspended agency, only
+a retry of a recovery the agency already committed is accepted; anything else is not found.
+
+**From the server,** as the service user or under `sudo`. Dry run first:
+
+```sh
+local/venv/bin/python manage.py recover_agency_administrator --agency <agency id> \
+    --email <address> --reason '<why>' --dry-run
+```
+
+Then run it without `--dry-run`. It records the operator as `recover_agency_administrator by
+<sudo user>` and prints an operation id. To retry after a failure, run it again as the same user,
+with `--operation-id <id>` and the same email and reason: a retry never grants twice. The
+operator's label is part of the request, so a retry by another user, or without `sudo`, is refused
+as a different request.
+
+**If the routing record was lost.** A retry by the same actor restores a routing event the agency
+committed but the routing log lost, even if the agency was suspended, the domain removed or the
+administrator deactivated since. When that actor cannot retry (for example, a deactivated system
+administrator), record it from the server:
+
+```sh
+local/venv/bin/python manage.py recover_agency_administrator --agency <agency id> \
+    --complete-operation <operation id> --reason '<why>'
+```
+
+It needs the agency's committed recovery, changes nothing in the agency and grants nothing. The
+event names the original actor, plus who repaired it and why. Running it again changes nothing.
+
+**Release step:** the agency migration `cya_authorization` 0007 lets the role-grant guard accept
+recovery receipts; apply it with the usual agency migrations. Reversing it restores 0006.
+
 ## Database setup and migrations
 
 Use the [audit operator procedure](audit-implementation-notes.md#operator-procedure)

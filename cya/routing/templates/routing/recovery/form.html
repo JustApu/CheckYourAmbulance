@@ -1,0 +1,34 @@
+<p><a href="{% url 'system-admin-agencies' %}">Agencies and domains</a></p>
+{% if result %}
+  <p role="status">
+    {% if result.created %}
+      Recorded. A new account for {{ form.email }} is an Administrator of {{ agency.name }}.
+      It can be used after its first Google sign-in.
+    {% else %}
+      Recorded. The account for {{ form.email }} is now an Administrator of {{ agency.name }}.
+    {% endif %}
+  </p>
+  <p>This is in the agency's audit log. Its Administrators see it under Administration, System
+    administrator access.</p>
+{% else %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <p>Use this only when the agency's own Administrators cannot add an Administrator. The change and
+    your reason are recorded in the routing audit log and in the agency's audit log. No email is
+    sent.</p>
+  {% if domains %}
+    <p>The email must be on a verified domain of this agency: {{ domains|join:", " }}.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <p><label for="recover-email">Email of the new Administrator</label>
+        <input id="recover-email" type="email" name="email" maxlength="254" required
+               autocomplete="off" value="{{ form.email }}"></p>
+      <p><label for="recover-reason">Reason</label>
+        <input id="recover-reason" type="text" name="reason" maxlength="{{ max_reason }}"
+               required value="{{ form.reason }}"></p>
+      <button type="submit">Make Administrator</button>
+    </form>
+  {% else %}
+    <p>This agency has no verified domain yet. Verify its domain first.</p>
+  {% endif %}
+{% endif %}

@@ -8,6 +8,7 @@ import copy
 import io
 import json
 import uuid
+from contextlib import nullcontext
 from datetime import timedelta
 from unittest import mock
 
@@ -68,7 +69,7 @@ class DeliveryCase(OtherAgencyDatabase, TransactionTestCase):
                 id=OTHER_AGENCY_ID, defaults={"name": "Agency B", "station_zone": "UTC"}
             )
 
-    def record(self, agency=OTHER_AGENCY_ID, **changes):
+    def record(self, agency=OTHER_AGENCY_ID, *, recorded_at=None, outbox_id=None, **changes):
         fields = {
             "operation_id": new_op(),
             "actor": RoutingActor.system_admin(ADMIN, "Pat"),
@@ -80,7 +81,23 @@ class DeliveryCase(OtherAgencyDatabase, TransactionTestCase):
         }
         fields.update(changes)
         with transaction.atomic(using=ROUTING_ALIAS):
-            return record_change(**fields).event
+            time_patch = (
+                mock.patch("cya.routing.audit.timezone.now", return_value=recorded_at)
+                if recorded_at is not None
+                else nullcontext()
+            )
+            if outbox_id is None:
+                id_patch = nullcontext()
+            else:
+                save_outbox = RoutingAuditOutbox.save
+
+                def save_with_id(outbox, *args, **kwargs):
+                    outbox.pk = outbox_id
+                    return save_outbox(outbox, *args, **kwargs)
+
+                id_patch = mock.patch.object(RoutingAuditOutbox, "save", new=save_with_id)
+            with time_patch, id_patch:
+                return record_change(**fields).event
 
     def agency_row(self, event_id):
         with use_agency(OTHER_AGENCY_ID, self.other_name):
@@ -160,6 +177,27 @@ class DeliverTests(DeliveryCase):
         self.assertEqual(self.deliver(limit=1).delivered, 1)
         self.assertEqual(self.delivered(backlog[1]), 1)
 
+    def test_agency_scheduling_uses_oldest_pending_time_before_id(self):
+        """An older outbox row wins across unserved agencies even when its id sorts later."""
+        self.use_test_agency()
+        first_at = timezone.now().replace(microsecond=123_000)
+        second_at = first_at + timedelta(microseconds=500)
+        uuidv7_ms = f"{int(first_at.timestamp() * 1000):012x}"
+        uuidv7_prefix = f"{uuidv7_ms[:8]}-{uuidv7_ms[8:]}"
+        first = self.record(
+            agency=TEST_AGENCY_ID,
+            recorded_at=first_at,
+            outbox_id=f"{uuidv7_prefix}-7fff-bfff-ffffffffffff",
+        )
+        second = self.record(
+            recorded_at=second_at,
+            outbox_id=f"{uuidv7_prefix}-7000-8000-000000000001",
+        )
+
+        self.assertLess(second.outbox.pk, first.outbox.pk)
+        self.assertEqual(self.deliver(limit=1).delivered, 1)
+        self.assertEqual((self.delivered(first), self.delivered(second)), (1, 0))
+
     def use_test_agency(self):
         """Deliver to the test agency too. It is the "default" test database, whose append-only
         audit_event refuses the flush's DELETE, so its log is truncated after the test."""
@@ -172,7 +210,21 @@ class DeliverTests(DeliveryCase):
         self.addCleanup(empty_test_agency_log)
 
     def test_rows_are_delivered_oldest_first_up_to_the_limit(self):
-        first, second = self.record(), self.record()
+        first_at = timezone.now().replace(microsecond=123_000)
+        second_at = first_at + timedelta(microseconds=500)
+        uuidv7_ms = f"{int(first_at.timestamp() * 1000):012x}"
+        uuidv7_prefix = f"{uuidv7_ms[:8]}-{uuidv7_ms[8:]}"
+        # Both ids share the event millisecond; only their random UUIDv7 bits sort in reverse.
+        first = self.record(
+            recorded_at=first_at, outbox_id=f"{uuidv7_prefix}-7fff-bfff-ffffffffffff"
+        )
+        second = self.record(
+            recorded_at=second_at, outbox_id=f"{uuidv7_prefix}-7000-8000-000000000001"
+        )
+        self.assertEqual(first.recorded_at, first_at)
+        self.assertEqual(second.recorded_at, second_at)
+        self.assertLess(first.outbox.created_at, second.outbox.created_at)
+        self.assertLess(second.outbox.pk, first.outbox.pk)
         self.assertEqual(self.deliver(limit=1).delivered, 1)
         self.assertEqual((self.delivered(first), self.delivered(second)), (1, 0))
         self.assertEqual(self.deliver(limit=1).delivered, 1)

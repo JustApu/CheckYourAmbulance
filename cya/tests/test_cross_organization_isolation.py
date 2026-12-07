@@ -107,6 +107,9 @@ NON_AGENCY_ID_VIEWS = {
     "system-admin-deactivate",
     "system-admin-domain-remove",
     "system-admin-domain-verify",
+    # Its agency id names a routing agency, chosen by a system administrator (issue #453); an
+    # unknown or inactive one is 404 (cya.routing.test_agency_admin_recovery).
+    "system-admin-agency-recover-administrator",
     "system-admin-troubleshoot-end",
     "system-admin-troubleshoot-access",
     "system-admin-troubleshoot-configuration",
