@@ -87,11 +87,6 @@ def _locked_agency(agency_id):
     return agency
 
 
-def _set_state(agency_id, state):
-    # The runtime may update only this column; the routing_agency trigger checks the move.
-    Agency.objects.using(ROUTING_ALIAS).filter(pk=agency_id).update(state=state)
-
-
 def _recheck_view_as(agency_id):
     # Open view-as connections of the agency check it again once this commits (TEN-15).
     from cya.view_as.closing import recheck_agency
@@ -153,9 +148,9 @@ def start_offboarding(agency_id, *, actor_id, operation_id, reason, now=None):
         )
 
         def apply():
-            # The record first: the trigger lets the state move only while it is open.
+            # Inserting the record moves the agency to OFFBOARDING (its AFTER INSERT trigger): the
+            # runtime login cannot change routing_agency itself.
             row.save(using=ROUTING_ALIAS)
-            _set_state(agency_id, Agency.OFFBOARDING)
 
         try:
             with transaction.atomic(using=ROUTING_ALIAS):
@@ -214,9 +209,9 @@ def cancel_offboarding(agency_id, *, actor_id, operation_id, reason, now=None):
         )
 
         def apply():
-            # The end first: the trigger lets the agency leave OFFBOARDING only once it exists.
+            # Inserting the cancellation returns the agency to its prior state (its AFTER INSERT
+            # trigger): the runtime login cannot change routing_agency itself.
             end.save(using=ROUTING_ALIAS)
-            _set_state(agency_id, offboarding.prior_state)
 
         try:
             with transaction.atomic(using=ROUTING_ALIAS):
