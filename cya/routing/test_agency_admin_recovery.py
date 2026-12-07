@@ -43,6 +43,21 @@ REASON = "Both Administrators left the agency."
 EMAIL = "chief@ems.example.test"
 
 
+@contextmanager
+def lost_routing_commit():
+    """The agency commits; the routing transaction then rolls back."""
+    real_lease = recovery.request_lease
+
+    @contextmanager
+    def lease_lost_at_commit(agency_id):
+        with real_lease(agency_id) as live:
+            yield live
+            raise DatabaseError("routing commit lost")
+
+    with mock.patch.object(recovery, "request_lease", lease_lost_at_commit):
+        yield
+
+
 class RecoveryCase(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", ROUTING_ALIAS}
 
@@ -445,6 +460,84 @@ class RecoveryCommandTests(RecoveryCase):
         call_command("recover_agency_administrator", *args, stdout=out)
         return out.getvalue()
 
+    def complete(self, operation_id, reason="The routing record was lost."):
+        with mock.patch.dict("os.environ", {"SUDO_USER": "opsperson"}):
+            return self.run_command(
+                "--agency", TEST_AGENCY_ID, "--complete-operation", operation_id, "--reason", reason
+            )
+
+    def test_completing_restores_a_lost_routing_record_under_the_deactivated_admin(self):
+        operation_id = new_id()
+        with lost_routing_commit(), self.assertRaises(DatabaseError):
+            self.recover(operation_id=operation_id)
+        self.admin.active = False
+        self.admin.deactivated_at = timezone.now()
+        self.admin.save(using=ROUTING_ALIAS)
+        before = self.writes()
+        self.assertIn("Routing record restored", self.complete(operation_id))
+        after = self.writes()
+        # No agency write: only the routing event and its outbox row.
+        self.assertEqual(after[:4], before[:4])
+        self.assertEqual(after[4:], (before[4] + 1, before[5] + 1))
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(str(event.operation_id), operation_id)
+        self.assertEqual(event.actor_kind, "SYSTEM_ADMIN")
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+        self.assertEqual(event.new_snapshot["reason"], REASON)
+        self.assertEqual(
+            event.new_snapshot["repaired_by"], "recover_agency_administrator by opsperson"
+        )
+        self.assertEqual(event.new_snapshot["repair_reason"], "The routing record was lost.")
+        self.assertIn("Already recorded", self.complete(operation_id))
+        self.assertEqual(self.writes(), after)
+        # The deactivated administrator still cannot make a new request.
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "system_admin_actor_inactive"):
+            self.recover("another@ems.example.test")
+        self.assertEqual(self.writes(), after)
+
+    def test_completing_refuses_without_a_committed_request_or_while_fenced(self):
+        operation_id = new_id()
+        with lost_routing_commit(), self.assertRaises(DatabaseError):
+            self.recover(operation_id=operation_id)
+        before = self.writes()
+        with self.assertRaisesMessage(CommandError, "no committed recovery"):
+            self.complete(new_id())
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(maintenance=True)
+        with self.assertRaisesMessage(CommandError, "under maintenance"):
+            self.complete(operation_id)
+        with self.assertRaisesMessage(CommandError, "takes only --agency and --reason"):
+            self.run_command(
+                "--agency",
+                TEST_AGENCY_ID,
+                "--complete-operation",
+                operation_id,
+                "--reason",
+                REASON,
+                "--email",
+                EMAIL,
+            )
+        self.assertEqual(self.writes(), before)
+
+    def test_completing_refuses_an_operation_id_recorded_for_something_else(self):
+        operation_id = new_id()
+        with lost_routing_commit(), self.assertRaises(DatabaseError):
+            self.recover(operation_id=operation_id)
+        # Another change took the operation id in the routing log.
+        domains.remove_domain(
+            str(self.domain.pk), actor_id=str(self.admin.pk), operation_id=operation_id
+        )
+        before = self.writes()
+        with self.assertRaisesMessage(CommandError, "used for a different request"):
+            self.complete(operation_id)
+        self.assertEqual(self.writes(), before)
+
+    def test_completing_a_recorded_operation_changes_nothing(self):
+        operation_id = new_id()
+        self.recover(operation_id=operation_id)
+        before = self.writes()
+        self.assertIn("Already recorded", self.complete(operation_id))
+        self.assertEqual(self.writes(), before)
+
     def test_the_command_records_the_operator_and_reason(self):
         with mock.patch.dict("os.environ", {"SUDO_USER": "opsperson"}):
             out = self.run_command("--agency", TEST_AGENCY_ID, "--email", EMAIL, "--reason", REASON)
@@ -566,6 +659,22 @@ class RecoveryConsoleTests(RecoveryCase):
         event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
         self.assertEqual(str(event.actor_id), str(self.admin.pk))
         self.assertEqual(User.objects.filter(email=EMAIL).count(), 1)
+
+    def test_a_deactivated_admin_is_signed_out_and_cannot_retry(self):
+        # Through SystemAdministratorMiddleware: the console never serves an inactive
+        # administrator, so the operator completes such a request (RecoveryCommandTests).
+        data = {"email": EMAIL, "reason": REASON, "operation_id": new_id()}
+        with lost_routing_commit():
+            self.assertEqual(self.client.post(self.path, data).status_code, 503)
+        self.admin.active = False
+        self.admin.deactivated_at = timezone.now()
+        self.admin.save(using=ROUTING_ALIAS)
+        before = self.writes()
+        for attempt in (data, {**data, "operation_id": new_id()}):
+            response = self.client.post(self.path, attempt)
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response["Location"], "/system-admin/sign-in/")
+        self.assertEqual(self.writes(), before)
 
     def test_anonymous_requests_go_to_the_system_sign_in(self):
         from django.test import Client

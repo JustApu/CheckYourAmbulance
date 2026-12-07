@@ -38,7 +38,7 @@ from cya.accounts.fields import new_id
 from cya.routing import names
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, use_agency
-from cya.routing.models import Agency, AgencyDomain, SystemAdministrator
+from cya.routing.models import Agency, AgencyDomain, RoutingAuditEvent, SystemAdministrator
 from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 
 ACTION = "AGENCY_ADMINISTRATOR_RECOVERED"
@@ -147,7 +147,9 @@ def _apply_in_agency(
                 raise RecoveryRefused("operation_id_conflict")
             body = earlier.response_body
             recovery = Recovery(agency_id, body["user_id"], bool(body["created"]), replayed=True)
-            if not dry_run:
+            if not dry_run and not _routing_event_recorded(
+                operation_id, agency_id, actor, {**body, "reason": reason}
+            ):
                 reserve(recovery)
             return recovery
         if not organization.active:
@@ -181,7 +183,14 @@ def _apply_in_agency(
             command_type=COMMAND_TYPE,
             request_digest=request_digest,
             response_status=200,
-            response_body={"code": "SAVED", "user_id": user_id, "created": created},
+            # The actor and reason let complete_recovery restore a lost routing event as it was.
+            response_body={
+                "code": "SAVED",
+                "user_id": user_id,
+                "created": created,
+                "actor": [actor.kind, actor.id, actor.label],
+                "reason": reason,
+            },
             correlation_id=correlation_id,
         )
         roles = []
@@ -225,6 +234,124 @@ def _apply_in_agency(
             },
         )
     return Recovery(agency_id, user_id, created)
+
+
+def _routing_event_recorded(operation_id, agency_id, actor, body):
+    """True if the routing log holds this recovery's event; None of it if absent.
+
+    Anything else under the operation id (another action, agency, actor, target or request) is
+    a conflict, never "already recorded" (Codex, PR #454, 04:53 review note).
+    """
+    event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
+    if event is None:
+        return False
+    new = event.new_snapshot or {}
+    matches = (
+        event.action == ACTION
+        and str(event.agency_id) == agency_id
+        and event.actor_kind == actor.kind
+        and (str(event.actor_id) if event.actor_id is not None else None) == actor.id
+        and event.actor_label == actor.label
+        and event.target_type == "agency_user"
+        and str(event.target_id) == body["user_id"]
+        and new.get("user_id") == body["user_id"]
+        and new.get("created") == bool(body["created"])
+        and new.get("role") == "ADMINISTRATOR"
+        and new.get("reason") == body["reason"]
+    )
+    if not matches:
+        raise RecoveryRefused("operation_id_conflict")
+    return True
+
+
+@dataclass(frozen=True)
+class Completion:
+    agency_id: str
+    user_id: str
+    restored: bool
+
+
+def complete_recovery(*, agency_id, operation_id, reason, repaired_by):
+    """Record the routing event of a recovery the agency committed but the routing log lost.
+
+    For the operator (Codex, PR #454 comments 7472096862 and 7472107218): if the original system
+    administrator has been deactivated, neither the console nor a new command run can replay the
+    request. This changes nothing in the agency and grants nothing. It requires the agency's
+    receipt for the operation and records the event under the actor the receipt names, adding who
+    repaired it and why. A second run, or one after the event exists, changes nothing. A fenced or
+    behind agency refuses, as for any request (TEN-11).
+    """
+    from cya.core.models import CommandReceipt
+    from tools.command_identity import worker_operation_id
+
+    agency_id, operation_id = _canonical(agency_id), _canonical(operation_id)
+    if agency_id is None or operation_id is None:
+        raise RecoveryRefused("invalid_operation")
+    reason = clean_reason(reason)
+    if not reason or len(reason) > MAX_REASON:
+        raise RecoveryRefused("invalid_reason")
+    if not isinstance(repaired_by, str) or not repaired_by or len(repaired_by) > 80:
+        raise ValueError("repaired_by is a label of 1 to 80 characters")
+    agency = (
+        Agency.objects.using(ROUTING_ALIAS)
+        .filter(pk=agency_id, state__in=[Agency.ACTIVE, Agency.SUSPENDED])
+        .only("id", "database_name")
+        .first()
+    )
+    if agency is None:
+        raise RecoveryRefused("agency_not_active")
+    try:
+        names.matching(str(agency.pk), agency.database_name)
+    except (names.InvalidDatabaseName, ValueError):
+        raise RecoveryRefused("agency_unavailable") from None
+    job_key = json.dumps([operation_id], separators=(",", ":"))
+    receipt_operation = str(worker_operation_id(agency_id, SERVICE_IDENTITY, COMMAND_TYPE, job_key))
+    with request_lease(agency_id) as live:
+        if live is None or live[0]:
+            raise RecoveryRefused("agency_unavailable")
+        maintenance, generation = live
+        with use_agency(agency_id, agency.database_name):
+            try:
+                require_current_schema(agency_id, maintenance, generation)
+            except SchemaBehind:
+                raise RecoveryRefused("agency_unavailable") from None
+            receipt = CommandReceipt.objects.filter(
+                organization_id=agency_id,
+                operation_id=receipt_operation,
+                command_type=COMMAND_TYPE,
+            ).first()
+        body = receipt.response_body if receipt is not None else None
+        if not isinstance(body, dict) or not isinstance(body.get("actor"), list):
+            raise RecoveryRefused("no_committed_request")
+        kind, actor_id, label = body["actor"]
+        actor = RoutingActor(kind, actor_id, label)
+        user_id = body["user_id"]
+        if _routing_event_recorded(operation_id, agency_id, actor, body):
+            return Completion(agency_id, user_id, restored=False)
+        try:
+            with transaction.atomic(using=ROUTING_ALIAS):
+                record_change(
+                    operation_id=operation_id,
+                    actor=actor,
+                    action=ACTION,
+                    target=("agency_user", user_id),
+                    prior=None,
+                    new={
+                        "user_id": user_id,
+                        "created": bool(body["created"]),
+                        "role": "ADMINISTRATOR",
+                        "reason": body["reason"],
+                        "repaired_by": repaired_by,
+                        "repair_reason": reason,
+                    },
+                    agency=agency_id,
+                )
+        except OperationConflict:
+            # Another run recorded it first; the unique key now holds this recovery's event.
+            if _routing_event_recorded(operation_id, agency_id, actor, body):
+                return Completion(agency_id, user_id, restored=False)
+            raise RecoveryRefused("operation_id_conflict") from None
+    return Completion(agency_id, user_id, restored=True)
 
 
 def recover_agency_administrator(*, agency_id, email, reason, actor, operation_id, dry_run=False):
