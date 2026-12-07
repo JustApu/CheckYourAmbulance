@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "AC-44",
+  "criterion": "AC-44",
+  "requirements": [
+    "AUD-5",
+    "TEN-2",
+    "TEN-9",
+    "TEN-14",
+    "TEN-15",
+    "DEP-13"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an active agency with two Administrators and other users, and a suspended agency",
+    "a server relay and active system administrators",
+    "a clock that can be set to each point of the 90-day period"
+  ],
+  "when": [
+    "a system administrator starts offboarding with a reason",
+    "an Administrator and another user sign in, read pages, reports and exports, and attempt writes, email and file writes",
+    "the recurring jobs run while the agency is offboarding",
+    "the warning job runs at 30, 14, 7 and 1 days before the due instant, and once after a missed day",
+    "the drop job runs for an agency that is not offboarding, before the due instant, with a different database name and less than 24 hours after the 1-day warning",
+    "the drop job fails after it records that the drop has begun, then runs again, and runs once more after the drop is done",
+    "a system administrator cancels before the drop, and tries to cancel after it"
+  ],
+  "then": [
+    "every session except the Administrators' ends and other users' sign-in is refused",
+    "the Administrator reads everything readable before, and each refused write or effect is recorded as a denied action",
+    "no recurring job writes to the offboarding agency's database",
+    "each warning is sent once through the server relay to the active Administrators and system administrators, and recorded",
+    "each refusable drop is refused",
+    "the drop-begun record precedes the drop, and the marker is uploaded only once the database is confirmed absent",
+    "the rerun keeps the first record's instant, and a run after a completed drop changes nothing",
+    "sign-in is refused at the due instant even if the drop has not run",
+    "cancelling restores the prior state before the drop and is refused after it",
+    "start, cancel, warnings and drop are in the routing audit log, and copies not delivered before the drop are recorded as undeliverable"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 14.0.0 (PR #459). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
