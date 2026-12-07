@@ -3,7 +3,8 @@
 One system administrator adds an Administrator to an agency whose own Administrators cannot (owner
 decisions, 2026-12-06: also in the console, no second approval, no email; the action is logged).
 The form posts its operation id, and a refused or failed attempt shows the form again with the
-same id, so submitting again never makes a second change. See cya.routing.agency_admin_recovery.
+same id, so submitting again never makes a second change. An id already spent on another request
+comes back fresh. See cya.routing.agency_admin_recovery.
 """
 
 from django.db import DatabaseError
@@ -30,7 +31,7 @@ ERRORS = {
     "invalid_email": "Enter a valid email address.",
     "invalid_operation": "The form expired. Try again.",
     "invalid_reason": f"Enter a reason of at most {recovery.MAX_REASON} characters.",
-    "operation_id_conflict": "The form was used for a different request. Start again.",
+    "operation_id_conflict": "The form was used for a different request. Check the details and submit again.",
     "system_admin_actor_inactive": "Your administrator account is not active.",
     "unavailable": "The change could not be confirmed. Submit again; it will not be made twice.",
 }
@@ -109,8 +110,13 @@ def recover(request, agency_id):
             operation_id=form["operation_id"],
         )
     except recovery.RecoveryRefused as exc:
-        if exc.args[0] == "agency_not_active" and agency.state != Agency.ACTIVE:
+        # Only a retry of a recovery the agency committed reaches a suspended agency; anything
+        # else there is not found, whatever the refusal.
+        if agency.state != Agency.ACTIVE:
             raise Http404 from None
+        if exc.args[0] == "operation_id_conflict":
+            # This id is spent on another request: the form comes back with a fresh one.
+            form["operation_id"] = ""
         return _render(request, agency, form=form, error=exc.args[0], status=409)
     except DatabaseError as exc:
         correlation_id = new_id()

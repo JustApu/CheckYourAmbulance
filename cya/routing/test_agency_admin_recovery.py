@@ -159,6 +159,8 @@ class RecoveryServiceTests(RecoveryCase):
         self.assertEqual(event.target_type, "agency_user")
         self.assertEqual(str(event.target_id), result.user_id)
         self.assertEqual(event.new_snapshot["reason"], REASON)
+        # The agency's Administrators see who acted; they cannot read the routing database.
+        self.assertEqual(event.new_snapshot["administrator_email"], self.admin.email)
         self.assertNotIn(EMAIL, str(event.new_snapshot))
         self.assertTrue(
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event=event).exists()
@@ -666,7 +668,21 @@ class RecoveryConsoleTests(RecoveryCase):
             self.path, {"email": EMAIL, "reason": REASON, "operation_id": "not-an-id"}
         )
         self.assertEqual(response.status_code, 404)
+        # Refused before the lease, too: nothing about the agency is shown.
+        for data in ({"email": "not an email", "reason": REASON}, {"email": EMAIL, "reason": ""}):
+            response = self.client.post(self.path, {**data, "operation_id": new_id()})
+            self.assertEqual(response.status_code, 404)
+            self.assertNotContains(response, "ems.example.test", status_code=404)
         self.assertEqual(User.objects.count(), 0)
+
+    def test_an_operation_id_spent_on_another_request_comes_back_fresh(self):
+        operation_id = new_id()
+        data = {"email": EMAIL, "reason": REASON, "operation_id": operation_id}
+        self.assertEqual(self.client.post(self.path, data).status_code, 200)
+        response = self.client.post(self.path, {**data, "reason": "Another reason."})
+        self.assertEqual(response.status_code, 409)
+        self.assertContains(response, "used for a different request", status_code=409)
+        self.assertNotContains(response, operation_id, status_code=409)
 
     def test_a_retry_while_suspended_restores_a_lost_routing_record(self):
         data = {"email": EMAIL, "reason": REASON, "operation_id": new_id()}

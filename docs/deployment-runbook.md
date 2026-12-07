@@ -520,12 +520,16 @@ If exactly one active account has it, that account is granted Administrator. It 
 writes nothing, when the account is already an Administrator; when only inactive accounts, or
 several active accounts, have the email; when the agency is not active, is under maintenance or
 is behind on migrations; or when the reason is empty or longer than 120 characters. The routing
-audit log records who did it and why; the agency's Administrators see that copy under System
-activity. The agency's own audit log records the grant.
+audit log records who did it and why, and its copy is delivered to the agency's own audit log,
+normally within a minute. The agency's Administrators see it under **Administration → System
+administrator access**, with the system administrator's email (or the operator's label), the
+account and the reason. Role history shows the grant.
 
 **From the console.** Agencies and domains links **Recover administrator access** for each active
 agency. The form takes the email and a reason and lists the agency's verified domains. If a
 submission is refused or fails, the form comes back with the same operation id; submit it again.
+An id already used for a different request comes back fresh instead. For a suspended agency, only
+a retry of a recovery the agency already committed is accepted; anything else is not found.
 
 **From the server,** as the service user or under `sudo`. Dry run first:
 
@@ -535,8 +539,10 @@ local/venv/bin/python manage.py recover_agency_administrator --agency <agency id
 ```
 
 Then run it without `--dry-run`. It records the operator as `recover_agency_administrator by
-<sudo user>` and prints an operation id. To retry after a failure, pass that id with
-`--operation-id <id>` and the same email and reason: a retry never grants twice.
+<sudo user>` and prints an operation id. To retry after a failure, run it again as the same user,
+with `--operation-id <id>` and the same email and reason: a retry never grants twice. The
+operator's label is part of the request, so a retry by another user, or without `sudo`, is refused
+as a different request.
 
 **If the routing record was lost.** A retry by the same actor restores a routing event the agency
 committed but the routing log lost, even if the agency was suspended, the domain removed or the

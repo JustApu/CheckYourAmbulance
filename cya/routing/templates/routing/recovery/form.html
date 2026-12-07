@@ -8,7 +8,8 @@
       Recorded. The account for {{ form.email }} is now an Administrator of {{ agency.name }}.
     {% endif %}
   </p>
-  <p>This is in the agency's audit log, and its Administrators see it under System activity.</p>
+  <p>This is in the agency's audit log. Its Administrators see it under Administration, System
+    administrator access.</p>
 {% else %}
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   <p>Use this only when the agency's own Administrators cannot add an Administrator. The change and

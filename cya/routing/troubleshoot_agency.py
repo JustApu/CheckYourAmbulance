@@ -7,6 +7,10 @@ refused attempt whose named vehicles or user did not match, with its reason. Rea
 and Administrator-only (a refusal is audited by deny_section). A row appears once delivered,
 normally within a minute.
 
+It also lists each Administrator a system administrator or the server operator added because the
+agency's own Administrators could not (AGENCY_ADMINISTRATOR_RECOVERED, issue #453): who, the account
+(named from the agency's own user list) and the reason.
+
 For view as a user (SPEC 12.0.0 TEN-15; issue #415) it also shows the form, the target user
 (named from the agency's own user list), how the access ended, the number of requests made, and
 each refused attempt with its fixed refusal code. The target user is not notified.
@@ -30,6 +34,8 @@ from cya.shell.views import deny_section
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 50
+# cya.routing.agency_admin_recovery.ACTION, named here so this page needs no import of that service.
+RECOVERED = "AGENCY_ADMINISTRATOR_RECOVERED"
 SCOPE_LABELS = {
     "CONFIGURATION": "Configuration",
     "VEHICLES": "Named vehicles",
@@ -64,6 +70,19 @@ def _entry(event, users):
     actor = values.get("actor") or {}
     scope_ids = state.get("scope_ids") or []
     view_as = state.get("scope_kind") == "VIEW_AS"
+    if event.action == RECOVERED:
+        return {
+            "recovered": True,
+            "recorded_at": event.recorded_at,
+            "created": bool(state.get("created")),
+            "restored": bool(state.get("repaired_by")),
+            "target": users.get(state.get("user_id"), state.get("user_id", "")),
+            "administrator": state.get("administrator_email")
+            or actor.get("label")
+            or actor.get("id")
+            or "",
+            "reason": state.get("reason", ""),
+        }
     return {
         "view_as": view_as,
         "target": users.get(scope_ids[0], scope_ids[0]) if view_as and scope_ids else "",
@@ -95,6 +114,8 @@ def _entries(events, organization_id):
         state = ((event.new_snapshot or {}).get("values") or {}).get("state") or {}
         if state.get("scope_kind") == "VIEW_AS" and state.get("scope_ids"):
             targets.add(state["scope_ids"][0])
+        if event.action == RECOVERED and state.get("user_id"):
+            targets.add(state["user_id"])
     users = {
         str(pk): f"{name} ({email})" if name else email
         for pk, name, email in User.objects.filter(
@@ -118,7 +139,7 @@ def system_administrator_access(request):
         events = AuditEvent.objects.filter(
             organization_id=user.organization_id,
             service_identity=SERVICE_IDENTITY,
-            action__in=(OPENED, ENDED),
+            action__in=(OPENED, ENDED, RECOVERED),
         ).order_by("-recorded_at", "-id")
         page = Paginator(events, PAGE_SIZE).get_page(request.GET.get("page"))
         context.update(page=page, entries=_entries(page.object_list, user.organization_id))

@@ -8,9 +8,10 @@
 For an agency whose own Administrators cannot act. The email must be on a domain verified for the
 agency. A new email gets an unbound account with Crew and Administrator, which binds at its first
 verified sign-in; an existing active account is granted Administrator. The operator's name and the
-reason are recorded in the routing audit log, whose copy the agency's Administrators see under
-System activity, and the grant in the agency's own audit log. To retry after a failure, pass the
-operation id the failed run printed: the retry changes nothing twice.
+reason are recorded in the routing audit log, which is copied into the agency's audit log; the
+agency's Administrators see it under Administration -> System administrator access. To retry after
+a failure, run the same command again, as the same user, with the operation id the failed run
+printed: the retry changes nothing twice.
 
 --complete-operation records the routing event of a recovery the agency committed but the routing
 log lost, when the original actor cannot retry (for example, a deactivated system administrator).
@@ -41,7 +42,7 @@ MESSAGES = {
     "domain_not_verified": "The email is not on a domain verified for this agency.",
     "email_ambiguous": "More than one active account has that email.",
     "invalid_email": "Enter a valid email address.",
-    "invalid_operation": "--agency and --operation-id must be canonical UUIDs.",
+    "invalid_operation": "--agency and the operation id must be canonical UUIDs.",
     "invalid_reason": f"--reason must contain 1 to {MAX_REASON} printable characters.",
     "no_committed_request": "The agency has no committed recovery with that operation id.",
     "operation_id_conflict": "That operation id was used for a different request.",

@@ -3,7 +3,8 @@
 When an agency's own Administrators cannot act, one system administrator (console) or the operator
 (server command, `recover_agency_administrator`) adds an Administrator, with a required reason. No
 second approval, and no email: the action is only logged, in the agency's own audit log and in the
-routing audit log, whose copy the agency's Administrators see under System activity.
+routing audit log, which is copied into the agency's audit log. The agency's Administrators see
+it under Administration → System administrator access, and the grant in Role history.
 
 This is the one write the system-administration side makes in an agency's data. It writes nothing
 else, and troubleshooting access stays read-only.
@@ -87,6 +88,19 @@ def _check_actor(actor, *, lock=False):
         rows = rows.select_for_update()
     if not rows.exists():
         raise RecoveryRefused("system_admin_actor_inactive")
+
+
+def _administrator_email(actor):
+    """The system administrator's email, for the agency's copy of the event: the agency's
+    Administrators cannot read the routing database (as troubleshooting access does)."""
+    if actor.kind != "SYSTEM_ADMIN":
+        return None
+    return (
+        SystemAdministrator.objects.using(ROUTING_ALIAS)
+        .filter(pk=actor.id)
+        .values_list("email", flat=True)
+        .first()
+    )
 
 
 def _request_digest(email, reason, actor):
@@ -214,7 +228,7 @@ def _apply_in_agency(
                 actor_roles=(),
             )
         roles.append(Role.ADMINISTRATOR.value)
-        # The reason is kept in the routing event, whose copy the agency's Administrators read;
+        # The reason is kept in the routing event, which the agency's Administrators see;
         # the agency row records what changed. Emails stay in the user table.
         append_audit(
             organization=organization,
@@ -345,6 +359,7 @@ def complete_recovery(*, agency_id, operation_id, reason, repaired_by):
                         "created": bool(body["created"]),
                         "role": "ADMINISTRATOR",
                         "reason": body["reason"],
+                        "administrator_email": _administrator_email(actor),
                         "repaired_by": repaired_by,
                         "repair_reason": reason,
                     },
@@ -440,6 +455,7 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
                             "created": recovery.created,
                             "role": "ADMINISTRATOR",
                             "reason": reason,
+                            "administrator_email": _administrator_email(actor),
                         },
                         agency=agency_id,
                     )

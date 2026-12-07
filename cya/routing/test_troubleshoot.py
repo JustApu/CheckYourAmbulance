@@ -15,7 +15,7 @@ from cya.accounts.fields import new_id, new_ordered_id
 from cya.core.models import AuditEvent
 from cya.routing import names, troubleshoot
 from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
-from cya.routing.audit import agency_audit_row
+from cya.routing.audit import RoutingActor, agency_audit_row, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
@@ -430,10 +430,60 @@ class SystemAdministratorAccessPageTests(RoutingAuditCleanup, TransactionTestCas
         self.assertContains(page, "Ended by the administrator")
         self.assertContains(page, "Showing 1 to 2 of 2.")
 
+    def test_an_administrator_added_by_a_system_administrator_is_listed(self):
+        # Issue #453: the agency's copy of AGENCY_ADMINISTRATOR_RECOVERED, as the delivery writes it.
+        admin = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            id=new_id(), email="helper@system.example.test"
+        )
+        Agency.objects.using(ROUTING_ALIAS).create(
+            id=str(self.org.pk),
+            name="Sample Agency",
+            database_name=names.database_name(str(self.org.pk)),
+        )
+        client, user = self.harness.make_administrator("admin-recovered")
+        reason = "Both Administrators left the agency."
+        for actor, extra in (
+            (RoutingActor.system_admin(str(admin.pk)), {"administrator_email": admin.email}),
+            (
+                RoutingActor.operator("recover_agency_administrator by operator1"),
+                {"administrator_email": None, "repaired_by": "x", "repair_reason": "lost"},
+            ),
+        ):
+            with transaction.atomic(using=ROUTING_ALIAS):
+                record_change(
+                    operation_id=new_id(),
+                    actor=actor,
+                    action="AGENCY_ADMINISTRATOR_RECOVERED",
+                    target=("agency_user", str(user.pk)),
+                    prior=None,
+                    new={
+                        "user_id": str(user.pk),
+                        "created": actor.kind == "SYSTEM_ADMIN",
+                        "role": "ADMINISTRATOR",
+                        "reason": reason,
+                        **extra,
+                    },
+                    agency=str(self.org.pk),
+                )
+        for event in events():
+            AuditEvent.objects.create(**agency_audit_row(event))
+        page = client.get("/administration/system-administrator-access/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Administrator added, new account", count=1)
+        self.assertContains(page, "Administrator added (record restored later)", count=1)
+        self.assertContains(page, "helper@system.example.test", count=1)
+        self.assertContains(page, "recover_agency_administrator by operator1", count=1)
+        self.assertContains(page, reason, count=2)
+        self.assertContains(page, user.email, count=2)
+        self.assertNotContains(page, str(user.pk))
+
     def test_an_empty_log_says_so(self):
         client, _user = self.harness.make_administrator("admin-access-empty")
         page = client.get("/administration/system-administrator-access/")
-        self.assertContains(page, "No system administrator has opened access to your agency.")
+        self.assertContains(
+            page,
+            "No system administrator has opened access to your agency or added an Administrator to it.",
+        )
 
     def test_other_roles_are_refused_and_the_refusal_is_audited(self):
         client, user = self.harness.sign_in("crew-access-log")
