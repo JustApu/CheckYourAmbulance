@@ -226,6 +226,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
     def test_failed_journal_write_prevents_the_next_delete(self):
         class BrokenJournal:
             path = "synthetic-receipt-path"
+            run_id = "00000000-0000-0000-0000-000000000000"
 
             def record(self, event, fields=None):
                 if event == "delete_attempt":
