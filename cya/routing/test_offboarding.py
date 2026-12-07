@@ -242,6 +242,44 @@ class StateTriggerTests(OffboardingCase):
         self.start()
         self.assert_trigger_refuses(Agency.ACTIVE)
 
+    def test_the_latest_of_two_offboardings_started_at_one_instant_is_the_greater_id(self):
+        """Like the service, the trigger orders offboardings by started_at, then id."""
+        at = timezone.now()
+
+        def offboarding_row(row_id, prior_state):
+            row = AgencyOffboarding(
+                id=row_id,
+                agency=self.agency,
+                administrator=self.admin,
+                prior_state=prior_state,
+                reason=REASON,
+                started_at=at,
+                drop_due_at=at + timedelta(days=OFFBOARDING_DAYS),
+                operation_id=new_id(),
+            )
+            row.save(using=ROUTING_ALIAS)
+            return row
+
+        def cancel_row(row):
+            AgencyOffboardingEnd(
+                id=new_id(),
+                offboarding=row,
+                outcome=AgencyOffboardingEnd.CANCELLED,
+                administrator=self.admin,
+                reason=REASON,
+                ended_at=at,
+                operation_id=new_id(),
+            ).save(using=ROUTING_ALIAS)
+
+        cancel_row(offboarding_row("00000000-0000-7000-8000-000000000001", Agency.ACTIVE))
+        self.set_state_directly(Agency.SUSPENDED)
+        latest = offboarding_row("ffffffff-ffff-7fff-bfff-ffffffffffff", Agency.SUSPENDED)
+        self.set_state_directly(Agency.OFFBOARDING)
+        cancel_row(latest)
+        self.assert_trigger_refuses(Agency.ACTIVE)
+        self.set_state_directly(Agency.SUSPENDED)
+        self.assertEqual(self.state(), Agency.SUSPENDED)
+
     def test_a_closed_agency_never_changes_state(self):
         closed = make_agency(Agency.CLOSED)
         for state in (Agency.ACTIVE, Agency.SUSPENDED, Agency.OFFBOARDING):

@@ -12,8 +12,8 @@ routing_agency keeps every state change consistent with those records, whoever m
 - a CLOSED agency's state never changes;
 - an agency enters OFFBOARDING only while an offboarding record of it is open (has no end) and
   names its current state as the prior state;
-- an agency leaves OFFBOARDING only for the prior state of its latest offboarding, once that
-  offboarding is CANCELLED and none is open. Leaving it for CLOSED (the drop, part C) is refused
+- an agency leaves OFFBOARDING only for the prior state of its latest offboarding (by started_at,
+  then id, as the service orders them), once that offboarding is CANCELLED and none is open. Leaving it for CLOSED (the drop, part C) is refused
   until a later migration allows it.
 
 Reversing is refused while any offboarding record exists or any agency is OFFBOARDING.
@@ -52,7 +52,10 @@ BEGIN
       SELECT 1 FROM `{START}` o JOIN `{END}` e ON e.offboarding_id = o.id
       WHERE o.agency_id = NEW.id AND e.outcome = 'CANCELLED'
         AND BINARY o.prior_state = BINARY NEW.state
-        AND o.started_at = (SELECT MAX(l.started_at) FROM `{START}` l WHERE l.agency_id = NEW.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM `{START}` l WHERE l.agency_id = NEW.id
+            AND (l.started_at > o.started_at OR (l.started_at = o.started_at AND l.id > o.id))
+        )
         AND NOT EXISTS (
           SELECT 1 FROM `{START}` p WHERE p.agency_id = NEW.id
             AND NOT EXISTS (SELECT 1 FROM `{END}` q WHERE q.offboarding_id = p.id)
