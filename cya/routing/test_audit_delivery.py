@@ -86,12 +86,16 @@ class DeliveryCase(OtherAgencyDatabase, TransactionTestCase):
                 if recorded_at is not None
                 else nullcontext()
             )
-            outbox_id_field = RoutingAuditOutbox._meta.get_field("id")
-            id_patch = (
-                mock.patch.object(outbox_id_field, "default", return_value=outbox_id)
-                if outbox_id is not None
-                else nullcontext()
-            )
+            if outbox_id is None:
+                id_patch = nullcontext()
+            else:
+                save_outbox = RoutingAuditOutbox.save
+
+                def save_with_id(outbox, *args, **kwargs):
+                    outbox.pk = outbox_id
+                    return save_outbox(outbox, *args, **kwargs)
+
+                id_patch = mock.patch.object(RoutingAuditOutbox, "save", new=save_with_id)
             with time_patch, id_patch:
                 return record_change(**fields).event
 
