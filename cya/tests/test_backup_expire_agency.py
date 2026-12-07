@@ -1,6 +1,7 @@
 """Offline tests for the custodian-side agency backup expiry command (#336)."""
 
 import json
+import sys
 import tempfile
 import unittest
 from importlib import util
@@ -11,7 +12,12 @@ SCRIPT = Path(__file__).parents[2] / "deploy" / "backup" / "cya-backup-expire-ag
 LOADER = SourceFileLoader("cya_backup_expire_agency", str(SCRIPT))
 SPEC = util.spec_from_loader("cya_backup_expire_agency", LOADER)
 EXPIRY = util.module_from_spec(SPEC)
-SPEC.loader.exec_module(EXPIRY)
+original_dont_write_bytecode = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+try:
+    SPEC.loader.exec_module(EXPIRY)
+finally:
+    sys.dont_write_bytecode = original_dont_write_bytecode
 
 DB_A = "cyaa" + "a" * 32
 DB_B = "cyaa" + "b" * 32
