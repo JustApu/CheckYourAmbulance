@@ -190,14 +190,11 @@ class ReceiptJournal:
                     relative = item["name"]
                     scope = relative.split("/", 1)[0] if "/" in relative else ""
                     full_name = config["store_prefix"] + relative
-                    if (
-                        scope not in ("daily", "monthly")
-                        or not candidate_database(
-                            full_name,
-                            config["store_prefix"] + scope + "/",
-                            database,
-                            allow_start=scope == "daily",
-                        )
+                    if scope not in ("daily", "monthly") or not candidate_database(
+                        full_name,
+                        config["store_prefix"] + scope + "/",
+                        database,
+                        allow_start=scope == "daily",
                     ):
                         raise ExpiryError(
                             "a prior spooled receipt has an out-of-scope deleted item"
@@ -274,9 +271,10 @@ class ReceiptJournal:
             for row in run_rows:
                 if row["event"] != "delete_attempt":
                     continue
-                item = {key: row.get(key) for key in (
-                    "database", "scope", "file_name", "file_id", "action", "size"
-                )}
+                item = {
+                    key: row.get(key)
+                    for key in ("database", "scope", "file_name", "file_id", "action", "size")
+                }
                 if (
                     not isinstance(item["database"], str)
                     or not re.fullmatch(DB, item["database"])
@@ -380,8 +378,7 @@ class ReceiptJournal:
         ):
             raise ExpiryError("a prior spooled receipt has an invalid id")
         if any(
-            len(receipt[key]) > MAX_RECEIPT_ITEMS
-            for key in ("deleted", "uncertain", "remaining")
+            len(receipt[key]) > MAX_RECEIPT_ITEMS for key in ("deleted", "uncertain", "remaining")
         ):
             raise ExpiryError("a prior spooled receipt exceeds the item limit")
         for item in receipt["deleted"]:
@@ -1045,7 +1042,9 @@ def ensure_receipt_capacity(result, config, operator, receipt_id, prior_attempts
     preview["status"] = "failed"
     preview["deleted"] = [
         {**item, "reconciled": False} for item in candidates
-    ] + [{**item, "reconciled": True} for item in prior]
+    ] + [
+        {**item, "reconciled": True} for item in prior
+    ]
     preview["uncertain_attempts"] = [
         {
             **item,
