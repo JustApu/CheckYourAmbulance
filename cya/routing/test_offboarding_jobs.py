@@ -11,6 +11,7 @@ import json
 import os
 import stat
 import tempfile
+import threading
 import uuid
 from datetime import UTC, timedelta
 from io import StringIO
@@ -47,6 +48,7 @@ from cya.routing.models import (
 from cya.routing.test_domains import make_admin, make_agency
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.agency import TEST_SELECTION
+from cya.view_as.context import OffboardingContext, _Frame, audit_pending_refusals
 
 KEY = Fernet.generate_key().decode()
 STUB = "cya.routing.test_offboarding_jobs.StubTransport"
@@ -342,6 +344,79 @@ class DropTests(JobCase):
         )
         self.assertEqual(audit_delivery.pending(str(self.agency.pk), 100), [])
         self.assertEqual(audit_delivery.overdue(0, timezone.now() + 400 * DAY), {})
+
+    def refusal_frame(self):
+        """An offboarding Administrator's request with one refusal queued for the audit log."""
+        context = OffboardingContext(new_id(), str(self.agency.pk), str(self.row.pk))
+        return _Frame(context=context, pending_refusals=["NOT_PERMITTED"])
+
+    def pending_copies(self):
+        return RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(
+            agency_id=self.agency.pk, delivery__isnull=True, undeliverable__isnull=True
+        )
+
+    def test_a_refusal_written_after_the_drop_leaves_no_copy_pending(self):
+        self.create_database()
+        self.send_all_warnings()
+        self.run_job(self.due + timedelta(minutes=5))
+        frame = self.refusal_frame()
+        audit_pending_refusals(frame)
+        self.assertFalse(frame.audit_failed)
+        (denied,) = self.events("OFFBOARDING_DENIED")
+        self.assertIsNone(denied.agency_id)
+        self.assertFalse(self.pending_copies().exists())
+        self.assertEqual(audit_delivery.pending(str(self.agency.pk), 100), [])
+
+    def test_a_refusal_written_while_the_drop_begins_is_recorded_undeliverable(self):
+        self.create_database()
+        self.send_all_warnings()
+        offboarding_jobs.begin_drop(
+            str(self.agency.pk), str(self.row.pk), self.due + timedelta(minutes=5)
+        )
+        audit_pending_refusals(self.refusal_frame())
+        (denied,) = self.events("OFFBOARDING_DENIED")
+        self.assertEqual(str(denied.agency_id), str(self.agency.pk))
+        self.assertTrue(self.pending_copies().exists())
+        self.run_job(self.due + timedelta(minutes=10))
+        self.assertEqual(self.state(), Agency.CLOSED)
+        self.assertFalse(self.pending_copies().exists())
+
+    def test_a_refusal_meeting_the_finishing_drop_waits_and_leaves_no_copy_pending(self):
+        # The refusal is written on its own connection after finish_drop has locked the agency
+        # and read its undelivered copies: it waits for the drop to commit, then finds the
+        # agency CLOSED and keeps its event in the routing log only.
+        self.create_database()
+        self.send_all_warnings()
+        frame = self.refusal_frame()
+        real_record = offboarding_jobs._record
+        writer = []
+
+        def write_refusal():
+            try:
+                audit_pending_refusals(frame)
+            finally:
+                connections[ROUTING_ALIAS].close()
+
+        def record(action, *args, **kwargs):
+            if action == offboarding_jobs.DROP_DONE:
+                thread = threading.Thread(target=write_refusal)
+                thread.start()
+                thread.join(1)
+                # Still waiting on the agency's row lock, which the drop holds.
+                self.assertTrue(thread.is_alive())
+                writer.append(thread)
+            return real_record(action, *args, **kwargs)
+
+        with mock.patch.object(offboarding_jobs, "_record", record):
+            self.run_job(self.due + timedelta(minutes=5))
+        (thread,) = writer
+        thread.join(30)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.state(), Agency.CLOSED)
+        self.assertFalse(frame.audit_failed)
+        (denied,) = self.events("OFFBOARDING_DENIED")
+        self.assertIsNone(denied.agency_id)
+        self.assertFalse(self.pending_copies().exists())
 
     def test_a_failed_upload_resumes_with_the_first_instant(self):
         physical = self.create_database()

@@ -237,6 +237,31 @@ def _refusal_record(frame, reason_code):
     )
 
 
+def _refusal_agency(agency_id):
+    """The agency whose audit log gets the refusal's copy, or None once its drop is done.
+
+    A refusal is written after the request lease has unwound, so it can meet the agency's drop.
+    The share lock on the routing row serializes it with finish_drop, which locks the row FOR
+    UPDATE before it records the agency's undelivered copies undeliverable: a refusal written
+    first leaves a copy the drop then records undeliverable; one written after the drop is done
+    (the agency CLOSED, its audit log gone) stays in the routing audit log, with no copy left
+    pending for a database that no longer exists. Runs in the caller's routing transaction.
+    """
+    from django.db import connections
+
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.models import Agency
+
+    with connections[ROUTING_ALIAS].cursor() as cursor:
+        cursor.execute(
+            "SELECT state FROM routing_agency WHERE id = %s LOCK IN SHARE MODE", [agency_id]
+        )
+        row = cursor.fetchone()
+    if row is None or row[0] == Agency.CLOSED:
+        return None
+    return agency_id
+
+
 def _audit_refusal(frame, reason_code):
     """Write one refusal to routing audit and its TEN-9 agency outbox."""
     context = frame.context
@@ -255,7 +280,7 @@ def _audit_refusal(frame, reason_code):
                 target=target,
                 prior=None,
                 new=new,
-                agency=context.agency_id,
+                agency=_refusal_agency(context.agency_id),
                 outcome="DENIED",
                 reason_code=reason_code,
             )
