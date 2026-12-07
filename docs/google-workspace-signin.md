@@ -108,8 +108,9 @@ accept only addresses in the configured system-administration domain.
 
 ## Agency domain registration (TEN-2/TEN-8, issue #367)
 
-A system administrator adds an agency-owned domain at `/system-admin/agencies/`. The console
-shows an unverified domain's one-time TXT challenge: publish the name `_cya-verify.<domain>`
+A system administrator adds an agency-owned domain on the agency's own console page: open it
+from **Agencies** (`/system-admin/agencies/`, one row per agency). The page shows an unverified
+domain's one-time TXT challenge: publish the name `_cya-verify.<domain>`
 with the exact value `cya-verification=<token>`, then choose **Check the TXT record**. The console shows the name and the value on separate lines, each with a Copy button. Verification
 queries the deployment's configured DNS resolver and only then marks the domain usable for agency
 sign-in. A failed or unavailable DNS lookup leaves it unverified; retry after the record is
@@ -126,7 +127,7 @@ is on a verified domain, with a reason that goes to the audit logs. See
 ## Server mail (DEP-13, issue #445)
 
 The **Server mail** page (`/system-admin/server-mail/`, linked from the system administration
-page and from Agencies and domains) sets the relay the server uses for its own operations alerts,
+page and from Agencies) sets the relay the server uses for its own operations alerts,
 and who receives them. Agencies' relays, for their own notification email, stay on each agency's
 **Administration → Outgoing mail**.
 
