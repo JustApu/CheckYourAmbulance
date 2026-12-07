@@ -13,7 +13,7 @@ import stat
 import tempfile
 import threading
 import uuid
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from unittest import mock
 
@@ -287,8 +287,10 @@ class DropTests(JobCase):
         self.run_job(self.due - 7 * DAY)
         ticks = [0.0]
         real_send = StubTransport.send
+        send_started = []  # each recipient's send instant, in clock seconds after the run began
 
         def slow_send(transport, *args, **kwargs):
+            send_started.append(ticks[0])
             ticks[0] += 3 * 3600
             return real_send(transport, *args, **kwargs)
 
@@ -308,11 +310,24 @@ class DropTests(JobCase):
             offboarding=self.row, days=1
         )
         self.assertEqual(max(a.attempted_at for a in attempts), last)
-        # Each email names a deletion time no earlier than 24 hours after its run began.
-        shown = minute_up(late + DAY)
+        # Each email names a deletion time at least 24 hours after its own send instant, and no
+        # earlier than the due instant (#465). A later recipient's time is later.
         self.assertEqual(len(StubTransport.sent), len(self.recipients()))
-        for message in StubTransport.sent:
+        self.assertEqual(len(send_started), len(self.recipients()))
+        shown_times = []
+        for message, seconds in zip(StubTransport.sent, send_started, strict=True):
+            send_instant = late + timedelta(seconds=seconds)
+            shown = minute_up(max(self.due, send_instant + DAY))
             self.assertIn(f"no earlier than {shown} (UTC)", message["body"])
+            self.assertIn("at least 24 hours after this warning was sent to you", message["body"])
+            stated = datetime.strptime(shown, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+            self.assertGreaterEqual(stated, send_instant + DAY)
+            self.assertGreaterEqual(stated, self.due)
+            self.assertLessEqual(stated, last + DAY)  # the drop cannot come sooner
+            shown_times.append(stated)
+        self.assertEqual(shown_times, sorted(set(shown_times)))
+        # Not the run-start bound: the last recipient's time is hours past it.
+        self.assertGreaterEqual(shown_times[-1], late + DAY + timedelta(hours=3))
         result = self.run_job(last + DAY - timedelta(minutes=1))
         self.assertEqual(result.dropped, 0)
         self.assertIn("24 hours have not passed", result.waiting[0])

@@ -95,7 +95,8 @@ CHECK_RECORDED = "BACKUP_DELETION_CHECKED"
 WARNING_SUBJECT = "Check Your Ambulance: {name} will be removed in {days} {unit}"
 WARNING_BODY = (
     "The Check Your Ambulance service for {name} has ended.\n\n"
-    "Its records will be deleted no earlier than {due} (UTC). Until then, its Administrators "
+    "Its records will be deleted no earlier than {due} (UTC), and at least 24 hours after this "
+    "warning was sent to you. Until then, its Administrators "
     "can sign in read-only and download its reports and exports.\n\n"
     "If this is a mistake, contact CheckYour support before that date. No reply to this message "
     "is needed."
@@ -230,8 +231,11 @@ _clock = time.monotonic
 
 
 def deletion_not_before(offboarding, now):
-    """The earliest the drop can happen, as a warning sent from `now` states it: the due instant,
-    or 24 hours after a late 1-day warning, whose batch only ends after `now`."""
+    """The earliest the drop can happen, as a warning sent at `now` states it: the due instant,
+    or 24 hours after a late 1-day warning, whose batch only ends after `now`.
+
+    send_warning passes each recipient's own send instant, so a slow relay cannot make a later
+    recipient's email name a time less than 24 hours after it was sent (#465)."""
     return max(offboarding.drop_due_at, now + timedelta(hours=DROP_WARNING_WAIT_HOURS))
 
 
@@ -289,11 +293,13 @@ def send_warning(agency, offboarding, days, now, result):
             .filter(offboarding=offboarding, days=days, outcome__in=["SENT", *PERMANENT_CODES])
             .values_list("recipient_digest", flat=True)
         )
-        subject, body = _warning_text(agency, offboarding, days, now)
         for kind, address in recipients:
             digest = recipient_digest(address)
             if digest in reached or digest in outcomes:
                 continue
+            # Worded at this recipient's send instant: earlier sends in the batch may have taken
+            # long, and the drop waits 24 hours from the batch's end, which is later still.
+            subject, body = _warning_text(agency, offboarding, days, instant())
             code = _send(relay, password, address, subject, body)
             outcomes[digest] = code
             AgencyOffboardingNotice(
