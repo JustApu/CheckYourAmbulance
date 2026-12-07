@@ -7,10 +7,14 @@
   <div class="table-scroll">
     <table>
       <caption class="visually-hidden">Agencies</caption>
-      <thead><tr><th scope="col">Agency</th><th scope="col">State</th></tr></thead>
+      <thead><tr><th scope="col">Agency</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
       {% for agency in agencies %}
-        <tr><td>{{ agency.name }}</td><td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% else %}pill-neutral{% endif %}">{{ agency.state|lower|capfirst }}</span></td></tr>
+        <tr>
+          <td>{{ agency.name }}</td>
+          <td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% else %}pill-neutral{% endif %}">{{ agency.state|lower|capfirst }}</span></td>
+          <td>{% if agency.state == "ACTIVE" %}<a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access<span class="visually-hidden"> for {{ agency.name }}</span></a>{% endif %}</td>
+        </tr>
       {% endfor %}
       </tbody>
     </table>
