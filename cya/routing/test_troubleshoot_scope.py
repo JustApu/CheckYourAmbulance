@@ -250,6 +250,26 @@ class ScopePageTests(ScopeCase):
         self.assertContains(page, "crew0@example.test")
         self.assertNotContains(page, account.idp_subject)
 
+    def test_each_scope_page_has_one_heading(self):
+        # #438: the shell's title is each page's one <h1> (Codex review of PR #444).
+        vehicle, account = self.vehicles[0], self.users[0]
+        pages = {}
+        access = self.open("CONFIGURATION")
+        pages["access"] = f"{PREFIX}{access.pk}/"
+        pages["configuration"] = f"{PREFIX}{access.pk}/configuration/"
+        for name, path in list(pages.items()):
+            pages[name] = self.client.get(path)
+        troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
+        access = self.open("VEHICLES", [vehicle.pk])
+        pages["vehicle"] = self.client.get(f"{PREFIX}{access.pk}/vehicles/{vehicle.pk}/")
+        troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
+        access = self.open("USER", [account.pk])
+        pages["user"] = self.client.get(f"{PREFIX}{access.pk}/users/{account.pk}/")
+        for name, page in pages.items():
+            with self.subTest(page=name):
+                self.assertEqual(page.status_code, 200)
+                self.assertEqual(page.content.decode().count("<h1"), 1)
+
     def test_a_suspended_agency_answers_503(self):
         access = self.open("CONFIGURATION")
         Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.SUSPENDED)

@@ -961,10 +961,10 @@ class TicketAccessTests(TicketCase):
 
     def test_an_active_administrator_reaches_the_pages(self):
         self.assertContains(self.client.get(HOME), "Contact tickets")
-        self.assertContains(
-            self.client.get(reverse("system-admin-ticket", args=[str(self.ticket.pk)])),
-            tickets.reference(str(self.ticket.pk)),
-        )
+        page = self.client.get(reverse("system-admin-ticket", args=[str(self.ticket.pk)]))
+        self.assertContains(page, tickets.reference(str(self.ticket.pk)))
+        # #438: the shell's title is the page's one <h1> (Codex review of PR #444).
+        self.assertEqual(page.content.decode().count("<h1"), 1)
         self.assertContains(self.client.get("/system-admin/"), HOME)
 
     def test_an_unknown_ticket_is_not_found(self):
