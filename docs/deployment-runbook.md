@@ -243,9 +243,10 @@ lines, `CYA_DB_USER=<account>` and `CYA_DB_PASSWORD=<password>`.
 
 - **Directory:** a real directory owned by `root` (or the service user), with no group or other
   write permission. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
-- **Root readers:** the host-alert relay export runs as root and reads the relay agency's file
-  (#439). A root process may read a file the service user owns, but only when the directory
-  is owned by root, as in the example above.
+- **Root readers:** a process run as root that opens an agency database reads that agency's
+  file (#439). A root process may read a file the service user owns, but only when the directory
+  is owned by root, as in the example above. (Since #445 the host-alert relay export reads only
+  the routing database.)
 - **Each file:** a regular file (not a symlink), owned by the **service user**, mode `0400` or
   `0600`. For example: `install -o <service user> -g <service group> -m 0400 <file> <dir>/`.
 - **Fails closed:** the application refuses the agency's connection if the directory or the file
@@ -1121,7 +1122,7 @@ service, and confirm the store's command count rises during use.
 
 ## Operations alerts (SPEC DEP-13, issue #8)
 
-Alerts go by email to the operator and deputy-role addresses set on **Administration → Outgoing mail**. Until a human deputy is appointed in M7, the configured synthetic deputy mailbox satisfies DEP-12 and AC-38(4)’s deputy-recipient requirement. After appointment, alerts must reach the operator and appointed human deputy. The synthetic mailbox is not the human deputy and must not be represented as one.
+Alerts go by email through the **server relay** to the operator and deputy-role addresses. A system administrator sets both on the console's **Server mail** page (`/system-admin/server-mail/`; SPEC 13.0.0, [issue #445](https://github.com/JustApu/CheckYourAmbulance/issues/445)). They are stored in the routing database, never in an agency's, and an agency's own **Administration → Outgoing mail** relay serves only that agency's notification email. Until a human deputy is appointed in M7, the configured synthetic deputy mailbox satisfies DEP-12 and AC-38(4)’s deputy-recipient requirement. After appointment, alerts must reach the operator and appointed human deputy. The synthetic mailbox is not the human deputy and must not be represented as one.
 (see [notifications](notifications.md#outgoing-mail-relay-spec-420-dep-13-issue-8)). The host side
 is `deploy/monitoring/`. It uses the standard library only, so it keeps working while the
 application, its virtual environment or the database is down.
@@ -1129,23 +1130,25 @@ application, its virtual environment or the database is down.
 | File | Install as | Purpose |
 |---|---|---|
 | `cya-alerts` | `/usr/local/sbin/cya-alerts`, root, mode 0755 | `check`, `probe URL` and `send-test` |
-| `cya-mail-relay-export.service` and `.timer` | `/etc/systemd/system/` | Root runs `manage.py export_mail_relay` every 5 minutes. It reads the host-alert relay organization from the routing database and writes `/etc/check-your-ambulance/mail-relay.json` (root, 0600), the host copy |
+| `cya-mail-relay-export.service` and `.timer` | `/etc/systemd/system/` | Root runs `manage.py export_mail_relay` every 5 minutes. It reads the server relay and recipients from the routing database only (no agency database) and writes `/etc/check-your-ambulance/mail-relay.json` (root, 0600), the host copy |
 | `cya-monitor.service` and `.timer` | `/etc/systemd/system/` | Root runs `cya-alerts check` every 5 minutes. No dependency on MariaDB or the application |
 | `monitor.json.example` | `/etc/check-your-ambulance/monitor.json` (root, 0644; no secrets) | Certificate paths (replace `__HOSTNAME__`), disks and their thresholds, the jobs to watch |
 | `cya-probe.service` and `.timer` | On **another** host the agency controls (replace `__SITE_URL__`) | `cya-alerts probe https://…` every 5 minutes. It alerts after 2 failures in a row |
 
 **Setup:**
 1. Set `CYA_MAIL_RELAY_KEY` in the runtime environment file, if the relay uses a password.
-2. Save the relay on the Outgoing mail page, and use **Send test email** there.
-3. In the system-administrator console, select the organization whose relay serves host alerts.
-4. Run `systemctl start cya-mail-relay-export.service` once.
-5. Run `/usr/local/sbin/cya-alerts send-test`. This checks the host path end to end.
-6. Enable both timers.
-7. On the probe host:
+2. As a system administrator, open **Server mail** in the console. Save the server relay and the
+   operator and deputy addresses, then use **Send test email** there. The page is refused while you
+   have troubleshooting access open; end it first. The password is never shown back; leave the
+   field blank to keep it.
+3. Run `systemctl start cya-mail-relay-export.service` once.
+4. Run `/usr/local/sbin/cya-alerts send-test`. This checks the host path end to end.
+5. Enable both timers.
+6. On the probe host:
    - copy the relay host copy, root-owned and mode 0600, to the path in its `monitor.json`;
    - re-copy it after any relay change;
    - enable `cya-probe.timer`.
-8. Set up the hosted uptime monitor as well. The owner holds the account and sets its recipients to the operator and deputy-role recipient described above. Until a human deputy is appointed in M7, use the configured synthetic deputy mailbox; after appointment, use the appointed human deputy. Set its re-notification interval to no less than 6 hours. It counts toward the DEP-12 delivery gate (owner decision 2026-11-16).
+7. Set up the hosted uptime monitor as well. The owner holds the account and sets its recipients to the operator and deputy-role recipient described above. Until a human deputy is appointed in M7, use the configured synthetic deputy mailbox; after appointment, use the appointed human deputy. Set its re-notification interval to no less than 6 hours. It counts toward the DEP-12 delivery gate (owner decision 2026-11-16).
 
 **What alerts** (DEP-10 and DEP-13):
 - a certificate expiring within 14 days, or one that cannot be read;
@@ -1261,6 +1264,14 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 **Release step: troubleshooting access** ([issue #369](https://github.com/JustApu/CheckYourAmbulance/issues/369)). The release adds `routing_troubleshoot_access` and `routing_troubleshoot_end` (migration `cya_routing 0008`), both append-only, and extends the routing runtime login with `SELECT` and `INSERT` on each; until it holds them, opening troubleshooting access and the expiry job fail. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new tables' append-only triggers. Install the `cya-troubleshooting` service and timer (see [Recurring jobs](#scheduled-application-jobs)) and add `cya-troubleshooting.service` to the `jobs` in `monitor.json`. Start traffic only after these pass.
 
 **Release step: agency domains and host-alert relay selection** ([issue #367](https://github.com/JustApu/CheckYourAmbulance/issues/367)). Migration `cya_routing 0009` adds the agency-domain registry and singleton host-alert relay selection. With traffic and scheduled jobs stopped, as the schema owner run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then apply it without `--dry-run`. Run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner before restarting traffic. Runtime DELETE on `routing_agency_domain` supports audited domain removal; the append-only routing audit event and its outbox-delivered agency copy retain the removal history.
+
+**Release step: server relay in the console** ([issue #445](https://github.com/JustApu/CheckYourAmbulance/issues/445), SPEC 13.0.0). Migration `cya_routing 0012` adds `routing_server_relay`, one row holding the server relay and the alert recipients. Migration `0013` copies the relay, the operator and deputy addresses and the stored password of the organization designated before 13.0.0 into it, encrypting the password again under `CYA_MAIL_RELAY_KEY`, and then drops `routing_host_alert_relay_agency` (AC-38(7)). Nothing is copied when no organization was designated, when it had no relay saved, or when it is closed.
+1. **Before:** note the designated agency's relay host, sender and recipients on its **Outgoing mail** page.
+2. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies` (no agency migration in this release). The schema owner's environment must have `CYA_MAIL_RELAY_KEY` when the designated relay has a password: without it, or with a key that cannot read the password, `0013` stops before changing anything. Set the key and run it again.
+3. As the DBA, revoke the old table's grant, which dropping the table does not remove: `REVOKE SELECT, INSERT, UPDATE ON <routing database>.routing_host_alert_relay_agency FROM <routing account>@<account host>`. Then preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run` (it adds `SELECT`, `INSERT` and `UPDATE` on `routing_server_relay`) and apply it without `--dry-run`.
+4. Run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, then restart traffic.
+5. **After:** as a system administrator, open **Server mail** and check that the relay and recipients equal what step 1 noted. Run `systemctl start cya-mail-relay-export.service` and check that it prints `revision 1`, then run `cya-alerts send-test`. Alerts keep sending throughout: the host copy is unchanged until the export runs again.
+6. The agency's **Outgoing mail** page now has no recipient fields; its relay still sends that agency's notification email, and its test email goes to the Administrator who sends it.
 
 **Release step: viewing as a user, records** ([issue #415](https://github.com/JustApu/CheckYourAmbulance/issues/415)). Migration `cya_routing 0010` adds the view-as form of troubleshooting access (`target_roles` on `routing_troubleshoot_access`, four more ways an access ends) and the append-only `routing_troubleshoot_request`, and extends the routing runtime login with `SELECT` and `INSERT` on that table; until it holds them, ending a view-as access fails, and so does signing out while one is open. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new table's append-only triggers, before restarting traffic.
 

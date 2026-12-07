@@ -1,34 +1,34 @@
-"""Outgoing-mail relay settings, host copy and page (SPEC 4.2.0 DEP-13, AC-38; issue #8).
+"""An agency's outgoing-mail relay: settings and page (SPEC DEP-13, AC-38; #8, #445).
+
+The agency relay serves only the agency's notification email and has no alert recipients;
+the server relay, its recipients and the host copy are in cya.routing.test_server_relay.
 
 No network: the SMTP transport is replaced by StubTransport through CYA_MAIL_RELAY_TRANSPORT.
 """
 
 import json
-import os
 import re
-import stat
-import tempfile
 import uuid
 from io import StringIO
 from unittest import mock
 
 from cryptography.fernet import Fernet
 from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.forms.models import model_to_dict
 from django.test import override_settings
 
-from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications.commands import configure_mail_relay, request_mail_relay_test
 from cya.notifications.models import MailRelay
-from cya.notifications.relay import RelayError, SendFailure, decrypt_password, send_test
+from cya.notifications.relay import (
+    AGENCY_TEST_BODY,
+    RelayError,
+    SendFailure,
+    decrypt_password,
+    send_test,
+)
 from cya.notifications.tests.support import NotificationCase
-from cya.routing import names, schema
-from cya.routing.context import ROUTING_ALIAS, use_agency
-from cya.routing.models import Agency, HostAlertRelayAgency
-from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 KEY = Fernet.generate_key().decode()
@@ -66,8 +66,6 @@ def settings_for(**extra):
         "username": "relay-user",
         "password": SECRET,
         "sender": "alerts@example.test",
-        "operator_addresses": "operator@example.test",
-        "deputy_addresses": "deputy@example.test\ndeputy2@example.test",
         **extra,
     }
 
@@ -90,13 +88,15 @@ class RelayCommandTests(NotificationCase):
         relay = self.relay()
         self.assertNotIn(SECRET, relay.password_ciphertext)
         self.assertEqual(decrypt_password(relay.password_ciphertext), SECRET)
-        self.assertEqual(relay.deputy_addresses, ["deputy@example.test", "deputy2@example.test"])
+        # SPEC 13.0.0: an agency relay has no alert recipients.
+        self.assertEqual((relay.operator_addresses, relay.deputy_addresses), ([], []))
         # AC-38(1): the audit record names the fields, never the password.
         event = AuditEvent.objects.get(action="MAIL_RELAY_SET", outcome="SUCCEEDED")
         stored = json.dumps(model_to_dict(event), default=str)
         self.assertNotIn(SECRET, stored)
         self.assertNotIn(relay.password_ciphertext, stored)
         self.assertIn('"password_set": true', stored)
+        self.assertNotIn("operator_addresses", stored)
         receipts = json.dumps(list(CommandReceipt.objects.values()), default=str)
         self.assertNotIn(SECRET, receipts)
 
@@ -142,12 +142,6 @@ class RelayCommandTests(NotificationCase):
             ({"port": "99999"}, "between 1 and 65535"),
             ({"username": ""}, "username"),
             ({"sender": "nobody"}, "sender address"),
-            ({"operator_addresses": ""}, "at least one operator"),
-            ({"deputy_addresses": "bad@"}, "deputy address"),
-            (
-                {"operator_addresses": " ".join(f"o{i}@example.test" for i in range(11))},
-                "at most 10",
-            ),
         )
         for extra, message in cases:
             with self.subTest(extra=extra), self.assertRaisesRegex(RelayError, message):
@@ -165,123 +159,22 @@ class RelayCommandTests(NotificationCase):
         self.save(auth_mode="IP", password=None)
         self.assertEqual(self.relay().auth_mode, "IP")
 
-    def test_the_test_email_goes_to_every_operator_and_deputy(self):
+    def test_the_test_email_maps_failures_to_safe_codes(self):
         self.save()
         request_mail_relay_test(**self.context())
-        self.assertEqual(send_test(self.relay()), "SENT")
+        to = ["administrator@example.test"]
+        self.assertEqual(send_test(self.relay(), to, AGENCY_TEST_BODY), "SENT")
         (message,) = StubTransport.sent
-        self.assertEqual(message["password"], SECRET)
-        self.assertEqual(
-            message["to"],
-            ["operator@example.test", "deputy@example.test", "deputy2@example.test"],
-        )
+        self.assertEqual((message["password"], message["to"]), (SECRET, to))
+        self.assertNotIn("operations alerts", message["body"])
         StubTransport.fail = "AUTH_FAILED"
-        self.assertEqual(send_test(self.relay()), "AUTH_FAILED")
+        self.assertEqual(send_test(self.relay(), to, AGENCY_TEST_BODY), "AUTH_FAILED")
         StubTransport.fail = "a provider message with secrets"
-        self.assertEqual(send_test(self.relay()), "UNKNOWN")
+        self.assertEqual(send_test(self.relay(), to, AGENCY_TEST_BODY), "UNKNOWN")
 
     def test_a_test_needs_saved_settings(self):
         with self.assertRaisesRegex(RelayError, "save the relay settings"):
             request_mail_relay_test(**self.context())
-
-
-@override_settings(CYA_MAIL_RELAY_KEY=KEY, CYA_MAIL_RELAY_TRANSPORT=STUB)
-class HostCopyTests(NotificationCase):
-    databases = {"default", ROUTING_ALIAS}
-
-    def make_org(self):
-        return Organization.objects.create(
-            id=TEST_AGENCY_ID,
-            name="Synthetic host-copy organization",
-            station_zone="UTC",
-        )
-
-    def setUp(self):
-        super().setUp()
-        configure_mail_relay(**settings_for(), **self.context())
-        agency_id = str(self.org.pk)
-        database_name = names.database_name(agency_id)
-        with use_agency(agency_id, database_name):
-            applied_migrations = schema.database_migrations()
-        agency = Agency.objects.using(ROUTING_ALIAS).create(
-            id=agency_id,
-            name="Synthetic host-copy agency",
-            database_name=database_name,
-            applied_migrations=applied_migrations,
-        )
-        HostAlertRelayAgency.objects.using(ROUTING_ALIAS).create(id=1, agency=agency)
-        self.directory = tempfile.mkdtemp()
-        self.output = os.path.join(self.directory, "mail-relay.json")
-
-    def tearDown(self):
-        for name in os.listdir(self.directory):
-            os.unlink(os.path.join(self.directory, name))
-        os.rmdir(self.directory)
-        super().tearDown()
-
-    def export(self, organization=None):
-        out = StringIO()
-        options = {"output": self.output, "stdout": out}
-        if organization is not None:
-            options["organization"] = organization
-        call_command("export_mail_relay", **options)
-        return out.getvalue()
-
-    def test_the_host_copy_is_mode_0600_and_holds_what_alerts_need(self):
-        printed = self.export()
-        self.assertEqual(printed.strip(), "mail relay host copy written: revision 1")
-        self.assertNotIn(SECRET, printed)
-        # AC-38(3): root-owned in production (the export runs as root); always mode 0600.
-        self.assertEqual(stat.S_IMODE(os.stat(self.output).st_mode), 0o600)
-        with open(self.output) as handle:
-            copy = json.load(handle)
-        self.assertEqual(copy["password"], SECRET)
-        self.assertEqual(copy["deputy_addresses"], ["deputy@example.test", "deputy2@example.test"])
-        self.assertEqual(copy["tls_mode"], "STARTTLS")
-
-    def test_a_failed_export_leaves_the_last_good_copy(self):
-        self.export()
-        with open(self.output) as handle:
-            good = handle.read()
-        with override_settings(CYA_MAIL_RELAY_KEY=Fernet.generate_key().decode()):
-            with self.assertRaisesRegex(CommandError, "previous host copy is unchanged"):
-                self.export()
-        with open(self.output) as handle:
-            self.assertEqual(handle.read(), good)
-        self.assertEqual(os.listdir(self.directory), ["mail-relay.json"])
-
-    def test_a_mismatched_legacy_organization_argument_writes_nothing(self):
-        with self.assertRaisesRegex(CommandError, "does not match the routing selection"):
-            self.export(organization=str(uuid.uuid4()))
-        self.assertFalse(os.path.exists(self.output))
-
-    def test_an_unconfigured_designated_agency_writes_nothing(self):
-        MailRelay.objects.filter(organization=self.org).delete()
-        with self.assertRaisesRegex(CommandError, "no relay is configured"):
-            self.export()
-        self.assertFalse(os.path.exists(self.output))
-
-    def test_a_missing_relay_selection_writes_nothing(self):
-        HostAlertRelayAgency.objects.using(ROUTING_ALIAS).filter(pk=1).delete()
-        with self.assertRaisesRegex(CommandError, "no host-alert relay organization is designated"):
-            self.export()
-        self.assertFalse(os.path.exists(self.output))
-
-    def test_an_inactive_or_behind_designated_agency_writes_nothing(self):
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.org.pk).update(state=Agency.SUSPENDED)
-        with self.assertRaisesRegex(CommandError, "not active"):
-            self.export()
-        agency = Agency.objects.using(ROUTING_ALIAS).get(pk=self.org.pk)
-        agency.state = Agency.ACTIVE
-        agency.applied_migrations = []
-        agency.schema_generation += 1
-        agency.save(
-            using=ROUTING_ALIAS,
-            update_fields=("state", "applied_migrations", "schema_generation"),
-        )
-        with self.assertRaisesRegex(CommandError, "behind schema"):
-            self.export()
-        self.assertFalse(os.path.exists(self.output))
 
 
 @override_settings(
@@ -294,7 +187,7 @@ class RelayPageTests(NotificationCase):
         super().setUp()
         StubTransport.sent, StubTransport.fail = [], None
         self.harness = RoleHttpHarness(organization=self.org)
-        self.client_, _ = self.harness.sign_in("admin")
+        self.client_, self.admin_user = self.harness.sign_in("admin")
 
     def post(self, client=None, **fields):
         client = client or self.client_
@@ -315,8 +208,6 @@ class RelayPageTests(NotificationCase):
             "username": values["username"],
             "password": values["password"],
             "sender": values["sender"],
-            "operator": values["operator_addresses"],
-            "deputy": values["deputy_addresses"],
         }
 
     def test_others_are_refused_and_audited(self):
@@ -352,6 +243,9 @@ class RelayPageTests(NotificationCase):
         self.assertNotIn(MailRelay.objects.get().password_ciphertext, html)
         self.assertIn('name="password" type="password"', html)
         self.assertNotRegex(html, r'name="password"[^>]*value=')
+        # SPEC 13.0.0: alert recipients are set in the system-administration console.
+        self.assertNotIn('name="operator"', html)
+        self.assertNotIn('name="deputy"', html)
 
     def test_a_refused_save_keeps_what_was_typed_but_not_the_password(self):
         refused = self.post(**self.form(tls_mode="NONE"))
@@ -363,7 +257,9 @@ class RelayPageTests(NotificationCase):
     def test_the_test_button_reports_a_safe_result(self):
         self.post(**self.form())
         sent = self.post(stage="test")
-        self.assertContains(sent, "Test email sent to every operator and deputy address.")
+        self.assertContains(sent, "Test email sent to your email address.")
+        (message,) = StubTransport.sent
+        self.assertEqual(message["to"], [self.admin_user.email])
         StubTransport.fail = "CONNECT_FAILED"
         failed = self.post(stage="test")
         self.assertContains(failed, "The relay could not be reached.")

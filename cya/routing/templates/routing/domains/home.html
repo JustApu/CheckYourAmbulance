@@ -19,29 +19,9 @@
 <h2>Modules</h2>
 <p>Vehicle checklist is always subscribed for every agency. No optional modules are available
   in this release.</p>
-<h2>Host-alert relay organization</h2>
-{% if relay_selection %}
-  <p>Current organization: {{ relay_selection.agency.name }}</p>
-{% else %}
-  <p>No organization is designated to supply the host-alert relay.</p>
-{% endif %}
-<form method="post" action="{% url 'system-admin-host-relay-set' %}">
-  {% csrf_token %}
-  <label>Organization
-    <select name="agency_id" required>
-      <option value="">Choose an active agency</option>
-      {% for agency in agencies %}
-        {% if agency.state == "ACTIVE" %}
-          <option value="{{ agency.id }}" {% if relay_selection.agency_id == agency.id %}selected{% endif %}>
-            {{ agency.name }}
-          </option>
-        {% endif %}
-      {% endfor %}
-    </select>
-  </label>
-  <input type="hidden" name="operation_id" value="{{ relay_operation_id }}">
-  <button type="submit">Set host-alert relay organization</button>
-</form>
+<h2>Server relay and alert recipients</h2>
+<p>Host alerts use the server relay, not an agency's. Set it on the
+  <a href="{% url 'system-admin-server-mail' %}">Server mail</a> page.</p>
 <h2>Agency domains</h2>
 <ul>
   {% for domain in domains %}

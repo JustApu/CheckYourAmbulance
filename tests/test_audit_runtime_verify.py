@@ -121,7 +121,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
             "TO `cya_web`@`localhost`",
-            "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_host_alert_relay_agency` "
+            "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_server_relay` "
             "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_troubleshoot_access` "
             "TO `cya_web`@`localhost`",
@@ -163,8 +163,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "GRANT DELETE ON `cya_routing`.`routing_system_administrator` TO `cya_web`@`localhost`",
             "GRANT UPDATE ON `cya_routing`.`routing_troubleshoot_access` TO `cya_web`@`localhost`",
             "GRANT DELETE ON `cya_routing`.`routing_troubleshoot_end` TO `cya_web`@`localhost`",
-            "GRANT DELETE ON `cya_routing`.`routing_host_alert_relay_agency` "
-            "TO `cya_web`@`localhost`",
+            "GRANT DELETE ON `cya_routing`.`routing_server_relay` TO `cya_web`@`localhost`",
             "GRANT DELETE ON `cya_routing`.`routing_contact_ticket` TO `cya_web`@`localhost`",
             "GRANT UPDATE ON `cya_routing`.`routing_contact_ticket_entry` TO `cya_web`@`localhost`",
             "GRANT INSERT ON `cya_routing`.`routing_contact_retention` TO `cya_web`@`localhost`",
@@ -197,7 +196,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_audit_delivery": {"SELECT", "INSERT"},
                 "routing_system_administrator": {"SELECT", "INSERT", "UPDATE"},
                 "routing_agency_domain": {"SELECT", "INSERT", "UPDATE", "DELETE"},
-                "routing_host_alert_relay_agency": {"SELECT", "INSERT", "UPDATE"},
+                "routing_server_relay": {"SELECT", "INSERT", "UPDATE"},
                 "routing_troubleshoot_access": {"SELECT", "INSERT"},
                 "routing_troubleshoot_end": {"SELECT", "INSERT"},
                 "routing_troubleshoot_request": {"SELECT", "INSERT"},

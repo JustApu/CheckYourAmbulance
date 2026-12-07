@@ -6,11 +6,6 @@ from cya.routing import domains_views, recovery_views
 
 urlpatterns = [
     path("", domains_views.home, name="system-admin-agencies"),
-    path(
-        "host-alert-relay/",
-        domains_views.set_relay_agency,
-        name="system-admin-host-relay-set",
-    ),
     path("domains/", domains_views.add, name="system-admin-domain-add"),
     path(
         "<str:agency_id>/recover-administrator/",

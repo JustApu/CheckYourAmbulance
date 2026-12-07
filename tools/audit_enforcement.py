@@ -39,7 +39,7 @@ ROUTING_MUTABLE = frozenset(
         "routing_agency",
         "routing_system_administrator",
         "routing_agency_domain",
-        "routing_host_alert_relay_agency",
+        "routing_server_relay",
         "routing_contact_ticket",
         "routing_contact_ticket_entry",
         "routing_contact_retention",

@@ -47,7 +47,7 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_troubleshoot_end": frozenset({"SELECT", "INSERT"}),
     "routing_troubleshoot_request": frozenset({"SELECT", "INSERT"}),
     "routing_agency_domain": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
-    "routing_host_alert_relay_agency": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "routing_server_relay": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "routing_contact_ticket": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "routing_contact_ticket_entry": frozenset({"SELECT", "INSERT", "DELETE"}),
     "routing_contact_retention": frozenset({"SELECT", "UPDATE"}),

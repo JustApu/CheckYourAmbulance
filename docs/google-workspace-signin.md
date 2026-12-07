@@ -120,6 +120,31 @@ If none of an agency's own Administrators can act, a system administrator can ad
 is on a verified domain, with a reason that goes to the audit logs. See
 [Recovering an agency's administrator access](deployment-runbook.md#recovering-an-agencys-administrator-access-issue-453).
 
+## Server mail (DEP-13, issue #445)
+
+The **Server mail** page (`/system-admin/server-mail/`, linked from the system administration
+page and from Agencies and domains) sets the relay the server uses for its own operations alerts,
+and who receives them. Agencies' relays, for their own notification email, stay on each agency's
+**Administration → Outgoing mail**.
+
+- **Who.** Any active system administrator. While that administrator has a troubleshooting access
+  open, of either form, the page and its actions are refused; end the access first.
+- **The relay.** Host and port; STARTTLS or TLS from the start (plaintext is refused); a username
+  and password, or this server's IP address alone; and the sender address.
+- **Recipients.** 1 to 10 operator addresses and 1 to 10 deputy addresses.
+- **The password** is never shown back. It is encrypted under `CYA_MAIL_RELAY_KEY` before it is
+  stored. Leave the field blank to keep the saved one.
+- **Save** records `SERVER_RELAY_CHANGED` in the routing audit log, naming the fields changed and
+  whether a password is set, never the password. A save over a newer change is refused; reload and
+  try again. Submitting the same form again changes nothing twice.
+- **Send test email** records `SERVER_RELAY_TEST_REQUESTED` and sends through the saved settings to
+  every operator and deputy address. The page shows a fixed result, such as sent, connection
+  failed or authentication failed. Submitting the same test again sends nothing more and says so.
+
+The host reads these settings through `export_mail_relay`. For the fields and the move from the
+earlier agency designation, see [notifications](notifications.md#outgoing-mail-relay-spec-420-dep-13-issue-8)
+and the [deployment runbook](deployment-runbook.md).
+
 Google Workspace is the only agency identity provider in this release; its OAuth credentials and
 callback settings remain deployment configuration. The vehicle checklist is always subscribed for
 every agency, and no optional modules are available in this release.
