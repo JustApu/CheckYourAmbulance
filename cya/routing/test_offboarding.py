@@ -1,4 +1,4 @@
-"""Starting and cancelling an agency's offboarding (SPEC 13.1.0 TEN-14, AC-44; issue #335, part A).
+"""Starting and cancelling an agency's offboarding (SPEC 14.0.0 TEN-14, AC-44; issue #335, part A).
 
 Part A: an offboarding agency is refused everywhere an ACTIVE agency is required. Read-only access
 for its Administrators (part B), the warnings and the drop (part C) have their own tests.

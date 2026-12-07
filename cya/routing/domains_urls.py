@@ -22,7 +22,7 @@ urlpatterns = [
         domains_views.remove,
         name="system-admin-domain-remove",
     ),
-    # Offboarding (SPEC 13.1.0 TEN-14; issue #335).
+    # Offboarding (SPEC 14.0.0 TEN-14; issue #335).
     path(
         "<str:agency_id>/offboarding/start/",
         offboarding_views.start,

@@ -1,4 +1,4 @@
-"""Starting and cancelling an agency's offboarding (SPEC 13.1.0 TEN-14; issue #335, part A).
+"""Starting and cancelling an agency's offboarding (SPEC 14.0.0 TEN-14; issue #335, part A).
 
 When an agency's subscription ends, an active system administrator starts offboarding in the
 system-administration console, with a reason. The agency's state becomes OFFBOARDING and its
