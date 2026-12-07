@@ -7,8 +7,9 @@ may cancel it, with a reason, which returns the agency to the state it had befor
 
 Every check that requires an ACTIVE agency refuses an OFFBOARDING one: sign-in, the request
 middleware, live-update sockets and the recurring jobs (for_agencies). So in this part the agency is
-refused everywhere while offboarding. Read-only access for its Administrators (part B), the
-warnings and the drop (part C) follow.
+refused everywhere while offboarding, except as part B allows its Administrators read-only
+access. The warnings and the drop are part C (cya.routing.offboarding_jobs); cancelling is refused
+once the drop has begun.
 
 Each start and cancellation is one routing transaction: the offboarding record, the state change
 (checked by the routing_agency trigger of migration 0014) and the routing audit event with its
@@ -29,6 +30,7 @@ from cya.routing.models import (
     OFFBOARDING_REASON_MAX,
     OFFBOARDING_REASON_MIN,
     Agency,
+    AgencyDrop,
     AgencyOffboarding,
     AgencyOffboardingEnd,
     SystemAdministrator,
@@ -199,6 +201,9 @@ def cancel_offboarding(agency_id, *, actor_id, operation_id, reason, now=None):
         offboarding = open_offboarding(agency_id)
         if agency.state != Agency.OFFBOARDING or offboarding is None:
             raise OffboardingRefused("agency_not_offboarding")
+        # Once the drop has begun it cannot be cancelled (part C; the end trigger refuses too).
+        if AgencyDrop.objects.using(ROUTING_ALIAS).filter(offboarding=offboarding).exists():
+            raise OffboardingRefused("drop_begun")
         end = AgencyOffboardingEnd(
             offboarding=offboarding,
             outcome=AgencyOffboardingEnd.CANCELLED,

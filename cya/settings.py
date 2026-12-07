@@ -304,6 +304,19 @@ DATABASE_ROUTERS = ["cya.routing.router.AgencyRouter"]
 # <this directory>/<agency database name>.env, never from the routing database or the repository;
 # a missing or unsafe file refuses the connection (cya.routing.context.runtime_credentials).
 CYA_AGENCY_CREDENTIALS_DIR = env("AGENCY_CREDENTIALS_DIR", "")
+# The program the offboarding drop uploads its removal marker with (SPEC 14.0.0 TEN-14; issue
+# #335): the backup upload helper, run as root with the backup upload key. Not configurable from
+# the environment; the tests replace it.
+CYA_BACKUP_UPLOAD_COMMAND = ["/usr/local/sbin/cya-backup-upload"]
+# The backup scripts' state directory on the database host (cya-backup-full's CYA_BACKUP_STATE):
+# the offboarding drop takes an agency's backup barrier, <this>/agency/<database>.lock, there
+# (issue #335; Codex on #463).
+CYA_BACKUP_STATE = env("BACKUP_STATE", "/var/lib/cya-backup")
+# The backup store whose deletion receipts record_backup_deletion accepts (issue #335, #336): the
+# B2 bucket ID and store prefix the backups are uploaded to. A receipt naming another store (a
+# rehearsal one, say) is refused; with either unset, every receipt is refused.
+CYA_BACKUP_BUCKET_ID = env("BACKUP_BUCKET_ID", "")
+CYA_BACKUP_STORE_PREFIX = env("BACKUP_STORE_PREFIX", "")
 # TEN-11: seconds for_agencies waits after fencing an agency before migrating it, so requests that
 # passed the fence check first can finish. The default covers the proxy's 60 s read timeout.
 CYA_MIGRATION_DRAIN_SECONDS = env_int("MIGRATION_DRAIN_SECONDS", 65, 0, 600)

@@ -22,6 +22,8 @@ from cya.routing.models import (
     OFFBOARDING_DAYS,
     Agency,
     AgencyDomain,
+    AgencyDrop,
+    AgencyDropConfirmed,
     AgencyOffboarding,
     AgencyOffboardingEnd,
     AppendOnly,
@@ -300,6 +302,15 @@ class StateTriggerTests(OffboardingCase):
         self.assertEqual(self.state(), Agency.ACTIVE)
         latest = offboarding_row("ffffffff-ffff-7fff-bfff-ffffffffffff", Agency.ACTIVE)
         self.assertEqual(self.state(), Agency.OFFBOARDING)
+        # Part C: a DROPPED end needs a begun and confirmed drop.
+        drop = AgencyDrop(
+            offboarding=latest,
+            database_name=self.agency.database_name,
+            dropped_at=at,
+            operation_id=new_id(),
+        )
+        drop.save(using=ROUTING_ALIAS)
+        AgencyDropConfirmed(drop=drop, confirmed_at=at).save(using=ROUTING_ALIAS)
         end_row(latest, AgencyOffboardingEnd.DROPPED)
         # The latest offboarding (the greater id at the same instant) was not cancelled, so the
         # earlier cancellation does not let the agency leave OFFBOARDING.

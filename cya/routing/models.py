@@ -784,3 +784,189 @@ class AgencyOffboardingEnd(AppendOnlyRow):
 
     def __str__(self):
         return f"AgencyOffboardingEnd {self.pk}"
+
+
+# Part C of issue #335 (SPEC 14.0.0 TEN-14): the warnings, the drop and the backup deletion.
+OFFBOARDING_WARNING_DAYS = (30, 14, 7, 1)
+# The drop waits this long after the 1-day warning was recorded as sent.
+DROP_WARNING_WAIT_HOURS = 24
+# An operations alert is raised every day once the drop is this late.
+DROP_LATE_DAYS = 30
+# The check that no full backup from before the drop remains runs this long after the drop instant.
+BACKUP_CHECK_DAYS = 31
+# TEN-14: backup deletion must be complete within this many days of the drop instant.
+BACKUP_DELETION_DAYS = 30
+BACKUP_RECEIPT_SCHEMA = "cya.backup-deletion-receipt/2"
+
+
+class AgencyOffboardingNotice(AppendOnlyRow):
+    """One attempt to send one warning to one recipient (SPEC 14.0.0 TEN-14; issue #335 part C).
+
+    The recipient is named only by a keyed digest of the address: the routing database outlives
+    the agency's database, and the agency's Administrators' addresses are the agency's data, which
+    the drop deletes. The digest lets a later run send only to recipients not yet reached.
+    """
+
+    AGENCY_ADMINISTRATOR, SYSTEM_ADMINISTRATOR = "AGENCY_ADMIN", "SYSTEM_ADMIN"
+    KINDS = [
+        (AGENCY_ADMINISTRATOR, "Agency Administrator"),
+        (SYSTEM_ADMINISTRATOR, "System administrator"),
+    ]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    offboarding = models.ForeignKey(AgencyOffboarding, on_delete=models.PROTECT, related_name="+")
+    days = models.PositiveSmallIntegerField()
+    recipient_kind = models.CharField(max_length=12, choices=KINDS)
+    recipient_digest = models.CharField(max_length=64, db_collation="ascii_bin")
+    # A relay SEND_CODES code: SENT, or why it was not.
+    outcome = models.CharField(max_length=16)
+    attempted_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_agency_offboarding_notice"
+        indexes = [
+            models.Index(fields=["offboarding", "days"], name="routing_offboarding_notice"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(days__in=[30, 14, 7, 1]), name="routing_notice_days"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(recipient_kind__in=["AGENCY_ADMIN", "SYSTEM_ADMIN"]),
+                name="routing_notice_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(recipient_digest__regex=r"^[0-9a-f]{64}$"),
+                name="routing_notice_digest",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyOffboardingNotice {self.pk}"
+
+
+class AgencyOffboardingWarning(AppendOnlyRow):
+    """A warning has been sent: every recipient of a run was reached or refused it permanently.
+    At most one per offboarding and number of days."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    offboarding = models.ForeignKey(AgencyOffboarding, on_delete=models.PROTECT, related_name="+")
+    days = models.PositiveSmallIntegerField()
+    sent_at = models.DateTimeField()
+    recipients = models.PositiveIntegerField()
+    refused = models.PositiveIntegerField(default=0)
+    operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_agency_offboarding_warning"
+        constraints = [
+            models.UniqueConstraint(fields=["offboarding", "days"], name="routing_warning_once"),
+            models.CheckConstraint(
+                condition=models.Q(days__in=[30, 14, 7, 1]), name="routing_warning_days"
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyOffboardingWarning {self.pk}"
+
+
+class AgencyDrop(AppendOnlyRow):
+    """The drop of the agency's database has begun. Committed before the database is dropped, it
+    makes the offboarding uncancellable; dropped_at is the drop instant, which starts the deletion
+    clock and names the removal marker. The drop is done once the offboarding has its DROPPED end.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    offboarding = models.OneToOneField(
+        AgencyOffboarding, on_delete=models.PROTECT, related_name="drop"
+    )
+    database_name = models.CharField(max_length=64, db_collation="ascii_bin")
+    dropped_at = models.DateTimeField()
+    operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_agency_drop"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(database_name__regex=r"^cyaa[0-9a-f]{32}$"),
+                name="routing_drop_database_name",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyDrop {self.pk}"
+
+
+class AgencyDropConfirmed(AppendOnlyRow):
+    """The drop is confirmed: the database is absent and the removal marker was uploaded. Only the
+    schema owner's offboarding job writes it (the runtime login has no privilege on the table), and
+    the database triggers let an offboarding end as DROPPED, and the agency become CLOSED, only
+    once it exists."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    drop = models.OneToOneField(AgencyDrop, on_delete=models.PROTECT, related_name="confirmed")
+    confirmed_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_agency_drop_confirmed"
+
+    def __str__(self):
+        return f"AgencyDropConfirmed {self.pk}"
+
+
+class BackupDeletionReceipt(AppendOnlyRow):
+    """A receipt of the backup-deletion process (issue #336) for one dropped agency, recorded by
+    an operator (record_backup_deletion). document is the receipt exactly as checked; complete
+    means it lists nothing uncertain, remaining or left out."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    drop = models.ForeignKey(AgencyDrop, on_delete=models.PROTECT, related_name="+")
+    receipt_id = IdentityIDField(unique=True)
+    complete = models.BooleanField()
+    deleted = models.PositiveIntegerField()
+    finished_at = models.DateTimeField()
+    document = models.JSONField()
+    digest = models.CharField(max_length=64, db_collation="ascii_bin")
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_backup_deletion_receipt"
+
+    def __str__(self):
+        return f"BackupDeletionReceipt {self.pk}"
+
+
+class BackupDeletionCheck(AppendOnlyRow):
+    """The check BACKUP_CHECK_DAYS after the drop instant found a complete receipt: no full
+    backup from before the drop remains. At most one per drop. late is set when the receipt
+    finished more than BACKUP_DELETION_DAYS after the drop instant, which TEN-14 does not allow;
+    the job then alerts."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    drop = models.OneToOneField(AgencyDrop, on_delete=models.PROTECT, related_name="backup_check")
+    receipt = models.ForeignKey(BackupDeletionReceipt, on_delete=models.PROTECT, related_name="+")
+    checked_at = models.DateTimeField()
+    late = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "routing_backup_deletion_check"
+
+    def __str__(self):
+        return f"BackupDeletionCheck {self.pk}"
+
+
+class RoutingAuditUndeliverable(AppendOnlyRow):
+    """The outbox row can no longer be copied into the agency's audit log: the agency's database
+    was dropped before it was delivered (TEN-14). It is never retried."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    outbox = models.OneToOneField(
+        RoutingAuditOutbox, on_delete=models.PROTECT, related_name="undeliverable"
+    )
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_audit_undeliverable"
+
+    def __str__(self):
+        return f"RoutingAuditUndeliverable {self.pk}"

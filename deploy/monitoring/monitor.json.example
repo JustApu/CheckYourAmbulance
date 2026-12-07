@@ -22,6 +22,7 @@
     "cya-routing-audit.service",
     "cya-troubleshooting.service",
     "cya-contact-retention.service",
+    "cya-offboarding.service",
     "cya-backup-full-all.service",
     "cya-backup-binlog.service",
     "cya-binlog-prune.service",

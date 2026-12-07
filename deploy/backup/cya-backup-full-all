@@ -6,8 +6,10 @@
 # Backs up the routing database (ROUTING_DATABASE), then every agency database the routing table
 # lists that exists on the server, in name order, one after another, each by its own
 # cya-backup-full run: its own fresh binary log, start marker, daily full and monthly copy. CLOSED
-# agencies are included while their database exists; dropping one and its backups is #336, so a
-# CLOSED agency without a database is only counted. Any other agency without a database is a
+# agencies are included while their database exists, and a CLOSED agency without a database is
+# only counted. An agency whose offboarding drop has begun (SPEC 14.0.0 TEN-14; issue #335) is
+# never backed up, whether or not its database still exists, and is only counted (dropping=):
+# its full backups are deleted by the #336 process. Any other agency without a database is a
 # fault: it fails the run and, like an unreadable routing table, leaves the cycle without a
 # completion marker (Codex on #401).
 #
@@ -33,6 +35,10 @@
 # unit's 23.5-hour TimeoutStartSec is only a backstop. A database not started in time is
 # reported as skipped and fails the run. A database whose backup starts more than 6 hours later than the
 # night before is also caught by the restore host's 30-hour gap check between its daily fulls.
+#
+# The list is read once, so an agency's drop can begin while the cycle runs: cya-backup-full
+# re-checks under the agency's barrier and exits 3 if it has, which is counted as dropping=, not
+# as a failure (Codex on #463).
 #
 # A database that fails is reported and the cycle goes on with the rest. The run exits 1 if any
 # database failed, a marker upload failed, a routing row named an invalid database, or the
@@ -70,8 +76,9 @@ inventory=1  # 0 once the set of databases is known to be incomplete
 # constraint enforces, kept only if the database exists. Read as two lists and intersected here,
 # so no name is ever placed in a query.
 databases=("$ROUTING_DATABASE")
+# The third column is 1 for an agency whose drop has begun.
 if ! listed=$(mariadb -N --batch -e \
-  "SELECT database_name, state FROM \`$ROUTING_DATABASE\`.\`routing_agency\` ORDER BY database_name"); then
+  "SELECT database_name, state, EXISTS (SELECT 1 FROM \`$ROUTING_DATABASE\`.\`routing_agency_drop\` d JOIN \`$ROUTING_DATABASE\`.\`routing_agency_offboarding\` o ON o.id = d.offboarding_id WHERE o.agency_id = a.id) FROM \`$ROUTING_DATABASE\`.\`routing_agency\` a ORDER BY database_name"); then
   echo "cya-backup-full-all: the routing table could not be read; only the routing database is backed up" >&2
   failed=1
   inventory=0
@@ -85,13 +92,15 @@ declare -A exists=()
 while IFS= read -r name; do
   [ -n "$name" ] && exists[$name]=1
 done <<<"$present"
-missing=0 absent=0
-while IFS=$'\t' read -r name agency_state; do
+missing=0 absent=0 dropping=0
+while IFS=$'\t' read -r name agency_state drop_begun; do
   [ -n "$name" ] || continue
   if [[ ! "$name" =~ ^cyaa[0-9a-f]{32}$ ]]; then
     echo "cya-backup-full-all: the routing table names an invalid database; refused" >&2
     failed=1
     inventory=0
+  elif [ "${drop_begun:-0}" = 1 ]; then
+    dropping=$((dropping + 1))
   elif [ -n "${exists[$name]:-}" ]; then
     databases+=("$name")
   elif [ "$agency_state" = CLOSED ]; then
@@ -143,6 +152,10 @@ for name in "${databases[@]}"; do
     ok=$((ok + 1))
   else
     status=$?
+    if [ "$status" = 3 ]; then
+      dropping=$((dropping + 1))
+      continue
+    fi
     if [ "$status" = 124 ] || [ "$status" = 137 ]; then
       echo "cya-backup-full-all: the full backup of $name did not finish within $((DB_LIMIT / 3600)) h; stopped" >&2
     fi
@@ -165,5 +178,6 @@ else
   echo "cya-backup-full-all: no full backup uploaded; the shipping start is unchanged" >&2
 fi
 echo "cya-backup-full-all: databases=${#databases[@]} succeeded=$ok failed=$bad skipped=$skipped" \
-  "closed_without_database=$missing open_without_database=$absent earliest=${earliest:-none}"
+  "closed_without_database=$missing open_without_database=$absent earliest=${earliest:-none}" \
+  "dropping=$dropping"
 exit "$failed"

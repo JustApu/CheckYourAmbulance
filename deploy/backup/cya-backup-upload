@@ -8,7 +8,10 @@ source_file=$1
 object_name=$2
 [[ -f "$source_file" ]] || { echo "cya-backup-upload: source file is missing" >&2; exit 1; }
 # An rclone store keeps each kind under its own prefix (issue #370): daily/, monthly/, binlog/.
-[[ "$object_name" =~ ^((daily|monthly|binlog)/)?[a-zA-Z0-9._-]+$ && "$object_name" != *..* ]] || {
+# removed/ holds only the offboarding drop's empty removal markers, removed/<database>--<UTC stamp>
+# (SPEC 14.0.0 TEN-14; issue #335), which the backup-deletion process (#336) reads.
+[[ ( "$object_name" =~ ^((daily|monthly|binlog)/)?[a-zA-Z0-9._-]+$ ||
+  "$object_name" =~ ^removed/cyaa[0-9a-f]{32}--[0-9]{8}T[0-9]{12}Z$ ) && "$object_name" != *..* ]] || {
   echo "cya-backup-upload: invalid object name" >&2
   exit 2
 }

@@ -22,6 +22,13 @@
 # the databases that succeeded (--advance). A later database's run therefore never moves the
 # start past a log an earlier one still needs (#370 plan revisions 3.5 and 4).
 #
+# An agency database's run also holds that database's barrier, state/agency/<database>.lock,
+# from before its fresh log to its last upload. run_offboarding commits an agency's drop-begun
+# record only while it holds the same lock (SPEC 14.0.0 TEN-14; Codex on #463), so a backup
+# already under way finishes uploading before the drop begins, and one that starts later
+# re-reads the drop-begun records under the barrier and backs nothing up (exit 3, "dropping"):
+# cya-backup-full-all's list of databases is read once and can be hours old by then.
+#
 # Full backups run one at a time (state/full-backup.lock, held for the whole run). The shipping
 # lock (state/lock) is held only to start the fresh log and, after the upload, to move the
 # shipping start; binary logs keep shipping every 5 minutes while the dump and uploads run
@@ -177,6 +184,25 @@ advance_start() {
 # One full backup at a time; a second waits. Shipping does not take this lock.
 exec 7>"$state/full-backup.lock"
 flock 7
+if [ -z "$advance_to" ] && [[ "$DATABASE" =~ ^cyaa[0-9a-f]{32}$ ]]; then
+  # The agency's barrier, held to the end of the run (see the top of this file).
+  [[ "${ROUTING_DATABASE:-}" =~ ^[a-z][a-z0-9_]{0,63}$ ]] || {
+    echo "cya-backup-full: ROUTING_DATABASE is needed to back up an agency database" >&2
+    exit 2
+  }
+  install -d -m 0700 "$state/agency"
+  exec 8>"$state/agency/$DATABASE.lock"
+  flock 8
+  if ! dropping=$(mariadb -N --batch -e \
+    "SELECT database_name FROM \`$ROUTING_DATABASE\`.\`routing_agency_drop\`"); then
+    echo "cya-backup-full: could not read whether $DATABASE's drop has begun; not backed up" >&2
+    exit 1
+  fi
+  if grep -qxF -- "$DATABASE" <<<"$dropping"; then
+    echo "cya-backup-full: $DATABASE's offboarding drop has begun; not backed up"
+    exit 3
+  fi
+fi
 exec 9>"$state/lock"
 if [ -n "$advance_to" ]; then
   # Only to a log the server has now: a well-formed name that is absent (a future number, or one
