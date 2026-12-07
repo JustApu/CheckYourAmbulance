@@ -173,6 +173,27 @@ class DeliverTests(DeliveryCase):
         self.assertEqual(self.deliver(limit=1).delivered, 1)
         self.assertEqual(self.delivered(backlog[1]), 1)
 
+    def test_agency_scheduling_uses_oldest_pending_time_before_id(self):
+        """An older outbox row wins across unserved agencies even when its id sorts later."""
+        self.use_test_agency()
+        first_at = timezone.now().replace(microsecond=123_000)
+        second_at = first_at + timedelta(microseconds=500)
+        uuidv7_ms = f"{int(first_at.timestamp() * 1000):012x}"
+        uuidv7_prefix = f"{uuidv7_ms[:8]}-{uuidv7_ms[8:]}"
+        first = self.record(
+            agency=TEST_AGENCY_ID,
+            recorded_at=first_at,
+            outbox_id=f"{uuidv7_prefix}-7fff-bfff-ffffffffffff",
+        )
+        second = self.record(
+            recorded_at=second_at,
+            outbox_id=f"{uuidv7_prefix}-7000-8000-000000000001",
+        )
+
+        self.assertLess(second.outbox.pk, first.outbox.pk)
+        self.assertEqual(self.deliver(limit=1).delivered, 1)
+        self.assertEqual((self.delivered(first), self.delivered(second)), (1, 0))
+
     def use_test_agency(self):
         """Deliver to the test agency too. It is the "default" test database, whose append-only
         audit_event refuses the flush's DELETE, so its log is truncated after the test."""
