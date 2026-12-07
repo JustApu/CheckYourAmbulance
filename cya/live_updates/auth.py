@@ -11,6 +11,7 @@ from cya.accounts.models import User
 from cya.checklists.models import Vehicle
 from cya.routing.context import use_agency
 from cya.routing.middleware import agency_for_session
+from cya.routing.models import Agency
 from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 from cya.shell.navigation import ALL_ROLES, roles_for
 
@@ -91,6 +92,11 @@ def _agency_work(agency):
         return
     with request_lease(agency.agency_id) as live:
         if live is None:
+            yield False
+            return
+        # Read under the lease: an agency that is no longer active (suspended, offboarding under
+        # TEN-14 or closed) has its sockets refused at connect and closed at their next recheck.
+        if not Agency.objects.filter(pk=agency.agency_id, state=Agency.ACTIVE).exists():
             yield False
             return
         maintenance, generation = live

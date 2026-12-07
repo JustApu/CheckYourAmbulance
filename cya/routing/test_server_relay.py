@@ -690,11 +690,12 @@ class MoveDesignatedRelayTests(NotificationCase):
     def test_nothing_is_copied_without_a_designation_a_relay_or_an_open_agency(self):
         self.move(None)
         self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
+        # A closed agency's state is final (TEN-14 state trigger, #335), so the closed case
+        # closes the agency last, after the no-relay case below.
+        MailRelay.objects.all().delete()
         self.assertIsNone(self.move(str(self.agency.pk)).first())
         self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.ACTIVE)
-        MailRelay.objects.all().delete()
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
         self.assertIsNone(self.move(str(self.agency.pk)).first())
         self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
 
