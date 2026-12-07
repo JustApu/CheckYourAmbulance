@@ -7,6 +7,7 @@ Administrator role is decided by a patched is_administrator (role grants have th
 accounts whose email starts with "admin" are Administrators.
 """
 
+import inspect
 from contextlib import contextmanager
 from datetime import timedelta
 from unittest import mock
@@ -24,7 +25,7 @@ from cya.routing import middleware, offboarding
 from cya.routing.audit import RoutingActor
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.middleware import SESSION_AGENCY_KEY
-from cya.routing.models import RoutingAuditEvent
+from cya.routing.models import RoutingAuditEvent, RoutingAuditOutbox
 from cya.routing.test_domains import make_admin
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.agency import TEST_AGENCY_ID
@@ -97,29 +98,49 @@ class OffboardingAccessCase(RoutingAuditCleanup, AgencySignInMixin, TransactionT
         return mock.patch.object(middleware, "request_lease", lease)
 
     def denials(self):
+        return self.routing_events("OFFBOARDING_DENIED")
+
+    def routing_events(self, action):
         return list(
             RoutingAuditEvent.objects.using(ROUTING_ALIAS)
-            .filter(action="OFFBOARDING_DENIED")
+            .filter(action=action)
             .order_by("recorded_at", "id")
+        )
+
+    def assert_recorded_in_routing(self, action, record):
+        [event] = self.routing_events(action)
+        self.assertEqual(event.actor_kind, RoutingAuditEvent.AGENCY_USER)
+        self.assertEqual(event.actor_id, str(self.admin.pk))
+        self.assertEqual(event.outcome, "SUCCEEDED")
+        self.assertEqual((event.target_type, event.target_id), ("agency_offboarding", record.pk))
+        self.assertEqual(str(event.agency_id), TEST_AGENCY_ID)
+        self.assertTrue(
+            RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event=event).exists()
         )
 
 
 @override_settings(**stub_google_settings())
 class OffboardingSignInTests(OffboardingAccessCase):
     def test_an_administrator_signs_in_and_reads(self):
-        self.start_offboarding()
+        record = self.start_offboarding()
         response = self.sign_in("admin-1", client=self.client)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.session[SESSION_AGENCY_KEY], TEST_AGENCY_ID)
         self.assertEqual(self.client.get("/auth/status/").status_code, 200)
         self.assertEqual(self.denials(), [])
+        # The agency's database is read-only: the sign-in is recorded in the routing audit log,
+        # with a copy queued for the agency's own log (TEN-9), and not by the agency's sink.
+        self.assert_recorded_in_routing("OFFBOARDING_SIGN_IN", record)
+        self.assertNotIn("SIGN_IN", self.actions())
 
     def test_every_other_user_is_refused_with_the_service_ended(self):
         self.start_offboarding()
         response = self.sign_in("crew-1", client=self.client)
         self.assertEqual(response.status_code, 403)
         self.assertContains(response, "service has ended", status_code=403)
-        self.assertEqual(self.agency_refusals(), ["agency_service_ended"])
+        # Recorded in the routing audit log: the agency's database is read-only.
+        self.assertEqual(self.agency_refusals(), [])
+        self.assertEqual(self.routing_refusals(), ["AGENCY_SERVICE_ENDED"])
         self.assertNotIn(SESSION_USER_KEY, self.client.session)
 
     def test_no_account_is_bound_or_enrolled_while_offboarding(self):
@@ -195,12 +216,35 @@ class OffboardingSessionTests(OffboardingAccessCase):
 
     def test_signing_out_ends_the_session_and_is_recorded(self):
         self.assertEqual(self.sign_in("admin-1", client=self.client).status_code, 200)
-        self.start_offboarding()
+        record = self.start_offboarding()
         response = self.client.post("/auth/logout/")
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(SESSION_USER_KEY, self.client.session)
-        self.assertIn("SIGN_OUT", self.actions())
+        self.assert_recorded_in_routing("OFFBOARDING_SIGN_OUT", record)
+        self.assertNotIn("SIGN_OUT", self.actions())
         self.assertEqual(self.denials(), [])
+
+    def test_the_offboarding_agency_connection_is_never_writable(self):
+        # TEN-14: the agency database is reached only through a read-only, screened connection,
+        # for sign-in (admitted and refused), reads, a refused write and sign-out alike.
+        self.assertNotIn("writable", inspect.signature(middleware.agency_request).parameters)
+        real_use_agency = middleware.use_agency
+        connections_used = []
+
+        def use_agency(agency_id, database_name, **options):
+            connections_used.append(options)
+            return real_use_agency(agency_id, database_name, **options)
+
+        self.start_offboarding()
+        with mock.patch.object(middleware, "use_agency", use_agency):
+            self.assertEqual(self.sign_in("crew-1", client=self.client).status_code, 403)
+            self.assertEqual(self.sign_in("admin-1", client=self.client).status_code, 200)
+            self.assertEqual(self.client.get("/auth/status/").status_code, 200)
+            self.assertEqual(self.client.post(reverse("api-view-preferences"), {}).status_code, 403)
+            self.assertEqual(self.client.post("/auth/logout/").status_code, 200)
+        self.assertGreaterEqual(len(connections_used), 5)
+        for options in connections_used:
+            self.assertEqual(options, {"read_only": True, "guard_statements": True})
 
     def test_a_request_that_selected_the_agency_active_gets_the_offboarding_rules(self):
         self.assertEqual(self.sign_in("crew-1", client=self.client).status_code, 200)

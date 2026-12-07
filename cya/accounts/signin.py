@@ -215,14 +215,16 @@ def _sign_in_to_agency(identity, agency, attempt, correlation_id, now):
         raise SignInRefused("agency_not_configured")
     attempt.agency = agency
     offboarding = selection.offboarding_id is not None
-    # Sign-in records itself in the agency's audit log, so its connection is writable even while
-    # the agency is offboarding; _find_or_provision then writes nothing else. agency_request
-    # raises SelectionChanged before the block if the agency's state changed since selection.
-    with agency_request(selection, writable=True):
+    # While the agency is offboarding its connection is read-only (TEN-14): the sign-in is
+    # recorded in the routing audit log instead. agency_request raises SelectionChanged before
+    # the block if the agency's state changed since selection.
+    with agency_request(selection):
         organization = the_organization()
         attempt.organization_id = str(organization.pk)
         if offboarding:
-            return _find_offboarding_administrator(identity, organization, correlation_id, now)
+            return _find_offboarding_administrator(
+                identity, organization, selection, correlation_id, now
+            )
         try:
             return _find_or_provision(identity, organization, correlation_id, now)
         except IntegrityError:
@@ -231,26 +233,60 @@ def _sign_in_to_agency(identity, agency, attempt, correlation_id, now):
             return _find_or_provision(identity, organization, correlation_id, now)
 
 
-def _find_offboarding_administrator(identity, organization, correlation_id, now):
+def _find_offboarding_administrator(identity, organization, selection, correlation_id, now):
     """Sign-in while the agency is offboarding (SPEC TEN-14): only an active user already bound to
-    this identity who holds the Administrator role. No account is bound, enrolled or updated;
-    everyone else is refused with SERVICE_ENDED. Only the sign-in itself is recorded."""
+    this identity who holds the Administrator role. Nothing is written to the agency's database,
+    which is reached read-only: no account is bound, enrolled or updated, and the sign-in is
+    recorded in the routing audit log (record_offboarding). Everyone else is refused with
+    SERVICE_ENDED, which the caller records in the routing audit log too."""
     from cya.view_as.offboarding import is_administrator
 
-    sink = audit_sink()
-    with transaction.atomic():
-        if not organization.active:
-            raise SignInRefused("organization_not_configured")
-        user = User.objects.filter(
-            organization=organization,
-            idp_issuer=identity.issuer,
-            idp_subject=identity.subject,
-            active=True,
-        ).first()
-        if user is None or not is_administrator(user):
-            raise SignInRefused(SERVICE_ENDED)
-        sink(_event("SIGN_IN", "SUCCEEDED", "", organization, user, correlation_id, now))
+    if not organization.active:
+        raise SignInRefused("organization_not_configured")
+    user = User.objects.filter(
+        organization=organization,
+        idp_issuer=identity.issuer,
+        idp_subject=identity.subject,
+        active=True,
+    ).first()
+    if user is None or not is_administrator(user):
+        raise SignInRefused(SERVICE_ENDED)
+    record_offboarding(
+        _event("SIGN_IN", "SUCCEEDED", "", organization, user, correlation_id, now),
+        agency_id=selection.agency_id,
+        offboarding_id=selection.offboarding_id,
+    )
     return user
+
+
+OFFBOARDING_ACTIONS = {"SIGN_IN": "OFFBOARDING_SIGN_IN", "SIGN_OUT": "OFFBOARDING_SIGN_OUT"}
+
+
+def record_offboarding(event, *, agency_id, offboarding_id):
+    """Record an offboarding agency's Administrator signing in or out (SPEC TEN-14).
+
+    The agency's database is reached only read-only while the agency is offboarding, so the event
+    goes to the routing audit log, with the Administrator as the actor (AGENCY_USER) and the
+    offboarding as the target; its copy reaches the agency's own audit log through audit delivery
+    (TEN-9) while the database exists.
+    """
+    from cya.accounts.fields import new_id
+    from cya.routing.audit import RoutingActor, record_change
+    from cya.routing.context import ROUTING_ALIAS
+
+    if event.outcome != "SUCCEEDED":
+        raise ValueError("only a completed sign-in or sign-out is recorded this way")
+    with transaction.atomic(using=ROUTING_ALIAS):
+        record_change(
+            operation_id=new_id(),
+            actor=RoutingActor.agency_user(event.user_id),
+            action=OFFBOARDING_ACTIONS[event.action],
+            target=("agency_offboarding", offboarding_id),
+            prior=None,
+            new={"offboarding_id": offboarding_id, "user_id": event.user_id},
+            agency=agency_id,
+            correlation_id=event.correlation_id,
+        )
 
 
 # The refusal reason while an agency is offboarding, for everyone but its Administrators, and

@@ -10,7 +10,8 @@ TEN-14's access rules:
   view as a user, TEN-15): GET and HEAD only, only routes marked readable while offboarding, a
   read-only session, and every effect guard (email, notifications, the relay, outbound calls,
   file writes). Unlike view-as, downloads are allowed: exports are how the agency takes its
-  records. Signing out is not framed; its connection is writable so the sign-out is recorded.
+  records. Signing out is not framed, but its connection is read-only too: the sign-out, like
+  the sign-in, is recorded in the routing audit log (cya.accounts.signin.record_offboarding).
 - OffboardingAuditMiddleware runs before AgencyMiddleware. It records the frame's refusals in the
   routing audit log, each as a denied action of the Administrator (actor AGENCY_USER), once the
   agency lease has ended, as ViewAsMiddleware does for view-as. A refusal that cannot be recorded

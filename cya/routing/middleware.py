@@ -141,18 +141,19 @@ def _selection_current(selection):
 
 
 @contextmanager
-def agency_request(selection, *, writable=False):
+def agency_request(selection):
     """Run the block in the selected agency as a request does (TEN-4, TEN-11).
 
     A routed selection holds a shared lease on the agency's routing row for the whole block, and
     the block runs only if the agency is not fenced and its schema is current; otherwise
     AgencyUnavailable is raised before it starts. Synchronous only, like use_agency.
 
-    An offboarding selection's connection is read-only and screens each statement (TEN-14),
-    unless writable is set: agency sign-in and sign-out, which record themselves. If the agency's
-    state changed after it was selected, SelectionChanged is raised before the block starts.
+    An offboarding selection's connection is always read-only and screens each statement
+    (TEN-14), sign-in and sign-out included: they record themselves in the routing audit log
+    (cya.accounts.signin.record_offboarding). If the agency's state changed after it was
+    selected, SelectionChanged is raised before the block starts.
     """
-    read_only = selection.offboarding_id is not None and not writable
+    read_only = selection.offboarding_id is not None
     if selection.maintenance:
         raise AgencyUnavailable("agency is in maintenance")
     if not selection.routed:
@@ -281,7 +282,7 @@ class AgencyMiddleware:
                     content_type="text/plain; charset=utf-8",
                 )
             try:
-                with agency_request(selection, writable=request.path_info == SIGN_OUT_PATH):
+                with agency_request(selection):
                     request.cya_agency_id = selection.agency_id
                     request.cya_offboarding_id = selection.offboarding_id
                     started = True
