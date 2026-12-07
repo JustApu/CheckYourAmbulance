@@ -1,11 +1,10 @@
 """Offline tests for the custodian-side agency backup expiry command (#336)."""
 
-from importlib import util
-from importlib.machinery import SourceFileLoader
 import tempfile
 import unittest
+from importlib import util
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
-
 
 SCRIPT = Path(__file__).parents[2] / "deploy" / "backup" / "cya-backup-expire-agency"
 LOADER = SourceFileLoader("cya_backup_expire_agency", str(SCRIPT))
@@ -144,9 +143,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual(result["deleted"], [])
 
     def test_marker_timestamp_must_use_six_fractional_digits(self):
-        self.marker_store[0]["file_name"] = (
-            f"prod/removed/{DB_A}--20261207T070809123456789Z"
-        )
+        self.marker_store[0]["file_name"] = f"prod/removed/{DB_A}--20261207T070809123456789Z"
         result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["deleted"], [])
@@ -217,9 +214,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 )
         finally:
             EXPIRY.request_json = original
-        auth["apiInfo"]["storageApi"]["apiUrl"] = (
-            "https://api001.backblazeb2.com.attacker.invalid"
-        )
+        auth["apiInfo"]["storageApi"]["apiUrl"] = "https://api001.backblazeb2.com.attacker.invalid"
         auth["apiInfo"]["storageApi"]["allowed"]["capabilities"] = [
             "listFiles",
             "deleteFiles",
@@ -309,8 +304,8 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         calls = []
         original = EXPIRY.request_json
         try:
-            EXPIRY.request_json = (
-                lambda *args, **kwargs: calls.append((args, kwargs)) or next(responses)
+            EXPIRY.request_json = lambda *args, **kwargs: (
+                calls.append((args, kwargs)) or next(responses)
             )
             found = client.list_versions("prod/daily/")
         finally:
