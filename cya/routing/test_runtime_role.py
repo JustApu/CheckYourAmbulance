@@ -592,9 +592,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             host=HOST,
             stdout=out,
         )
-        self.assertIn(
-            f"GRANT SELECT, UPDATE(state) ON `{self.database}`.`routing_agency`", out.getvalue()
-        )
+        self.assertIn(f"GRANT SELECT ON `{self.database}`.`routing_agency`", out.getvalue())
         self.assertEqual(self.grants(), before)
 
     def test_installing_twice_changes_nothing_more(self):
