@@ -125,7 +125,7 @@ def pending(agency_id, limit):
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
         .filter(agency_id=agency_id, delivery__isnull=True)
         .select_related("event")
-        .order_by("id")
+        .order_by("created_at", "id")
     )
     return list(rows[:limit])
 
@@ -141,7 +141,7 @@ def agencies_with_pending():
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
         .filter(delivery__isnull=True)
         .values("agency_id", "agency__database_name")
-        .annotate(oldest=Min("id"))
+        .annotate(oldest=Min("created_at"), tie_id=Min("id"))
     )
     served = dict(
         RoutingAuditDelivery.objects.using(ROUTING_ALIAS)
@@ -153,7 +153,7 @@ def agencies_with_pending():
 
     def turn(row):
         last = served.get(row["agency_id"])
-        return (last is not None, last or 0, row["oldest"])
+        return (last is not None, last or 0, row["oldest"], row["tie_id"])
 
     return [
         (row["agency_id"], row["agency__database_name"])
@@ -263,7 +263,7 @@ def reconcile(agency_id):
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
             .filter(agency_id=agency_id)
             .select_related("event", "delivery")
-            .order_by("id")
+            .order_by("created_at", "id")
         )
         with use_agency(agency_id, database_name):
             for outbox in rows:
