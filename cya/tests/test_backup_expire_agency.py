@@ -1,5 +1,6 @@
 """Offline tests for the custodian-side agency backup expiry command (#336)."""
 
+import json
 import tempfile
 import unittest
 from importlib import util
@@ -113,14 +114,88 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertIn("late-daily-full", {item["file_id"] for item in result["deleted"]})
         self.assertEqual([item["file_id"] for item in self.daily_store], ["other-agency"])
 
+    def test_execute_persists_each_delete_attempt_and_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journal = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=journal,
+                )
+            finally:
+                journal.close()
+
+            entries = [
+                json.loads(line)
+                for line in Path(journal.path).read_text(encoding="utf-8").splitlines()
+            ]
+            if EXPIRY.os.name != "nt":
+                self.assertEqual(Path(journal.path).stat().st_mode & 0o777, 0o600)
+
+        self.assertEqual(result["status"], "completed")
+        events = [entry["event"] for entry in entries]
+        self.assertEqual(events[0], "run_started")
+        self.assertEqual(events.count("delete_attempt"), 4)
+        self.assertEqual(events.count("delete_confirmed"), 4)
+        self.assertEqual(events[-1], "run_finished")
+        self.assertEqual(len({entry["run_id"] for entry in entries}), 1)
+        self.assertEqual(
+            {entry["file_id"] for entry in entries if entry["event"] == "delete_confirmed"},
+            {"daily-current", "daily-hidden", "daily-start", "monthly-current"},
+        )
+
+    def test_receipt_journal_rejects_a_group_or_world_accessible_directory(self):
+        if EXPIRY.os.name == "nt":
+            self.skipTest("POSIX directory ownership and permissions are unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory).chmod(0o755)
+            with self.assertRaisesRegex(EXPIRY.ExpiryError, "mode 0700"):
+                EXPIRY.ReceiptJournal(directory)
+
+    def test_failed_journal_write_prevents_the_next_delete(self):
+        class BrokenJournal:
+            path = "synthetic-receipt-path"
+
+            def record(self, event, fields=None):
+                if event == "delete_attempt":
+                    raise EXPIRY.ExpiryError("cannot persist receipt journal (OSError)")
+
+        result = EXPIRY.expire(
+            self.config,
+            execute=True,
+            client_factory=self.client_factory,
+            journal=BrokenJournal(),
+        )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["deleted"], [])
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+
     def test_partial_failure_returns_a_receipt_and_a_second_run_finishes(self):
         self.clients["prod/daily/"].fail_delete = 1
-        failed = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        with tempfile.TemporaryDirectory() as directory:
+            journal = EXPIRY.ReceiptJournal(directory)
+            try:
+                failed = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=journal,
+                )
+            finally:
+                journal.close()
+            events = [
+                json.loads(line)
+                for line in Path(journal.path).read_text(encoding="utf-8").splitlines()
+            ]
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["summary"]["deleted_versions"], 1)
         self.assertEqual(len(failed["deleted"]), 1)
         self.assertEqual(failed["summary"]["uncertain_deletes"], 1)
         self.assertEqual(failed["uncertain_attempts"][0]["error"], "B2 request failed (HTTP 503)")
+        self.assertIn("delete_uncertain", {row["event"] for row in events})
 
         self.clients["prod/daily/"].fail_delete = None
         retried = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)

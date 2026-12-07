@@ -1,12 +1,13 @@
 #!/usr/bin/python3 -I
 """Expire one agency's B2 full-backup versions after its approved removal marker is present.
 
-Usage: cya-backup-expire-agency [--config FILE] (--dry-run | --execute)
+Usage: cya-backup-expire-agency [--config FILE] [--receipt-dir DIR] (--dry-run | --execute)
 
 This runs on the custodian's separate host. The config supplies three restricted B2 keys:
 list-only for removed/, list+delete for daily/, and list+delete for monthly/. The database host
 does not receive any of these keys. The marker is retained so a later run also removes backups
-that overlapped the agency drop. No API response or credential is logged.
+that overlapped the agency drop. Execute mode fsyncs each attempt and result to a private JSONL
+receipt journal. No API response or credential is logged.
 """
 # Rocky Linux 9 runs Python 3.9; datetime.UTC is only available in newer Python.
 # ruff: noqa: UP017
@@ -18,12 +19,14 @@ import os
 import re
 import stat
 import sys
+import uuid
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 DEFAULT_CONFIG = "/etc/check-your-ambulance/backup/agency-expiry.conf"
+DEFAULT_RECEIPT_DIR = "/var/lib/check-your-ambulance/backup-expiry"
 AUTHORIZE_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account"
 PAGE_SIZE = 1000
 MAX_PAGES = 10000
@@ -41,6 +44,98 @@ NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 class ExpiryError(Exception):
     """A safe, user-facing failure without provider response bodies or secrets."""
+
+
+class ReceiptJournal:
+    """Append-only, fsynced per-run evidence for destructive operations."""
+
+    def __init__(self, directory):
+        try:
+            info = os.lstat(directory)
+        except OSError as error:
+            raise ExpiryError(
+                f"cannot inspect receipt directory ({type(error).__name__})"
+            ) from None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ExpiryError("receipt directory must be a real directory")
+        if os.name != "nt" and (
+            info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise ExpiryError("receipt directory must be owned by the running user and mode 0700")
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        self.run_id = uuid.uuid4().hex
+        name = f"agency-expiry-{stamp}-{self.run_id}.jsonl"
+        self.path = os.path.join(directory, name)
+        descriptor = None
+        self.handle = None
+        created = False
+        try:
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(self.path, flags, 0o600)
+            created = True
+            file_info = os.fstat(descriptor)
+            if not stat.S_ISREG(file_info.st_mode):
+                raise ExpiryError("receipt journal must be a regular file")
+            if os.name != "nt" and (
+                file_info.st_uid != os.geteuid() or stat.S_IMODE(file_info.st_mode) != 0o600
+            ):
+                raise ExpiryError("receipt journal must be owned by the running user and mode 0600")
+            self.handle = os.fdopen(descriptor, "w", encoding="utf-8")
+            descriptor = None
+            if os.name != "nt":
+                directory_fd = os.open(
+                    directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                )
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+        except (OSError, ExpiryError) as error:
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+            if self.handle is not None:
+                try:
+                    self.handle.close()
+                except OSError:
+                    pass
+            if created:
+                try:
+                    os.unlink(self.path)
+                except OSError:
+                    pass
+            if isinstance(error, ExpiryError):
+                raise
+            raise ExpiryError(f"cannot create receipt journal ({type(error).__name__})") from None
+
+    def record(self, event, fields=None):
+        row = {
+            "version": 1,
+            "run_id": self.run_id,
+            "recorded_at": now_utc(),
+            "event": event,
+        }
+        if fields:
+            row.update(fields)
+        try:
+            self.handle.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+            self.handle.flush()
+            os.fsync(self.handle.fileno())
+        except OSError as error:
+            raise ExpiryError(f"cannot persist receipt journal ({type(error).__name__})") from None
+
+    def close(self):
+        try:
+            self.handle.flush()
+            os.fsync(self.handle.fileno())
+            self.handle.close()
+        except OSError as error:
+            raise ExpiryError(f"cannot close receipt journal ({type(error).__name__})") from None
 
 
 def now_utc():
@@ -278,7 +373,7 @@ def candidate_database(name, path_prefix, database, allow_start):
     return True
 
 
-def expire(config, execute=False, client_factory=B2Client):
+def expire(config, execute=False, client_factory=B2Client, journal=None):
     prefix = config["store_prefix"]
     bucket_id = config["bucket_id"]
     scopes = {scope: prefix + scope + "/" for scope in ("removed", "daily", "monthly")}
@@ -290,8 +385,18 @@ def expire(config, execute=False, client_factory=B2Client):
         "candidates": [],
         "deleted": [],
         "uncertain_attempts": [],
+        "receipt_journal": journal.path if journal else None,
     }
+
+    def record(event, fields=None):
+        if journal:
+            journal.record(event, fields)
+
     try:
+        record(
+            "run_started",
+            {"started_at": result["started_at"], "mode": result["mode"]},
+        )
         clients = {
             "removed": client_factory(
                 config["keys"]["removed"], bucket_id, scopes["removed"], {"listFiles"}
@@ -340,28 +445,23 @@ def expire(config, execute=False, client_factory=B2Client):
             )
             if execute:
                 for entry in result["candidates"]:
+                    fields = {
+                        "database": entry["database"],
+                        "scope": entry["scope"],
+                        "file_name": entry["file_name"],
+                        "file_id": entry["file_id"],
+                        "action": entry["action"],
+                    }
+                    record("delete_attempt", fields)
                     try:
                         clients[entry["scope"]].delete_version(entry)
                     except ExpiryError as error:
-                        result["uncertain_attempts"].append(
-                            {
-                                "database": entry["database"],
-                                "scope": entry["scope"],
-                                "file_name": entry["file_name"],
-                                "file_id": entry["file_id"],
-                                "error": str(error),
-                            }
-                        )
+                        uncertain = {**fields, "error": str(error)}
+                        result["uncertain_attempts"].append(uncertain)
+                        record("delete_uncertain", uncertain)
                         raise
-                    result["deleted"].append(
-                        {
-                            "database": entry["database"],
-                            "scope": entry["scope"],
-                            "file_name": entry["file_name"],
-                            "file_id": entry["file_id"],
-                            "action": entry["action"],
-                        }
-                    )
+                    result["deleted"].append(fields)
+                    record("delete_confirmed", fields)
                 for scope in ("daily", "monthly"):
                     remaining = clients[scope].list_versions(scopes[scope])
                     for database in databases:
@@ -388,12 +488,25 @@ def expire(config, execute=False, client_factory=B2Client):
         "deleted_versions": len(result["deleted"]),
         "uncertain_deletes": len(result["uncertain_attempts"]),
     }
+    try:
+        record(
+            "run_finished",
+            {
+                "status": result["status"],
+                "summary": result["summary"],
+                **({"error": result["error"]} if "error" in result else {}),
+            },
+        )
+    except ExpiryError as error:
+        result["status"] = "failed"
+        result["error"] = str(error)
     return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=DEFAULT_CONFIG)
+    parser.add_argument("--receipt-dir", default=DEFAULT_RECEIPT_DIR)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--execute", action="store_true")
@@ -410,7 +523,27 @@ def main(argv=None):
         }
         print(json.dumps(result, sort_keys=True))
         return 2
-    result = expire(config, execute=args.execute)
+    journal = None
+    if args.execute:
+        try:
+            journal = ReceiptJournal(args.receipt_dir)
+        except ExpiryError as error:
+            result = {
+                "status": "failed",
+                "mode": "execute",
+                "error": str(error),
+                "deleted": [],
+                "uncertain_attempts": [],
+            }
+            print(json.dumps(result, sort_keys=True))
+            return 2
+    result = expire(config, execute=args.execute, journal=journal)
+    if journal:
+        try:
+            journal.close()
+        except ExpiryError as error:
+            result["status"] = "failed"
+            result["error"] = str(error)
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] == "completed" else 1
 
