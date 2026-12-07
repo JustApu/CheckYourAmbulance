@@ -605,8 +605,8 @@ class AgencyBackupExpiryTests(unittest.TestCase):
             requests = []
 
             class RedirectingOpener:
-                def open(self, request, timeout):
-                    requests.append((request.full_url, request.get_header("Authorization")))
+                def open(self, request, timeout, observed=requests):
+                    observed.append((request.full_url, request.get_header("Authorization")))
                     return EXPIRY.NoRedirectHandler().redirect_request(
                         request,
                         None,
