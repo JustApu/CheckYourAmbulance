@@ -1,0 +1,1270 @@
+#!/usr/bin/python3 -I
+"""Expire one agency's B2 full-backup versions after its approved removal marker is present.
+
+Usage: cya-backup-expire-agency [--config FILE] [--receipt-dir DIR] (--dry-run | --execute)
+
+This runs on the custodian's separate host. The config supplies three restricted B2 keys:
+list-only for removed/, list+delete for daily/, and list+delete for monthly/. The database host
+does not receive any of these keys. The marker is retained so a later run also removes backups
+that overlapped the agency drop. Execute mode takes a non-blocking lock, binds its journal and
+receipt to the configured bucket and prefix, fsyncs each attempt and result to a private JSONL
+journal, and durably spools each receipt before writing it to stdout. Receipt overflow is reported
+explicitly; confirmed deletions are never omitted. No API response or credential is logged.
+"""
+# Rocky Linux 9 runs Python 3.9; datetime.UTC is only available in newer Python.
+# ruff: noqa: UP017
+
+import argparse
+import base64
+import http.client
+import json
+import os
+import re
+import stat
+import sys
+import uuid
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+DEFAULT_CONFIG = "/etc/check-your-ambulance/backup/agency-expiry.conf"
+DEFAULT_RECEIPT_DIR = "/var/lib/check-your-ambulance/backup-expiry"
+AUTHORIZE_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account"
+PAGE_SIZE = 1000
+MAX_PAGES = 10000
+MAX_VERSIONS = 100000
+MAX_RECEIPT_ITEMS = 1000
+MAX_RECEIPT_BYTES = 256 * 1024
+MAX_JOURNAL_FILES = 4096
+MAX_JOURNAL_FILE_BYTES = 8 * 1024 * 1024
+MAX_JOURNAL_BYTES = 64 * 1024 * 1024
+MAX_SPOOLED_RECEIPTS = 4096
+MAX_RECEIPT_DIR_ENTRIES = MAX_JOURNAL_FILES + MAX_SPOOLED_RECEIPTS + 128
+DB = r"cyaa[0-9a-f]{32}"
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+JOURNAL_FILE = re.compile(r"^agency-expiry-\d{8}T\d{12}Z-(" + UUID + r")\.jsonl$")
+RECEIPT_FILE = re.compile(r"^agency-expiry-receipt-(" + UUID + r")\.json$")
+STAMP = r"(?P<stamp>\d{8}T\d{15}Z)-" + UUID
+MARKER = re.compile(r"^(?P<db>" + DB + r")--(?P<stamp>\d{8}T\d{12}Z)$")
+FULL = re.compile(r"^(?P<db>" + DB + r")-[0-9a-f]{32}-" + STAMP + r"\.sql\.gz\.gpg$")
+START = re.compile(
+    r"^(?P<db>" + DB + r")-[0-9a-f]{32}-" + STAMP + r"\.start-[A-Za-z0-9._-]+\.[0-9]+$"
+)
+NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+class ExpiryError(Exception):
+    """A safe, user-facing failure without provider response bodies or secrets."""
+
+
+class NoRedirectHandler(HTTPRedirectHandler):
+    """Refuse API redirects so B2 credentials cannot be forwarded to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            fp.close()
+        raise HTTPError(req.full_url, code, "B2 API redirects are not permitted", headers, None)
+
+
+class ReceiptJournal:
+    """Append-only, fsynced per-run evidence for destructive operations."""
+
+    def __init__(self, directory):
+        try:
+            info = os.lstat(directory)
+        except OSError as error:
+            raise ExpiryError(
+                f"cannot inspect receipt directory ({type(error).__name__})"
+            ) from None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ExpiryError("receipt directory must be a real directory")
+        if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
+            raise ExpiryError("receipt directory must be owned by the running user and mode 0700")
+
+        self.directory = directory
+        self.lock_path = os.path.join(directory, "agency-expiry.lock")
+        self.lock_descriptor = None
+        self.lock_platform = None
+        try:
+            lock_flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            self.lock_descriptor = os.open(self.lock_path, lock_flags, 0o600)
+            lock_info = os.fstat(self.lock_descriptor)
+            if not stat.S_ISREG(lock_info.st_mode):
+                raise ExpiryError("receipt lock must be a regular file")
+            if os.name != "nt" and (
+                lock_info.st_uid != os.geteuid() or stat.S_IMODE(lock_info.st_mode) != 0o600
+            ):
+                raise ExpiryError("receipt lock must be owned by the running user and mode 0600")
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(self.lock_descriptor, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(self.lock_descriptor, msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    raise ExpiryError("another backup-expiry execute run is active") from None
+                self.lock_platform = "nt"
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(self.lock_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise ExpiryError("another backup-expiry execute run is active") from None
+                self.lock_platform = "posix"
+        except (OSError, ExpiryError) as error:
+            if self.lock_descriptor is not None:
+                os.close(self.lock_descriptor)
+                self.lock_descriptor = None
+            if isinstance(error, ExpiryError):
+                raise
+            raise ExpiryError(f"cannot acquire receipt lock ({type(error).__name__})") from None
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        self.run_id = str(uuid.uuid4())
+        name = f"agency-expiry-{stamp}-{self.run_id}.jsonl"
+        self.path = os.path.join(directory, name)
+        descriptor = None
+        self.handle = None
+        self.broken = False
+        created = False
+        try:
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(self.path, flags, 0o600)
+            created = True
+            file_info = os.fstat(descriptor)
+            if not stat.S_ISREG(file_info.st_mode):
+                raise ExpiryError("receipt journal must be a regular file")
+            if os.name != "nt" and (
+                file_info.st_uid != os.geteuid() or stat.S_IMODE(file_info.st_mode) != 0o600
+            ):
+                raise ExpiryError("receipt journal must be owned by the running user and mode 0600")
+            self.handle = os.fdopen(descriptor, "w", encoding="utf-8")
+            descriptor = None
+            if os.name != "nt":
+                directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+        except (OSError, ExpiryError) as error:
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+            if self.handle is not None:
+                try:
+                    self.handle.close()
+                except OSError:
+                    pass
+            if created:
+                try:
+                    os.unlink(self.path)
+                except OSError:
+                    pass
+            self.release_lock()
+            if isinstance(error, ExpiryError):
+                raise
+            raise ExpiryError(f"cannot create receipt journal ({type(error).__name__})") from None
+
+    def record(self, event, fields=None):
+        if self.broken:
+            raise ExpiryError("receipt journal is unusable after an earlier write failure")
+        row = {
+            "version": 1,
+            "run_id": self.run_id,
+            "recorded_at": now_utc(),
+            "event": event,
+        }
+        if fields:
+            row.update(fields)
+        try:
+            self.handle.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+            self.handle.flush()
+            os.fsync(self.handle.fileno())
+        except OSError as error:
+            self.broken = True
+            raise ExpiryError(f"cannot persist receipt journal ({type(error).__name__})") from None
+
+    def close(self, release_lock=True):
+        try:
+            self.handle.flush()
+            os.fsync(self.handle.fileno())
+            self.handle.close()
+        except OSError as error:
+            raise ExpiryError(f"cannot close receipt journal ({type(error).__name__})") from None
+        finally:
+            if release_lock:
+                self.release_lock()
+
+    def release_lock(self):
+        if self.lock_descriptor is None:
+            return
+        descriptor = self.lock_descriptor
+        self.lock_descriptor = None
+        try:
+            if self.lock_platform == "nt":
+                import msvcrt
+
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            elif self.lock_platform == "posix":
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+    def prior_attempts(self, database, config):
+        """Read bounded, private journals whose receipts were not durably spooled."""
+        try:
+            with os.scandir(self.directory) as iterator:
+                entries = []
+                for entry in iterator:
+                    entries.append(entry)
+                    if len(entries) > MAX_RECEIPT_DIR_ENTRIES:
+                        raise ExpiryError("receipt directory exceeds the entry-count safety limit")
+                entries.sort(key=lambda entry: entry.name)
+        except ExpiryError:
+            raise
+        except OSError as error:
+            raise ExpiryError(
+                f"cannot scan receipt journal directory ({type(error).__name__})"
+            ) from None
+        journals = [entry for entry in entries if JOURNAL_FILE.fullmatch(entry.name)]
+        if len(journals) > MAX_JOURNAL_FILES:
+            raise ExpiryError("receipt journal directory exceeds the file-count safety limit")
+        receipt_entries = [entry for entry in entries if RECEIPT_FILE.fullmatch(entry.name)]
+        if len(receipt_entries) > MAX_SPOOLED_RECEIPTS:
+            raise ExpiryError("receipt directory exceeds the spooled-receipt count limit")
+
+        attempts = {}
+        total_size = 0
+        spooled_items = {}
+        receipt_bytes = 0
+        for entry in receipt_entries:
+            try:
+                info = os.lstat(entry.path)
+            except OSError as error:
+                raise ExpiryError(
+                    f"cannot inspect a prior spooled receipt ({type(error).__name__})"
+                ) from None
+            if info.st_size > MAX_RECEIPT_BYTES:
+                raise ExpiryError("a prior spooled receipt exceeds the size limit")
+            receipt_bytes += info.st_size
+            if receipt_bytes > MAX_JOURNAL_BYTES:
+                raise ExpiryError("spooled receipts exceed the aggregate size limit")
+            receipt = self._validate_spooled_receipt(
+                entry.path, info, RECEIPT_FILE.fullmatch(entry.name).group(1), config
+            )
+            if receipt.get("database") == database:
+                for item in receipt["deleted"]:
+                    relative = item["name"]
+                    scope = relative.split("/", 1)[0] if "/" in relative else ""
+                    full_name = config["store_prefix"] + relative
+                    if scope not in ("daily", "monthly") or not candidate_database(
+                        full_name,
+                        config["store_prefix"] + scope + "/",
+                        database,
+                        allow_start=scope == "daily",
+                    ):
+                        raise ExpiryError(
+                            "a prior spooled receipt has an out-of-scope deleted item"
+                        )
+                    previous = spooled_items.get(item["file_id"])
+                    value = (database, item["name"], item["size"])
+                    if previous is not None and previous != value:
+                        raise ExpiryError("spooled receipts disagree about a file id")
+                    spooled_items[item["file_id"]] = value
+
+        for entry in journals:
+            match = JOURNAL_FILE.fullmatch(entry.name)
+            run_id = match.group(1)
+            if os.path.abspath(entry.path) == os.path.abspath(self.path):
+                continue
+
+            try:
+                info = os.lstat(entry.path)
+                if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                    raise ExpiryError("a prior receipt journal is not a regular file")
+                if os.name != "nt" and (
+                    info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
+                ):
+                    raise ExpiryError("a prior receipt journal is not private")
+                if info.st_size > MAX_JOURNAL_FILE_BYTES:
+                    raise ExpiryError("a prior receipt journal exceeds the size limit")
+                total_size += info.st_size
+                if total_size > MAX_JOURNAL_BYTES:
+                    raise ExpiryError("receipt journals exceed the aggregate size limit")
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                descriptor = os.open(entry.path, flags)
+                opened = os.fstat(descriptor)
+                if (
+                    not stat.S_ISREG(opened.st_mode)
+                    or opened.st_ino != info.st_ino
+                    or opened.st_size != info.st_size
+                ):
+                    os.close(descriptor)
+                    raise ExpiryError("a prior receipt journal changed while being opened")
+                if os.name != "nt" and (
+                    opened.st_uid != os.geteuid() or stat.S_IMODE(opened.st_mode) != 0o600
+                ):
+                    os.close(descriptor)
+                    raise ExpiryError("a prior receipt journal is not private")
+                with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+                    content = handle.read(MAX_JOURNAL_FILE_BYTES + 1)
+            except ExpiryError:
+                raise
+            except (OSError, UnicodeError) as error:
+                raise ExpiryError(
+                    f"cannot safely read a prior receipt journal ({type(error).__name__})"
+                ) from None
+            if len(content.encode("utf-8")) > MAX_JOURNAL_FILE_BYTES:
+                raise ExpiryError("a prior receipt journal exceeds the size limit")
+            lines = content.splitlines(keepends=True)
+            if lines and not lines[-1].endswith("\n"):
+                lines.pop()
+            run_rows = []
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    raise ExpiryError("a prior receipt journal contains invalid JSON") from None
+                if (
+                    not isinstance(row, dict)
+                    or row.get("version") != 1
+                    or row.get("run_id") != run_id
+                    or not isinstance(row.get("event"), str)
+                ):
+                    raise ExpiryError("a prior receipt journal contains an invalid record")
+                run_rows.append(row)
+            if not run_rows:
+                continue
+            started = [row for row in run_rows if row["event"] == "run_started"]
+            if len(started) != 1 or (
+                started[0].get("bucket_id") != config["bucket_id"]
+                or started[0].get("store_prefix") != config["store_prefix"]
+            ):
+                raise ExpiryError("a prior receipt journal belongs to a different storage location")
+            for row in run_rows:
+                if row["event"] != "delete_attempt":
+                    continue
+                item = {
+                    key: row.get(key)
+                    for key in ("database", "scope", "file_name", "file_id", "action", "size")
+                }
+                if (
+                    not isinstance(item["database"], str)
+                    or not re.fullmatch(DB, item["database"])
+                    or item["scope"] not in ("daily", "monthly")
+                    or not isinstance(item["file_name"], str)
+                    or len(item["file_name"]) > 1024
+                    or not isinstance(item["file_id"], str)
+                    or not item["file_id"]
+                    or len(item["file_id"]) > 256
+                    or not isinstance(item["action"], str)
+                    or not item["action"]
+                    or len(item["action"]) > 32
+                    or isinstance(item["size"], bool)
+                    or not isinstance(item["size"], int)
+                    or item["size"] < 0
+                ):
+                    raise ExpiryError("a prior receipt journal has an invalid delete attempt")
+                if (
+                    row.get("bucket_id") != config["bucket_id"]
+                    or row.get("store_prefix") != config["store_prefix"]
+                ):
+                    raise ExpiryError(
+                        "a prior delete attempt belongs to a different storage location"
+                    )
+                is_candidate = candidate_database(
+                    item["file_name"],
+                    config["store_prefix"] + item["scope"] + "/",
+                    item["database"],
+                    allow_start=item["scope"] == "daily",
+                )
+                if not is_candidate:
+                    raise ExpiryError("a prior receipt journal has an out-of-scope delete attempt")
+                if item["database"] != database:
+                    continue
+                spooled = spooled_items.get(item["file_id"])
+                if spooled is not None:
+                    relative_name = item["file_name"][len(config["store_prefix"]) :]
+                    if spooled != (database, relative_name, item["size"]):
+                        raise ExpiryError("a spooled receipt disagrees with its delete journal")
+                    continue
+                previous = attempts.get(item["file_id"])
+                if previous is not None and previous != item:
+                    raise ExpiryError("prior receipt journals disagree about a file id")
+                attempts[item["file_id"]] = item
+        return list(attempts.values())
+
+    @staticmethod
+    def _validate_spooled_receipt(path, info, run_id, config):
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            raise ExpiryError("a prior spooled receipt is not a regular file")
+        if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ExpiryError("a prior spooled receipt is not private")
+        if info.st_size > MAX_RECEIPT_BYTES:
+            raise ExpiryError("a prior spooled receipt exceeds the size limit")
+        try:
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            opened = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or opened.st_ino != info.st_ino
+                or opened.st_size != info.st_size
+            ):
+                os.close(descriptor)
+                raise ExpiryError("a prior spooled receipt changed while being opened")
+            if os.name != "nt" and (
+                opened.st_uid != os.geteuid() or stat.S_IMODE(opened.st_mode) != 0o600
+            ):
+                os.close(descriptor)
+                raise ExpiryError("a prior spooled receipt is not private")
+            with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+                receipt = json.load(handle)
+        except ExpiryError:
+            raise
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise ExpiryError(
+                f"cannot safely read a prior spooled receipt ({type(error).__name__})"
+            ) from None
+        if not isinstance(receipt, dict):
+            raise ExpiryError("a prior spooled receipt has an invalid id")
+        if (
+            receipt.get("bucket_id") != config["bucket_id"]
+            or receipt.get("store_prefix") != config["store_prefix"]
+        ):
+            raise ExpiryError("a prior spooled receipt belongs to a different storage location")
+        if (
+            set(receipt)
+            != {
+                "schema",
+                "receipt_id",
+                "database",
+                "marker",
+                "drop_instant",
+                "started_at",
+                "finished_at",
+                "operator",
+                "deleted",
+                "uncertain",
+                "remaining",
+                "complete",
+                "bucket_id",
+                "store_prefix",
+                "overflow",
+            }
+            or receipt.get("schema") != "cya.backup-deletion-receipt/2"
+            or receipt.get("receipt_id") != run_id
+            or not isinstance(receipt.get("database"), str)
+            or not re.fullmatch(DB, receipt["database"])
+            or not isinstance(receipt.get("marker"), str)
+            or not isinstance(receipt.get("drop_instant"), str)
+            or not isinstance(receipt.get("started_at"), str)
+            or not isinstance(receipt.get("finished_at"), str)
+            or not isinstance(receipt.get("operator"), str)
+            or not isinstance(receipt.get("deleted"), list)
+            or not isinstance(receipt.get("uncertain"), list)
+            or not isinstance(receipt.get("remaining"), list)
+            or not isinstance(receipt.get("complete"), bool)
+            or not isinstance(receipt.get("overflow"), dict)
+            or set(receipt["overflow"]) != {"uncertain", "remaining"}
+            or any(
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+                for value in receipt["overflow"].values()
+            )
+            or (receipt.get("complete") and any(receipt["overflow"].values()))
+        ):
+            raise ExpiryError("a prior spooled receipt has an invalid id")
+        if any(
+            len(receipt[key]) > MAX_RECEIPT_ITEMS for key in ("deleted", "uncertain", "remaining")
+        ):
+            raise ExpiryError("a prior spooled receipt exceeds the item limit")
+        for item in receipt["deleted"]:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"name", "file_id", "size", "reconciled"}
+                or not isinstance(item.get("file_id"), str)
+                or not item["file_id"]
+                or len(item["file_id"]) > 256
+                or not isinstance(item.get("name"), str)
+                or len(item["name"]) > 1024
+                or isinstance(item.get("size"), bool)
+                or not isinstance(item.get("size"), int)
+                or item["size"] < 0
+                or not isinstance(item.get("reconciled"), bool)
+            ):
+                raise ExpiryError("a prior spooled receipt has an invalid deleted item")
+        for item in receipt["uncertain"]:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"name", "file_id", "error"}
+                or not isinstance(item.get("name"), str)
+                or (item.get("file_id") is not None and not isinstance(item["file_id"], str))
+                or not isinstance(item.get("error"), str)
+                or not re.fullmatch(r"[a-z0-9_]{1,64}", item["error"])
+            ):
+                raise ExpiryError("a prior spooled receipt has an invalid uncertain item")
+        if any(not isinstance(name, str) for name in receipt["remaining"]):
+            raise ExpiryError("a prior spooled receipt has an invalid remaining item")
+        if receipt["complete"] and (receipt["uncertain"] or receipt["remaining"]):
+            raise ExpiryError("a prior spooled receipt has an invalid completion flag")
+        return receipt
+
+    def persist_receipt(self, encoded):
+        """Durably spool the exact receipt before writing it to stdout."""
+        name = f"agency-expiry-receipt-{self.run_id}.json"
+        final_path = os.path.join(self.directory, name)
+        temp_path = os.path.join(self.directory, f".{name}.tmp")
+        descriptor = None
+        created = False
+        try:
+            if os.path.lexists(final_path):
+                raise ExpiryError("receipt output already exists")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(temp_path, flags, 0o600)
+            created = True
+            with os.fdopen(descriptor, "wb") as handle:
+                descriptor = None
+                handle.write(encoded)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, final_path)
+            created = False
+            if os.name != "nt":
+                directory_fd = os.open(self.directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            return final_path
+        except (OSError, ExpiryError) as error:
+            if descriptor is not None:
+                os.close(descriptor)
+            if created:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+            if isinstance(error, ExpiryError):
+                raise
+            raise ExpiryError(f"cannot persist receipt output ({type(error).__name__})") from None
+
+
+def now_utc():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def marker_instant(stamp):
+    moment = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+    return moment.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def read_config(path):
+    """Read plain KEY=value lines; never execute a shell config as the custodian."""
+    descriptor = None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        info = os.fstat(descriptor)
+    except OSError as error:
+        raise ExpiryError(f"cannot safely open config ({type(error).__name__})") from None
+    if not stat.S_ISREG(info.st_mode):
+        os.close(descriptor)
+        raise ExpiryError("config must be a regular, non-symlink file")
+    if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+        os.close(descriptor)
+        raise ExpiryError("config must be owned by the running user and mode 0600")
+    values = {}
+    try:
+        with os.fdopen(descriptor, encoding="utf-8") as handle:
+            descriptor = None
+            for number, raw in enumerate(handle, 1):
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                key, separator, value = line.partition("=")
+                key, value = key.strip(), value.strip()
+                if not separator or not NAME.fullmatch(key) or not value or key in values:
+                    raise ExpiryError(f"invalid or duplicate config entry on line {number}")
+                values[key] = value
+    except OSError as error:
+        raise ExpiryError(f"cannot read config ({type(error).__name__})") from None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+    required = ["BUCKET_ID", "STORE_PREFIX"]
+    for scope in ("REMOVED", "DAILY", "MONTHLY"):
+        required.extend((f"{scope}_KEY_ID", f"{scope}_KEY"))
+    missing = [key for key in required if not values.get(key)]
+    if missing:
+        raise ExpiryError("config is missing required entries: " + ", ".join(missing))
+    if not re.fullmatch(r"[A-Za-z0-9]+", values["BUCKET_ID"]):
+        raise ExpiryError("BUCKET_ID has an invalid format")
+    prefix = values["STORE_PREFIX"]
+    if not re.fullmatch(r"(?:[A-Za-z0-9._-]+/)+", prefix) or ".." in prefix:
+        raise ExpiryError("STORE_PREFIX must be a relative prefix ending in slash")
+    return {
+        "bucket_id": values["BUCKET_ID"],
+        "store_prefix": prefix,
+        "keys": {
+            scope.lower(): {
+                "key_id": values[f"{scope}_KEY_ID"],
+                "key": values[f"{scope}_KEY"],
+            }
+            for scope in ("REMOVED", "DAILY", "MONTHLY")
+        },
+    }
+
+
+def request_json(url, method, payload=None, authorization_token=None, basic=None):
+    headers = {"Accept": "application/json"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if authorization_token:
+        headers["Authorization"] = authorization_token
+    if basic:
+        encoded = base64.b64encode((basic[0] + ":" + basic[1]).encode("utf-8")).decode("ascii")
+        headers["Authorization"] = "Basic " + encoded
+    request = Request(url, data=data, headers=headers, method=method)
+    try:
+        with build_opener(NoRedirectHandler).open(request, timeout=30) as response:
+            raw = response.read(2_000_001)
+    except HTTPError as error:
+        raise ExpiryError(f"B2 request failed (HTTP {error.code})") from None
+    except (URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+        raise ExpiryError(f"B2 request failed ({type(error).__name__})") from None
+    if len(raw) > 2_000_000:
+        raise ExpiryError("B2 response exceeded the 2 MB limit")
+    try:
+        result = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ExpiryError("B2 returned an invalid JSON response") from None
+    if not isinstance(result, dict):
+        raise ExpiryError("B2 returned an unexpected response")
+    return result
+
+
+class B2Client:
+    def __init__(self, credentials, bucket_id, required_prefix, required_capabilities):
+        result = request_json(
+            AUTHORIZE_URL, "GET", basic=(credentials["key_id"], credentials["key"])
+        )
+        try:
+            storage = result["apiInfo"]["storageApi"]
+            allowed = storage["allowed"]
+            buckets = allowed["buckets"]
+            capabilities = allowed["capabilities"]
+            name_prefix = allowed["namePrefix"]
+            token = result["authorizationToken"]
+            api_url = storage["apiUrl"]
+        except (KeyError, TypeError):
+            raise ExpiryError("B2 authorization response is missing required fields") from None
+        if not isinstance(buckets, list) or not isinstance(capabilities, list):
+            raise ExpiryError("B2 authorization response has invalid key restrictions")
+        if any(not isinstance(capability, str) for capability in capabilities):
+            raise ExpiryError("B2 authorization response has invalid capabilities")
+        if any(
+            not isinstance(entry, dict) or not isinstance(entry.get("id"), str) for entry in buckets
+        ):
+            raise ExpiryError("B2 authorization response has invalid bucket restrictions")
+        caps = set(capabilities)
+        if not isinstance(api_url, str) or not api_url:
+            raise ExpiryError("B2 returned an invalid API URL")
+        parsed = urlparse(api_url)
+        try:
+            valid_port = parsed.port in (None, 443)
+        except ValueError:
+            valid_port = False
+        valid_host = re.fullmatch(r"api(?:[0-9]+)?\.backblazeb2\.com", parsed.hostname or "")
+        if (
+            parsed.scheme != "https"
+            or not valid_host
+            or not valid_port
+            or parsed.username
+            or parsed.password
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ExpiryError("B2 returned an invalid API URL")
+        bucket_ids = {entry["id"] for entry in buckets}
+        if bucket_ids != {bucket_id}:
+            raise ExpiryError("B2 key is not restricted to the configured bucket")
+        if caps != set(required_capabilities):
+            raise ExpiryError("B2 key capabilities do not match the required least-privilege scope")
+        if name_prefix != required_prefix:
+            raise ExpiryError("B2 key file prefix does not match the configured scope")
+        if not isinstance(token, str) or not token:
+            raise ExpiryError("B2 authorization response has no token")
+        self.api_url = api_url
+        self.token = token
+        self.bucket_id = bucket_id
+
+    def list_versions(self, prefix):
+        versions = []
+        start_name = start_id = None
+        seen_tokens = set()
+        for _ in range(MAX_PAGES):
+            payload = {"bucketId": self.bucket_id, "prefix": prefix, "maxFileCount": PAGE_SIZE}
+            if start_name is not None:
+                payload["startFileName"] = start_name
+                payload["startFileId"] = start_id
+            result = request_json(
+                self.api_url + "/b2api/v4/b2_list_file_versions",
+                "POST",
+                payload,
+                authorization_token=self.token,
+            )
+            files = result.get("files")
+            if not isinstance(files, list):
+                raise ExpiryError("B2 versions response has no file list")
+            for entry in files:
+                if not isinstance(entry, dict):
+                    raise ExpiryError("B2 versions response has an invalid file entry")
+                name = entry.get("fileName")
+                file_id = entry.get("fileId")
+                action = entry.get("action")
+                if not isinstance(name, str) or not name.startswith(prefix):
+                    raise ExpiryError("B2 returned an object outside the requested prefix")
+                if entry.get("bucketId") != self.bucket_id:
+                    raise ExpiryError("B2 returned an object from an unexpected bucket")
+                if action not in ("upload", "hide", "start", "folder"):
+                    raise ExpiryError("B2 returned an unsupported file version action")
+                if action != "folder" and (not isinstance(file_id, str) or not file_id):
+                    raise ExpiryError("B2 returned a file version without an ID")
+                size = entry.get("contentLength")
+                if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                    raise ExpiryError("B2 returned a file version with an invalid size")
+                versions.append(
+                    {"file_name": name, "file_id": file_id, "action": action, "size": size}
+                )
+                if len(versions) > MAX_VERSIONS:
+                    raise ExpiryError(f"B2 prefix exceeds the {MAX_VERSIONS}-version safety limit")
+            next_name, next_id = result.get("nextFileName"), result.get("nextFileId")
+            if next_name is None and next_id is None:
+                return versions
+            if not isinstance(next_name, str) or not isinstance(next_id, str) or not next_id:
+                raise ExpiryError("B2 returned an incomplete pagination token")
+            token = (next_name, next_id)
+            if token in seen_tokens:
+                raise ExpiryError("B2 repeated a pagination token")
+            seen_tokens.add(token)
+            start_name, start_id = token
+        raise ExpiryError(f"B2 listing exceeded the {MAX_PAGES}-page safety limit")
+
+    def delete_version(self, entry):
+        result = request_json(
+            self.api_url + "/b2api/v4/b2_delete_file_version",
+            "POST",
+            {"fileName": entry["file_name"], "fileId": entry["file_id"]},
+            authorization_token=self.token,
+        )
+        if result.get("fileName") != entry["file_name"] or result.get("fileId") != entry["file_id"]:
+            raise ExpiryError("B2 delete response did not match the requested version")
+
+
+def valid_marker(name, marker_prefix):
+    if not name.startswith(marker_prefix):
+        return None
+    match = MARKER.fullmatch(name[len(marker_prefix) :])
+    if not match:
+        raise ExpiryError("removed/ contains a name that is not an approved deletion marker")
+    stamp = match["stamp"]
+    try:
+        datetime.strptime(stamp[:15], "%Y%m%dT%H%M%S")
+    except ValueError:
+        raise ExpiryError("removed/ contains a marker with an invalid UTC timestamp") from None
+    return match["db"], stamp
+
+
+def candidate_database(name, path_prefix, database, allow_start):
+    file_prefix = path_prefix + "full-" + database + "-"
+    if not name.startswith(file_prefix):
+        return False
+    tail = name[len(file_prefix) :]
+    match = FULL.fullmatch(database + "-" + tail)
+    if not match and allow_start:
+        match = START.fullmatch(database + "-" + tail)
+    if not match:
+        raise ExpiryError("a matching full-backup name is malformed; no files were deleted")
+    try:
+        datetime.strptime(match["stamp"][:15], "%Y%m%dT%H%M%S")
+    except ValueError:
+        raise ExpiryError("a matching full-backup name has an invalid UTC timestamp") from None
+    return True
+
+
+def expire(
+    config,
+    execute=False,
+    client_factory=B2Client,
+    journal=None,
+    database=None,
+    operator="synthetic-host",
+):
+    prefix = config["store_prefix"]
+    bucket_id = config["bucket_id"]
+    scopes = {scope: prefix + scope + "/" for scope in ("removed", "daily", "monthly")}
+    result = {
+        "status": "running",
+        "mode": "execute" if execute else "dry-run",
+        "started_at": now_utc(),
+        "markers": [],
+        "candidates": [],
+        "deleted": [],
+        "uncertain_attempts": [],
+        "remaining": [],
+        "receipt_journal": journal.path if journal else None,
+    }
+    prior_attempts = []
+    current_attempted_ids = set()
+
+    def record(event, fields=None):
+        if journal:
+            journal.record(event, fields)
+
+    try:
+        record(
+            "run_started",
+            {
+                "started_at": result["started_at"],
+                "mode": result["mode"],
+                "bucket_id": bucket_id,
+                "store_prefix": prefix,
+            },
+        )
+        clients = {
+            "removed": client_factory(
+                config["keys"]["removed"], bucket_id, scopes["removed"], {"listFiles"}
+            ),
+            "daily": client_factory(
+                config["keys"]["daily"], bucket_id, scopes["daily"], {"listFiles", "deleteFiles"}
+            ),
+            "monthly": client_factory(
+                config["keys"]["monthly"],
+                bucket_id,
+                scopes["monthly"],
+                {"listFiles", "deleteFiles"},
+            ),
+        }
+        marker_versions = clients["removed"].list_versions(scopes["removed"])
+        marker_map = {}
+        for entry in marker_versions:
+            parsed = valid_marker(entry["file_name"], scopes["removed"])
+            if parsed:
+                if entry["action"] == "folder":
+                    raise ExpiryError("removed/ contains an unexpected folder marker")
+                if entry["action"] == "upload":
+                    if entry["size"] != 0:
+                        raise ExpiryError("a removal marker must be an empty object")
+                    marker_map.setdefault(parsed[0], set()).add(parsed[1])
+        if database is not None:
+            if database not in marker_map:
+                raise ExpiryError("no approved removal marker exists for the selected database")
+            marker_map = {database: marker_map[database]}
+        if execute and len(marker_map) != 1:
+            raise ExpiryError("execute mode requires exactly one marked agency per receipt")
+        if any(len(instants) != 1 for instants in marker_map.values()):
+            raise ExpiryError("a database has more than one distinct removal marker")
+        result["markers"] = [
+            {
+                "database": database,
+                "drop_instant": marker_instant(next(iter(instants))),
+                "marker": scopes["removed"] + database + "--" + next(iter(instants)),
+            }
+            for database, instants in sorted(marker_map.items())
+        ]
+        databases = sorted(marker_map)
+        if databases:
+            for scope in ("daily", "monthly"):
+                versions = clients[scope].list_versions(scopes[scope])
+                for database in databases:
+                    for entry in versions:
+                        if candidate_database(
+                            entry["file_name"],
+                            scopes[scope],
+                            database,
+                            allow_start=(scope == "daily"),
+                        ):
+                            if entry["action"] == "folder":
+                                raise ExpiryError("a matching backup path is a folder, not a file")
+                            result["candidates"].append(
+                                {"database": database, "scope": scope, **entry}
+                            )
+            result["candidates"].sort(
+                key=lambda item: (item["scope"], item["file_name"], item["file_id"])
+            )
+            if execute:
+                if journal:
+                    prior_attempts = journal.prior_attempts(
+                        result["markers"][0]["database"], config
+                    )
+                ensure_receipt_capacity(
+                    result,
+                    config,
+                    operator,
+                    journal.run_id if journal else str(uuid.uuid4()),
+                    prior_attempts=prior_attempts,
+                )
+                for entry in result["candidates"]:
+                    fields = {
+                        "database": entry["database"],
+                        "scope": entry["scope"],
+                        "file_name": entry["file_name"],
+                        "file_id": entry["file_id"],
+                        "action": entry["action"],
+                        "size": entry["size"],
+                        "bucket_id": bucket_id,
+                        "store_prefix": prefix,
+                    }
+                    record("delete_attempt", fields)
+                    current_attempted_ids.add(entry["file_id"])
+                    try:
+                        clients[entry["scope"]].delete_version(entry)
+                    except Exception as error:
+                        error_code = (
+                            "b2_request_failed"
+                            if isinstance(error, ExpiryError)
+                            else "delete_unexpected"
+                        )
+                        safe_error = (
+                            str(error)
+                            if isinstance(error, ExpiryError)
+                            else f"unexpected delete failure ({type(error).__name__})"
+                        )
+                        uncertain = {
+                            **fields,
+                            "error": safe_error,
+                            "error_code": error_code,
+                        }
+                        result["uncertain_attempts"].append(uncertain)
+                        record("delete_uncertain", uncertain)
+                        raise ExpiryError(safe_error) from None
+                    deleted = {**fields, "reconciled": False}
+                    result["deleted"].append(deleted)
+                    record("delete_confirmed", deleted)
+        result["status"] = "completed"
+    except ExpiryError as error:
+        result["status"] = "failed"
+        result["error"] = str(error)
+    if execute and result["markers"]:
+        selected_database = result["markers"][0]["database"]
+        for scope in ("daily", "monthly"):
+            try:
+                remaining_versions = clients[scope].list_versions(scopes[scope])
+            except (ExpiryError, UnboundLocalError) as error:
+                result["status"] = "failed"
+                known_ids = {
+                    item["file_id"] for item in result["deleted"] if item["scope"] == scope
+                }
+                known_ids.update(
+                    item["file_id"]
+                    for item in result["uncertain_attempts"]
+                    if item.get("scope") == scope and item.get("file_id")
+                )
+                for item in result["candidates"]:
+                    if item["scope"] == scope and item["file_id"] not in known_ids:
+                        result["uncertain_attempts"].append(
+                            {
+                                **item,
+                                "error": str(error),
+                                "error_code": "list_failed",
+                            }
+                        )
+                        known_ids.add(item["file_id"])
+                for item in prior_attempts:
+                    if (
+                        item["scope"] == scope
+                        and item["file_id"] not in current_attempted_ids
+                        and item["file_id"] not in known_ids
+                    ):
+                        result["uncertain_attempts"].append(
+                            {
+                                **item,
+                                "error": str(error),
+                                "error_code": "list_failed",
+                            }
+                        )
+                continue
+            remaining_ids = {entry["file_id"] for entry in remaining_versions}
+            for entry in remaining_versions:
+                try:
+                    matches = candidate_database(
+                        entry["file_name"],
+                        scopes[scope],
+                        selected_database,
+                        allow_start=(scope == "daily"),
+                    )
+                except ExpiryError as error:
+                    matches = True
+                    result["status"] = "failed"
+                    result["uncertain_attempts"].append(
+                        {
+                            "database": selected_database,
+                            "scope": scope,
+                            "file_name": entry["file_name"],
+                            "file_id": entry["file_id"],
+                            "error": str(error),
+                            "error_code": "malformed_object",
+                        }
+                    )
+                if matches:
+                    result["remaining"].append(entry["file_name"])
+            for uncertain in list(result["uncertain_attempts"]):
+                if (
+                    uncertain.get("scope") == scope
+                    and uncertain.get("file_id")
+                    and uncertain["file_id"] not in remaining_ids
+                    and uncertain.get("error_code") in ("b2_request_failed", "delete_unexpected")
+                ):
+                    fields = {
+                        key: uncertain[key]
+                        for key in ("database", "scope", "file_name", "file_id", "action", "size")
+                        if key in uncertain
+                    }
+                    result["deleted"].append({**fields, "reconciled": True})
+                    result["uncertain_attempts"].remove(uncertain)
+                    try:
+                        record("delete_reconciled", {**fields, "reconciled": True})
+                    except ExpiryError as error:
+                        result["status"] = "failed"
+                        result["error"] = str(error)
+            current_deleted_ids = {item["file_id"] for item in result["deleted"]}
+            for item in prior_attempts:
+                if (
+                    item["scope"] == scope
+                    and item["file_id"] not in current_attempted_ids
+                    and item["file_id"] not in remaining_ids
+                    and item["file_id"] not in current_deleted_ids
+                ):
+                    recovered = {**item, "reconciled": True}
+                    result["deleted"].append(recovered)
+                    current_deleted_ids.add(item["file_id"])
+                    try:
+                        record("delete_reconciled", recovered)
+                    except ExpiryError as error:
+                        result["status"] = "failed"
+                        result["error"] = str(error)
+    result["remaining"] = sorted(set(result["remaining"]))
+    if result["uncertain_attempts"] or result["remaining"]:
+        result["status"] = "failed"
+    result["completed_at"] = max(now_utc(), result["started_at"])
+    result["summary"] = {
+        "agencies": len(result["markers"]),
+        "candidate_versions": len(result["candidates"]),
+        "deleted_versions": len(result["deleted"]),
+        "uncertain_deletes": len(result["uncertain_attempts"]),
+    }
+    try:
+        record(
+            "run_finished",
+            {
+                "status": result["status"],
+                "summary": result["summary"],
+                **({"error": result["error"]} if "error" in result else {}),
+            },
+        )
+    except ExpiryError as error:
+        result["status"] = "failed"
+        result["error"] = str(error)
+    return result
+
+
+def make_receipt(result, config, operator, receipt_id):
+    if len(result["markers"]) != 1:
+        raise ExpiryError("a deletion receipt requires exactly one approved marker")
+    if not isinstance(operator, str) or not operator.strip() or operator != operator.strip():
+        raise ExpiryError("operator must be a non-empty person or host label")
+    if (
+        len(operator) > 120
+        or "/" in operator
+        or "\\" in operator
+        or any(ord(char) < 32 or ord(char) == 127 for char in operator)
+    ):
+        raise ExpiryError("operator must be a person or host label, not a path")
+    try:
+        if str(uuid.UUID(receipt_id)) != receipt_id:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ExpiryError("receipt ID must be a canonical lowercase UUID") from None
+    marker = result["markers"][0]
+    prefix = config["store_prefix"]
+
+    def relative_name(name):
+        if not name.startswith(prefix):
+            raise ExpiryError("a receipt object name is outside the configured store prefix")
+        relative = name[len(prefix) :]
+        if (
+            not relative.startswith(("daily/", "monthly/"))
+            or "full-" + marker["database"] + "-" not in relative
+        ):
+            raise ExpiryError("a receipt object name is outside the selected agency's full backups")
+        return relative
+
+    deleted = [
+        {
+            "name": relative_name(item["file_name"]),
+            "file_id": item["file_id"],
+            "size": item["size"],
+            "reconciled": item["reconciled"],
+        }
+        for item in result["deleted"]
+    ]
+    uncertain = [
+        {
+            "name": relative_name(item["file_name"]),
+            "file_id": item.get("file_id"),
+            "error": item.get("error_code", "operation_failed"),
+        }
+        for item in result["uncertain_attempts"]
+    ]
+    remaining = sorted({relative_name(name) for name in result["remaining"]})
+    receipt = {
+        "schema": "cya.backup-deletion-receipt/2",
+        "receipt_id": receipt_id,
+        "bucket_id": config["bucket_id"],
+        "store_prefix": prefix,
+        "database": marker["database"],
+        "marker": marker["marker"][len(prefix) :],
+        "drop_instant": marker["drop_instant"],
+        "started_at": result["started_at"],
+        "finished_at": result["completed_at"],
+        "operator": operator,
+        "deleted": deleted,
+        "uncertain": uncertain,
+        "remaining": remaining,
+        "complete": result["status"] == "completed" and not uncertain and not remaining,
+        "overflow": {"uncertain": 0, "remaining": 0},
+    }
+    while True:
+        if len(receipt["deleted"]) > MAX_RECEIPT_ITEMS:
+            raise ExpiryError("confirmed deletions exceed the receipt item limit")
+        if len(receipt["uncertain"]) > MAX_RECEIPT_ITEMS:
+            overflow = len(receipt["uncertain"]) - MAX_RECEIPT_ITEMS
+            receipt["uncertain"] = receipt["uncertain"][:MAX_RECEIPT_ITEMS]
+            receipt["overflow"]["uncertain"] += overflow
+        if len(receipt["remaining"]) > MAX_RECEIPT_ITEMS:
+            overflow = len(receipt["remaining"]) - MAX_RECEIPT_ITEMS
+            receipt["remaining"] = receipt["remaining"][:MAX_RECEIPT_ITEMS]
+            receipt["overflow"]["remaining"] += overflow
+        if any(receipt["overflow"].values()):
+            receipt["complete"] = False
+        encoded_receipt = serialize_receipt(receipt)
+        if len(encoded_receipt) + 1 <= MAX_RECEIPT_BYTES:
+            return receipt
+        if receipt["remaining"]:
+            receipt["remaining"].pop()
+            receipt["overflow"]["remaining"] += 1
+        elif receipt["uncertain"]:
+            receipt["uncertain"].pop()
+            receipt["overflow"]["uncertain"] += 1
+        else:
+            raise ExpiryError("confirmed deletions exceed the receipt byte limit")
+
+
+def serialize_receipt(receipt):
+    return json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def ensure_receipt_capacity(result, config, operator, receipt_id, prior_attempts=None):
+    candidates = result["candidates"]
+    current_ids = {item["file_id"] for item in candidates}
+    prior = [item for item in (prior_attempts or []) if item["file_id"] not in current_ids]
+    preview = dict(result)
+    preview["completed_at"] = result["started_at"]
+    preview["status"] = "failed"
+    preview["deleted"] = [{**item, "reconciled": False} for item in candidates] + [
+        {**item, "reconciled": True} for item in prior
+    ]
+    preview["uncertain_attempts"] = [
+        {
+            **item,
+            "error_code": "operation_failed",
+        }
+        for item in candidates
+    ]
+    preview["remaining"] = [item["file_name"] for item in candidates]
+    preview["uncertain_attempts"].extend(
+        {
+            **item,
+            "error_code": "list_failed",
+        }
+        for item in prior
+    )
+    make_receipt(preview, config, operator, receipt_id)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=DEFAULT_CONFIG)
+    parser.add_argument("--receipt-dir", default=DEFAULT_RECEIPT_DIR)
+    parser.add_argument("--database", help="process only this marked agency database")
+    parser.add_argument(
+        "--operator", help="person or host label for the deletion receipt; never a secret or path"
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--execute", action="store_true")
+    args = parser.parse_args(argv)
+    if args.database is not None and not re.fullmatch(DB, args.database):
+        parser.error("--database must be a cyaa name followed by 32 lowercase hexadecimal digits")
+    if args.execute and args.operator is None:
+        parser.error("--operator is required with --execute")
+    try:
+        config = read_config(args.config)
+    except ExpiryError as error:
+        print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
+        return 2
+    journal = None
+    if args.execute:
+        try:
+            journal = ReceiptJournal(args.receipt_dir)
+        except ExpiryError as error:
+            print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
+            return 2
+    result = expire(
+        config,
+        execute=args.execute,
+        journal=journal,
+        database=args.database,
+        operator=args.operator or "dry-run",
+    )
+    if args.execute:
+        try:
+            try:
+                journal.close(release_lock=False)
+            except ExpiryError as error:
+                result["status"] = "failed"
+                result["error"] = str(error)
+            receipt = make_receipt(result, config, args.operator, journal.run_id)
+            encoded = serialize_receipt(receipt) + b"\n"
+            receipt_path = journal.persist_receipt(encoded)
+            print(f"Receipt saved to {receipt_path}", file=sys.stderr)
+            sys.stdout.buffer.write(encoded)
+            sys.stdout.buffer.flush()
+            return 0 if receipt["complete"] else 1
+        except (ExpiryError, OSError, BrokenPipeError) as error:
+            print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
+            return 1
+        finally:
+            if not journal.handle.closed:
+                try:
+                    journal.handle.close()
+                except OSError:
+                    pass
+            journal.release_lock()
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["status"] == "completed" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
