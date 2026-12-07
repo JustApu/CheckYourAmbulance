@@ -1,6 +1,14 @@
-"""System-administrator agency/domain console (SPEC TEN-2/TEN-8; issue #367)."""
+"""System-administrator agency console (SPEC TEN-2/TEN-8/TEN-14; issues #367, #468).
+
+The agencies page lists one row per agency. Each agency's own page, keyed by its id, holds what a
+system administrator can do for it: its sign-in domains, administrator recovery (#453),
+troubleshooting access (TEN-8) and offboarding (TEN-14). Every change is a POST with CSRF
+protection and a one-time operation id, recorded in the routing audit log; a closed agency's page
+is read-only.
+"""
 
 from django.db import DatabaseError
+from django.db.models import Count, Q
 from django.http import HttpResponseRedirect
 from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
@@ -38,45 +46,126 @@ ERRORS = {
 }
 
 
-def _render(request, *, error="", form=None, status=200):
+def agency_url(agency_id):
+    return f"{HOME}{agency_id}/"
+
+
+def _saved(request, error):
+    return "" if error else SAVED.get(request.GET.get("saved", ""), "")
+
+
+def _render(request, *, error="", status=200):
+    """The agencies page: one row per agency, closed ones included (TEN-14)."""
     try:
         agencies = list(
-            Agency.objects.using(ROUTING_ALIAS).order_by("name", "id").only("id", "name", "state")
+            Agency.objects.using(ROUTING_ALIAS)
+            .order_by("name", "id")
+            .only("id", "name", "state")
+            .annotate(
+                domain_count=Count("domains"),
+                verified_count=Count("domains", filter=Q(domains__verified_at__isnull=False)),
+            )
         )
-        # Each agency's open offboarding (TEN-14), and a one-time operation id for its form.
-        open_offboardings = {
-            str(row.agency_id): row
-            for row in AgencyOffboarding.objects.using(ROUTING_ALIAS).filter(end__isnull=True)
-        }
+        due = dict(
+            AgencyOffboarding.objects.using(ROUTING_ALIAS)
+            .filter(end__isnull=True)
+            .values_list("agency_id", "drop_due_at")
+        )
         for agency in agencies:
-            agency.offboarding = open_offboardings.get(str(agency.pk))
-            agency.offboarding_operation_id = new_id()
-        domain_rows = list(
-            AgencyDomain.objects.using(ROUTING_ALIAS)
-            .select_related("agency")
-            .order_by("domain", "id")
-        )
-        for row in domain_rows:
-            row.verify_operation_id = new_id()
-            row.remove_operation_id = new_id()
+            agency.drop_due_at = due.get(agency.pk)
     except DatabaseError as exc:
         correlation_id = new_id()
-        _log_failure("agency-domain console unavailable", exc, correlation_id)
+        _log_failure("agency console unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
     body = render_to_string(
         "routing/domains/home.html",
         {
             "agencies": agencies,
-            "domains": domain_rows,
-            "form": form or {},
             "error": ERRORS.get(error, error),
-            "operation_id": new_id(),
-            "domain_id": new_id(),
-            "saved": "" if error else SAVED.get(request.GET.get("saved", ""), ""),
+            "saved": _saved(request, error),
         },
         request=request,
     )
-    return _page(request, "Agencies and domains", mark_safe(body), status=status)
+    return _page(request, "Agencies", mark_safe(body), status=status)
+
+
+def _render_agency(request, agency_id, *, error="", form=None, status=200):
+    """One agency's page, or the agencies page with agency_not_found (404)."""
+    if not _canonical_uuid(agency_id):
+        return _render(request, error="agency_not_found", status=404)
+    try:
+        agency = (
+            Agency.objects.using(ROUTING_ALIAS)
+            .filter(pk=agency_id)
+            .only("id", "name", "state")
+            .first()
+        )
+        if agency is None:
+            return _render(request, error="agency_not_found", status=404)
+        domain_rows = list(
+            AgencyDomain.objects.using(ROUTING_ALIAS)
+            .filter(agency_id=agency.pk)
+            .order_by("domain", "id")
+        )
+        for row in domain_rows:
+            row.verify_operation_id = new_id()
+            row.remove_operation_id = new_id()
+        offboardings = list(
+            AgencyOffboarding.objects.using(ROUTING_ALIAS)
+            .filter(agency_id=agency.pk)
+            .select_related("end")
+            .order_by("-started_at", "-id")
+        )
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure("agency console unavailable", exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    history = []
+    open_offboarding = None
+    for row in offboardings:
+        end = getattr(row, "end", None)
+        if end is None:
+            open_offboarding = row
+        else:
+            history.append({"row": row, "end": end})
+    body = render_to_string(
+        "routing/domains/agency.html",
+        {
+            "agency": agency,
+            "active": agency.state == Agency.ACTIVE,
+            "closed": agency.state == Agency.CLOSED,
+            "startable": agency.state in (Agency.ACTIVE, Agency.SUSPENDED),
+            "offboarding": open_offboarding,
+            "history": history,
+            "domains": domain_rows,
+            "form": form or {},
+            "error": ERRORS.get(error, error),
+            "saved": _saved(request, error),
+            "operation_id": new_id(),
+            "domain_id": new_id(),
+            "offboarding_operation_id": new_id(),
+        },
+        request=request,
+    )
+    return _page(request, agency.name, mark_safe(body), status=status)
+
+
+def _domain_agency_id(domain_id):
+    """The agency a domain belongs to, read before a change so its page can be shown after."""
+    if not _canonical_uuid(domain_id):
+        return None
+    return (
+        AgencyDomain.objects.using(ROUTING_ALIAS)
+        .filter(pk=domain_id)
+        .values_list("agency_id", flat=True)
+        .first()
+    )
+
+
+def _refused(request, agency_id, error, status):
+    if agency_id is None:
+        return _render(request, error=error, status=status)
+    return _render_agency(request, str(agency_id), error=error, status=status)
 
 
 @never_cache
@@ -86,72 +175,78 @@ def home(request):
 
 
 @never_cache
+@require_GET
+def agency(request, agency_id):
+    return _render_agency(request, agency_id)
+
+
+@never_cache
 @require_POST
-def add(request):
-    form = {
-        "agency_id": request.POST.get("agency_id", ""),
-        "domain": request.POST.get("domain", ""),
-    }
+def add(request, agency_id):
+    form = {"domain": request.POST.get("domain", "")}
     operation_id = request.POST.get("operation_id")
     domain_id = request.POST.get("domain_id")
+    if not _canonical_uuid(agency_id):
+        return _render(request, error="agency_not_found", status=404)
     if not _canonical_uuid(operation_id) or not _canonical_uuid(domain_id):
-        return _render(request, error="invalid_operation", form=form, status=400)
+        return _render_agency(request, agency_id, error="invalid_operation", form=form, status=400)
     try:
         domains.add_domain(
             form["domain"],
-            agency_id=form["agency_id"],
+            agency_id=agency_id,
             actor_id=str(request.cya_system_admin.pk),
             operation_id=operation_id,
             domain_id=domain_id,
         )
     except domains.DomainChangeRefused as exc:
-        return _render(request, error=exc.args[0], form=form, status=409)
+        return _render_agency(request, agency_id, error=exc.args[0], form=form, status=409)
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("agency domain could not be added", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(f"{HOME}?saved=domain_added")
+    return HttpResponseRedirect(f"{agency_url(agency_id)}?saved=domain_added")
+
+
+def _domain_change(request, domain_id, service, failure, saved):
+    operation_id = request.POST.get("operation_id")
+    if not _canonical_uuid(domain_id) or not _canonical_uuid(operation_id):
+        return _render(request, error="invalid_operation", status=400)
+    try:
+        agency_id = _domain_agency_id(domain_id)
+        service(
+            domain_id,
+            actor_id=str(request.cya_system_admin.pk),
+            operation_id=operation_id,
+        )
+    except domains.DomainChangeRefused as exc:
+        status = 404 if exc.args[0] == "domain_not_found" else 409
+        return _refused(request, agency_id, exc.args[0], status)
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure(failure, exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    return HttpResponseRedirect(f"{agency_url(agency_id)}?saved={saved}")
 
 
 @never_cache
 @require_POST
 def verify(request, domain_id):
-    operation_id = request.POST.get("operation_id")
-    if not _canonical_uuid(domain_id) or not _canonical_uuid(operation_id):
-        return _render(request, error="invalid_operation", status=400)
-    try:
-        domains.verify_domain(
-            domain_id,
-            actor_id=str(request.cya_system_admin.pk),
-            operation_id=operation_id,
-        )
-    except domains.DomainChangeRefused as exc:
-        status = 404 if exc.args[0] == "domain_not_found" else 409
-        return _render(request, error=exc.args[0], status=status)
-    except DatabaseError as exc:
-        correlation_id = new_id()
-        _log_failure("agency domain verification unavailable", exc, correlation_id)
-        return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(f"{HOME}?saved=domain_verified")
+    return _domain_change(
+        request,
+        domain_id,
+        domains.verify_domain,
+        "agency domain verification unavailable",
+        "domain_verified",
+    )
 
 
 @never_cache
 @require_POST
 def remove(request, domain_id):
-    operation_id = request.POST.get("operation_id")
-    if not _canonical_uuid(domain_id) or not _canonical_uuid(operation_id):
-        return _render(request, error="invalid_operation", status=400)
-    try:
-        domains.remove_domain(
-            domain_id,
-            actor_id=str(request.cya_system_admin.pk),
-            operation_id=operation_id,
-        )
-    except domains.DomainChangeRefused as exc:
-        status = 404 if exc.args[0] == "domain_not_found" else 409
-        return _render(request, error=exc.args[0], status=status)
-    except DatabaseError as exc:
-        correlation_id = new_id()
-        _log_failure("agency domain could not be removed", exc, correlation_id)
-        return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(f"{HOME}?saved=domain_removed")
+    return _domain_change(
+        request,
+        domain_id,
+        domains.remove_domain,
+        "agency domain could not be removed",
+        "domain_removed",
+    )

@@ -163,8 +163,13 @@ def _render(request, *, error="", status=200, form=None):
 @never_cache
 @require_GET
 def home(request):
-    """The open form, or the administrator's open access. It reads no agency data."""
-    return _render(request)
+    """The open form, or the administrator's open access. It reads no agency data.
+
+    An agency's console page links here with ?agency=<id> (#468) to preselect it. Only the
+    agency id may be in the address; the scope, email, vehicles and reason stay in the POST.
+    """
+    agency_id = request.GET.get("agency", "")
+    return _render(request, form={"agency_id": agency_id} if _canonical_uuid(agency_id) else None)
 
 
 def _named(form):
