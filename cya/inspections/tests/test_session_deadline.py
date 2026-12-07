@@ -190,6 +190,206 @@ class LongLimitTests(DeadlineCase):
         self.assertNotEqual(other, self.session_id)
         self.refused_reopen("SESSION_IN_PROGRESS")
 
+    def test_the_vehicle_list_counts_14_days_from_the_end_not_the_last_activity(self):
+        # Issue #441, Codex 6211861848: END is not activity (SES-1). A session that ends at its
+        # inactivity limit E = A + 6 h is listed for 14 days from E, not from A.
+        from cya.inspections.views import _session_rows
+
+        activity = self.state().last_activity_at
+        ends_at = self.state().ends_at
+        self.assertEqual(ends_at, activity + 6 * HOUR)
+        inside = ends_at + 14 * 24 * HOUR - HOUR  # the activity is over 14 days old here
+        outside = ends_at + 14 * 24 * HOUR + HOUR
+
+        def listed(at):
+            rows, older = _session_rows(self.crew, self.vehicle, at)
+            shown = [row["id"] for row in rows] == [self.session_id]
+            self.assertNotEqual(shown, older)
+            return shown
+
+        # Expired, with the closing job not yet run: the end is E.
+        self.assertTrue(listed(inside))
+        self.assertFalse(listed(outside))
+        self.advance(hours=7)
+        self.assertEqual(self.close_job()["closed"], 1)
+        state = self.state()
+        self.assertEqual((state.state, state.ended_at), ("INCOMPLETE", ends_at))
+        self.assertEqual(state.last_activity_at, activity)
+        # Ended by the job at E: the same boundary.
+        self.assertTrue(listed(inside))
+        self.assertFalse(listed(outside))
+
+    def test_a_session_in_progress_is_listed_behind_20_newer_ended_ones(self):
+        # Issue #441, Codex 7461660918: the 20-row cap must not let ended sessions crowd out a
+        # session in progress. self.session_id is in progress on the first checklist.
+        from cya.checklists import commands as checklist_commands
+        from cya.checklists.models import ChecklistTemplate
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        other = ChecklistTemplate.objects.create(organization=self.org, label="Synthetic other")
+        version = checklist_commands.save_template_draft(
+            template_id=str(other.pk), items=self.base_items(), **self.context(self.admin)
+        ).body["version_id"]
+        checklist_commands.publish_template_version(version_id=version, **self.context(self.admin))
+        for _ in range(MAX_SESSIONS):
+            self.advance(minutes=1)
+            ended = commands.open_or_join_session(
+                vehicle_id=str(self.vehicle.pk),
+                template_id=str(other.pk),
+                **self.context(self.crew),
+            ).body["session_id"]
+            self.end(ended)
+        rows, _older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        in_progress = [row["id"] for row in rows if row["state"] == "OPEN"]
+        self.assertEqual(in_progress, [self.session_id])
+        # The oldest ended session gives way to it; the newest ones stay, newest first.
+        self.assertEqual(rows[-1]["id"], self.session_id)
+
+    def test_a_session_in_progress_is_found_from_its_events_not_a_stale_projection(self):
+        # Codex 2026-12-06: the projection is a rebuildable cache. A session still Open by its
+        # events, older than the 20 newest and with a stale non-Open projection, is listed.
+        from cya.inspections.models import SessionProjection
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        other = self._published_checklist("Synthetic other")
+        for _ in range(MAX_SESSIONS):
+            self.end(self._open(other))
+        SessionProjection.objects.filter(session_id=self.session_id).update(state="INCOMPLETE")
+        rows, _older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        in_progress = [row["id"] for row in rows if row["state"] == "OPEN"]
+        self.assertEqual(in_progress, [self.session_id])
+
+    def test_the_scan_limit_alone_does_not_claim_older_inspections_were_left_out(self):
+        # Codex 2026-12-06: stopping at MAX_SESSION_SCAN does not show that an unread session
+        # ended more than 14 days ago, so the page says only that some are not listed.
+        from unittest import mock
+
+        from cya.inspections.views import _session_rows
+
+        other = self._published_checklist("Synthetic other")
+        for _ in range(3):
+            self.end(self._open(other))
+        with mock.patch("cya.inspections.views.MAX_SESSION_SCAN", 1):
+            rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(older, "limited")
+        self.assertIn(self.session_id, [row["id"] for row in rows])
+
+    def test_the_older_note_shows_when_recent_rows_fill_the_list(self):
+        # Codex 2026-12-06 (7466847450): 20 recent ended rows stop the scan early; the user's
+        # session that ended over 14 days ago is still reported by the note.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        self.advance(hours=15 * 24)  # self.session_id ended at E and is past its deadline
+        other = self._published_checklist("Synthetic other")
+        for _ in range(MAX_SESSIONS):
+            self.end(self._open(other))
+        rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        self.assertNotIn(self.session_id, [row["id"] for row in rows])
+        self.assertIs(older, True)
+
+    def _published_checklist(self, label):
+        from cya.checklists import commands as checklist_commands
+        from cya.checklists.models import ChecklistTemplate
+
+        template = ChecklistTemplate.objects.create(organization=self.org, label=label)
+        version = checklist_commands.save_template_draft(
+            template_id=str(template.pk), items=self.base_items(), **self.context(self.admin)
+        ).body["version_id"]
+        checklist_commands.publish_template_version(version_id=version, **self.context(self.admin))
+        return str(template.pk)
+
+    def _open(self, template_id):
+        self.advance(minutes=1)
+        return commands.open_or_join_session(
+            vehicle_id=str(self.vehicle.pk), template_id=template_id, **self.context(self.crew)
+        ).body["session_id"]
+
+    def test_every_session_in_progress_is_listed_past_20_and_ended_ones_give_way(self):
+        # Owner decision on PR #442 (Codex 7463841757): every session in progress is listed;
+        # ended sessions fill only the rows left up to 20. With more than 20 in progress the
+        # list is longer than 20 and holds no ended session.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        ended_template = self._published_checklist("Synthetic ended")
+        self.end(self._open(ended_template))
+        # self.session_id is in progress; MAX_SESSIONS more checklists make 21 (SES-7: one
+        # session in progress per checklist).
+        in_progress = {self.session_id}
+        for number in range(MAX_SESSIONS):
+            in_progress.add(self._open(self._published_checklist(f"Synthetic {number:02}")))
+        rows, _older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS + 1)
+        self.assertEqual({row["id"] for row in rows}, in_progress)
+        self.assertTrue(all(row["state"] == "OPEN" for row in rows))
+        opened = [row["opened_at"] for row in rows]
+        self.assertEqual(opened, sorted(opened, reverse=True))
+
+    def test_ended_rows_fill_the_room_and_the_list_never_passes_20_below_it(self):
+        # Owner decision on PR #442: with fewer than 20 in progress the list is at most 20,
+        # even when the sessions in progress are older than 20 ended ones; and the user's own
+        # ended sessions fill the room even behind 20 newer sessions of another user.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        second = self._open(self._published_checklist("Synthetic second"))
+        ended_template = self._published_checklist("Synthetic ended")
+        own_ended = []
+        for _ in range(MAX_SESSIONS):
+            own_ended.append(self._open(ended_template))
+            self.end(own_ended[-1])
+        for _ in range(MAX_SESSIONS):  # newer ended sessions the crew member is not in
+            self.advance(minutes=1)
+            other = commands.open_or_join_session(
+                vehicle_id=str(self.vehicle.pk),
+                template_id=ended_template,
+                **self.context(self.admin),
+            ).body["session_id"]
+            self.end(other, actor=self.admin)
+        rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        self.assertFalse(older)
+        ids = [row["id"] for row in rows]
+        self.assertEqual(set(ids[-2:]), {self.session_id, second})  # the oldest, both listed
+        # The newest 18 of the user's own ended sessions fill the room, newest first.
+        self.assertEqual(ids[:-2], own_ended[::-1][: MAX_SESSIONS - 2])
+
+    def test_a_session_reopened_and_ended_again_counts_from_its_latest_end(self):
+        # Codex 2026-12-06 on PR #442: recency is the latest END, not when the session opened.
+        # A session opened before 20 others but reopened and ended after them is kept; the
+        # earliest-ended of the others gives way.
+        from cya.inspections.views import MAX_SESSIONS, _session_rows
+
+        reopened = self._open(self._published_checklist("Synthetic reopened"))
+        self.end(reopened)
+        others_template = self._published_checklist("Synthetic others")
+        others = []
+        for _ in range(MAX_SESSIONS):
+            others.append(self._open(others_template))
+            self.end(others[-1])
+        self.advance(minutes=1)
+        self.reopen(reopened)
+        self.advance(minutes=1)
+        self.end(reopened)
+        # The projection is a cache (Codex 2026-12-06): a stale one must not hide the session.
+        from cya.inspections.models import SessionProjection
+
+        SessionProjection.objects.filter(session_id=reopened).update(
+            last_activity_at=self.clock.now - 30 * 24 * HOUR
+        )
+        rows, older = _session_rows(self.crew, self.vehicle, self.clock.now)
+        ids = [row["id"] for row in rows]
+        # self.session_id is in progress, so 19 ended rows fit.
+        self.assertEqual(len(rows), MAX_SESSIONS)
+        self.assertIn(self.session_id, ids)
+        self.assertIn(reopened, ids)
+        self.assertNotIn(others[0], ids)
+        self.assertEqual(set(ids) - {self.session_id, reopened}, set(others[2:]))
+        self.assertFalse(older)
+        # Shown newest opened first: the session in progress opened first, then the reopened one.
+        self.assertEqual(ids[-2:], [reopened, self.session_id])
+
 
 class ResumeLimitSettingTests(DeadlineCase):
     """AC-41(5): the setting, its permission, its range and capture at open."""
@@ -337,6 +537,48 @@ class ExpiredSessionPageTests(CrewUiCase):
             self.assertNotContains(page, 'id="reopen-session"')
             self.assertNotContains(page, 'id="odometer-form"')
             self.assertNotContains(self.client.get(vehicle_url), "Resume incomplete")
+
+    def test_the_scan_limit_note_says_only_that_some_are_not_listed(self):
+        # Codex 2026-12-06: the page does not claim the unread sessions are over 14 days old.
+        vehicle_url = reverse("inspection-vehicle", args=[self.vehicle.pk])
+        for _ in range(2):
+            session_id = self.open().json()["result"]["session_id"]
+            ended = self.post(
+                reverse("api-inspection-session-end", args=[session_id]),
+                {"operation_id": str(uuid4()), "state": "INCOMPLETE"},
+            )
+            self.assertEqual(ended.status_code, 200, ended.content)
+        with mock.patch("cya.inspections.views.MAX_SESSION_SCAN", 1):
+            page = self.client.get(vehicle_url)
+        self.assertContains(page, "Some of your earlier inspections on this vehicle are not listed")
+        self.assertNotContains(page, "can no longer be resumed, are not listed")
+
+    def test_an_ended_session_is_listed_for_14_days_then_left_out(self):
+        # Issue #441: past its resume deadline an incomplete session is history; the vehicle
+        # page lists it, marked as not resumable, only while its activity is recent.
+        session_id = self.open().json()["result"]["session_id"]
+        ended = self.post(
+            reverse("api-inspection-session-end", args=[session_id]),
+            {"operation_id": str(uuid4()), "state": "INCOMPLETE"},
+        )
+        self.assertEqual(ended.status_code, 200, ended.content)
+        vehicle_url = reverse("inspection-vehicle", args=[self.vehicle.pk])
+        page = self.client.get(vehicle_url)
+        self.assertContains(page, "Incomplete · opened")
+        self.assertNotContains(page, "cannot be resumed")
+        self.assertNotContains(page, 'id="older-sessions-note"')
+        now = timezone.now()
+        with mock.patch("cya.inspections.views.timezone") as clock:
+            clock.now.return_value = now + 13 * 24 * HOUR
+            page = self.client.get(vehicle_url)
+            self.assertContains(page, "Incomplete, cannot be resumed · opened")
+            self.assertContains(page, "Open incomplete inspection")
+            self.assertNotContains(page, 'id="older-sessions-note"')
+            clock.now.return_value = now + 15 * 24 * HOUR
+            page = self.client.get(vehicle_url)
+            self.assertNotContains(page, "Open incomplete inspection")
+            self.assertContains(page, "No recent inspections on this vehicle.")
+            self.assertContains(page, 'id="older-sessions-note"')
 
     def test_a_reopen_past_the_deadline_is_refused_on_the_wire(self):
         session_id = self.open().json()["result"]["session_id"]

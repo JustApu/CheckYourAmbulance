@@ -1,4 +1,4 @@
-"""Agency-domain and host-relay configuration lifecycle (TEN-2, TEN-8; issue #367)."""
+"""Agency-domain configuration lifecycle (TEN-2, TEN-8; issue #367)."""
 
 import json
 from types import SimpleNamespace
@@ -14,7 +14,6 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
     AgencyDomain,
-    HostAlertRelayAgency,
     RoutingAuditEvent,
     RoutingAuditOutbox,
     SystemAdministrator,
@@ -200,8 +199,12 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         row = self.add()
         other = make_agency()
         operation_id = new_id()
-        domains.set_host_alert_relay_agency(
-            str(other.pk), actor_id=str(self.admin.pk), operation_id=operation_id
+        domains.add_domain(
+            "other.example.test",
+            agency_id=str(other.pk),
+            actor_id=str(self.admin.pk),
+            operation_id=operation_id,
+            domain_id=new_id(),
         )
         _, value = domains.txt_record(row)
         with self.assertRaises(domains.DomainChangeRefused) as caught:
@@ -219,10 +222,12 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         row = self.add()
         other = make_agency()
         conflicting_operation_id = new_id()
-        domains.set_host_alert_relay_agency(
-            str(other.pk),
+        domains.add_domain(
+            "other.example.test",
+            agency_id=str(other.pk),
             actor_id=str(self.admin.pk),
             operation_id=conflicting_operation_id,
+            domain_id=new_id(),
         )
         _, value = domains.txt_record(row)
         verification_operation_id = new_id()
@@ -272,35 +277,6 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertFalse(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
         self.assertEqual(len(self.events("AGENCY_DOMAIN_REMOVED")), 1)
         self.assertEqual(self.outboxes().count(), 2)
-
-    def test_relay_agency_changes_write_one_idempotent_audit_and_outbox(self):
-        other = make_agency()
-        operation_id = new_id()
-        selected = domains.set_host_alert_relay_agency(
-            str(self.agency.pk), actor_id=str(self.admin.pk), operation_id=operation_id
-        )
-        repeated = domains.set_host_alert_relay_agency(
-            str(self.agency.pk), actor_id=str(self.admin.pk), operation_id=operation_id
-        )
-        self.assertEqual((selected.pk, selected.agency_id), (1, self.agency.pk))
-        self.assertEqual(repeated.agency_id, self.agency.pk)
-        with self.assertRaises(domains.DomainChangeRefused) as caught:
-            domains.set_host_alert_relay_agency(
-                str(other.pk), actor_id=str(self.admin.pk), operation_id=operation_id
-            )
-        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
-        self.assertEqual(len(self.events("HOST_ALERT_RELAY_AGENCY_CHANGED")), 1)
-        self.assertEqual(self.outboxes().count(), 1)
-
-    def test_relay_agency_must_be_active(self):
-        inactive = make_agency(Agency.SUSPENDED)
-        with self.assertRaises(domains.DomainChangeRefused) as caught:
-            domains.set_host_alert_relay_agency(
-                str(inactive.pk), actor_id=str(self.admin.pk), operation_id=new_id()
-            )
-        self.assertEqual(caught.exception.args[0], "agency_not_active")
-        self.assertFalse(HostAlertRelayAgency.objects.using(ROUTING_ALIAS).exists())
-        self.assertFalse(self.events())
 
 
 class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
@@ -369,20 +345,6 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         )
         self.assertIn("Domain added. Add its TXT record, then check it.", body)
         self.assertIn('data-copy="txt-value-', body)
-
-    def test_saving_the_relay_organization_is_confirmed(self):
-        # #438 owner feedback: the save was recorded but the page did not say so.
-        response = domains_views.set_relay_agency(
-            self.request(
-                "/system-admin/agencies/host-relay/",
-                {"agency_id": str(self.agency.pk), "operation_id": new_id()},
-            )
-        )
-        self.assertEqual(response["Location"], "/system-admin/agencies/?saved=relay_saved")
-        body = domains_views.home(self.request(response["Location"])).content.decode()
-        self.assertIn("Host-alert relay organization saved.", body)
-        self.assertIn('role="status"', body)
-        self.assertIn(f"Current: <strong>{self.agency.name}</strong>", body)
 
     def test_an_unknown_confirmation_is_not_shown(self):
         body = domains_views.home(

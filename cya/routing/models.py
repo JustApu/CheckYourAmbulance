@@ -102,20 +102,57 @@ class AgencyDomain(models.Model):
         return self.domain
 
 
-class HostAlertRelayAgency(models.Model):
-    """The agency whose relay supplies host alerts (SPEC DEP-13; TEN-2)."""
+SERVER_RELAY_TLS_MODES = ("STARTTLS", "TLS")  # a plaintext relay is refused (SPEC DEP-13)
+SERVER_RELAY_AUTH_MODES = ("PASSWORD", "IP")
+
+
+class ServerRelay(models.Model):
+    """The server relay and operations-alert recipients (SPEC 13.0.0 DEP-13, TEN-2; issue #445).
+
+    One row, set by an active system administrator in the system-administration console through
+    an audited routing command (cya.routing.server_relay), never during troubleshooting access.
+    Host alerts read it only through the root-run host copy (export_mail_relay). The password,
+    when the relay uses one, is stored only as Fernet ciphertext under the app host's mail relay
+    key (DEP-10 exception) and is never shown back; with IP authentication nothing is stored for
+    it. Recipient addresses are configuration, never repository content (DEP-3).
+    """
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
-    agency = models.OneToOneField(Agency, on_delete=models.PROTECT, related_name="+")
+    host = models.CharField(max_length=253)
+    port = models.PositiveIntegerField()
+    tls_mode = models.CharField(max_length=8)
+    auth_mode = models.CharField(max_length=8)
+    username = models.CharField(max_length=254, blank=True, default="")
+    password_ciphertext = models.TextField(blank=True, default="")
+    sender = models.CharField(max_length=254)
+    operator_addresses = models.JSONField(default=list)
+    deputy_addresses = models.JSONField(default=list)
+    revision = models.PositiveIntegerField(default=1)
 
     class Meta:
-        db_table = "routing_host_alert_relay_agency"
+        db_table = "routing_server_relay"
         constraints = [
-            models.CheckConstraint(condition=models.Q(id=1), name="routing_host_relay_singleton")
+            models.CheckConstraint(condition=models.Q(id=1), name="routing_server_relay_singleton"),
+            models.CheckConstraint(
+                condition=models.Q(tls_mode__in=SERVER_RELAY_TLS_MODES),
+                name="routing_server_relay_tls",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auth_mode__in=SERVER_RELAY_AUTH_MODES),
+                name="routing_server_relay_auth",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(port__gte=1, port__lte=65535), name="routing_server_relay_port"
+            ),
+            # IP authentication stores no credential at all.
+            models.CheckConstraint(
+                condition=~models.Q(auth_mode="IP") | models.Q(username="", password_ciphertext=""),
+                name="routing_server_relay_ip_no_secret",
+            ),
         ]
 
     def __str__(self):
-        return f"host alert relay agency: {self.agency_id}"
+        return f"ServerRelay revision {self.revision}"
 
 
 class AppendOnly(RuntimeError):

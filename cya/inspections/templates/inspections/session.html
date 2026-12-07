@@ -99,10 +99,10 @@
 {% endblock %}
 
 {% block after_main %}
-<dialog id="conflict-dialog" class="focus-managed-dialog" role="dialog" aria-labelledby="conflict-title" tabindex="-1" hidden>
+<dialog id="conflict-dialog" class="focus-managed-dialog" role="dialog" aria-labelledby="conflict-title" aria-describedby="conflict-text conflict-help" tabindex="-1" hidden>
   <h2 id="conflict-title">Someone else already checked this</h2>
   <p id="conflict-text"></p>
-  <p>You can cancel, or record your check as well. Both records are kept.</p>
+  <p id="conflict-help">You can cancel, or record your check as well. Both records are kept.</p>
   <div class="dialog-buttons">
     <button type="button" id="conflict-cancel" class="button">Cancel</button>
     <button type="button" id="conflict-proceed" class="button primary">Record mine too</button>

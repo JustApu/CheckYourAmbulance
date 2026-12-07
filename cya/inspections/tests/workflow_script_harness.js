@@ -136,8 +136,8 @@ function environment(config, forms = []) {
       toUtc(text) { return new Date(text + "Z").toISOString(); },
       formatUtc(text) { const date = new Date(text); return isNaN(date) ? "" : date.toISOString(); },
     },
-    cyaShell: {toasts: [], alerts: [], toast(text, options) { this.toasts.push({text, announce: !(options && options.announce === false)}); },
-      alert(text) { this.alerts.push(text); }},
+    cyaShell: {toasts: [], alerts: [], clearedAlerts: [], toast(text, options) { this.toasts.push({text, announce: !(options && options.announce === false)}); },
+      alert(text) { this.alerts.push(text); }, clearAlert(text) { this.clearedAlerts.push(text); }},
     localStorage: {getItem(key) { return key.endsWith(":user:session") ? JSON.stringify(config.saved_navigation || {version: 1, mode: "FLAT"}) : null; }, setItem() {}},
     scrollBy(_x, y) { this.scrollY += y; }};
   const document = {
@@ -787,6 +787,56 @@ function generic(kind) {
     assert.deepEqual(run.window.cyaShell.toasts.at(-1), {text: "Saved: Unable to inspect for Portable suction unit (Airway response kit A).", announce: true});
     assert.equal(run.window.cyaShell.toasts.filter(toast => toast.text.startsWith("Saved:")).length, 1,
       "the duplicate-record path announces one Saved toast");
+  }
+  {
+    // Issue #112: a Retry that conflicts and is recorded too clears its stale Unconfirmed alert
+    // and returns focus to the matching check action after the Retry control disappears.
+    const run = checklist(), item = () => run.elements.items.children.find(child => child.dataset.itemKey);
+    run.context.testUI.setRows([{...row, obligation_state: "DUE"}]); run.context.testUI.render();
+    findAction(item(), "pass").fire("click");
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const staleAlert = run.window.cyaShell.alerts.at(-1);
+    const retry = findAction(item(), "retry"); retry.focus(); retry.fire("click");
+    assert(run.window.cyaShell.clearedAlerts.includes(staleAlert), "Retry removes the old Unconfirmed alert from the shell region");
+    assert.equal(run.document.activeElement.dataset.action, "pass", "pending Retry focus moves to the stable matching action");
+    response(run.posts()[1], 409, {status: "CONFLICT", newest_check: {check_id: "retry-basis", outcome: "PASSED", actor: {user_id: "other", display_name: "Synthetic Other"}}}); await tick();
+    const pass = findAction(item(), "pass");
+    assert.equal(run.get("conflict-dialog").invoker, pass, "the retry conflict remembers the stable action, not the removed Retry button");
+    run.get("conflict-proceed").fire("click");
+    response(run.posts()[2], 201, {status: "COMMITTED", result: {check_id: "retry-saved", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"}}); await tick();
+    flushFrames(run);
+    assert.equal(run.document.activeElement, pass, "Record mine too returns focus to the stable Pass action after Retry");
+    assert(run.window.cyaShell.clearedAlerts.includes(staleAlert), "the stale alert stays cleared after the retry is recorded");
+  }
+  {
+    // Issue #112: a slow close must not allow a second Record mine too request, duplicate rows,
+    // or leave the temporary missing-item focus message after the row returns.
+    const run = checklist();
+    run.context.testUI.setRows([row]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    response(run.posts()[0], 409, {status: "CONFLICT", newest_check: {check_id: "single-flight-basis", outcome: "PASSED"}}); await tick();
+    assert.equal(run.get("conflict-dialog").open, true);
+
+    // Simulate a repeated identical row in the refresh delivered while its modal is open.
+    run.context.testUI.setRows([row, {...row}]); run.context.testUI.render();
+    assert.equal(run.elements.items.children.filter(child => child.dataset.itemKey === "item|kit-a").length, 1,
+      "a conflict modal keeps only one rendered row for a logical item key");
+
+    // If a refresh temporarily removes the item, the dialog falls back to the status region.
+    run.context.testUI.setRows([]); run.context.testUI.render();
+    run.get("conflict-proceed").fire("click");
+    const saved = run.posts()[1];
+    assert.equal(run.get("conflict-proceed").textContent, "Recording…");
+    run.get("conflict-proceed").fire("click");
+    assert.equal(run.posts().length, 2, "a second activation while the first request is pending does not duplicate the write");
+    assert.equal(run.get("session-message").textContent, "This item is no longer on the checklist. Refresh and try again.");
+
+    run.context.testUI.setRows([{...row, obligation_state: "DUE"}]); run.context.testUI.render();
+    assert.equal(run.get("session-message").textContent, "", "the temporary missing-item message clears when the item returns");
+    response(saved, 201, {status: "COMMITTED", result: {check_id: "single-flight-saved", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"}}); await tick();
+    flushFrames(run);
+    assert.equal(run.posts().length, 2, "the conflict confirmation made exactly one post");
+    assert.equal(run.get("conflict-dialog").open, false);
   }
   {
     const run = checklist(); run.context.testUI.openOutcome(row, "UNABLE_TO_INSPECT"); newReport(run);
@@ -1848,5 +1898,5 @@ function generic(kind) {
     unsafe.form.fields.explanation.value = "Synthetic reason."; unsafe.form.fire("submit");
     assert.equal(unsafe.posts().length, 0, "a '..' check id never posts");
   }
-  console.log("Offline workflow script regressions passed: paper history invalidation forms (issue #9 B6b), paper entry mode (issue #9 B6), checklist item reads (issue #278 B), checklist pushed rows (SPEC 8.3.0), checklist live hints (own saves read once), checklist scroll/focus preservation, checklist bar progress and Next unchecked item, loading placeholders, split view, outcomes, kit scope, explicit match choice, reasons, exact retries, full conflict payloads, hidden rows, labels, permissions, single-flight forms and supervisor forms.");
+  console.log("Offline workflow script regressions passed: paper history invalidation forms (issue #9 B6b), paper entry mode (issue #9 B6), checklist item reads (issue #278 B), checklist pushed rows (SPEC 8.3.0), checklist live hints (own saves read once), checklist scroll/focus preservation, Retry conflict focus and stale-alert clearing (issue #112), checklist bar progress and Next unchecked item, loading placeholders, split view, outcomes, kit scope, explicit match choice, reasons, exact retries, full conflict payloads, hidden rows, labels, permissions, single-flight forms and supervisor forms.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

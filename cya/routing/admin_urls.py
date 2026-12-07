@@ -6,6 +6,7 @@ from cya.routing import admin_views
 
 urlpatterns = [
     path("agencies/", include("cya.routing.domains_urls")),
+    path("server-mail/", include("cya.routing.server_relay_urls")),
     path("", admin_views.home, name="system-admin-home"),
     path("sign-in/", admin_views.sign_in, name="system-admin-sign-in"),
     path("callback/", admin_views.callback, name="system-admin-callback"),

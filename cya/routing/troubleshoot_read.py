@@ -102,8 +102,6 @@ def configuration(organization_id):
         "auth_mode",
         "username",
         "sender",
-        "operator_addresses",
-        "deputy_addresses",
         "revision",
     ).first()
     if relay_row is not None:

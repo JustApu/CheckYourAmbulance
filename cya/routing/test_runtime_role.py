@@ -69,7 +69,7 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT DELETE, INSERT, SELECT ON `cya_routing`.`routing_contact_ticket_entry` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`"
-                ".`routing_host_alert_relay_agency` "
+                ".`routing_server_relay` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_system_administrator` "
                 "TO 'cya_web'@'localhost'",
@@ -279,9 +279,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant(
             "GRANT SELECT, INSERT, UPDATE, DELETE ON `{db}`.`routing_agency_domain` TO {account}"
         )
-        self.grant(
-            "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_host_alert_relay_agency` TO {account}"
-        )
+        self.grant("GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_server_relay` TO {account}")
         self.grant("GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_contact_ticket` TO {account}")
         self.grant(
             "GRANT SELECT, INSERT, DELETE ON `{db}`.`routing_contact_ticket_entry` TO {account}"
@@ -348,7 +346,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
                 f"TO `{self.username}`@`{HOST}`",
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
-                ".`routing_host_alert_relay_agency` "
+                ".`routing_server_relay` "
                 f"TO `{self.username}`@`{HOST}`",
                 f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
                 f"TO `{self.username}`@`{HOST}`",

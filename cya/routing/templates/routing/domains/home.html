@@ -84,21 +84,9 @@
   </form>
 </section>
 <section class="admin-group" aria-labelledby="console-relay">
-  <h2 id="console-relay">Host-alert relay organization</h2>
-  <p class="muted">The agency whose mail relay sends host alerts.</p>
-  <p id="console-relay-current">Current: {% if relay_selection %}<strong>{{ relay_selection.agency.name }}</strong>{% else %}none chosen{% endif %}</p>
-  <form class="admin-form" method="post" action="{% url 'system-admin-host-relay-set' %}">
-    {% csrf_token %}
-    <p><label for="console-relay-agency">Organization</label><br>
-    <select id="console-relay-agency" name="agency_id" required aria-describedby="console-relay-current">
-      <option value="">Choose an active agency</option>
-      {% for agency in agencies %}{% if agency.state == "ACTIVE" %}
-        <option value="{{ agency.id }}"{% if relay_selection.agency_id == agency.id %} selected{% endif %}>{{ agency.name }}</option>
-      {% endif %}{% endfor %}
-    </select></p>
-    <input type="hidden" name="operation_id" value="{{ relay_operation_id }}">
-    <p><button type="submit" class="button primary">Save relay organization</button></p>
-  </form>
+  <h2 id="console-relay">Server relay and alert recipients</h2>
+  <p>Host alerts use the server relay, not an agency's. Set it on the
+    <a href="{% url 'system-admin-server-mail' %}">Server mail</a> page.</p>
 </section>
 <section class="admin-group" aria-labelledby="console-release">
   <h2 id="console-release">This release</h2>

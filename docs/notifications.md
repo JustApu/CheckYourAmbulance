@@ -188,32 +188,55 @@ an `X-CYA-Reference` header so a recipient or relay can recognize a repeat.
 
 ## Outgoing-mail relay (SPEC 4.2.0 DEP-13, issue #8)
 
-An Administrator (`configure_schedules_thresholds_notifications`) sets the organization's relay on
+There are two kinds of relay (SPEC 13.0.0, [issue #445](https://github.com/JustApu/CheckYourAmbulance/issues/445)):
+an agency's own relay, for its notification email only, and the **server relay** with the
+operations-alert recipients, for host alerts. They share the rules below (`cya/notifications/relay.py`).
+
+**The agency relay.** An Administrator (`configure_schedules_thresholds_notifications`) sets the organization's relay on
 **Administration → Outgoing mail** (`/administration/mail-relay/`, `cya/notifications/relay_views.py`):
 - host and port;
 - encryption: STARTTLS or TLS from the start. A plaintext relay is refused;
 - authentication: a username and password, or this server's IP address alone (the relay operator
   allows it, as Google Workspace's SMTP relay can). IP authentication stores no credential;
-- the sender address;
-- the operator and deputy recipient addresses for operations alerts, 1 to 10 each.
+- the sender address.
 
-The settings live in `mail_relay`, one row per organization:
+The page has no alert recipients. The settings live in `mail_relay`, one row per organization (its
+`operator_addresses` and `deputy_addresses` columns are no longer used since #445; a later release
+drops them):
 - **The password** is stored only as Fernet ciphertext under `CYA_MAIL_RELAY_KEY`, from the
   root-owned secrets file (the DEP-10 exception). It is never rendered back; a blank field keeps it.
 - **Saving** runs the audited `configure_mail_relay` (`MAIL_RELAY_SET`). Its snapshots and request
   digest record only whether a password is set or replaced. `base_revision` refuses a save over a
   change made since the page was shown.
 - **Send test email** records an audited `MAIL_RELAY_TEST` request, then sends one message through
-  the saved relay to every operator and deputy address. The page shows a fixed safe result (`SENT`,
+  the saved relay to the Administrator who asked for it. The page shows a fixed safe result (`SENT`,
   `CONNECT_FAILED`, `TLS_FAILED`, `AUTH_FAILED`, `REJECTED`, `DEFERRED`, `TIMEOUT`, `KEY_MISSING`,
   `UNKNOWN`). No provider reply or exception text is stored or shown. Any SMTP reply is classified
   by its code, whatever the phase (greeting, HELO, STARTTLS, sender, recipient or data; RFC 5321
   §4.2.1): 5xx is permanent (`REJECTED`), 4xx is temporary (`DEFERRED`). A failed login keeps
   `AUTH_FAILED`; a relay without STARTTLS, or a TLS error, is `TLS_FAILED`; a reply without a
   valid code, a dropped connection or a network error is `CONNECT_FAILED`.
-- **The host copy.** `manage.py export_mail_relay --output <file>` reads the designated agency from
-  the routing database and writes the settings the host alerts need, including the decrypted
-  password, as JSON. It writes mode 0600
+
+**The server relay** (SPEC 13.0.0). An active system administrator sets it on the console's
+**Server mail** page (`/system-admin/server-mail/`, `cya/routing/server_relay_views.py`): the same
+fields as an agency relay, plus the operator and deputy recipient addresses for operations alerts,
+1 to 10 each. It lives in the routing database (`routing_server_relay`, one row):
+- **Who.** Only an active system administrator, never during troubleshooting access of either form:
+  the page and both actions are refused while the administrator has an access open, and the
+  view-as resolver refuses every console route during view-as access.
+- **Saving** runs `cya.routing.server_relay.set_server_relay`, one routing audit event
+  `SERVER_RELAY_CHANGED` in the same transaction. Its snapshots name every field and the fields
+  changed, and record only whether a password is set. The password is encrypted under
+  `CYA_MAIL_RELAY_KEY` before the transaction, as for an agency relay; `base_revision` refuses a
+  save over a newer change.
+- **Send test email** records `SERVER_RELAY_TEST_REQUESTED`, then sends through that revision to
+  every operator and deputy address, with the same safe result codes.
+- **The move.** Routing migration `0013` copied the relay and recipients of the organization
+  designated before 13.0.0, encrypting the password again, and dropped the designation
+  (see the [deployment runbook](deployment-runbook.md)).
+- **The host copy.** `manage.py export_mail_relay --output <file>` reads the server relay from the
+  routing database only, never an agency's, and writes the settings the host alerts need,
+  including the decrypted password, as JSON (`schema_version` 2). It writes mode 0600
   through a temporary file and an atomic rename. On any failure, such as a missing or wrong key, it
   exits nonzero and leaves the previous copy untouched. It runs as root from a timer (see the
   [deployment runbook](deployment-runbook.md)), so host alerts still send while the app or database

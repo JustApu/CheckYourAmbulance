@@ -1,8 +1,11 @@
-"""The organization's outgoing-mail relay (SPEC 4.2.0 DEP-13, DEP-10; issue #8).
+"""Outgoing-mail relays (SPEC DEP-13, DEP-10; issues #8 and #445).
 
-Validation of the settings an Administrator enters, encryption of the relay password, the SMTP
-transport behind the "send test email" action, and the host-copy payload that the root-run
-export writes for the host alerts.
+Two kinds of relay share these rules: an agency's own relay for its notification email, set by an
+Administrator on the agency's Outgoing mail page, and the server relay with the operations-alert
+recipients, set by a system administrator in the system-administration console (SPEC 13.0.0;
+cya.routing.server_relay). This module validates the settings, encrypts the password, sends the
+"send test email" message, and builds the host copy that the root-run export writes for the host
+alerts from the server relay.
 
 - **TLS is required.** STARTTLS or implicit TLS; a plaintext relay is refused.
 - **Authentication** is a username and password, or the server's IP address alone (the relay
@@ -40,9 +43,14 @@ HOST_RE = re.compile(
 )
 TIMEOUT_SECONDS = 20
 TEST_SUBJECT = "Check Your Ambulance: test message from the outgoing-mail relay"
-TEST_BODY = (
-    "This is a test message sent from the Check Your Ambulance outgoing-mail relay settings.\n\n"
+SERVER_TEST_BODY = (
+    "This is a test message sent from the Check Your Ambulance server relay settings.\n\n"
     "If you received it, operations alerts can reach you. No reply is needed."
+)
+AGENCY_TEST_BODY = (
+    "This is a test message sent from your agency's Check Your Ambulance outgoing mail "
+    "settings.\n\nIf you received it, notification email can be sent through this relay. No "
+    "reply is needed."
 )
 # The fixed, safe outcome codes of a test send (and of the host alert sender).
 SEND_CODES = (
@@ -132,8 +140,9 @@ def _addresses(values, role):
     return cleaned
 
 
-def validate(*, host, port, tls_mode, auth_mode, username, sender, operator, deputy):
-    """The normalized settings, or raise RelayError naming the first problem."""
+def validate_connection(*, host, port, tls_mode, auth_mode, username, sender):
+    """The normalized connection and sender settings, or raise RelayError naming the first
+    problem. An agency relay has only these."""
     host = (host or "").strip()
     if not HOST_RE.fullmatch(host):
         raise RelayError("enter the relay's host name")
@@ -165,38 +174,54 @@ def validate(*, host, port, tls_mode, auth_mode, username, sender, operator, dep
         "auth_mode": auth_mode,
         "username": username if auth_mode == "PASSWORD" else "",
         "sender": sender,
-        "operator_addresses": _addresses(operator, "operator"),
-        "deputy_addresses": _addresses(deputy, "deputy"),
     }
 
 
-def snapshot(relay):
-    """The audited view of a relay: every field except the password, which is only 'set'."""
+def validate(*, host, port, tls_mode, auth_mode, username, sender, operator, deputy):
+    """The normalized server relay settings with the operator and deputy addresses, or raise
+    RelayError naming the first problem."""
+    values = validate_connection(
+        host=host,
+        port=port,
+        tls_mode=tls_mode,
+        auth_mode=auth_mode,
+        username=username,
+        sender=sender,
+    )
+    values["operator_addresses"] = _addresses(operator, "operator")
+    values["deputy_addresses"] = _addresses(deputy, "deputy")
+    return values
+
+
+def snapshot(relay, *, recipients=True):
+    """The audited view of a relay: every field except the password, which is only 'set'.
+
+    recipients=False leaves out the alert addresses: an agency relay has none (SPEC 13.0.0).
+    """
     if relay is None:
         return None
-    return {
-        "schema_version": 1,
-        "values": {
-            "host": relay.host,
-            "port": relay.port,
-            "tls_mode": relay.tls_mode,
-            "auth_mode": relay.auth_mode,
-            "username": relay.username,
-            "password_set": bool(relay.password_ciphertext),
-            "sender": relay.sender,
-            "operator_addresses": list(relay.operator_addresses),
-            "deputy_addresses": list(relay.deputy_addresses),
-            "revision": relay.revision,
-        },
+    values = {
+        "host": relay.host,
+        "port": relay.port,
+        "tls_mode": relay.tls_mode,
+        "auth_mode": relay.auth_mode,
+        "username": relay.username,
+        "password_set": bool(relay.password_ciphertext),
+        "sender": relay.sender,
+        "revision": relay.revision,
     }
+    if recipients:
+        values["operator_addresses"] = list(relay.operator_addresses)
+        values["deputy_addresses"] = list(relay.deputy_addresses)
+    return {"schema_version": 1, "values": values}
 
 
-def host_copy(relay, organization_id):
-    """The JSON document the root-run export writes for the host alerts (DEP-13 host copy)."""
+def host_copy(relay):
+    """The JSON document the root-run export writes for the host alerts (DEP-13 host copy), from
+    the server relay in the routing database (SPEC 13.0.0)."""
     return json.dumps(
         {
-            "schema_version": 1,
-            "organization_id": str(organization_id),
+            "schema_version": 2,
             "revision": relay.revision,
             "host": relay.host,
             "port": relay.port,
@@ -272,15 +297,23 @@ def transport():
     return import_string(settings.CYA_MAIL_RELAY_TRANSPORT)()
 
 
-def send_test(relay):
-    """Send the test message to every operator and deputy address; return a SEND_CODES code."""
+def send_test(relay, recipients, body):
+    """Send the test message through the relay to the recipients; return a SEND_CODES code.
+
+    The server relay's test goes to every operator and deputy address (alert_recipients); an
+    agency relay's goes to the Administrator who asked for it.
+    """
     from cya.view_as.context import guard_effect
 
     guard_effect("SMTP_SEND")
     try:
         password = decrypt_password(relay.password_ciphertext)
-        recipients = list(dict.fromkeys([*relay.operator_addresses, *relay.deputy_addresses]))
-        transport().send(relay, password, recipients, TEST_SUBJECT, TEST_BODY)
+        transport().send(relay, password, list(recipients), TEST_SUBJECT, body)
     except SendFailure as failure:
         return failure.code
     return "SENT"
+
+
+def alert_recipients(relay):
+    """Every operator and deputy address of the server relay, each once, in order."""
+    return list(dict.fromkeys([*relay.operator_addresses, *relay.deputy_addresses]))

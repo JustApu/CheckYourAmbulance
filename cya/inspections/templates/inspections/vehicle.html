@@ -78,8 +78,9 @@
   {% endfor %}
   </ul>
   {% else %}
-  {% if templates %}{% include "shell/empty_state.html" with message="No inspections on this vehicle yet." hint="Start one with the button above. It is listed here once it begins." %}{% else %}{% include "shell/empty_state.html" with message="No inspections on this vehicle yet." %}{% endif %}
+  {% if older_sessions %}{% include "shell/empty_state.html" with message="No recent inspections on this vehicle." %}{% elif templates %}{% include "shell/empty_state.html" with message="No inspections on this vehicle yet." hint="Start one with the button above. It is listed here once it begins." %}{% else %}{% include "shell/empty_state.html" with message="No inspections on this vehicle yet." %}{% endif %}
   {% endif %}
+  {% if older_sessions == "limited" %}<p class="muted" id="older-sessions-note">Some of your earlier inspections on this vehicle are not listed here.</p>{% elif older_sessions %}<p class="muted" id="older-sessions-note">Your inspections that ended more than {{ recent_session_days }} days ago, and can no longer be resumed, are not listed here.</p>{% endif %}
 </section>
 {{ config|json_script:"cya-config" }}
 {% endblock %}

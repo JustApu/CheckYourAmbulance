@@ -53,6 +53,7 @@ MIGRATION_IMPORTS = frozenset(
         "cya/checklists/models.py",
         "cya/deficiencies/severity.py",
         "cya/obligations/models.py",
+        "cya/routing/context.py",
     }
 )
 # Test modules with tagged classes, and the test-support modules they import (directly or through

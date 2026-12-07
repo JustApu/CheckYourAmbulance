@@ -4,7 +4,8 @@
 <section class="admin-group" aria-labelledby="console-areas">
   <h2 id="console-areas">Manage</h2>
   <ul class="admin-cards">
-    <li><a href="{% url 'system-admin-agencies' %}" class="admin-card"><span class="admin-card-title">Agencies and domains</span> <span class="admin-card-text">Agencies, their sign-in domains and the host-alert relay</span></a></li>
+    <li><a href="{% url 'system-admin-agencies' %}" class="admin-card"><span class="admin-card-title">Agencies and domains</span> <span class="admin-card-text">Agencies and their sign-in domains</span></a></li>
+    <li><a href="{% url 'system-admin-server-mail' %}" class="admin-card"><span class="admin-card-title">Server mail</span> <span class="admin-card-text">The relay host alerts are sent through, and the operator and deputy addresses they reach</span></a></li>
     <li><a href="{% url 'system-admin-troubleshoot' %}" class="admin-card"><span class="admin-card-title">Troubleshooting access</span> <span class="admin-card-text">Open scoped, read-only access to one agency</span></a></li>
     <li><a href="{% url 'system-admin-tickets' %}" class="admin-card"><span class="admin-card-title">Contact tickets</span> <span class="admin-card-text">Messages sent through the website's contact form</span></a></li>
   </ul>
