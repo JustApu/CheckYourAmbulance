@@ -28,7 +28,10 @@ from tools.audit_enforcement import (
 # The runtime login's privileges on the routing database (SPEC 9.0.0 TEN-2, TEN-4; §17.7 item 1).
 # Runtime code reads agencies there: the request middleware, its TEN-11 lease
 # (SELECT ... LOCK IN SHARE MODE) and the job runner's fence read. Every change to routing_agency
-# is an operator command in the schema-owner role. The routing audit log, its outbox and the
+# is an operator command in the schema-owner role, except its state: a system administrator starts
+# and cancels an agency's offboarding (SPEC 13.1.0 TEN-14; issue #335), so the runtime may update
+# that one column, and a trigger (migration cya_routing 0014) refuses any state change that the
+# offboarding records do not back. Offboarding starts and ends are append-only. The routing audit log, its outbox and the
 # outbox's delivery records (TEN-9; issue #368) are append-only: runtime code may insert and read
 # their rows (a refused sign-in, an agency change and its outbox row, a delivery) but never
 # change them. Troubleshooting access grants, their ends (TEN-8; issue #369) and view-as
@@ -38,7 +41,9 @@ from tools.audit_enforcement import (
 # ever updated (its rows are seeded by migration). A routing table that runtime code needs later
 # gets its entry here; anything not listed is refused.
 ROUTING_RUNTIME_PRIVILEGES = {
-    "routing_agency": frozenset({"SELECT"}),
+    "routing_agency": frozenset({"SELECT", "UPDATE(state)"}),
+    "routing_agency_offboarding": frozenset({"SELECT", "INSERT"}),
+    "routing_agency_offboarding_end": frozenset({"SELECT", "INSERT"}),
     "routing_audit_event": frozenset({"SELECT", "INSERT"}),
     "routing_audit_outbox": frozenset({"SELECT", "INSERT"}),
     "routing_audit_delivery": frozenset({"SELECT", "INSERT"}),

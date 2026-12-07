@@ -3,8 +3,11 @@
     manage.py for_agencies (--agency <id> | --all-agencies) [--include-suspended] -- <command> [args]
 
 Each run is inside cya.routing.context.use_agency; "{agency}" in the arguments becomes the agency
-id. --all-agencies takes the active agencies from the routing database, plus suspended ones with
---include-suspended; closed agencies are never included. Agencies run one after another, each with
+id. --all-agencies takes the active agencies from the routing database, plus suspended and
+offboarding ones with --include-suspended; closed agencies are never included. The recurring jobs
+run without it, so none of them writes to an offboarding agency (SPEC 13.1.0 TEN-14; issue #335);
+the maintenance commands (migrate_agencies, verify_audit_schema) run with it, so an offboarding
+agency's database stays at the code's schema while its Administrators can still read it. Agencies run one after another, each with
 its own connection, closed afterwards. A command other than migrate is skipped for an agency whose
 database is fenced (in maintenance) or behind the code's migrations (cya.routing.schema); migrate
 turns the agency's fence on first and off only after it succeeds, recording the agency's applied
@@ -42,7 +45,11 @@ MIGRATE_LOCK_TIMEOUT = 900
 
 
 def selected_agencies(agency_id, all_agencies, include_suspended):
-    states = [Agency.ACTIVE, Agency.SUSPENDED] if include_suspended else [Agency.ACTIVE]
+    states = (
+        [Agency.ACTIVE, Agency.SUSPENDED, Agency.OFFBOARDING]
+        if include_suspended
+        else [Agency.ACTIVE]
+    )
     rows = Agency.objects.filter(state__in=states).order_by("pk")
     if not all_agencies:
         rows = rows.filter(pk=agency_id)
@@ -62,7 +69,9 @@ class Command(BaseCommand):
         which.add_argument("--agency", help="The one agency to run for (its id).")
         which.add_argument("--all-agencies", action="store_true", help="Every active agency.")
         parser.add_argument(
-            "--include-suspended", action="store_true", help="Include suspended agencies."
+            "--include-suspended",
+            action="store_true",
+            help="Include suspended and offboarding agencies (maintenance commands).",
         )
         parser.add_argument("command_args", nargs=argparse.REMAINDER)
 

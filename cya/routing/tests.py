@@ -319,6 +319,8 @@ ROUTING_AUDIT_TABLES = (
     "routing_troubleshoot_request",
     "routing_troubleshoot_end",
     "routing_troubleshoot_access",
+    "routing_agency_offboarding_end",
+    "routing_agency_offboarding",
 )
 
 

@@ -4,7 +4,30 @@
 <h2>Agencies</h2>
 <ul>
   {% for agency in agencies %}
-    <li>{{ agency.name }} — {{ agency.state }}</li>
+    <li>
+      {{ agency.name }} — {{ agency.get_state_display }}
+      {% if agency.state == "OFFBOARDING" and agency.offboarding %}
+        <p>Offboarding since {{ agency.offboarding.started_at }}. The agency's database will be
+          dropped on {{ agency.offboarding.drop_due_at }}. Its users cannot sign in.</p>
+        <form method="post" action="{% url 'system-admin-offboarding-cancel' agency.id %}">
+          {% csrf_token %}
+          <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
+          <label>Reason for cancelling
+            <input type="text" name="reason" minlength="10" maxlength="500" required>
+          </label>
+          <button type="submit">Cancel offboarding</button>
+        </form>
+      {% elif agency.state == "ACTIVE" or agency.state == "SUSPENDED" %}
+        <form method="post" action="{% url 'system-admin-offboarding-start' agency.id %}">
+          {% csrf_token %}
+          <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
+          <label>Reason for offboarding (the subscription has ended)
+            <input type="text" name="reason" minlength="10" maxlength="500" required>
+          </label>
+          <button type="submit">Start offboarding</button>
+        </form>
+      {% endif %}
+    </li>
   {% empty %}
     <li>No agencies have been provisioned.</li>
   {% endfor %}

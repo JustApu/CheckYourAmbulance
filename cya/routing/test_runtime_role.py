@@ -1,6 +1,7 @@
 """The routing database in the runtime role (SPEC 9.0.0 §17.9, §17.7 item 1; issue #371).
 
-The application's routing login holds SELECT on routing_agency, and SELECT and INSERT on the
+The application's routing login holds SELECT on routing_agency and UPDATE on its state column
+(offboarding, SPEC 13.1.0 TEN-14; issue #335), and SELECT and INSERT on the
 append-only routing audit tables (routing_audit_event, routing_audit_outbox and
 routing_audit_delivery; issue #368), plus SELECT, INSERT and UPDATE on system-administrator
 entries through the audited TEN-8 lifecycle services. The database
@@ -53,8 +54,13 @@ class RoutingGrantStatementTests(SimpleTestCase):
         self.assertEqual(
             routing_grant_statements(database="cya_routing", user="cya_web", host="localhost"),
             [
-                "GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'",
+                "GRANT SELECT, UPDATE(state) ON `cya_routing`.`routing_agency` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding_end` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_delivery` "
                 "TO 'cya_web'@'localhost'",
@@ -263,7 +269,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
 
     def grant_routing(self):
         """Every privilege the routing login must hold (ROUTING_RUNTIME_PRIVILEGES)."""
-        self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
+        self.grant("GRANT SELECT, UPDATE (`state`) ON `{db}`.`routing_agency` TO {account}")
         for table in (
             "routing_audit_event",
             "routing_audit_outbox",
@@ -271,6 +277,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "routing_troubleshoot_access",
             "routing_troubleshoot_end",
             "routing_troubleshoot_request",
+            "routing_agency_offboarding",
+            "routing_agency_offboarding_end",
         ):
             self.grant(f"GRANT SELECT, INSERT ON `{{db}}`.`{table}` TO {{account}}")
         self.grant(
@@ -324,38 +332,44 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "audit_runtime_grants", "--routing", user=self.username, host=HOST, stdout=io.StringIO()
         )
         granted = [line for line in self.grants() if not line.startswith("GRANT USAGE ON *.* ")]
+        # SHOW GRANTS order is MariaDB's; the test compares the sorted lines.
         self.assertEqual(
             granted,
-            [
-                f"GRANT SELECT ON `{self.database}`.`routing_agency` TO `{self.username}`@`{HOST}`",
-                *(
-                    f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
-                    f"TO `{self.username}`@`{HOST}`"
-                    for table in (
-                        "routing_audit_delivery",
-                        "routing_audit_event",
-                        "routing_audit_outbox",
-                        "routing_troubleshoot_access",
-                        "routing_troubleshoot_end",
-                        "routing_troubleshoot_request",
-                    )
-                ),
-                f"GRANT SELECT, INSERT, DELETE ON `{self.database}`"
-                ".`routing_contact_ticket_entry` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
-                ".`routing_server_relay` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{self.database}`"
-                ".`routing_agency_domain` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, UPDATE ON `{self.database}`.`routing_contact_retention` "
-                f"TO `{self.username}`@`{HOST}`",
-            ],
+            sorted(
+                [
+                    f"GRANT SELECT, UPDATE (`state`) ON `{self.database}`.`routing_agency` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    *(
+                        f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
+                        f"TO `{self.username}`@`{HOST}`"
+                        for table in (
+                            "routing_agency_offboarding",
+                            "routing_agency_offboarding_end",
+                            "routing_audit_delivery",
+                            "routing_audit_event",
+                            "routing_audit_outbox",
+                            "routing_troubleshoot_access",
+                            "routing_troubleshoot_end",
+                            "routing_troubleshoot_request",
+                        )
+                    ),
+                    f"GRANT SELECT, INSERT, DELETE ON `{self.database}`"
+                    ".`routing_contact_ticket_entry` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
+                    ".`routing_server_relay` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{self.database}`"
+                    ".`routing_agency_domain` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, UPDATE ON `{self.database}`.`routing_contact_retention` "
+                    f"TO `{self.username}`@`{HOST}`",
+                ]
+            ),
         )
         with self.routing_as_runtime() as wrapper:
             wrapper.ensure_connection()  # runs verify_session_settings in the runtime role
@@ -523,7 +537,9 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             host=HOST,
             stdout=out,
         )
-        self.assertIn(f"GRANT SELECT ON `{self.database}`.`routing_agency`", out.getvalue())
+        self.assertIn(
+            f"GRANT SELECT, UPDATE(state) ON `{self.database}`.`routing_agency`", out.getvalue()
+        )
         self.assertEqual(self.grants(), before)
 
     def test_installing_twice_changes_nothing_more(self):

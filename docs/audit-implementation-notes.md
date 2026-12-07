@@ -218,7 +218,8 @@ the management commands below.
    database's, so the command runs for one agency through `for_agencies`; with
    no agency selected it refuses. The
    application's own login, `CYA_DB_USER`, connects to the routing database
-   and gets only `SELECT` on `routing_agency` and `SELECT`, `INSERT` on the
+   and gets only `SELECT` on `routing_agency` (plus `UPDATE` on its `state` column, for
+   offboarding, issue #335) and `SELECT`, `INSERT` on the
    append-only routing audit tables `routing_audit_event`, `routing_audit_outbox`
    and `routing_audit_delivery` (issue #368), installed with
    `audit_runtime_grants --routing --user <routing-user> --host <account-host>`
