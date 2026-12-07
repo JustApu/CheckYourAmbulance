@@ -313,12 +313,21 @@ class AsyncOnlyMiddleware:
 # Every append-only routing table: the audit log and its outbox (#368), and troubleshooting access
 # (#369), whose rows also refer to system administrators that the flush deletes.
 ROUTING_AUDIT_TABLES = (
+    "routing_audit_undeliverable",
+    "routing_backup_deletion_check",
+    "routing_backup_deletion_receipt",
+    "routing_agency_drop_confirmed",
+    "routing_agency_drop",
+    "routing_agency_offboarding_warning",
+    "routing_agency_offboarding_notice",
     "routing_audit_delivery",
     "routing_audit_outbox",
     "routing_audit_event",
     "routing_troubleshoot_request",
     "routing_troubleshoot_end",
     "routing_troubleshoot_access",
+    "routing_agency_offboarding_end",
+    "routing_agency_offboarding",
 )
 
 

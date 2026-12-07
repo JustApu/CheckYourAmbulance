@@ -75,14 +75,15 @@ def record_denial(error, audit_sink):
     """
     if not isinstance(error, PermissionDenied):
         raise TypeError("record_denial requires PermissionDenied")
-    from cya.view_as.context import ViewAsRefused, refuse
-    from cya.view_as.context import current as current_view_as
+    from cya.view_as.context import ViewAsRefused, current_frame, refuse
 
-    if current_view_as() is not None:
+    if current_frame() is not None:
         # TEN-15: a denial during view-as is the system administrator's denied action, recorded
         # in routing (and copied to the agency by TEN-9). The agency database is read-only, and
         # nothing is attributed to the target user. The caller still answers as it would for a
-        # denial (its own 403); the recorded refusal also makes the page a 403.
+        # denial (its own 403); the recorded refusal also makes the page a 403. An offboarding
+        # agency's Administrator (TEN-14) is read-only the same way; their denial is recorded in
+        # routing as theirs.
         try:
             refuse("NOT_PERMITTED")
         except ViewAsRefused:

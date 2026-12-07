@@ -86,6 +86,26 @@ def inspect_routing_audit_guards(cursor):
     if unknown:
         raise ValueError("unclassified routing tables: " + ", ".join(sorted(unknown)))
     _require_append_only_triggers(cursor, ROUTING_APPEND_ONLY)
+    # Offboarding records move routing_agency.state through their AFTER INSERT triggers, and the
+    # state trigger keeps every change backed by them (SPEC 14.0.0 TEN-14; issue #335, migration
+    # cya_routing 0015).
+    for table, name, timing, event in (
+        ("routing_agency", "cya_routing_agency_state_bu", "BEFORE", "UPDATE"),
+        ("routing_agency_offboarding", "cya_routing_agency_offboarding_ai", "AFTER", "INSERT"),
+        (
+            "routing_agency_offboarding_end",
+            "cya_routing_agency_offboarding_end_ai",
+            "AFTER",
+            "INSERT",
+        ),
+    ):
+        cursor.execute(
+            "SELECT ACTION_TIMING, EVENT_MANIPULATION FROM information_schema.TRIGGERS "
+            "WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = %s AND TRIGGER_NAME = %s",
+            [table, name],
+        )
+        if [tuple(row) for row in cursor.fetchall()] != [(timing, event)]:
+            raise ValueError("missing routing agency state trigger")
     return set(ROUTING_APPEND_ONLY)
 
 
