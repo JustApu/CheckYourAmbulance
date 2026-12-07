@@ -597,6 +597,45 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 with self.assertRaisesRegex(EXPIRY.ExpiryError, "safely open config"):
                     EXPIRY.read_config(str(link))
 
+    def test_native_api_redirects_fail_before_authorization_can_be_forwarded(self):
+        for credentials, expected_authorization in (
+            ({"bearer": "synthetic-token"}, "Bearer synthetic-token"),
+            ({"basic": ("synthetic-id", "synthetic-key")}, "Basic "),
+        ):
+            requests = []
+
+            class RedirectingOpener:
+                def open(self, request, timeout):
+                    requests.append((request.full_url, request.get_header("Authorization")))
+                    return EXPIRY.NoRedirectHandler().redirect_request(
+                        request,
+                        None,
+                        302,
+                        "Found",
+                        {},
+                        "https://attacker.invalid/collect",
+                    )
+
+            original = EXPIRY.build_opener
+
+            def opener_factory(handler):
+                self.assertIs(handler, EXPIRY.NoRedirectHandler)
+                return RedirectingOpener()
+
+            try:
+                EXPIRY.build_opener = opener_factory
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "HTTP 302"):
+                    EXPIRY.request_json(EXPIRY.AUTHORIZE_URL, "GET", **credentials)
+            finally:
+                EXPIRY.build_opener = original
+
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0][0], EXPIRY.AUTHORIZE_URL)
+            if expected_authorization == "Basic ":
+                self.assertTrue(requests[0][1].startswith(expected_authorization))
+            else:
+                self.assertEqual(requests[0][1], expected_authorization)
+
     def test_native_api_key_must_have_exact_prefix_and_capability_scope(self):
         auth = {
             "authorizationToken": "synthetic-token",
