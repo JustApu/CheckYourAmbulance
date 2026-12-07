@@ -372,7 +372,18 @@ def _ready_to_begin(agency, offboarding, now):
 
 
 def begin_drop(agency_id, offboarding_id, now):
-    """Commit the drop-begun record (or find it); returns the AgencyDrop."""
+    """Commit the drop-begun record (or find it); returns the AgencyDrop.
+
+    Held under the agency's lock (agency_lock), which jobs, migrations and audit delivery hold
+    while they work in the agency: the record commits only once none of them is still running,
+    and each checks for it (schema.drop_begun) once it has the lock. Raises AgencyBusy if the
+    lock stays taken. Requests drain through the routing row's lock (request_lease).
+    """
+    with agency_lock(str(agency_id), AGENCY_LOCK_TIMEOUT):
+        return _begin_drop(agency_id, offboarding_id, now)
+
+
+def _begin_drop(agency_id, offboarding_id, now):
     with transaction.atomic(using=ROUTING_ALIAS):
         agency = Agency.objects.using(ROUTING_ALIAS).select_for_update().get(pk=agency_id)
         offboarding = AgencyOffboarding.objects.using(ROUTING_ALIAS).get(pk=offboarding_id)
@@ -508,6 +519,9 @@ def run_drop(agency, offboarding, now, result):
     if drop is None:
         try:
             drop = begin_drop(str(agency.pk), str(offboarding.pk), now)
+        except AgencyBusy:
+            result.alerts.append(f"agency {agency.pk}: the drop waits for the agency's lock")
+            return
         except DropRefused as refusal:
             reason = str(refusal)
             if reason.startswith("waiting:"):

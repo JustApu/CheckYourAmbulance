@@ -267,6 +267,24 @@ class DropTests(JobCase):
         self.assertTrue(result.alerts)
         self.assertFalse(AgencyDrop.objects.using(ROUTING_ALIAS).exists())
 
+    def test_the_drop_begins_only_once_the_agency_lock_is_free(self):
+        """Work holding the agency's lock (a job, a migration, audit delivery) finishes first."""
+        self.create_database()
+        self.send_all_warnings()
+        other = connections.create_connection(ROUTING_ALIAS)
+        self.addCleanup(other.close)
+        name = schema.lock_name("agency", str(self.agency.pk))
+        with other.cursor() as cursor:
+            cursor.execute("SELECT GET_LOCK(%s, 0)", [name])
+            self.assertEqual(cursor.fetchone()[0], 1)
+        with mock.patch.object(offboarding_jobs, "AGENCY_LOCK_TIMEOUT", 1):
+            result = self.run_job(self.due + timedelta(minutes=5))
+        self.assertIn("the drop waits for the agency's lock", " ".join(result.alerts))
+        self.assertFalse(AgencyDrop.objects.using(ROUTING_ALIAS).exists())
+        with other.cursor() as cursor:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
+        self.assertEqual(self.run_job(self.due + timedelta(minutes=10)).dropped, 1)
+
     def test_the_drop_begins_drops_uploads_the_marker_and_closes(self):
         physical = self.create_database()
         self.send_all_warnings()
