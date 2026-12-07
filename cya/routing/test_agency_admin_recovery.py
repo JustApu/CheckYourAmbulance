@@ -1,0 +1,368 @@
+"""Recovering an agency's Administrator access (issue #453; owner decisions 2026-12-06).
+
+Covers the shared service, the server command and the console form: who may run it, what it
+changes in the agency, what it records in both audit logs, and that a retry never makes a second
+change.
+"""
+
+import io
+from unittest import mock
+
+from django.core.management import CommandError, call_command
+from django.db import DatabaseError
+from django.test import TransactionTestCase
+from django.utils import timezone
+
+from cya.accounts.fields import new_id
+from cya.accounts.models import Organization, User
+from cya.authorization.backend import load_state
+from cya.authorization.models import RoleGrant
+from cya.authorization.persistence import DatabaseRoleBackend
+from cya.authorization.policy import Role
+from cya.authorization.roles import grant_initial_crew
+from cya.core.models import AuditEvent, CommandReceipt
+from cya.routing import agency_admin_recovery as recovery
+from cya.routing import names
+from cya.routing.audit import RoutingActor
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import (
+    Agency,
+    AgencyDomain,
+    RoutingAuditEvent,
+    RoutingAuditOutbox,
+)
+from cya.routing.schema import code_migrations
+from cya.routing.test_troubleshoot_scope import admin_client, make_admin
+from cya.routing.tests import RoutingAuditCleanup
+from cya.testing.agency import TEST_AGENCY_ID
+
+REASON = "Both Administrators left the agency."
+EMAIL = "chief@ems.example.test"
+
+
+class RecoveryCase(RoutingAuditCleanup, TransactionTestCase):
+    databases = {"default", ROUTING_ALIAS}
+
+    def setUp(self):
+        self.agency = Agency.objects.using(ROUTING_ALIAS).create(
+            id=TEST_AGENCY_ID,
+            name="Agency 453 for tests",
+            database_name=names.database_name(TEST_AGENCY_ID),
+            applied_migrations=[list(pair) for pair in sorted(code_migrations())],
+        )
+        AgencyDomain.objects.using(ROUTING_ALIAS).create(
+            id=new_id(),
+            agency=self.agency,
+            domain="ems.example.test",
+            verification_token="t" * 32,
+            verified_at=timezone.now(),
+        )
+        self.org = Organization.objects.create(
+            id=TEST_AGENCY_ID, name="Agency 453 for tests", station_zone="UTC"
+        )
+        self.admin = make_admin()
+
+    def tearDown(self):
+        # TRUNCATE (reset_sequences): users refuse DELETE (they keep attribution).
+        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
+
+    def recover(self, email=EMAIL, *, actor=None, operation_id=None, reason=REASON, **kwargs):
+        return recovery.recover_agency_administrator(
+            agency_id=TEST_AGENCY_ID,
+            email=email,
+            reason=reason,
+            actor=actor or RoutingActor.system_admin(str(self.admin.pk)),
+            operation_id=operation_id or new_id(),
+            **kwargs,
+        )
+
+    def roles(self, user_id):
+        user = User.objects.get(pk=user_id)
+        return set(load_state(DatabaseRoleBackend(), user).grants)
+
+    def writes(self):
+        return (
+            User.objects.count(),
+            RoleGrant.objects.count(),
+            CommandReceipt.objects.count(),
+            AuditEvent.objects.count(),
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(),
+            RoutingAuditOutbox.objects.using(ROUTING_ALIAS).count(),
+        )
+
+    def crew(self, email, *, bound=True, active=True):
+        from django.db import transaction
+
+        with transaction.atomic():
+            user = User.objects.create(
+                organization=self.org,
+                idp_issuer="https://accounts.google.com" if bound else None,
+                idp_subject=f"subject-{new_id()}" if bound else None,
+                email=email,
+                display_name="Crew",
+                active=active,
+            )
+            if active:
+                grant_initial_crew(user=user, command_id=new_id())
+        return user
+
+
+class RecoveryServiceTests(RecoveryCase):
+    def test_a_new_email_gets_an_unbound_crew_and_administrator_account(self):
+        result = self.recover()
+        self.assertTrue(result.created)
+        self.assertFalse(result.replayed)
+        user = User.objects.get(pk=result.user_id)
+        self.assertEqual(user.email, EMAIL)
+        self.assertIsNone(user.idp_subject)
+        self.assertTrue(user.active)
+        self.assertEqual(self.roles(user.pk), {Role.CREW, Role.ADMINISTRATOR})
+        receipt = CommandReceipt.objects.get(command_type=recovery.COMMAND_TYPE)
+        self.assertEqual(receipt.service_identity, recovery.SERVICE_IDENTITY)
+        self.assertIsNone(receipt.actor_user_id)
+        self.assertEqual(
+            set(RoleGrant.objects.filter(user=user).values_list("command_id", flat=True)),
+            {receipt.pk},
+        )
+        audit = AuditEvent.objects.get(action=recovery.COMMAND_TYPE)
+        self.assertEqual(str(audit.target_id), result.user_id)
+        values = audit.new_snapshot["values"]
+        self.assertEqual(
+            values, {"granted": ["CREW", "ADMINISTRATOR"], "created": True, "bound": False}
+        )
+        self.assertNotIn(EMAIL, str(audit.new_snapshot))
+
+    def test_the_routing_event_names_the_actor_and_reason_and_is_delivered(self):
+        result = self.recover()
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(event.actor_kind, "SYSTEM_ADMIN")
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+        self.assertEqual(str(event.agency_id), TEST_AGENCY_ID)
+        self.assertEqual(event.target_type, "agency_user")
+        self.assertEqual(str(event.target_id), result.user_id)
+        self.assertEqual(event.new_snapshot["reason"], REASON)
+        self.assertNotIn(EMAIL, str(event.new_snapshot))
+        self.assertTrue(
+            RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event=event).exists()
+        )
+
+    def test_an_existing_active_account_is_granted_administrator(self):
+        user = self.crew("Chief@EMS.example.test")
+        result = self.recover()
+        self.assertFalse(result.created)
+        self.assertEqual(result.user_id, str(user.pk))
+        self.assertEqual(self.roles(user.pk), {Role.CREW, Role.ADMINISTRATOR})
+        self.assertEqual(User.objects.count(), 1)
+        audit = AuditEvent.objects.get(action=recovery.COMMAND_TYPE)
+        self.assertEqual(
+            audit.new_snapshot["values"],
+            {"granted": ["ADMINISTRATOR"], "created": False, "bound": True},
+        )
+
+    def test_a_retry_with_the_same_operation_changes_nothing_more(self):
+        operation_id = new_id()
+        first = self.recover(operation_id=operation_id)
+        before = self.writes()
+        again = self.recover(operation_id=operation_id)
+        self.assertTrue(again.replayed)
+        self.assertEqual(again.user_id, first.user_id)
+        self.assertEqual(self.writes(), before)
+
+    def test_a_retry_after_the_routing_record_failed_records_it_once(self):
+        operation_id = new_id()
+        with (
+            mock.patch.object(recovery, "record_change", side_effect=DatabaseError("lost")),
+            self.assertRaises(DatabaseError),
+        ):
+            self.recover(operation_id=operation_id)
+        # The agency's change committed; the routing record did not.
+        user = User.objects.get(email=EMAIL)
+        self.assertEqual(RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(), 0)
+        again = self.recover(operation_id=operation_id)
+        self.assertTrue(again.replayed)
+        self.assertEqual(again.user_id, str(user.pk))
+        self.assertEqual(User.objects.count(), 1)
+        self.assertEqual(
+            CommandReceipt.objects.filter(command_type="RECOVER_ADMINISTRATOR").count(), 1
+        )
+        self.assertEqual(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(action=recovery.ACTION).count(),
+            1,
+        )
+
+    def test_the_same_operation_for_another_request_is_refused(self):
+        operation_id = new_id()
+        self.recover(operation_id=operation_id)
+        before = self.writes()
+        for kwargs in ({"email": "other@ems.example.test"}, {"reason": "Another reason."}):
+            with self.subTest(**kwargs):
+                with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
+                    self.recover(operation_id=operation_id, **kwargs)
+        other = make_admin()
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
+            self.recover(operation_id=operation_id, actor=RoutingActor.system_admin(str(other.pk)))
+        self.assertEqual(self.writes(), before)
+
+    def test_refusals_change_nothing(self):
+        self.crew("both@ems.example.test")
+        self.crew("both@ems.example.test", bound=False)
+        self.crew("gone@ems.example.test", active=False)
+        self.crew("done@ems.example.test")
+        self.recover("done@ems.example.test")
+        inactive_admin = make_admin()
+        inactive_admin.active = False
+        inactive_admin.deactivated_at = timezone.now()
+        inactive_admin.save(using=ROUTING_ALIAS)
+        before = self.writes()
+        cases = [
+            ("both@ems.example.test", {}, "email_ambiguous"),
+            ("gone@ems.example.test", {}, "account_inactive"),
+            ("done@ems.example.test", {}, "already_administrator"),
+            ("chief@other.example.test", {}, "domain_not_verified"),
+            ("not an email", {}, "invalid_email"),
+            (EMAIL, {"reason": "   "}, "invalid_reason"),
+            (EMAIL, {"reason": "x" * 121}, "invalid_reason"),
+            (EMAIL, {"operation_id": "not-a-uuid"}, "invalid_operation"),
+            (
+                EMAIL,
+                {"actor": RoutingActor.system_admin(str(inactive_admin.pk))},
+                "system_admin_actor_inactive",
+            ),
+        ]
+        for email, kwargs, code in cases:
+            with self.subTest(code=code, email=email):
+                with self.assertRaisesMessage(recovery.RecoveryRefused, code):
+                    self.recover(email, **kwargs)
+        self.assertEqual(self.writes(), before)
+
+    def test_a_fenced_or_inactive_agency_is_refused(self):
+        before = self.writes()
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(maintenance=True)
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "agency_unavailable"):
+            self.recover()
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(
+            maintenance=False, state=Agency.SUSPENDED
+        )
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "agency_not_active"):
+            self.recover()
+        self.assertEqual(self.writes(), before)
+
+    def test_a_dry_run_writes_nothing(self):
+        before = self.writes()
+        result = self.recover(dry_run=True)
+        self.assertTrue(result.dry_run)
+        self.assertTrue(result.created)
+        self.assertEqual(self.writes(), before)
+
+
+class RecoveryCommandTests(RecoveryCase):
+    def run_command(self, *args):
+        out = io.StringIO()
+        call_command("recover_agency_administrator", *args, stdout=out)
+        return out.getvalue()
+
+    def test_the_command_records_the_operator_and_reason(self):
+        with mock.patch.dict("os.environ", {"SUDO_USER": "opsperson"}):
+            out = self.run_command("--agency", TEST_AGENCY_ID, "--email", EMAIL, "--reason", REASON)
+        self.assertIn("Recovery recorded", out)
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(event.actor_kind, "OPERATOR")
+        self.assertEqual(event.actor_label, "recover_agency_administrator by opsperson")
+        self.assertEqual(event.new_snapshot["reason"], REASON)
+        self.assertEqual(self.roles(User.objects.get().pk), {Role.CREW, Role.ADMINISTRATOR})
+
+    def test_the_dry_run_and_refusals_write_nothing(self):
+        before = self.writes()
+        out = self.run_command(
+            "--agency", TEST_AGENCY_ID, "--email", EMAIL, "--reason", REASON, "--dry-run"
+        )
+        self.assertIn("Dry run", out)
+        with self.assertRaisesMessage(CommandError, "not on a domain verified"):
+            self.run_command(
+                "--agency", TEST_AGENCY_ID, "--email", "a@other.example.test", "--reason", REASON
+            )
+        with self.assertRaisesMessage(CommandError, "--reason must contain"):
+            self.run_command("--agency", TEST_AGENCY_ID, "--email", EMAIL, "--reason", " ")
+        self.assertEqual(self.writes(), before)
+
+    def test_a_retry_with_the_printed_operation_id_changes_nothing_more(self):
+        operation_id = new_id()
+        args = (
+            "--agency",
+            TEST_AGENCY_ID,
+            "--email",
+            EMAIL,
+            "--reason",
+            REASON,
+            "--operation-id",
+            operation_id,
+        )
+        with mock.patch.dict("os.environ", {"SUDO_USER": "opsperson"}):
+            self.run_command(*args)
+            before = self.writes()
+            out = self.run_command(*args)
+        self.assertIn("already done by this operation", out)
+        self.assertEqual(self.writes(), before)
+
+
+class RecoveryConsoleTests(RecoveryCase):
+    def setUp(self):
+        super().setUp()
+        self.client = admin_client(self.admin)
+        self.path = f"/system-admin/agencies/{TEST_AGENCY_ID}/recover-administrator/"
+
+    def test_the_agencies_page_links_the_form_and_the_form_lists_verified_domains(self):
+        page = self.client.get("/system-admin/agencies/")
+        self.assertContains(page, self.path)
+        form = self.client.get(self.path)
+        self.assertEqual(form.status_code, 200)
+        self.assertContains(form, "ems.example.test")
+        self.assertContains(form, "<h1>", count=1)
+
+    def test_submitting_the_form_recovers_and_resubmitting_changes_nothing(self):
+        data = {"email": EMAIL, "reason": REASON, "operation_id": new_id()}
+        response = self.client.post(self.path, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Recorded.")
+        before = self.writes()
+        again = self.client.post(self.path, data)
+        self.assertContains(again, "Recorded.")
+        self.assertEqual(self.writes(), before)
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+
+    def test_a_refusal_shows_the_form_again_with_the_same_operation(self):
+        operation_id = new_id()
+        response = self.client.post(
+            self.path,
+            {"email": "a@other.example.test", "reason": REASON, "operation_id": operation_id},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertContains(response, "not on a domain verified", status_code=409)
+        self.assertContains(response, operation_id, status_code=409)
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_an_unknown_or_suspended_agency_is_not_found(self):
+        self.assertEqual(
+            self.client.get(
+                f"/system-admin/agencies/{new_id()}/recover-administrator/"
+            ).status_code,
+            404,
+        )
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.SUSPENDED)
+        self.assertEqual(self.client.get(self.path).status_code, 404)
+        response = self.client.post(
+            self.path, {"email": EMAIL, "reason": REASON, "operation_id": new_id()}
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_anonymous_requests_go_to_the_system_sign_in(self):
+        from django.test import Client
+
+        response = Client().post(
+            self.path, {"email": EMAIL, "reason": REASON, "operation_id": new_id()}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/system-admin/sign-in/")
+        self.assertEqual(User.objects.count(), 0)

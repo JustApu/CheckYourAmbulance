@@ -2,7 +2,7 @@
 
 from django.urls import path
 
-from cya.routing import domains_views
+from cya.routing import domains_views, recovery_views
 
 urlpatterns = [
     path("", domains_views.home, name="system-admin-agencies"),
@@ -12,6 +12,11 @@ urlpatterns = [
         name="system-admin-host-relay-set",
     ),
     path("domains/", domains_views.add, name="system-admin-domain-add"),
+    path(
+        "<str:agency_id>/recover-administrator/",
+        recovery_views.recover,
+        name="system-admin-agency-recover-administrator",
+    ),
     path(
         "domains/<str:domain_id>/verify/",
         domains_views.verify,
