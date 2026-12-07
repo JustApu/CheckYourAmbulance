@@ -496,6 +496,12 @@ class ServerMailPageTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertContains(failed, "The relay could not be reached.")
         self.assertEqual(len(events("SERVER_RELAY_TEST_REQUESTED")), 2)
 
+    def test_the_page_has_one_heading(self):
+        # The console shell renders the page title as the one <h1> (issue #438).
+        page = server_relay_views.home(self.request("/system-admin/server-mail/"))
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.content.decode().count("<h1"), 1)
+
     def test_the_console_links_to_server_mail_and_the_agency_designation_is_gone(self):
         from cya.routing import admin_views, domains_views
 

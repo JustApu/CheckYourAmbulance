@@ -1,4 +1,3 @@
-<h1>Server mail</h1>
 <p><a href="{% url 'system-admin-home' %}">System administration</a> · Server mail</p>
 {% if saved %}<p role="status">Server relay saved.</p>{% endif %}
 {% if errors %}<div role="alert"><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
