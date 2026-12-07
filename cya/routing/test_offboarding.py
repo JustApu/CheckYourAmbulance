@@ -219,7 +219,7 @@ class StateTriggerTests(OffboardingCase):
             self.assert_trigger_refuses(state)
         self.assertEqual(self.state(), Agency.OFFBOARDING)
 
-    def test_leaving_offboarding_goes_only_to_the_prior_state(self):
+    def test_a_cancellation_record_returns_the_agency_to_its_prior_state(self):
         self.start()
         end_id = new_id()
         offboarding_row = offboarding.open_offboarding(str(self.agency.pk))
@@ -232,8 +232,7 @@ class StateTriggerTests(OffboardingCase):
             ended_at=timezone.now(),
             operation_id=new_id(),
         ).save(using=ROUTING_ALIAS)
-        self.assert_trigger_refuses(Agency.SUSPENDED)
-        self.set_state_directly(Agency.ACTIVE)
+        # The cancellation's own trigger returned the agency to the start's prior state.
         self.assertEqual(self.state(), Agency.ACTIVE)
 
     def test_an_older_cancellation_does_not_let_a_newer_offboarding_end(self):
@@ -257,28 +256,30 @@ class StateTriggerTests(OffboardingCase):
                 drop_due_at=at + timedelta(days=OFFBOARDING_DAYS),
                 operation_id=new_id(),
             )
-            row.save(using=ROUTING_ALIAS)
+            row.save(using=ROUTING_ALIAS)  # its trigger moves the agency to OFFBOARDING
             return row
 
-        def cancel_row(row):
+        def end_row(row, outcome):
             AgencyOffboardingEnd(
                 id=new_id(),
                 offboarding=row,
-                outcome=AgencyOffboardingEnd.CANCELLED,
-                administrator=self.admin,
-                reason=REASON,
+                outcome=outcome,
+                administrator=self.admin if outcome == AgencyOffboardingEnd.CANCELLED else None,
+                reason=REASON if outcome == AgencyOffboardingEnd.CANCELLED else "",
                 ended_at=at,
                 operation_id=new_id(),
             ).save(using=ROUTING_ALIAS)
 
-        cancel_row(offboarding_row("00000000-0000-7000-8000-000000000001", Agency.ACTIVE))
-        self.set_state_directly(Agency.SUSPENDED)
-        latest = offboarding_row("ffffffff-ffff-7fff-bfff-ffffffffffff", Agency.SUSPENDED)
-        self.set_state_directly(Agency.OFFBOARDING)
-        cancel_row(latest)
+        earlier = offboarding_row("00000000-0000-7000-8000-000000000001", Agency.ACTIVE)
+        end_row(earlier, AgencyOffboardingEnd.CANCELLED)
+        self.assertEqual(self.state(), Agency.ACTIVE)
+        latest = offboarding_row("ffffffff-ffff-7fff-bfff-ffffffffffff", Agency.ACTIVE)
+        self.assertEqual(self.state(), Agency.OFFBOARDING)
+        end_row(latest, AgencyOffboardingEnd.DROPPED)
+        # The latest offboarding (the greater id at the same instant) was not cancelled, so the
+        # earlier cancellation does not let the agency leave OFFBOARDING.
         self.assert_trigger_refuses(Agency.ACTIVE)
-        self.set_state_directly(Agency.SUSPENDED)
-        self.assertEqual(self.state(), Agency.SUSPENDED)
+        self.assertEqual(self.state(), Agency.OFFBOARDING)
 
     def test_a_closed_agency_never_changes_state(self):
         closed = make_agency(Agency.CLOSED)

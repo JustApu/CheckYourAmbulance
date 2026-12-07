@@ -6,8 +6,11 @@ routing_agency_offboarding_end how it ended (cancelled, or the database dropped)
 append-only like the other routing audit tables: BEFORE UPDATE and BEFORE DELETE triggers refuse
 every change, and verify_audit_schema checks them.
 
-The runtime login may change routing_agency.state (UPDATE(state) only), so that a system
-administrator can start and cancel offboarding in the console. A BEFORE UPDATE trigger on
+The runtime login gets no privilege to change routing_agency: a system administrator starts and
+cancels offboarding in the console by inserting these records, and AFTER INSERT triggers (which
+run with the schema owner's privileges, as their definer) move the agency's state: a start to
+OFFBOARDING, a cancellation back to the start's prior state. Every other state change (active,
+suspended, closed) stays an operator command in the schema-owner role. A BEFORE UPDATE trigger on
 routing_agency keeps every state change consistent with those records, whoever makes it:
 - a CLOSED agency's state never changes;
 - an agency enters OFFBOARDING only while an offboarding record of it is open (has no end) and
@@ -33,6 +36,8 @@ UUID_COLUMNS = {
     END: ("id", "offboarding_id", "administrator_id", "operation_id"),
 }
 STATE_TRIGGER = "cya_routing_agency_state_bu"
+START_TRIGGER = "cya_routing_agency_offboarding_ai"
+CANCEL_TRIGGER = "cya_routing_agency_offboarding_end_ai"
 # One statement per trigger; MariaDB takes a BEGIN ... END body through the driver as it is.
 STATE_TRIGGER_SQL = f"""CREATE TRIGGER `{STATE_TRIGGER}` BEFORE UPDATE ON `routing_agency`
 FOR EACH ROW
@@ -67,6 +72,23 @@ BEGIN
 END"""
 
 
+# A start moves the agency to OFFBOARDING; the state trigger checks it names the current state.
+START_TRIGGER_SQL = f"""CREATE TRIGGER `{START_TRIGGER}` AFTER INSERT ON `{START}`
+FOR EACH ROW
+UPDATE `routing_agency` SET state = 'OFFBOARDING' WHERE id = NEW.agency_id"""
+
+# A cancellation returns the agency to the start's prior state; the state trigger checks it.
+CANCEL_TRIGGER_SQL = f"""CREATE TRIGGER `{CANCEL_TRIGGER}` AFTER INSERT ON `{END}`
+FOR EACH ROW
+BEGIN
+  IF NEW.outcome = 'CANCELLED' THEN
+    UPDATE `routing_agency` a JOIN `{START}` o ON o.agency_id = a.id
+    SET a.state = o.prior_state
+    WHERE o.id = NEW.offboarding_id;
+  END IF;
+END"""
+
+
 def _uuid_check(table, column):
     return (
         f"ALTER TABLE `{table}` ADD CONSTRAINT `cya_{table}_{column}_uuid` "
@@ -79,8 +101,12 @@ FORWARD = [
     *append_only_triggers(START),
     *append_only_triggers(END),
     STATE_TRIGGER_SQL,
+    START_TRIGGER_SQL,
+    CANCEL_TRIGGER_SQL,
 ]
 REVERSE = [
+    f"DROP TRIGGER `{CANCEL_TRIGGER}`",
+    f"DROP TRIGGER `{START_TRIGGER}`",
     f"DROP TRIGGER `{STATE_TRIGGER}`",
     *(f"DROP TRIGGER `cya_{table}_{suffix}`" for table in (END, START) for suffix in ("bd", "bu")),
     *(
