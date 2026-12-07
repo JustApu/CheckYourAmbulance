@@ -1040,9 +1040,7 @@ def ensure_receipt_capacity(result, config, operator, receipt_id, prior_attempts
     preview = dict(result)
     preview["completed_at"] = result["started_at"]
     preview["status"] = "failed"
-    preview["deleted"] = [
-        {**item, "reconciled": False} for item in candidates
-    ] + [
+    preview["deleted"] = [{**item, "reconciled": False} for item in candidates] + [
         {**item, "reconciled": True} for item in prior
     ]
     preview["uncertain_attempts"] = [
