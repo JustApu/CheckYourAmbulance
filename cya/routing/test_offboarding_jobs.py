@@ -63,6 +63,13 @@ def rfc3339(instant):
     return instant.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
+def minute_up(instant):
+    """The instant as a warning shows it: to the minute, rounded up, never earlier."""
+    if instant.second or instant.microsecond:
+        instant = instant.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    return instant.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
+
+
 class StubTransport:
     """Records each message; addresses in `fail` raise that address's code."""
 
@@ -272,6 +279,50 @@ class DropTests(JobCase):
         self.assertIn("24 hours have not passed", result.waiting[0])
         self.assertTrue(result.alerts)
         self.assertFalse(AgencyDrop.objects.using(ROUTING_ALIAS).exists())
+
+    def test_the_24_hours_count_from_when_the_last_recipient_was_warned(self):
+        # Each send takes 3 hours: the late 1-day warning reaches its last recipient 9 hours
+        # after the run began, and the drop waits 24 hours from then.
+        self.create_database()
+        self.run_job(self.due - 7 * DAY)
+        ticks = [0.0]
+        real_send = StubTransport.send
+
+        def slow_send(transport, *args, **kwargs):
+            ticks[0] += 3 * 3600
+            return real_send(transport, *args, **kwargs)
+
+        late = self.due - timedelta(hours=2)
+        StubTransport.sent = []
+        with (
+            mock.patch.object(offboarding_jobs, "_clock", lambda: ticks[0]),
+            mock.patch.object(StubTransport, "send", slow_send),
+        ):
+            self.run_job(late)
+        warning = AgencyOffboardingWarning.objects.using(ROUTING_ALIAS).get(
+            offboarding=self.row, days=1
+        )
+        last = late + timedelta(hours=3 * len(self.recipients()))
+        self.assertEqual(warning.sent_at, last)
+        attempts = AgencyOffboardingNotice.objects.using(ROUTING_ALIAS).filter(
+            offboarding=self.row, days=1
+        )
+        self.assertEqual(max(a.attempted_at for a in attempts), last)
+        # Each email names a deletion time no earlier than 24 hours after its run began.
+        shown = minute_up(late + DAY)
+        self.assertEqual(len(StubTransport.sent), len(self.recipients()))
+        for message in StubTransport.sent:
+            self.assertIn(f"no earlier than {shown} (UTC)", message["body"])
+        result = self.run_job(last + DAY - timedelta(minutes=1))
+        self.assertEqual(result.dropped, 0)
+        self.assertIn("24 hours have not passed", result.waiting[0])
+        self.assertEqual(self.run_job(last + DAY).dropped, 1)
+
+    def test_a_warning_on_time_names_the_due_instant(self):
+        self.run_job(self.due - 30 * DAY)
+        shown = minute_up(self.due)
+        for message in StubTransport.sent:
+            self.assertIn(f"no earlier than {shown} (UTC)", message["body"])
 
     def test_the_drop_begins_only_once_the_agency_lock_is_free(self):
         """Work holding the agency's lock (a job, a migration, audit delivery) finishes first."""

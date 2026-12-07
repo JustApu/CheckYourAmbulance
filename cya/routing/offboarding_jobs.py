@@ -40,6 +40,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -94,9 +95,8 @@ CHECK_RECORDED = "BACKUP_DELETION_CHECKED"
 WARNING_SUBJECT = "Check Your Ambulance: {name} will be removed in {days} {unit}"
 WARNING_BODY = (
     "The Check Your Ambulance service for {name} has ended.\n\n"
-    "Its records will be deleted on {due} (UTC), {days} {unit} from the time this warning was "
-    "due. Until then, its Administrators can sign in read-only and download its reports and "
-    "exports.\n\n"
+    "Its records will be deleted no earlier than {due} (UTC). Until then, its Administrators "
+    "can sign in read-only and download its reports and exports.\n\n"
     "If this is a mistake, contact CheckYour support before that date. No reply to this message "
     "is needed."
 )
@@ -224,20 +224,43 @@ def _send(relay, password, address, subject, body):
     return "SENT"
 
 
-def _warning_text(agency, offboarding, days):
+# The warning batch's instants advance from the run's `now` by the time the batch has taken, so
+# a slow relay cannot shorten the 24 hours after the 1-day warning (Codex on #463).
+_clock = time.monotonic
+
+
+def deletion_not_before(offboarding, now):
+    """The earliest the drop can happen, as a warning sent from `now` states it: the due instant,
+    or 24 hours after a late 1-day warning, whose batch only ends after `now`."""
+    return max(offboarding.drop_due_at, now + timedelta(hours=DROP_WARNING_WAIT_HOURS))
+
+
+def _warning_text(agency, offboarding, days, now):
     unit = "day" if days == 1 else "days"
+    not_before = deletion_not_before(offboarding, now)
+    if not_before.second or not_before.microsecond:  # shown to the minute, never earlier
+        not_before = not_before.replace(second=0, microsecond=0) + timedelta(minutes=1)
     values = {
         "name": agency.name,
         "days": days,
         "unit": unit,
-        "due": offboarding.drop_due_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M"),
+        "due": not_before.astimezone(UTC).strftime("%Y-%m-%d %H:%M"),
     }
     return WARNING_SUBJECT.format(**values), WARNING_BODY.format(**values)
 
 
 def send_warning(agency, offboarding, days, now, result):
     """Send one warning to the recipients not yet reached; record the attempt, and the warning
-    once every recipient was reached or refused it permanently."""
+    once every recipient was reached or refused it permanently.
+
+    Each attempt is recorded at the instant it finished, and the warning at the instant the whole
+    batch finished: `now` advanced by the time the batch took (_clock). The drop waits 24 hours
+    from that instant, so from the last recipient's warning."""
+    started = _clock()
+
+    def instant():
+        return now + timedelta(seconds=max(0.0, _clock() - started))
+
     failure = None
     outcomes = {}
     try:
@@ -266,7 +289,7 @@ def send_warning(agency, offboarding, days, now, result):
             .filter(offboarding=offboarding, days=days, outcome__in=["SENT", *PERMANENT_CODES])
             .values_list("recipient_digest", flat=True)
         )
-        subject, body = _warning_text(agency, offboarding, days)
+        subject, body = _warning_text(agency, offboarding, days, now)
         for kind, address in recipients:
             digest = recipient_digest(address)
             if digest in reached or digest in outcomes:
@@ -279,7 +302,7 @@ def send_warning(agency, offboarding, days, now, result):
                 recipient_kind=kind,
                 recipient_digest=digest,
                 outcome=code,
-                attempted_at=now,
+                attempted_at=instant(),
             ).save(using=ROUTING_ALIAS)
         retry = [
             code for code in outcomes.values() if code != "SENT" and code not in PERMANENT_CODES
@@ -298,7 +321,7 @@ def send_warning(agency, offboarding, days, now, result):
             warning = AgencyOffboardingWarning(
                 offboarding=offboarding,
                 days=days,
-                sent_at=now,
+                sent_at=instant(),
                 recipients=len(recipients),
                 refused=refused,
                 operation_id=str(uuid.uuid4()),
