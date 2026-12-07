@@ -22,6 +22,10 @@ DAILY_FULL = f"prod/daily/full-{DB_A}-{SOURCE}-{STAMP}.sql.gz.gpg"
 DAILY_START = f"prod/daily/full-{DB_A}-{SOURCE}-{STAMP}.start-mariadb-bin.000005"
 MONTHLY_FULL = f"prod/monthly/full-{DB_A}-{SOURCE}-{STAMP}.sql.gz.gpg"
 OTHER_FULL = f"prod/daily/full-{DB_B}-{SOURCE}-{STAMP}.sql.gz.gpg"
+LATE_FULL = (
+    f"prod/daily/full-{DB_A}-{SOURCE}-"
+    "20261207T080203123456789Z-12345678-1234-1234-1234-123456789abc.sql.gz.gpg"
+)
 
 
 def version(name, file_id, action="upload"):
@@ -101,6 +105,14 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual([x["file_id"] for x in self.marker_store], ["marker-1"])
         self.assertEqual([x["file_id"] for x in self.daily_store], ["other-agency"])
         self.assertEqual(self.monthly_store, [])
+
+    def test_execute_catches_a_backup_uploaded_after_the_marker_instant(self):
+        self.daily_store.append(version(LATE_FULL, "late-daily-full"))
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("late-daily-full", {item["file_id"] for item in result["deleted"]})
+        self.assertEqual([item["file_id"] for item in self.daily_store], ["other-agency"])
 
     def test_partial_failure_returns_a_receipt_and_a_second_run_finishes(self):
         self.clients["prod/daily/"].fail_delete = 1
