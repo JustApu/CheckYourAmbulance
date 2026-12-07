@@ -711,7 +711,7 @@ to an existing account, does not revoke unsafe grants, and auto-commits each
 GRANT. A partial failure requires inspection; reapplying safe missing grants is
 idempotent. Keep its private administrative record separate from app audit.
 
-Every agency, the first included, is created with `provision_agency`, which writes the agency's
+Every real agency, the first included, is created with `provision_agency`, which writes the agency's
 organization row and its first administrator; then verify its domain. See
 [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364) and its two-step setup.
 `create_organization` and `bootstrap_administrator` belong to the single-organization releases.
