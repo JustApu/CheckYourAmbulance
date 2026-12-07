@@ -739,9 +739,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
             previous.close()
             current = EXPIRY.ReceiptJournal(directory)
             try:
-                with self.assertRaisesRegex(
-                    EXPIRY.ExpiryError, "different storage location"
-                ):
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "different storage location"):
                     current.prior_attempts(DB_A, self.config)
             finally:
                 current.close()
