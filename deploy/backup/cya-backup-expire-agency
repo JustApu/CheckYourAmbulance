@@ -1,0 +1,428 @@
+#!/usr/bin/python3 -I
+"""Expire one agency's B2 full-backup versions after its approved removal marker is present.
+
+Usage: cya-backup-expire-agency [--config FILE] (--dry-run | --execute)
+
+This runs on the custodian's separate host. The config supplies three restricted B2 keys:
+list-only for removed/, list+delete for daily/, and list+delete for monthly/. The database host
+does not receive any of these keys. The marker is retained so a later run also removes backups
+that overlapped the agency drop. No API response or credential is logged.
+"""
+# Rocky Linux 9 runs Python 3.9; datetime.UTC is only available in newer Python.
+# ruff: noqa: UP017
+
+import argparse
+import base64
+import json
+import os
+import re
+import stat
+import sys
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+
+DEFAULT_CONFIG = "/etc/check-your-ambulance/backup/agency-expiry.conf"
+AUTHORIZE_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account"
+PAGE_SIZE = 1000
+MAX_PAGES = 10000
+MAX_VERSIONS = 100000
+DB = r"cyaa[0-9a-f]{32}"
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+STAMP = r"(?P<stamp>\d{8}T\d{15}Z)-" + UUID
+MARKER = re.compile(r"^(?P<db>" + DB + r")--(?P<stamp>\d{8}T\d{6}\d{6,9}Z)$")
+FULL = re.compile(r"^(?P<db>" + DB + r")-[0-9a-f]{32}-" + STAMP + r"\.sql\.gz\.gpg$")
+START = re.compile(
+    r"^(?P<db>" + DB + r")-[0-9a-f]{32}-" + STAMP + r"\.start-[A-Za-z0-9._-]+\.[0-9]+$"
+)
+NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+class ExpiryError(Exception):
+    """A safe, user-facing failure without provider response bodies or secrets."""
+
+
+def now_utc():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def read_config(path):
+    """Read plain KEY=value lines; never execute a shell config as the custodian."""
+    descriptor = None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        info = os.fstat(descriptor)
+    except OSError as error:
+        raise ExpiryError(f"cannot safely open config ({type(error).__name__})") from None
+    if not stat.S_ISREG(info.st_mode):
+        os.close(descriptor)
+        raise ExpiryError("config must be a regular, non-symlink file")
+    if os.name != "nt" and (
+        info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
+    ):
+        os.close(descriptor)
+        raise ExpiryError("config must be owned by the running user and mode 0600")
+    values = {}
+    try:
+        with os.fdopen(descriptor, encoding="utf-8") as handle:
+            descriptor = None
+            for number, raw in enumerate(handle, 1):
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                key, separator, value = line.partition("=")
+                key, value = key.strip(), value.strip()
+                if not separator or not NAME.fullmatch(key) or not value or key in values:
+                    raise ExpiryError(f"invalid or duplicate config entry on line {number}")
+                values[key] = value
+    except OSError as error:
+        raise ExpiryError(f"cannot read config ({type(error).__name__})") from None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+    required = ["BUCKET_ID", "STORE_PREFIX"]
+    for scope in ("REMOVED", "DAILY", "MONTHLY"):
+        required.extend((f"{scope}_KEY_ID", f"{scope}_KEY"))
+    missing = [key for key in required if not values.get(key)]
+    if missing:
+        raise ExpiryError("config is missing required entries: " + ", ".join(missing))
+    if not re.fullmatch(r"[A-Za-z0-9]+", values["BUCKET_ID"]):
+        raise ExpiryError("BUCKET_ID has an invalid format")
+    prefix = values["STORE_PREFIX"]
+    if not re.fullmatch(r"(?:[A-Za-z0-9._-]+/)+", prefix) or ".." in prefix:
+        raise ExpiryError("STORE_PREFIX must be a relative prefix ending in slash")
+    return {
+        "bucket_id": values["BUCKET_ID"],
+        "store_prefix": prefix,
+        "keys": {
+            scope.lower(): {
+                "key_id": values[f"{scope}_KEY_ID"],
+                "key": values[f"{scope}_KEY"],
+            }
+            for scope in ("REMOVED", "DAILY", "MONTHLY")
+        },
+    }
+
+
+def request_json(url, method, payload=None, bearer=None, basic=None):
+    headers = {"Accept": "application/json"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    if basic:
+        encoded = base64.b64encode((basic[0] + ":" + basic[1]).encode("utf-8")).decode("ascii")
+        headers["Authorization"] = "Basic " + encoded
+    request = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=30) as response:
+            raw = response.read(2_000_001)
+    except HTTPError as error:
+        raise ExpiryError(f"B2 request failed (HTTP {error.code})") from None
+    except (URLError, TimeoutError, OSError) as error:
+        raise ExpiryError(f"B2 request failed ({type(error).__name__})") from None
+    if len(raw) > 2_000_000:
+        raise ExpiryError("B2 response exceeded the 2 MB limit")
+    try:
+        result = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ExpiryError("B2 returned an invalid JSON response") from None
+    if not isinstance(result, dict):
+        raise ExpiryError("B2 returned an unexpected response")
+    return result
+
+
+class B2Client:
+    def __init__(self, credentials, bucket_id, required_prefix, required_capabilities):
+        result = request_json(
+            AUTHORIZE_URL, "GET", basic=(credentials["key_id"], credentials["key"])
+        )
+        try:
+            storage = result["apiInfo"]["storageApi"]
+            allowed = storage["allowed"]
+            buckets = allowed["buckets"]
+            capabilities = allowed["capabilities"]
+            name_prefix = allowed["namePrefix"]
+            token = result["authorizationToken"]
+            api_url = storage["apiUrl"]
+        except (KeyError, TypeError):
+            raise ExpiryError("B2 authorization response is missing required fields") from None
+        if not isinstance(buckets, list) or not isinstance(capabilities, list):
+            raise ExpiryError("B2 authorization response has invalid key restrictions")
+        if any(not isinstance(capability, str) for capability in capabilities):
+            raise ExpiryError("B2 authorization response has invalid capabilities")
+        if any(
+            not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
+            for entry in buckets
+        ):
+            raise ExpiryError("B2 authorization response has invalid bucket restrictions")
+        caps = set(capabilities)
+        if not isinstance(api_url, str) or not api_url:
+            raise ExpiryError("B2 returned an invalid API URL")
+        parsed = urlparse(api_url)
+        try:
+            valid_port = parsed.port in (None, 443)
+        except ValueError:
+            valid_port = False
+        valid_host = re.fullmatch(
+            r"api(?:[0-9]+)?\.backblazeb2\.com", parsed.hostname or ""
+        )
+        if (
+            parsed.scheme != "https"
+            or not valid_host
+            or not valid_port
+            or parsed.username
+            or parsed.password
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ExpiryError("B2 returned an invalid API URL")
+        bucket_ids = {entry["id"] for entry in buckets}
+        if bucket_ids != {bucket_id}:
+            raise ExpiryError("B2 key is not restricted to the configured bucket")
+        if caps != set(required_capabilities):
+            raise ExpiryError("B2 key capabilities do not match the required least-privilege scope")
+        if name_prefix != required_prefix:
+            raise ExpiryError("B2 key file prefix does not match the configured scope")
+        if not isinstance(token, str) or not token:
+            raise ExpiryError("B2 authorization response has no token")
+        self.api_url = api_url
+        self.token = token
+        self.bucket_id = bucket_id
+
+    def list_versions(self, prefix):
+        versions = []
+        start_name = start_id = None
+        seen_tokens = set()
+        for _ in range(MAX_PAGES):
+            payload = {"bucketId": self.bucket_id, "prefix": prefix, "maxFileCount": PAGE_SIZE}
+            if start_name is not None:
+                payload["startFileName"] = start_name
+                payload["startFileId"] = start_id
+            result = request_json(
+                self.api_url + "/b2api/v4/b2_list_file_versions",
+                "POST",
+                payload,
+                bearer=self.token,
+            )
+            files = result.get("files")
+            if not isinstance(files, list):
+                raise ExpiryError("B2 versions response has no file list")
+            for entry in files:
+                if not isinstance(entry, dict):
+                    raise ExpiryError("B2 versions response has an invalid file entry")
+                name = entry.get("fileName")
+                file_id = entry.get("fileId")
+                action = entry.get("action")
+                if not isinstance(name, str) or not name.startswith(prefix):
+                    raise ExpiryError("B2 returned an object outside the requested prefix")
+                if entry.get("bucketId") != self.bucket_id:
+                    raise ExpiryError("B2 returned an object from an unexpected bucket")
+                if action not in ("upload", "hide", "start", "folder"):
+                    raise ExpiryError("B2 returned an unsupported file version action")
+                if action != "folder" and (not isinstance(file_id, str) or not file_id):
+                    raise ExpiryError("B2 returned a file version without an ID")
+                versions.append({"file_name": name, "file_id": file_id, "action": action})
+                if len(versions) > MAX_VERSIONS:
+                    raise ExpiryError(f"B2 prefix exceeds the {MAX_VERSIONS}-version safety limit")
+            next_name, next_id = result.get("nextFileName"), result.get("nextFileId")
+            if next_name is None and next_id is None:
+                return versions
+            if not isinstance(next_name, str) or not isinstance(next_id, str) or not next_id:
+                raise ExpiryError("B2 returned an incomplete pagination token")
+            token = (next_name, next_id)
+            if token in seen_tokens:
+                raise ExpiryError("B2 repeated a pagination token")
+            seen_tokens.add(token)
+            start_name, start_id = token
+        raise ExpiryError(f"B2 listing exceeded the {MAX_PAGES}-page safety limit")
+
+    def delete_version(self, entry):
+        request_json(
+            self.api_url + "/b2api/v4/b2_delete_file_version",
+            "POST",
+            {"fileName": entry["file_name"], "fileId": entry["file_id"]},
+            bearer=self.token,
+        )
+
+
+def valid_marker(name, marker_prefix):
+    if not name.startswith(marker_prefix):
+        return None
+    match = MARKER.fullmatch(name[len(marker_prefix) :])
+    if not match:
+        raise ExpiryError("removed/ contains a name that is not an approved deletion marker")
+    stamp = match["stamp"]
+    try:
+        datetime.strptime(stamp[:15], "%Y%m%dT%H%M%S")
+    except ValueError:
+        raise ExpiryError("removed/ contains a marker with an invalid UTC timestamp") from None
+    return match["db"], stamp
+
+
+def candidate_database(name, path_prefix, database, allow_start):
+    file_prefix = path_prefix + "full-" + database + "-"
+    if not name.startswith(file_prefix):
+        return False
+    tail = name[len(file_prefix) :]
+    match = FULL.fullmatch(database + "-" + tail)
+    if not match and allow_start:
+        match = START.fullmatch(database + "-" + tail)
+    if not match:
+        raise ExpiryError("a matching full-backup name is malformed; no files were deleted")
+    try:
+        datetime.strptime(match["stamp"][:15], "%Y%m%dT%H%M%S")
+    except ValueError:
+        raise ExpiryError("a matching full-backup name has an invalid UTC timestamp") from None
+    return True
+
+
+def expire(config, execute=False, client_factory=B2Client):
+    prefix = config["store_prefix"]
+    bucket_id = config["bucket_id"]
+    scopes = {
+        scope: prefix + scope + "/"
+        for scope in ("removed", "daily", "monthly")
+    }
+    result = {
+        "status": "running",
+        "mode": "execute" if execute else "dry-run",
+        "started_at": now_utc(),
+        "markers": [],
+        "candidates": [],
+        "deleted": [],
+        "uncertain_attempts": [],
+    }
+    try:
+        clients = {
+            "removed": client_factory(
+                config["keys"]["removed"], bucket_id, scopes["removed"], {"listFiles"}
+            ),
+            "daily": client_factory(
+                config["keys"]["daily"], bucket_id, scopes["daily"], {"listFiles", "deleteFiles"}
+            ),
+            "monthly": client_factory(
+                config["keys"]["monthly"],
+                bucket_id,
+                scopes["monthly"],
+                {"listFiles", "deleteFiles"},
+            ),
+        }
+        marker_versions = clients["removed"].list_versions(scopes["removed"])
+        marker_map = {}
+        for entry in marker_versions:
+            parsed = valid_marker(entry["file_name"], scopes["removed"])
+            if parsed:
+                if entry["action"] == "folder":
+                    raise ExpiryError("removed/ contains an unexpected folder marker")
+                marker_map.setdefault(parsed[0], set()).add(parsed[1])
+        result["markers"] = [
+            {"database": database, "drop_instants": sorted(instants)}
+            for database, instants in sorted(marker_map.items())
+        ]
+        databases = sorted(marker_map)
+        if databases:
+            for scope in ("daily", "monthly"):
+                versions = clients[scope].list_versions(scopes[scope])
+                for database in databases:
+                    for entry in versions:
+                        if candidate_database(
+                            entry["file_name"],
+                            scopes[scope],
+                            database,
+                            allow_start=(scope == "daily"),
+                        ):
+                            if entry["action"] == "folder":
+                                raise ExpiryError("a matching backup path is a folder, not a file")
+                            result["candidates"].append(
+                                {"database": database, "scope": scope, **entry}
+                            )
+            result["candidates"].sort(
+                key=lambda item: (item["scope"], item["file_name"], item["file_id"])
+            )
+            if execute:
+                for entry in result["candidates"]:
+                    try:
+                        clients[entry["scope"]].delete_version(entry)
+                    except ExpiryError as error:
+                        result["uncertain_attempts"].append(
+                            {
+                                "database": entry["database"],
+                                "scope": entry["scope"],
+                                "file_name": entry["file_name"],
+                                "file_id": entry["file_id"],
+                                "error": str(error),
+                            }
+                        )
+                        raise
+                    result["deleted"].append(
+                        {
+                            "database": entry["database"],
+                            "scope": entry["scope"],
+                            "file_name": entry["file_name"],
+                            "file_id": entry["file_id"],
+                            "action": entry["action"],
+                        }
+                    )
+                for scope in ("daily", "monthly"):
+                    remaining = clients[scope].list_versions(scopes[scope])
+                    for database in databases:
+                        if any(
+                            candidate_database(
+                                entry["file_name"],
+                                scopes[scope],
+                                database,
+                                allow_start=(scope == "daily"),
+                            )
+                            for entry in remaining
+                        ):
+                            raise ExpiryError(
+                                "post-delete verification found a matching backup version"
+                            )
+        result["status"] = "completed"
+    except ExpiryError as error:
+        result["status"] = "failed"
+        result["error"] = str(error)
+    result["completed_at"] = now_utc()
+    result["summary"] = {
+        "agencies": len(result["markers"]),
+        "candidate_versions": len(result["candidates"]),
+        "deleted_versions": len(result["deleted"]),
+        "uncertain_deletes": len(result["uncertain_attempts"]),
+    }
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=DEFAULT_CONFIG)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--execute", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        config = read_config(args.config)
+    except ExpiryError as error:
+        result = {
+            "status": "failed",
+            "mode": "execute" if args.execute else "dry-run",
+            "error": str(error),
+            "deleted": [],
+            "uncertain_attempts": [],
+        }
+        print(json.dumps(result, sort_keys=True))
+        return 2
+    result = expire(config, execute=args.execute)
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["status"] == "completed" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

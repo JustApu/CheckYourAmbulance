@@ -1,0 +1,322 @@
+"""Offline tests for the custodian-side agency backup expiry command (#336)."""
+
+from importlib import util
+from importlib.machinery import SourceFileLoader
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).parents[2] / "deploy" / "backup" / "cya-backup-expire-agency"
+LOADER = SourceFileLoader("cya_backup_expire_agency", str(SCRIPT))
+SPEC = util.spec_from_loader("cya_backup_expire_agency", LOADER)
+EXPIRY = util.module_from_spec(SPEC)
+SPEC.loader.exec_module(EXPIRY)
+
+DB_A = "cyaa" + "a" * 32
+DB_B = "cyaa" + "b" * 32
+SOURCE = "1" * 32
+STAMP = "20261207T010203123456789Z-12345678-1234-1234-1234-123456789abc"
+MARKER = f"prod/removed/{DB_A}--20261207T070809123456Z"
+DAILY_FULL = f"prod/daily/full-{DB_A}-{SOURCE}-{STAMP}.sql.gz.gpg"
+DAILY_START = f"prod/daily/full-{DB_A}-{SOURCE}-{STAMP}.start-mariadb-bin.000005"
+MONTHLY_FULL = f"prod/monthly/full-{DB_A}-{SOURCE}-{STAMP}.sql.gz.gpg"
+OTHER_FULL = f"prod/daily/full-{DB_B}-{SOURCE}-{STAMP}.sql.gz.gpg"
+
+
+def version(name, file_id, action="upload"):
+    return {"file_name": name, "file_id": file_id, "action": action}
+
+
+class FakeB2:
+    def __init__(self, entries, fail_delete=None):
+        self.entries = entries
+        self.deleted = []
+        self.fail_delete = fail_delete
+
+    def list_versions(self, prefix):
+        return [entry.copy() for entry in self.entries if entry["file_name"].startswith(prefix)]
+
+    def delete_version(self, entry):
+        if self.fail_delete and len(self.deleted) == self.fail_delete:
+            raise EXPIRY.ExpiryError("B2 request failed (HTTP 503)")
+        self.deleted.append(entry["file_id"])
+        self.entries[:] = [item for item in self.entries if item["file_id"] != entry["file_id"]]
+
+
+class AgencyBackupExpiryTests(unittest.TestCase):
+    def setUp(self):
+        self.marker_store = [version(MARKER, "marker-1")]
+        self.daily_store = [
+            version(DAILY_FULL, "daily-current"),
+            version(DAILY_FULL, "daily-hidden", "hide"),
+            version(DAILY_START, "daily-start"),
+            version(OTHER_FULL, "other-agency"),
+        ]
+        self.monthly_store = [version(MONTHLY_FULL, "monthly-current")]
+        self.clients = {
+            "prod/removed/": FakeB2(self.marker_store),
+            "prod/daily/": FakeB2(self.daily_store),
+            "prod/monthly/": FakeB2(self.monthly_store),
+        }
+        self.config = {
+            "bucket_id": "syntheticbucketid",
+            "store_prefix": "prod/",
+            "keys": {
+                name: {"key_id": "synthetic-id", "key": "synthetic-key"}
+                for name in ("removed", "daily", "monthly")
+            },
+        }
+
+    def client_factory(self, credentials, bucket_id, prefix, capabilities):
+        self.assertEqual(bucket_id, "syntheticbucketid")
+        self.assertEqual(credentials["key_id"], "synthetic-id")
+        expected = {"listFiles"} if prefix.endswith("removed/") else {"listFiles", "deleteFiles"}
+        self.assertEqual(capabilities, expected)
+        return self.clients[prefix]
+
+    def test_dry_run_lists_only_the_marked_agency_and_never_deletes(self):
+        result = EXPIRY.expire(self.config, client_factory=self.client_factory)
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["mode"], "dry-run")
+        self.assertEqual(result["markers"][0]["database"], DB_A)
+        self.assertEqual(
+            {entry["file_id"] for entry in result["candidates"]},
+            {"daily-current", "daily-hidden", "daily-start", "monthly-current"},
+        )
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+        self.assertEqual(self.clients["prod/monthly/"].deleted, [])
+        self.assertIn("other-agency", {x["file_id"] for x in self.daily_store})
+
+    def test_execute_deletes_every_version_and_start_marker_then_verifies(self):
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["summary"]["deleted_versions"], 4)
+        self.assertEqual(
+            {item["file_id"] for item in result["deleted"]},
+            {"daily-current", "daily-hidden", "daily-start", "monthly-current"},
+        )
+        self.assertEqual([x["file_id"] for x in self.marker_store], ["marker-1"])
+        self.assertEqual([x["file_id"] for x in self.daily_store], ["other-agency"])
+        self.assertEqual(self.monthly_store, [])
+
+    def test_partial_failure_returns_a_receipt_and_a_second_run_finishes(self):
+        self.clients["prod/daily/"].fail_delete = 1
+        failed = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["summary"]["deleted_versions"], 1)
+        self.assertEqual(len(failed["deleted"]), 1)
+        self.assertEqual(failed["summary"]["uncertain_deletes"], 1)
+        self.assertEqual(failed["uncertain_attempts"][0]["error"], "B2 request failed (HTTP 503)")
+
+        self.clients["prod/daily/"].fail_delete = None
+        retried = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(retried["status"], "completed")
+        self.assertEqual(retried["summary"]["deleted_versions"], 3)
+
+    def test_malformed_marker_fails_before_any_backup_deletion(self):
+        self.marker_store.append(
+            version("prod/removed/not-a-database--20261207T070809123456Z", "bad")
+        )
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["deleted"], [])
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+
+    def test_invalid_marker_timestamp_fails_before_any_backup_deletion(self):
+        self.marker_store[0]["file_name"] = f"prod/removed/{DB_A}--20260231T070809123456Z"
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["deleted"], [])
+
+    def test_malformed_matching_backup_name_fails_before_any_deletion(self):
+        self.daily_store.append(
+            version(f"prod/daily/full-{DB_A}-not-a-full.sql.gz.gpg", "bad-full")
+        )
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["deleted"], [])
+
+    def test_config_is_data_not_executable_shell_and_rejects_duplicate_entries(self):
+        contents = [
+            "BUCKET_ID=syntheticbucketid",
+            "STORE_PREFIX=prod/",
+            "REMOVED_KEY_ID=synthetic-id",
+            "REMOVED_KEY=synthetic-key",
+            "DAILY_KEY_ID=synthetic-id",
+            "DAILY_KEY=synthetic-key",
+            "MONTHLY_KEY_ID=synthetic-id",
+            "MONTHLY_KEY=synthetic-key",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "expiry.conf"
+            path.write_text("\n".join(contents) + "\n", encoding="utf-8")
+            path.chmod(0o600)
+            config = EXPIRY.read_config(str(path))
+            self.assertEqual(config["store_prefix"], "prod/")
+            path.write_text("BUCKET_ID=first\nBUCKET_ID=second\n", encoding="utf-8")
+            path.chmod(0o600)
+            with self.assertRaises(EXPIRY.ExpiryError):
+                EXPIRY.read_config(str(path))
+            if EXPIRY.os.name != "nt":
+                path.write_text("BUCKET_ID=syntheticbucketid\n", encoding="utf-8")
+                path.chmod(0o640)
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "mode 0600"):
+                    EXPIRY.read_config(str(path))
+                path.chmod(0o600)
+                link = Path(directory) / "expiry-link.conf"
+                link.symlink_to(path)
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "safely open config"):
+                    EXPIRY.read_config(str(link))
+
+    def test_native_api_key_must_have_exact_prefix_and_capability_scope(self):
+        auth = {
+            "authorizationToken": "synthetic-token",
+            "apiInfo": {
+                "storageApi": {
+                    "apiUrl": "https://api001.backblazeb2.com",
+                    "allowed": {
+                        "buckets": [{"id": "syntheticbucketid", "name": "synthetic"}],
+                        "capabilities": ["listFiles", "deleteFiles", "readFiles"],
+                        "namePrefix": "prod/daily/",
+                    },
+                }
+            },
+        }
+        original = EXPIRY.request_json
+        try:
+            EXPIRY.request_json = lambda *args, **kwargs: auth
+            with self.assertRaises(EXPIRY.ExpiryError):
+                EXPIRY.B2Client(
+                    {"key_id": "id", "key": "secret"},
+                    "syntheticbucketid",
+                    "prod/daily/",
+                    {"listFiles", "deleteFiles"},
+                )
+        finally:
+            EXPIRY.request_json = original
+        auth["apiInfo"]["storageApi"]["apiUrl"] = (
+            "https://api001.backblazeb2.com.attacker.invalid"
+        )
+        auth["apiInfo"]["storageApi"]["allowed"]["capabilities"] = [
+            "listFiles",
+            "deleteFiles",
+        ]
+        try:
+            EXPIRY.request_json = lambda *args, **kwargs: auth
+            with self.assertRaisesRegex(EXPIRY.ExpiryError, "invalid API URL"):
+                EXPIRY.B2Client(
+                    {"key_id": "id", "key": "secret"},
+                    "syntheticbucketid",
+                    "prod/daily/",
+                    {"listFiles", "deleteFiles"},
+                )
+        finally:
+            EXPIRY.request_json = original
+
+    def test_native_api_uses_scoped_authorization_and_deletes_one_listed_version(self):
+        auth = {
+            "authorizationToken": "synthetic-token",
+            "apiInfo": {
+                "storageApi": {
+                    "apiUrl": "https://api001.backblazeb2.com",
+                    "allowed": {
+                        "buckets": [{"id": "syntheticbucketid", "name": "synthetic"}],
+                        "capabilities": ["listFiles", "deleteFiles"],
+                        "namePrefix": "prod/daily/",
+                    },
+                }
+            },
+        }
+        calls = []
+
+        def request(url, method, payload=None, bearer=None, basic=None):
+            calls.append((url, method, payload, bearer, basic))
+            return auth if url == EXPIRY.AUTHORIZE_URL else {"fileId": "version-1"}
+
+        original = EXPIRY.request_json
+        try:
+            EXPIRY.request_json = request
+            client = EXPIRY.B2Client(
+                {"key_id": "synthetic-id", "key": "synthetic-key"},
+                "syntheticbucketid",
+                "prod/daily/",
+                {"listFiles", "deleteFiles"},
+            )
+            file = version(DAILY_FULL, "version-1")
+            client.delete_version(file)
+        finally:
+            EXPIRY.request_json = original
+        self.assertEqual(calls[0][4], ("synthetic-id", "synthetic-key"))
+        self.assertEqual(
+            calls[1][0], "https://api001.backblazeb2.com/b2api/v4/b2_delete_file_version"
+        )
+        self.assertEqual(calls[1][2], {"fileName": DAILY_FULL, "fileId": "version-1"})
+        self.assertEqual(calls[1][3], "synthetic-token")
+
+    def test_page_listing_follows_the_native_api_cursor(self):
+        client = object.__new__(EXPIRY.B2Client)
+        client.api_url = "https://api001.backblazeb2.com"
+        client.token = "synthetic-token"
+        client.bucket_id = "syntheticbucketid"
+        first = {
+            "files": [
+                {
+                    "fileName": "prod/daily/first",
+                    "fileId": "one",
+                    "action": "upload",
+                    "bucketId": "syntheticbucketid",
+                }
+            ],
+            "nextFileName": "prod/daily/next",
+            "nextFileId": "two",
+        }
+        last = {
+            "files": [
+                {
+                    "fileName": "prod/daily/next",
+                    "fileId": "two",
+                    "action": "upload",
+                    "bucketId": "syntheticbucketid",
+                }
+            ],
+            "nextFileName": None,
+            "nextFileId": None,
+        }
+        responses = iter((first, last))
+        calls = []
+        original = EXPIRY.request_json
+        try:
+            EXPIRY.request_json = (
+                lambda *args, **kwargs: calls.append((args, kwargs)) or next(responses)
+            )
+            found = client.list_versions("prod/daily/")
+        finally:
+            EXPIRY.request_json = original
+        self.assertEqual([entry["file_id"] for entry in found], ["one", "two"])
+        self.assertEqual(calls[1][0][2]["startFileName"], "prod/daily/next")
+        self.assertEqual(calls[1][0][2]["startFileId"], "two")
+
+    def test_page_listing_rejects_repeated_tokens(self):
+        client = object.__new__(EXPIRY.B2Client)
+        client.api_url = "https://api001.backblazeb2.com"
+        client.token = "synthetic-token"
+        client.bucket_id = "syntheticbucketid"
+        response = {
+            "files": [],
+            "nextFileName": "prod/daily/next",
+            "nextFileId": "same-token",
+        }
+        original = EXPIRY.request_json
+        try:
+            EXPIRY.request_json = lambda *args, **kwargs: response
+            with self.assertRaisesRegex(EXPIRY.ExpiryError, "repeated a pagination token"):
+                client.list_versions("prod/daily/")
+        finally:
+            EXPIRY.request_json = original
+
+
+if __name__ == "__main__":
+    unittest.main()
