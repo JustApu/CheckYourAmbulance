@@ -105,13 +105,18 @@ def _request_digest(email, reason, actor):
     )
 
 
-def _apply_in_agency(agency_id, email, reason, operation_id, *, actor, dry_run, reserve):
+def _apply_in_agency(
+    agency_id, email, reason, operation_id, *, actor, dry_run, reserve, check_new_request
+):
     """The agency's part, in the selected agency database; returns Recovery.
 
     reserve(recovery) records the routing event in the caller's open routing transaction. It runs
     inside this agency transaction before any agency write, so an operation id that the routing
     log already holds for another request refuses here and the agency transaction rolls back
     (Codex, PR #454 comment 7470576305).
+
+    check_new_request() runs only when the agency has no receipt for this operation: a retry of a
+    committed request replays it, whatever has changed since.
     """
     from cya.accounts.models import User
     from cya.authorization.backend import load_state
@@ -145,6 +150,7 @@ def _apply_in_agency(agency_id, email, reason, operation_id, *, actor, dry_run, 
             if not dry_run:
                 reserve(recovery)
             return recovery
+        check_new_request()
         matches = list(
             User.objects.annotate(lower_email=Lower("email"))
             .filter(organization_id=agency_id, lower_email=email.lower())
@@ -233,7 +239,6 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
     reason = clean_reason(reason)
     if not reason or len(reason) > MAX_REASON:
         raise RecoveryRefused("invalid_reason")
-    _check_actor(actor)
     agency = (
         Agency.objects.using(ROUTING_ALIAS)
         .filter(pk=agency_id, state=Agency.ACTIVE)
@@ -247,30 +252,30 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
     except (names.InvalidDatabaseName, ValueError):
         raise RecoveryRefused("agency_unavailable") from None
     domain = email_domain(email)
-    if (
-        domain is None
-        or not AgencyDomain.objects.using(ROUTING_ALIAS)
-        .filter(agency_id=agency_id, domain=domain, verified_at__isnull=False)
-        .exists()
-    ):
+    if domain is None:
         raise RecoveryRefused("domain_not_verified")
     with request_lease(agency_id) as live:
         if live is None or live[0]:
             raise RecoveryRefused("agency_unavailable")
         maintenance, generation = live
-        # Held until the routing event commits, so the administrator cannot be deactivated
-        # between the agency's write and its routing record.
-        _check_actor(actor, lock=True)
-        # Checked again under a row lock that this routing transaction holds until it commits:
-        # removing the domain locks the same row, so it waits for the recovery or finds it done
-        # (Codex, PR #454 comment 7470604478).
-        if (
-            not AgencyDomain.objects.using(ROUTING_ALIAS)
-            .select_for_update()
-            .filter(agency_id=agency_id, domain=domain, verified_at__isnull=False)
-            .exists()
-        ):
-            raise RecoveryRefused("domain_not_verified")
+
+        def check_new_request():
+            # Only a new request runs these. A retry of one the agency already committed replays
+            # it, so a routing record lost at commit is restored even if the domain was removed
+            # or the administrator deactivated since (Codex, PR #454 comment 7471587917).
+            #
+            # Both row locks are held by this routing transaction until it commits: the
+            # administrator cannot be deactivated, nor the domain removed, between the agency's
+            # write and its routing record; removing the domain waits for the recovery or finds
+            # it done (Codex, PR #454 comment 7470604478).
+            _check_actor(actor, lock=True)
+            if (
+                not AgencyDomain.objects.using(ROUTING_ALIAS)
+                .select_for_update()
+                .filter(agency_id=agency_id, domain=domain, verified_at__isnull=False)
+                .exists()
+            ):
+                raise RecoveryRefused("domain_not_verified")
 
         def reserve(recovery):
             # The routing event's insert holds the operation id's unique key in this routing
@@ -310,5 +315,6 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
                 actor=actor,
                 dry_run=dry_run,
                 reserve=reserve,
+                check_new_request=check_new_request,
             )
     return recovery

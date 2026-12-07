@@ -240,19 +240,69 @@ class RecoveryServiceTests(RecoveryCase):
         self.assertEqual(self.writes(), before)
         self.assertFalse(User.objects.filter(email=EMAIL).exists())
 
-    def test_a_domain_removed_after_the_first_check_is_refused(self):
-        real_check = recovery._check_actor
+    def lose_routing_commit(self, operation_id):
+        """Recover, with the routing transaction rolling back after the agency committed."""
+        real_lease = recovery.request_lease
 
-        def remove_then_check(actor, *, lock=False):
-            if not lock:
-                domains.remove_domain(
-                    str(self.domain.pk), actor_id=str(self.admin.pk), operation_id=new_id()
-                )
-            return real_check(actor, lock=lock)
+        @contextmanager
+        def lease_lost_at_commit(agency_id):
+            with real_lease(agency_id) as live:
+                yield live
+                raise DatabaseError("routing commit lost")
+
+        with (
+            mock.patch.object(recovery, "request_lease", lease_lost_at_commit),
+            self.assertRaises(DatabaseError),
+        ):
+            self.recover(operation_id=operation_id)
+        self.assertEqual(RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(), 0)
+        return User.objects.get(email=EMAIL)
+
+    def assert_restored(self, operation_id, user):
+        again = self.recover(operation_id=operation_id)
+        self.assertTrue(again.replayed)
+        self.assertEqual(again.user_id, str(user.pk))
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(str(event.operation_id), operation_id)
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+        self.assertEqual(
+            CommandReceipt.objects.filter(command_type="RECOVER_ADMINISTRATOR").count(), 1
+        )
+
+    def test_a_lost_routing_record_is_restored_after_the_domain_is_removed(self):
+        operation_id = new_id()
+        user = self.lose_routing_commit(operation_id)
+        domains.remove_domain(
+            str(self.domain.pk), actor_id=str(make_admin().pk), operation_id=new_id()
+        )
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "domain_not_verified"):
+            self.recover()
+        self.assert_restored(operation_id, user)
+
+    def test_a_lost_routing_record_is_restored_after_the_administrator_is_deactivated(self):
+        operation_id = new_id()
+        user = self.lose_routing_commit(operation_id)
+        self.admin.active = False
+        self.admin.deactivated_at = timezone.now()
+        self.admin.save(using=ROUTING_ALIAS)
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "system_admin_actor_inactive"):
+            self.recover()
+        self.assert_restored(operation_id, user)
+
+    def test_a_domain_removed_before_the_lease_is_refused(self):
+        real_lease = recovery.request_lease
+
+        @contextmanager
+        def remove_then_lease(agency_id):
+            domains.remove_domain(
+                str(self.domain.pk), actor_id=str(self.admin.pk), operation_id=new_id()
+            )
+            with real_lease(agency_id) as live:
+                yield live
 
         before = self.writes()
         with (
-            mock.patch.object(recovery, "_check_actor", remove_then_check),
+            mock.patch.object(recovery, "request_lease", remove_then_lease),
             self.assertRaisesMessage(recovery.RecoveryRefused, "domain_not_verified"),
         ):
             self.recover()
@@ -266,6 +316,10 @@ class RecoveryServiceTests(RecoveryCase):
 
         inside, finished = threading.Event(), {}
         real_append = audit_repository.append_receipt
+        # A different system administrator removes the domain, so the two paths share no
+        # administrator row lock: only the AgencyDomain row lock orders them (Codex, PR #454
+        # comment 7471533384).
+        remover = make_admin()
 
         def slow_append(**kwargs):
             inside.set()
@@ -276,7 +330,7 @@ class RecoveryServiceTests(RecoveryCase):
             try:
                 inside.wait(10)
                 domains.remove_domain(
-                    str(self.domain.pk), actor_id=str(self.admin.pk), operation_id=new_id()
+                    str(self.domain.pk), actor_id=str(remover.pk), operation_id=new_id()
                 )
                 finished["removed"] = time.monotonic()
             finally:
