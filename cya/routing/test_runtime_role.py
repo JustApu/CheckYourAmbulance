@@ -488,7 +488,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
 
         from django.utils import timezone
 
-        from cya.routing import offboarding
+        from cya.routing import audit_delivery, offboarding
         from cya.routing.audit import RoutingActor, record_change
         from cya.routing.models import AgencyOffboarding, RoutingAuditEvent, RoutingAuditOutbox
         from cya.routing.test_domains import make_admin
@@ -531,6 +531,14 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 ):
                     with self.subTest(statement=statement), self.assertRaises(OperationalError):
                         cursor.execute(statement, [operation_id])
+            # The forged event is queued for the agency's audit log on the normal delivery
+            # path, read here by the runtime login as the delivery job reads it.
+            queued = audit_delivery.pending(self.agency_id, 10)
+            self.assertIn(operation_id, [str(row.event.operation_id) for row in queued])
+            self.assertIn(
+                self.agency_id,
+                [str(agency) for agency, _ in audit_delivery.agencies_with_pending()],
+            )
         event = RoutingAuditEvent.objects.get(operation_id=operation_id)
         self.assertEqual(event.action, offboarding.START_ACTION)
         self.assertTrue(RoutingAuditOutbox.objects.filter(event=event).exists())
