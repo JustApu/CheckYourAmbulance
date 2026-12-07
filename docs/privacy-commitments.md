@@ -37,7 +37,7 @@ The SPEC forbids patient-identifying data (§1.3, §16.5; NOT-4 for email bodies
 | Readings (`inspections/readings_form.html`) | correction reason |
 | Operations panel and vehicle status (`operations/panel.html`, `operations/vehicle.html`) | explanations, reason |
 | Checklist and requirement administration (`operations/admin_template_item.html`, `operations/admin_item_requirements.html`, `kits/admin_definition_content.html`) | item instructions |
-| Outgoing mail (`notifications/mail_relay.html`) | operator and deputy addresses (operational contacts, not free text) |
+| Server mail, system-administration console (`routing/server_mail.html`; #445) | operator and deputy addresses (operational contacts, not free text) |
 
 **Every other input and output path** (audited 2026-11-30):
 

@@ -1,13 +1,14 @@
-"""Write the host copy of the outgoing-mail relay for the host alerts (SPEC DEP-13, issue #8).
+"""Write the host copy of the server relay for the host alerts (SPEC 13.0.0 DEP-13; #8, #445).
 
-Run as root by cya-mail-relay-export.timer (at least hourly) and after each change. The file is
-written mode 0600 through a temporary file in the same directory and an atomic rename, so the host
-alerts always read either the previous good copy or the new one, never a partial file. On any
-failure the previous copy is left in place and the command exits nonzero, which the timer's
-failure hook alerts on.
+Run as root by cya-mail-relay-export.timer (at least hourly) and after each change. It reads only
+the routing database: the server relay and alert recipients that system administrators set in the
+system-administration console (cya.routing.server_relay). No agency database is read, so
+suspending, closing or moving an agency never changes the host copy.
 
-The agency designated for host alerts supplies the relay. The command prints only the revision
-written, never the settings.
+The file is written mode 0600 through a temporary file in the same directory and an atomic rename,
+so the host alerts always read either the previous good copy or the new one, never a partial file.
+On any failure the previous copy is left in place and the command exits nonzero, which the
+timer's failure hook alerts on. The command prints only the revision written, never the settings.
 """
 
 import os
@@ -15,54 +16,25 @@ import tempfile
 
 from django.core.management.base import BaseCommand, CommandError
 
-from cya.notifications.models import MailRelay
 from cya.notifications.relay import SendFailure, host_copy
-from cya.routing.context import ROUTING_ALIAS, use_agency
-from cya.routing.models import Agency, HostAlertRelayAgency
-from cya.routing.schema import SchemaBehind, require_current_schema
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import ServerRelay
 
 
 class Command(BaseCommand):
-    help = "Write the outgoing-mail relay host copy (root-owned, mode 0600) for host alerts."
+    help = "Write the server relay host copy (root-owned, mode 0600) for host alerts."
 
     def add_arguments(self, parser):
-        parser.add_argument(
-            "--organization", help="Deprecated check against the routing selection."
-        )
         parser.add_argument("--output", required=True)
 
-    def handle(self, *args, output, organization=None, **options):
-        selection = (
-            HostAlertRelayAgency.objects.using(ROUTING_ALIAS)
-            .select_related("agency")
-            .filter(pk=1)
-            .first()
-        )
-        if selection is None:
-            raise CommandError("no host-alert relay organization is designated; nothing written")
-        agency = selection.agency
-        agency_id = str(agency.pk)
-        if organization is not None and organization != agency_id:
+    def handle(self, *args, output, **options):
+        relay = ServerRelay.objects.using(ROUTING_ALIAS).filter(pk=1).first()
+        if relay is None:
             raise CommandError(
-                "--organization does not match the routing selection; nothing written"
+                "no server relay is set in the system-administration console; nothing written"
             )
-        if agency.state != Agency.ACTIVE:
-            raise CommandError("the designated organization is not active; nothing written")
         try:
-            with use_agency(agency_id, agency.database_name):
-                require_current_schema(agency_id, agency.maintenance, agency.schema_generation)
-                relay = MailRelay.objects.filter(organization_id=agency_id).first()
-                if relay is None:
-                    raise CommandError(
-                        "no relay is configured for the designated organization; nothing written"
-                    )
-                document = host_copy(relay, agency_id)
-                revision = relay.revision
-        except SchemaBehind:
-            raise CommandError(
-                "the designated organization is in maintenance or behind schema; "
-                "the previous host copy is unchanged"
-            ) from None
+            document = host_copy(relay)
         except SendFailure:
             raise CommandError(
                 "the relay password cannot be decrypted (CYA_MAIL_RELAY_KEY missing or wrong); "
@@ -83,4 +55,4 @@ class Command(BaseCommand):
             except FileNotFoundError:
                 pass
             raise
-        self.stdout.write(f"mail relay host copy written: revision {revision}")
+        self.stdout.write(f"mail relay host copy written: revision {relay.revision}")
