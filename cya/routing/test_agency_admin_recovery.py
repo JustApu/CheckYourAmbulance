@@ -6,10 +6,13 @@ change.
 """
 
 import io
+import threading
+import time
+from contextlib import contextmanager
 from unittest import mock
 
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError
+from django.db import DatabaseError, connections
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -22,7 +25,7 @@ from cya.authorization.policy import Role
 from cya.authorization.roles import grant_initial_crew
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.routing import agency_admin_recovery as recovery
-from cya.routing import names
+from cya.routing import domains, names
 from cya.routing.audit import RoutingActor
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
@@ -50,7 +53,7 @@ class RecoveryCase(RoutingAuditCleanup, TransactionTestCase):
             database_name=names.database_name(TEST_AGENCY_ID),
             applied_migrations=[list(pair) for pair in sorted(code_migrations())],
         )
-        AgencyDomain.objects.using(ROUTING_ALIAS).create(
+        self.domain = AgencyDomain.objects.using(ROUTING_ALIAS).create(
             id=new_id(),
             agency=self.agency,
             domain="ems.example.test",
@@ -170,8 +173,17 @@ class RecoveryServiceTests(RecoveryCase):
 
     def test_a_retry_after_the_routing_record_failed_records_it_once(self):
         operation_id = new_id()
+        real_lease = recovery.request_lease
+
+        @contextmanager
+        def lease_lost_at_commit(agency_id):
+            # The agency has committed; the routing transaction then rolls back.
+            with real_lease(agency_id) as live:
+                yield live
+                raise DatabaseError("routing commit lost")
+
         with (
-            mock.patch.object(recovery, "record_change", side_effect=DatabaseError("lost")),
+            mock.patch.object(recovery, "request_lease", lease_lost_at_commit),
             self.assertRaises(DatabaseError),
         ):
             self.recover(operation_id=operation_id)
@@ -202,6 +214,75 @@ class RecoveryServiceTests(RecoveryCase):
         with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
             self.recover(operation_id=operation_id, actor=RoutingActor.system_admin(str(other.pk)))
         self.assertEqual(self.writes(), before)
+
+    def test_an_operation_id_held_by_another_routing_request_writes_nothing(self):
+        operation_id = new_id()
+        domains.add_domain(
+            "other.example.test",
+            agency_id=TEST_AGENCY_ID,
+            actor_id=str(self.admin.pk),
+            operation_id=operation_id,
+        )
+        before = self.writes()
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
+            self.recover(operation_id=operation_id)
+        self.assertEqual(self.writes(), before)
+        self.assertFalse(User.objects.filter(email=EMAIL).exists())
+
+    def test_a_domain_removed_after_the_first_check_is_refused(self):
+        real_check = recovery._check_actor
+
+        def remove_then_check(actor, *, lock=False):
+            if not lock:
+                domains.remove_domain(
+                    str(self.domain.pk), actor_id=str(self.admin.pk), operation_id=new_id()
+                )
+            return real_check(actor, lock=lock)
+
+        before = self.writes()
+        with (
+            mock.patch.object(recovery, "_check_actor", remove_then_check),
+            self.assertRaisesMessage(recovery.RecoveryRefused, "domain_not_verified"),
+        ):
+            self.recover()
+        # Only the removal's own routing event and outbox row were written.
+        after = self.writes()
+        self.assertEqual(after[:4], before[:4])
+        self.assertEqual(after[4:], (before[4] + 1, before[5] + 1))
+
+    def test_removing_the_domain_waits_for_a_recovery_in_progress(self):
+        from cya.core import audit_repository
+
+        inside, finished = threading.Event(), {}
+        real_append = audit_repository.append_receipt
+
+        def slow_append(**kwargs):
+            inside.set()
+            time.sleep(1.0)
+            return real_append(**kwargs)
+
+        def remove():
+            try:
+                inside.wait(10)
+                domains.remove_domain(
+                    str(self.domain.pk), actor_id=str(self.admin.pk), operation_id=new_id()
+                )
+                finished["removed"] = time.monotonic()
+            finally:
+                connections.close_all()
+
+        thread = threading.Thread(target=remove)
+        thread.start()
+        with mock.patch("cya.core.audit_repository.append_receipt", slow_append):
+            result = self.recover()
+        done = time.monotonic()
+        thread.join(15)
+        self.assertTrue(result.created)
+        self.assertIn("removed", finished)
+        self.assertGreaterEqual(finished["removed"], done - 0.05)
+        self.assertFalse(
+            AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=self.domain.pk).exists()
+        )
 
     def test_refusals_change_nothing(self):
         self.crew("both@ems.example.test")

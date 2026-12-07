@@ -15,12 +15,16 @@ The email must be on a domain verified for the agency. Then:
 - it already is an Administrator, only inactive accounts have it, or several active accounts do:
   refused, changing nothing.
 
-Order and retries. The agency's write commits first, in one transaction: a RECOVER_ADMINISTRATOR
-receipt whose deterministic operation id comes from the request's operation id, the role grants it
-links, and its agency audit row. The routing event follows, with its outbox row. A retry with the
-same operation id finds the receipt, checks that it is the same request, changes nothing more in
-the agency, and records the routing event if an earlier attempt failed before it. Both steps run
-under the agency's TEN-11 request lease, so a migration or restore fence refuses them.
+Order and retries. Both steps run under the agency's TEN-11 request lease, whose routing
+transaction stays open throughout, so a migration or restore fence refuses them.
+1. Inside the agency's transaction, before any agency write, the routing event and its outbox row
+   are inserted in the lease's routing transaction. That reserves the operation id: one the routing
+   log already holds for another request is refused there, and nothing is written in the agency.
+2. The agency's writes follow in that transaction: a RECOVER_ADMINISTRATOR receipt whose
+   deterministic operation id comes from the request's operation id, the role grants it links, and
+   its agency audit row. The agency commits, then the routing transaction.
+A retry with the same operation id finds the receipt, checks that it is the same request, changes
+nothing more in the agency, and records the routing event if the routing commit failed before.
 """
 
 import json
@@ -91,8 +95,14 @@ def _request_digest(email, reason):
     return digest({"command": COMMAND_TYPE, "email": email.lower(), "reason": reason})
 
 
-def _apply_in_agency(agency_id, email, reason, operation_id, *, dry_run):
-    """The agency's part, in the selected agency database; returns Recovery."""
+def _apply_in_agency(agency_id, email, reason, operation_id, *, dry_run, reserve):
+    """The agency's part, in the selected agency database; returns Recovery.
+
+    reserve(recovery) records the routing event in the caller's open routing transaction. It runs
+    inside this agency transaction before any agency write, so an operation id that the routing
+    log already holds for another request refuses here and the agency transaction rolls back
+    (Codex, PR #454 comment 7470576305).
+    """
     from cya.accounts.models import User
     from cya.authorization.backend import load_state
     from cya.authorization.lifecycle import RoleChange, plan_initial_crew
@@ -121,7 +131,10 @@ def _apply_in_agency(agency_id, email, reason, operation_id, *, dry_run):
             if earlier.request_digest != request_digest or earlier.command_type != COMMAND_TYPE:
                 raise RecoveryRefused("operation_id_conflict")
             body = earlier.response_body
-            return Recovery(agency_id, body["user_id"], bool(body["created"]), replayed=True)
+            recovery = Recovery(agency_id, body["user_id"], bool(body["created"]), replayed=True)
+            if not dry_run:
+                reserve(recovery)
+            return recovery
         matches = list(
             User.objects.annotate(lower_email=Lower("email"))
             .filter(organization_id=agency_id, lower_email=email.lower())
@@ -140,6 +153,7 @@ def _apply_in_agency(agency_id, email, reason, operation_id, *, dry_run):
         if dry_run:
             return Recovery(agency_id, None if created else str(target.pk), created, dry_run=True)
         user_id = new_id() if created else str(target.pk)
+        reserve(Recovery(agency_id, user_id, created))
         correlation_id = new_id()
         receipt = append_receipt(
             organization=organization,
@@ -237,30 +251,48 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
         # Held until the routing event commits, so the administrator cannot be deactivated
         # between the agency's write and its routing record.
         _check_actor(actor, lock=True)
+        # Checked again under a row lock that this routing transaction holds until it commits:
+        # removing the domain locks the same row, so it waits for the recovery or finds it done
+        # (Codex, PR #454 comment 7470604478).
+        if (
+            not AgencyDomain.objects.using(ROUTING_ALIAS)
+            .select_for_update()
+            .filter(agency_id=agency_id, domain=domain, verified_at__isnull=False)
+            .exists()
+        ):
+            raise RecoveryRefused("domain_not_verified")
+
+        def reserve(recovery):
+            # The routing event's insert holds the operation id's unique key in this routing
+            # transaction (the lease's), which commits only after the agency's transaction. A
+            # conflicting id raises before any agency write. If the routing commit itself fails
+            # after the agency committed, a retry with the same id finds the agency's receipt and
+            # records the event then.
+            try:
+                with transaction.atomic(using=ROUTING_ALIAS):
+                    record_change(
+                        operation_id=operation_id,
+                        actor=actor,
+                        action=ACTION,
+                        target=("agency_user", recovery.user_id),
+                        prior=None,
+                        new={
+                            "user_id": recovery.user_id,
+                            "created": recovery.created,
+                            "role": "ADMINISTRATOR",
+                            "reason": reason,
+                        },
+                        agency=agency_id,
+                    )
+            except OperationConflict:
+                raise RecoveryRefused("operation_id_conflict") from None
+
         with use_agency(agency_id, agency.database_name):
             try:
                 require_current_schema(agency_id, maintenance, generation)
             except SchemaBehind:
                 raise RecoveryRefused("agency_unavailable") from None
-            recovery = _apply_in_agency(agency_id, email, reason, operation_id, dry_run=dry_run)
-        if dry_run:
-            return recovery
-        try:
-            with transaction.atomic(using=ROUTING_ALIAS):
-                record_change(
-                    operation_id=operation_id,
-                    actor=actor,
-                    action=ACTION,
-                    target=("agency_user", recovery.user_id),
-                    prior=None,
-                    new={
-                        "user_id": recovery.user_id,
-                        "created": recovery.created,
-                        "role": "ADMINISTRATOR",
-                        "reason": reason,
-                    },
-                    agency=agency_id,
-                )
-        except OperationConflict:
-            raise RecoveryRefused("operation_id_conflict") from None
+            recovery = _apply_in_agency(
+                agency_id, email, reason, operation_id, dry_run=dry_run, reserve=reserve
+            )
     return recovery
