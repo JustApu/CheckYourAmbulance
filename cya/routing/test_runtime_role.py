@@ -20,7 +20,7 @@ from unittest import mock, skipUnless
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
+from django.db import DEFAULT_DB_ALIAS, OperationalError, connections, transaction
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 
@@ -452,8 +452,12 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
     def test_runtime_starts_and_cancels_offboarding_through_the_records(self):
         from cya.routing import offboarding
         from cya.routing.test_domains import make_admin
+        from cya.routing.tests import truncate_routing_audit
 
         admin = make_admin()
+        # Cleanups run last-in first-out: the append-only rows go before the agency row and the
+        # flush, both of which they would otherwise block.
+        self.addCleanup(truncate_routing_audit)
         self.grant_routing()
         with self.routing_as_runtime():
             offboarding.start_offboarding(
@@ -470,6 +474,66 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                 reason="The agency renewed its subscription.",
             )
             self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.ACTIVE)
+
+    def test_a_forged_start_moves_the_state_only_with_evidence_it_cannot_remove(self):
+        """The documented limit (Codex, PR #460 comment 7491222110).
+
+        The runtime writes audit rows for every audited action, so the database cannot tell a
+        compromised runtime from the service: skipping start_offboarding and writing the event,
+        outbox copy and record itself is accepted. What the triggers guarantee is that the state
+        never moves without that event and outbox copy, which the runtime can neither change nor
+        delete.
+        """
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from cya.routing import offboarding
+        from cya.routing.audit import RoutingActor, record_change
+        from cya.routing.models import AgencyOffboarding, RoutingAuditEvent, RoutingAuditOutbox
+        from cya.routing.test_domains import make_admin
+        from cya.routing.tests import truncate_routing_audit
+
+        admin = make_admin()
+        self.addCleanup(truncate_routing_audit)
+        self.grant_routing()
+        operation_id = str(uuid.uuid4())
+        with self.routing_as_runtime() as wrapper:
+            now = timezone.now()
+            record = AgencyOffboarding(
+                agency_id=self.agency_id,
+                administrator=admin,
+                prior_state=Agency.ACTIVE,
+                reason="A forged start, past the service.",
+                started_at=now,
+                drop_due_at=now + timedelta(days=90),
+                operation_id=operation_id,
+            )
+            with transaction.atomic(using=ROUTING_ALIAS):
+                record_change(
+                    operation_id=operation_id,
+                    actor=RoutingActor.system_admin(str(admin.pk)),
+                    action=offboarding.START_ACTION,
+                    target=("agency_offboarding", str(record.pk)),
+                    prior=None,
+                    new={},
+                    apply=lambda: record.save(using=ROUTING_ALIAS),
+                    agency=self.agency_id,
+                )
+            self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.OFFBOARDING)
+            with wrapper.cursor() as cursor:
+                for statement in (
+                    "DELETE FROM routing_audit_event WHERE operation_id = %s",
+                    "UPDATE routing_audit_event SET outcome = 'FAILED' WHERE operation_id = %s",
+                    "DELETE FROM routing_audit_outbox WHERE event_id IN "
+                    "(SELECT id FROM routing_audit_event WHERE operation_id = %s)",
+                    "DELETE FROM routing_agency_offboarding WHERE operation_id = %s",
+                ):
+                    with self.subTest(statement=statement), self.assertRaises(OperationalError):
+                        cursor.execute(statement, [operation_id])
+        event = RoutingAuditEvent.objects.get(operation_id=operation_id)
+        self.assertEqual(event.action, offboarding.START_ACTION)
+        self.assertTrue(RoutingAuditOutbox.objects.filter(event=event).exists())
 
     def test_the_request_lease_needs_only_select(self):
         self.grant_routing()
