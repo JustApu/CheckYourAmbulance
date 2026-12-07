@@ -31,6 +31,8 @@ AUTHORIZE_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account"
 PAGE_SIZE = 1000
 MAX_PAGES = 10000
 MAX_VERSIONS = 100000
+MAX_RECEIPT_ITEMS = 1000
+MAX_RECEIPT_BYTES = 256 * 1024
 DB = r"cyaa[0-9a-f]{32}"
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 STAMP = r"(?P<stamp>\d{8}T\d{15}Z)-" + UUID
@@ -62,7 +64,7 @@ class ReceiptJournal:
             raise ExpiryError("receipt directory must be owned by the running user and mode 0700")
 
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        self.run_id = uuid.uuid4().hex
+        self.run_id = str(uuid.uuid4())
         name = f"agency-expiry-{stamp}-{self.run_id}.jsonl"
         self.path = os.path.join(directory, name)
         descriptor = None
@@ -134,7 +136,12 @@ class ReceiptJournal:
 
 
 def now_utc():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def marker_instant(stamp):
+    moment = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+    return moment.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def read_config(path):
@@ -313,7 +320,12 @@ class B2Client:
                     raise ExpiryError("B2 returned an unsupported file version action")
                 if action != "folder" and (not isinstance(file_id, str) or not file_id):
                     raise ExpiryError("B2 returned a file version without an ID")
-                versions.append({"file_name": name, "file_id": file_id, "action": action})
+                size = entry.get("contentLength")
+                if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                    raise ExpiryError("B2 returned a file version with an invalid size")
+                versions.append(
+                    {"file_name": name, "file_id": file_id, "action": action, "size": size}
+                )
                 if len(versions) > MAX_VERSIONS:
                     raise ExpiryError(f"B2 prefix exceeds the {MAX_VERSIONS}-version safety limit")
             next_name, next_id = result.get("nextFileName"), result.get("nextFileId")
@@ -329,12 +341,14 @@ class B2Client:
         raise ExpiryError(f"B2 listing exceeded the {MAX_PAGES}-page safety limit")
 
     def delete_version(self, entry):
-        request_json(
+        result = request_json(
             self.api_url + "/b2api/v4/b2_delete_file_version",
             "POST",
             {"fileName": entry["file_name"], "fileId": entry["file_id"]},
             bearer=self.token,
         )
+        if result.get("fileName") != entry["file_name"] or result.get("fileId") != entry["file_id"]:
+            raise ExpiryError("B2 delete response did not match the requested version")
 
 
 def valid_marker(name, marker_prefix):
@@ -368,7 +382,14 @@ def candidate_database(name, path_prefix, database, allow_start):
     return True
 
 
-def expire(config, execute=False, client_factory=B2Client, journal=None):
+def expire(
+    config,
+    execute=False,
+    client_factory=B2Client,
+    journal=None,
+    database=None,
+    operator="synthetic-host",
+):
     prefix = config["store_prefix"]
     bucket_id = config["bucket_id"]
     scopes = {scope: prefix + scope + "/" for scope in ("removed", "daily", "monthly")}
@@ -380,6 +401,7 @@ def expire(config, execute=False, client_factory=B2Client, journal=None):
         "candidates": [],
         "deleted": [],
         "uncertain_attempts": [],
+        "remaining": [],
         "receipt_journal": journal.path if journal else None,
     }
 
@@ -413,9 +435,24 @@ def expire(config, execute=False, client_factory=B2Client, journal=None):
             if parsed:
                 if entry["action"] == "folder":
                     raise ExpiryError("removed/ contains an unexpected folder marker")
-                marker_map.setdefault(parsed[0], set()).add(parsed[1])
+                if entry["action"] == "upload":
+                    if entry["size"] != 0:
+                        raise ExpiryError("a removal marker must be an empty object")
+                    marker_map.setdefault(parsed[0], set()).add(parsed[1])
+        if database is not None:
+            if database not in marker_map:
+                raise ExpiryError("no approved removal marker exists for the selected database")
+            marker_map = {database: marker_map[database]}
+        if execute and len(marker_map) != 1:
+            raise ExpiryError("execute mode requires exactly one marked agency per receipt")
+        if any(len(instants) != 1 for instants in marker_map.values()):
+            raise ExpiryError("a database has more than one distinct removal marker")
         result["markers"] = [
-            {"database": database, "drop_instants": sorted(instants)}
+            {
+                "database": database,
+                "drop_instant": marker_instant(next(iter(instants))),
+                "marker": scopes["removed"] + database + "--" + next(iter(instants)),
+            }
             for database, instants in sorted(marker_map.items())
         ]
         databases = sorted(marker_map)
@@ -439,6 +476,12 @@ def expire(config, execute=False, client_factory=B2Client, journal=None):
                 key=lambda item: (item["scope"], item["file_name"], item["file_id"])
             )
             if execute:
+                ensure_receipt_capacity(
+                    result,
+                    config,
+                    operator,
+                    journal.run_id if journal else str(uuid.uuid4()),
+                )
                 for entry in result["candidates"]:
                     fields = {
                         "database": entry["database"],
@@ -446,37 +489,98 @@ def expire(config, execute=False, client_factory=B2Client, journal=None):
                         "file_name": entry["file_name"],
                         "file_id": entry["file_id"],
                         "action": entry["action"],
+                        "size": entry["size"],
                     }
                     record("delete_attempt", fields)
                     try:
                         clients[entry["scope"]].delete_version(entry)
                     except ExpiryError as error:
-                        uncertain = {**fields, "error": str(error)}
+                        uncertain = {
+                            **fields,
+                            "error": str(error),
+                            "error_code": "b2_request_failed",
+                        }
                         result["uncertain_attempts"].append(uncertain)
                         record("delete_uncertain", uncertain)
                         raise
                     result["deleted"].append(fields)
                     record("delete_confirmed", fields)
-                for scope in ("daily", "monthly"):
-                    remaining = clients[scope].list_versions(scopes[scope])
-                    for database in databases:
-                        if any(
-                            candidate_database(
-                                entry["file_name"],
-                                scopes[scope],
-                                database,
-                                allow_start=(scope == "daily"),
-                            )
-                            for entry in remaining
-                        ):
-                            raise ExpiryError(
-                                "post-delete verification found a matching backup version"
-                            )
         result["status"] = "completed"
     except ExpiryError as error:
         result["status"] = "failed"
         result["error"] = str(error)
-    result["completed_at"] = now_utc()
+    if execute and result["markers"]:
+        selected_database = result["markers"][0]["database"]
+        for scope in ("daily", "monthly"):
+            try:
+                remaining_versions = clients[scope].list_versions(scopes[scope])
+            except (ExpiryError, UnboundLocalError) as error:
+                result["status"] = "failed"
+                known_ids = {
+                    item["file_id"] for item in result["deleted"] if item["scope"] == scope
+                }
+                known_ids.update(
+                    item["file_id"]
+                    for item in result["uncertain_attempts"]
+                    if item.get("scope") == scope and item.get("file_id")
+                )
+                for item in result["candidates"]:
+                    if item["scope"] == scope and item["file_id"] not in known_ids:
+                        result["uncertain_attempts"].append(
+                            {
+                                **item,
+                                "error": str(error),
+                                "error_code": "list_failed",
+                            }
+                        )
+                continue
+            remaining_ids = {entry["file_id"] for entry in remaining_versions}
+            for entry in remaining_versions:
+                try:
+                    matches = candidate_database(
+                        entry["file_name"],
+                        scopes[scope],
+                        selected_database,
+                        allow_start=(scope == "daily"),
+                    )
+                except ExpiryError as error:
+                    matches = True
+                    result["status"] = "failed"
+                    result["uncertain_attempts"].append(
+                        {
+                            "database": selected_database,
+                            "scope": scope,
+                            "file_name": entry["file_name"],
+                            "file_id": entry["file_id"],
+                            "error": str(error),
+                            "error_code": "malformed_object",
+                        }
+                    )
+                if matches:
+                    result["remaining"].append(entry["file_name"])
+            for uncertain in list(result["uncertain_attempts"]):
+                if (
+                    uncertain.get("scope") == scope
+                    and uncertain.get("file_id")
+                    and uncertain["file_id"] not in remaining_ids
+                    and uncertain.get("error_code") == "b2_request_failed"
+                ):
+                    fields = {
+                        key: uncertain[key]
+                        for key in ("database", "scope", "file_name", "file_id", "action", "size")
+                        if key in uncertain
+                    }
+                    result["deleted"].append(fields)
+                    result["uncertain_attempts"].remove(uncertain)
+                    try:
+                        record("delete_reconciled", fields)
+                    except ExpiryError as error:
+                        result["status"] = "failed"
+                        result["error"] = str(error)
+    result["remaining"] = sorted(set(result["remaining"]))
+    if result["uncertain_attempts"] or result["remaining"]:
+        result["status"] = "failed"
+    result["completed_at"] = max(now_utc(), result["started_at"])
     result["summary"] = {
         "agencies": len(result["markers"]),
         "candidate_versions": len(result["candidates"]),
@@ -498,47 +602,149 @@ def expire(config, execute=False, client_factory=B2Client, journal=None):
     return result
 
 
+def make_receipt(result, config, operator, receipt_id):
+    if len(result["markers"]) != 1:
+        raise ExpiryError("a deletion receipt requires exactly one approved marker")
+    if not isinstance(operator, str) or not operator.strip() or operator != operator.strip():
+        raise ExpiryError("operator must be a non-empty person or host label")
+    if (
+        len(operator) > 120
+        or "/" in operator
+        or "\\" in operator
+        or any(ord(char) < 32 or ord(char) == 127 for char in operator)
+    ):
+        raise ExpiryError("operator must be a person or host label, not a path")
+    try:
+        if str(uuid.UUID(receipt_id)) != receipt_id:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ExpiryError("receipt ID must be a canonical lowercase UUID") from None
+    marker = result["markers"][0]
+    prefix = config["store_prefix"]
+
+    def relative_name(name):
+        if not name.startswith(prefix):
+            raise ExpiryError("a receipt object name is outside the configured store prefix")
+        relative = name[len(prefix) :]
+        if (
+            not relative.startswith(("daily/", "monthly/"))
+            or "full-" + marker["database"] + "-" not in relative
+        ):
+            raise ExpiryError("a receipt object name is outside the selected agency's full backups")
+        return relative
+
+    deleted = [
+        {
+            "name": relative_name(item["file_name"]),
+            "file_id": item["file_id"],
+            "size": item["size"],
+        }
+        for item in result["deleted"]
+    ]
+    uncertain = [
+        {
+            "name": relative_name(item["file_name"]),
+            "file_id": item.get("file_id"),
+            "error": item.get("error_code", "operation_failed"),
+        }
+        for item in result["uncertain_attempts"]
+    ]
+    remaining = sorted({relative_name(name) for name in result["remaining"]})
+    receipt = {
+        "schema": "cya.backup-deletion-receipt/1",
+        "receipt_id": receipt_id,
+        "database": marker["database"],
+        "marker": marker["marker"][len(prefix) :],
+        "drop_instant": marker["drop_instant"],
+        "started_at": result["started_at"],
+        "finished_at": result["completed_at"],
+        "operator": operator,
+        "deleted": deleted,
+        "uncertain": uncertain,
+        "remaining": remaining,
+        "complete": not uncertain and not remaining,
+    }
+    if any(
+        len(receipt[key]) > MAX_RECEIPT_ITEMS
+        for key in ("deleted", "uncertain", "remaining")
+    ):
+        raise ExpiryError("receipt exceeds the 1000-item limit")
+    if (
+        len(json.dumps(receipt, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        > MAX_RECEIPT_BYTES
+    ):
+        raise ExpiryError("receipt exceeds the 256 KiB limit")
+    return receipt
+
+
+def ensure_receipt_capacity(result, config, operator, receipt_id):
+    candidates = result["candidates"]
+    if len(candidates) > MAX_RECEIPT_ITEMS - 2:
+        raise ExpiryError("more backup versions than one receipt can safely record")
+    preview = dict(result)
+    preview["completed_at"] = result["started_at"]
+    preview["status"] = "failed"
+    preview["deleted"] = candidates
+    preview["uncertain_attempts"] = [
+        {
+            **item,
+            "error_code": "operation_failed",
+        }
+        for item in candidates
+    ]
+    preview["remaining"] = [item["file_name"] for item in candidates]
+    make_receipt(preview, config, operator, receipt_id)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=DEFAULT_CONFIG)
     parser.add_argument("--receipt-dir", default=DEFAULT_RECEIPT_DIR)
+    parser.add_argument("--database", help="process only this marked agency database")
+    parser.add_argument(
+        "--operator", help="person or host label for the deletion receipt; never a secret or path"
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
+    if args.database is not None and not re.fullmatch(DB, args.database):
+        parser.error("--database must be a cyaa name followed by 32 lowercase hexadecimal digits")
+    if args.execute and args.operator is None:
+        parser.error("--operator is required with --execute")
     try:
         config = read_config(args.config)
     except ExpiryError as error:
-        result = {
-            "status": "failed",
-            "mode": "execute" if args.execute else "dry-run",
-            "error": str(error),
-            "deleted": [],
-            "uncertain_attempts": [],
-        }
-        print(json.dumps(result, sort_keys=True))
+        print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
         return 2
     journal = None
     if args.execute:
         try:
             journal = ReceiptJournal(args.receipt_dir)
         except ExpiryError as error:
-            result = {
-                "status": "failed",
-                "mode": "execute",
-                "error": str(error),
-                "deleted": [],
-                "uncertain_attempts": [],
-            }
-            print(json.dumps(result, sort_keys=True))
+            print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
             return 2
-    result = expire(config, execute=args.execute, journal=journal)
+    result = expire(
+        config,
+        execute=args.execute,
+        journal=journal,
+        database=args.database,
+        operator=args.operator or "dry-run",
+    )
     if journal:
         try:
             journal.close()
         except ExpiryError as error:
             result["status"] = "failed"
             result["error"] = str(error)
+    if args.execute:
+        try:
+            receipt = make_receipt(result, config, args.operator, journal.run_id)
+        except ExpiryError as error:
+            print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))
+        return 0 if receipt["complete"] else 1
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] == "completed" else 1
 

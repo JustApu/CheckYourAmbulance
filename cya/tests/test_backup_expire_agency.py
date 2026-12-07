@@ -34,15 +34,21 @@ LATE_FULL = (
 )
 
 
-def version(name, file_id, action="upload"):
-    return {"file_name": name, "file_id": file_id, "action": action}
+def version(name, file_id, action="upload", size=10):
+    return {
+        "file_name": name,
+        "file_id": file_id,
+        "action": action,
+        "size": 0 if action in ("hide", "start", "folder") else size,
+    }
 
 
 class FakeB2:
-    def __init__(self, entries, fail_delete=None):
+    def __init__(self, entries, fail_delete=None, fail_after_delete=None):
         self.entries = entries
         self.deleted = []
         self.fail_delete = fail_delete
+        self.fail_after_delete = fail_after_delete
 
     def list_versions(self, prefix):
         return [entry.copy() for entry in self.entries if entry["file_name"].startswith(prefix)]
@@ -52,11 +58,13 @@ class FakeB2:
             raise EXPIRY.ExpiryError("B2 request failed (HTTP 503)")
         self.deleted.append(entry["file_id"])
         self.entries[:] = [item for item in self.entries if item["file_id"] != entry["file_id"]]
+        if self.fail_after_delete and len(self.deleted) == self.fail_after_delete:
+            raise EXPIRY.ExpiryError("B2 request failed (timeout)")
 
 
 class AgencyBackupExpiryTests(unittest.TestCase):
     def setUp(self):
-        self.marker_store = [version(MARKER, "marker-1")]
+        self.marker_store = [version(MARKER, "marker-1", size=0)]
         self.daily_store = [
             version(DAILY_FULL, "daily-current"),
             version(DAILY_FULL, "daily-hidden", "hide"),
@@ -111,6 +119,61 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual([x["file_id"] for x in self.marker_store], ["marker-1"])
         self.assertEqual([x["file_id"] for x in self.daily_store], ["other-agency"])
         self.assertEqual(self.monthly_store, [])
+
+    def test_execute_receipt_matches_the_offboarding_import_contract(self):
+        result = EXPIRY.expire(
+            self.config,
+            execute=True,
+            client_factory=self.client_factory,
+        )
+        receipt = EXPIRY.make_receipt(
+            result,
+            self.config,
+            "synthetic-custodian-host",
+            str(EXPIRY.uuid.uuid4()),
+        )
+
+        self.assertEqual(
+            set(receipt),
+            {
+                "schema",
+                "receipt_id",
+                "database",
+                "marker",
+                "drop_instant",
+                "started_at",
+                "finished_at",
+                "operator",
+                "deleted",
+                "uncertain",
+                "remaining",
+                "complete",
+            },
+        )
+        self.assertEqual(receipt["schema"], "cya.backup-deletion-receipt/1")
+        self.assertEqual(receipt["database"], DB_A)
+        self.assertEqual(receipt["marker"], MARKER.removeprefix("prod/"))
+        self.assertEqual(receipt["drop_instant"], "2026-12-07T07:08:09.123456Z")
+        self.assertTrue(receipt["complete"])
+        self.assertTrue(
+            all(item["name"].startswith(("daily/", "monthly/")) for item in receipt["deleted"])
+        )
+        self.assertTrue(all(isinstance(item["size"], int) for item in receipt["deleted"]))
+
+    def test_execute_refuses_to_mix_multiple_agencies_in_one_receipt(self):
+        self.marker_store.append(
+            version(f"prod/removed/{DB_B}--20261207T080809123456Z", "marker-2", size=0)
+        )
+        result = EXPIRY.expire(
+            self.config,
+            execute=True,
+            client_factory=self.client_factory,
+        )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["markers"], [])
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+        self.assertEqual(self.clients["prod/monthly/"].deleted, [])
 
     def test_execute_catches_a_backup_uploaded_after_the_marker_instant(self):
         self.daily_store.append(version(LATE_FULL, "late-daily-full"))
@@ -202,11 +265,44 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual(failed["summary"]["uncertain_deletes"], 1)
         self.assertEqual(failed["uncertain_attempts"][0]["error"], "B2 request failed (HTTP 503)")
         self.assertIn("delete_uncertain", {row["event"] for row in events})
+        receipt = EXPIRY.make_receipt(
+            failed,
+            self.config,
+            "synthetic-custodian-host",
+            str(EXPIRY.uuid.uuid4()),
+        )
+        self.assertFalse(receipt["complete"])
+        self.assertEqual(receipt["uncertain"][0]["error"], "b2_request_failed")
+        self.assertEqual(len(receipt["remaining"]), 3)
 
         self.clients["prod/daily/"].fail_delete = None
         retried = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
         self.assertEqual(retried["status"], "completed")
         self.assertEqual(retried["summary"]["deleted_versions"], 3)
+
+    def test_ambiguous_delete_is_reconciled_against_the_post_run_listing(self):
+        self.clients["prod/daily/"].fail_after_delete = 1
+        journal = None
+        with tempfile.TemporaryDirectory() as directory:
+            journal = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=journal,
+                )
+            finally:
+                journal.close()
+            events = [
+                json.loads(line)
+                for line in Path(journal.path).read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual([item["file_id"] for item in result["deleted"]], ["daily-current"])
+        self.assertEqual(result["uncertain_attempts"], [])
+        self.assertIn("delete_reconciled", {row["event"] for row in events})
 
     def test_malformed_marker_fails_before_any_backup_deletion(self):
         self.marker_store.append(
@@ -228,6 +324,18 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["deleted"], [])
+
+    def test_removal_marker_must_be_an_empty_uploaded_object(self):
+        self.marker_store[0]["size"] = 1
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+
+    def test_hidden_marker_version_alone_does_not_authorize_deletion(self):
+        self.marker_store[0]["action"] = "hide"
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
 
     def test_malformed_matching_backup_name_fails_before_any_deletion(self):
         self.daily_store.append(
@@ -330,7 +438,11 @@ class AgencyBackupExpiryTests(unittest.TestCase):
 
         def request(url, method, payload=None, bearer=None, basic=None):
             calls.append((url, method, payload, bearer, basic))
-            return auth if url == EXPIRY.AUTHORIZE_URL else {"fileId": "version-1"}
+            return (
+                auth
+                if url == EXPIRY.AUTHORIZE_URL
+                else {"fileId": "version-1", "fileName": DAILY_FULL}
+            )
 
         original = EXPIRY.request_json
         try:
@@ -364,6 +476,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                     "fileId": "one",
                     "action": "upload",
                     "bucketId": "syntheticbucketid",
+                    "contentLength": 10,
                 }
             ],
             "nextFileName": "prod/daily/next",
@@ -376,6 +489,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                     "fileId": "two",
                     "action": "upload",
                     "bucketId": "syntheticbucketid",
+                    "contentLength": 10,
                 }
             ],
             "nextFileName": None,
