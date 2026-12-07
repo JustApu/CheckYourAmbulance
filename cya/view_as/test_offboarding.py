@@ -1,4 +1,4 @@
-"""Read-only access for an offboarding agency's Administrators (SPEC 13.1.0 TEN-14, AC-44(1), (2)
+"""Read-only access for an offboarding agency's Administrators (SPEC 14.0.0 TEN-14, AC-44(1), (2)
 and (6); issue #335 part B).
 
 End to end against the test agency, which gets a routing row and a verified domain
