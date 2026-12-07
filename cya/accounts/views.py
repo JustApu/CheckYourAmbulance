@@ -234,13 +234,14 @@ def _audit(attempt, outcome, reason, correlation_id, now):
 
     Once the agency's organization was read, it goes to that agency's audit log, in the agency's
     selection. Before that (a bad response or token, a domain that is not verified, an agency that
-    is unavailable), or if the agency's log cannot take it, it goes to the routing audit log.
+    is unavailable), while the agency is offboarding (its database is read-only, TEN-14), or if
+    the agency's log cannot take it, it goes to the routing audit log.
     Returns False (and logs) if neither can record it.
     """
     if attempt.organization_id is not None:
         try:
-            _audit_in_agency(attempt, outcome, reason, correlation_id, now)
-            return True
+            if _audit_in_agency(attempt, outcome, reason, correlation_id, now):
+                return True
         except Exception as exc:
             _log_failure(f"could not audit sign-in {reason} in the agency", exc, correlation_id)
     try:
@@ -258,13 +259,18 @@ def _audit_in_agency(attempt, outcome, reason, correlation_id, now):
     selection = selection_for_agency(attempt.agency, allow_offboarding=True)
     if selection is None:
         raise AgencyUnavailable("agency no longer qualifies")
-    with agency_request(selection, writable=True):
+    if selection.offboarding_id is not None:
+        # The agency's database is read-only while it is offboarding (TEN-14): the routing audit
+        # log records the refusal.
+        return False
+    with agency_request(selection):
         recorder(
             reason,
             correlation_id=correlation_id,
             now=now,
             organization_id=attempt.organization_id,
         )
+    return True
 
 
 @never_cache
@@ -291,18 +297,24 @@ def sign_out(request):
     if user is None:
         return _page(request, "Signed out", SIGNED_OUT_HTML)
     correlation_id = str(uuid.uuid4())
+    event = signin.AuthAuditEvent(
+        action="SIGN_OUT",
+        outcome="SUCCEEDED",
+        reason_code="",
+        organization_id=str(user.organization_id),
+        user_id=str(user.id),
+        correlation_id=correlation_id,
+        recorded_at=datetime.now(UTC),
+    )
+    offboarding_id = getattr(request, "cya_offboarding_id", None)
     try:
-        signin.record(
-            signin.AuthAuditEvent(
-                action="SIGN_OUT",
-                outcome="SUCCEEDED",
-                reason_code="",
-                organization_id=str(user.organization_id),
-                user_id=str(user.id),
-                correlation_id=correlation_id,
-                recorded_at=datetime.now(UTC),
+        if offboarding_id is None:
+            signin.record(event)
+        else:
+            # The agency's database is read-only while it is offboarding (TEN-14).
+            signin.record_offboarding(
+                event, agency_id=request.cya_agency_id, offboarding_id=offboarding_id
             )
-        )
     except Exception as exc:
         _log_failure("could not audit sign-out", exc, correlation_id)
         return _unavailable(request, correlation_id)
