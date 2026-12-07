@@ -53,8 +53,9 @@ KEY = "synthetic-intake-key-" + "k" * 32
 SUPPORT = "support@operator.example.test"
 NAME = "Synthetic Sender Zed"
 EMAIL = "zed.sender@example.test"
-MESSAGE = "First line of the synthetic message\nSecond line with private detail 4471"
-TYPED = "Synthetic typed text 9182"
+# Issue #446: markers with non-hex letters can never occur inside a hex UUID in a snapshot.
+MESSAGE = "First line of the synthetic message\nSecond line with private detail q4471z"
+TYPED = "Synthetic typed text q9182z"
 
 
 def make_admin(active=True):
@@ -408,7 +409,7 @@ class TicketActionTests(TicketCase):
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event=event).exists()
         )
         text = json.dumps([event.prior_snapshot, event.new_snapshot, event.actor_label])
-        for secret in (NAME, EMAIL, "First line", "4471", TYPED, "9182"):
+        for secret in (NAME, EMAIL, "First line", "q4471z", TYPED, "q9182z"):
             self.assertNotIn(secret, text)
 
     def test_every_action_records_a_clean_routing_audit_event_and_none_is_copied(self):
@@ -735,7 +736,7 @@ class TicketActionTests(TicketCase):
         self.assertIsNotNone(ticket.content_removed_at)
         self.assertEqual(self.entries(ticket), [])
         row = repr(ContactTicket.objects.using(ROUTING_ALIAS).values().get(pk=ticket.pk))
-        for secret in (NAME, EMAIL, "First line", "4471", TYPED):
+        for secret in (NAME, EMAIL, "First line", "q4471z", TYPED):
             self.assertNotIn(secret, row)
 
     def test_stored_text_is_shown_as_escaped_plain_text_only(self):
@@ -776,7 +777,7 @@ class TicketActionTests(TicketCase):
         self.assertNotContains(listing, NAME)
         self.assertNotContains(listing, EMAIL)
         page = self.client.get(reverse("system-admin-ticket", args=[str(self.ticket.pk)]))
-        self.assertContains(page, "Second line with private detail 4471")
+        self.assertContains(page, "Second line with private detail q4471z")
         self.assertContains(page, NAME)
 
     def test_the_list_pages_and_filters_so_no_ticket_is_out_of_reach(self):

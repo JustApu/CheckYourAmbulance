@@ -11,6 +11,8 @@ import logging
 from datetime import timedelta
 
 from django.db import DatabaseError
+from django.db.models import F, OuterRef, Subquery
+from django.db.models.functions import Coalesce, Greatest
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -23,9 +25,14 @@ from cya.attention import preferences
 from cya.attention.checklist import vehicle_checklist
 from cya.authorization.backend import canonical_id
 from cya.checklists.models import ChecklistTemplate, Vehicle
+from cya.checks.models import CheckRecord
 from cya.inspections import printable
-from cya.inspections.models import InspectionSession, SessionParticipant
-from cya.inspections.projections import current_state, deadline_passed, is_expired
+from cya.inspections.models import (
+    InspectionSession,
+    SessionEvent,
+    SessionParticipant,
+)
+from cya.inspections.projections import INACTIVITY, current_state, deadline_passed, is_expired
 from cya.inspections.workflows import report_options
 from cya.obligations.requirements import bound_template_ids
 from cya.odometer.models import OdometerEntry
@@ -37,6 +44,8 @@ logger = logging.getLogger(__name__)
 
 MAX_VEHICLES = 200
 MAX_SESSIONS = 20
+MAX_SESSION_SCAN = 200  # the user's own sessions read to fill the ended rows
+RECENT_SESSION_DAYS = 14  # issue #441: as recent paper entries (RECENT_PAPER_DAYS)
 STATUS_LABELS = {
     "IN_SERVICE": "In Service",
     "LIMITED_SERVICE": "Limited Service",
@@ -132,43 +141,135 @@ def _templates(user, vehicle, instant):
 
 
 def _session_rows(user, vehicle, instant):
-    """Open sessions anyone may join, and the user's own ended ones they may reopen."""
-    found = (
-        InspectionSession.objects.filter(organization_id=user.organization_id, vehicle=vehicle)
-        .select_related("checklist_version__template")
-        .order_by("-opened_at", "-pk")[:MAX_SESSIONS]
+    """(rows, older): open sessions, and the user's own recent ended ones (issue #441).
+
+    Listed: sessions in progress, which anyone may join; the user's own ended sessions still
+    resumable (before their resume deadline, SES-8); and the user's own sessions that ended in
+    the last RECENT_SESSION_DAYS days. A session ends at its END event, or at its end instant E
+    when it expired and the closing job has not run yet. END is not activity (SES-1), so the
+    last activity can be up to six hours before the end. There is at most one session in
+    progress per checklist (SES-7).
+
+    The cap (owner decision on PR #442): every session in progress is listed; the user's own
+    sessions that ended most recently fill the remaining rows up to MAX_SESSIONS. So the list is
+    longer than MAX_SESSIONS only when more than MAX_SESSIONS sessions are in progress. older
+    is True when one of the user's own ended sessions was left out for being older (past
+    their deadline they are history, not work), "limited" when the scan stopped at
+    MAX_SESSION_SCAN before it could show the unread sessions do not matter, and False
+    otherwise.
+    """
+    sessions = InspectionSession.objects.filter(
+        organization_id=user.organization_id, vehicle=vehicle
+    ).select_related("checklist_version__template")
+    order = ("-opened_at", "-pk")
+    # Each session's latest moment from the authoritative records only (the projection is a
+    # cache, Codex 2026-12-06): its latest event or check.
+    last_event = (
+        SessionEvent.objects.filter(session=OuterRef("pk"))
+        .order_by("-effective_at")
+        .values("effective_at")[:1]
     )
+    last_check = (
+        CheckRecord.objects.filter(session=OuterRef("pk"))
+        .order_by("-recorded_at")
+        .values("recorded_at")[:1]
+    )
+    sessions = sessions.annotate(
+        last_event=Subquery(last_event), last_check=Subquery(last_check)
+    ).annotate(latest=Greatest("last_event", Coalesce("last_check", "last_event")))
+    # Sessions in progress: one still Open ends at E = min(A + INACTIVITY, R*) > instant, with A
+    # its latest activity (an event or check), so its latest moment is after instant -
+    # INACTIVITY. Every such session is read, and current_state below decides.
+    candidates = list(sessions.filter(latest__gt=instant - INACTIVITY).order_by(*order))
+    # The user's participation is read only for these candidates; the user's own sessions
+    # below are a subquery, so a long history is never loaded (Codex 2026-12-06).
     mine = set(
-        SessionParticipant.objects.filter(session__in=[s.pk for s in found], user=user).values_list(
-            "session_id", flat=True
-        )
+        SessionParticipant.objects.filter(
+            user=user, session_id__in=[session.pk for session in candidates]
+        ).values_list("session_id", flat=True)
     )
-    rows = []
-    for session in found:
-        state = current_state(session)
-        shown = (
-            "INCOMPLETE" if state.state == "OPEN" and is_expired(state, instant) else state.state
+    in_progress, older = [], False
+    states = {}
+    for session in candidates:
+        state = states[session.pk] = current_state(session)
+        if state.state == "OPEN" and not is_expired(state, instant):
+            in_progress.append(_session_row(session, state, "OPEN", session.pk in mine, False))
+    room = MAX_SESSIONS - len(in_progress)
+    recent_from = instant - timedelta(days=RECENT_SESSION_DAYS)
+    # The user's own sessions that ended most recently fill the room (Codex 2026-12-06: a
+    # session reopened and ended again is recent by its latest END, not by when it opened).
+    # Bound, from the authoritative records only (the projection is a cache): a session ends no
+    # later than its latest event or check plus INACTIVITY, because an END is itself an event and
+    # an expired session ends at E = min(A + 6 h, R*) with A its latest activity. Reading the
+    # sessions by that latest moment, newest first, can stop once no unread session can have
+    # ended after the rows already kept. At most MAX_SESSION_SCAN are read.
+    own = sessions.filter(
+        pk__in=SessionParticipant.objects.filter(session__vehicle=vehicle, user=user).values(
+            "session_id"
         )
-        participant = session.pk in mine
-        if shown != "OPEN" and not participant:
-            continue  # only a participant may reopen it (SES-3)
-        rows.append(
-            {
-                "id": str(session.pk),
-                "state": shown,
-                "state_label": STATE_LABELS[shown],
-                "template_id": str(session.checklist_version.template_id),
-                "template_label": session.checklist_version.template.label,
-                "template_active": session.checklist_version.template.active,
-                "opened_at": session.opened_at,
-                "participant": participant,
-                "url": reverse("inspection-session", args=[session.pk]) if participant else None,
-                # SES-8, SES-9: an ended session may be resumed only before its deadline R*.
-                "resume_until": state.resume_deadline_at,
-                "resumable": shown != "OPEN" and not deadline_passed(state, instant),
-            }
-        )
-    return rows
+    ).order_by(F("latest").desc(nulls_last=True), *order)
+    kept = []  # (ended_at, row)
+    for scanned, session in enumerate(own.iterator(chunk_size=MAX_SESSIONS)):
+        if room <= 0:
+            break
+        if len(kept) >= room and session.latest is not None:
+            cutoff = sorted((ended_at for ended_at, _row in kept), reverse=True)[room - 1]
+            if session.latest + INACTIVITY < cutoff:
+                break
+        if scanned >= MAX_SESSION_SCAN:
+            # The bound above has not proved that the unread sessions cannot matter, and they
+            # were not seen to be older than 14 days: say only that some are not listed
+            # (Codex 2026-12-06).
+            older = "limited"
+            break
+        state = states.get(session.pk) or current_state(session)
+        if state.state == "OPEN" and not is_expired(state, instant):
+            continue  # in progress: listed above
+        shown = "INCOMPLETE" if state.state == "OPEN" else state.state
+        resumable = not deadline_passed(state, instant)
+        ended_at = state.ends_at if state.state == "OPEN" else state.ended_at
+        if not resumable and ended_at < recent_from:
+            older = True
+            continue
+        kept.append((ended_at, _session_row(session, state, shown, True, resumable)))
+    if older is False:
+        # The scan may stop before it reaches an older session (Codex 2026-12-06). One that
+        # ended over RECENT_SESSION_DAYS ago has its latest moment before recent_from -
+        # INACTIVITY; the newest such session is read, and the note is shown only if it can no
+        # longer be resumed. One row is enough: R = opened_at + resume_limit_hours, at most 24 h
+        # (MAX_RESUME_LIMIT_HOURS, a database check), and opened_at <= latest, so for such a
+        # session R < instant - 14 d - 6 h + 24 h < instant. It and every older one are past
+        # their deadline; deadline_passed below is only a guard.
+        probe = own.filter(latest__lt=recent_from - INACTIVITY).first()
+        if probe is not None and deadline_passed(current_state(probe), instant):
+            older = True
+    kept.sort(key=lambda pair: (pair[0], pair[1]["id"]), reverse=True)
+    ended = [row for _ended_at, row in kept[: max(room, 0)]]
+    # Shown newest opened first, as each row says when it was opened.
+    rows = in_progress + ended
+    rows.sort(key=lambda row: (row["opened_at"], row["id"]), reverse=True)
+    return rows, older
+
+
+def _session_row(session, state, shown, participant, resumable):
+    return {
+        "id": str(session.pk),
+        "state": shown,
+        "state_label": (
+            "Incomplete, cannot be resumed"
+            if shown == "INCOMPLETE" and not resumable
+            else STATE_LABELS[shown]
+        ),
+        "template_id": str(session.checklist_version.template_id),
+        "template_label": session.checklist_version.template.label,
+        "template_active": session.checklist_version.template.active,
+        "opened_at": session.opened_at,
+        "participant": participant,
+        "url": reverse("inspection-session", args=[session.pk]) if participant else None,
+        # SES-8, SES-9: an ended session may be resumed only before its deadline R*.
+        "resume_until": state.resume_deadline_at,
+        "resumable": resumable,
+    }
 
 
 def _checklists(templates, sessions):
@@ -264,7 +365,7 @@ def vehicle(request, vehicle_id):
     found = _vehicle(user, vehicle_id)
     now = timezone.now()
     templates = _templates(user, found, now)
-    sessions = _session_rows(user, found, now)
+    sessions, older_sessions = _session_rows(user, found, now)
     can_paper, paper_batches = _paper_entries(user, found, now)
     context = {
         "title": found.display_name,
@@ -273,6 +374,8 @@ def vehicle(request, vehicle_id):
         "templates": templates,
         "checklists": _checklists(templates, sessions),
         "sessions": sessions,
+        "older_sessions": older_sessions,
+        "recent_session_days": RECENT_SESSION_DAYS,
         "can_paper": can_paper,
         "paper_batches": paper_batches,
         "config": {
