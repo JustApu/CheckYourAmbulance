@@ -8,8 +8,8 @@ configuration, named vehicles, or one user's account), or to view the applicatio
 users sees it, read-only. Each time access opens or ends, it is recorded here, normally within a
 minute, with the number of pages requested while viewing as a user. A refused attempt is recorded
 here too. The user is not notified.</p>
-<p>If none of your Administrators can act, a system administrator can add one, with a reason. That
-is recorded here as well.</p>
+<p>If none of your Administrators can act, a system administrator or the server operator can add
+one, with a reason. That is recorded here as well.</p>
 <p><a href="{% url 'administration' %}">Back to administration</a></p>
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>
 {% elif entries %}

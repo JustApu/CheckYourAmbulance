@@ -77,9 +77,10 @@ def _entry(event, users):
             "created": bool(state.get("created")),
             "restored": bool(state.get("repaired_by")),
             "target": users.get(state.get("user_id"), state.get("user_id", "")),
+            # A run from the server is shown as the operator, never by its login name, which
+            # stays in the routing audit log.
             "administrator": state.get("administrator_email")
-            or actor.get("label")
-            or actor.get("id")
+            or ("The server operator" if actor.get("kind") == "OPERATOR" else actor.get("id"))
             or "",
             "reason": state.get("reason", ""),
         }
