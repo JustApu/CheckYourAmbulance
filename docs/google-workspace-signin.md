@@ -116,6 +116,10 @@ sign-in. A failed or unavailable DNS lookup leaves it unverified; retry after th
 published and visible to that resolver. The domain is globally unique across agencies. Removing
 one is an audited change and immediately removes it from the allowed sign-in domains.
 
+If none of an agency's own Administrators can act, a system administrator can add one whose email
+is on a verified domain, with a reason that goes to the audit logs. See
+[Recovering an agency's administrator access](deployment-runbook.md#recovering-an-agencys-administrator-access-issue-453).
+
 ## Server mail (DEP-13, issue #445)
 
 The **Server mail** page (`/system-admin/server-mail/`, linked from the system administration

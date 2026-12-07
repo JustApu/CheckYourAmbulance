@@ -8,6 +8,8 @@ configuration, named vehicles, or one user's account), or to view the applicatio
 users sees it, read-only. Each time access opens or ends, it is recorded here, normally within a
 minute, with the number of pages requested while viewing as a user. A refused attempt is recorded
 here too. The user is not notified.</p>
+<p>If none of your Administrators can act, a system administrator or the server operator can add
+one, with a reason. That is recorded here as well.</p>
 <p><a href="{% url 'administration' %}">Back to administration</a></p>
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>
 {% elif entries %}
@@ -19,9 +21,9 @@ here too. The user is not notified.</p>
   {% for entry in entries %}
     <tr>
       <td>{{ entry.recorded_at|station_time:"seconds" }}</td>
-      <td>{% if entry.refused %}{% if entry.view_as %}Viewing as a user refused: {{ entry.refusal }}{% else %}Access refused: not every named vehicle or user matched ({{ entry.requested }} named){% endif %}{% elif entry.opened %}Access opened, ending by {{ entry.expires_at }}{% else %}Access ended ({{ entry.how }}) at {{ entry.ended_at }}{% if entry.view_as %}, {{ entry.requests|default:0 }} request{{ entry.requests|default:0|pluralize }}{% endif %}{% endif %}</td>
+      <td>{% if entry.recovered %}Administrator added{% if entry.created %}, new account{% endif %}{% if entry.restored %} (record restored later){% endif %}{% elif entry.refused %}{% if entry.view_as %}Viewing as a user refused: {{ entry.refusal }}{% else %}Access refused: not every named vehicle or user matched ({{ entry.requested }} named){% endif %}{% elif entry.opened %}Access opened, ending by {{ entry.expires_at }}{% else %}Access ended ({{ entry.how }}) at {{ entry.ended_at }}{% if entry.view_as %}, {{ entry.requests|default:0 }} request{{ entry.requests|default:0|pluralize }}{% endif %}{% endif %}</td>
       <td>{{ entry.administrator }}</td>
-      <td>{{ entry.scope }}{% if entry.scope_count %} ({{ entry.scope_count }}){% endif %}{% if entry.target %}: {{ entry.target }}{% if entry.target_roles %}, roles {{ entry.target_roles }}{% endif %}{% endif %}</td>
+      <td>{% if entry.recovered %}{{ entry.target }}{% else %}{{ entry.scope }}{% if entry.scope_count %} ({{ entry.scope_count }}){% endif %}{% if entry.target %}: {{ entry.target }}{% if entry.target_roles %}, roles {{ entry.target_roles }}{% endif %}{% endif %}{% endif %}</td>
       <td>{{ entry.reason }}</td>
     </tr>
   {% endfor %}
@@ -34,5 +36,5 @@ here too. The user is not notified.</p>
   {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Older</a>{% endif %}
 </nav>
 {% endif %}
-{% else %}<p>No system administrator has opened access to your agency.</p>{% endif %}
+{% else %}<p>No system administrator has opened access to your agency or added an Administrator to it.</p>{% endif %}
 {% endblock %}
