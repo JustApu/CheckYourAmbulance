@@ -24,7 +24,7 @@
     "the warning job runs at 30, 14, 7 and 1 days before the due instant, and once after a missed day",
     "the drop job runs for an agency that is not offboarding, before the due instant, with a different database name and less than 24 hours after the 1-day warning",
     "the drop job fails after it records that the drop has begun, then runs again, and runs once more after the drop is done",
-    "a system administrator cancels before the drop, and tries to cancel after it"
+    "a system administrator cancels an active and a suspended agency before the drop, and tries to cancel after the drop has begun"
   ],
   "then": [
     "every session except the Administrators' ends and other users' sign-in is refused",
@@ -35,7 +35,7 @@
     "the drop-begun record precedes the drop, and the marker is uploaded only once the database is confirmed absent",
     "the rerun keeps the first record's instant, and a run after a completed drop changes nothing",
     "sign-in is refused at the due instant even if the drop has not run",
-    "cancelling restores the prior state before the drop and is refused after it",
+    "cancelling before the drop restores the prior state: the active agency resumes sign-in, jobs and notifications, and the suspended agency stays refused; cancelling after the drop has begun is refused",
     "start, cancel, warnings and drop are in the routing audit log, and copies not delivered before the drop are recorded as undeliverable"
   ],
   "status": "contract",
