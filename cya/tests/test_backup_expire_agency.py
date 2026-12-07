@@ -1059,7 +1059,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
 
     def test_native_api_redirects_fail_before_authorization_can_be_forwarded(self):
         for credentials, expected_authorization in (
-            ({"bearer": "synthetic-token"}, "Bearer synthetic-token"),
+            ({"authorization_token": "synthetic-token"}, "synthetic-token"),
             ({"basic": ("synthetic-id", "synthetic-key")}, "Basic "),
         ):
             requests = []
@@ -1155,8 +1155,8 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         }
         calls = []
 
-        def request(url, method, payload=None, bearer=None, basic=None):
-            calls.append((url, method, payload, bearer, basic))
+        def request(url, method, payload=None, authorization_token=None, basic=None):
+            calls.append((url, method, payload, authorization_token, basic))
             return (
                 auth
                 if url == EXPIRY.AUTHORIZE_URL

@@ -623,14 +623,14 @@ def read_config(path):
     }
 
 
-def request_json(url, method, payload=None, bearer=None, basic=None):
+def request_json(url, method, payload=None, authorization_token=None, basic=None):
     headers = {"Accept": "application/json"}
     data = None
     if payload is not None:
         data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    if bearer:
-        headers["Authorization"] = "Bearer " + bearer
+    if authorization_token:
+        headers["Authorization"] = authorization_token
     if basic:
         encoded = base64.b64encode((basic[0] + ":" + basic[1]).encode("utf-8")).decode("ascii")
         headers["Authorization"] = "Basic " + encoded
@@ -722,7 +722,7 @@ class B2Client:
                 self.api_url + "/b2api/v4/b2_list_file_versions",
                 "POST",
                 payload,
-                bearer=self.token,
+                authorization_token=self.token,
             )
             files = result.get("files")
             if not isinstance(files, list):
@@ -766,7 +766,7 @@ class B2Client:
             self.api_url + "/b2api/v4/b2_delete_file_version",
             "POST",
             {"fileName": entry["file_name"], "fileId": entry["file_id"]},
-            bearer=self.token,
+            authorization_token=self.token,
         )
         if result.get("fileName") != entry["file_name"] or result.get("fileId") != entry["file_id"]:
             raise ExpiryError("B2 delete response did not match the requested version")
