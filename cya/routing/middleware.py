@@ -43,6 +43,14 @@ class AgencyUnavailable(RuntimeError):
     """The agency is fenced, behind its schema, or its routing row went away (TEN-11)."""
 
 
+class SelectionChanged(AgencyUnavailable):
+    """The agency's state no longer matches the selection once the lease is held (TEN-14).
+
+    Raised before the block runs, so the caller may select the agency again and retry: an agency
+    selected as active that has since started offboarding then gets the offboarding selection.
+    """
+
+
 def the_active_agency():
     """The one active agency, or None when there is not exactly one."""
     agencies = list(Agency.objects.filter(state=Agency.ACTIVE)[:2])
@@ -67,13 +75,13 @@ def _canonical(value):
         return None
 
 
-def _offboarding_id(agency, now=None):
+def _offboarding_id(agency_id, now=None):
     """The open offboarding's id while its drop is not yet due, else None (TEN-14)."""
     from django.utils import timezone
 
     from cya.routing.offboarding import open_offboarding
 
-    record = open_offboarding(agency.pk)
+    record = open_offboarding(agency_id)
     if record is None or record.drop_due_at <= (now or timezone.now()):
         return None
     return str(record.pk)
@@ -87,7 +95,7 @@ def selection_for_agency(agency, *, allow_offboarding=False):
     """
     offboarding_id = None
     if agency.state == Agency.OFFBOARDING and allow_offboarding:
-        offboarding_id = _offboarding_id(agency)
+        offboarding_id = _offboarding_id(agency.pk)
         if offboarding_id is None:
             return None
     elif agency.state != Agency.ACTIVE:
@@ -104,6 +112,34 @@ def selection_for_agency(agency, *, allow_offboarding=False):
     )
 
 
+def _selection_current(selection):
+    """Whether the agency's state, read under the request lease, still matches the selection.
+
+    Starting, cancelling and ending an offboarding each change routing_agency.state, which waits
+    for the lease, so the state and open offboarding read here hold until the block ends
+    (connections are READ COMMITTED). An active selection needs an ACTIVE agency; an offboarding
+    one needs the same open offboarding, not yet due.
+    """
+    from django.db import connections
+
+    from cya.routing.context import ROUTING_ALIAS
+
+    with connections[ROUTING_ALIAS].cursor() as cursor:
+        cursor.execute(
+            "SELECT state FROM routing_agency WHERE id = %s LOCK IN SHARE MODE",
+            [selection.agency_id],
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return False
+    if selection.offboarding_id is None:
+        return row[0] == Agency.ACTIVE
+    return (
+        row[0] == Agency.OFFBOARDING
+        and _offboarding_id(selection.agency_id) == selection.offboarding_id
+    )
+
+
 @contextmanager
 def agency_request(selection, *, writable=False):
     """Run the block in the selected agency as a request does (TEN-4, TEN-11).
@@ -113,7 +149,8 @@ def agency_request(selection, *, writable=False):
     AgencyUnavailable is raised before it starts. Synchronous only, like use_agency.
 
     An offboarding selection's connection is read-only and screens each statement (TEN-14),
-    unless writable is set: agency sign-in and sign-out, which record themselves.
+    unless writable is set: agency sign-in and sign-out, which record themselves. If the agency's
+    state changed after it was selected, SelectionChanged is raised before the block starts.
     """
     read_only = selection.offboarding_id is not None and not writable
     if selection.maintenance:
@@ -128,6 +165,8 @@ def agency_request(selection, *, writable=False):
     with request_lease(selection.agency_id) as live:
         if live is None:  # the routing row went away after it was read
             raise AgencyUnavailable("agency routing row is gone")
+        if not _selection_current(selection):
+            raise SelectionChanged("agency state changed after it was selected")
         maintenance, generation = live
         with use_agency(
             selection.agency_id,
@@ -225,20 +264,30 @@ class AgencyMiddleware:
             return self.get_response(request)
         if request.path_info in AGENCY_FREE_PATHS:
             return self.get_response(request)
-        selection, refused = agency_for_session(getattr(request, "session", None))
-        if refused:
-            request.session.flush()
-            return HttpResponse(
-                "Agency not available.", status=403, content_type="text/plain; charset=utf-8"
-            )
-        if selection is None:
-            return HttpResponse(
-                "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
-            )
-        try:
-            with agency_request(selection, writable=request.path_info == SIGN_OUT_PATH):
-                request.cya_agency_id = selection.agency_id
-                request.cya_offboarding_id = selection.offboarding_id
-                return self.get_response(request)
-        except AgencyUnavailable:
-            return _upgrading()
+        # A selection made stale by an offboarding start, cancellation or drop (SelectionChanged,
+        # raised before the view runs) is made once more from the session.
+        started = False
+        for last_try in (False, True):
+            selection, refused = agency_for_session(getattr(request, "session", None))
+            if refused:
+                request.session.flush()
+                return HttpResponse(
+                    "Agency not available.", status=403, content_type="text/plain; charset=utf-8"
+                )
+            if selection is None:
+                return HttpResponse(
+                    "Service not configured.",
+                    status=503,
+                    content_type="text/plain; charset=utf-8",
+                )
+            try:
+                with agency_request(selection, writable=request.path_info == SIGN_OUT_PATH):
+                    request.cya_agency_id = selection.agency_id
+                    request.cya_offboarding_id = selection.offboarding_id
+                    started = True
+                    return self.get_response(request)
+            except SelectionChanged:
+                if started or last_try:
+                    return _upgrading()
+            except AgencyUnavailable:
+                return _upgrading()

@@ -7,6 +7,7 @@ Administrator role is decided by a patched is_administrator (role grants have th
 accounts whose email starts with "admin" are Administrators.
 """
 
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest import mock
 
@@ -19,7 +20,7 @@ from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.accounts.middleware import SESSION_USER_KEY
-from cya.routing import offboarding
+from cya.routing import middleware, offboarding
 from cya.routing.audit import RoutingActor
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.middleware import SESSION_AGENCY_KEY
@@ -81,6 +82,20 @@ class OffboardingAccessCase(RoutingAuditCleanup, AgencySignInMixin, TransactionT
             reason=REASON,
         )
 
+    def offboarding_starts_before_the_lease(self):
+        """Offboarding starts after the agency was selected as active, before its request lease."""
+        real_lease = middleware.request_lease
+        started = []
+
+        @contextmanager
+        def lease(agency_id):
+            if not started:
+                started.append(self.start_offboarding())
+            with real_lease(agency_id) as live:
+                yield live
+
+        return mock.patch.object(middleware, "request_lease", lease)
+
     def denials(self):
         return list(
             RoutingAuditEvent.objects.using(ROUTING_ALIAS)
@@ -129,6 +144,19 @@ class OffboardingSignInTests(OffboardingAccessCase):
         # No agency was selected, so the refusal is recorded in the routing database (TEN-5).
         self.assertEqual(self.routing_refusals(), ["AGENCY_SERVICE_ENDED"])
 
+    def test_a_sign_in_that_selected_the_agency_active_gets_the_offboarding_rules(self):
+        with self.offboarding_starts_before_the_lease():
+            response = self.sign_in("crew-1", client=self.client)
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "service has ended", status_code=403)
+        self.assertNotIn(SESSION_USER_KEY, self.client.session)
+
+    def test_an_administrator_whose_sign_in_selected_active_signs_in_read_only(self):
+        with self.offboarding_starts_before_the_lease():
+            self.assertEqual(self.sign_in("admin-1", client=self.client).status_code, 200)
+        self.assertEqual(self.client.post(reverse("api-view-preferences"), {}).status_code, 403)
+        self.assertEqual(self.client.get("/auth/status/").status_code, 200)
+
     def test_cancelling_lets_every_user_sign_in_again(self):
         self.start_offboarding()
         self.cancel_offboarding()
@@ -173,6 +201,22 @@ class OffboardingSessionTests(OffboardingAccessCase):
         self.assertNotIn(SESSION_USER_KEY, self.client.session)
         self.assertIn("SIGN_OUT", self.actions())
         self.assertEqual(self.denials(), [])
+
+    def test_a_request_that_selected_the_agency_active_gets_the_offboarding_rules(self):
+        self.assertEqual(self.sign_in("crew-1", client=self.client).status_code, 200)
+        with self.offboarding_starts_before_the_lease():
+            response = self.client.get("/auth/status/")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.content.decode(), ENDED_TEXT)
+        self.assertNotIn(SESSION_USER_KEY, self.client.session)
+
+    def test_an_administrators_request_that_selected_active_is_read_only(self):
+        self.assertEqual(self.sign_in("admin-1", client=self.client).status_code, 200)
+        with self.offboarding_starts_before_the_lease():
+            response = self.client.post(reverse("api-view-preferences"), {})
+        self.assertEqual(response.status_code, 403)
+        [event] = self.denials()
+        self.assertEqual(event.reason_code, "METHOD_NOT_READ_ONLY")
 
     def test_once_the_drop_is_due_the_session_is_refused(self):
         self.assertEqual(self.sign_in("admin-1", client=self.client).status_code, 200)

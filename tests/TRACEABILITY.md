@@ -47,6 +47,7 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-41 | [AC-41.json](scenarios/AC-41.json) | AUD-1, SES-2, SES-3, SES-7, SES-8, SES-9, CHK-4 | Symbolic; unimplemented |
 | AC-42 | [AC-42.json](scenarios/AC-42.json) | AUD-1, CHK-5, CHK-11, SCH-6, VW-5, CON-7 | Symbolic; unimplemented |
 | AC-43 | [AC-43.json](scenarios/AC-43.json) | AUD-1, REC-1, REC-4, REC-5, SCH-2, SCH-6, CON-3, COR-1, INV-8, ODO-6, LATE-1, LATE-2, LATE-3, LATE-4, LATE-5, LATE-6, LATE-7, LATE-8, DEP-11 | Symbolic; unimplemented |
+| AC-44 | [AC-44.json](scenarios/AC-44.json) | AUD-5, TEN-2, TEN-9, TEN-14, TEN-15, DEP-13 | Symbolic; unimplemented |
 
 ## Supplemental coverage
 
