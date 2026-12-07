@@ -7,13 +7,14 @@ for its Administrators (part B), the warnings and the drop (part C) have their o
 from datetime import timedelta
 
 from django.contrib.sessions.backends.signed_cookies import SessionStore
-from django.db import DatabaseError, connections
+from django.db import DatabaseError, connections, transaction
 from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.live_updates import auth as live_auth
 from cya.routing import domains, domains_views, offboarding, offboarding_views
+from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, Selection
 from cya.routing.management.commands.for_agencies import selected_agencies
 from cya.routing.middleware import SESSION_AGENCY_KEY, agency_for_session
@@ -26,6 +27,7 @@ from cya.routing.models import (
     AppendOnly,
     RoutingAuditEvent,
     RoutingAuditOutbox,
+    SystemAdministrator,
 )
 from cya.routing.test_domains import make_admin, make_agency
 from cya.routing.tests import RoutingAuditCleanup
@@ -68,6 +70,23 @@ class OffboardingCase(RoutingAuditCleanup, TransactionTestCase):
         with self.assertRaises(offboarding.OffboardingRefused) as caught:
             call(*args, **kwargs)
         self.assertEqual(caught.exception.args[0], code)
+
+    def audited(self, action, target_id, record, *, actor=None):
+        """Save an offboarding record as the service does: its audit event and outbox copy first."""
+        with transaction.atomic(using=ROUTING_ALIAS):
+            self._record(action, target_id, record, actor)
+
+    def _record(self, action, target_id, record, actor):
+        record_change(
+            operation_id=str(record.operation_id),
+            actor=RoutingActor.system_admin(str((actor or self.admin).pk)),
+            action=action,
+            target=("agency_offboarding", str(target_id)),
+            prior=None,
+            new={},
+            apply=lambda: record.save(using=ROUTING_ALIAS),
+            agency=str(self.agency.pk),
+        )
 
     def set_state_directly(self, state, agency=None):
         """As the schema owner, bypassing the service: only the trigger stands in the way."""
@@ -223,7 +242,7 @@ class StateTriggerTests(OffboardingCase):
         self.start()
         end_id = new_id()
         offboarding_row = offboarding.open_offboarding(str(self.agency.pk))
-        AgencyOffboardingEnd(
+        end = AgencyOffboardingEnd(
             id=end_id,
             offboarding=offboarding_row,
             outcome=AgencyOffboardingEnd.CANCELLED,
@@ -231,7 +250,8 @@ class StateTriggerTests(OffboardingCase):
             reason=REASON,
             ended_at=timezone.now(),
             operation_id=new_id(),
-        ).save(using=ROUTING_ALIAS)
+        )
+        self.audited(offboarding.CANCEL_ACTION, offboarding_row.pk, end)
         # The cancellation's own trigger returned the agency to the start's prior state.
         self.assertEqual(self.state(), Agency.ACTIVE)
 
@@ -256,19 +276,24 @@ class StateTriggerTests(OffboardingCase):
                 drop_due_at=at + timedelta(days=OFFBOARDING_DAYS),
                 operation_id=new_id(),
             )
-            row.save(using=ROUTING_ALIAS)  # its trigger moves the agency to OFFBOARDING
+            self.audited(offboarding.START_ACTION, row.pk, row)  # its trigger moves the state
             return row
 
         def end_row(row, outcome):
-            AgencyOffboardingEnd(
+            cancelled = outcome == AgencyOffboardingEnd.CANCELLED
+            end = AgencyOffboardingEnd(
                 id=new_id(),
                 offboarding=row,
                 outcome=outcome,
-                administrator=self.admin if outcome == AgencyOffboardingEnd.CANCELLED else None,
-                reason=REASON if outcome == AgencyOffboardingEnd.CANCELLED else "",
+                administrator=self.admin if cancelled else None,
+                reason=REASON if cancelled else "",
                 ended_at=at,
                 operation_id=new_id(),
-            ).save(using=ROUTING_ALIAS)
+            )
+            if cancelled:
+                self.audited(offboarding.CANCEL_ACTION, row.pk, end)
+            else:
+                end.save(using=ROUTING_ALIAS)
 
         earlier = offboarding_row("00000000-0000-7000-8000-000000000001", Agency.ACTIVE)
         end_row(earlier, AgencyOffboardingEnd.CANCELLED)
@@ -280,6 +305,56 @@ class StateTriggerTests(OffboardingCase):
         # earlier cancellation does not let the agency leave OFFBOARDING.
         self.assert_trigger_refuses(Agency.ACTIVE)
         self.assertEqual(self.state(), Agency.OFFBOARDING)
+
+    def unaudited_start(self):
+        now = timezone.now()
+        return AgencyOffboarding(
+            agency=self.agency,
+            administrator=self.admin,
+            prior_state=Agency.ACTIVE,
+            reason=REASON,
+            started_at=now,
+            drop_due_at=now + timedelta(days=OFFBOARDING_DAYS),
+            operation_id=new_id(),
+        )
+
+    def test_a_start_record_without_its_audit_event_changes_nothing(self):
+        """Inserting a record directly, past the service, is refused (Codex, PR #460)."""
+        with self.assertRaises(DatabaseError):
+            self.unaudited_start().save(using=ROUTING_ALIAS)
+        self.assertEqual(self.state(), Agency.ACTIVE)
+        self.assertFalse(AgencyOffboarding.objects.using(ROUTING_ALIAS).exists())
+
+    def test_a_start_record_with_another_actions_event_changes_nothing(self):
+        row = self.unaudited_start()
+        with self.assertRaises(DatabaseError):
+            self.audited(offboarding.CANCEL_ACTION, row.pk, row)
+        self.assertEqual(self.state(), Agency.ACTIVE)
+
+    def test_a_cancellation_record_without_its_audit_event_changes_nothing(self):
+        self.start()
+        record = offboarding.open_offboarding(str(self.agency.pk))
+        with self.assertRaises(DatabaseError):
+            AgencyOffboardingEnd(
+                offboarding=record,
+                outcome=AgencyOffboardingEnd.CANCELLED,
+                administrator=self.admin,
+                reason=REASON,
+                ended_at=timezone.now(),
+                operation_id=new_id(),
+            ).save(using=ROUTING_ALIAS)
+        self.assertEqual(self.state(), Agency.OFFBOARDING)
+
+    def test_an_inactive_administrators_record_changes_nothing(self):
+        inactive = make_admin()
+        SystemAdministrator.objects.using(ROUTING_ALIAS).filter(pk=inactive.pk).update(
+            active=False, deactivated_at=timezone.now()
+        )
+        row = self.unaudited_start()
+        row.administrator = inactive
+        with self.assertRaises(DatabaseError):
+            self.audited(offboarding.START_ACTION, row.pk, row, actor=inactive)
+        self.assertEqual(self.state(), Agency.ACTIVE)
 
     def test_a_closed_agency_never_changes_state(self):
         closed = make_agency(Agency.CLOSED)
