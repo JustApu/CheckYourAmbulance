@@ -291,6 +291,9 @@ DATABASES = {
             "NAME": _TEST_NAME + "_routing",
             "CHARSET": "utf8mb4",
             "COLLATION": "utf8mb4_unicode_ci",
+            # Created on its own: without this Django makes it depend on "default", and a run
+            # that needs only the routing database fails with a circular dependency (#443).
+            "DEPENDENCIES": [],
         },
     },
 }
