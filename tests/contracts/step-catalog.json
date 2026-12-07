@@ -1063,6 +1063,44 @@
         "LATE-8",
         "DEP-11"
       ]
+    },
+    "AC-44": {
+      "setup": [
+        "active_agency_with_administrators_and_other_users",
+        "suspended_agency",
+        "server_relay_and_active_system_administrators",
+        "clock_controlled_offboarding_due_instant"
+      ],
+      "actions": [
+        "start_offboarding_with_reason",
+        "sign_in_as_administrator_and_as_other_user",
+        "read_pages_reports_exports_and_attempt_writes_and_effects",
+        "run_recurring_jobs_while_offboarding",
+        "run_warning_job_at_each_point_and_after_missed_day",
+        "run_drop_job_with_refusable_inputs",
+        "fail_drop_job_after_begun_record_and_rerun",
+        "cancel_active_and_suspended_before_drop_and_after_drop_begun"
+      ],
+      "assert": [
+        "only_administrator_sessions_survive_start",
+        "administrator_reads_everything_and_writes_are_refused_and_recorded",
+        "no_job_writes_to_offboarding_agency",
+        "each_warning_sent_once_through_server_relay_and_recorded",
+        "drop_refuses_wrong_state_early_due_name_mismatch_and_short_wait",
+        "begun_record_precedes_drop_marker_follows_confirmed_absence",
+        "rerun_keeps_first_instant_and_completed_drop_changes_nothing",
+        "sign_in_refused_at_due_instant",
+        "cancel_restores_prior_state_active_resumes_suspended_stays_refused_and_refused_after_drop_begun",
+        "events_recorded_and_undelivered_copies_marked_undeliverable"
+      ],
+      "requirements": [
+        "AUD-5",
+        "TEN-2",
+        "TEN-9",
+        "TEN-14",
+        "TEN-15",
+        "DEP-13"
+      ]
     }
   }
 }

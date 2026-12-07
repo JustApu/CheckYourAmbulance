@@ -98,12 +98,17 @@ MIDDLEWARE = [
     "cya.view_as.resolver.ViewAsResolverMiddleware",
     # Bind view-as policy before agency database selection (#413, TEN-15).
     "cya.view_as.middleware.ViewAsMiddleware",
+    # Records an offboarding Administrator's refused requests once the agency lease has ended
+    # (#335, TEN-14); must come before AgencyMiddleware.
+    "cya.view_as.offboarding.OffboardingAuditMiddleware",
     # Selects the request's agency database (from the session) before anything reads agency
     # data (#363). Synchronous only; must follow the session middleware.
     "cya.routing.middleware.AgencyMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "cya.accounts.middleware.CurrentUserMiddleware",
+    # An offboarding agency admits only its Administrators, read-only (#335, TEN-14).
+    "cya.view_as.offboarding.OffboardingMiddleware",
     "cya.accounts.middleware.OrganizationTimezoneMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]

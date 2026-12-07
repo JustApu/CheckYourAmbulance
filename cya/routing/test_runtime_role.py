@@ -1,6 +1,7 @@
 """The routing database in the runtime role (SPEC 9.0.0 §17.9, §17.7 item 1; issue #371).
 
-The application's routing login holds SELECT on routing_agency, and SELECT and INSERT on the
+The application's routing login holds SELECT on routing_agency and UPDATE on its state column
+(offboarding, SPEC 14.0.0 TEN-14; issue #335), and SELECT and INSERT on the
 append-only routing audit tables (routing_audit_event, routing_audit_outbox and
 routing_audit_delivery; issue #368), plus SELECT, INSERT and UPDATE on system-administrator
 entries through the audited TEN-8 lifecycle services. The database
@@ -19,7 +20,7 @@ from unittest import mock, skipUnless
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
+from django.db import DEFAULT_DB_ALIAS, OperationalError, connections, transaction
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 
@@ -55,6 +56,10 @@ class RoutingGrantStatementTests(SimpleTestCase):
             [
                 "GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding_end` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_delivery` "
                 "TO 'cya_web'@'localhost'",
@@ -271,6 +276,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "routing_troubleshoot_access",
             "routing_troubleshoot_end",
             "routing_troubleshoot_request",
+            "routing_agency_offboarding",
+            "routing_agency_offboarding_end",
         ):
             self.grant(f"GRANT SELECT, INSERT ON `{{db}}`.`{table}` TO {{account}}")
         self.grant(
@@ -324,38 +331,44 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "audit_runtime_grants", "--routing", user=self.username, host=HOST, stdout=io.StringIO()
         )
         granted = [line for line in self.grants() if not line.startswith("GRANT USAGE ON *.* ")]
+        # SHOW GRANTS order is MariaDB's; the test compares the sorted lines.
         self.assertEqual(
             granted,
-            [
-                f"GRANT SELECT ON `{self.database}`.`routing_agency` TO `{self.username}`@`{HOST}`",
-                *(
-                    f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
-                    f"TO `{self.username}`@`{HOST}`"
-                    for table in (
-                        "routing_audit_delivery",
-                        "routing_audit_event",
-                        "routing_audit_outbox",
-                        "routing_troubleshoot_access",
-                        "routing_troubleshoot_end",
-                        "routing_troubleshoot_request",
-                    )
-                ),
-                f"GRANT SELECT, INSERT, DELETE ON `{self.database}`"
-                ".`routing_contact_ticket_entry` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
-                ".`routing_server_relay` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{self.database}`"
-                ".`routing_agency_domain` "
-                f"TO `{self.username}`@`{HOST}`",
-                f"GRANT SELECT, UPDATE ON `{self.database}`.`routing_contact_retention` "
-                f"TO `{self.username}`@`{HOST}`",
-            ],
+            sorted(
+                [
+                    f"GRANT SELECT ON `{self.database}`.`routing_agency` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    *(
+                        f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
+                        f"TO `{self.username}`@`{HOST}`"
+                        for table in (
+                            "routing_agency_offboarding",
+                            "routing_agency_offboarding_end",
+                            "routing_audit_delivery",
+                            "routing_audit_event",
+                            "routing_audit_outbox",
+                            "routing_troubleshoot_access",
+                            "routing_troubleshoot_end",
+                            "routing_troubleshoot_request",
+                        )
+                    ),
+                    f"GRANT SELECT, INSERT, DELETE ON `{self.database}`"
+                    ".`routing_contact_ticket_entry` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
+                    ".`routing_server_relay` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_system_administrator` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{self.database}`"
+                    ".`routing_agency_domain` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, UPDATE ON `{self.database}`.`routing_contact_retention` "
+                    f"TO `{self.username}`@`{HOST}`",
+                ]
+            ),
         )
         with self.routing_as_runtime() as wrapper:
             wrapper.ensure_connection()  # runs verify_session_settings in the runtime role
@@ -401,6 +414,113 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "DELETE FROM routing_system_administrator WHERE id = %s",
                         [administrator_id],
                     )
+
+    def test_runtime_cannot_change_an_agency_state_directly(self):
+        """Only offboarding records move the state, through their triggers (Codex, PR #460)."""
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                for state in ("SUSPENDED", "CLOSED", "OFFBOARDING", "ACTIVE"):
+                    with self.subTest(state=state), self.assertRaises(OperationalError):
+                        cursor.execute(
+                            "UPDATE routing_agency SET state = %s WHERE id = %s",
+                            [state, self.agency_id],
+                        )
+        self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.ACTIVE)
+
+    def test_runtime_starts_and_cancels_offboarding_through_the_records(self):
+        from cya.routing import offboarding
+        from cya.routing.test_domains import make_admin
+        from cya.routing.tests import truncate_routing_audit
+
+        admin = make_admin()
+        # Cleanups run last-in first-out: the append-only rows go before the agency row and the
+        # flush, both of which they would otherwise block.
+        self.addCleanup(truncate_routing_audit)
+        self.grant_routing()
+        with self.routing_as_runtime():
+            offboarding.start_offboarding(
+                self.agency_id,
+                actor_id=str(admin.pk),
+                operation_id=str(uuid.uuid4()),
+                reason="The agency's subscription ended on 2026-12-31.",
+            )
+            self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.OFFBOARDING)
+            offboarding.cancel_offboarding(
+                self.agency_id,
+                actor_id=str(admin.pk),
+                operation_id=str(uuid.uuid4()),
+                reason="The agency renewed its subscription.",
+            )
+            self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.ACTIVE)
+
+    def test_a_forged_start_moves_the_state_only_with_evidence_it_cannot_remove(self):
+        """The documented limit (Codex, PR #460 comment 7491222110).
+
+        The runtime writes audit rows for every audited action, so the database cannot tell a
+        compromised runtime from the service: skipping start_offboarding and writing the event,
+        outbox copy and record itself is accepted. What the triggers guarantee is that the state
+        never moves without that event and outbox copy, which the runtime can neither change nor
+        delete.
+        """
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from cya.routing import audit_delivery, offboarding
+        from cya.routing.audit import RoutingActor, record_change
+        from cya.routing.models import AgencyOffboarding, RoutingAuditEvent, RoutingAuditOutbox
+        from cya.routing.test_domains import make_admin
+        from cya.routing.tests import truncate_routing_audit
+
+        admin = make_admin()
+        self.addCleanup(truncate_routing_audit)
+        self.grant_routing()
+        operation_id = str(uuid.uuid4())
+        with self.routing_as_runtime() as wrapper:
+            now = timezone.now()
+            record = AgencyOffboarding(
+                agency_id=self.agency_id,
+                administrator=admin,
+                prior_state=Agency.ACTIVE,
+                reason="A forged start, past the service.",
+                started_at=now,
+                drop_due_at=now + timedelta(days=90),
+                operation_id=operation_id,
+            )
+            with transaction.atomic(using=ROUTING_ALIAS):
+                record_change(
+                    operation_id=operation_id,
+                    actor=RoutingActor.system_admin(str(admin.pk)),
+                    action=offboarding.START_ACTION,
+                    target=("agency_offboarding", str(record.pk)),
+                    prior=None,
+                    new={},
+                    apply=lambda: record.save(using=ROUTING_ALIAS),
+                    agency=self.agency_id,
+                )
+            self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.OFFBOARDING)
+            with wrapper.cursor() as cursor:
+                for statement in (
+                    "DELETE FROM routing_audit_event WHERE operation_id = %s",
+                    "UPDATE routing_audit_event SET outcome = 'FAILED' WHERE operation_id = %s",
+                    "DELETE FROM routing_audit_outbox WHERE event_id IN "
+                    "(SELECT id FROM routing_audit_event WHERE operation_id = %s)",
+                    "DELETE FROM routing_agency_offboarding WHERE operation_id = %s",
+                ):
+                    with self.subTest(statement=statement), self.assertRaises(OperationalError):
+                        cursor.execute(statement, [operation_id])
+            # The forged event is queued for the agency's audit log on the normal delivery
+            # path, read here by the runtime login as the delivery job reads it.
+            queued = audit_delivery.pending(self.agency_id, 10)
+            self.assertIn(operation_id, [str(row.event.operation_id) for row in queued])
+            self.assertIn(
+                self.agency_id,
+                [str(agency) for agency, _ in audit_delivery.agencies_with_pending()],
+            )
+        event = RoutingAuditEvent.objects.get(operation_id=operation_id)
+        self.assertEqual(event.action, offboarding.START_ACTION)
+        self.assertTrue(RoutingAuditOutbox.objects.filter(event=event).exists())
 
     def test_the_request_lease_needs_only_select(self):
         self.grant_routing()

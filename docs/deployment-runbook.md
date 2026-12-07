@@ -210,7 +210,10 @@ in `routing_troubleshoot_access` and `routing_troubleshoot_end`
 ([issue #369](https://github.com/JustApu/CheckYourAmbulance/issues/369)), and the requests made
 while viewing as a user in `routing_troubleshoot_request`
 ([issue #415](https://github.com/JustApu/CheckYourAmbulance/issues/415)), which are append-only
-in the same way. So it holds `SELECT` on `routing_agency`, `SELECT` and `INSERT` on those six
+in the same way. Agency offboarding ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335)) records each start in
+`routing_agency_offboarding` and its end in `routing_agency_offboarding_end`, also append-only,
+whose triggers (not the login) change the agency's state. So it holds `SELECT` on
+`routing_agency`, `SELECT` and `INSERT` on those eight
 append-only tables, and `SELECT`, `INSERT` and `UPDATE` on `routing_system_administrator`
 for audited TEN-8 lifecycle changes, and nothing else:
 
@@ -316,6 +319,25 @@ local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-z
 Then run the same command without `--dry-run`. It prints the agency id, database and runtime
 account. A synthetic test agency takes `--synthetic`, and its name must start with
 "Synthetic test agency"; a production agency's name must not.
+
+**Setting up an agency is two steps** ([issue #49](https://github.com/JustApu/CheckYourAmbulance/issues/49)).
+Provisioning alone lets no one in: an agency user can sign in only with a Google Workspace domain
+verified for that agency (TEN-5). Do both steps, in this order:
+
+1. **Provision the agency** (the operator, in the schema-owner role). Run `provision_agency` as
+   above, dry run first. In `--admin-email`, name the first administrator's address on the
+   agency's own Workspace domain. Note the agency id it prints.
+2. **Verify the agency's Workspace domain** (a system administrator, in the console). On
+   **Agencies and domains** (`/system-admin/agencies/`), add the domain for the new agency,
+   publish the TXT record the page shows, then check it; see
+   [Agency domain registration](google-workspace-signin.md#agency-domain-registration-ten-2ten-8-issue-367).
+
+Until step 2 passes, every sign-in to the agency is refused, the first administrator's included.
+Then the first administrator signs in with Google, and that first verified sign-in binds their
+account. From the agency's own administration pages they add the agency's users or turn on
+auto-enrollment; see
+[Agency accounts and auto-enrollment](google-workspace-signin.md#agency-accounts-and-auto-enrollment-ten-6-issue-365).
+Google Workspace is the only identity provider for agencies in this release.
 
 ### Copying the synthetic database into a synthetic test agency (SPEC 10.0.0 TEN-12, issue #371)
 
@@ -715,7 +737,9 @@ After the DBA creates the runtime accounts, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
 examples assume the DBA created exactly these accounts; the host is the MariaDB
 account host, not necessarily the application's `CYA_DB_HOST` value. The routing
-database's login gets `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the
+database's login gets `SELECT` on `routing_agency`,
+`SELECT`, `INSERT` on the append-only offboarding tables (`routing_agency_offboarding`,
+`routing_agency_offboarding_end`) and on the
 append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
 `routing_audit_delivery`) and troubleshooting tables (`routing_troubleshoot_access`,
 `routing_troubleshoot_end`, `routing_troubleshoot_request`), `SELECT`, `INSERT`, `UPDATE` on
@@ -745,12 +769,18 @@ to an existing account, does not revoke unsafe grants, and auto-commits each
 GRANT. A partial failure requires inspection; reapplying safe missing grants is
 idempotent. Keep its private administrative record separate from app audit.
 
-For first setup only, seed the organization using `create_organization` with
-`--name` and `--time-zone`, previewing with `--dry-run` first. It creates only
-when none exists; it does not rename an existing organization. Follow the
+Every real agency, the first included, is created with `provision_agency`, which writes the agency's
+organization row and its first administrator; then verify its domain. See
+[Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364) and its two-step setup.
+`create_organization` and `bootstrap_administrator` belong to the single-organization releases.
+They act on the one database those releases used, which now holds only synthetic test data
+([TEN-12](#copying-the-synthetic-database-into-a-synthetic-test-agency-spec-1000-ten-12-issue-371)).
+Do not use them to set up an agency. For that database only: `create_organization` takes
+`--name` and `--time-zone`, previewing with `--dry-run` first, and creates the organization only
+when none exists; it does not rename an existing one. The
 [first-administrator procedure](authorization-implementation.md#sign-in-and-first-administrator-operator-procedure)
-after an authorized managed user signs in. Bootstrap has a preview, and refuses
-a repeat after any prior administrator grant; it is not a recovery bypass.
+applies after an authorized managed user signs in. Bootstrap has a preview, and refuses a repeat
+after any prior administrator grant; it is not a recovery bypass.
 
 Create the agency's schedule rules and publish its checklist before binding
 vehicles. If the illustrative initial schedule seed is appropriate, run
@@ -1282,6 +1312,10 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 **Release step: viewing as a user, records** ([issue #415](https://github.com/JustApu/CheckYourAmbulance/issues/415)). Migration `cya_routing 0010` adds the view-as form of troubleshooting access (`target_roles` on `routing_troubleshoot_access`, four more ways an access ends) and the append-only `routing_troubleshoot_request`, and extends the routing runtime login with `SELECT` and `INSERT` on that table; until it holds them, ending a view-as access fails, and so does signing out while one is open. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new table's append-only triggers, before restarting traffic.
 
 **Release step: contact tickets** ([issue #425](https://github.com/JustApu/CheckYourAmbulance/issues/425)). Migration `cya_routing 0011` adds `routing_contact_ticket`, `routing_contact_ticket_entry` and `routing_contact_retention` (seeded with a three-year period for each classification and the default). With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; until the routing login holds the new grants, every request fails. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. Set `CYA_CONTACT_INTAKE_KEY` (the same value in the website host's contact handler configuration) and `CYA_SUPPORT_SENDER` in the root-owned runtime file. Install the `cya-contact-retention` service and timer (see [Recurring jobs](#scheduled-application-jobs)) and add `cya-contact-retention.service` to the `jobs` in `monitor.json`. Start traffic only after these pass.
+
+**Release step: agency offboarding, part A** ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335)). Migration `cya_routing 0015` adds the `OFFBOARDING` agency state, the append-only `routing_agency_offboarding` and `routing_agency_offboarding_end`, triggers on those two tables that move the agency's state (a start to `OFFBOARDING`, a cancellation back to the earlier state) and refuse a start or cancellation that has no matching audit event and outbox copy from an active system administrator in the same operation, and a trigger on `routing_agency` that refuses any state change the offboarding records do not back (a closed agency's state never changes). The triggers run with the privileges of their definer, the schema owner that runs the migration, so the routing runtime login gains only `SELECT`, `INSERT` on the two new tables and still cannot change `routing_agency`; until it holds them, starting or cancelling offboarding in the console fails, and nothing else does. Every other state change stays an operator command in the schema-owner role. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new tables' append-only triggers and the state trigger. While an agency is offboarding, every user is refused and the recurring jobs skip it; `migrate_agencies` and `for_agencies --include-suspended` still include it.
+
+**Release step: agency offboarding, part B** ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335)). Migration `cya_routing 0016` lets the routing audit log name an agency user as the actor (`AGENCY_USER`, always with the user's id): an offboarding agency's Administrator whose read-only request was refused. The runtime grants do not change. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then `verify_audit_schema`. From this release, an offboarding agency's Administrators can sign in until the drop is due and read every agency page, export and download, through a read-only agency connection; any other request, and any attempt to send email, notify or write a file, is refused (403) and recorded in the routing audit log as `OFFBOARDING_DENIED`. Every other user of the agency is signed out on their next request and refused at sign-in with the reason `agency_service_ended`. Nothing is written to an offboarding agency's database by its users' requests: an Administrator's sign-in and sign-out are recorded in the routing audit log as `OFFBOARDING_SIGN_IN` and `OFFBOARDING_SIGN_OUT` (actor `AGENCY_USER`), and refused sign-ins as `AGENCY_SIGN_IN`, each copied to the agency's own audit log by audit delivery. Live updates stay off for an offboarding agency.
 
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 

@@ -15,12 +15,26 @@ SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
 
 
 class Agency(models.Model):
-    ACTIVE, SUSPENDED, CLOSED = "ACTIVE", "SUSPENDED", "CLOSED"
-    STATES = [(ACTIVE, "Active"), (SUSPENDED, "Suspended"), (CLOSED, "Closed")]
+    """One agency in the routing register (TEN-2).
+
+    OFFBOARDING (SPEC 14.0.0 TEN-14; issue #335) is the period between the end of the agency's
+    subscription and the drop of its database. Every check that requires ACTIVE refuses it, so an
+    offboarding agency fails closed wherever its state is read. Its state changes only together
+    with an AgencyOffboarding or AgencyOffboardingEnd row: a trigger on routing_agency (migration
+    0014) refuses any other move into or out of OFFBOARDING, and any change to a CLOSED agency.
+    """
+
+    ACTIVE, SUSPENDED, OFFBOARDING, CLOSED = "ACTIVE", "SUSPENDED", "OFFBOARDING", "CLOSED"
+    STATES = [
+        (ACTIVE, "Active"),
+        (SUSPENDED, "Suspended"),
+        (OFFBOARDING, "Offboarding"),
+        (CLOSED, "Closed"),
+    ]
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     name = models.CharField(max_length=200)
-    state = models.CharField(max_length=10, choices=STATES, default=ACTIVE)
+    state = models.CharField(max_length=12, choices=STATES, default=ACTIVE)
     database_name = models.CharField(max_length=64, unique=True, db_collation="ascii_bin")
     # TEN-11 fence, seen by every worker: while on, the agency is refused (migration or restore in
     # progress). Every change bumps schema_generation, which keys the per-process "schema current"
@@ -42,7 +56,7 @@ class Agency(models.Model):
         db_table = "routing_agency"
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(state__in=["ACTIVE", "SUSPENDED", "CLOSED"]),
+                condition=models.Q(state__in=["ACTIVE", "SUSPENDED", "OFFBOARDING", "CLOSED"]),
                 name="routing_agency_state",
             ),
             models.CheckConstraint(
@@ -183,11 +197,16 @@ class RoutingAuditEvent(models.Model):
     """
 
     SYSTEM_ADMIN, OPERATOR, ANONYMOUS = "SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS"
+    # An agency user, named by their id in the agency's database: an offboarding agency's
+    # Administrator whose read-only request was refused (TEN-14, issue #335 part B).
+    AGENCY_USER = "AGENCY_USER"
     ACTOR_KINDS = [
         (SYSTEM_ADMIN, "System administrator"),
         (OPERATOR, "Operator command"),
         (ANONYMOUS, "Anonymous"),
+        (AGENCY_USER, "Agency user"),
     ]
+    NAMED_ACTOR_KINDS = (SYSTEM_ADMIN, AGENCY_USER)
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     operation_id = IdentityIDField()
@@ -195,7 +214,8 @@ class RoutingAuditEvent(models.Model):
     recorded_at = models.DateTimeField()
     correlation_id = IdentityIDField()
     actor_kind = models.CharField(max_length=12, choices=ACTOR_KINDS)
-    # The system administrator's id; null for an operator command or an anonymous attempt.
+    # The system administrator's or agency user's id; null for an operator command or an
+    # anonymous attempt.
     actor_id = IdentityIDField(null=True, blank=True)
     # Sanitized: for an operator command, who ran it and why (TEN-8's recovery command). Never a
     # secret, token or raw request.
@@ -220,14 +240,20 @@ class RoutingAuditEvent(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["operation_id"], name="routing_audit_operation"),
             models.CheckConstraint(
-                condition=models.Q(actor_kind__in=["SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS"]),
+                condition=models.Q(
+                    actor_kind__in=["SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS", "AGENCY_USER"]
+                ),
                 name="routing_audit_actor_kind",
             ),
-            # A system administrator is named by id; an operator or anonymous actor has none.
+            # A system administrator or agency user is named by id; an operator or anonymous
+            # actor has none.
             models.CheckConstraint(
                 condition=(
-                    models.Q(actor_kind="SYSTEM_ADMIN", actor_id__isnull=False)
-                    | (~models.Q(actor_kind="SYSTEM_ADMIN") & models.Q(actor_id__isnull=True))
+                    models.Q(actor_kind__in=["SYSTEM_ADMIN", "AGENCY_USER"], actor_id__isnull=False)
+                    | (
+                        ~models.Q(actor_kind__in=["SYSTEM_ADMIN", "AGENCY_USER"])
+                        & models.Q(actor_id__isnull=True)
+                    )
                 ),
                 name="routing_audit_actor_id",
             ),
@@ -295,7 +321,9 @@ class RoutingAuditOutbox(AppendOnlyRow):
 
     class Meta:
         db_table = "routing_audit_outbox"
-        indexes = [models.Index(fields=["agency", "id"], name="routing_outbox_agency")]
+        indexes = [
+            models.Index(fields=["agency", "created_at", "id"], name="routing_outbox_agency_time")
+        ]
 
     def __str__(self):
         return f"RoutingAuditOutbox {self.pk}"
@@ -666,3 +694,93 @@ class ContactRetention(models.Model):
 
     def __str__(self):
         return f"ContactRetention {self.pk}"
+
+
+# Offboarding (SPEC 14.0.0 TEN-14; issue #335): the read-only period between the end of an
+# agency's subscription and the drop of its database.
+OFFBOARDING_DAYS = 90
+OFFBOARDING_REASON_MIN, OFFBOARDING_REASON_MAX = 10, 500
+
+
+class AgencyOffboarding(AppendOnlyRow):
+    """One start of an agency's offboarding period. Append-only: it ends with an AgencyOffboardingEnd.
+
+    prior_state is the state the agency had when offboarding started, which cancelling restores.
+    drop_due_at is OFFBOARDING_DAYS after started_at. At most one offboarding of an agency is open
+    (has no end) at a time: the service holds the agency row's lock while it checks.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
+    administrator = models.ForeignKey(
+        SystemAdministrator, on_delete=models.PROTECT, related_name="+"
+    )
+    prior_state = models.CharField(max_length=12)
+    reason = models.CharField(max_length=OFFBOARDING_REASON_MAX)
+    started_at = models.DateTimeField()
+    drop_due_at = models.DateTimeField()
+    # The operation id of the AGENCY_OFFBOARDING_START routing audit event.
+    operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_agency_offboarding"
+        indexes = [
+            models.Index(fields=["agency", "started_at"], name="routing_offboarding_agency"),
+            models.Index(fields=["drop_due_at"], name="routing_offboarding_due"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(prior_state__in=["ACTIVE", "SUSPENDED"]),
+                name="routing_offboarding_prior_state",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(drop_due_at__gt=models.F("started_at")),
+                name="routing_offboarding_due_after_start",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyOffboarding {self.pk}"
+
+
+class AgencyOffboardingEnd(AppendOnlyRow):
+    """The offboarding has ended, and how. At most one per offboarding.
+
+    CANCELLED: a system administrator returned the agency to its prior state. DROPPED: the drop
+    job dropped the agency's database (part C of issue #335); it names no administrator.
+    """
+
+    CANCELLED, DROPPED = "CANCELLED", "DROPPED"
+    OUTCOMES = [(CANCELLED, "Cancelled"), (DROPPED, "Database dropped")]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    offboarding = models.OneToOneField(
+        AgencyOffboarding, on_delete=models.PROTECT, related_name="end"
+    )
+    outcome = models.CharField(max_length=9, choices=OUTCOMES)
+    administrator = models.ForeignKey(
+        SystemAdministrator, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    reason = models.CharField(max_length=OFFBOARDING_REASON_MAX, blank=True, default="")
+    ended_at = models.DateTimeField()
+    operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_agency_offboarding_end"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(outcome__in=["CANCELLED", "DROPPED"]),
+                name="routing_offboarding_end_outcome",
+            ),
+            # A cancellation names the system administrator who made it; a drop names none.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(outcome="CANCELLED", administrator__isnull=False)
+                    | models.Q(outcome="DROPPED", administrator__isnull=True)
+                ),
+                name="routing_offboarding_end_actor",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyOffboardingEnd {self.pk}"

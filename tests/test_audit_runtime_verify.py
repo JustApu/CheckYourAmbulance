@@ -83,12 +83,18 @@ class RuntimeGrantTests(unittest.TestCase):
                     validate_runtime_grants(self.good + [line], database="cya")
 
     def test_the_routing_rules_refuse_any_column_privilege(self):
-        with self.assertRaises(ValueError):
-            validate_routing_runtime_grants(
-                ["GRANT UPDATE (`state`) ON `cya_routing`.`routing_agency` TO 'web'@'%'"],
-                database="cya_routing",
-                require_all=False,
-            )
+        # Offboarding (#335) changes routing_agency.state only through its records' triggers, so
+        # the runtime holds no UPDATE on it, not even on that column (Codex, PR #460).
+        for line in (
+            "GRANT UPDATE (`state`) ON `cya_routing`.`routing_agency` TO 'web'@'%'",
+            "GRANT UPDATE (`name`) ON `cya_routing`.`routing_agency` TO 'web'@'%'",
+            "GRANT UPDATE (`state`, `name`) ON `cya_routing`.`routing_agency` TO 'web'@'%'",
+            "GRANT SELECT (`id`) ON `cya_routing`.`routing_agency` TO 'web'@'%'",
+            "GRANT UPDATE (`state`) ON `cya_routing`.`routing_agency_domain` TO 'web'@'%'",
+            "GRANT UPDATE (`state`) ON `cya_routing`.`routing_agency_offboarding` TO 'web'@'%'",
+        ):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                validate_routing_runtime_grants([line], database="cya_routing", require_all=False)
 
     def test_grant_option_and_unclassified_or_cross_database_scopes_are_denied(self):
         bad = [
@@ -113,6 +119,10 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
         self.good = [
             "GRANT USAGE ON *.* TO `cya_web`@`localhost` IDENTIFIED BY PASSWORD '*0'",
             "GRANT SELECT ON `cya_routing`.`routing_agency` TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_agency_offboarding` "
+            "TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_agency_offboarding_end` "
+            "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_event` TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_outbox` TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_delivery` "
@@ -191,6 +201,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             {table: set(names) for table, names in ROUTING_RUNTIME_PRIVILEGES.items()},
             {
                 "routing_agency": {"SELECT"},
+                "routing_agency_offboarding": {"SELECT", "INSERT"},
+                "routing_agency_offboarding_end": {"SELECT", "INSERT"},
                 "routing_audit_event": {"SELECT", "INSERT"},
                 "routing_audit_outbox": {"SELECT", "INSERT"},
                 "routing_audit_delivery": {"SELECT", "INSERT"},

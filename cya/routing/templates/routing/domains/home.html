@@ -12,13 +12,40 @@
       {% for agency in agencies %}
         <tr>
           <td>{{ agency.name }}</td>
-          <td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% else %}pill-neutral{% endif %}">{{ agency.state|lower|capfirst }}</span></td>
+          <td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% elif agency.state == "OFFBOARDING" %}pill-wait{% else %}pill-neutral{% endif %}">{{ agency.get_state_display }}</span>{% if agency.state == "OFFBOARDING" and agency.offboarding %}<br><span class="muted">Drop due {{ agency.offboarding.drop_due_at }}</span>{% endif %}</td>
           <td>{% if agency.state == "ACTIVE" %}<a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access<span class="visually-hidden"> for {{ agency.name }}</span></a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% for agency in agencies %}
+  {% if agency.state == "OFFBOARDING" and agency.offboarding %}
+  <div class="offboarding-panel">
+    <h3 id="offboarding-{{ agency.id }}">{{ agency.name }} is offboarding</h3>
+    <p>Offboarding since {{ agency.offboarding.started_at }}. The agency's database will be dropped on {{ agency.offboarding.drop_due_at }}. Until then only its Administrators can sign in, and only to read and export its records.</p>
+    <form class="admin-form" method="post" action="{% url 'system-admin-offboarding-cancel' agency.id %}" aria-labelledby="offboarding-{{ agency.id }}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
+      <p><label for="offboarding-cancel-reason-{{ agency.id }}">Reason for cancelling</label><br>
+      <input id="offboarding-cancel-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
+      <p><button type="submit" class="button">Cancel offboarding<span class="visually-hidden"> of {{ agency.name }}</span></button></p>
+    </form>
+  </div>
+  {% elif agency.state == "ACTIVE" or agency.state == "SUSPENDED" %}
+  <details class="offboarding-start">
+    <summary>Start offboarding {{ agency.name }}</summary>
+    <p>Use this when the agency's subscription has ended. Its Administrators keep read-only access for 90 days, every other user is signed out, and its database is then dropped. A system administrator can cancel until the drop begins.</p>
+    <form class="admin-form" method="post" action="{% url 'system-admin-offboarding-start' agency.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
+      <p><label for="offboarding-start-reason-{{ agency.id }}">Reason for offboarding</label><br>
+      <input id="offboarding-start-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
+      <p><button type="submit" class="button danger">Start offboarding<span class="visually-hidden"> of {{ agency.name }}</span></button></p>
+    </form>
+  </details>
+  {% endif %}
+  {% endfor %}
   {% else %}
   {% include "shell/empty_state.html" with message="No agencies have been provisioned." %}
   {% endif %}
