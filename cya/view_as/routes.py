@@ -153,6 +153,7 @@ URL_ROUTE_NAMES = frozenset(
         "system-admin-domain-add",
         "system-admin-domain-verify",
         "system-admin-domain-remove",
+        "system-admin-agency-recover-administrator",
         "system-admin-troubleshoot",
         "system-admin-troubleshoot-open",
         "system-admin-troubleshoot-end",

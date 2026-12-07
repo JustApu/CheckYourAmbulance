@@ -295,7 +295,9 @@ class RoutingAuditOutbox(AppendOnlyRow):
 
     class Meta:
         db_table = "routing_audit_outbox"
-        indexes = [models.Index(fields=["agency", "id"], name="routing_outbox_agency")]
+        indexes = [
+            models.Index(fields=["agency", "created_at", "id"], name="routing_outbox_agency_time")
+        ]
 
     def __str__(self):
         return f"RoutingAuditOutbox {self.pk}"

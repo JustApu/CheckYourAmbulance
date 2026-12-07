@@ -4,7 +4,11 @@
 <h2>Agencies</h2>
 <ul>
   {% for agency in agencies %}
-    <li>{{ agency.name }} — {{ agency.state }}</li>
+    <li>{{ agency.name }} — {{ agency.state }}
+      {% if agency.state == "ACTIVE" %}
+        — <a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access</a>
+      {% endif %}
+    </li>
   {% empty %}
     <li>No agencies have been provisioned.</li>
   {% endfor %}
