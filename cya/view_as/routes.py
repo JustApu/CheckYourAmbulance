@@ -1,4 +1,5 @@
-"""Explicit route marks for the view-as read-only boundary (SPEC TEN-15, issue #414)."""
+"""Explicit route marks for the read-only boundaries: view as a user (SPEC TEN-15, issue #414)
+and an offboarding agency's Administrators (SPEC TEN-14, issue #335)."""
 
 from types import MappingProxyType
 
@@ -154,6 +155,8 @@ URL_ROUTE_NAMES = frozenset(
         "system-admin-domain-verify",
         "system-admin-domain-remove",
         "system-admin-agency-recover-administrator",
+        "system-admin-offboarding-start",
+        "system-admin-offboarding-cancel",
         "system-admin-troubleshoot",
         "system-admin-troubleshoot-open",
         "system-admin-troubleshoot-end",
@@ -307,6 +310,152 @@ ROUTE_MARKS = MappingProxyType(_ROUTE_MARKS)
 def route_is_readable(route_name):
     """Only an explicitly marked route is readable; unknown names fail closed."""
     return ROUTE_MARKS.get(route_name) == READABLE
+
+
+# Offboarding (TEN-14, issue #335 part B): every agency route an Administrator could read before
+# stays readable, exports and downloads included, so the agency can take its records. Requests are
+# still GET or HEAD only, the agency connection is read-only and screens each statement, and the
+# effect guards apply. Refused: the system-administration console and contact intake (not agency
+# routes), sign-in (agency-free, never selected) and sign-out (its own writable path), and live
+# updates (an offboarding agency has none, cya.live_updates.auth). Explicit, like the view-as
+# marks: a new route is refused while offboarding until it is reviewed and listed here.
+READABLE_WHILE_OFFBOARDING = frozenset(
+    {
+        "home",
+        "web-manifest",
+        "brand-icon",
+        "fleet-readiness",
+        "fleet-readiness-panel",
+        "inspection",
+        "inspection-vehicle",
+        "inspection-vehicle-seals",
+        "inspection-vehicle-print",
+        "inspection-kit-reference",
+        "inspection-session",
+        "inspection-paper-entry-new",
+        "inspection-paper-entry",
+        "inspection-paper-entry-seals",
+        "deficiencies",
+        "deficiency-queue",
+        "deficiency-verification",
+        "deficiency-verification-items",
+        "deficiencies-detail",
+        "inspection-deficiency-report",
+        "inspection-check-history",
+        "inspection-paper-entries",
+        "status",
+        "status-vehicle",
+        "status-vehicle-panel",
+        "vehicle-crew",
+        "administration",
+        "administration-roles",
+        "administration-accounts",
+        "administration-role-history",
+        "mail-relay",
+        "system-administrator-access",
+        "crew-assignment-settings",
+        "inspection-session-settings",
+        "kit-library",
+        "kit-library-template",
+        "kit-library-export",
+        "kit-definitions",
+        "kit-definition",
+        "kit-definition-content-new",
+        "kit-definition-content",
+        "kit-definition-duplicate",
+        "kit-instance-inventory",
+        "kit-instance-locations",
+        "kit-instance-vehicles",
+        "vehicle-kit-instances",
+        "vehicle-admin-list",
+        "vehicle-admin",
+        "vehicle-bindings",
+        "vehicle-duplicate",
+        "vehicle-item-requirements",
+        "position-vehicles",
+        "vehicle-positions",
+        "checklist-templates",
+        "checklist-template",
+        "checklist-template-item-new",
+        "checklist-template-item",
+        "checklist-template-duplicate",
+        "checklist-override",
+        "checklist-override-item-new",
+        "checklist-override-item",
+        "vehicle-files",
+        "vehicle-file-template",
+        "vehicle-file-export",
+        "api-checks",
+        "api-seal-command",
+        "api-seal-subjects",
+        "api-seal-scope",
+        "api-inspection-sessions",
+        "api-inspection-session-reopen",
+        "api-inspection-session-end",
+        "api-vehicle-checklist",
+        "api-view-preferences",
+        "api-obligation-unable-completions",
+        "api-obligation-determination-invalidations",
+        "api-check-corrections",
+        "api-check-invalidations",
+        "api-fleet-readiness",
+        "api-deficiencies",
+        "api-deficiency-severities",
+        "api-deficiency-suggestions",
+        "api-deficiency-links",
+        "api-deficiency-link-removals",
+        "api-deficiency-severity-changes",
+        "api-deficiency-severity",
+        "api-deficiency-assignments",
+        "api-deficiency-deadlines",
+        "api-deficiency-work-starts",
+        "api-deficiency-corrections",
+        "api-deficiency-assignment",
+        "api-deficiency-dependencies",
+        "api-deficiency-dependency-revisions",
+        "api-deficiency-dependency-exits",
+        "api-deficiency-dependency",
+        "api-deficiency-progress-notes",
+        "api-deficiency-extension-requests",
+        "api-deficiency-extension-decisions",
+        "api-deficiency-deadline",
+        "api-deficiency-escalation-acknowledgements",
+        "api-deficiency-escalation-acknowledgement",
+        "api-deficiency-administrator-closures",
+        "api-deficiency-empty-scope-closures",
+        "api-deficiency-scope-expansions",
+        "api-deficiency-check-suspensions",
+        "api-deficiency-check-suspension-ends",
+        "api-deficiency-added-verifications",
+        "api-deficiency-administrator-reopenings",
+        "api-deficiency-acknowledgement-maximum",
+        "api-deficiency-age-rule",
+        "api-vehicle-status",
+        "api-ad-hoc-inspections",
+        "api-vehicle-status-changes",
+        "api-vehicle-status-requests",
+        "api-status-requests",
+        "api-status-request-decisions",
+        "api-odometer-entries",
+        "api-paper-entry-batches",
+        "api-paper-entry-batch-invalidations",
+        "api-paper-entry-performers",
+        "api-reading-corrections",
+        "api-reading-invalidations",
+        "api-notifications",
+        "api-notification-reads",
+        "api-notification-preferences",
+        "api-notification-policy",
+        "api-notification-recipients",
+        "api-notification-failures",
+        "sign-in-status",
+    }
+)
+
+
+def route_is_readable_while_offboarding(route_name):
+    """Only a route listed as readable while offboarding is; unknown names fail closed."""
+    return route_name in READABLE_WHILE_OFFBOARDING
 
 
 def mark_websocket_route(route_name, application):

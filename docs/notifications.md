@@ -201,8 +201,8 @@ operations-alert recipients, for host alerts. They share the rules below (`cya/n
 - the sender address.
 
 The page has no alert recipients. The settings live in `mail_relay`, one row per organization (its
-`operator_addresses` and `deputy_addresses` columns are no longer used since #445; a later release
-drops them):
+old `operator_addresses` and `deputy_addresses` columns, unused since #445, were dropped by agency
+migration `cya_notifications 0008`, #452):
 - **The password** is stored only as Fernet ciphertext under `CYA_MAIL_RELAY_KEY`, from the
   root-owned secrets file (the DEP-10 exception). It is never rendered back; a blank field keeps it.
 - **Saving** runs the audited `configure_mail_relay` (`MAIL_RELAY_SET`). Its snapshots and request

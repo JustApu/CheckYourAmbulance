@@ -11,11 +11,15 @@ from cya.accounts.fields import new_id
 from cya.routing import domains
 from cya.routing.admin_views import _canonical_uuid, _log_failure, _page, _unavailable
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import Agency, AgencyDomain
+from cya.routing.models import Agency, AgencyDomain, AgencyOffboarding
 
 HOME = "/system-admin/agencies/"
 ERRORS = {
     "agency_not_active": "Domains can only be added to an active agency.",
+    "agency_not_found": "That agency was not found.",
+    "agency_not_offboarding": "That agency is not offboarding.",
+    "agency_not_startable": "Offboarding can start only for an active or suspended agency.",
+    "invalid_reason": "Give a reason of 10 to 500 characters.",
     "domain_already_owned": "That domain already belongs to an agency.",
     "domain_not_found": "That agency domain was not found.",
     "invalid_domain": "Enter a valid domain name without a scheme or path.",
@@ -31,6 +35,14 @@ def _render(request, *, error="", form=None, status=200):
         agencies = list(
             Agency.objects.using(ROUTING_ALIAS).order_by("name", "id").only("id", "name", "state")
         )
+        # Each agency's open offboarding (TEN-14), and a one-time operation id for its form.
+        open_offboardings = {
+            str(row.agency_id): row
+            for row in AgencyOffboarding.objects.using(ROUTING_ALIAS).filter(end__isnull=True)
+        }
+        for agency in agencies:
+            agency.offboarding = open_offboardings.get(str(agency.pk))
+            agency.offboarding_operation_id = new_id()
         domain_rows = list(
             AgencyDomain.objects.using(ROUTING_ALIAS)
             .select_related("agency")

@@ -45,11 +45,16 @@ case "$query" in
   SELECT\ 1\ FROM\ information_schema*) grep -q "'$(cat "$STUB_DIR/existing" 2>/dev/null)'" <<<"$query" && echo 1 ;;
   CREATE\ DATABASE*) echo "$query" >> "$STUB_DIR/created" ;;
   # cya-backup-full-all: the routing table's names (file routing) and the server's (schemata).
-  "SELECT database_name, state FROM"*)
+  "SELECT database_name, state, EXISTS"*)
     [ -z "${ROUTING_FAIL:-}" ] || { echo "synthetic routing failure" >&2; exit 1; }
     echo "$query" >> "$STUB_DIR/routing-queries"
     cat "$STUB_DIR/routing" 2>/dev/null ;;
   "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA") cat "$STUB_DIR/schemata" 2>/dev/null ;;
+  # cya-backup-full, under an agency's barrier: the databases whose drop has begun (file dropping).
+  "SELECT database_name FROM "*)
+    [ -z "${DROP_LIST_FAIL:-}" ] || { echo "synthetic routing failure" >&2; exit 1; }
+    echo "$query" >> "$STUB_DIR/drop-queries"
+    cat "$STUB_DIR/dropping" 2>/dev/null ;;
 esac
 exit 0
 """,

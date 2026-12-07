@@ -294,10 +294,10 @@ class MailRelay(models.Model):
     secrets file (DEP-10 exception); it is never shown back. With IP authentication nothing is
     stored for it.
 
-    operator_addresses and deputy_addresses are no longer used: since SPEC 13.0.0 (#445) host
-    alerts use the server relay and its recipients in the routing database, and routing migration
-    0013 copied the designated organization's addresses there. Nothing reads or writes these
-    columns now; a later release drops them.
+    It holds no alert recipients: since SPEC 13.0.0 (#445) host alerts use the server relay and
+    its recipients in the routing database. Routing migration 0013 copied the designated
+    organization's addresses there, and migration 0008 (#452) dropped the old operator_addresses
+    and deputy_addresses columns.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -311,8 +311,6 @@ class MailRelay(models.Model):
     username = models.CharField(max_length=254, blank=True, default="")
     password_ciphertext = models.TextField(blank=True, default="")
     sender = models.CharField(max_length=254)
-    operator_addresses = models.JSONField(default=list)
-    deputy_addresses = models.JSONField(default=list)
     revision = models.PositiveIntegerField(default=1)
 
     class Meta:

@@ -1,0 +1,23 @@
+[Unit]
+Description=Check Your Ambulance: offboarding warnings, drops and backup checks (schema owner; SPEC 14.0.0 TEN-14, issue #335)
+After=mariadb.service
+Requires=mariadb.service
+# Skipped, not failed, on a release without the command (a rollback past issue #335 part C).
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/run_offboarding.py
+
+[Service]
+# Root in the schema-owner role: the drop drops an agency database, and the removal marker is
+# uploaded by /usr/local/sbin/cya-backup-upload with the backup upload key, which only root can
+# read. Oneshot, and the command holds a MariaDB named lock, so runs never overlap. It exits
+# non-zero, so this unit fails and DEP-13 alerts, when a warning was not sent, a drop is waiting
+# on its 1-day warning, is late or failed at any step, or a dropped agency has no complete
+# backup-deletion receipt 31 days after its drop. The next run continues where one stopped.
+Type=oneshot
+User=root
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/owner.env
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py run_offboarding

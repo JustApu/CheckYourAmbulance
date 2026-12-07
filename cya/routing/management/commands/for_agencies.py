@@ -3,8 +3,12 @@
     manage.py for_agencies (--agency <id> | --all-agencies) [--include-suspended] -- <command> [args]
 
 Each run is inside cya.routing.context.use_agency; "{agency}" in the arguments becomes the agency
-id. --all-agencies takes the active agencies from the routing database, plus suspended ones with
---include-suspended; closed agencies are never included. Agencies run one after another, each with
+id. --all-agencies takes the active agencies from the routing database, plus suspended and
+offboarding ones with --include-suspended; closed agencies, and an offboarding agency whose
+drop has begun, are never included. The recurring jobs
+run without it, so none of them writes to an offboarding agency (SPEC 14.0.0 TEN-14; issue #335);
+the maintenance commands (migrate_agencies, verify_audit_schema) run with it, so an offboarding
+agency's database stays at the code's schema while its Administrators can still read it. Agencies run one after another, each with
 its own connection, closed afterwards. A command other than migrate is skipped for an agency whose
 database is fenced (in maintenance) or behind the code's migrations (cya.routing.schema); migrate
 turns the agency's fence on first and off only after it succeeds, recording the agency's applied
@@ -26,11 +30,12 @@ from django.core.management.base import BaseCommand, CommandError
 
 from cya.routing import names
 from cya.routing.context import use_agency
-from cya.routing.models import Agency
+from cya.routing.models import Agency, AgencyDrop
 from cya.routing.schema import (
     agency_lock,
     begin_migration,
     drain_seconds,
+    drop_begun,
     fence_of,
     finish_migration,
     require_current_schema,
@@ -42,8 +47,15 @@ MIGRATE_LOCK_TIMEOUT = 900
 
 
 def selected_agencies(agency_id, all_agencies, include_suspended):
-    states = [Agency.ACTIVE, Agency.SUSPENDED] if include_suspended else [Agency.ACTIVE]
-    rows = Agency.objects.filter(state__in=states).order_by("pk")
+    states = (
+        [Agency.ACTIVE, Agency.SUSPENDED, Agency.OFFBOARDING]
+        if include_suspended
+        else [Agency.ACTIVE]
+    )
+    # An agency whose drop has begun (TEN-14, part C) is never selected: its database is being
+    # dropped, or is gone, while its state is still OFFBOARDING until the drop is recorded done.
+    dropping = AgencyDrop.objects.values("offboarding__agency_id")
+    rows = Agency.objects.filter(state__in=states).exclude(pk__in=dropping).order_by("pk")
     if not all_agencies:
         rows = rows.filter(pk=agency_id)
     agencies = list(rows)
@@ -62,7 +74,9 @@ class Command(BaseCommand):
         which.add_argument("--agency", help="The one agency to run for (its id).")
         which.add_argument("--all-agencies", action="store_true", help="Every active agency.")
         parser.add_argument(
-            "--include-suspended", action="store_true", help="Include suspended agencies."
+            "--include-suspended",
+            action="store_true",
+            help="Include suspended and offboarding agencies (maintenance commands).",
         )
         parser.add_argument("command_args", nargs=argparse.REMAINDER)
 
@@ -100,6 +114,9 @@ class Command(BaseCommand):
                     generation = begin_migration(agency_id)
                     time.sleep(drain_seconds())
                     with agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT):
+                        if drop_begun(agency_id):
+                            self.stdout.write(f"agency {agency_id}: skipped, its drop has begun")
+                            continue
                         while fence_of(agency_id) != (True, generation):
                             generation = begin_migration(agency_id)
                             time.sleep(drain_seconds())
@@ -115,6 +132,11 @@ class Command(BaseCommand):
                         )
                 else:
                     with agency_lock(agency_id, JOB_LOCK_TIMEOUT):
+                        # Selected before the drop began, it is skipped here (TEN-14): the drop
+                        # record is committed before the drop takes this lock.
+                        if drop_begun(agency_id):
+                            self.stdout.write(f"agency {agency_id}: skipped, its drop has begun")
+                            continue
                         # Re-read under the lock: a migration may have raised the fence meanwhile.
                         maintenance, generation = fence_of(agency_id)
                         with use_agency(agency_id, row.database_name):

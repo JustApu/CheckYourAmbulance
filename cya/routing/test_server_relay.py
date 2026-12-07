@@ -641,7 +641,8 @@ class MoveDesignatedRelayTests(NotificationCase):
             database_name=database_name,
             applied_migrations=applied_migrations,
         )
-        # The row as an agency saved it before 13.0.0, recipients included.
+        # The agency's relay. Its recipient columns are gone (cya_notifications 0008, #452);
+        # test_relay_recipients_migration moves a row that still has them.
         self.source = MailRelay.objects.create(
             organization=self.org,
             host="smtp-relay.example.test",
@@ -651,8 +652,6 @@ class MoveDesignatedRelayTests(NotificationCase):
             username="relay-user",
             password_ciphertext=encrypt_password(SECRET),
             sender="alerts@example.test",
-            operator_addresses=["operator@example.test"],
-            deputy_addresses=["deputy@example.test"],
             revision=7,
         )
 
@@ -661,7 +660,7 @@ class MoveDesignatedRelayTests(NotificationCase):
         MOVE.move_designated_relay(_Apps(selection), self.EDITOR)
         return selection
 
-    def test_the_relay_recipients_and_password_are_moved_and_the_designation_dropped(self):
+    def test_the_relay_and_password_are_moved_and_the_designation_dropped(self):
         selection = self.move(str(self.agency.pk))
         relay = ServerRelay.objects.using(ROUTING_ALIAS).get(pk=1)
         self.assertEqual(
@@ -669,8 +668,8 @@ class MoveDesignatedRelayTests(NotificationCase):
             ("smtp-relay.example.test", 465, "TLS", "PASSWORD", "relay-user"),
         )
         self.assertEqual(relay.sender, "alerts@example.test")
-        self.assertEqual(relay.operator_addresses, ["operator@example.test"])
-        self.assertEqual(relay.deputy_addresses, ["deputy@example.test"])
+        # Without the agency's recipient columns (#452) the move still runs; it has none to copy.
+        self.assertEqual((relay.operator_addresses, relay.deputy_addresses), ([], []))
         self.assertEqual(relay.revision, 1)
         # Encrypted again, not copied: a new token that still reads as the same password.
         self.assertNotEqual(relay.password_ciphertext, self.source.password_ciphertext)
@@ -690,11 +689,12 @@ class MoveDesignatedRelayTests(NotificationCase):
     def test_nothing_is_copied_without_a_designation_a_relay_or_an_open_agency(self):
         self.move(None)
         self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
+        # A closed agency's state is final (TEN-14 state trigger, #335), so the closed case
+        # closes the agency last, after the no-relay case below.
+        MailRelay.objects.all().delete()
         self.assertIsNone(self.move(str(self.agency.pk)).first())
         self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.ACTIVE)
-        MailRelay.objects.all().delete()
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
         self.assertIsNone(self.move(str(self.agency.pk)).first())
         self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
 

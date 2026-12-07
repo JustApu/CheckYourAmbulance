@@ -317,15 +317,20 @@ def remove_domain(domain_id, *, actor_id, operation_id):
             raise DomainChangeRefused("operation_id_conflict") from None
 
 
-def verified_agency_for_domain(domain):
-    """Return the active agency for a verified domain, or None (fail closed; issue #365)."""
+def verified_agency_for_domain(domain, *, include_offboarding=False):
+    """Return the active agency for a verified domain, or None (fail closed; issue #365).
+
+    With include_offboarding, an offboarding agency is returned too (agency sign-in, TEN-14):
+    its Administrators may still sign in until the drop is due.
+    """
+    states = [Agency.ACTIVE, Agency.OFFBOARDING] if include_offboarding else [Agency.ACTIVE]
     try:
         domain = normalize_domain(domain)
     except DomainChangeRefused:
         return None
     row = (
         AgencyDomain.objects.using(ROUTING_ALIAS)
-        .filter(domain=domain, verified_at__isnull=False, agency__state=Agency.ACTIVE)
+        .filter(domain=domain, verified_at__isnull=False, agency__state__in=states)
         .select_related("agency")
         .first()
     )
