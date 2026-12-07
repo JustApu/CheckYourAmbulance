@@ -58,6 +58,7 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding_end` "
@@ -67,6 +68,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_event` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_outbox` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_audit_undeliverable` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT, UPDATE ON `cya_routing`.`routing_contact_retention` "
                 "TO 'cya_web'@'localhost'",
@@ -293,6 +296,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "GRANT SELECT, INSERT, DELETE ON `{db}`.`routing_contact_ticket_entry` TO {account}"
         )
         self.grant("GRANT SELECT, UPDATE ON `{db}`.`routing_contact_retention` TO {account}")
+        for table in ("routing_agency_drop", "routing_audit_undeliverable"):
+            self.grant(f"GRANT SELECT ON `{{db}}`.`{table}` TO {{account}}")
 
     def grants(self):
         return sorted(row[0] for row in self.sql("SHOW GRANTS FOR %s@%s", [self.username, HOST]))
@@ -356,6 +361,10 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"GRANT SELECT, INSERT, DELETE ON `{self.database}`"
                     ".`routing_contact_ticket_entry` "
                     f"TO `{self.username}`@`{HOST}`",
+                    *(
+                        f"GRANT SELECT ON `{self.database}`.`{table}` TO `{self.username}`@`{HOST}`"
+                        for table in ("routing_agency_drop", "routing_audit_undeliverable")
+                    ),
                     f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
                     f"TO `{self.username}`@`{HOST}`",
                     f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"

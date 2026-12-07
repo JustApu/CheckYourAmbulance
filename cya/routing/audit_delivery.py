@@ -12,6 +12,8 @@ once. It treats each agency the way for_agencies treats a wrapped job: it takes 
 without waiting, reads the fence under it, and skips an agency that is busy, fenced or behind on
 its migrations, or whose database cannot be reached. Its rows stay pending for the next run. The
 routing change itself has already taken effect, because it is read from the routing database.
+A row recorded undeliverable (its agency's database was dropped first; TEN-14, issue #335) is
+neither pending nor overdue.
 
 reconcile() rewrites an agency's log after a restore. Every outbox row of the agency, delivered or
 not, is written or compared, oldest first. It runs only while an operator holds the agency's fence
@@ -123,7 +125,7 @@ def pending(agency_id, limit):
     """The agency's undelivered outbox rows with their events, oldest first, at most limit."""
     rows = (
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
-        .filter(agency_id=agency_id, delivery__isnull=True)
+        .filter(agency_id=agency_id, delivery__isnull=True, undeliverable__isnull=True)
         .select_related("event")
         .order_by("created_at", "id")
     )
@@ -139,7 +141,7 @@ def agencies_with_pending():
     """
     pending_agencies = list(
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
-        .filter(delivery__isnull=True)
+        .filter(delivery__isnull=True, undeliverable__isnull=True)
         .values("agency_id", "agency__database_name")
         .annotate(oldest=Min("created_at"), tie_id=Min("id"))
     )
@@ -167,7 +169,11 @@ def overdue(minutes, now=None):
     now = now or timezone.now()
     oldest = (
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
-        .filter(delivery__isnull=True, created_at__lt=now - timedelta(minutes=minutes))
+        .filter(
+            delivery__isnull=True,
+            undeliverable__isnull=True,
+            created_at__lt=now - timedelta(minutes=minutes),
+        )
         .values("agency_id")
         .annotate(oldest=Min("created_at"))
         .order_by("agency_id")
@@ -231,7 +237,7 @@ def pending_summary(alert_minutes, now=None):
     """For a dry run: {agency id: pending rows}, and the overdue agencies; nothing is written."""
     counts = Counter(
         RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
-        .filter(delivery__isnull=True)
+        .filter(delivery__isnull=True, undeliverable__isnull=True)
         .values_list("agency_id", flat=True)
     )
     return dict(sorted(counts.items())), overdue(alert_minutes, now)

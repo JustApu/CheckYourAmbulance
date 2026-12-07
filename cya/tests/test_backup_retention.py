@@ -434,10 +434,24 @@ class LayoutTests(StoreCase):
     def test_the_upload_accepts_only_the_three_prefixes(self):
         source = self.dir / "object"
         source.write_text("x")
-        for name in ("other/x.gpg", "daily/sub/x.gpg", "../x.gpg", "daily/"):
+        marker = "removed/cyaa" + "a" * 32 + "--20261207T142800123456Z"
+        for name in (
+            "other/x.gpg",
+            "daily/sub/x.gpg",
+            "../x.gpg",
+            "daily/",
+            # removed/ takes only a removal marker (TEN-14, issue #335).
+            "removed/x.gpg",
+            "removed/cyaa" + "a" * 32 + "--20261207T142800Z",
+            marker + "x",
+            "removed/" + marker,
+        ):
             with self.subTest(name):
                 result = self.run_script("cya-backup-upload", str(source), name)
                 self.assertEqual(result.returncode, 2)
+        marked = self.run_script("cya-backup-upload", str(source), marker)
+        self.assertEqual(marked.returncode, 0, marked.stderr)
+        self.assertIn(marker.removeprefix("removed/"), self.keys("removed"))
         (self.conf / "backup.conf").write_text("STORE=backup@store.example.test:\nRECIPIENT=K\n")
         flat = self.run_script("cya-backup-upload", str(source), "daily/x.gpg")
         self.assertEqual(flat.returncode, 2)  # the legacy SSH store stays flat
@@ -1200,7 +1214,10 @@ class CycleTests(StoreCase):
         self.assertEqual(
             self.lines("routing-queries"),
             [
-                "SELECT database_name, state FROM `cya_synthetic`.`routing_agency` "
+                "SELECT database_name, state, EXISTS (SELECT 1 FROM "
+                "`cya_synthetic`.`routing_agency_drop` d JOIN "
+                "`cya_synthetic`.`routing_agency_offboarding` o ON o.id = d.offboarding_id "
+                "WHERE o.agency_id = a.id) FROM `cya_synthetic`.`routing_agency` a "
                 "ORDER BY database_name"
             ],
         )
@@ -1274,6 +1291,22 @@ class CycleTests(StoreCase):
         self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
         self.assertNotIn(".complete-", " ".join(self.cycle_keys()))
         self.assertIn("closed_without_database=1 open_without_database=1", self.summary(result))
+
+    def test_an_agency_whose_drop_has_begun_is_never_backed_up(self):
+        """TEN-14 (issue #335): once the drop has begun the database is not backed up, whether
+        it still exists or is gone, and its absence is not a fault."""
+        dropping, gone = "cyaa" + "e" * 32, "cyaa" + "f" * 32
+        with (self.dir / "routing").open("a") as routing:
+            routing.write(f"{dropping}\tOFFBOARDING\t1\n{gone}\tOFFBOARDING\t1\n")
+        with (self.dir / "schemata").open("a") as schemata:
+            schemata.write(f"{dropping}\n")
+        result = self.cycle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lines("dumped"), ["cya_synthetic", *AGENCIES])
+        self.assertNotIn(dropping, " ".join(self.cycle_keys()))
+        self.assertIn(".complete-4", " ".join(self.cycle_keys()))
+        self.assertIn("open_without_database=0", self.summary(result))
+        self.assertIn("dropping=2", self.summary(result))
 
     def test_advance_only_to_a_log_the_server_has(self):
         """Codex review on #401: a well-formed but absent name leaves the start unchanged."""

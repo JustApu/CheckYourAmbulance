@@ -4,7 +4,8 @@
 
 Each run is inside cya.routing.context.use_agency; "{agency}" in the arguments becomes the agency
 id. --all-agencies takes the active agencies from the routing database, plus suspended and
-offboarding ones with --include-suspended; closed agencies are never included. The recurring jobs
+offboarding ones with --include-suspended; closed agencies, and an offboarding agency whose
+drop has begun, are never included. The recurring jobs
 run without it, so none of them writes to an offboarding agency (SPEC 14.0.0 TEN-14; issue #335);
 the maintenance commands (migrate_agencies, verify_audit_schema) run with it, so an offboarding
 agency's database stays at the code's schema while its Administrators can still read it. Agencies run one after another, each with
@@ -29,7 +30,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from cya.routing import names
 from cya.routing.context import use_agency
-from cya.routing.models import Agency
+from cya.routing.models import Agency, AgencyDrop
 from cya.routing.schema import (
     agency_lock,
     begin_migration,
@@ -50,7 +51,10 @@ def selected_agencies(agency_id, all_agencies, include_suspended):
         if include_suspended
         else [Agency.ACTIVE]
     )
-    rows = Agency.objects.filter(state__in=states).order_by("pk")
+    # An agency whose drop has begun (TEN-14, part C) is never selected: its database is being
+    # dropped, or is gone, while its state is still OFFBOARDING until the drop is recorded done.
+    dropping = AgencyDrop.objects.values("offboarding__agency_id")
+    rows = Agency.objects.filter(state__in=states).exclude(pk__in=dropping).order_by("pk")
     if not all_agencies:
         rows = rows.filter(pk=agency_id)
     agencies = list(rows)
