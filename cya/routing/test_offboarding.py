@@ -291,7 +291,7 @@ class RefusedWhileOffboardingTests(OffboardingCase):
             id=new_id(),
             agency=self.agency,
             domain="offboarding.example.test",
-            verification_token="token",
+            verification_token="t" * 43,
             verified_at=timezone.now(),
         )
         self.assertEqual(
