@@ -159,6 +159,13 @@ class AgencyBackupExpiryTests(unittest.TestCase):
             all(item["name"].startswith(("daily/", "monthly/")) for item in receipt["deleted"])
         )
         self.assertTrue(all(isinstance(item["size"], int) for item in receipt["deleted"]))
+        unicode_receipt = EXPIRY.make_receipt(
+            result,
+            self.config,
+            "Équipe de garde",
+            str(EXPIRY.uuid.uuid4()),
+        )
+        self.assertEqual(unicode_receipt["operator"], "Équipe de garde")
 
     def test_execute_refuses_to_mix_multiple_agencies_in_one_receipt(self):
         self.marker_store.append(

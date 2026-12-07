@@ -666,10 +666,8 @@ def make_receipt(result, config, operator, receipt_id):
     }
     if any(len(receipt[key]) > MAX_RECEIPT_ITEMS for key in ("deleted", "uncertain", "remaining")):
         raise ExpiryError("receipt exceeds the 1000-item limit")
-    if (
-        len(json.dumps(receipt, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-        > MAX_RECEIPT_BYTES
-    ):
+    encoded_receipt = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(encoded_receipt) + 1 > MAX_RECEIPT_BYTES:
         raise ExpiryError("receipt exceeds the 256 KiB limit")
     return receipt
 
