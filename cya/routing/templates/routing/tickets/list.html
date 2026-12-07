@@ -34,7 +34,7 @@
         <input type="hidden" name="classification" value="{{ period.key }}">
         <input type="hidden" name="operation_id" value="{{ period.operation_id }}">
         <label>{{ period.label }}
-          <input type="number" name="months" min="1" max="{{ max_months }}" value="{{ period.months }}" required> months</label>
+          <input type="number" name="months" size="4" min="1" max="{{ max_months }}" value="{{ period.months }}" required> months</label>
         <button type="submit" class="button">Change<span class="visually-hidden"> {{ period.label }}</span></button>
       </form>
     </li>
