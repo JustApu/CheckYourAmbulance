@@ -321,6 +321,25 @@ Then run the same command without `--dry-run`. It prints the agency id, database
 account. A synthetic test agency takes `--synthetic`, and its name must start with
 "Synthetic test agency"; a production agency's name must not.
 
+**Setting up an agency is two steps** ([issue #49](https://github.com/JustApu/CheckYourAmbulance/issues/49)).
+Provisioning alone lets no one in: an agency user can sign in only with a Google Workspace domain
+verified for that agency (TEN-5). Do both steps, in this order:
+
+1. **Provision the agency** (the operator, in the schema-owner role). Run `provision_agency` as
+   above, dry run first. In `--admin-email`, name the first administrator's address on the
+   agency's own Workspace domain. Note the agency id it prints.
+2. **Verify the agency's Workspace domain** (a system administrator, in the console). On
+   **Agencies and domains** (`/system-admin/agencies/`), add the domain for the new agency,
+   publish the TXT record the page shows, then check it; see
+   [Agency domain registration](google-workspace-signin.md#agency-domain-registration-ten-2ten-8-issue-367).
+
+Until step 2 passes, every sign-in to the agency is refused, the first administrator's included.
+Then the first administrator signs in with Google, and that first verified sign-in binds their
+account. From the agency's own administration pages they add the agency's users or turn on
+auto-enrollment; see
+[Agency accounts and auto-enrollment](google-workspace-signin.md#agency-accounts-and-auto-enrollment-ten-6-issue-365).
+Google Workspace is the only identity provider for agencies in this release.
+
 ### Copying the synthetic database into a synthetic test agency (SPEC 10.0.0 TEN-12, issue #371)
 
 The database the single-organization releases used (`cya` in the examples) holds only synthetic
@@ -751,12 +770,18 @@ to an existing account, does not revoke unsafe grants, and auto-commits each
 GRANT. A partial failure requires inspection; reapplying safe missing grants is
 idempotent. Keep its private administrative record separate from app audit.
 
-For first setup only, seed the organization using `create_organization` with
-`--name` and `--time-zone`, previewing with `--dry-run` first. It creates only
-when none exists; it does not rename an existing organization. Follow the
+Every real agency, the first included, is created with `provision_agency`, which writes the agency's
+organization row and its first administrator; then verify its domain. See
+[Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364) and its two-step setup.
+`create_organization` and `bootstrap_administrator` belong to the single-organization releases.
+They act on the one database those releases used, which now holds only synthetic test data
+([TEN-12](#copying-the-synthetic-database-into-a-synthetic-test-agency-spec-1000-ten-12-issue-371)).
+Do not use them to set up an agency. For that database only: `create_organization` takes
+`--name` and `--time-zone`, previewing with `--dry-run` first, and creates the organization only
+when none exists; it does not rename an existing one. The
 [first-administrator procedure](authorization-implementation.md#sign-in-and-first-administrator-operator-procedure)
-after an authorized managed user signs in. Bootstrap has a preview, and refuses
-a repeat after any prior administrator grant; it is not a recovery bypass.
+applies after an authorized managed user signs in. Bootstrap has a preview, and refuses a repeat
+after any prior administrator grant; it is not a recovery bypass.
 
 Create the agency's schedule rules and publish its checklist before binding
 vehicles. If the illustrative initial schedule seed is appropriate, run
