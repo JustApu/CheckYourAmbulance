@@ -227,6 +227,15 @@ class ServerRelayCommandTests(RoutingAuditCleanup, TransactionTestCase):
                 operation_id=operation_id,
             )
         self.assertEqual(caught.exception.args[0], "operation_id_conflict")
+        # Codex 2026-12-06: the same values over a different base revision are not a replay.
+        with self.assertRaises(server_relay.ServerRelayRefused) as caught:
+            server_relay.set_server_relay(
+                **settings_for(),
+                base_revision=1,
+                actor_id=str(self.admin.pk),
+                operation_id=operation_id,
+            )
+        self.assertEqual(caught.exception.args[0], "operation_id_conflict")
         # Codex 2026-12-06: the same fields with a different password are not a replay.
         with self.assertRaises(server_relay.ServerRelayRefused) as caught:
             server_relay.set_server_relay(

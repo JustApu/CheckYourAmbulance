@@ -82,7 +82,7 @@ def _active_actor(actor_id):
     return actor_id
 
 
-def _earlier_save(operation_id, actor_id, values, password, row):
+def _earlier_save(operation_id, actor_id, values, password, row, base_revision):
     """The revision an identical earlier save with this operation id produced, or None.
 
     A retry after the save committed returns that save's revision instead of being refused as
@@ -90,7 +90,9 @@ def _earlier_save(operation_id, actor_id, values, password, row):
     different request with the same operation id is refused as operation_id_conflict. The
     password is never in the snapshot, so a retry that types one replays only while that save
     is still the current relay and its stored password is the one typed; after a later save it
-    is refused as server_relay_changed, so a changed password is never silently dropped.
+    is refused as server_relay_changed, so a changed password is never silently dropped. The
+    retry must also name the same base revision the save was made over (its prior snapshot's
+    revision, 0 when there was none; Codex 2026-12-06).
     """
     earlier = (
         RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
@@ -98,6 +100,7 @@ def _earlier_save(operation_id, actor_id, values, password, row):
     if earlier is None:
         return None
     recorded = (earlier.new_snapshot or {}).get("values", {})
+    prior = (earlier.prior_snapshot or {}).get("values", {}).get("revision", 0)
 
     def same(value):
         return list(value) if isinstance(value, (list, tuple)) else value
@@ -105,6 +108,7 @@ def _earlier_save(operation_id, actor_id, values, password, row):
     if (
         earlier.action != "SERVER_RELAY_CHANGED"
         or str(earlier.actor_id) != str(actor_id)
+        or prior != base_revision
         or any(same(recorded.get(field)) != same(values[field]) for field in FIELDS)
     ):
         raise ServerRelayRefused("operation_id_conflict")
@@ -177,7 +181,7 @@ def set_server_relay(
     with _lock(), transaction.atomic(using=ROUTING_ALIAS):
         actor_id = _active_actor(actor_id)
         row = ServerRelay.objects.using(ROUTING_ALIAS).select_for_update().filter(pk=1).first()
-        earlier = _earlier_save(operation_id, actor_id, values, password, row)
+        earlier = _earlier_save(operation_id, actor_id, values, password, row, base_revision)
         if earlier is not None:
             return earlier
         if (row.revision if row else 0) != base_revision:
