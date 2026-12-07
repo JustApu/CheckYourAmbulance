@@ -33,6 +33,7 @@ from cya.accounts.google import ANY_WORKSPACE_DOMAIN, GoogleIdTokenVerifier
 from cya.accounts.models import Organization, User
 from cya.integrations import IdentityRejected, IntegrationNotConfigured
 from cya.routing.domains import verified_agency_for_domain
+from cya.routing.models import Agency
 
 MAX_CODE_LENGTH = 2048
 
@@ -169,7 +170,7 @@ def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=N
     Raises SignInRefused / IdentityRejected for refusals, and lets
     IdentityProviderUnavailable / IntegrationNotConfigured / AgencyUnavailable propagate.
     """
-    from cya.routing.middleware import agency_request, selection_for_agency
+    from cya.routing.middleware import SelectionChanged
 
     attempt = attempt if attempt is not None else SignInAttempt()
     now = now or datetime.now(UTC)
@@ -189,6 +190,22 @@ def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=N
     verifier = GoogleIdTokenVerifier(config.client_id, ANY_WORKSPACE_DOMAIN, provider)
     identity = verifier.verify(id_token, nonce=sign_in.nonce, now=now)
     agency = agency_for_identity(identity)
+    # If the agency's state changes between selecting it and taking the request lease (an
+    # offboarding started, cancelled or dropped), it is selected once more from its routing row.
+    for last_try in (False, True):
+        try:
+            return _sign_in_to_agency(identity, agency, attempt, correlation_id, now)
+        except SelectionChanged:
+            if last_try:
+                raise
+            agency = Agency.objects.filter(pk=agency.pk).first()
+            if agency is None:
+                raise SignInRefused("agency_not_configured") from None
+
+
+def _sign_in_to_agency(identity, agency, attempt, correlation_id, now):
+    from cya.routing.middleware import agency_request, selection_for_agency
+
     selection = selection_for_agency(agency, allow_offboarding=True)
     if selection is None:
         # An offboarding agency whose drop is due is refused like any agency that cannot be
@@ -199,7 +216,8 @@ def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=N
     attempt.agency = agency
     offboarding = selection.offboarding_id is not None
     # Sign-in records itself in the agency's audit log, so its connection is writable even while
-    # the agency is offboarding; _find_or_provision then writes nothing else.
+    # the agency is offboarding; _find_or_provision then writes nothing else. agency_request
+    # raises SelectionChanged before the block if the agency's state changed since selection.
     with agency_request(selection, writable=True):
         organization = the_organization()
         attempt.organization_id = str(organization.pk)
