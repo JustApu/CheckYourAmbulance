@@ -1,0 +1,5 @@
+{% comment %}A console result page (#438): the shell prints the title as the page's one <h1>.{% endcomment %}
+{% for line in lines %}<p>{{ line }}</p>
+{% endfor %}{% if reference %}<p>Reference: {{ reference }}</p>
+{% endif %}{% if link %}<p><a href="{{ link.href }}">{{ link.text }}</a></p>
+{% endif %}

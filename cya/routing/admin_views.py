@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from django.db import DatabaseError
 from django.http import HttpResponse, HttpResponseRedirect
 from django.template.loader import render_to_string
-from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -46,6 +45,17 @@ def _page(request, title, body, *, status=200, refresh_to=None):
     )
     response["Cache-Control"] = "no-store"
     return response
+
+
+def _message(request, title, lines, *, reference=None, link=None, status=200, refresh_to=None):
+    """A console result page from routing/message.html: paragraphs, a reference, a link (#438)."""
+    body = render_to_string(
+        "routing/message.html", {"lines": lines, "reference": reference, "link": link}
+    )
+    return _page(request, title, body, status=status, refresh_to=refresh_to)
+
+
+REFUSED = "This account is not authorized for system-administrator access."
 
 
 def _stored_transaction(request):
@@ -143,15 +153,8 @@ def callback(request):
             identity, operation_id=operation_id, correlation_id=correlation_id
         )
     except admin_signin.SystemAdminSignInRefused:
-        response = _page(
-            request,
-            "System sign-in refused",
-            format_html(
-                "<p>This account is not authorized for system-administrator access.</p>"
-                "<p>Reference: {}</p>",
-                correlation_id,
-            ),
-            status=403,
+        response = _message(
+            request, "System sign-in refused", [REFUSED], reference=correlation_id, status=403
         )
     except (IdentityRejected, signin.SignInRefused) as exc:
         try:
@@ -164,15 +167,8 @@ def callback(request):
             _log_failure("could not audit refused system sign-in", audit_error, correlation_id)
             response = _unavailable(request, correlation_id)
         else:
-            response = _page(
-                request,
-                "System sign-in refused",
-                format_html(
-                    "<p>This account is not authorized for system-administrator access.</p>"
-                    "<p>Reference: {}</p>",
-                    correlation_id,
-                ),
-                status=403,
+            response = _message(
+                request, "System sign-in refused", [REFUSED], reference=correlation_id, status=403
             )
     except (IdentityProviderUnavailable, RuntimeError) as exc:
         _audit_failure("SYSTEM_ADMIN_PROVIDER_UNAVAILABLE", operation_id, correlation_id)
@@ -188,11 +184,11 @@ def callback(request):
         request.session.flush()
         request.session[SESSION_ADMIN_ID_KEY] = str(administrator.pk)
         request.session[SESSION_ADMIN_AUTH_TIME_KEY] = int(datetime.now(UTC).timestamp())
-        response = _page(
+        response = _message(
             request,
             "Signed in",
-            # format_html needs an argument (Django 6 raises TypeError without one).
-            format_html('<p><a href="{}">Continue</a></p>', "/system-admin/"),
+            [],
+            link={"href": "/system-admin/", "text": "Continue"},
             refresh_to="/system-admin/",
         )
     response.delete_cookie(COOKIE_NAME, path=COOKIE_PATH, samesite="Lax")
@@ -216,13 +212,11 @@ def _log_failure(message, exc, correlation_id):
 
 
 def _unavailable(request, correlation_id):
-    return _page(
+    return _message(
         request,
         "System sign-in unavailable",
-        format_html(
-            "<p>System-administrator sign-in is not available right now.</p><p>Reference: {}</p>",
-            correlation_id,
-        ),
+        ["System-administrator sign-in is not available right now."],
+        reference=correlation_id,
         status=503,
     )
 
