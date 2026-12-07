@@ -153,6 +153,7 @@ def agencies_with_pending():
 
     def turn(row):
         last = served.get(row["agency_id"])
+        # Min(id) breaks ties between agencies; it need not belong to the oldest pending row.
         return (last is not None, last or 0, row["oldest"], row["tie_id"])
 
     return [

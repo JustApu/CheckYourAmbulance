@@ -198,6 +198,7 @@ class DeliverTests(DeliveryCase):
         )
         self.assertEqual(first.recorded_at, first_at)
         self.assertEqual(second.recorded_at, second_at)
+        self.assertLess(first.outbox.created_at, second.outbox.created_at)
         self.assertLess(second.outbox.pk, first.outbox.pk)
         self.assertEqual(self.deliver(limit=1).delivered, 1)
         self.assertEqual((self.delivered(first), self.delivered(second)), (1, 0))
