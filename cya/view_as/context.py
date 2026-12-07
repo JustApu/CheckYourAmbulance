@@ -1,4 +1,10 @@
-"""Request-scoped context for a system administrator viewing as an agency user (TEN-15)."""
+"""Request-scoped read-only frames (TEN-15 view as a user; TEN-14 offboarding access).
+
+A frame binds one of two contexts. ViewAsContext: a system administrator viewing as an agency
+user. OffboardingContext: an offboarding agency's own Administrator, whose requests are read-only
+under the same layers (issue #335 part B). current() returns only a ViewAsContext; current_frame()
+returns either, and every effect guard (guard_effect, refuse) applies to both.
+"""
 
 import uuid
 from contextlib import contextmanager
@@ -20,6 +26,21 @@ class ViewAsContext:
 
     def __post_init__(self):
         for field_name in ("access_id", "administrator_id", "target_user_id", "agency_id"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or str(uuid.UUID(value)) != value:
+                raise ValueError(f"{field_name} must be a canonical UUID")
+
+
+@dataclass(frozen=True)
+class OffboardingContext:
+    """An offboarding agency's Administrator, acting read-only as themselves (TEN-14)."""
+
+    user_id: str
+    agency_id: str
+    offboarding_id: str
+
+    def __post_init__(self):
+        for field_name in ("user_id", "agency_id", "offboarding_id"):
             value = getattr(self, field_name)
             if not isinstance(value, str) or str(uuid.UUID(value)) != value:
                 raise ValueError(f"{field_name} must be a canonical UUID")
@@ -48,7 +69,7 @@ def from_access(access, administrator_id):
 
 @dataclass
 class _Frame:
-    context: ViewAsContext
+    context: ViewAsContext | OffboardingContext
     request: object = None
     scope: object = None
     denied: bool = False
@@ -80,16 +101,26 @@ def current_frame():
 
 
 def current():
-    """The current immutable view-as identity context, or None."""
+    """The current immutable view-as identity context, or None (also None while offboarding)."""
     frame = current_frame()
-    return frame.context if frame is not None else None
+    if frame is None or not isinstance(frame.context, ViewAsContext):
+        return None
+    return frame.context
+
+
+def current_offboarding():
+    """The current offboarding Administrator's context, or None."""
+    frame = current_frame()
+    if frame is None or not isinstance(frame.context, OffboardingContext):
+        return None
+    return frame.context
 
 
 @contextmanager
 def bind(context, *, request=None, scope=None):
     """Bind one context for exactly this request or WebSocket task and always restore it."""
-    if not isinstance(context, ViewAsContext):
-        raise TypeError("a ViewAsContext is required")
+    if not isinstance(context, (ViewAsContext, OffboardingContext)):
+        raise TypeError("a ViewAsContext or OffboardingContext is required")
     token = _FRAME.set(
         _Frame(context=context, request=request, scope=scope, allowed_networks=set())
     )
@@ -174,36 +205,63 @@ def _method(frame):
     return "WEBSOCKET" if frame.scope is not None else ""
 
 
+def _refusal_record(frame, reason_code):
+    """(actor, action, target, new) of the routing audit event for one refusal."""
+    from cya.routing.audit import RoutingActor
+
+    context = frame.context
+    if isinstance(context, OffboardingContext):
+        return (
+            RoutingActor.agency_user(context.user_id),
+            "OFFBOARDING_DENIED",
+            ("agency_offboarding", context.offboarding_id),
+            {
+                "offboarding_id": context.offboarding_id,
+                "user_id": context.user_id,
+                "route_name": route_name(frame),
+                "method": _method(frame),
+                "refusal_code": reason_code,
+            },
+        )
+    return (
+        RoutingActor.system_admin(context.administrator_id),
+        "VIEW_AS_DENIED",
+        ("troubleshoot_access", context.access_id),
+        {
+            "access_id": context.access_id,
+            "target_user_id": context.target_user_id,
+            "route_name": route_name(frame),
+            "method": _method(frame),
+            "refusal_code": reason_code,
+        },
+    )
+
+
 def _audit_refusal(frame, reason_code):
     """Write one refusal to routing audit and its TEN-9 agency outbox."""
     context = frame.context
     try:
         from django.db import transaction
 
-        from cya.routing.audit import RoutingActor, record_change
+        from cya.routing.audit import record_change
         from cya.routing.context import ROUTING_ALIAS
 
+        actor, action, target, new = _refusal_record(frame, reason_code)
         with transaction.atomic(using=ROUTING_ALIAS):
             record_change(
                 operation_id=str(uuid4()),
-                actor=RoutingActor.system_admin(context.administrator_id),
-                action="VIEW_AS_DENIED",
-                target=("troubleshoot_access", context.access_id),
+                actor=actor,
+                action=action,
+                target=target,
                 prior=None,
-                new={
-                    "access_id": context.access_id,
-                    "target_user_id": context.target_user_id,
-                    "route_name": route_name(frame),
-                    "method": _method(frame),
-                    "refusal_code": reason_code,
-                },
+                new=new,
                 agency=context.agency_id,
                 outcome="DENIED",
                 reason_code=reason_code,
             )
     except Exception as error:
         frame.audit_failed = True
-        raise ViewAsAuditUnavailable("view-as refusal audit failed") from error
+        raise ViewAsAuditUnavailable("read-only refusal audit failed") from error
 
 
 def audit_pending_refusals(frame):

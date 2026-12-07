@@ -171,6 +171,10 @@ def _record(request, context, frame, status):
     return None
 
 
+VIEW_AS_REFUSED_TEXT = "Action is unavailable while viewing as a user."
+VIEW_AS_UNAVAILABLE_TEXT = "View-as access is unavailable."
+
+
 def _read_only_write(error):
     """MariaDB error 1792 is a write rejected by the read-only agency transaction."""
     return bool(error.args) and error.args[0] == 1792
@@ -203,71 +207,98 @@ class ViewAsMiddleware:
             return response
 
     def _handle(self, request, frame):
-        session = getattr(request, "session", None)
-        saved_session = deepcopy(dict(session)) if session is not None else None
-        session_modified = getattr(session, "modified", False) if session is not None else False
-        if session is not None:
-            request.session = ReadOnlySession(session)
-        try:
-            if request.method not in {"GET", "HEAD"}:
-                refuse("METHOD_NOT_READ_ONLY")
-            if not route_is_readable(route_name(frame)):
-                refuse("ROUTE_NOT_READABLE")
-            response = self.get_response(request)
-            content_disposition = response.get("Content-Disposition", "")
-            disposition, _, parameters = content_disposition.partition(";")
-            has_filename = any(
-                parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
-                for parameter in parameters.split(";")
-            )
-            if disposition.strip().lower() == "attachment" or has_filename:
-                try:
-                    response.close()
-                finally:
-                    refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
-            if session is not None and (
-                dict(session) != saved_session or session.modified != session_modified
-            ):
-                refuse("SESSION_WRITE")
-        except ViewAsRefused:
-            response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
-        except ViewAsAuditUnavailable:
-            response = HttpResponse("View-as access is unavailable.", status=503)
-        except DatabaseError as error:
-            if not _read_only_write(error):
-                if not frame.denied:
-                    raise
-                response = HttpResponse(
-                    "Action is unavailable while viewing as a user.", status=403
-                )
-            else:
-                try:
-                    refuse("AGENCY_STATE_WRITE")
-                except ViewAsRefused:
-                    response = HttpResponse(
-                        "Action is unavailable while viewing as a user.", status=403
-                    )
-                except ViewAsAuditUnavailable:
-                    response = HttpResponse("View-as access is unavailable.", status=503)
-        except Exception:
+        return read_only_response(
+            request,
+            frame,
+            self.get_response,
+            readable=route_is_readable,
+            allow_downloads=False,
+            refused_text=VIEW_AS_REFUSED_TEXT,
+            unavailable_text=VIEW_AS_UNAVAILABLE_TEXT,
+        )
+
+
+def read_only_response(
+    request,
+    frame,
+    get_response,
+    *,
+    readable,
+    allow_downloads,
+    refused_text,
+    unavailable_text,
+    audit=True,
+):
+    """Run the view stack inside a bound read-only frame and answer as the frame allows.
+
+    Shared by view as a user (TEN-15) and an offboarding agency's Administrators (TEN-14): only
+    GET and HEAD, only routes that readable(name) accepts, a read-only session, and any refused
+    effect or agency write makes the page a 403. allow_downloads keeps attachments (offboarding
+    exports); view-as refuses them. With audit, queued refusals are recorded here; otherwise the
+    caller records them once the agency lease has ended (cya.view_as.offboarding).
+    """
+    session = getattr(request, "session", None)
+    saved_session = deepcopy(dict(session)) if session is not None else None
+    session_modified = getattr(session, "modified", False) if session is not None else False
+    if session is not None:
+        request.session = ReadOnlySession(session)
+    try:
+        if request.method not in {"GET", "HEAD"}:
+            refuse("METHOD_NOT_READ_ONLY")
+        if not readable(route_name(frame)):
+            refuse("ROUTE_NOT_READABLE")
+        response = get_response(request)
+        content_disposition = response.get("Content-Disposition", "")
+        disposition, _, parameters = content_disposition.partition(";")
+        has_filename = any(
+            parameter.partition("=")[0].strip().lower() in {"filename", "filename*"}
+            for parameter in parameters.split(";")
+        )
+        if not allow_downloads and (disposition.strip().lower() == "attachment" or has_filename):
+            try:
+                response.close()
+            finally:
+                refuse("FILE_DOWNLOAD_NOT_READ_ONLY")
+        if session is not None and (
+            dict(session) != saved_session or session.modified != session_modified
+        ):
+            refuse("SESSION_WRITE")
+    except ViewAsRefused:
+        response = HttpResponse(refused_text, status=403)
+    except ViewAsAuditUnavailable:
+        response = HttpResponse(unavailable_text, status=503)
+    except DatabaseError as error:
+        if not _read_only_write(error):
             if not frame.denied:
                 raise
-            response = HttpResponse("Action is unavailable while viewing as a user.", status=403)
-        finally:
-            if session is not None:
-                request.session = session
-                session.clear()
-                session.update(saved_session)
-                session.modified = session_modified
+            response = HttpResponse(refused_text, status=403)
+        else:
+            try:
+                refuse("AGENCY_STATE_WRITE")
+            except ViewAsRefused:
+                response = HttpResponse(refused_text, status=403)
+            except ViewAsAuditUnavailable:
+                response = HttpResponse(unavailable_text, status=503)
+    except Exception:
+        if not frame.denied:
+            raise
+        response = HttpResponse(refused_text, status=403)
+    finally:
+        if session is not None:
+            request.session = session
+            session.clear()
+            session.update(saved_session)
+            session.modified = session_modified
 
+    if audit:
         audit_pending_refusals(frame)
 
-        # A lower layer may catch an exception. A recorded denial still invalidates the page.
-        if frame.audit_failed:
-            return HttpResponse("View-as access is unavailable.", status=503)
-        if frame.denied:
-            return HttpResponse("Action is unavailable while viewing as a user.", status=403)
-        return response
+    # A lower layer may catch an exception. A recorded denial still invalidates the page.
+    if frame.audit_failed:
+        return HttpResponse(unavailable_text, status=503)
+    if frame.denied:
+        return HttpResponse(refused_text, status=403)
+    return response
 
 
 class ViewAsASGIMiddleware:
