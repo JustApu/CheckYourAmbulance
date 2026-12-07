@@ -102,7 +102,7 @@ def refuse_reverse_with_rows(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("cya_routing", "0013_move_designated_relay"),
+        ("cya_routing", "0014_order_routing_audit_outbox"),
     ]
 
     operations = [

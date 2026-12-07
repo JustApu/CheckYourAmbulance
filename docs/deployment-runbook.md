@@ -511,6 +511,59 @@ sorting are allowed, while exports and downloads remain refused ([SPEC.md §17.9
 No release step beyond the troubleshooting-access step above. The read-only pages add no table,
 grant or job.
 
+### Recovering an agency's administrator access (issue #453)
+
+When none of an agency's own Administrators can act (all have left, lost their accounts or been
+deactivated), a system administrator can add one. The owner decided on 2026-12-06 that one system
+administrator is enough, and that the action goes to the logs only: no email is sent to the
+agency's Administrators.
+
+**What it does.** The email must be on a domain verified for the agency. If no account has the
+email, a new unbound account gets Crew and Administrator and binds at its first verified sign-in.
+If exactly one active account has it, that account is granted Administrator. It is refused, and
+writes nothing, when the account is already an Administrator; when only inactive accounts, or
+several active accounts, have the email; when the agency is not active, is under maintenance or
+is behind on migrations; or when the reason is empty or longer than 120 characters. The routing
+audit log records who did it and why, and its copy is delivered to the agency's own audit log,
+normally within a minute. The agency's Administrators see it under **Administration → System
+administrator access**, with the system administrator's email (or "The server operator" for a
+run from the server), the account and the reason. Role history shows the grant.
+
+**From the console.** Agencies and domains links **Recover administrator access** for each active
+agency. The form takes the email and a reason and lists the agency's verified domains. If a
+submission is refused or fails, the form comes back with the same operation id; submit it again.
+An id already used for a different request comes back fresh instead. For a suspended agency, only
+a retry of a recovery the agency already committed is accepted; anything else is not found.
+
+**From the server,** as the service user or under `sudo`. Dry run first:
+
+```sh
+local/venv/bin/python manage.py recover_agency_administrator --agency <agency id> \
+    --email <address> --reason '<why>' --dry-run
+```
+
+Then run it without `--dry-run`. It records the operator as `recover_agency_administrator by
+<sudo user>` and prints an operation id. To retry after a failure, run it again as the same user,
+with `--operation-id <id>` and the same email and reason: a retry never grants twice. The
+operator's label is part of the request, so a retry by another user, or without `sudo`, is refused
+as a different request.
+
+**If the routing record was lost.** A retry by the same actor restores a routing event the agency
+committed but the routing log lost, even if the agency was suspended, the domain removed or the
+administrator deactivated since. When that actor cannot retry (for example, a deactivated system
+administrator), record it from the server:
+
+```sh
+local/venv/bin/python manage.py recover_agency_administrator --agency <agency id> \
+    --complete-operation <operation id> --reason '<why>'
+```
+
+It needs the agency's committed recovery, changes nothing in the agency and grants nothing. The
+event names the original actor, plus who repaired it and why. Running it again changes nothing.
+
+**Release step:** the agency migration `cya_authorization` 0007 lets the role-grant guard accept
+recovery receipts; apply it with the usual agency migrations. Reversing it restores 0006.
+
 ## Database setup and migrations
 
 Use the [audit operator procedure](audit-implementation-notes.md#operator-procedure)
@@ -1236,7 +1289,7 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 
 **Release step: contact tickets** ([issue #425](https://github.com/JustApu/CheckYourAmbulance/issues/425)). Migration `cya_routing 0011` adds `routing_contact_ticket`, `routing_contact_ticket_entry` and `routing_contact_retention` (seeded with a three-year period for each classification and the default). With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; until the routing login holds the new grants, every request fails. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. Set `CYA_CONTACT_INTAKE_KEY` (the same value in the website host's contact handler configuration) and `CYA_SUPPORT_SENDER` in the root-owned runtime file. Install the `cya-contact-retention` service and timer (see [Recurring jobs](#scheduled-application-jobs)) and add `cya-contact-retention.service` to the `jobs` in `monitor.json`. Start traffic only after these pass.
 
-**Release step: agency offboarding, part A** ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335)). Migration `cya_routing 0014` adds the `OFFBOARDING` agency state, the append-only `routing_agency_offboarding` and `routing_agency_offboarding_end`, and a trigger on `routing_agency` that refuses any state change the offboarding records do not back (a closed agency's state never changes). The routing runtime login gains `UPDATE` on `routing_agency.state` and `SELECT`, `INSERT` on the two new tables; until it holds them, starting or cancelling offboarding in the console fails, and nothing else does. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new tables' append-only triggers and the state trigger. While an agency is offboarding, every user is refused and the recurring jobs skip it; `migrate_agencies` and `for_agencies --include-suspended` still include it.
+**Release step: agency offboarding, part A** ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335)). Migration `cya_routing 0015` adds the `OFFBOARDING` agency state, the append-only `routing_agency_offboarding` and `routing_agency_offboarding_end`, and a trigger on `routing_agency` that refuses any state change the offboarding records do not back (a closed agency's state never changes). The routing runtime login gains `UPDATE` on `routing_agency.state` and `SELECT`, `INSERT` on the two new tables; until it holds them, starting or cancelling offboarding in the console fails, and nothing else does. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, which checks the new tables' append-only triggers and the state trigger. While an agency is offboarding, every user is refused and the recurring jobs skip it; `migrate_agencies` and `for_agencies --include-suspended` still include it.
 
 **Release step: the agency migration record** ([issue #392](https://github.com/JustApu/CheckYourAmbulance/issues/392)). From this release on, the TEN-11 check does not read an agency's `django_migrations` table, which its runtime login is not granted. It compares the code's migrations with a record in the agency's routing row (`routing_agency.applied_migrations`). Only the schema owner writes that record: it reads the agency database's applied migrations and stores them in the same update that lowers the agency's fence. This happens at the end of a successful `for_agencies --agency <id> -- migrate` or `migrate_agencies` (under an operator's fence the record is written but the fence stays on; while a restore holds the fence, the migration refuses the agency and writes nothing), when `agency_maintenance --off` runs (it first takes the agency's lock, the one a migration holds while it runs, so it never records a migration in progress or unfences under one; if the lock stays busy for 15 minutes it refuses and the fence stays on), and when `provision_agency` registers a new agency. An agency is served only when the record holds every migration in the running code. A record that has migrations the code lacks still passes, so a rollback release keeps working. With no record, the agency is refused (503, and `for_agencies` jobs fail with `SchemaBehind`). The runtime grants do not change.
 

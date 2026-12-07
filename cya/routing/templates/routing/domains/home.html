@@ -6,6 +6,9 @@
   {% for agency in agencies %}
     <li>
       {{ agency.name }} — {{ agency.get_state_display }}
+      {% if agency.state == "ACTIVE" %}
+        — <a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access</a>
+      {% endif %}
       {% if agency.state == "OFFBOARDING" and agency.offboarding %}
         <p>Offboarding since {{ agency.offboarding.started_at }}. The agency's database will be
           dropped on {{ agency.offboarding.drop_due_at }}. Its users cannot sign in.</p>
