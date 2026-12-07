@@ -110,6 +110,10 @@ NON_AGENCY_ID_VIEWS = {
     # Its agency id names a routing agency, chosen by a system administrator (issue #453); an
     # unknown or inactive one is 404 (cya.routing.test_agency_admin_recovery).
     "system-admin-agency-recover-administrator",
+    # Their agency id names a routing agency chosen by a system administrator (issue #335); an
+    # unknown or ineligible one is refused on the console (cya.routing.test_offboarding).
+    "system-admin-offboarding-start",
+    "system-admin-offboarding-cancel",
     "system-admin-troubleshoot-end",
     "system-admin-troubleshoot-access",
     "system-admin-troubleshoot-configuration",
