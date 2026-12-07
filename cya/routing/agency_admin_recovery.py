@@ -239,8 +239,9 @@ def _apply_in_agency(
 def _routing_event_recorded(operation_id, agency_id, actor, body):
     """True if the routing log holds this recovery's event; None of it if absent.
 
-    Anything else under the operation id (another action, agency, actor, target or request) is
-    a conflict, never "already recorded" (Codex, PR #454, 04:53 review note).
+    Anything else under the operation id (another action, outcome, reason code, agency, actor,
+    target or request) is a conflict, never "already recorded" (Codex, PR #454, review notes
+    04:53 and 05:12).
     """
     event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
     if event is None:
@@ -248,6 +249,9 @@ def _routing_event_recorded(operation_id, agency_id, actor, body):
     new = event.new_snapshot or {}
     matches = (
         event.action == ACTION
+        and event.outcome == "SUCCEEDED"
+        and event.reason_code is None
+        and event.prior_snapshot is None
         and str(event.agency_id) == agency_id
         and event.actor_kind == actor.kind
         and (str(event.actor_id) if event.actor_id is not None else None) == actor.id

@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError, connections
+from django.db import DatabaseError, connections, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -26,7 +26,7 @@ from cya.authorization.roles import grant_initial_crew
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.routing import agency_admin_recovery as recovery
 from cya.routing import domains, names
-from cya.routing.audit import RoutingActor
+from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
@@ -529,6 +529,36 @@ class RecoveryCommandTests(RecoveryCase):
         before = self.writes()
         with self.assertRaisesMessage(CommandError, "used for a different request"):
             self.complete(operation_id)
+        self.assertEqual(self.writes(), before)
+
+    def test_completing_refuses_a_matching_event_with_another_outcome(self):
+        operation_id = new_id()
+        with lost_routing_commit(), self.assertRaises(DatabaseError):
+            self.recover(operation_id=operation_id)
+        body = CommandReceipt.objects.get(command_type="RECOVER_ADMINISTRATOR").response_body
+        # The same action, actor, target and request, but recorded as denied.
+        with transaction.atomic(using=ROUTING_ALIAS):
+            record_change(
+                operation_id=operation_id,
+                actor=RoutingActor.system_admin(str(self.admin.pk)),
+                action=recovery.ACTION,
+                target=("agency_user", body["user_id"]),
+                prior=None,
+                new={
+                    "user_id": body["user_id"],
+                    "created": body["created"],
+                    "role": "ADMINISTRATOR",
+                    "reason": REASON,
+                },
+                agency=TEST_AGENCY_ID,
+                outcome="DENIED",
+                reason_code="TEST",
+            )
+        before = self.writes()
+        with self.assertRaisesMessage(CommandError, "used for a different request"):
+            self.complete(operation_id)
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "operation_id_conflict"):
+            self.recover(operation_id=operation_id)
         self.assertEqual(self.writes(), before)
 
     def test_completing_a_recorded_operation_changes_nothing(self):
