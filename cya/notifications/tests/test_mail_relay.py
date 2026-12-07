@@ -88,8 +88,9 @@ class RelayCommandTests(NotificationCase):
         relay = self.relay()
         self.assertNotIn(SECRET, relay.password_ciphertext)
         self.assertEqual(decrypt_password(relay.password_ciphertext), SECRET)
-        # SPEC 13.0.0: an agency relay has no alert recipients.
-        self.assertEqual((relay.operator_addresses, relay.deputy_addresses), ([], []))
+        # SPEC 13.0.0: an agency relay has no alert recipients (the columns are gone, #452).
+        fields = {field.name for field in MailRelay._meta.get_fields()}
+        self.assertFalse(fields & {"operator_addresses", "deputy_addresses"})
         # AC-38(1): the audit record names the fields, never the password.
         event = AuditEvent.objects.get(action="MAIL_RELAY_SET", outcome="SUCCEEDED")
         stored = json.dumps(model_to_dict(event), default=str)
