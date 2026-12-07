@@ -123,6 +123,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_agency_offboarding_end` "
             "TO `cya_web`@`localhost`",
+            "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO `cya_web`@`localhost`",
+            "GRANT SELECT ON `cya_routing`.`routing_audit_undeliverable` TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_event` TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_outbox` TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_audit_delivery` "
@@ -203,6 +205,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_agency": {"SELECT"},
                 "routing_agency_offboarding": {"SELECT", "INSERT"},
                 "routing_agency_offboarding_end": {"SELECT", "INSERT"},
+                "routing_agency_drop": {"SELECT"},
+                "routing_audit_undeliverable": {"SELECT"},
                 "routing_audit_event": {"SELECT", "INSERT"},
                 "routing_audit_outbox": {"SELECT", "INSERT"},
                 "routing_audit_delivery": {"SELECT", "INSERT"},

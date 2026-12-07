@@ -77,6 +77,8 @@ MIGRATION_TEST_INPUTS = frozenset(
         "cya/deficiencies/tests/test_verification.py",
         "cya/deficiencies/tests/test_verification_invalidation.py",
         "cya/kits/tests/support.py",
+        # Issue #452: dropping the agency relay recipient columns.
+        "cya/notifications/tests/test_relay_recipients_migration.py",
         "cya/obligations/tests/test_adhoc_migrations.py",
         "cya/obligations/tests/test_generation.py",
         "cya/obligations/tests/test_kit_placements.py",

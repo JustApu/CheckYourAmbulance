@@ -322,7 +322,28 @@ def request_lease(agency_id):
                 [str(agency_id)],
             )
             row = cursor.fetchone()
+        if row is not None and drop_begun(agency_id):
+            # The drop has begun (TEN-14): its database is going or gone, whatever was selected.
+            row = None
         yield (bool(row[0]), int(row[1])) if row else None
+
+
+def drop_begun(agency_id):
+    """Whether the agency's database drop has begun (TEN-14; issue #335).
+
+    The offboarding job commits the drop-begun record under a lock on the agency's routing row,
+    before it takes the agency's lock and drops the database. So read under either lock (a
+    request lease, or agency_lock), a False here holds until the lock is released: a request, job
+    or audit delivery that checks it there never reaches a database whose drop has begun.
+    """
+    with connections[ROUTING_ALIAS].cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM routing_agency_drop d"
+            " JOIN routing_agency_offboarding o ON o.id = d.offboarding_id"
+            " WHERE o.agency_id = %s LIMIT 1",
+            [str(agency_id)],
+        )
+        return cursor.fetchone() is not None
 
 
 class AgencyBusy(RuntimeError):

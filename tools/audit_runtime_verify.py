@@ -31,7 +31,10 @@ from tools.audit_enforcement import (
 # is an operator command in the schema-owner role. A system administrator starts and cancels an
 # agency's offboarding (SPEC 14.0.0 TEN-14; issue #335) by inserting append-only records, whose
 # triggers (migration cya_routing 0015, run as their definer) move the agency's state; the runtime
-# itself never updates routing_agency. The routing audit log, its outbox and the
+# itself never updates routing_agency. The runtime only reads a drop record (cancelling is refused
+# once the drop has begun, and the job runner skips that agency) and an undeliverable record
+# (audit delivery skips that outbox row); the drop job, which writes them and confirms the drop,
+# runs in the schema-owner role. The routing audit log, its outbox and the
 # outbox's delivery records (TEN-9; issue #368) are append-only: runtime code may insert and read
 # their rows (a refused sign-in, an agency change and its outbox row, a delivery) but never
 # change them. Troubleshooting access grants, their ends (TEN-8; issue #369) and view-as
@@ -44,9 +47,11 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_agency": frozenset({"SELECT"}),
     "routing_agency_offboarding": frozenset({"SELECT", "INSERT"}),
     "routing_agency_offboarding_end": frozenset({"SELECT", "INSERT"}),
+    "routing_agency_drop": frozenset({"SELECT"}),
     "routing_audit_event": frozenset({"SELECT", "INSERT"}),
     "routing_audit_outbox": frozenset({"SELECT", "INSERT"}),
     "routing_audit_delivery": frozenset({"SELECT", "INSERT"}),
+    "routing_audit_undeliverable": frozenset({"SELECT"}),
     "routing_system_administrator": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "routing_troubleshoot_access": frozenset({"SELECT", "INSERT"}),
     "routing_troubleshoot_end": frozenset({"SELECT", "INSERT"}),

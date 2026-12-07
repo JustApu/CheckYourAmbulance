@@ -23,7 +23,10 @@ routing database at least) fails on:
     trusted. The databases checked below are DATABASES plus the newest complete cycle's, so a
     database whose backups keep failing stays expected however long the outage lasts. The
     newest complete cycle of any source ID is taken: a store has one active database host, so
-    one active source ID, and a retired ID's cycles are older than the new one's first;
+    one active source ID, and a retired ID's cycles are older than the new one's first. A
+    database with a removal marker removed/<database>--<UTC stamp> (its offboarding drop, SPEC
+    14.0.0 TEN-14, issue #335) is no longer expected even if that cycle names it: the cycle
+    may have been recorded before its drop began, and its backups are being deleted (#336);
   - a binlog/ object whose ship stamp is 29 d 15 h old or more (the prune job has missed two runs;
     the operator has until 30 days to prune by hand, as the runbook says);
   - any hidden or older version under binlog/ (a delete that hid instead of deleting);
@@ -115,6 +118,9 @@ MARKER = re.compile(
     rf"\.start-(?P<base>[A-Za-z0-9._-]+)\.(?P<num>[0-9]+)$"
 )
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# A dropped agency's removal marker (run_offboarding, issue #335): the drop instant's stamp has
+# microseconds, six digits.
+REMOVED = re.compile(r"^removed/(?P<db>cyaa[0-9a-f]{32})--(?P<stamp>\d{8}T\d{12})Z$")
 # cya-backup-full-all's record of the databases a cycle expects (see the store checks above).
 CYCLE = re.compile(
     rf"^daily/cycle-(?P<src>[0-9a-f]{{32}})-(?P<id>{STAMP})"
@@ -223,16 +229,23 @@ def check_store(config, at):
     starts = {}  # name -> {(src, seconds): (base, num, log)}
     logs = {}  # src -> [(num, base, seconds)]
     cycles = {}  # (seconds, cycle id) -> {"dbs": set of names, "counts": set of counts}
+    removed = set()  # databases with a removal marker
     for key in current:
         full, log, marker, cycle = FULL.match(key), LOG.match(key), MARKER.match(key), None
         if not (full or log or marker):
             cycle = CYCLE.match(key)
         match = full or log or marker or cycle
         seconds = stamp_seconds(match["stamp"]) if match else None
+        dropped = None if match else REMOVED.match(key)
+        if dropped:
+            # Six digits of microseconds; stamp_seconds reads nine digits of nanoseconds.
+            seconds = stamp_seconds(dropped["stamp"] + "000")
         if seconds is None:
             unknown.append(key)
         elif seconds > at + 300:
             failures.append(f"{key} is stamped in the future")
+        elif dropped:
+            removed.add(dropped["db"])
         elif full:
             fulls.setdefault(full["db"], []).append((full["kind"], seconds, full["src"]))
         elif marker:
@@ -266,7 +279,7 @@ def check_store(config, at):
         )
     else:
         newest, cycle_dbs = max(complete, key=lambda entry: entry[0])
-        expected |= cycle_dbs
+        expected |= cycle_dbs - removed
         if at - newest > MAX_FULL_GAP:
             failures.append(
                 f"the newest complete backup cycle started {(at - newest) / HOUR:.1f} h ago, "
@@ -312,7 +325,7 @@ def check_store(config, at):
         f"databases={len(expected)} unknown={len(unknown)} hidden={len(hidden)} "
         f"markers={sum(len(found) for found in starts.values())} "
         f"duplicates={duplicates} cycles={len(cycles)} incomplete_cycles={incomplete} "
-        f"other_database_objects={others}"
+        f"other_database_objects={others} removed={len(removed)}"
     )
     return failures, summary
 

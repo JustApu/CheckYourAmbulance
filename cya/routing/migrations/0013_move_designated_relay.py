@@ -15,6 +15,11 @@ designation (AC-38(7)):
 It reads the agency's row with plain SQL, so later changes to the agency model cannot change what
 it reads. Running it again after a partial run is safe: a server relay already present is kept.
 Reversing is refused once the server relay is set.
+
+Agency migration cya_notifications 0008 (#452) later drops the two address columns. It refuses to
+drop an address unless this migration is recorded, so an agency without the columns held none to
+move: when they are absent (a routing database restored to before 0013, say), the move reads both
+as empty lists instead of failing.
 """
 
 import json
@@ -31,9 +36,9 @@ COLUMNS = (
     "username",
     "password_ciphertext",
     "sender",
-    "operator_addresses",
-    "deputy_addresses",
 )
+# Read when present: cya_notifications 0008 drops them (#452).
+ADDRESS_COLUMNS = ("operator_addresses", "deputy_addresses")
 
 
 class RelayMoveRefused(RuntimeError):
@@ -85,15 +90,22 @@ def read_agency_relay(agency_id, database_name):
     with use_agency(agency_id, database_name):
         with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
             cursor.execute(
-                f"SELECT {', '.join(COLUMNS)} FROM `mail_relay` WHERE organization_id = %s",
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'mail_relay' AND COLUMN_NAME IN (%s, %s)",
+                list(ADDRESS_COLUMNS),
+            )
+            present = {name for (name,) in cursor.fetchall()}
+            columns = COLUMNS + tuple(name for name in ADDRESS_COLUMNS if name in present)
+            cursor.execute(
+                f"SELECT {', '.join(columns)} FROM `mail_relay` WHERE organization_id = %s",
                 [agency_id],
             )
             row = cursor.fetchone()
     if row is None:
         return None
-    values = dict(zip(COLUMNS, row, strict=True))
-    values["operator_addresses"] = _addresses(values["operator_addresses"])
-    values["deputy_addresses"] = _addresses(values["deputy_addresses"])
+    values = dict(zip(columns, row, strict=True))
+    for name in ADDRESS_COLUMNS:
+        values[name] = _addresses(values.get(name))
     return values
 
 

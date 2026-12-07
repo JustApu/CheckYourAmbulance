@@ -57,6 +57,7 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding_end` "
@@ -66,6 +67,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_event` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_audit_outbox` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_audit_undeliverable` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT, UPDATE ON `cya_routing`.`routing_contact_retention` "
                 "TO 'cya_web'@'localhost'",
@@ -292,6 +295,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "GRANT SELECT, INSERT, DELETE ON `{db}`.`routing_contact_ticket_entry` TO {account}"
         )
         self.grant("GRANT SELECT, UPDATE ON `{db}`.`routing_contact_retention` TO {account}")
+        for table in ("routing_agency_drop", "routing_audit_undeliverable"):
+            self.grant(f"GRANT SELECT ON `{{db}}`.`{table}` TO {{account}}")
 
     def grants(self):
         return sorted(row[0] for row in self.sql("SHOW GRANTS FOR %s@%s", [self.username, HOST]))
@@ -355,6 +360,10 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"GRANT SELECT, INSERT, DELETE ON `{self.database}`"
                     ".`routing_contact_ticket_entry` "
                     f"TO `{self.username}`@`{HOST}`",
+                    *(
+                        f"GRANT SELECT ON `{self.database}`.`{table}` TO `{self.username}`@`{HOST}`"
+                        for table in ("routing_agency_drop", "routing_audit_undeliverable")
+                    ),
                     f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`.`routing_contact_ticket` "
                     f"TO `{self.username}`@`{HOST}`",
                     f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
@@ -413,6 +422,18 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     cursor.execute(
                         "DELETE FROM routing_system_administrator WHERE id = %s",
                         [administrator_id],
+                    )
+
+    def test_runtime_cannot_confirm_a_drop(self):
+        """Only the schema owner confirms a drop, which a DROPPED end and CLOSED require (TEN-14)."""
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                with self.assertRaises(OperationalError):
+                    cursor.execute(
+                        "INSERT INTO routing_agency_drop_confirmed (id, drop_id, confirmed_at) "
+                        "VALUES (%s, %s, UTC_TIMESTAMP())",
+                        [str(uuid.uuid4()), str(uuid.uuid4())],
                     )
 
     def test_runtime_cannot_change_an_agency_state_directly(self):
