@@ -6,15 +6,17 @@ Usage: cya-backup-expire-agency [--config FILE] [--receipt-dir DIR] (--dry-run |
 This runs on the custodian's separate host. The config supplies three restricted B2 keys:
 list-only for removed/, list+delete for daily/, and list+delete for monthly/. The database host
 does not receive any of these keys. The marker is retained so a later run also removes backups
-that overlapped the agency drop. Execute mode fsyncs each attempt and result to a private JSONL
-journal and durably spools each receipt before writing it to stdout. No API response or credential
-is logged.
+that overlapped the agency drop. Execute mode takes a non-blocking lock, binds its journal and
+receipt to the configured bucket and prefix, fsyncs each attempt and result to a private JSONL
+journal, and durably spools each receipt before writing it to stdout. Receipt overflow is reported
+explicitly; confirmed deletions are never omitted. No API response or credential is logged.
 """
 # Rocky Linux 9 runs Python 3.9; datetime.UTC is only available in newer Python.
 # ruff: noqa: UP017
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -81,12 +83,51 @@ class ReceiptJournal:
             raise ExpiryError("receipt directory must be owned by the running user and mode 0700")
 
         self.directory = directory
+        self.lock_path = os.path.join(directory, "agency-expiry.lock")
+        self.lock_descriptor = None
+        self.lock_platform = None
+        try:
+            lock_flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            self.lock_descriptor = os.open(self.lock_path, lock_flags, 0o600)
+            lock_info = os.fstat(self.lock_descriptor)
+            if not stat.S_ISREG(lock_info.st_mode):
+                raise ExpiryError("receipt lock must be a regular file")
+            if os.name != "nt" and (
+                lock_info.st_uid != os.geteuid() or stat.S_IMODE(lock_info.st_mode) != 0o600
+            ):
+                raise ExpiryError("receipt lock must be owned by the running user and mode 0600")
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(self.lock_descriptor, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(self.lock_descriptor, msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    raise ExpiryError("another backup-expiry execute run is active") from None
+                self.lock_platform = "nt"
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(self.lock_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise ExpiryError("another backup-expiry execute run is active") from None
+                self.lock_platform = "posix"
+        except (OSError, ExpiryError) as error:
+            if self.lock_descriptor is not None:
+                os.close(self.lock_descriptor)
+                self.lock_descriptor = None
+            if isinstance(error, ExpiryError):
+                raise
+            raise ExpiryError(f"cannot acquire receipt lock ({type(error).__name__})") from None
+
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         self.run_id = str(uuid.uuid4())
         name = f"agency-expiry-{stamp}-{self.run_id}.jsonl"
         self.path = os.path.join(directory, name)
         descriptor = None
         self.handle = None
+        self.broken = False
         created = False
         try:
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL
@@ -124,11 +165,14 @@ class ReceiptJournal:
                     os.unlink(self.path)
                 except OSError:
                     pass
+            self.release_lock()
             if isinstance(error, ExpiryError):
                 raise
             raise ExpiryError(f"cannot create receipt journal ({type(error).__name__})") from None
 
     def record(self, event, fields=None):
+        if self.broken:
+            raise ExpiryError("receipt journal is unusable after an earlier write failure")
         row = {
             "version": 1,
             "run_id": self.run_id,
@@ -142,15 +186,37 @@ class ReceiptJournal:
             self.handle.flush()
             os.fsync(self.handle.fileno())
         except OSError as error:
+            self.broken = True
             raise ExpiryError(f"cannot persist receipt journal ({type(error).__name__})") from None
 
-    def close(self):
+    def close(self, release_lock=True):
         try:
             self.handle.flush()
             os.fsync(self.handle.fileno())
             self.handle.close()
         except OSError as error:
             raise ExpiryError(f"cannot close receipt journal ({type(error).__name__})") from None
+        finally:
+            if release_lock:
+                self.release_lock()
+
+    def release_lock(self):
+        if self.lock_descriptor is None:
+            return
+        descriptor = self.lock_descriptor
+        self.lock_descriptor = None
+        try:
+            if self.lock_platform == "nt":
+                import msvcrt
+
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            elif self.lock_platform == "posix":
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
 
     def prior_attempts(self, database, config):
         """Read bounded, private journals whose receipts were not durably spooled."""
@@ -192,7 +258,7 @@ class ReceiptJournal:
             if receipt_bytes > MAX_JOURNAL_BYTES:
                 raise ExpiryError("spooled receipts exceed the aggregate size limit")
             receipt = self._validate_spooled_receipt(
-                entry.path, info, RECEIPT_FILE.fullmatch(entry.name).group(1)
+                entry.path, info, RECEIPT_FILE.fullmatch(entry.name).group(1), config
             )
             if receipt.get("database") == database:
                 for item in receipt["deleted"]:
@@ -277,6 +343,12 @@ class ReceiptJournal:
                 run_rows.append(row)
             if not run_rows:
                 continue
+            started = [row for row in run_rows if row["event"] == "run_started"]
+            if len(started) != 1 or (
+                started[0].get("bucket_id") != config["bucket_id"]
+                or started[0].get("store_prefix") != config["store_prefix"]
+            ):
+                raise ExpiryError("a prior receipt journal belongs to a different storage location")
             for row in run_rows:
                 if row["event"] != "delete_attempt":
                     continue
@@ -301,6 +373,11 @@ class ReceiptJournal:
                     or item["size"] < 0
                 ):
                     raise ExpiryError("a prior receipt journal has an invalid delete attempt")
+                if (
+                    row.get("bucket_id") != config["bucket_id"]
+                    or row.get("store_prefix") != config["store_prefix"]
+                ):
+                    raise ExpiryError("a prior delete attempt belongs to a different storage location")
                 is_candidate = candidate_database(
                     item["file_name"],
                     config["store_prefix"] + item["scope"] + "/",
@@ -324,7 +401,7 @@ class ReceiptJournal:
         return list(attempts.values())
 
     @staticmethod
-    def _validate_spooled_receipt(path, info, run_id):
+    def _validate_spooled_receipt(path, info, run_id, config):
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise ExpiryError("a prior spooled receipt is not a regular file")
         if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
@@ -370,8 +447,11 @@ class ReceiptJournal:
                 "uncertain",
                 "remaining",
                 "complete",
+                "bucket_id",
+                "store_prefix",
+                "overflow",
             }
-            or receipt.get("schema") != "cya.backup-deletion-receipt/1"
+            or receipt.get("schema") != "cya.backup-deletion-receipt/2"
             or receipt.get("receipt_id") != run_id
             or not isinstance(receipt.get("database"), str)
             or not re.fullmatch(DB, receipt["database"])
@@ -384,6 +464,15 @@ class ReceiptJournal:
             or not isinstance(receipt.get("uncertain"), list)
             or not isinstance(receipt.get("remaining"), list)
             or not isinstance(receipt.get("complete"), bool)
+            or receipt.get("bucket_id") != config["bucket_id"]
+            or receipt.get("store_prefix") != config["store_prefix"]
+            or not isinstance(receipt.get("overflow"), dict)
+            or set(receipt["overflow"]) != {"uncertain", "remaining"}
+            or any(
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+                for value in receipt["overflow"].values()
+            )
+            or (receipt.get("complete") and any(receipt["overflow"].values()))
         ):
             raise ExpiryError("a prior spooled receipt has an invalid id")
         if any(
@@ -545,7 +634,7 @@ def request_json(url, method, payload=None, bearer=None, basic=None):
             raw = response.read(2_000_001)
     except HTTPError as error:
         raise ExpiryError(f"B2 request failed (HTTP {error.code})") from None
-    except (URLError, TimeoutError, OSError) as error:
+    except (URLError, TimeoutError, OSError, http.client.HTTPException) as error:
         raise ExpiryError(f"B2 request failed ({type(error).__name__})") from None
     if len(raw) > 2_000_000:
         raise ExpiryError("B2 response exceeded the 2 MB limit")
@@ -740,7 +829,12 @@ def expire(
     try:
         record(
             "run_started",
-            {"started_at": result["started_at"], "mode": result["mode"]},
+            {
+                "started_at": result["started_at"],
+                "mode": result["mode"],
+                "bucket_id": bucket_id,
+                "store_prefix": prefix,
+            },
         )
         clients = {
             "removed": client_factory(
@@ -823,20 +917,32 @@ def expire(
                         "file_id": entry["file_id"],
                         "action": entry["action"],
                         "size": entry["size"],
+                        "bucket_id": bucket_id,
+                        "store_prefix": prefix,
                     }
                     record("delete_attempt", fields)
                     current_attempted_ids.add(entry["file_id"])
                     try:
                         clients[entry["scope"]].delete_version(entry)
-                    except ExpiryError as error:
+                    except Exception as error:
+                        error_code = (
+                            "b2_request_failed"
+                            if isinstance(error, ExpiryError)
+                            else "delete_unexpected"
+                        )
+                        safe_error = (
+                            str(error)
+                            if isinstance(error, ExpiryError)
+                            else f"unexpected delete failure ({type(error).__name__})"
+                        )
                         uncertain = {
                             **fields,
-                            "error": str(error),
-                            "error_code": "b2_request_failed",
+                            "error": safe_error,
+                            "error_code": error_code,
                         }
                         result["uncertain_attempts"].append(uncertain)
                         record("delete_uncertain", uncertain)
-                        raise
+                        raise ExpiryError(safe_error) from None
                     deleted = {**fields, "reconciled": False}
                     result["deleted"].append(deleted)
                     record("delete_confirmed", deleted)
@@ -912,17 +1018,18 @@ def expire(
                     uncertain.get("scope") == scope
                     and uncertain.get("file_id")
                     and uncertain["file_id"] not in remaining_ids
-                    and uncertain.get("error_code") == "b2_request_failed"
+                    and uncertain.get("error_code")
+                    in ("b2_request_failed", "delete_unexpected")
                 ):
                     fields = {
                         key: uncertain[key]
                         for key in ("database", "scope", "file_name", "file_id", "action", "size")
                         if key in uncertain
                     }
-                    result["deleted"].append({**fields, "reconciled": False})
+                    result["deleted"].append({**fields, "reconciled": True})
                     result["uncertain_attempts"].remove(uncertain)
                     try:
-                        record("delete_reconciled", {**fields, "reconciled": False})
+                        record("delete_reconciled", {**fields, "reconciled": True})
                     except ExpiryError as error:
                         result["status"] = "failed"
                         result["error"] = str(error)
@@ -1017,8 +1124,10 @@ def make_receipt(result, config, operator, receipt_id):
     ]
     remaining = sorted({relative_name(name) for name in result["remaining"]})
     receipt = {
-        "schema": "cya.backup-deletion-receipt/1",
+        "schema": "cya.backup-deletion-receipt/2",
         "receipt_id": receipt_id,
+        "bucket_id": config["bucket_id"],
+        "store_prefix": prefix,
         "database": marker["database"],
         "marker": marker["marker"][len(prefix) :],
         "drop_instant": marker["drop_instant"],
@@ -1029,13 +1138,32 @@ def make_receipt(result, config, operator, receipt_id):
         "uncertain": uncertain,
         "remaining": remaining,
         "complete": result["status"] == "completed" and not uncertain and not remaining,
+        "overflow": {"uncertain": 0, "remaining": 0},
     }
-    if any(len(receipt[key]) > MAX_RECEIPT_ITEMS for key in ("deleted", "uncertain", "remaining")):
-        raise ExpiryError("receipt exceeds the 1000-item limit")
-    encoded_receipt = serialize_receipt(receipt)
-    if len(encoded_receipt) + 1 > MAX_RECEIPT_BYTES:
-        raise ExpiryError("receipt exceeds the 256 KiB limit")
-    return receipt
+    while True:
+        if len(receipt["deleted"]) > MAX_RECEIPT_ITEMS:
+            raise ExpiryError("confirmed deletions exceed the receipt item limit")
+        if len(receipt["uncertain"]) > MAX_RECEIPT_ITEMS:
+            overflow = len(receipt["uncertain"]) - MAX_RECEIPT_ITEMS
+            receipt["uncertain"] = receipt["uncertain"][:MAX_RECEIPT_ITEMS]
+            receipt["overflow"]["uncertain"] += overflow
+        if len(receipt["remaining"]) > MAX_RECEIPT_ITEMS:
+            overflow = len(receipt["remaining"]) - MAX_RECEIPT_ITEMS
+            receipt["remaining"] = receipt["remaining"][:MAX_RECEIPT_ITEMS]
+            receipt["overflow"]["remaining"] += overflow
+        if any(receipt["overflow"].values()):
+            receipt["complete"] = False
+        encoded_receipt = serialize_receipt(receipt)
+        if len(encoded_receipt) + 1 <= MAX_RECEIPT_BYTES:
+            return receipt
+        if receipt["remaining"]:
+            receipt["remaining"].pop()
+            receipt["overflow"]["remaining"] += 1
+        elif receipt["uncertain"]:
+            receipt["uncertain"].pop()
+            receipt["overflow"]["uncertain"] += 1
+        else:
+            raise ExpiryError("confirmed deletions exceed the receipt byte limit")
 
 
 def serialize_receipt(receipt):
@@ -1105,28 +1233,30 @@ def main(argv=None):
         database=args.database,
         operator=args.operator or "dry-run",
     )
-    if journal:
-        try:
-            journal.close()
-        except ExpiryError as error:
-            result["status"] = "failed"
-            result["error"] = str(error)
     if args.execute:
         try:
+            try:
+                journal.close(release_lock=False)
+            except ExpiryError as error:
+                result["status"] = "failed"
+                result["error"] = str(error)
             receipt = make_receipt(result, config, args.operator, journal.run_id)
-        except ExpiryError as error:
-            print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
-            return 1
-        encoded = serialize_receipt(receipt) + b"\n"
-        try:
+            encoded = serialize_receipt(receipt) + b"\n"
             receipt_path = journal.persist_receipt(encoded)
             print(f"Receipt saved to {receipt_path}", file=sys.stderr)
             sys.stdout.buffer.write(encoded)
             sys.stdout.buffer.flush()
+            return 0 if receipt["complete"] else 1
         except (ExpiryError, OSError, BrokenPipeError) as error:
             print(f"cya-backup-expire-agency: {error}", file=sys.stderr)
             return 1
-        return 0 if receipt["complete"] else 1
+        finally:
+            if not journal.handle.closed:
+                try:
+                    journal.handle.close()
+                except OSError:
+                    pass
+            journal.release_lock()
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] == "completed" else 1
 

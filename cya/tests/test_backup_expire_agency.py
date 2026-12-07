@@ -1,5 +1,6 @@
 """Offline tests for the custodian-side agency backup expiry command (#336)."""
 
+import io
 import json
 import sys
 import tempfile
@@ -32,6 +33,28 @@ LATE_FULL = (
     f"prod/daily/full-{DB_A}-{SOURCE}-"
     "20261207T080203123456789Z-12345678-1234-1234-1234-123456789abc.sql.gz.gpg"
 )
+
+
+def start_journal(journal, config):
+    journal.record(
+        "run_started",
+        {
+            "started_at": "2026-12-07T07:00:00.000000Z",
+            "bucket_id": config["bucket_id"],
+            "store_prefix": config["store_prefix"],
+        },
+    )
+
+
+def journal_attempt(journal, config, fields):
+    journal.record(
+        "delete_attempt",
+        {
+            **fields,
+            "bucket_id": config["bucket_id"],
+            "store_prefix": config["store_prefix"],
+        },
+    )
 
 
 def version(name, file_id, action="upload", size=10):
@@ -148,9 +171,15 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 "uncertain",
                 "remaining",
                 "complete",
+                "bucket_id",
+                "store_prefix",
+                "overflow",
             },
         )
-        self.assertEqual(receipt["schema"], "cya.backup-deletion-receipt/1")
+        self.assertEqual(receipt["schema"], "cya.backup-deletion-receipt/2")
+        self.assertEqual(receipt["bucket_id"], "syntheticbucketid")
+        self.assertEqual(receipt["store_prefix"], "prod/")
+        self.assertEqual(receipt["overflow"], {"uncertain": 0, "remaining": 0})
         self.assertEqual(receipt["database"], DB_A)
         self.assertEqual(receipt["marker"], MARKER.removeprefix("prod/"))
         self.assertEqual(receipt["drop_instant"], "2026-12-07T07:08:09.123456Z")
@@ -190,6 +219,170 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertIn("late-daily-full", {item["file_id"] for item in result["deleted"]})
         self.assertEqual([item["file_id"] for item in self.daily_store], ["other-agency"])
+
+    def test_uploaded_then_hidden_marker_remains_authoritative(self):
+        self.marker_store.append(version(MARKER, "marker-hidden", "hide", size=0))
+
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["summary"]["deleted_versions"], 4)
+
+    def test_execute_lock_excludes_a_second_run(self):
+        if EXPIRY.os.name == "nt":
+            self.skipTest("the custodian host uses POSIX flock semantics")
+        with tempfile.TemporaryDirectory() as directory:
+            first = EXPIRY.ReceiptJournal(directory)
+            try:
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "another .* run is active"):
+                    EXPIRY.ReceiptJournal(directory)
+            finally:
+                first.close()
+            second = EXPIRY.ReceiptJournal(directory)
+            second.close()
+
+    def test_http_protocol_exception_is_sanitized_as_an_expiry_error(self):
+        class BrokenResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self, limit):
+                raise EXPIRY.http.client.IncompleteRead(b"partial", 2)
+
+        class BrokenOpener:
+            def open(self, request, timeout):
+                return BrokenResponse()
+
+        original = EXPIRY.build_opener
+        EXPIRY.build_opener = lambda *handlers: BrokenOpener()
+        try:
+            with self.assertRaisesRegex(EXPIRY.ExpiryError, "IncompleteRead"):
+                EXPIRY.request_json("https://api.backblazeb2.com/test", "GET")
+        finally:
+            EXPIRY.build_opener = original
+
+    def test_receipt_overflow_truncates_only_unconfirmed_lists(self):
+        result = {
+            "status": "failed",
+            "markers": [
+                {
+                    "database": DB_A,
+                    "marker": MARKER,
+                    "drop_instant": "2026-12-07T07:08:09.123456Z",
+                }
+            ],
+            "started_at": "2026-12-07T07:09:00.000000Z",
+            "completed_at": "2026-12-07T07:10:00.000000Z",
+            "deleted": [
+                {
+                    "file_name": DAILY_FULL,
+                    "file_id": "confirmed-delete",
+                    "size": 10,
+                    "reconciled": False,
+                }
+            ],
+            "uncertain_attempts": [],
+            "remaining": [
+                f"prod/daily/full-{DB_A}-{'x' * 850}-{number}.sql.gz.gpg"
+                for number in range(1100)
+            ],
+        }
+
+        receipt = EXPIRY.make_receipt(
+            result,
+            self.config,
+            "synthetic-custodian-host",
+            str(EXPIRY.uuid.uuid4()),
+        )
+
+        self.assertEqual([item["file_id"] for item in receipt["deleted"]], ["confirmed-delete"])
+        self.assertLessEqual(len(receipt["remaining"]), EXPIRY.MAX_RECEIPT_ITEMS)
+        self.assertGreater(receipt["overflow"]["remaining"], 0)
+        self.assertFalse(receipt["complete"])
+        self.assertLessEqual(len(EXPIRY.serialize_receipt(receipt)) + 1, EXPIRY.MAX_RECEIPT_BYTES)
+
+    def test_main_execute_spools_receipt_before_stdout(self):
+        events = []
+
+        class CapturedBuffer:
+            def write(self, value):
+                events.append("stdout")
+                return len(value)
+
+            def flush(self):
+                return None
+
+        class CapturedStdout:
+            def __init__(self):
+                self.buffer = CapturedBuffer()
+
+        def fake_expire(config, **kwargs):
+            self.assertTrue(kwargs["execute"])
+            self.assertIsNotNone(kwargs["journal"])
+            return {
+                "status": "completed",
+                "markers": [
+                    {
+                        "database": DB_A,
+                        "marker": MARKER,
+                        "drop_instant": "2026-12-07T07:08:09.123456Z",
+                    }
+                ],
+                "started_at": "2026-12-07T07:09:00.000000Z",
+                "completed_at": "2026-12-07T07:10:00.000000Z",
+                "deleted": [],
+                "uncertain_attempts": [],
+                "remaining": [],
+            }
+
+        original = {
+            "read_config": EXPIRY.read_config,
+            "expire": EXPIRY.expire,
+            "make_receipt": EXPIRY.make_receipt,
+            "serialize_receipt": EXPIRY.serialize_receipt,
+            "persist_receipt": EXPIRY.ReceiptJournal.persist_receipt,
+            "stdout": EXPIRY.sys.stdout,
+            "stderr": EXPIRY.sys.stderr,
+        }
+
+        def persist_receipt(journal, encoded):
+            events.append("spool")
+            return original["persist_receipt"](journal, encoded)
+
+        EXPIRY.read_config = lambda path: self.config
+        EXPIRY.expire = fake_expire
+        EXPIRY.make_receipt = lambda *args: {"complete": True}
+        EXPIRY.serialize_receipt = lambda receipt: b"{}"
+        EXPIRY.ReceiptJournal.persist_receipt = persist_receipt
+        EXPIRY.sys.stdout = CapturedStdout()
+        EXPIRY.sys.stderr = io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                result = EXPIRY.main(
+                    [
+                        "--config",
+                        "synthetic.conf",
+                        "--receipt-dir",
+                        directory,
+                        "--execute",
+                        "--operator",
+                        "synthetic-operator",
+                    ]
+                )
+        finally:
+            EXPIRY.read_config = original["read_config"]
+            EXPIRY.expire = original["expire"]
+            EXPIRY.make_receipt = original["make_receipt"]
+            EXPIRY.serialize_receipt = original["serialize_receipt"]
+            EXPIRY.ReceiptJournal.persist_receipt = original["persist_receipt"]
+            EXPIRY.sys.stdout = original["stdout"]
+            EXPIRY.sys.stderr = original["stderr"]
+
+        self.assertEqual(result, 0)
+        self.assertEqual(events, ["spool", "stdout"])
 
     def test_execute_persists_each_delete_attempt_and_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -235,8 +428,8 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 "action": "upload",
                 "size": 10,
             }
-            previous.record("run_started", {"started_at": "2026-12-07T07:00:00.000000Z"})
-            previous.record("delete_attempt", fields)
+            start_journal(previous, self.config)
+            journal_attempt(previous, self.config, fields)
             previous.close()
             self.daily_store[:] = [
                 item for item in self.daily_store if item["file_id"] != "daily-current"
@@ -278,7 +471,8 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 "action": "upload",
                 "size": 10,
             }
-            previous.record("delete_attempt", fields)
+            start_journal(previous, self.config)
+            journal_attempt(previous, self.config, fields)
             previous.record("delete_confirmed", {**fields, "reconciled": False})
             previous.close()
             self.monthly_store.clear()
@@ -299,6 +493,19 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         recovered = {item["file_id"]: item for item in receipt["deleted"]}
         self.assertTrue(recovered["monthly-current"]["reconciled"])
 
+    def test_prior_journal_from_another_storage_location_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = EXPIRY.ReceiptJournal(directory)
+            start_journal(previous, self.config)
+            previous.close()
+            current = EXPIRY.ReceiptJournal(directory)
+            other_location = {**self.config, "bucket_id": "otherbucketid"}
+            try:
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "different storage location"):
+                    current.prior_attempts(DB_A, other_location)
+            finally:
+                current.close()
+
     def test_durable_receipt_spool_prevents_replaying_its_deleted_versions(self):
         with tempfile.TemporaryDirectory() as directory:
             previous = EXPIRY.ReceiptJournal(directory)
@@ -310,10 +517,13 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 "action": "upload",
                 "size": 10,
             }
-            previous.record("delete_attempt", fields)
+            start_journal(previous, self.config)
+            journal_attempt(previous, self.config, fields)
             receipt = {
-                "schema": "cya.backup-deletion-receipt/1",
+                "schema": "cya.backup-deletion-receipt/2",
                 "receipt_id": previous.run_id,
+                "bucket_id": self.config["bucket_id"],
+                "store_prefix": self.config["store_prefix"],
                 "database": DB_A,
                 "marker": MARKER.removeprefix("prod/"),
                 "drop_instant": "2026-12-07T07:08:09.123456Z",
@@ -331,6 +541,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
                 "uncertain": [],
                 "remaining": [],
                 "complete": True,
+                "overflow": {"uncertain": 0, "remaining": 0},
             }
             previous.persist_receipt(EXPIRY.serialize_receipt(receipt) + b"\n")
             receipt_path = Path(directory) / f"agency-expiry-receipt-{previous.run_id}.json"
@@ -356,8 +567,10 @@ class AgencyBackupExpiryTests(unittest.TestCase):
     def test_present_previous_attempt_is_retried_as_a_current_delete(self):
         with tempfile.TemporaryDirectory() as directory:
             previous = EXPIRY.ReceiptJournal(directory)
-            previous.record(
-                "delete_attempt",
+            start_journal(previous, self.config)
+            journal_attempt(
+                previous,
+                self.config,
                 {
                     "database": DB_A,
                     "scope": "daily",
@@ -462,6 +675,30 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual(result["deleted"], [])
         self.assertEqual(self.clients["prod/daily/"].deleted, [])
 
+    def test_journal_stops_writing_after_the_first_write_failure(self):
+        class BrokenHandle:
+            def __init__(self):
+                self.write_calls = 0
+
+            def write(self, value):
+                self.write_calls += 1
+                raise OSError("synthetic disk failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            journal = EXPIRY.ReceiptJournal(directory)
+            original_handle = journal.handle
+            broken = BrokenHandle()
+            journal.handle = broken
+            try:
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "cannot persist receipt journal"):
+                    journal.record("delete_attempt", {})
+                with self.assertRaisesRegex(EXPIRY.ExpiryError, "unusable"):
+                    journal.record("run_finished", {})
+                self.assertEqual(broken.write_calls, 1)
+            finally:
+                journal.handle = original_handle
+                journal.close()
+
     def test_partial_failure_returns_a_receipt_and_a_second_run_finishes(self):
         self.clients["prod/daily/"].fail_delete = 1
         with tempfile.TemporaryDirectory() as directory:
@@ -521,6 +758,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "failed")
         self.assertEqual([item["file_id"] for item in result["deleted"]], ["daily-current"])
+        self.assertTrue(result["deleted"][0]["reconciled"])
         self.assertEqual(result["uncertain_attempts"], [])
         self.assertIn("delete_reconciled", {row["event"] for row in events})
 
