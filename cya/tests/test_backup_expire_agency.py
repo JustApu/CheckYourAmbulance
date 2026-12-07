@@ -131,6 +131,14 @@ class AgencyBackupExpiryTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["deleted"], [])
 
+    def test_marker_timestamp_must_use_six_fractional_digits(self):
+        self.marker_store[0]["file_name"] = (
+            f"prod/removed/{DB_A}--20261207T070809123456789Z"
+        )
+        result = EXPIRY.expire(self.config, execute=True, client_factory=self.client_factory)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["deleted"], [])
+
     def test_malformed_matching_backup_name_fails_before_any_deletion(self):
         self.daily_store.append(
             version(f"prod/daily/full-{DB_A}-not-a-full.sql.gz.gpg", "bad-full")

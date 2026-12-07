@@ -32,7 +32,7 @@ MAX_VERSIONS = 100000
 DB = r"cyaa[0-9a-f]{32}"
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 STAMP = r"(?P<stamp>\d{8}T\d{15}Z)-" + UUID
-MARKER = re.compile(r"^(?P<db>" + DB + r")--(?P<stamp>\d{8}T\d{6}\d{6,9}Z)$")
+MARKER = re.compile(r"^(?P<db>" + DB + r")--(?P<stamp>\d{8}T\d{12}Z)$")
 FULL = re.compile(r"^(?P<db>" + DB + r")-[0-9a-f]{32}-" + STAMP + r"\.sql\.gz\.gpg$")
 START = re.compile(
     r"^(?P<db>" + DB + r")-[0-9a-f]{32}-" + STAMP + r"\.start-[A-Za-z0-9._-]+\.[0-9]+$"
