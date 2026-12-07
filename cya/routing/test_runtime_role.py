@@ -54,8 +54,7 @@ class RoutingGrantStatementTests(SimpleTestCase):
         self.assertEqual(
             routing_grant_statements(database="cya_routing", user="cya_web", host="localhost"),
             [
-                "GRANT SELECT, UPDATE(state) ON `cya_routing`.`routing_agency` "
-                "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_agency` TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO 'cya_web'@'localhost'",
@@ -272,7 +271,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
 
     def grant_routing(self):
         """Every privilege the routing login must hold (ROUTING_RUNTIME_PRIVILEGES)."""
-        self.grant("GRANT SELECT, UPDATE (`state`) ON `{db}`.`routing_agency` TO {account}")
+        self.grant("GRANT SELECT ON `{db}`.`routing_agency` TO {account}")
         for table in (
             "routing_audit_event",
             "routing_audit_outbox",
@@ -342,7 +341,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             granted,
             sorted(
                 [
-                    f"GRANT SELECT, UPDATE (`state`) ON `{self.database}`.`routing_agency` "
+                    f"GRANT SELECT ON `{self.database}`.`routing_agency` "
                     f"TO `{self.username}`@`{HOST}`",
                     *(
                         f"GRANT SELECT, INSERT ON `{self.database}`.`{table}` "
@@ -436,6 +435,41 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "VALUES (%s, %s, UTC_TIMESTAMP())",
                         [str(uuid.uuid4()), str(uuid.uuid4())],
                     )
+
+    def test_runtime_cannot_change_an_agency_state_directly(self):
+        """Only offboarding records move the state, through their triggers (Codex, PR #460)."""
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                for state in ("SUSPENDED", "CLOSED", "OFFBOARDING", "ACTIVE"):
+                    with self.subTest(state=state), self.assertRaises(OperationalError):
+                        cursor.execute(
+                            "UPDATE routing_agency SET state = %s WHERE id = %s",
+                            [state, self.agency_id],
+                        )
+        self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.ACTIVE)
+
+    def test_runtime_starts_and_cancels_offboarding_through_the_records(self):
+        from cya.routing import offboarding
+        from cya.routing.test_domains import make_admin
+
+        admin = make_admin()
+        self.grant_routing()
+        with self.routing_as_runtime():
+            offboarding.start_offboarding(
+                self.agency_id,
+                actor_id=str(admin.pk),
+                operation_id=str(uuid.uuid4()),
+                reason="The agency's subscription ended on 2026-12-31.",
+            )
+            self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.OFFBOARDING)
+            offboarding.cancel_offboarding(
+                self.agency_id,
+                actor_id=str(admin.pk),
+                operation_id=str(uuid.uuid4()),
+                reason="The agency renewed its subscription.",
+            )
+            self.assertEqual(Agency.objects.get(pk=self.agency_id).state, Agency.ACTIVE)
 
     def test_the_request_lease_needs_only_select(self):
         self.grant_routing()
