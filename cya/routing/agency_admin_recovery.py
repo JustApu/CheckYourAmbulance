@@ -137,7 +137,7 @@ def _apply_in_agency(
         from cya.accounts.models import Organization
 
         organization = Organization.objects.select_for_update().filter(pk=agency_id).first()
-        if organization is None or not organization.active:
+        if organization is None:
             raise RecoveryRefused("agency_not_active")
         earlier = CommandReceipt.objects.filter(
             organization_id=agency_id, operation_id=receipt_operation
@@ -150,6 +150,8 @@ def _apply_in_agency(
             if not dry_run:
                 reserve(recovery)
             return recovery
+        if not organization.active:
+            raise RecoveryRefused("agency_not_active")
         check_new_request()
         matches = list(
             User.objects.annotate(lower_email=Lower("email"))
@@ -241,7 +243,8 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
         raise RecoveryRefused("invalid_reason")
     agency = (
         Agency.objects.using(ROUTING_ALIAS)
-        .filter(pk=agency_id, state=Agency.ACTIVE)
+        # A suspended agency can still replay a committed request (see check_new_request).
+        .filter(pk=agency_id, state__in=[Agency.ACTIVE, Agency.SUSPENDED])
         .only("id", "database_name")
         .first()
     )
@@ -261,8 +264,18 @@ def recover_agency_administrator(*, agency_id, email, reason, actor, operation_i
 
         def check_new_request():
             # Only a new request runs these. A retry of one the agency already committed replays
-            # it, so a routing record lost at commit is restored even if the domain was removed
-            # or the administrator deactivated since (Codex, PR #454 comment 7471587917).
+            # it, so a routing record lost at commit is restored even if the agency was suspended,
+            # the domain removed or the administrator deactivated since (Codex, PR #454 comments
+            # 7471587917 and 7471781649). A fenced or behind agency still takes no request.
+            #
+            # The lease's shared lock on the agency's routing row keeps its state as read here
+            # until the routing transaction commits.
+            if not (
+                Agency.objects.using(ROUTING_ALIAS)
+                .filter(pk=agency_id, state=Agency.ACTIVE)
+                .exists()
+            ):
+                raise RecoveryRefused("agency_not_active")
             #
             # Both row locks are held by this routing transaction until it commits: the
             # administrator cannot be deactivated, nor the domain removed, between the agency's

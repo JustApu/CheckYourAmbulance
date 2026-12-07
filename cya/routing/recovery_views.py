@@ -36,13 +36,13 @@ ERRORS = {
 }
 
 
-def _agency(agency_id):
+def _agency(agency_id, states=(Agency.ACTIVE,)):
     if not _canonical_uuid(agency_id):
         raise Http404
     agency = (
         Agency.objects.using(ROUTING_ALIAS)
-        .filter(pk=agency_id, state=Agency.ACTIVE)
-        .only("id", "name")
+        .filter(pk=agency_id, state__in=states)
+        .only("id", "name", "state")
         .first()
     )
     if agency is None:
@@ -80,9 +80,12 @@ def _render(request, agency, *, form=None, error="", result=None, status=200):
 @require_http_methods(["GET", "POST"])
 def recover(request, agency_id):
     try:
-        agency = _agency(agency_id)
         if request.method == "GET":
-            return _render(request, agency)
+            return _render(request, _agency(agency_id))
+        # A retry reaches the service while the agency is suspended, so a recovery the agency
+        # committed can restore its routing record; a new request there is still not found
+        # (Codex, PR #454 comment 7471891720).
+        agency = _agency(agency_id, (Agency.ACTIVE, Agency.SUSPENDED))
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("agency recovery page unavailable", exc, correlation_id)
@@ -93,6 +96,8 @@ def recover(request, agency_id):
         "operation_id": request.POST.get("operation_id", ""),
     }
     if not _canonical_uuid(form["operation_id"]):
+        if agency.state != Agency.ACTIVE:
+            raise Http404
         form["operation_id"] = ""
         return _render(request, agency, form=form, error="invalid_operation", status=400)
     try:
@@ -104,6 +109,8 @@ def recover(request, agency_id):
             operation_id=form["operation_id"],
         )
     except recovery.RecoveryRefused as exc:
+        if exc.args[0] == "agency_not_active" and agency.state != Agency.ACTIVE:
+            raise Http404 from None
         return _render(request, agency, form=form, error=exc.args[0], status=409)
     except DatabaseError as exc:
         correlation_id = new_id()

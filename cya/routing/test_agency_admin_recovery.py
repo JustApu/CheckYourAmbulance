@@ -289,6 +289,44 @@ class RecoveryServiceTests(RecoveryCase):
             self.recover()
         self.assert_restored(operation_id, user)
 
+    def test_a_lost_routing_record_is_restored_while_the_agency_is_suspended(self):
+        # Replaying a committed request grants nothing new, so a suspended agency still restores
+        # its routing record (Codex, PR #454 comment 7471781649); a fenced agency takes no
+        # request, a replay included, and restores it once the fence lifts.
+        operation_id = new_id()
+        user = self.lose_routing_commit(operation_id)
+        agencies = Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID)
+        agencies.update(state=Agency.SUSPENDED, maintenance=True)
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "agency_unavailable"):
+            self.recover(operation_id=operation_id)
+        self.assertEqual(RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(), 0)
+        agencies.update(maintenance=False)
+        before = self.writes()
+        with self.assertRaisesMessage(recovery.RecoveryRefused, "agency_not_active"):
+            self.recover("new@ems.example.test")
+        self.assertEqual(self.writes(), before)
+        self.assert_restored(operation_id, user)
+
+    def test_an_agency_suspended_before_the_lease_refuses_a_new_request(self):
+        # The state is read again under the lease's shared lock, which a suspension waits for
+        # (Codex, PR #454 comment 7471934385).
+        real_lease = recovery.request_lease
+
+        @contextmanager
+        def suspend_then_lease(agency_id):
+            Agency.objects.using(ROUTING_ALIAS).filter(pk=agency_id).update(state=Agency.SUSPENDED)
+            with real_lease(agency_id) as live:
+                yield live
+
+        before = self.writes()
+        with (
+            mock.patch.object(recovery, "request_lease", suspend_then_lease),
+            self.assertRaisesMessage(recovery.RecoveryRefused, "agency_not_active"),
+        ):
+            self.recover()
+        self.assertEqual(self.writes(), before)
+        self.assertFalse(User.objects.filter(email=EMAIL).exists())
+
     def test_a_domain_removed_before_the_lease_is_refused(self):
         real_lease = recovery.request_lease
 
@@ -501,7 +539,33 @@ class RecoveryConsoleTests(RecoveryCase):
             self.path, {"email": EMAIL, "reason": REASON, "operation_id": new_id()}
         )
         self.assertEqual(response.status_code, 404)
+        response = self.client.post(
+            self.path, {"email": EMAIL, "reason": REASON, "operation_id": "not-an-id"}
+        )
+        self.assertEqual(response.status_code, 404)
         self.assertEqual(User.objects.count(), 0)
+
+    def test_a_retry_while_suspended_restores_a_lost_routing_record(self):
+        data = {"email": EMAIL, "reason": REASON, "operation_id": new_id()}
+        real_lease = recovery.request_lease
+
+        @contextmanager
+        def lease_lost_at_commit(agency_id):
+            with real_lease(agency_id) as live:
+                yield live
+                raise DatabaseError("routing commit lost")
+
+        with mock.patch.object(recovery, "request_lease", lease_lost_at_commit):
+            response = self.client.post(self.path, data)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(RoutingAuditEvent.objects.using(ROUTING_ALIAS).count(), 0)
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.SUSPENDED)
+        self.assertEqual(self.client.get(self.path).status_code, 404)
+        again = self.client.post(self.path, data)
+        self.assertContains(again, "Recorded.")
+        event = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(action=recovery.ACTION)
+        self.assertEqual(str(event.actor_id), str(self.admin.pk))
+        self.assertEqual(User.objects.filter(email=EMAIL).count(), 1)
 
     def test_anonymous_requests_go_to_the_system_sign_in(self):
         from django.test import Client
