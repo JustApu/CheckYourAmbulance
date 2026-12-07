@@ -417,3 +417,10 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 .txt-record dt { font-weight: 700; }
 .txt-record dd { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 0; }
 .txt-record code { padding: .25rem .5rem; background: var(--neutral-bg); color: var(--neutral-fg); border-radius: .25rem; overflow-wrap: anywhere; user-select: all; }
+/* Contact ticket page (#438): the ticket's facts as label and value columns, and stored text in
+   the page's own font. White space is kept, and long words or addresses wrap. */
+.ticket-facts { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: .25rem 1rem; margin: 0 0 1.5rem; padding: .75rem 1rem; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.ticket-facts dt { font-weight: 700; }
+.ticket-facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 40rem) { .ticket-facts { grid-template-columns: minmax(0, 1fr); gap: .1rem; } .ticket-facts dd { margin-bottom: .5rem; } }
+.ticket-text { margin: 0 0 1rem; padding: .75rem 1rem; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }

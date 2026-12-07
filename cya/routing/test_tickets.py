@@ -719,7 +719,7 @@ class TicketActionTests(TicketCase):
         self.assertEqual(len(events(self.ticket)), before + 1)
         self.assertEqual(events(self.ticket)[-1].action, tickets.DELETED)
         page = self.client.get(reverse("system-admin-ticket", args=[ticket_id]))
-        self.assertContains(page, tickets.DELETED)
+        self.assertContains(page, "Deleted as spam")
         for secret in (NAME, EMAIL, "First line", TYPED):
             self.assertNotContains(page, secret)
         # Nothing can be changed, or deleted again, once the content is gone.
@@ -738,6 +738,25 @@ class TicketActionTests(TicketCase):
         row = repr(ContactTicket.objects.using(ROUTING_ALIAS).values().get(pk=ticket.pk))
         for secret in (NAME, EMAIL, "First line", "q4471z", TYPED):
             self.assertNotIn(secret, row)
+
+    def test_the_ticket_page_names_events_in_words_and_labels_each_field(self):
+        # #438: History shows what happened, not audit codes, and each field's label is tied to it.
+        actor = {"actor_id": str(self.admin.pk)}
+        ticket_id = str(self.ticket.pk)
+        tickets.classify(ticket_id, "SALES", operation_id=new_id(), **actor)
+        tickets.add_note(ticket_id, TYPED, operation_id=new_id(), **actor)
+        body = self.client.get(reverse("system-admin-ticket", args=[ticket_id])).content.decode()
+        for words in ("<td>Received</td>", "<td>Classified</td>", "<td>Note added</td>"):
+            self.assertIn(words, body)
+        self.assertIn("<td>Succeeded</td>", body)
+        for code in (tickets.CLASSIFIED, tickets.NOTE_ADDED, "SUCCEEDED", "<td>RECEIVED</td>"):
+            self.assertNotIn(code, body)
+        for field in ("classification", "reply", "reply-received", "note"):
+            with self.subTest(field=field):
+                self.assertIn(f'<label for="ticket-{field}">', body)
+                self.assertIn(f'id="ticket-{field}"', body)
+        self.assertIn('<dl class="ticket-facts">', body)
+        self.assertIn('<pre class="ticket-text">', body)
 
     def test_stored_text_is_shown_as_escaped_plain_text_only(self):
         hostile = (

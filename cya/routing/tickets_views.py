@@ -215,6 +215,24 @@ STATE_LABELS = _labels(ContactTicket.STATES)
 CLASSIFICATION_LABELS = _labels(ContactTicket.CLASSIFICATIONS)
 RETENTION_LABELS = _labels(ContactRetention.KEYS)
 ENTRY_LABELS = _labels(ContactTicketEntry.KINDS)
+# History rows name an event in words (#438). An action or outcome not listed here shows its
+# recorded code, so a new kind of event is still visible rather than hidden.
+HISTORY_ACTIONS = {
+    tickets.CLASSIFIED: "Classified",
+    tickets.REPLY_SENT: "Reply sent",
+    tickets.REPLY_RECEIVED: "Reply received by email added",
+    tickets.NOTE_ADDED: "Note added",
+    tickets.CLOSED: "Closed",
+    tickets.REOPENED: "Reopened",
+    tickets.DELETED: "Deleted as spam",
+    tickets.RETENTION_REMOVED: "Content removed after the retention period",
+}
+HISTORY_OUTCOMES = {
+    "SUCCEEDED": "Succeeded",
+    "DENIED": "Refused",
+    "FAILED": "Failed",
+    "OUTCOME_UNKNOWN": "Outcome unknown",
+}
 
 
 def _row(ticket):
@@ -318,11 +336,11 @@ def _history(ticket_id):
     return [
         {
             "recorded_at": _utc(event.recorded_at),
-            "action": event.action,
+            "action": HISTORY_ACTIONS.get(event.action, event.action),
             "actor": admins.get(event.actor_id, "System administrator")
             if event.actor_kind == RoutingAuditEvent.SYSTEM_ADMIN
             else "System",
-            "outcome": event.outcome,
+            "outcome": HISTORY_OUTCOMES.get(event.outcome, event.outcome),
         }
         for event in events
     ]
