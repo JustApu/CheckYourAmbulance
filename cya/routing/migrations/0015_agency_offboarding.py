@@ -9,7 +9,11 @@ every change, and verify_audit_schema checks them.
 The runtime login gets no privilege to change routing_agency: a system administrator starts and
 cancels offboarding in the console by inserting these records, and AFTER INSERT triggers (which
 run with the schema owner's privileges, as their definer) move the agency's state: a start to
-OFFBOARDING, a cancellation back to the start's prior state. Every other state change (active,
+OFFBOARDING, a cancellation back to the start's prior state. Each refuses its record unless the
+routing audit event of the same operation id (with its outbox copy for the agency) is already
+there, naming this record and an active system administrator: the service records the event and
+its outbox copy first (cya.routing.audit.record_change), so a record inserted any other way changes
+nothing. Every other state change (active,
 suspended, closed) stays an operator command in the schema-owner role. A BEFORE UPDATE trigger on
 routing_agency keeps every state change consistent with those records, whoever makes it:
 - a CLOSED agency's state never changes;
@@ -72,16 +76,45 @@ BEGIN
 END"""
 
 
+# The routing audit event of a system administrator's offboarding action, with its outbox copy.
+def _audited(action, target_id, agency_id):
+    return f"""EXISTS (
+      SELECT 1 FROM `routing_audit_event` e
+        JOIN `routing_audit_outbox` x ON x.event_id = e.id AND x.agency_id = e.agency_id
+        JOIN `routing_system_administrator` s ON s.id = e.actor_id
+      WHERE e.operation_id = NEW.operation_id AND e.action = '{action}'
+        AND e.outcome = 'SUCCEEDED' AND e.actor_kind = 'SYSTEM_ADMIN'
+        AND e.actor_id = NEW.administrator_id AND s.active
+        AND e.target_type = 'agency_offboarding' AND e.target_id = {target_id}
+        AND e.agency_id = {agency_id}
+    )"""
+
+
 # A start moves the agency to OFFBOARDING; the state trigger checks it names the current state.
 START_TRIGGER_SQL = f"""CREATE TRIGGER `{START_TRIGGER}` AFTER INSERT ON `{START}`
 FOR EACH ROW
-UPDATE `routing_agency` SET state = 'OFFBOARDING' WHERE id = NEW.agency_id"""
+BEGIN
+  IF NOT {_audited("AGENCY_OFFBOARDING_START", "NEW.id", "NEW.agency_id")} THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an offboarding start needs its audit event';
+  END IF;
+  UPDATE `routing_agency` SET state = 'OFFBOARDING' WHERE id = NEW.agency_id;
+END"""
 
-# A cancellation returns the agency to the start's prior state; the state trigger checks it.
+# A cancellation returns the agency to the start's prior state; the state trigger checks it. The
+# drop's DROPPED end (part C) is the schema owner's, which closes the agency itself.
 CANCEL_TRIGGER_SQL = f"""CREATE TRIGGER `{CANCEL_TRIGGER}` AFTER INSERT ON `{END}`
 FOR EACH ROW
 BEGIN
   IF NEW.outcome = 'CANCELLED' THEN
+    IF NOT {
+    _audited(
+        "AGENCY_OFFBOARDING_CANCEL",
+        "NEW.offboarding_id",
+        f"(SELECT o.agency_id FROM `{START}` o WHERE o.id = NEW.offboarding_id)",
+    )
+} THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an offboarding cancellation needs its audit event';
+    END IF;
     UPDATE `routing_agency` a JOIN `{START}` o ON o.agency_id = a.id
     SET a.state = o.prior_state
     WHERE o.id = NEW.offboarding_id;

@@ -279,11 +279,13 @@ def record_change(
         if original.request_digest != digest:
             raise OperationConflict("OPERATION_CONFLICT") from None
         return Recorded(original, replayed=True)
-    if apply is not None:
-        apply()
     if agency is not None:
-        # In the same transaction as the event and the change: all three commit, or none.
+        # In the same transaction as the event and the change: all three commit, or none. Before
+        # the change, so that a database trigger can require the event and its outbox copy
+        # (offboarding records, migration cya_routing 0015).
         RoutingAuditOutbox(event=event, agency_id=agency, created_at=event.recorded_at).save(
             using=ROUTING_ALIAS
         )
+    if apply is not None:
+        apply()
     return Recorded(event, replayed=False)
