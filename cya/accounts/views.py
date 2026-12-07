@@ -172,6 +172,17 @@ def _callback_response(request, correlation_id, now):
         if not _audit(attempt, "REFUSED", reason, correlation_id, now):
             # A refusal that cannot be audited is not reported as one.
             return _unavailable(request, correlation_id)
+        if reason == signin.SERVICE_ENDED:
+            return _page(
+                request,
+                "Sign-in refused",
+                format_html(
+                    "<p>This agency's service has ended.</p><p>Reference: {} ({})</p>",
+                    reason,
+                    correlation_id,
+                ),
+                status=403,
+            )
         return _page(
             request,
             "Sign-in refused",
@@ -244,10 +255,10 @@ def _audit(attempt, outcome, reason, correlation_id, now):
 
 def _audit_in_agency(attempt, outcome, reason, correlation_id, now):
     recorder = signin.record_refusal if outcome == "REFUSED" else signin.record_failure
-    selection = selection_for_agency(attempt.agency)
+    selection = selection_for_agency(attempt.agency, allow_offboarding=True)
     if selection is None:
         raise AgencyUnavailable("agency no longer qualifies")
-    with agency_request(selection):
+    with agency_request(selection, writable=True):
         recorder(
             reason,
             correlation_id=correlation_id,

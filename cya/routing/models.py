@@ -197,11 +197,16 @@ class RoutingAuditEvent(models.Model):
     """
 
     SYSTEM_ADMIN, OPERATOR, ANONYMOUS = "SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS"
+    # An agency user, named by their id in the agency's database: an offboarding agency's
+    # Administrator whose read-only request was refused (TEN-14, issue #335 part B).
+    AGENCY_USER = "AGENCY_USER"
     ACTOR_KINDS = [
         (SYSTEM_ADMIN, "System administrator"),
         (OPERATOR, "Operator command"),
         (ANONYMOUS, "Anonymous"),
+        (AGENCY_USER, "Agency user"),
     ]
+    NAMED_ACTOR_KINDS = (SYSTEM_ADMIN, AGENCY_USER)
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     operation_id = IdentityIDField()
@@ -209,7 +214,8 @@ class RoutingAuditEvent(models.Model):
     recorded_at = models.DateTimeField()
     correlation_id = IdentityIDField()
     actor_kind = models.CharField(max_length=12, choices=ACTOR_KINDS)
-    # The system administrator's id; null for an operator command or an anonymous attempt.
+    # The system administrator's or agency user's id; null for an operator command or an
+    # anonymous attempt.
     actor_id = IdentityIDField(null=True, blank=True)
     # Sanitized: for an operator command, who ran it and why (TEN-8's recovery command). Never a
     # secret, token or raw request.
@@ -234,14 +240,20 @@ class RoutingAuditEvent(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["operation_id"], name="routing_audit_operation"),
             models.CheckConstraint(
-                condition=models.Q(actor_kind__in=["SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS"]),
+                condition=models.Q(
+                    actor_kind__in=["SYSTEM_ADMIN", "OPERATOR", "ANONYMOUS", "AGENCY_USER"]
+                ),
                 name="routing_audit_actor_kind",
             ),
-            # A system administrator is named by id; an operator or anonymous actor has none.
+            # A system administrator or agency user is named by id; an operator or anonymous
+            # actor has none.
             models.CheckConstraint(
                 condition=(
-                    models.Q(actor_kind="SYSTEM_ADMIN", actor_id__isnull=False)
-                    | (~models.Q(actor_kind="SYSTEM_ADMIN") & models.Q(actor_id__isnull=True))
+                    models.Q(actor_kind__in=["SYSTEM_ADMIN", "AGENCY_USER"], actor_id__isnull=False)
+                    | (
+                        ~models.Q(actor_kind__in=["SYSTEM_ADMIN", "AGENCY_USER"])
+                        & models.Q(actor_id__isnull=True)
+                    )
                 ),
                 name="routing_audit_actor_id",
             ),

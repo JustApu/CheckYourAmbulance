@@ -5,6 +5,11 @@ domain of the signed-in identity (#365, TEN-5). A session without it (signed out
 #365) uses the deployment's one active agency when there is exactly one. A session naming an agency that is not active in the routing database is cleared and the
 request refused (403); with no usable agency at all the request fails closed with 503.
 
+An offboarding agency (TEN-14, issue #335 part B) is selected only until its drop's due instant,
+and its requests reach the agency database through a read-only connection that screens each
+statement; cya.view_as.offboarding then admits only its Administrators, read-only. Signing out is
+the one request that gets an ordinary connection, so that it can record the sign-out.
+
 The middleware is synchronous only (sync_capable, not async_capable) and runs after the session
 middleware (signed cookies, no database). Under ASGI, Django then runs it and the synchronous
 middleware and views after it in one thread, so the connection installed by use_agency is the one
@@ -30,6 +35,8 @@ ROUTING_ONLY_PATHS = frozenset({"/intake/contact/"})
 # the verified identity (cya.accounts.signin.agency_for_identity) and selects it itself, through
 # agency_request. A session's earlier agency never applies to them.
 AGENCY_FREE_PATHS = frozenset({"/auth/login/", "/auth/callback/"})
+# Signing out of an offboarding agency records the sign-out, so it is not read-only (TEN-14).
+SIGN_OUT_PATH = "/auth/logout/"
 
 
 class AgencyUnavailable(RuntimeError):
@@ -60,9 +67,32 @@ def _canonical(value):
         return None
 
 
-def selection_for_agency(agency):
-    """The routed Selection for an active routing row, or None if its name does not match."""
-    if agency.state != Agency.ACTIVE or not _pair_ok(agency):
+def _offboarding_id(agency, now=None):
+    """The open offboarding's id while its drop is not yet due, else None (TEN-14)."""
+    from django.utils import timezone
+
+    from cya.routing.offboarding import open_offboarding
+
+    record = open_offboarding(agency.pk)
+    if record is None or record.drop_due_at <= (now or timezone.now()):
+        return None
+    return str(record.pk)
+
+
+def selection_for_agency(agency, *, allow_offboarding=False):
+    """The routed Selection for an active routing row, or None if its name does not match.
+
+    With allow_offboarding (agency sign-in, TEN-14), an offboarding agency whose drop is not yet
+    due is selected too, with its offboarding_id set.
+    """
+    offboarding_id = None
+    if agency.state == Agency.OFFBOARDING and allow_offboarding:
+        offboarding_id = _offboarding_id(agency)
+        if offboarding_id is None:
+            return None
+    elif agency.state != Agency.ACTIVE:
+        return None
+    if not _pair_ok(agency):
         return None
     return Selection(
         str(agency.pk),
@@ -70,17 +100,22 @@ def selection_for_agency(agency):
         agency.maintenance,
         agency.schema_generation,
         routed=True,
+        offboarding_id=offboarding_id,
     )
 
 
 @contextmanager
-def agency_request(selection):
+def agency_request(selection, *, writable=False):
     """Run the block in the selected agency as a request does (TEN-4, TEN-11).
 
     A routed selection holds a shared lease on the agency's routing row for the whole block, and
     the block runs only if the agency is not fenced and its schema is current; otherwise
     AgencyUnavailable is raised before it starts. Synchronous only, like use_agency.
+
+    An offboarding selection's connection is read-only and screens each statement (TEN-14),
+    unless writable is set: agency sign-in and sign-out, which record themselves.
     """
+    read_only = selection.offboarding_id is not None and not writable
     if selection.maintenance:
         raise AgencyUnavailable("agency is in maintenance")
     if not selection.routed:
@@ -94,7 +129,12 @@ def agency_request(selection):
         if live is None:  # the routing row went away after it was read
             raise AgencyUnavailable("agency routing row is gone")
         maintenance, generation = live
-        with use_agency(selection.agency_id, selection.database_name):
+        with use_agency(
+            selection.agency_id,
+            selection.database_name,
+            read_only=read_only,
+            guard_statements=read_only,
+        ):
             try:
                 require_current_schema(selection.agency_id, maintenance, generation)
             except SchemaBehind:
@@ -107,23 +147,25 @@ def agency_for_session(session):
     """The Selection for a session; None if it names no usable agency. Synchronous only.
 
     Returns (selection, refused): refused is True when the session named an agency that is not
-    an active routing entry, so the caller clears the session.
+    an active routing entry, or an offboarding one whose drop is due, so the caller clears the
+    session.
     """
     named = session.get(SESSION_AGENCY_KEY) if session is not None else None
     if named is not None:
         agency_id = _canonical(named)
         agency = (
-            Agency.objects.filter(pk=agency_id, state=Agency.ACTIVE).first() if agency_id else None
+            Agency.objects.filter(
+                pk=agency_id, state__in=[Agency.ACTIVE, Agency.OFFBOARDING]
+            ).first()
+            if agency_id
+            else None
         )
-        if agency is None or not _pair_ok(agency):
+        if agency is None:
             return None, True
-        return Selection(
-            str(agency.pk),
-            agency.database_name,
-            agency.maintenance,
-            agency.schema_generation,
-            routed=True,
-        ), False
+        selection = selection_for_agency(agency, allow_offboarding=True)
+        if selection is None:
+            return None, True
+        return selection, False
     already = selected()
     if already is not None:
         # Only under the test runner's selection: production work starts with none selected.
@@ -194,8 +236,9 @@ class AgencyMiddleware:
                 "Service not configured.", status=503, content_type="text/plain; charset=utf-8"
             )
         try:
-            with agency_request(selection):
+            with agency_request(selection, writable=request.path_info == SIGN_OUT_PATH):
                 request.cya_agency_id = selection.agency_id
+                request.cya_offboarding_id = selection.offboarding_id
                 return self.get_response(request)
         except AgencyUnavailable:
             return _upgrading()

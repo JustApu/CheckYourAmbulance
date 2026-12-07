@@ -141,7 +141,8 @@ def email_domain(email):
 
 
 def agency_for_identity(identity):
-    """The active agency for a verified identity (SPEC TEN-5), or raise SignInRefused.
+    """The active (or offboarding) agency for a verified identity (SPEC TEN-5, TEN-14), or raise
+    SignInRefused.
 
     Google's verified hosted-domain claim and the email's domain must both equal one verified
     domain of one active agency. The routing database decides; nothing is configured per
@@ -152,7 +153,7 @@ def agency_for_identity(identity):
         raise SignInRefused("invalid_email")
     if domain != identity.hosted_domain.lower():
         raise SignInRefused("wrong_email_domain")
-    agency = verified_agency_for_domain(domain)
+    agency = verified_agency_for_domain(domain, include_offboarding=True)
     if agency is None:
         raise SignInRefused("domain_not_verified")
     return agency
@@ -188,19 +189,55 @@ def complete_sign_in(params, sign_in, *, provider, config, correlation_id, now=N
     verifier = GoogleIdTokenVerifier(config.client_id, ANY_WORKSPACE_DOMAIN, provider)
     identity = verifier.verify(id_token, nonce=sign_in.nonce, now=now)
     agency = agency_for_identity(identity)
-    selection = selection_for_agency(agency)
+    selection = selection_for_agency(agency, allow_offboarding=True)
     if selection is None:
+        # An offboarding agency whose drop is due is refused like any agency that cannot be
+        # selected (TEN-14, AC-44(6)), but with its own reason.
+        if agency.state == agency.OFFBOARDING:
+            raise SignInRefused(SERVICE_ENDED)
         raise SignInRefused("agency_not_configured")
     attempt.agency = agency
-    with agency_request(selection):
+    offboarding = selection.offboarding_id is not None
+    # Sign-in records itself in the agency's audit log, so its connection is writable even while
+    # the agency is offboarding; _find_or_provision then writes nothing else.
+    with agency_request(selection, writable=True):
         organization = the_organization()
         attempt.organization_id = str(organization.pk)
+        if offboarding:
+            return _find_offboarding_administrator(identity, organization, correlation_id, now)
         try:
             return _find_or_provision(identity, organization, correlation_id, now)
         except IntegrityError:
             # A concurrent first sign-in for the same identity inserted or bound the row first;
             # this transaction rolled back completely, so re-reading is safe.
             return _find_or_provision(identity, organization, correlation_id, now)
+
+
+def _find_offboarding_administrator(identity, organization, correlation_id, now):
+    """Sign-in while the agency is offboarding (SPEC TEN-14): only an active user already bound to
+    this identity who holds the Administrator role. No account is bound, enrolled or updated;
+    everyone else is refused with SERVICE_ENDED. Only the sign-in itself is recorded."""
+    from cya.view_as.offboarding import is_administrator
+
+    sink = audit_sink()
+    with transaction.atomic():
+        if not organization.active:
+            raise SignInRefused("organization_not_configured")
+        user = User.objects.filter(
+            organization=organization,
+            idp_issuer=identity.issuer,
+            idp_subject=identity.subject,
+            active=True,
+        ).first()
+        if user is None or not is_administrator(user):
+            raise SignInRefused(SERVICE_ENDED)
+        sink(_event("SIGN_IN", "SUCCEEDED", "", organization, user, correlation_id, now))
+    return user
+
+
+# The refusal reason while an agency is offboarding, for everyone but its Administrators, and
+# for everyone once the drop is due (TEN-14).
+SERVICE_ENDED = "agency_service_ended"
 
 
 def _find_or_provision(identity, organization, correlation_id, now):

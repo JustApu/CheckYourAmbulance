@@ -56,7 +56,7 @@ class OperationConflict(ValueError):
 
 @dataclass(frozen=True)
 class RoutingActor:
-    """Who made the change: a system administrator (by id), an operator command or anonymous."""
+    """Who acted: a system administrator or agency user (by id), an operator command or anonymous."""
 
     kind: str
     id: str | None = None
@@ -75,11 +75,16 @@ class RoutingActor:
     def anonymous(cls, label=""):
         return cls(RoutingAuditEvent.ANONYMOUS, None, label)
 
+    @classmethod
+    def agency_user(cls, user_id, label=""):
+        """An agency user, by their id in the agency's database (TEN-14 offboarding access)."""
+        return cls(RoutingAuditEvent.AGENCY_USER, _uuid(user_id), label)
+
     def __post_init__(self):
         if self.kind not in {k for k, _ in RoutingAuditEvent.ACTOR_KINDS}:
             raise ValueError("unknown actor kind")
-        if (self.kind == RoutingAuditEvent.SYSTEM_ADMIN) != (self.id is not None):
-            raise ValueError("only a system administrator is named by id")
+        if (self.kind in RoutingAuditEvent.NAMED_ACTOR_KINDS) != (self.id is not None):
+            raise ValueError("only a system administrator or an agency user is named by id")
         if not isinstance(self.label, str) or len(self.label) > 200:
             raise ValueError("the actor label is a string of at most 200 characters")
 

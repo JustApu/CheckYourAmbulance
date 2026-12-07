@@ -62,6 +62,9 @@ class Selection:
     # True when read from a routing row, which a request then leases (cya.routing.schema).
     # Only the test runner's agency has no routing row.
     routed: bool = False
+    # The open offboarding record's id when the agency is offboarding (TEN-14): its requests
+    # then reach the agency database read-only (cya.routing.middleware.agency_request).
+    offboarding_id: str | None = None
 
 
 _selected = ContextVar("cya_agency", default=None)
@@ -438,14 +441,18 @@ def _view_as_sql_code(sql):
 
 
 @contextmanager
-def use_agency(agency_id, database_name=None, *, read_only=False):
+def use_agency(agency_id, database_name=None, *, read_only=False, guard_statements=False):
     """Run the block against the agency's database; restore the previous connection afterwards.
 
     database_name defaults to the name derived from agency_id; either way it must match the
     TEN-4 pattern. Selecting the agency that is already selected changes nothing, unless
     read_only is set: then the block always gets a new connection whose sessions are read-only
-    (troubleshooting access, issue #369).
+    (troubleshooting access, issue #369). guard_statements (with read_only) also screens each
+    statement as view-as does, so a write is refused and recorded inside a read-only frame
+    (an offboarding agency's Administrator, TEN-14).
     """
+    if guard_statements and not read_only:
+        raise ValueError("guard_statements needs read_only")
     _refuse_in_async()
     agency_id = str(agency_id)
     # View-as may use an agency connection only through the verified read-only boundary, and it
@@ -482,7 +489,7 @@ def use_agency(agency_id, database_name=None, *, read_only=False):
     connections[DEFAULT_DB_ALIAS] = connection
     token = _selected.set(selection)
     try:
-        if view_as is None:
+        if view_as is None and not guard_statements:
             yield selection
         else:
             with connection.execute_wrapper(_view_as_read_only_execute):
