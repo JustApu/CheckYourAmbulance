@@ -13,7 +13,7 @@
         <tr>
           <td>{{ agency.name }}</td>
           <td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% elif agency.state == "OFFBOARDING" %}pill-wait{% else %}pill-neutral{% endif %}">{{ agency.get_state_display }}</span>{% if agency.state == "OFFBOARDING" and agency.offboarding %}<br><span class="muted">Drop due {{ agency.offboarding.drop_due_at }}</span>{% endif %}</td>
-          <td>{% if agency.state == "ACTIVE" %}<a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access<span class="visually-hidden"> for {{ agency.name }}</span></a>{% endif %}</td>
+          <td>{% if agency.state == "ACTIVE" %}<a href="{% url 'system-admin-agency-recover-administrator' agency.id %}" aria-label="Recover administrator access for {{ agency.name }}">Recover administrator access</a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -29,7 +29,7 @@
       <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
       <p><label for="offboarding-cancel-reason-{{ agency.id }}">Reason for cancelling</label><br>
       <input id="offboarding-cancel-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
-      <p><button type="submit" class="button">Cancel offboarding<span class="visually-hidden"> of {{ agency.name }}</span></button></p>
+      <p><button type="submit" class="button" aria-label="Cancel offboarding of {{ agency.name }}">Cancel offboarding</button></p>
     </form>
   </div>
   {% elif agency.state == "ACTIVE" or agency.state == "SUSPENDED" %}
@@ -41,7 +41,7 @@
       <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
       <p><label for="offboarding-start-reason-{{ agency.id }}">Reason for offboarding</label><br>
       <input id="offboarding-start-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
-      <p><button type="submit" class="button danger">Start offboarding<span class="visually-hidden"> of {{ agency.name }}</span></button></p>
+      <p><button type="submit" class="button danger" aria-label="Start offboarding of {{ agency.name }}">Start offboarding</button></p>
     </form>
   </details>
   {% endif %}
@@ -68,7 +68,7 @@
             <form class="console-inline-form" method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
               {% csrf_token %}
               <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
-              <button type="submit" class="button danger">Remove<span class="visually-hidden"> {{ domain.domain }}</span></button>
+              <button type="submit" class="button danger" aria-label="Remove {{ domain.domain }}">Remove</button>
             </form>
           </td>
         </tr>
@@ -81,15 +81,15 @@
     <h3 id="txt-heading-{{ domain.id }}">Add this TXT record for {{ domain.domain }}</h3>
     <dl>
       <dt>Name</dt>
-      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden>Copy<span class="visually-hidden"> the name</span></button></dd>
+      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden aria-label="Copy the name">Copy</button></dd>
       <dt>Value</dt>
-      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden>Copy<span class="visually-hidden"> the value</span></button></dd>
+      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden aria-label="Copy the value">Copy</button></dd>
     </dl>
     <p class="muted">Some DNS providers add the domain to the name for you. If yours does, enter only <code>_cya-verify</code> as the name.</p>
     <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ domain.verify_operation_id }}">
-      <button type="submit" class="button primary">Check the TXT record<span class="visually-hidden"> for {{ domain.domain }}</span></button>
+      <button type="submit" class="button primary" aria-label="Check the TXT record for {{ domain.domain }}">Check the TXT record</button>
     </form>
   </div>
   {% endif %}{% endfor %}

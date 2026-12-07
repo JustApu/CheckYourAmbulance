@@ -10,6 +10,7 @@ from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.db import DatabaseError, connections, transaction
 from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
+from django.utils.html import escape
 
 from cya.accounts.fields import new_id
 from cya.live_updates import auth as live_auth
@@ -461,11 +462,16 @@ class ConsoleTests(OffboardingCase):
 
     def test_the_agencies_page_offers_start_then_cancel(self):
         body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
-        self.assertIn("Start offboarding", body)
+        name = escape(self.agency.name)
+        # The full name is in aria-label: a leading space inside a visually hidden span is dropped
+        # from the accessible name ("Start offboardingof ...", heard in NVDA on #444).
+        self.assertIn(f'aria-label="Start offboarding of {name}">Start offboarding</button>', body)
         self.assertNotIn("Cancel offboarding", body)
         self.start()
         body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
-        self.assertIn("Cancel offboarding", body)
+        self.assertIn(
+            f'aria-label="Cancel offboarding of {name}">Cancel offboarding</button>', body
+        )
         self.assertIn("Offboarding since", body)
 
     def test_starting_and_cancelling_through_the_console(self):

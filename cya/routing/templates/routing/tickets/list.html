@@ -35,7 +35,7 @@
         <input type="hidden" name="operation_id" value="{{ period.operation_id }}">
         <label>{{ period.label }}
           <input type="number" name="months" size="4" min="1" max="{{ max_months }}" value="{{ period.months }}" required> months</label>
-        <button type="submit" class="button">Change<span class="visually-hidden"> {{ period.label }}</span></button>
+        <button type="submit" class="button" aria-label="Change {{ period.label }}">Change</button>
       </form>
     </li>
   {% endfor %}

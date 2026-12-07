@@ -26,7 +26,7 @@
             <form class="console-inline-form" method="post" action="{% url 'system-admin-deactivate' entry.id %}">
               {% csrf_token %}
               <input type="hidden" name="operation_id" value="{{ entry.operation_id }}">
-              <button type="submit" class="button danger">Deactivate<span class="visually-hidden"> {{ entry.email }}</span></button>
+              <button type="submit" class="button danger" aria-label="Deactivate {{ entry.email }}">Deactivate</button>
             </form>
           {% endif %}</td>
         </tr>
