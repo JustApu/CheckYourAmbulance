@@ -286,8 +286,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
             ],
             "uncertain_attempts": [],
             "remaining": [
-                f"prod/daily/full-{DB_A}-{'x' * 850}-{number}.sql.gz.gpg"
-                for number in range(1100)
+                f"prod/daily/full-{DB_A}-{'x' * 850}-{number}.sql.gz.gpg" for number in range(1100)
             ],
         }
 

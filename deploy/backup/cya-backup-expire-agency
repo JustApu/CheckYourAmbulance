@@ -377,7 +377,9 @@ class ReceiptJournal:
                     row.get("bucket_id") != config["bucket_id"]
                     or row.get("store_prefix") != config["store_prefix"]
                 ):
-                    raise ExpiryError("a prior delete attempt belongs to a different storage location")
+                    raise ExpiryError(
+                        "a prior delete attempt belongs to a different storage location"
+                    )
                 is_candidate = candidate_database(
                     item["file_name"],
                     config["store_prefix"] + item["scope"] + "/",
@@ -1018,8 +1020,7 @@ def expire(
                     uncertain.get("scope") == scope
                     and uncertain.get("file_id")
                     and uncertain["file_id"] not in remaining_ids
-                    and uncertain.get("error_code")
-                    in ("b2_request_failed", "delete_unexpected")
+                    and uncertain.get("error_code") in ("b2_request_failed", "delete_unexpected")
                 ):
                     fields = {
                         key: uncertain[key]
