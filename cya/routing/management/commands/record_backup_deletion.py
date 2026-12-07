@@ -12,8 +12,11 @@ with the same id is refused. The receipt is read from the file only; nothing is 
 but its id and counts.
 """
 
+from datetime import timedelta
+
 from django.core.management.base import BaseCommand, CommandError
 
+from cya.routing.models import BACKUP_DELETION_DAYS
 from cya.routing.offboarding_jobs import RECEIPT_MAX_BYTES, ReceiptRefused, record_receipt
 
 
@@ -40,5 +43,8 @@ class Command(BaseCommand):
         except ReceiptRefused as refusal:
             raise CommandError(f"receipt refused: {refusal}") from None
         state = "complete" if row.complete else "partial"
+        if row.finished_at > row.drop.dropped_at + timedelta(days=BACKUP_DELETION_DAYS):
+            # Recorded all the same; the 31-day check alerts (TEN-14 allows 30 days).
+            state += f", late: finished more than {BACKUP_DELETION_DAYS} days after the drop"
         verb = "recorded" if created else "already recorded"
         self.stdout.write(f"receipt {row.receipt_id} {verb}: {state}, deleted={row.deleted}")

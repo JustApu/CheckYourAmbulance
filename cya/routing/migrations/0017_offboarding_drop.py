@@ -6,15 +6,18 @@ New append-only routing tables:
 - routing_agency_offboarding_warning: a warning (30, 14, 7 or 1 days) has been sent, once;
 - routing_agency_drop: the drop has begun; committed before the database is dropped, its instant
   is the drop instant;
+- routing_agency_drop_confirmed: the database is gone and the removal marker uploaded; only the
+  schema owner writes it (the runtime login has no privilege on it);
 - routing_backup_deletion_receipt and routing_backup_deletion_check: the backup-deletion receipts
   (issue #336) and the 31-day check;
 - routing_audit_undeliverable: an outbox copy that can no longer reach the dropped agency.
 
 The routing_agency state trigger of migration 0015 is replaced. It now also lets an agency leave
-OFFBOARDING for CLOSED, only once its latest offboarding has a drop record and a DROPPED end, and
-it refuses a return to the prior state once the drop has begun. A BEFORE INSERT trigger on
+OFFBOARDING for CLOSED, only once its latest offboarding has a confirmed drop and a DROPPED end,
+and it refuses a return to the prior state once the drop has begun. A BEFORE INSERT trigger on
 routing_agency_offboarding_end refuses a cancellation once the drop has begun, and a DROPPED end
-without a drop record.
+without a confirmed drop. The runtime login may insert ends (to cancel) and change the state, but
+cannot confirm a drop, so it can neither end an offboarding as DROPPED nor close the agency.
 
 Reversing is refused while any drop record, warning, notice, receipt or undeliverable record
 exists.
@@ -30,10 +33,12 @@ from tools.audit_enforcement import append_only_triggers
 START = "routing_agency_offboarding"
 END = "routing_agency_offboarding_end"
 DROP = "routing_agency_drop"
+CONFIRMED = "routing_agency_drop_confirmed"
 UUID_COLUMNS = {
     "routing_agency_offboarding_notice": ("id", "offboarding_id"),
     "routing_agency_offboarding_warning": ("id", "offboarding_id", "operation_id"),
     DROP: ("id", "offboarding_id", "operation_id"),
+    CONFIRMED: ("id", "drop_id"),
     "routing_backup_deletion_receipt": ("id", "drop_id", "receipt_id"),
     "routing_backup_deletion_check": ("id", "drop_id", "receipt_id"),
     "routing_audit_undeliverable": ("id", "outbox_id"),
@@ -92,7 +97,7 @@ BEGIN
     END IF;
     IF OLD.state = 'OFFBOARDING' AND NEW.state = 'CLOSED' AND NOT EXISTS (
       SELECT 1 FROM `{START}` o JOIN `{END}` e ON e.offboarding_id = o.id
-        JOIN `{DROP}` d ON d.offboarding_id = o.id
+        JOIN `{DROP}` d ON d.offboarding_id = o.id JOIN `{CONFIRMED}` c ON c.drop_id = d.id
       WHERE o.agency_id = NEW.id AND e.outcome = 'DROPPED'
         AND NOT EXISTS (
           SELECT 1 FROM `{START}` l WHERE l.agency_id = NEW.id
@@ -129,9 +134,10 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the drop has begun; offboarding cannot be cancelled';
   END IF;
   IF NEW.outcome = 'DROPPED' AND NOT EXISTS (
-    SELECT 1 FROM `{DROP}` d WHERE d.offboarding_id = NEW.offboarding_id
+    SELECT 1 FROM `{DROP}` d JOIN `{CONFIRMED}` c ON c.drop_id = d.id
+    WHERE d.offboarding_id = NEW.offboarding_id
   ) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a drop end needs its drop record';
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a drop end needs its confirmed drop';
   END IF;
 END"""
 
@@ -214,6 +220,34 @@ class Migration(migrations.Migration):
             ],
             options={
                 "db_table": "routing_agency_drop",
+            },
+        ),
+        migrations.CreateModel(
+            name="AgencyDropConfirmed",
+            fields=[
+                (
+                    "id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin",
+                        default=cya.accounts.fields.new_ordered_id,
+                        editable=False,
+                        max_length=36,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                ("confirmed_at", models.DateTimeField()),
+                (
+                    "drop",
+                    models.OneToOneField(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="confirmed",
+                        to="cya_routing.agencydrop",
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "routing_agency_drop_confirmed",
             },
         ),
         migrations.CreateModel(
@@ -348,6 +382,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("checked_at", models.DateTimeField()),
+                ("late", models.BooleanField(default=False)),
                 (
                     "drop",
                     models.OneToOneField(

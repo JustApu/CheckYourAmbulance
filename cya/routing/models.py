@@ -794,6 +794,8 @@ DROP_WARNING_WAIT_HOURS = 24
 DROP_LATE_DAYS = 30
 # The check that no full backup from before the drop remains runs this long after the drop instant.
 BACKUP_CHECK_DAYS = 31
+# TEN-14: backup deletion must be complete within this many days of the drop instant.
+BACKUP_DELETION_DAYS = 30
 BACKUP_RECEIPT_SCHEMA = "cya.backup-deletion-receipt/2"
 
 
@@ -895,6 +897,23 @@ class AgencyDrop(AppendOnlyRow):
         return f"AgencyDrop {self.pk}"
 
 
+class AgencyDropConfirmed(AppendOnlyRow):
+    """The drop is confirmed: the database is absent and the removal marker was uploaded. Only the
+    schema owner's offboarding job writes it (the runtime login has no privilege on the table), and
+    the database triggers let an offboarding end as DROPPED, and the agency become CLOSED, only
+    once it exists."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    drop = models.OneToOneField(AgencyDrop, on_delete=models.PROTECT, related_name="confirmed")
+    confirmed_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_agency_drop_confirmed"
+
+    def __str__(self):
+        return f"AgencyDropConfirmed {self.pk}"
+
+
 class BackupDeletionReceipt(AppendOnlyRow):
     """A receipt of the backup-deletion process (issue #336) for one dropped agency, recorded by
     an operator (record_backup_deletion). document is the receipt exactly as checked; complete
@@ -919,12 +938,15 @@ class BackupDeletionReceipt(AppendOnlyRow):
 
 class BackupDeletionCheck(AppendOnlyRow):
     """The check BACKUP_CHECK_DAYS after the drop instant found a complete receipt: no full
-    backup from before the drop remains. At most one per drop."""
+    backup from before the drop remains. At most one per drop. late is set when the receipt
+    finished more than BACKUP_DELETION_DAYS after the drop instant, which TEN-14 does not allow;
+    the job then alerts."""
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     drop = models.OneToOneField(AgencyDrop, on_delete=models.PROTECT, related_name="backup_check")
     receipt = models.ForeignKey(BackupDeletionReceipt, on_delete=models.PROTECT, related_name="+")
     checked_at = models.DateTimeField()
+    late = models.BooleanField(default=False)
 
     class Meta:
         db_table = "routing_backup_deletion_check"

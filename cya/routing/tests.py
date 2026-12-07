@@ -316,6 +316,7 @@ ROUTING_AUDIT_TABLES = (
     "routing_audit_undeliverable",
     "routing_backup_deletion_check",
     "routing_backup_deletion_receipt",
+    "routing_agency_drop_confirmed",
     "routing_agency_drop",
     "routing_agency_offboarding_warning",
     "routing_agency_offboarding_notice",

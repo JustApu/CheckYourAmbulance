@@ -40,6 +40,7 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_agency_offboarding_notice",
         "routing_agency_offboarding_warning",
         "routing_agency_drop",
+        "routing_agency_drop_confirmed",
         "routing_backup_deletion_receipt",
         "routing_backup_deletion_check",
         "routing_audit_undeliverable",

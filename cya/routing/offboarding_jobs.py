@@ -51,12 +51,14 @@ from cya.routing.audit import OperationConflict, RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import (
     BACKUP_CHECK_DAYS,
+    BACKUP_DELETION_DAYS,
     BACKUP_RECEIPT_SCHEMA,
     DROP_LATE_DAYS,
     DROP_WARNING_WAIT_HOURS,
     OFFBOARDING_WARNING_DAYS,
     Agency,
     AgencyDrop,
+    AgencyDropConfirmed,
     AgencyOffboarding,
     AgencyOffboardingEnd,
     AgencyOffboardingNotice,
@@ -466,6 +468,10 @@ def finish_drop(drop, now):
         )
 
         def apply():
+            # The confirmation first: the end and the state triggers require it, and only the
+            # schema owner can write it, after the database was confirmed absent and the marker
+            # uploaded.
+            AgencyDropConfirmed(drop=drop, confirmed_at=now).save(using=ROUTING_ALIAS)
             AgencyOffboardingEnd(
                 offboarding=offboarding,
                 outcome=AgencyOffboardingEnd.DROPPED,
@@ -564,11 +570,15 @@ def run_backup_checks(now, result):
         .order_by("dropped_at", "id")
     )
     for drop in drops:
+        complete = BackupDeletionReceipt.objects.using(ROUTING_ALIAS).filter(
+            drop=drop, complete=True
+        )
+        cutoff = drop.dropped_at + timedelta(days=BACKUP_DELETION_DAYS)
+        # A receipt that finished by the cutoff is preferred; one that finished later is still
+        # recorded, but the check is marked late and alerts (TEN-14 allows 30 days).
         receipt = (
-            BackupDeletionReceipt.objects.using(ROUTING_ALIAS)
-            .filter(drop=drop, complete=True)
-            .order_by("recorded_at", "id")
-            .first()
+            complete.filter(finished_at__lte=cutoff).order_by("recorded_at", "id").first()
+            or complete.order_by("finished_at", "id").first()
         )
         if receipt is None:
             result.alerts.append(
@@ -576,8 +586,9 @@ def run_backup_checks(now, result):
                 f"{BACKUP_CHECK_DAYS} days after the drop"
             )
             continue
+        late = receipt.finished_at > cutoff
         with transaction.atomic(using=ROUTING_ALIAS):
-            check = BackupDeletionCheck(drop=drop, receipt=receipt, checked_at=now)
+            check = BackupDeletionCheck(drop=drop, receipt=receipt, checked_at=now, late=late)
             _record(
                 CHECK_RECORDED,
                 drop.offboarding,
@@ -585,11 +596,17 @@ def run_backup_checks(now, result):
                     "marker": marker_name(drop),
                     "receipt_id": str(receipt.receipt_id),
                     "deleted": receipt.deleted,
+                    "late": late,
                 },
                 agency=False,
                 apply=lambda check=check: check.save(using=ROUTING_ALIAS),
             )
         result.checked += 1
+        if late:
+            result.alerts.append(
+                f"agency {drop.offboarding.agency_id}: backup deletion finished more than "
+                f"{BACKUP_DELETION_DAYS} days after the drop"
+            )
 
 
 def run(now=None):
@@ -787,6 +804,16 @@ def record_receipt(raw, *, operator_label, now=None):
             raise ReceiptRefused("drop_instant_mismatch")
         if receipt["marker"] != marker_name(drop):
             raise ReceiptRefused("marker_mismatch")
+        # Only the configured store's receipts count: a receipt from another bucket or prefix
+        # (a rehearsal store, say) says nothing about the backups of this deployment.
+        bucket_id = settings.CYA_BACKUP_BUCKET_ID
+        store_prefix = settings.CYA_BACKUP_STORE_PREFIX
+        if not bucket_id or not store_prefix:
+            raise ReceiptRefused("store_not_configured")
+        if not hmac.compare_digest(receipt["bucket_id"], bucket_id):
+            raise ReceiptRefused("store_mismatch")
+        if receipt["store_prefix"] != store_prefix:
+            raise ReceiptRefused("store_mismatch")
         row = BackupDeletionReceipt(
             drop=drop,
             receipt_id=receipt["receipt_id"],

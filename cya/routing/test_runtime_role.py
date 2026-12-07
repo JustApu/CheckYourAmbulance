@@ -425,6 +425,18 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         [administrator_id],
                     )
 
+    def test_runtime_cannot_confirm_a_drop(self):
+        """Only the schema owner confirms a drop, which a DROPPED end and CLOSED require (TEN-14)."""
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                with self.assertRaises(OperationalError):
+                    cursor.execute(
+                        "INSERT INTO routing_agency_drop_confirmed (id, drop_id, confirmed_at) "
+                        "VALUES (%s, %s, UTC_TIMESTAMP())",
+                        [str(uuid.uuid4()), str(uuid.uuid4())],
+                    )
+
     def test_the_request_lease_needs_only_select(self):
         self.grant_routing()
         with self.routing_as_runtime():

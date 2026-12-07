@@ -38,6 +38,7 @@ from cya.routing.schema import (
     AgencyBusy,
     SchemaBehind,
     agency_lock,
+    drop_begun,
     fence_holder,
     fence_of,
     lock_name,
@@ -201,6 +202,10 @@ def deliver(*, limit, alert_minutes, now=None):
                 break
             try:
                 with agency_lock(agency_id, 0):
+                    # Selected before its drop began, the agency is skipped (TEN-14).
+                    if drop_begun(agency_id):
+                        result.skipped[agency_id] = "dropping"
+                        continue
                     # Read under the lock, as a wrapped job does: a migration may have raised it.
                     maintenance, generation = fence_of(agency_id)
                     if maintenance:
@@ -261,6 +266,8 @@ def reconcile(agency_id):
         raise LookupError("no such agency")
     result = Reconciliation()
     with agency_lock(agency_id, RECONCILE_LOCK_TIMEOUT):
+        if drop_begun(agency_id):
+            raise NotReconcilable("the agency's drop has begun")
         if fence_holder(agency_id) != (True, FENCE_MANUAL):
             raise NotReconcilable("the agency's fence must be held by an operator (MANUAL)")
         _, generation = fence_of(agency_id)

@@ -35,6 +35,7 @@ from cya.routing.schema import (
     agency_lock,
     begin_migration,
     drain_seconds,
+    drop_begun,
     fence_of,
     finish_migration,
     require_current_schema,
@@ -113,6 +114,9 @@ class Command(BaseCommand):
                     generation = begin_migration(agency_id)
                     time.sleep(drain_seconds())
                     with agency_lock(agency_id, MIGRATE_LOCK_TIMEOUT):
+                        if drop_begun(agency_id):
+                            self.stdout.write(f"agency {agency_id}: skipped, its drop has begun")
+                            continue
                         while fence_of(agency_id) != (True, generation):
                             generation = begin_migration(agency_id)
                             time.sleep(drain_seconds())
@@ -128,6 +132,11 @@ class Command(BaseCommand):
                         )
                 else:
                     with agency_lock(agency_id, JOB_LOCK_TIMEOUT):
+                        # Selected before the drop began, it is skipped here (TEN-14): the drop
+                        # record is committed before the drop takes this lock.
+                        if drop_begun(agency_id):
+                            self.stdout.write(f"agency {agency_id}: skipped, its drop has begun")
+                            continue
                         # Re-read under the lock: a migration may have raised the fence meanwhile.
                         maintenance, generation = fence_of(agency_id)
                         with use_agency(agency_id, row.database_name):

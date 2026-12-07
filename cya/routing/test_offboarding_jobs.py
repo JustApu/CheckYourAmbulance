@@ -25,12 +25,14 @@ from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.notifications.relay import SendFailure, encrypt_password
-from cya.routing import audit_delivery, offboarding, offboarding_jobs
-from cya.routing.context import ROUTING_ALIAS, physical_name
+from cya.routing import audit_delivery, offboarding, offboarding_jobs, schema
+from cya.routing.context import ROUTING_ALIAS, Selection, physical_name
 from cya.routing.management.commands.for_agencies import selected_agencies
+from cya.routing.middleware import AgencyUnavailable, agency_request
 from cya.routing.models import (
     Agency,
     AgencyDrop,
+    AgencyDropConfirmed,
     AgencyOffboardingEnd,
     AgencyOffboardingNotice,
     AgencyOffboardingWarning,
@@ -51,6 +53,12 @@ STUB = "cya.routing.test_offboarding_jobs.StubTransport"
 REASON = "The agency's subscription ended on 2026-12-31."
 AGENCY_ADMINS = ["chief@agency.example.test", "deputy@agency.example.test"]
 DAY = timedelta(days=1)
+BUCKET_ID = "4a48fe8875c6214145260818"
+STORE_PREFIX = "prod/"
+
+
+def rfc3339(instant):
+    return instant.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 class StubTransport:
@@ -66,7 +74,12 @@ class StubTransport:
         StubTransport.sent.append({"to": address, "subject": subject, "body": body})
 
 
-@override_settings(CYA_MAIL_RELAY_KEY=KEY, CYA_MAIL_RELAY_TRANSPORT=STUB)
+@override_settings(
+    CYA_MAIL_RELAY_KEY=KEY,
+    CYA_MAIL_RELAY_TRANSPORT=STUB,
+    CYA_BACKUP_BUCKET_ID=BUCKET_ID,
+    CYA_BACKUP_STORE_PREFIX=STORE_PREFIX,
+)
 class JobCase(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", ROUTING_ALIAS}
 
@@ -266,6 +279,7 @@ class DropTests(JobCase):
         stamp = drop.dropped_at.astimezone(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         self.assertEqual(self.uploaded(), [f"removed/{self.agency.database_name}--{stamp}"])
         self.assertEqual(self.state(), Agency.CLOSED)
+        self.assertTrue(AgencyDropConfirmed.objects.using(ROUTING_ALIAS).filter(drop=drop).exists())
         end = AgencyOffboardingEnd.objects.using(ROUTING_ALIAS).get(offboarding=self.row)
         self.assertEqual(end.outcome, AgencyOffboardingEnd.DROPPED)
         (begun,) = self.events(offboarding_jobs.DROP_BEGUN)
@@ -388,6 +402,72 @@ class DropTests(JobCase):
                 cursor.execute("DELETE FROM routing_agency_offboarding_warning")
 
 
+class DropBegunTests(JobCase):
+    """Once the drop-begun record is committed, nothing selected earlier reaches the database."""
+
+    def setUp(self):
+        super().setUp()
+        self.create_database()
+        self.send_all_warnings()
+        # Selected while the drop was not yet due, as a request would have been.
+        self.selection = Selection(
+            str(self.agency.pk),
+            self.agency.database_name,
+            routed=True,
+            offboarding_id=str(self.row.pk),
+        )
+        self.drop = offboarding_jobs.begin_drop(
+            str(self.agency.pk), str(self.row.pk), self.due + timedelta(minutes=5)
+        )
+
+    def test_a_request_lease_finds_no_agency(self):
+        self.assertTrue(schema.drop_begun(self.agency.pk))
+        with schema.request_lease(str(self.agency.pk)) as live:
+            self.assertIsNone(live)
+
+    def test_a_request_selected_before_the_drop_is_refused(self):
+        with self.assertRaises(AgencyUnavailable):
+            with agency_request(self.selection):
+                self.fail("the request ran")
+
+    def test_a_job_selected_before_the_drop_skips_the_agency(self):
+        agency = Agency.objects.using(ROUTING_ALIAS).get(pk=self.agency.pk)
+        target = "cya.routing.management.commands.for_agencies"
+        out = StringIO()
+        with (
+            mock.patch(f"{target}.selected_agencies", return_value=[agency]),
+            mock.patch(f"{target}.call_command") as inner,
+        ):
+            call_command("for_agencies", "--agency", str(agency.pk), "--", "check", stdout=out)
+        inner.assert_not_called()
+        self.assertIn("skipped, its drop has begun", out.getvalue())
+
+    def test_audit_delivery_selected_before_the_drop_skips_the_agency(self):
+        pending = [(str(self.agency.pk), self.agency.database_name)]
+        with mock.patch.object(audit_delivery, "agencies_with_pending", return_value=pending):
+            result = audit_delivery.deliver(limit=10, alert_minutes=60)
+        self.assertEqual(result.skipped, {str(self.agency.pk): "dropping"})
+        self.assertEqual(result.delivered + result.present, 0)
+
+    def test_a_dropped_end_and_closing_need_the_confirmed_drop(self):
+        end = AgencyOffboardingEnd(
+            offboarding=self.row,
+            outcome=AgencyOffboardingEnd.DROPPED,
+            administrator=None,
+            reason="",
+            ended_at=self.due + DAY,
+            operation_id=new_id(),
+        )
+        with self.assertRaises(DatabaseError):
+            end.save(using=ROUTING_ALIAS)
+        with self.assertRaises(DatabaseError):
+            Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(
+                state=Agency.CLOSED
+            )
+        self.assertFalse(AgencyDropConfirmed.objects.using(ROUTING_ALIAS).exists())
+        self.assertEqual(self.state(), Agency.OFFBOARDING)
+
+
 class ReceiptTests(JobCase):
     def setUp(self):
         super().setUp()
@@ -403,13 +483,13 @@ class ReceiptTests(JobCase):
         document = {
             "schema": "cya.backup-deletion-receipt/2",
             "receipt_id": str(uuid.uuid4()),
-            "bucket_id": "4a48fe8875c6214145260818",
-            "store_prefix": "rehearsal-335/",
+            "bucket_id": BUCKET_ID,
+            "store_prefix": STORE_PREFIX,
             "database": name,
             "marker": offboarding_jobs.marker_name(self.drop),
             "drop_instant": instant.isoformat(timespec="microseconds").replace("+00:00", "Z"),
-            "started_at": "2027-04-01T10:00:00.000000Z",
-            "finished_at": "2027-04-01T10:05:00.000000Z",
+            "started_at": rfc3339(self.drop.dropped_at + DAY),
+            "finished_at": rfc3339(self.drop.dropped_at + DAY + timedelta(minutes=5)),
             "operator": "custodian host",
             "deleted": [
                 {
@@ -448,6 +528,42 @@ class ReceiptTests(JobCase):
         check = BackupDeletionCheck.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(check.receipt, row)
         self.assertEqual(self.run_job(self.drop.dropped_at + 32 * DAY).checked, 0)
+
+    def test_a_receipt_finished_on_day_30_is_on_time(self):
+        finished = self.drop.dropped_at + 30 * DAY
+        self.record(self.receipt(finished_at=rfc3339(finished)))
+        result = self.run_job(self.drop.dropped_at + 31 * DAY)
+        self.assertEqual((result.checked, result.alerts), (1, []))
+        self.assertFalse(BackupDeletionCheck.objects.using(ROUTING_ALIAS).get().late)
+
+    def test_a_receipt_finished_after_day_30_is_recorded_late_and_alerts(self):
+        finished = self.drop.dropped_at + 30 * DAY + timedelta(microseconds=1)
+        row, created = self.record(self.receipt(finished_at=rfc3339(finished)))
+        self.assertTrue(created and row.complete)
+        result = self.run_job(self.drop.dropped_at + 31 * DAY)
+        self.assertEqual(result.checked, 1)
+        self.assertIn("more than 30 days after the drop", result.alerts[0])
+        check = BackupDeletionCheck.objects.using(ROUTING_ALIAS).get()
+        self.assertTrue(check.late)
+        (event,) = self.events(offboarding_jobs.CHECK_RECORDED)
+        self.assertTrue(event.new_snapshot["late"])
+
+    def test_an_on_time_receipt_is_preferred_to_a_late_one(self):
+        late = self.drop.dropped_at + 30 * DAY + timedelta(seconds=1)
+        self.record(self.receipt(finished_at=rfc3339(late)))
+        on_time, _ = self.record(self.receipt())
+        result = self.run_job(self.drop.dropped_at + 31 * DAY)
+        self.assertEqual(result.alerts, [])
+        self.assertEqual(BackupDeletionCheck.objects.using(ROUTING_ALIAS).get().receipt, on_time)
+
+    def test_a_receipt_of_another_store_is_refused(self):
+        self.refused("store_mismatch", self.receipt(bucket_id="4a48fe8875c6214145260819"))
+        self.refused("store_mismatch", self.receipt(store_prefix="rehearsal-335/"))
+        with override_settings(CYA_BACKUP_BUCKET_ID=""):
+            self.refused("store_not_configured", self.receipt())
+        with override_settings(CYA_BACKUP_STORE_PREFIX=""):
+            self.refused("store_not_configured", self.receipt())
+        self.assertFalse(BackupDeletionReceipt.objects.using(ROUTING_ALIAS).exists())
 
     def test_without_a_complete_receipt_the_check_alerts_every_run(self):
         result = self.run_job(self.drop.dropped_at + 31 * DAY)
