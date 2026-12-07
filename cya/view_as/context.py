@@ -237,16 +237,23 @@ def _refusal_record(frame, reason_code):
     )
 
 
-def _refusal_agency(agency_id):
+def _refusal_agency(context):
     """The agency whose audit log gets the refusal's copy, or None once its drop is done.
 
-    A refusal is written after the request lease has unwound, so it can meet the agency's drop.
-    The share lock on the routing row serializes it with finish_drop, which locks the row FOR
-    UPDATE before it records the agency's undelivered copies undeliverable: a refusal written
-    first leaves a copy the drop then records undeliverable; one written after the drop is done
-    (the agency CLOSED, its audit log gone) stays in the routing audit log, with no copy left
-    pending for a database that no longer exists. Runs in the caller's routing transaction.
+    A refusal is written after the request lease has unwound, so an offboarding Administrator's
+    refusal can meet the agency's drop. The share lock on the routing row serializes it with
+    finish_drop, which locks the row FOR UPDATE before it records the agency's undelivered copies
+    undeliverable: a refusal written first leaves a copy the drop then records undeliverable; one
+    written after the drop is done (the agency CLOSED, its audit log gone) stays in the routing
+    audit log, with no copy left pending for a database that no longer exists. Runs in the
+    caller's routing transaction.
+
+    View as a user (TEN-15) needs no lock: it opens only for an active agency and ends at the
+    next request once the agency is not, and an agency is dropped only after 90 days offboarding.
     """
+    agency_id = context.agency_id
+    if not isinstance(context, OffboardingContext):
+        return agency_id
     from django.db import connections
 
     from cya.routing.context import ROUTING_ALIAS
@@ -280,7 +287,7 @@ def _audit_refusal(frame, reason_code):
                 target=target,
                 prior=None,
                 new=new,
-                agency=_refusal_agency(context.agency_id),
+                agency=_refusal_agency(context),
                 outcome="DENIED",
                 reason_code=reason_code,
             )
