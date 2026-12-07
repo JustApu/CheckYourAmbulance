@@ -277,13 +277,22 @@ class AppendOnlyTests(OffboardingCase):
 
 
 class RefusedWhileOffboardingTests(OffboardingCase):
-    """Part A fails closed: nobody reaches an offboarding agency."""
+    """Outside its Administrators' read-only access (part B, cya.view_as.test_offboarding), an
+    offboarding agency is refused wherever an active agency is required."""
 
-    def test_a_session_naming_the_agency_is_refused_and_cleared(self):
+    def test_a_session_naming_the_agency_is_selected_read_only_until_the_drop_is_due(self):
         session = SessionStore()
         session[SESSION_AGENCY_KEY] = str(self.agency.pk)
-        self.assertEqual(agency_for_session(session)[1], False)
-        self.start()
+        selection, refused = agency_for_session(session)
+        self.assertEqual((selection.offboarding_id, refused), (None, False))
+        record = self.start()
+        selection, refused = agency_for_session(session)
+        self.assertEqual((selection.offboarding_id, refused), (str(record.pk), False))
+
+    def test_a_session_naming_the_agency_is_refused_once_the_drop_is_due(self):
+        session = SessionStore()
+        session[SESSION_AGENCY_KEY] = str(self.agency.pk)
+        self.start(now=timezone.now() - timedelta(days=OFFBOARDING_DAYS + 1))
         self.assertEqual(agency_for_session(session), (None, True))
 
     def test_sign_in_finds_no_agency_for_its_verified_domain(self):

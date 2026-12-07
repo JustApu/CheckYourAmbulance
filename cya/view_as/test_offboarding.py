@@ -125,7 +125,9 @@ class OffboardingSignInTests(OffboardingAccessCase):
         self.start_offboarding(now=timezone.now() - timedelta(days=91))
         response = self.sign_in("admin-1", client=self.client)
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.agency_refusals(), ["agency_service_ended"])
+        self.assertContains(response, "service has ended", status_code=403)
+        # No agency was selected, so the refusal is recorded in the routing database (TEN-5).
+        self.assertEqual(self.routing_refusals(), ["AGENCY_SERVICE_ENDED"])
 
     def test_cancelling_lets_every_user_sign_in_again(self):
         self.start_offboarding()
@@ -292,7 +294,8 @@ class OffboardingMarksTests(TransactionTestCase):
     def test_the_readable_routes_are_agency_routes_from_the_inventory(self):
         self.assertTrue(routes.READABLE_WHILE_OFFBOARDING <= routes.URL_ROUTE_NAMES)
         for name in routes.READABLE_WHILE_OFFBOARDING:
-            self.assertFalse(name.startswith("system-admin"), name)
+            # The console's routes; system-administrator-access is the agency's own page.
+            self.assertFalse(name.startswith("system-admin-"), name)
         for name in ("sign-in", "sign-in-callback", "sign-out", "contact-intake"):
             self.assertNotIn(name, routes.READABLE_WHILE_OFFBOARDING)
         self.assertNotIn("vehicle-live-updates", routes.READABLE_WHILE_OFFBOARDING)
