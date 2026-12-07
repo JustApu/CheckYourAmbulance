@@ -580,7 +580,10 @@ class AgencyBackupExpiryTests(unittest.TestCase):
 
     def test_prior_journal_rejects_prefix_mismatch_on_run_and_attempt_rows(self):
         for mismatch_event in ("run_started", "delete_attempt"):
-            with self.subTest(mismatch_event=mismatch_event), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(mismatch_event=mismatch_event),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 previous = EXPIRY.ReceiptJournal(directory)
                 wrong_location = {**self.config, "store_prefix": "other/"}
                 start_journal(
