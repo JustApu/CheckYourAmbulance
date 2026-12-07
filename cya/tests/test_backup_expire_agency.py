@@ -159,6 +159,7 @@ class AgencyBackupExpiryTests(unittest.TestCase):
             all(item["name"].startswith(("daily/", "monthly/")) for item in receipt["deleted"])
         )
         self.assertTrue(all(isinstance(item["size"], int) for item in receipt["deleted"]))
+        self.assertTrue(all(item["reconciled"] is False for item in receipt["deleted"]))
         unicode_receipt = EXPIRY.make_receipt(
             result,
             self.config,
@@ -221,6 +222,214 @@ class AgencyBackupExpiryTests(unittest.TestCase):
             {entry["file_id"] for entry in entries if entry["event"] == "delete_confirmed"},
             {"daily-current", "daily-hidden", "daily-start", "monthly-current"},
         )
+        self.assertTrue(all(item["reconciled"] is False for item in result["deleted"]))
+
+    def test_restart_reconciles_an_interrupted_delete_from_the_private_journal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = EXPIRY.ReceiptJournal(directory)
+            fields = {
+                "database": DB_A,
+                "scope": "daily",
+                "file_name": DAILY_FULL,
+                "file_id": "daily-current",
+                "action": "upload",
+                "size": 10,
+            }
+            previous.record("run_started", {"started_at": "2026-12-07T07:00:00.000000Z"})
+            previous.record("delete_attempt", fields)
+            previous.close()
+            self.daily_store[:] = [
+                item for item in self.daily_store if item["file_id"] != "daily-current"
+            ]
+
+            current = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=current,
+                )
+            finally:
+                current.close()
+
+        receipt = EXPIRY.make_receipt(
+            result, self.config, "synthetic-custodian-host", current.run_id
+        )
+        recovered = {item["file_id"]: item for item in receipt["deleted"]}
+        self.assertTrue(recovered["daily-current"]["reconciled"])
+        self.assertTrue(
+            all(
+                item["reconciled"] is False
+                for file_id, item in recovered.items()
+                if file_id != "daily-current"
+            )
+        )
+        self.assertTrue(receipt["complete"])
+
+    def test_restart_recovers_when_confirmation_was_fsynced_but_receipt_was_not_spooled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = EXPIRY.ReceiptJournal(directory)
+            fields = {
+                "database": DB_A,
+                "scope": "monthly",
+                "file_name": MONTHLY_FULL,
+                "file_id": "monthly-current",
+                "action": "upload",
+                "size": 10,
+            }
+            previous.record("delete_attempt", fields)
+            previous.record("delete_confirmed", {**fields, "reconciled": False})
+            previous.close()
+            self.monthly_store.clear()
+            current = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=current,
+                )
+            finally:
+                current.close()
+
+        receipt = EXPIRY.make_receipt(
+            result, self.config, "synthetic-custodian-host", current.run_id
+        )
+        recovered = {item["file_id"]: item for item in receipt["deleted"]}
+        self.assertTrue(recovered["monthly-current"]["reconciled"])
+
+    def test_durable_receipt_spool_prevents_replaying_its_deleted_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = EXPIRY.ReceiptJournal(directory)
+            fields = {
+                "database": DB_A,
+                "scope": "daily",
+                "file_name": DAILY_FULL,
+                "file_id": "daily-current",
+                "action": "upload",
+                "size": 10,
+            }
+            previous.record("delete_attempt", fields)
+            receipt = {
+                "schema": "cya.backup-deletion-receipt/1",
+                "receipt_id": previous.run_id,
+                "database": DB_A,
+                "marker": MARKER.removeprefix("prod/"),
+                "drop_instant": "2026-12-07T07:08:09.123456Z",
+                "started_at": "2026-12-07T07:09:00.000000Z",
+                "finished_at": "2026-12-07T07:10:00.000000Z",
+                "operator": "synthetic-custodian-host",
+                "deleted": [
+                    {
+                        "name": DAILY_FULL.removeprefix("prod/"),
+                        "file_id": "daily-current",
+                        "size": 10,
+                        "reconciled": False,
+                    }
+                ],
+                "uncertain": [],
+                "remaining": [],
+                "complete": True,
+            }
+            previous.persist_receipt(EXPIRY.serialize_receipt(receipt) + b"\n")
+            receipt_path = Path(directory) / f"agency-expiry-receipt-{previous.run_id}.json"
+            if EXPIRY.os.name != "nt":
+                self.assertEqual(receipt_path.stat().st_mode & 0o777, 0o600)
+            previous.close()
+            self.daily_store[:] = [
+                item for item in self.daily_store if item["file_id"] != "daily-current"
+            ]
+            current = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=current,
+                )
+            finally:
+                current.close()
+
+        self.assertNotIn("daily-current", {item["file_id"] for item in result["deleted"]})
+
+    def test_present_previous_attempt_is_retried_as_a_current_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = EXPIRY.ReceiptJournal(directory)
+            previous.record(
+                "delete_attempt",
+                {
+                    "database": DB_A,
+                    "scope": "daily",
+                    "file_name": DAILY_FULL,
+                    "file_id": "daily-current",
+                    "action": "upload",
+                    "size": 10,
+                },
+            )
+            previous.close()
+            current = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=current,
+                )
+            finally:
+                current.close()
+
+        deleted = {item["file_id"]: item for item in result["deleted"]}
+        self.assertFalse(deleted["daily-current"]["reconciled"])
+
+    def test_malformed_prior_journal_prevents_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            broken = Path(directory) / (
+                "agency-expiry-20261207T070809123456Z-"
+                "00000000-0000-0000-0000-000000000001.jsonl"
+            )
+            broken.write_text("{not-json}\n", encoding="utf-8")
+            if EXPIRY.os.name != "nt":
+                broken.chmod(0o600)
+            current = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=current,
+                )
+            finally:
+                current.close()
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+        self.assertEqual(self.clients["prod/monthly/"].deleted, [])
+
+    def test_non_private_prior_journal_prevents_deletion(self):
+        if EXPIRY.os.name == "nt":
+            self.skipTest("POSIX journal permissions are unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            unsafe = Path(directory) / (
+                "agency-expiry-20261207T070809123456Z-"
+                "00000000-0000-0000-0000-000000000002.jsonl"
+            )
+            unsafe.write_text("{}\n", encoding="utf-8")
+            unsafe.chmod(0o644)
+            current = EXPIRY.ReceiptJournal(directory)
+            try:
+                result = EXPIRY.expire(
+                    self.config,
+                    execute=True,
+                    client_factory=self.client_factory,
+                    journal=current,
+                )
+            finally:
+                current.close()
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.clients["prod/daily/"].deleted, [])
+        self.assertEqual(self.clients["prod/monthly/"].deleted, [])
 
     def test_receipt_journal_rejects_a_group_or_world_accessible_directory(self):
         if EXPIRY.os.name == "nt":
