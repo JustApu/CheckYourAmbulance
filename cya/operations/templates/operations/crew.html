@@ -1,4 +1,5 @@
 {# The crew section of a vehicle's page (SPEC 15.4, issue #202). Plain forms; the command decides. #}
+{% load station_time %}
 <section id="crew" class="panel crew" aria-labelledby="crew-heading">
 <h2 id="crew-heading">Crew</h2>
 {% if crew_saved %}<p class="save-state save-state-saved" data-save-state="saved" role="status"><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">{{ crew_saved }}</span></p>{% endif %}
@@ -73,7 +74,7 @@
 
 {% if crew_history %}
 <details class="crew-history"><summary>Crew history</summary>
-<ul>{% for row in crew_history %}<li><time datetime="{{ row.at|date:'c' }}">{{ row.at|date:"M j, H:i" }}</time> {{ row.text }}</li>{% endfor %}</ul>
+<ul>{% for row in crew_history %}<li><time datetime="{{ row.at|utc_iso }}">{{ row.at|station_time }}</time> {{ row.text }}</li>{% endfor %}</ul>
 </details>
 {% endif %}
 </section>

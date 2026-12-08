@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}
 <p role="status">{{ saved }}</p>{% endif %}
@@ -19,7 +20,7 @@
 <div class="table-scroll" role="region" aria-labelledby="superseded-heading" tabindex="0">
 <table aria-labelledby="superseded-heading" id="superseded">
   <thead><tr><th scope="col">Due</th><th scope="col">Window opens</th><th scope="col">Items</th></tr></thead>
-  <tbody>{% for o in preview.result.superseded %}<tr><td>{{ o.due_at|date:"Y-m-d H:i" }}</td><td>{{ o.early_at|date:"Y-m-d H:i" }}</td><td>{{ o.count }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for o in preview.result.superseded %}<tr><td>{{ o.due_at|station_time }}</td><td>{{ o.early_at|station_time }}</td><td>{{ o.count }}</td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% else %}<p>None. No inspection from this assignment is waiting for its window to open.</p>{% endif %}
@@ -29,7 +30,7 @@
 <div class="table-scroll" role="region" aria-labelledby="continuing-heading" tabindex="0">
 <table aria-labelledby="continuing-heading" id="continuing">
   <thead><tr><th scope="col">Due</th><th scope="col">Window opened</th><th scope="col">Items</th></tr></thead>
-  <tbody>{% for o in preview.continuing %}<tr><td>{{ o.due_at|date:"Y-m-d H:i" }}</td><td>{{ o.early_at|date:"Y-m-d H:i" }}</td><td>{{ o.states }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for o in preview.continuing %}<tr><td>{{ o.due_at|station_time }}</td><td>{{ o.early_at|station_time }}</td><td>{{ o.states }}</td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% else %}<p>None.</p>{% endif %}
@@ -57,7 +58,7 @@
     <tr>
       <td>{{ row.template.label }}</td>
       <td>{{ row.slot }}</td>
-      <td>{{ row.state }} {{ row.effective_at|date:"Y-m-d H:i" }}</td>
+      <td>{{ row.state }} {{ row.effective_at|station_time }}</td>
       <td>{% if row.can_unbind and not preview %}<form method="post" action="{% url 'vehicle-bindings' vehicle.pk %}">
         {% csrf_token %}
         <input type="hidden" name="stage" value="unbind-preview">

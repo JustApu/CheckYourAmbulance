@@ -96,6 +96,100 @@ def station_time_labels(text):
     return [match.group(0) for match in STATION_TIME.finditer(COMMENTS.sub("", text))]
 
 
+DATE_FILTER = re.compile(r"""\|date:(['"])(.*?)\1""")
+UTC_FILTER = re.compile(r"""\|utc\b(?!\|date:(['"])c\1)""")
+UTC_TEXT = re.compile(r"\bUTC\b")
+# Date formats an agency page may use besides 'c' (machine-readable). Each one shows a local value:
+# input prefills in the agency's zone, a date without a time, and the view-as end time.
+LOCAL_DATE_FORMATS = {
+    ("inspections/templates/inspections/deficiency.html", r"Y-m-d\TH:i"),
+    ("attention/templates/attention/readiness.html", r"Y-m-d\\TH:i"),
+    ("shell/templates/shell/home.html", "l, F j"),
+    ("shell/templates/shell/view_as_banner.html", "H:i"),
+}
+
+
+# A formatted instant in a Python string followed by a UTC label, as in "{at:%H:%M} UTC".
+PYTHON_UTC_LABEL = re.compile(r"\}\s?UTC\b")
+# A machine-readable datetime attribute, and the two forms that always give UTC (TIME-6): Django
+# renders an aware value, and anything |date formats, in the active zone (Codex review of #479).
+DATETIME_ATTR = re.compile(r'datetime="([^"]*)"')
+UTC_ATTR_VALUE = re.compile(r"\{\{ [\w.]+(\|utc_iso|\|utc\|date:'c') \}\}")
+
+
+def agency_sources():
+    """Every template and script agency users see: all apps' templates but the console's."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for path in sorted(root.glob("*/templates/**/*")):
+        if path.suffix not in {".html", ".js", ".txt"} or "routing" in path.parts:
+            continue
+        yield path.relative_to(root).as_posix(), COMMENTS.sub("", path.read_text(encoding="utf-8"))
+
+
+class AgencyLocalTimeTests(SimpleTestCase):
+    """Agency pages show times only in the agency's zone (SPEC TIME-6, issue #477)."""
+
+    def test_instants_are_formatted_through_station_time(self):
+        found = []
+        for name, text in agency_sources():
+            for match in DATE_FILTER.finditer(text):
+                if match.group(2) != "c" and (name, match.group(2)) not in LOCAL_DATE_FORMATS:
+                    found.append(f"{name}: |date:{match.group(2)}")
+        self.assertEqual(found, [], "use |station_time, which marks a repeated fall-back hour")
+
+    def test_no_agency_page_converts_to_or_shows_utc(self):
+        found = []
+        for name, text in agency_sources():
+            found += [f"{name}: |utc" for _ in UTC_FILTER.finditer(text)]
+            if name != "shell/templates/shell/timezone.js":
+                found += [f"{name}: UTC" for _ in UTC_TEXT.finditer(text)]
+        self.assertEqual(found, [])
+
+    def test_no_agency_message_built_in_python_labels_a_time_utc(self):
+        # Refusals and import errors are built in Python and shown on agency pages (#477).
+        root = pathlib.Path(__file__).resolve().parents[1]
+        found = []
+        for path in sorted(root.glob("*/**/*.py")):
+            parts = set(path.relative_to(root).parts)
+            if parts & {"routing", "tests", "testing", "migrations", "management"}:
+                continue
+            if path.name.startswith("test_"):
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if PYTHON_UTC_LABEL.search(line):
+                    found.append(f"{path.relative_to(root).as_posix()}:{number}")
+        self.assertEqual(found, [], "format the instant with station_time, without a UTC label")
+
+    def test_machine_readable_datetime_attributes_stay_utc(self):
+        found = []
+        for name, text in agency_sources():
+            for match in DATETIME_ATTR.finditer(text):
+                if not UTC_ATTR_VALUE.fullmatch(match.group(1)):
+                    found.append(f"{name}: {match.group(0)}")
+        self.assertEqual(found, [], "render a datetime attribute with |utc_iso")
+
+    def test_utc_iso_gives_utc_whatever_the_active_zone(self):
+        at = datetime(2026, 6, 2, 10, 15, tzinfo=UTC)
+        page = Template("{% load station_time %}{{ at|utc_iso }} {{ at|date:'c' }} {{ x|utc_iso }}")
+        with timezone.override(ZoneInfo("America/New_York")):
+            out = page.render(Context({"at": at, "x": datetime(2026, 6, 2, 10, 15)}))
+        # |date:'c' alone would give the agency's offset; |utc_iso gives UTC, and nothing when naive.
+        self.assertEqual(out, "2026-06-02T10:15:00+00:00 2026-06-02T06:15:00-04:00 ")
+
+    def test_the_checks_catch_each_form(self):
+        self.assertIsNone(UTC_ATTR_VALUE.fullmatch("{{ row.at|date:'c' }}"))
+        self.assertIsNone(UTC_ATTR_VALUE.fullmatch("{{ row.at.isoformat }}"))
+        self.assertIsNotNone(UTC_ATTR_VALUE.fullmatch("{{ row.at|utc_iso }}"))
+        self.assertIsNotNone(UTC_ATTR_VALUE.fullmatch("{{ banner.ends_at|utc|date:'c' }}"))
+        self.assertIsNotNone(PYTHON_UTC_LABEL.search('f"(effective {at:%Y-%m-%d %H:%M} UTC)"'))
+        self.assertIsNone(PYTHON_UTC_LABEL.search("at.astimezone(UTC)"))
+        self.assertEqual(DATE_FILTER.search('{{ at|date:"Y-m-d H:i" }}').group(2), "Y-m-d H:i")
+        self.assertIsNone(UTC_FILTER.search("{{ at|utc|date:'c' }}"))
+        self.assertIsNone(UTC_FILTER.search("{{ at|utc_iso }}"))
+        self.assertIsNotNone(UTC_FILTER.search('{{ at|utc|date:"Y-m-d H:i" }}'))
+        self.assertIsNotNone(UTC_TEXT.search("saved as 10:15 UTC."))
+
+
 class StationTimeLabelTests(SimpleTestCase):
     """Station time is the only zone shown, so no screen labels it (owner, 2026-11-24)."""
 
