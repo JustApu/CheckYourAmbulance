@@ -147,6 +147,38 @@ class SearchTests(SearchCase):
             response.content.decode(),
         )
 
+    def test_a_capped_list_still_reaches_every_vehicle_and_checklist(self):
+        """Active vehicles filling the list bound must not hide an inactive one with history."""
+        client, user = self.sign_in("search-crew")
+        vehicle, checklist = self.vehicle_b()
+        on_b = self.inspection(user, utc(2026, 6, 15, 12), template=checklist, vehicle=vehicle)
+        Vehicle.objects.filter(pk=vehicle.pk).update(active=False)
+        Vehicle.objects.create(organization=self.org, display_name="Synthetic active filler")
+        option = f'<option value="{vehicle.pk}"'
+        with (
+            mock.patch.object(search_views, "MAX_VEHICLES", 1),
+            mock.patch.object(search_views, "MAX_CHECKLISTS", 1),
+        ):
+            capped = self.search(client).content.decode()
+            self.assertNotIn(option, capped, "active vehicles fill the one-row list")
+            self.assertIn('name="vehicle_find"', capped)
+            self.assertIn("Only the first 1 vehicles are listed.", capped)
+            self.assertIn('name="checklist_find"', capped)
+            found = self.search(client, f"vehicle_find={vehicle.display_name}")
+            self.assertIn(
+                f"{option}>{vehicle.display_name} (inactive)</option>", found.content.decode()
+            )
+            self.assertEqual(self.listed(found), self.listed(self.search(client)))
+            chosen = self.search(client, f"vehicle={vehicle.pk}")
+            self.assertIn(f"{option} selected>", chosen.content.decode())
+            self.assertEqual(self.listed(chosen), [on_b])
+            by_label = self.search(client, "checklist_find=Synthetic B").content.decode()
+            self.assertIn(f'<option value="{checklist.pk}"', by_label)
+            picked = self.search(client, f"checklist={checklist.pk}").content.decode()
+            self.assertIn(f'<option value="{checklist.pk}" selected>', picked)
+        page = self.search(client).content.decode()
+        self.assertNotIn('name="vehicle_find"', page, "no Find box when every vehicle is listed")
+
     def test_each_status_is_folded_from_the_events_and_filters(self):
         client, user = self.sign_in("search-crew")
         start = utc(2026, 6, 19, 8)
