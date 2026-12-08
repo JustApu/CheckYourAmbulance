@@ -1,6 +1,7 @@
 """Agency-domain configuration lifecycle (TEN-2, TEN-8; issue #367)."""
 
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest import mock
 
@@ -9,6 +10,7 @@ from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
+from cya.accounts.models import Organization
 from cya.routing import domains, domains_views
 from cya.routing.admin_middleware import SystemAdministratorMiddleware
 from cya.routing.context import ROUTING_ALIAS
@@ -20,6 +22,7 @@ from cya.routing.models import (
     SystemAdministrator,
 )
 from cya.routing.tests import RoutingAuditCleanup
+from cya.routing.troubleshoot_read import AgencyUnavailable
 
 
 def make_agency(state=Agency.ACTIVE):
@@ -446,6 +449,38 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertNotIn('method="post"', body)
         self.assertNotIn("troubleshoot", body)
         self.assertNotIn("recover-administrator", body)
+
+    def test_an_active_agency_page_shows_its_time_zone_read_only(self):
+        # TIME-5 (#477): set at agency setup, read from the agency's own database, never editable here.
+        Organization.objects.create(
+            id=self.agency.pk, name=self.agency.name, station_zone="America/Chicago"
+        )
+        with mock.patch.object(
+            domains_views, "agency_reader", return_value=nullcontext()
+        ) as reader:
+            body = self.agency_page(self.agency).content.decode()
+        reader.assert_called_once_with(str(self.agency.pk))
+        self.assertIn('<p id="agency-time-zone-value"><code>America/Chicago</code></p>', body)
+        self.assertIn("Set at agency setup.", body)
+        self.assertNotIn('name="time_zone"', body)
+        self.assertNotIn('name="station_zone"', body)
+
+    def test_an_unreadable_time_zone_does_not_stop_the_agency_page(self):
+        with mock.patch.object(
+            domains_views, "agency_reader", side_effect=AgencyUnavailable("agency_upgrading")
+        ):
+            response = self.agency_page(self.agency)
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("The time zone can't be read right now.", body)
+        self.assertIn(f"/system-admin/agencies/{self.agency.pk}/offboarding/start/", body)
+
+    def test_a_closed_agency_page_does_not_read_its_database_for_the_time_zone(self):
+        closed = make_agency(Agency.CLOSED)
+        with mock.patch.object(domains_views, "agency_reader") as reader:
+            body = self.agency_page(closed).content.decode()
+        reader.assert_not_called()
+        self.assertIn("Shown only for an active agency.", body)
 
     def test_an_unknown_agency_page_is_not_found(self):
         for agency_id in (new_id(), "not-a-uuid"):

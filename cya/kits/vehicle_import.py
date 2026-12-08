@@ -73,6 +73,7 @@ from cya.kits.models import (
 )
 from cya.obligations.models import RequirementBinding
 from cya.schedules.models import ScheduleRule
+from cya.shell.templatetags.station_time import station_time
 
 IMPORT_ACTION = "import_configuration"
 EXPORT_ACTION = "export_configuration"
@@ -352,7 +353,7 @@ def build_plan(organization_id, vehicle, source=""):
                     continue
                 errors.append(
                     f"{where}: a later revision of this position is already scheduled for "
-                    f"{row.effective_at:%Y-%m-%d %H:%M} UTC; import after it takes effect"
+                    f"{station_time(row.effective_at)}; import after it takes effect"
                 )
                 continue
             if slot is None:

@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}
 <p role="status">{{ saved }}</p>{% endif %}
@@ -17,7 +18,7 @@
 {% if impact %}
 <section aria-labelledby="impact-heading">
 <h2 id="impact-heading">Before you publish revision {{ impact.version.revision }}</h2>
-<p>It would take effect {% if when == "at" %}{{ impact.effective_at|date:"Y-m-d H:i" }} ({{ zone }}){% else %}now{% endif %}{% if impact.in_force %}, replacing revision {{ impact.in_force.revision }}{% else %}; no version of this template is in force then{% endif %}.</p>
+<p>It would take effect {% if when == "at" %}{{ impact.effective_at|station_time }} ({{ zone }}){% else %}now{% endif %}{% if impact.in_force %}, replacing revision {{ impact.in_force.revision }}{% else %}; no version of this template is in force then{% endif %}.</p>
 <h3>Items</h3>
 {% if impact.added or impact.removed or impact.changed %}
 <ul id="impact-items">
@@ -60,12 +61,12 @@
 
 <h2 id="in-force-heading">In force</h2>
 {% if in_force %}
-<p>Revision {{ in_force.checklist_version.revision }}, in force since {{ in_force.effective_at|date:"Y-m-d H:i" }} ({{ zone }}).</p>
+<p>Revision {{ in_force.checklist_version.revision }}, in force since {{ in_force.effective_at|station_time }} ({{ zone }}).</p>
 {% include "operations/admin_template_items.html" with rows=in_force_rows heading_id="in-force-heading" %}
 {% else %}<p>No version of this template is in force.</p>{% endif %}
 {% if scheduled %}
 <h3>Scheduled</h3>
-<ul>{% for p in scheduled %}<li>Revision {{ p.checklist_version.revision }} takes effect {{ p.effective_at|date:"Y-m-d H:i" }} ({{ zone }}).</li>{% endfor %}</ul>
+<ul>{% for p in scheduled %}<li>Revision {{ p.checklist_version.revision }} takes effect {{ p.effective_at|station_time }} ({{ zone }}).</li>{% endfor %}</ul>
 {% endif %}
 
 <h2 id="edit-heading">{% if draft %}Draft revision {{ draft.revision }}{% else %}Edit{% endif %}</h2>
@@ -148,7 +149,7 @@
   <thead><tr><th scope="col">Revision</th><th scope="col">Saved</th><th scope="col">Published</th><th scope="col">Takes effect</th></tr></thead>
   <tbody>
   {% for v in versions %}
-    <tr><td>{{ v.version.revision }}</td><td>{{ v.version.created_at|date:"Y-m-d H:i" }}</td><td>{% if v.publication %}{{ v.publication.recorded_at|date:"Y-m-d H:i" }}{% else %}Draft{% endif %}</td><td>{% if v.publication %}{{ v.publication.effective_at|date:"Y-m-d H:i" }}{% endif %}</td></tr>
+    <tr><td>{{ v.version.revision }}</td><td>{{ v.version.created_at|station_time }}</td><td>{% if v.publication %}{{ v.publication.recorded_at|station_time }}{% else %}Draft{% endif %}</td><td>{% if v.publication %}{{ v.publication.effective_at|station_time }}{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

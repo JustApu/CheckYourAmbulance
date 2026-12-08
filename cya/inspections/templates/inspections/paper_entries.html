@@ -12,7 +12,7 @@
 {% for b in paper_batches %}
 <li class="paper-batch" id="{{ b.anchor }}">
 <h3><span class="pill pill-paper">Paper entry</span> {{ b.template_label }}, revision {{ b.revision }}</h3>
-<p>performed <time datetime="{{ b.performed_at.isoformat }}">{{ b.performed_at|station_time }}</time> by {{ b.performers|join:", " }} · entered <time datetime="{{ b.recorded_at.isoformat }}">{{ b.recorded_at|station_time }}</time> by {{ b.entered_by }} · {{ b.check_entries }} check entr{{ b.check_entries|pluralize:"y,ies" }} · {{ b.readings }} reading{{ b.readings|pluralize }} · {{ b.seal_records }} seal record{{ b.seal_records|pluralize }}</p>
+<p>performed <time datetime="{{ b.performed_at|utc_iso }}">{{ b.performed_at|station_time }}</time> by {{ b.performers|join:", " }} · entered <time datetime="{{ b.recorded_at|utc_iso }}">{{ b.recorded_at|station_time }}</time> by {{ b.entered_by }} · {{ b.check_entries }} check entr{{ b.check_entries|pluralize:"y,ies" }} · {{ b.readings }} reading{{ b.readings|pluralize }} · {{ b.seal_records }} seal record{{ b.seal_records|pluralize }}</p>
 {% if b.referenced_only %}<p>Entered before the last 14 days or beyond the newest 20; listed because a check on this page was copied from it.</p>{% endif %}
 {% if b.invalidation %}
 <p><strong>Invalidated</strong> {{ b.invalidation.recorded_at|station_time }} by {{ b.invalidation.actor_user.display_name }}. Its records stay in history but no longer count.</p>

@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}
 <p role="status">{{ saved }}</p>{% endif %}
@@ -17,7 +18,7 @@
   <tr>
     <td>{{ row.item }}</td>
     <td>{{ row.place }}</td>
-    <td>{{ row.summary }} (revision {{ row.revision }}{% if not row.in_force %}, takes effect {{ row.effective_at|date:"Y-m-d H:i" }}{% endif %}){% for later in row.later %}<br>Then revision {{ later.revision }} from {{ later.effective_at|date:"Y-m-d H:i" }}: {{ later.place }}, {{ later.summary }}{% endfor %}</td>
+    <td>{{ row.summary }} (revision {{ row.revision }}{% if not row.in_force %}, takes effect {{ row.effective_at|station_time }}{% endif %}){% for later in row.later %}<br>Then revision {{ later.revision }} from {{ later.effective_at|station_time }}: {{ later.place }}, {{ later.summary }}{% endfor %}</td>
     <td>{% if row.checklists %}{{ row.checklists|join:", " }}{% else %}No checklist{% endif %}</td>
     <td><a href="?edit={{ row.requirement_id }}#edit-heading">Change</a></td>
   </tr>
