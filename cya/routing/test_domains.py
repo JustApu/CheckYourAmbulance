@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest import mock
 
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.test import RequestFactory, TransactionTestCase
@@ -278,6 +279,16 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(len(self.events("AGENCY_DOMAIN_REMOVED")), 1)
         self.assertEqual(self.outboxes().count(), 2)
 
+    def test_removal_refuses_a_closed_agencys_domain_and_keeps_it(self):
+        row = self.add()
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
+        with self.assertRaises(domains.DomainChangeRefused) as caught:
+            domains.remove_domain(str(row.pk), actor_id=str(self.admin.pk), operation_id=new_id())
+        self.assertEqual(caught.exception.args[0], "agency_closed")
+        self.assertTrue(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
+        self.assertEqual(self.events("AGENCY_DOMAIN_REMOVED"), [])
+        self.assertEqual(self.outboxes().count(), 1)
+
 
 class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", ROUTING_ALIAS}
@@ -306,14 +317,14 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
     def add_domain(self, name="ems.example.test"):
         response = domains_views.add(
             self.request(
-                "/system-admin/agencies/domains/",
+                f"/system-admin/agencies/{self.agency.pk}/domains/",
                 {
-                    "agency_id": str(self.agency.pk),
                     "domain": name,
                     "domain_id": new_id(),
                     "operation_id": new_id(),
                 },
-            )
+            ),
+            str(self.agency.pk),
         )
         self.assertEqual(response.status_code, 302)
         return response
@@ -325,6 +336,9 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         pages = {
             "home": admin_views.home(self.request("/system-admin/")),
             "agencies": domains_views.home(self.request("/system-admin/agencies/")),
+            "agency": domains_views.agency(
+                self.request(f"/system-admin/agencies/{self.agency.pk}/"), str(self.agency.pk)
+            ),
             "tickets": tickets_views.ticket_list(self.request("/system-admin/tickets/")),
             "troubleshooting": troubleshoot_views.home(self.request("/system-admin/troubleshoot/")),
         }
@@ -336,9 +350,10 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
     def test_an_unverified_domain_shows_its_txt_record_as_two_copyable_values(self):
         # #438 owner feedback: Name and Value on their own, with no punctuation to copy by mistake.
         location = self.add_domain()["Location"]
-        self.assertEqual(location, "/system-admin/agencies/?saved=domain_added")
+        self.assertEqual(location, f"/system-admin/agencies/{self.agency.pk}/?saved=domain_added")
         row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
-        body = domains_views.home(self.request(location)).content.decode()
+        response = domains_views.agency(self.request(location), str(self.agency.pk))
+        body = response.content.decode()
         self.assertIn(f'<code id="txt-name-{row.pk}">_cya-verify.ems.example.test</code>', body)
         self.assertIn(
             f'<code id="txt-value-{row.pk}">cya-verification={row.verification_token}</code>', body
@@ -363,14 +378,14 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
     def test_console_domain_submission_creates_an_unverified_domain(self):
         response = domains_views.add(
             self.request(
-                "/system-admin/agencies/domains/",
+                f"/system-admin/agencies/{self.agency.pk}/domains/",
                 {
-                    "agency_id": str(self.agency.pk),
                     "domain": "ems.example.test",
                     "domain_id": new_id(),
                     "operation_id": new_id(),
                 },
-            )
+            ),
+            str(self.agency.pk),
         )
         self.assertEqual(response.status_code, 302)
         row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
@@ -391,3 +406,142 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
             self.assertEqual(response.status_code, 404)
         self.assertFalse(RoutingAuditEvent.objects.using(ROUTING_ALIAS).exists())
         self.assertFalse(RoutingAuditOutbox.objects.using(ROUTING_ALIAS).exists())
+
+    def agency_page(self, agency, query=""):
+        path = f"/system-admin/agencies/{agency.pk}/{query}"
+        return domains_views.agency(self.request(path), str(agency.pk))
+
+    def test_the_agencies_page_has_one_row_per_agency_and_no_forms(self):
+        # #468: one row per agency, linking its own page; the changes are made there.
+        self.add_domain()
+        closed = make_agency(Agency.CLOSED)
+        body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
+        self.assertIn(f'<a href="/system-admin/agencies/{self.agency.pk}/">', body)
+        self.assertIn(f'<a href="/system-admin/agencies/{closed.pk}/">', body)
+        self.assertIn("0 of 1 verified", body)
+        self.assertIn("Closed", body)
+        self.assertNotIn('method="post"', body)
+        self.assertNotIn("ems.example.test", body)
+
+    def test_an_active_agency_page_holds_its_domains_and_actions(self):
+        self.add_domain()
+        body = self.agency_page(self.agency).content.decode()
+        self.assertIn("ems.example.test", body)
+        self.assertIn(f'action="/system-admin/agencies/{self.agency.pk}/domains/"', body)
+        self.assertNotIn('name="agency_id"', body)
+        self.assertIn(f"/system-admin/agencies/{self.agency.pk}/recover-administrator/", body)
+        self.assertIn(f'href="/system-admin/troubleshoot/?agency={self.agency.pk}"', body)
+        self.assertIn(f"/system-admin/agencies/{self.agency.pk}/offboarding/start/", body)
+
+    def test_a_closed_agency_page_shows_its_domains_read_only(self):
+        closed = make_agency(Agency.CLOSED)
+        AgencyDomain.objects.using(ROUTING_ALIAS).create(
+            id=new_id(), agency=closed, domain="closed.example.test", verification_token="x" * 32
+        )
+        response = self.agency_page(closed)
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("closed.example.test", body)
+        self.assertIn("This agency is closed.", body)
+        self.assertNotIn('method="post"', body)
+        self.assertNotIn("troubleshoot", body)
+        self.assertNotIn("recover-administrator", body)
+
+    def test_an_unknown_agency_page_is_not_found(self):
+        for agency_id in (new_id(), "not-a-uuid"):
+            with self.subTest(agency_id=agency_id):
+                path = f"/system-admin/agencies/{agency_id}/"
+                response = domains_views.agency(self.request(path), agency_id)
+                self.assertEqual(response.status_code, 404)
+                self.assertIn("That agency was not found.", response.content.decode())
+
+    def test_a_domain_cannot_be_added_to_a_suspended_agency(self):
+        suspended = make_agency(Agency.SUSPENDED)
+        body = self.agency_page(suspended).content.decode()
+        self.assertNotIn(f'action="/system-admin/agencies/{suspended.pk}/domains/"', body)
+        response = domains_views.add(
+            self.request(
+                f"/system-admin/agencies/{suspended.pk}/domains/",
+                {"domain": "late.example.test", "domain_id": new_id(), "operation_id": new_id()},
+            ),
+            str(suspended.pk),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Domains can only be added to an active agency.", response.content.decode())
+        self.assertFalse(AgencyDomain.objects.using(ROUTING_ALIAS).exists())
+
+    def test_removing_a_domain_returns_to_its_agency_page(self):
+        self.add_domain()
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        response = domains_views.remove(
+            self.request(
+                f"/system-admin/agencies/domains/{row.pk}/remove/", {"operation_id": new_id()}
+            ),
+            str(row.pk),
+        )
+        self.assertEqual(
+            response["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_removed"
+        )
+
+    def test_a_replayed_removal_returns_to_the_agency_list(self):
+        self.add_domain()
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        operation_id = new_id()
+        path = f"/system-admin/agencies/domains/{row.pk}/remove/"
+        first = domains_views.remove(
+            self.request(path, {"operation_id": operation_id}), str(row.pk)
+        )
+        again = domains_views.remove(
+            self.request(path, {"operation_id": operation_id}), str(row.pk)
+        )
+        self.assertEqual(
+            first["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_removed"
+        )
+        self.assertEqual(again["Location"], "/system-admin/agencies/?saved=domain_removed")
+
+    def test_a_direct_removal_post_for_a_closed_agency_is_refused(self):
+        self.add_domain()
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
+        response = domains_views.remove(
+            self.request(
+                f"/system-admin/agencies/domains/{row.pk}/remove/", {"operation_id": new_id()}
+            ),
+            str(row.pk),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(
+            "A closed agency&#x27;s domains can&#x27;t be changed.", response.content.decode()
+        )
+        self.assertTrue(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
+        self.assertFalse(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action="AGENCY_DOMAIN_REMOVED")
+            .exists()
+        )
+
+    def test_verifying_a_domain_returns_to_its_own_agency_page(self):
+        self.add_domain()
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        other = make_agency()
+        path = f"/system-admin/agencies/domains/{row.pk}/verify/"
+        with mock.patch.object(domains, "verify_domain") as verify:
+            response = domains_views.verify(
+                self.request(path, {"operation_id": new_id()}), str(row.pk)
+            )
+        verify.assert_called_once()
+        self.assertEqual(
+            response["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_verified"
+        )
+        self.assertNotIn(str(other.pk), response["Location"])
+
+    def test_troubleshooting_preselects_only_a_valid_agency_id_from_the_address(self):
+        from cya.routing import troubleshoot_views
+
+        path = f"/system-admin/troubleshoot/?agency={self.agency.pk}"
+        body = troubleshoot_views.home(self.request(path)).content.decode()
+        self.assertIn(f'<option value="{self.agency.pk}" selected>', body)
+        body = troubleshoot_views.home(
+            self.request("/system-admin/troubleshoot/?agency=<x>")
+        ).content.decode()
+        self.assertNotIn(" selected>", body)

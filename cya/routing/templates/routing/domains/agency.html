@@ -1,0 +1,129 @@
+<p><a href="{% url 'system-admin-agencies' %}">Agencies</a></p>
+{% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
+<p>State: <span class="pill {% if active %}pill-ok{% elif agency.state == "OFFBOARDING" %}pill-wait{% else %}pill-neutral{% endif %}">{{ agency.get_state_display }}</span></p>
+{% if closed %}<p class="muted">This agency is closed. Its name, domains and dates are kept here; nothing can be changed.</p>{% endif %}
+
+<section class="admin-group" aria-labelledby="agency-domains">
+  <h2 id="agency-domains">Sign-in domains</h2>
+  <p class="muted">People sign in to this agency with Google accounts on its verified domains.</p>
+  {% if domains %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">Sign-in domains</caption>
+      <thead><tr><th scope="col">Domain</th><th scope="col">Status</th>{% if not closed %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+      <tbody>
+      {% for domain in domains %}
+        <tr>
+          <td>{{ domain.domain }}</td>
+          <td>{% if domain.verified_at %}<span class="pill pill-ok">Verified</span>{% else %}<span class="pill pill-wait">Waiting for its TXT record</span>{% endif %}</td>
+          {% if not closed %}<td>
+            <form class="console-inline-form" method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
+              <button type="submit" class="button danger" aria-label="Remove {{ domain.domain }}">Remove</button>
+            </form>
+          </td>{% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if active %}{% for domain in domains %}{% if not domain.verified_at %}
+  <div class="txt-record" aria-labelledby="txt-heading-{{ domain.id }}">
+    <h3 id="txt-heading-{{ domain.id }}">Add this TXT record for {{ domain.domain }}</h3>
+    <dl>
+      <dt>Name</dt>
+      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden aria-label="Copy the name for {{ domain.domain }}">Copy</button></dd>
+      <dt>Value</dt>
+      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden aria-label="Copy the value for {{ domain.domain }}">Copy</button></dd>
+    </dl>
+    <p class="muted">Some DNS providers add the domain to the name for you. If yours does, enter only <code>_cya-verify</code> as the name.</p>
+    <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ domain.verify_operation_id }}">
+      <button type="submit" class="button primary" aria-label="Check the TXT record for {{ domain.domain }}">Check the TXT record</button>
+    </form>
+  </div>
+  {% endif %}{% endfor %}
+  <p class="visually-hidden" id="copy-status" role="status"></p>
+  {% endif %}
+  {% else %}
+  {% include "shell/empty_state.html" with message="No sign-in domains." %}
+  {% endif %}
+  {% if active %}
+  <h3>Add a domain</h3>
+  <form class="admin-form" method="post" action="{% url 'system-admin-domain-add' agency.id %}">
+    {% csrf_token %}
+    <p><label for="agency-domain-name">Domain</label><br>
+    <input id="agency-domain-name" type="text" name="domain" maxlength="253" autocomplete="off" value="{{ form.domain }}" required></p>
+    <input type="hidden" name="domain_id" value="{{ domain_id }}">
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button primary">Add domain</button></p>
+  </form>
+  {% elif not closed %}
+  <p class="muted">Domains can be added only while the agency is active.</p>
+  {% endif %}
+</section>
+
+{% if not closed %}
+<section class="admin-group" aria-labelledby="agency-administrators">
+  <h2 id="agency-administrators">Administrators</h2>
+  <p class="muted">The agency's own Administrators manage its users and roles. Use recovery only when none of them can add an Administrator.</p>
+  {% if active %}
+  <p><a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access</a></p>
+  {% else %}
+  <p class="muted">Recovery is available only while the agency is active.</p>
+  {% endif %}
+</section>
+
+<section class="admin-group" aria-labelledby="agency-troubleshooting">
+  <h2 id="agency-troubleshooting">Troubleshooting</h2>
+  <p class="muted">Read-only access to this agency for a reason you give. Its Administrators see who opened it, the scope and the reason.</p>
+  {% if active %}
+  <p><a href="{% url 'system-admin-troubleshoot' %}?agency={{ agency.id }}">Open troubleshooting access</a></p>
+  {% else %}
+  <p class="muted">Troubleshooting access opens only for an active agency.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="admin-group" aria-labelledby="agency-offboarding">
+  <h2 id="agency-offboarding">Offboarding</h2>
+  {% if offboarding %}
+  <div class="offboarding-panel">
+    <h3 id="offboarding-{{ agency.id }}">{{ agency.name }} is offboarding</h3>
+    <p>Offboarding since {{ offboarding.started_at }}. The agency's database will be dropped on {{ offboarding.drop_due_at }}. Until then only its Administrators can sign in, and only to read and export its records.</p>
+    <form class="admin-form" method="post" action="{% url 'system-admin-offboarding-cancel' agency.id %}" aria-labelledby="offboarding-{{ agency.id }}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ offboarding_operation_id }}">
+      <p><label for="offboarding-cancel-reason-{{ agency.id }}">Reason for cancelling</label><br>
+      <input id="offboarding-cancel-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
+      <p><button type="submit" class="button" aria-label="Cancel offboarding of {{ agency.name }}">Cancel offboarding</button></p>
+    </form>
+  </div>
+  {% elif startable %}
+  <details class="offboarding-start">
+    <summary>Start offboarding {{ agency.name }}</summary>
+    <p>Use this when the agency's subscription has ended. Its Administrators keep read-only access for 90 days, every other user is signed out, and its database is then dropped. A system administrator can cancel until the drop begins.</p>
+    <form class="admin-form" method="post" action="{% url 'system-admin-offboarding-start' agency.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ offboarding_operation_id }}">
+      <p><label for="offboarding-start-reason-{{ agency.id }}">Reason for offboarding</label><br>
+      <input id="offboarding-start-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
+      <p><button type="submit" class="button danger" aria-label="Start offboarding of {{ agency.name }}">Start offboarding</button></p>
+    </form>
+  </details>
+  {% endif %}
+  {% if history %}
+  <h3>Earlier offboardings</h3>
+  <ul>
+    {% for item in history %}
+    <li>Started {{ item.row.started_at }}; {% if item.end.outcome == "DROPPED" %}database dropped{% else %}cancelled{% endif %} {{ item.end.ended_at }}.</li>
+    {% endfor %}
+  </ul>
+  {% elif not offboarding and not startable %}
+  <p class="muted">No offboarding.</p>
+  {% endif %}
+</section>
+{% if active %}<script>{% include "routing/console_copy.js" %}</script>{% endif %}

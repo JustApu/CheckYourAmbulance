@@ -620,8 +620,8 @@ class RecoveryConsoleTests(RecoveryCase):
         self.client = admin_client(self.admin)
         self.path = f"/system-admin/agencies/{TEST_AGENCY_ID}/recover-administrator/"
 
-    def test_the_agencies_page_links_the_form_and_the_form_lists_verified_domains(self):
-        page = self.client.get("/system-admin/agencies/")
+    def test_the_agency_page_links_the_form_and_the_form_lists_verified_domains(self):
+        page = self.client.get(f"/system-admin/agencies/{TEST_AGENCY_ID}/")
         self.assertContains(page, self.path)
         form = self.client.get(self.path)
         self.assertEqual(form.status_code, 200)

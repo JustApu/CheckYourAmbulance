@@ -1,4 +1,4 @@
-<p><a href="{% url 'system-admin-agencies' %}">Agencies and domains</a></p>
+<p><a href="{% url 'system-admin-agency' agency.id %}">{{ agency.name }}</a></p>
 {% if result %}
   <p role="status">
     {% if result.created %}
