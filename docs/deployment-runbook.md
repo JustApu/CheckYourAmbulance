@@ -317,7 +317,22 @@ local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-z
 ```
 
 Then run the same command without `--dry-run`. It prints the agency id, database and runtime
-account. A synthetic test agency takes `--synthetic`, and its name must start with
+account.
+
+Choose `--time-zone` carefully: it is the agency's IANA zone (SPEC TIME-5, issue #477), and every
+page its users see shows times in it (TIME-6). Neither the console nor the agency's Administrators can
+change it; a later change needs the operator procedure of issue #481, which is not built yet. The
+agency's page in the system-administration console shows it, read-only.
+
+**Time-zone rules** (issue #482). A change in daylight-saving law reaches the app through the IANA
+time-zone database, not by changing an agency's zone. Python reads the operating system's rules
+(`/usr/share/zoneinfo`, the `tzdata` package), so keep that package current with security updates.
+Obligations already generated within the 48-hour horizon (TIME-1) were computed under the rules in
+force when they were generated. After an update that changes the rules of an agency's zone, run
+`generate_obligations` for that agency; it revisits the due instants in its window
+([obligation generation](obligation-generation.md)). Proving that this replaces the old instants
+after a rule change is part of issue #482; until then, check the agency's due times by hand. Browsers convert times on agency pages with their own
+copy of the rules; server-rendered pages are authoritative. A synthetic test agency takes `--synthetic`, and its name must start with
 "Synthetic test agency"; a production agency's name must not.
 
 **Setting up an agency is two steps** ([issue #49](https://github.com/JustApu/CheckYourAmbulance/issues/49)).
