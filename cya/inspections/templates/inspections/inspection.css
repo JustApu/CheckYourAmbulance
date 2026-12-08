@@ -145,6 +145,12 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .deficiency-pagination .button { display: inline-flex; align-items: center; justify-content: center; }
 .deficiency-filter-form input, .deficiency-filter-form select { max-width: 100%; }
 .deficiency-list-entry, .deficiency-summary-link { overflow-wrap: anywhere; }
+/* Inspection search (#485): the Only mine / Everyone's toggle, two radio buttons in a row. */
+.search-who { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: 0 0 .5rem; padding: 0; border: 0; }
+.search-who legend { padding: 0; font-weight: 600; }
+.search-who .check { display: flex; align-items: center; gap: .5rem; min-height: 48px; }
+.search-who .check input { width: 1.5rem; height: 1.5rem; min-height: 1.5rem; margin: 0; }
+.search-results h2 { overflow-wrap: anywhere; }
 /* Checklist aids (#194): a bar that stays at the bottom of the checklist, above the phone tab bar. */
 .checklist-bar { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1rem; padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); background: var(--bg); border: 1px solid var(--line-soft); border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; box-shadow: 0 -2px 8px rgb(0 0 0 / .08); }
 .checklist-bar[hidden], .jump-panel[hidden] { display: none; }

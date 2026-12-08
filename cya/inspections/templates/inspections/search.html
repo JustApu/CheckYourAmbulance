@@ -1,0 +1,74 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block head %}<style>{% include "inspections/inspection.css" %}</style>{% endblock %}
+{% block content %}
+<p><a href="{% url 'inspection' %}">Vehicles</a></p>
+<form class="panel deficiency-filter-form" method="get" action="{% url 'inspection-search' %}" aria-label="Filter inspections">
+<fieldset class="search-who">
+<legend>Whose inspections</legend>
+{% for code, label in who_choices %}<label class="check" for="search-who-{{ code }}"><input id="search-who-{{ code }}" type="radio" name="who" value="{{ code }}"{% if filters.who == code %} checked{% endif %}> {{ label }}</label>
+{% endfor %}</fieldset>
+<div class="deficiency-filter-grid">
+<label for="search-vehicle">Vehicle
+<select id="search-vehicle" name="vehicle"{% if vehicle_list.cut %} aria-describedby="search-vehicle-cut"{% endif %}>
+<option value="">All vehicles</option>
+{% for vehicle_id, name in vehicle_choices %}<option value="{{ vehicle_id }}"{% if filters.vehicle == vehicle_id %} selected{% endif %}>{{ name }}</option>
+{% endfor %}</select>
+</label>
+{% if show_vehicle_find %}<label for="search-vehicle-find">Find a vehicle by name
+<input id="search-vehicle-find" type="search" name="vehicle_find" value="{{ filters.vehicle_find }}" maxlength="100">
+</label>
+{% endif %}<label for="search-checklist">Checklist
+<select id="search-checklist" name="checklist"{% if checklist_list.cut %} aria-describedby="search-checklist-cut"{% endif %}>
+<option value="">All checklists</option>
+{% for template_id, label in checklist_choices %}<option value="{{ template_id }}"{% if filters.checklist == template_id %} selected{% endif %}>{{ label }}</option>
+{% endfor %}</select>
+</label>
+{% if show_checklist_find %}<label for="search-checklist-find">Find a checklist by name
+<input id="search-checklist-find" type="search" name="checklist_find" value="{{ filters.checklist_find }}" maxlength="100">
+</label>
+{% endif %}<label for="search-status">Status
+<select id="search-status" name="status">
+<option value="">Any status</option>
+{% for code, label in status_choices %}<option value="{{ code }}"{% if filters.status == code %} selected{% endif %}>{{ label }}</option>
+{% endfor %}</select>
+</label>
+<label for="search-from">From
+<input id="search-from" type="date" name="from" value="{{ filters.from }}">
+</label>
+<label for="search-to">Through
+<input id="search-to" type="date" name="to" value="{{ filters.to }}">
+</label>
+</div>
+{% if vehicle_list.cut %}<p class="muted" id="search-vehicle-cut">The vehicle list shows vehicles {{ vehicle_list.first }} to {{ vehicle_list.last }}{% if filters.vehicle_find %} that match{% endif %}, active ones first. Use the links to see the others, or type part of a name in Find a vehicle by name and search again. Find changes only the list, not the results.</p>
+<p class="list-pages">{% if vehicle_list.previous_url %}<a href="{{ vehicle_list.previous_url }}">Previous vehicles</a> {% endif %}{% if vehicle_list.next_url %}<a href="{{ vehicle_list.next_url }}">More vehicles</a>{% endif %}</p>
+{% endif %}{% if checklist_list.cut %}<p class="muted" id="search-checklist-cut">The checklist list shows checklists {{ checklist_list.first }} to {{ checklist_list.last }}{% if filters.checklist_find %} that match{% endif %}. Use the links to see the others, or type part of a name in Find a checklist by name and search again. Find changes only the list, not the results.</p>
+<p class="list-pages">{% if checklist_list.previous_url %}<a href="{{ checklist_list.previous_url }}">Previous checklists</a> {% endif %}{% if checklist_list.next_url %}<a href="{{ checklist_list.next_url }}">More checklists</a>{% endif %}</p>
+{% endif %}<p class="muted">Dates are days in your agency's local time. The search starts at the last 14 days.</p>
+<div class="deficiency-filter-actions">
+<button type="submit" class="button primary">Search</button>
+<a class="button" href="{% url 'inspection-search' %}">Clear filters</a>
+</div>
+</form>
+{% for error in filter_errors %}<p class="notice" role="alert"{% if forloop.first %} tabindex="-1" data-focus-on-load{% endif %}>{{ error }}</p>{% endfor %}
+{% if filter_errors %}
+<p>No results because one or more filters are invalid.</p>
+{% elif page %}
+{% if limited %}<p class="notice">Only the newest {{ max_scan }} matching inspections are searched. Narrow the dates or filters.</p>{% endif %}
+{% if page.rows %}
+<p class="deficiency-results-count"{% if filter_submitted %} tabindex="-1" data-focus-on-load{% endif %}>{{ page.total }} matching inspection{{ page.total|pluralize }}; showing {{ page.rows|length }} on page {{ page.number }} of {{ page.pages }}.</p>
+<ul class="plain search-results">
+{% for row in page.rows %}
+<li class="panel" id="{{ row.kind }}-{{ row.id }}">
+<h2>{{ row.vehicle }} · {{ row.checklist }}</h2>
+<p>{{ row.at|station_time }} · {{ row.kind_label }} · <span class="pill" data-search-status="{{ row.status }}">{{ row.status_label }}</span></p>
+{% if row.url %}<p><a class="button" href="{{ row.url }}">{% if row.kind == "paper" %}Open the paper entry{% else %}Open the inspection{% endif %}</a></p>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% else %}
+{% include "shell/empty_state.html" with message="No inspections match these filters." hint="Widen the dates or change the filters to see more." %}
+{% endif %}
+{% include "inspections/deficiency_pagination.html" with pagination_label="Inspection search result pages" %}
+{% endif %}
+{% endblock %}
