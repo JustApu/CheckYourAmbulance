@@ -232,6 +232,29 @@ HOME_SAVED = {
     "added": "Invitation added. It is bound when they first sign in.",
     "deactivated": "System administrator deactivated.",
 }
+# Refusals in words (#472): the page never shows a refusal code.
+HOME_ERRORS = {
+    "cannot_deactivate_last_system_admin": (
+        "The last active system administrator can't be deactivated. Add another system "
+        "administrator first."
+    ),
+    "invalid_email": "Enter a valid email address.",
+    "invalid_operation": "The form expired. Try again.",
+    "operation_id_conflict": "The form was used for a different change. Try again.",
+    "system_admin_operation_inconsistent": "The form was used for a different change. Try again.",
+    "system_admin_actor_inactive": "Your administrator account is not active.",
+    "system_admin_change_busy": "Another system-administrator change is in progress. Try again.",
+    "system_admin_domain_not_configured": (
+        "System-administrator sign-in has no Google Workspace domain configured."
+    ),
+    "system_admin_email_exists": "That email is already a system administrator.",
+    "system_admin_inactive": "That system administrator is already inactive.",
+    "system_admin_not_found": "That system administrator was not found.",
+    "wrong_system_admin_domain": (
+        "The email must be on the system administrators' Google Workspace domain."
+    ),
+}
+HOME_REFUSED = "The requested change was refused."
 
 
 def _home(request, *, error="", status=200):
@@ -255,9 +278,11 @@ def _home(request, *, error="", status=200):
         {
             "administrator": request.cya_system_admin,
             "administrators": rows,
+            # The service refuses deactivating the last active one; don't offer it (#472).
+            "can_deactivate": sum(row["active"] for row in rows) > 1,
             "operation_id": new_id(),
             "new_administrator_id": new_id(),
-            "error": error,
+            "error": HOME_ERRORS.get(error, HOME_REFUSED) if error else "",
             "saved": "" if error else HOME_SAVED.get(request.GET.get("saved", ""), ""),
         },
         request=request,
