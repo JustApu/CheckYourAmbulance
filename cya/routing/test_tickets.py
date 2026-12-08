@@ -13,6 +13,7 @@ and a reply the mail server did not accept is never recorded as sent (TicketActi
 import importlib
 import io
 import json
+import re
 import smtplib
 import time
 from datetime import UTC, datetime, timedelta
@@ -886,6 +887,45 @@ class TicketActionTests(TicketCase):
         ContactRetention.objects.using(ROUTING_ALIAS).filter(pk="SPAM").update(months=12)
         self.save_retention(SALES=24)
         self.assertEqual((self.months("SPAM"), self.months("SALES")), (12, 24))
+
+    def field(self, page, name):
+        match = re.search(rf'name="{name}"[^>]*value="([^"]*)"', page)
+        return match.group(1) if match else None
+
+    def test_a_refused_save_shows_rows_it_did_not_edit_at_their_current_period(self):
+        # The page was shown with every period at 36; another administrator then set SPAM to 12.
+        ContactRetention.objects.using(ROUTING_ALIAS).filter(pk="SPAM").update(months=12)
+        response = self.save_retention(SALES=1201)
+        self.assertEqual(response.status_code, 400)
+        page = response.content.decode()
+        self.assertEqual(self.field(page, "months_SPAM"), "12")
+        self.assertEqual(self.field(page, "was_SPAM"), "12")
+        self.assertEqual(self.field(page, "months_SALES"), "1201")
+        self.assertEqual(self.field(page, "was_SALES"), "36")
+        # Saving the re-shown form with SALES corrected keeps the other administrator's 12.
+        self.save_retention(was={"SPAM": 12}, SPAM=12, SALES=24)
+        self.assertEqual((self.months("SPAM"), self.months("SALES")), (12, 24))
+
+    def test_a_retry_after_another_change_is_refused_and_changes_nothing(self):
+        operation_id = new_id()
+        self.assertEqual(self.save_retention(operation_id, SPAM=6).status_code, 302)
+        ContactRetention.objects.using(ROUTING_ALIAS).filter(pk="SPAM").update(months=12)
+        response = self.save_retention(operation_id, SPAM=6)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.months("SPAM"), 12)
+        self.assertEqual(len(events(action=tickets.RETENTION_CHANGED)), 1)
+
+    def test_a_form_missing_a_period_is_refused_whole(self):
+        data = {"operation_id": new_id()}
+        for key, _label in ContactRetention.KEYS:
+            data[f"was_{key}"] = "36"
+            data[f"months_{key}"] = "6"
+        del data["months_SALES"]
+        data["months_UNKNOWN"] = "1"
+        response = self.client.post(reverse("system-admin-ticket-retention"), data)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.months("SPAM"), 36)
+        self.assertEqual(events(action=tickets.RETENTION_CHANGED), [])
 
     def test_the_settings_page_lists_every_period_and_the_ticket_list_only_links_it(self):
         page = self.client.get(reverse("system-admin-ticket-retention")).content.decode()

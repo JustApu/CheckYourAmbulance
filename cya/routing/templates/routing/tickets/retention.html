@@ -13,7 +13,7 @@
     {% for row in rows %}
     <p><label for="retention-{{ row.key }}">{{ row.label }}</label><br>
       <input id="retention-{{ row.key }}" type="number" inputmode="numeric" name="months_{{ row.key }}" min="1" max="{{ max_months }}" value="{{ row.value }}" required> months
-      <input type="hidden" name="was_{{ row.key }}" value="{{ row.months }}"></p>
+      <input type="hidden" name="was_{{ row.key }}" value="{{ row.shown }}"></p>
     {% endfor %}
   </fieldset>
   <p><button type="submit" class="button primary">Save</button></p>

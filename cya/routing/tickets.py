@@ -673,27 +673,6 @@ def _forget_pending(pending_id):
         ).delete()
 
 
-def set_retention(classification, months, *, actor_id, operation_id):
-    """Change one classification's (or the default's) retention period, in months."""
-    operation_id = _operation(operation_id)
-    if classification not in RETENTION_KEYS:
-        raise TicketRefused("invalid_classification")
-    if not isinstance(months, int) or not 1 <= months <= CONTACT_RETENTION_MAX_MONTHS:
-        raise TicketRefused("invalid_retention_period")
-    with transaction.atomic(using=ROUTING_ALIAS):
-        actor_id = _active_actor(actor_id)
-        row = (
-            ContactRetention.objects.using(ROUTING_ALIAS)
-            .select_for_update()
-            .filter(pk=classification)
-            .first()
-        )
-        if row is None:
-            raise TicketRefused("retention_not_found")
-        _change_retention(row, months, actor_id=actor_id, operation_id=operation_id)
-    return row
-
-
 def _change_retention(row, months, *, actor_id, operation_id):
     """Record and apply one period's change; the caller holds the row's lock."""
     classification, old = row.pk, row.months
@@ -824,7 +803,7 @@ def _reply_in_flight(now):
 
 def _locked_period(classification):
     """The ticket's period, read under a lock on its retention rows, so that a concurrent change
-    (set_retention locks the same row) is either already in force or waits for the removal."""
+    (set_retentions locks the same row) is either already in force or waits for the removal."""
     keys = {ContactRetention.DEFAULT, classification or ContactRetention.DEFAULT}
     periods = dict(
         ContactRetention.objects.using(ROUTING_ALIAS)

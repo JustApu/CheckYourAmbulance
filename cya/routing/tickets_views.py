@@ -521,8 +521,13 @@ def _months(raw):
     return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 4 else None
 
 
-def _render_retention(request, *, error="", status=200, submitted=None):
-    """The retention settings (TEN-16, #470): every period in one form with one Save."""
+def _render_retention(request, *, error="", status=200, submitted=None, shown=None):
+    """The retention settings (TEN-16, #470): every period in one form with one Save.
+
+    After a refused save, a row the administrator edited keeps the submitted value and the value
+    the form was first shown with; every other row shows the current period, so saving again
+    never puts back a value another administrator has changed since.
+    """
     try:
         periods = tickets.retention_periods()
     except DatabaseError as exc:
@@ -530,15 +535,18 @@ def _render_retention(request, *, error="", status=200, submitted=None):
         _log_failure("contact retention unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
     submitted = submitted or {}
-    rows = [
-        {
-            "key": key,
-            "label": label,
-            "months": periods.get(key),
-            "value": submitted.get(key, periods.get(key)),
-        }
-        for key, label in ContactRetention.KEYS
-    ]
+    shown = shown or {}
+    rows = []
+    for key, label in ContactRetention.KEYS:
+        edited = key in submitted and submitted[key] != shown.get(key)
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "value": submitted[key] if edited else periods.get(key),
+                "shown": shown.get(key) if edited else periods.get(key),
+            }
+        )
     body = render_to_string(
         "routing/tickets/retention.html",
         {
@@ -561,20 +569,25 @@ def retention(request):
         return _render_retention(request)
     operation_id = request.POST.get("operation_id")
     submitted = {key: request.POST.get(f"months_{key}", "") for key, _ in ContactRetention.KEYS}
+    shown = {key: request.POST.get(f"was_{key}", "") for key, _ in ContactRetention.KEYS}
     if not _canonical_uuid(operation_id):
         return _render_retention(
-            request, error="invalid_operation", status=400, submitted=submitted
+            request, error="invalid_operation", status=400, submitted=submitted, shown=shown
         )
     changes = {}
     for key, raw in submitted.items():
         months = _months(raw)
         if months is None:
             return _render_retention(
-                request, error="invalid_retention_period", status=400, submitted=submitted
+                request,
+                error="invalid_retention_period",
+                status=400,
+                submitted=submitted,
+                shown=shown,
             )
         # Only a row the administrator changed on this form is applied: a period changed
         # elsewhere since the page was shown is not overwritten with the value it showed.
-        if months != _months(request.POST.get(f"was_{key}", "")):
+        if months != _months(shown[key]):
             changes[key] = months
     try:
         changed = tickets.set_retentions(
@@ -583,7 +596,7 @@ def retention(request):
     except tickets.TicketRefused as exc:
         code = exc.args[0]
         return _render_retention(
-            request, error=code, status=STATUS.get(code, 409), submitted=submitted
+            request, error=code, status=STATUS.get(code, 409), submitted=submitted, shown=shown
         )
     except DatabaseError as exc:
         correlation_id = new_id()
