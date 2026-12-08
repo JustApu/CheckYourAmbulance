@@ -48,6 +48,7 @@ from cya.kits.models import (
     VehicleKitRequirement,
     VehiclePositionKey,
 )
+from cya.shell.templatetags.station_time import station_time
 
 ACTION = "manage_vehicle_positions"
 ADD_COMMAND = "POSITION_ADD"
@@ -220,7 +221,7 @@ def _requirement_blockers(vehicle_id, kind, slot, now):
     labels = dict(Item.objects.filter(pk__in={v.item_id for v in here}).values_list("pk", "label"))
     return [
         f"the item requirement of {labels.get(v.item_id, v.item_id)} "
-        f"(revision {v.revision}, effective {v.effective_at:%Y-%m-%d %H:%M} UTC) keeps it there"
+        f"(revision {v.revision}, effective {station_time(v.effective_at)}) keeps it there"
         for v in here
     ]
 
@@ -259,14 +260,14 @@ def retired_blockers(organization_id, vehicle_id, kind, stable_slot_id, now):
         if ChecklistItemDef.objects.filter(checklist_version=version, **{field: rows}).exists():
             reasons.append(
                 f"checklist template {version.template_id} version {version.revision} "
-                f"(effective {publication.effective_at:%Y-%m-%d %H:%M} UTC) places items there"
+                f"(effective {station_time(publication.effective_at)}) places items there"
             )
     for publication in overrides:
         override = publication.override_version
         if ChecklistItemDef.objects.filter(override_version=override, **{field: rows}).exists():
             reasons.append(
                 f"vehicle override revision {override.revision} "
-                f"(effective {publication.effective_at:%Y-%m-%d %H:%M} UTC) places items there"
+                f"(effective {station_time(publication.effective_at)}) places items there"
             )
     reasons += _requirement_blockers(vehicle_id, kind, slot, now)
     if kind == "COMPARTMENT":
@@ -283,7 +284,7 @@ def retired_blockers(organization_id, vehicle_id, kind, stable_slot_id, now):
             ).exists():
                 reasons.append(
                     f"kit list revision {publication.version.revision} "
-                    f"(effective {publication.effective_at:%Y-%m-%d %H:%M} UTC) names it"
+                    f"(effective {station_time(publication.effective_at)}) names it"
                 )
         kits = sorted(
             KitInstance.objects.filter(
