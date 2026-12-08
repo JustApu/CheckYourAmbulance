@@ -22,6 +22,7 @@ from cya.checklists.models import (
 )
 from cya.checklists.overlay import resolve_checklist
 from cya.checklists.tests.support import ChecklistCase
+from cya.view_as.context import ViewAsContext, bind
 
 
 class _Rollback(Exception):
@@ -81,6 +82,21 @@ class CacheEqualityTests(PublishedCacheCase):
             self.resolve_at(as_of, vehicle=self.vehicles[1]),
             self.uncached(as_of, vehicle=self.vehicles[1]),
         )
+
+    def test_a_view_as_cache_miss_resolves_without_populating_shared_caches(self):
+        self.published_version()
+        context = ViewAsContext(
+            access_id="00000000-0000-4000-8000-000000000010",
+            administrator_id="00000000-0000-4000-8000-000000000011",
+            target_user_id="00000000-0000-4000-8000-000000000012",
+            agency_id=str(self.org.pk),
+        )
+
+        with bind(context):
+            resolved = self.resolve_at(timezone.now())
+
+        self.assertTrue(resolved.items)
+        self.assertEqual([len(cache) for cache in published_cache._CACHES], [0, 0, 0, 0])
 
     def test_cached_values_are_immutable(self):
         self.published_version()

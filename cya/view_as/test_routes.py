@@ -5,25 +5,54 @@ import re
 import uuid
 from collections import Counter
 from contextlib import ExitStack
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
 
 from asgiref.testing import ApplicationCommunicator
 from channels.routing import URLRouter
 from channels.sessions import SessionMiddlewareStack
 from django.conf import settings
 from django.contrib.sessions.backends.signed_cookies import SessionStore
+from django.core.management import call_command
 from django.db import connections, transaction
 from django.test import RequestFactory, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
+from django.utils import timezone
 
+from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
+from cya.attention import shared_picture as readiness_shared_picture
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
-from cya.checklists.models import Vehicle
+from cya.checklists import commands as checklist_commands
+from cya.checklists import published_cache
+from cya.checklists.models import (
+    ChecklistItemDef,
+    ChecklistPublication,
+    ChecklistTemplate,
+    Compartment,
+    Vehicle,
+)
+from cya.checklists.tests.support import ids as command_ids
+from cya.checks.commands import record_check
+from cya.deficiencies.commands import record_correction, start_work
+from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
+from cya.deficiencies.severity import ensure_default_severities
+from cya.inspections.commands import open_or_join_session
+from cya.kits.commands import add_kit_instance
+from cya.kits.definitions import (
+    create_kit_definition,
+    publish_kit_definition_version,
+    save_kit_definition_draft,
+)
+from cya.kits.models import KitDefinitionItem
+from cya.kits.sealable import designate_kit_sealable
 from cya.live_updates.groups import vehicle_group, view_as_group
 from cya.live_updates.routing import websocket_urlpatterns
+from cya.paper.commands import record_paper_entry_batch
 from cya.routing import troubleshoot
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import RoutingAuditEvent, RoutingAuditOutbox
@@ -37,7 +66,6 @@ from cya.view_as.routes import (
     READABLE_ROUTE_NAMES,
     REFUSED,
     ROUTE_MARKS,
-    ROUTES_WITHOUT_SUCCESS_FIXTURES,
     URL_ROUTE_NAMES,
     WEBSOCKET_ROUTE_NAMES,
     mark_websocket_route,
@@ -51,13 +79,10 @@ ROUTE_PARAMS = {
     "action": "open",
     "fmt": "csv",
     "kind": "kit",
+    "name": "favicon.svg",
 }
 ROUTE_QUERY = {
-    "api-deficiency-assignment": {"as_of": "2026-12-05T12:00:00Z"},
-    "api-deficiency-dependency": {"as_of": "2026-12-05T12:00:00Z"},
     "api-deficiency-suggestions": {"vehicle_id": UUID},
-    "fleet-readiness": {"as_of": "2026-12-05T12:00:00Z"},
-    "fleet-readiness-panel": {"as_of": "2026-12-05T12:00:00Z"},
     "inspection-paper-entry-new": {"template": UUID},
 }
 MUST_REFUSE_GET_ROUTE_NAMES = frozenset(
@@ -80,16 +105,6 @@ MUST_REFUSE_GET_ROUTE_NAMES = frozenset(
         "system-admin-sign-out",
         "vehicle-file-export",
         "vehicle-file-template",
-        "home",
-        "fleet-readiness",
-        "fleet-readiness-panel",
-        "inspection-vehicle",
-        "inspection-deficiency-report",
-        "status-vehicle",
-        "status-vehicle-panel",
-        "deficiency-verification-items",
-        "api-seal-scope",
-        "api-vehicle-checklist",
     }
 )
 DOWNLOAD_ROUTE_NAMES = frozenset(
@@ -140,9 +155,24 @@ def _route_kwargs(pattern):
     return values
 
 
-def _route_path(name, pattern):
-    path = reverse(name, kwargs=_route_kwargs(pattern))
-    query = ROUTE_QUERY.get(name)
+def _route_path(name, pattern, route_values=None):
+    kwargs = _route_kwargs(pattern)
+    route_values = route_values or {}
+    kwargs.update({key: value for key, value in route_values.items() if key in kwargs})
+    if (
+        name.startswith("checklist-template") or name.startswith("checklist-override")
+    ) and "template_id" in kwargs:
+        kwargs["template_id"] = route_values.get("legacy_template_id", kwargs["template_id"])
+    if name.startswith("kit-definition-content") and "item_id" in kwargs:
+        kwargs["item_id"] = route_values.get("kit_content_item_id", kwargs["item_id"])
+    path = reverse(name, kwargs=kwargs)
+    query = dict(ROUTE_QUERY.get(name, {}))
+    if name == "inspection-paper-entry-new":
+        query["template"] = route_values.get("template_id", query["template"])
+    if name == "api-deficiency-suggestions":
+        query["vehicle_id"] = route_values.get("vehicle_id", query["vehicle_id"])
+    if name in {"api-deficiency-assignment", "api-deficiency-dependency"}:
+        query["as_of"] = route_values.get("as_of", timezone.now().isoformat())
     if query:
         path += "?" + urlencode(query)
     return path
@@ -261,8 +291,6 @@ class ViewAsRouteMarkTests(ScopeCase):
         self.assertTrue(MUST_REFUSE_GET_ROUTE_NAMES.isdisjoint(READABLE_ROUTE_NAMES))
         self.assertTrue(DOWNLOAD_ROUTE_NAMES <= set(ROUTE_MARKS))
         self.assertTrue(DOWNLOAD_ROUTE_NAMES.isdisjoint(READABLE_ROUTE_NAMES))
-        self.assertTrue(ROUTES_WITHOUT_SUCCESS_FIXTURES <= URL_ROUTE_NAMES)
-        self.assertTrue(ROUTES_WITHOUT_SUCCESS_FIXTURES.isdisjoint(READABLE_ROUTE_NAMES))
         self.assertEqual(set(ROUTE_MARKS.values()), {READABLE, REFUSED})
         self.assertTrue(
             {name for name in URL_ROUTE_NAMES if name.startswith("system-admin-")}.isdisjoint(
@@ -394,7 +422,7 @@ class ViewAsRouteMarkTests(ScopeCase):
 
 @override_settings(**real_collaborator_settings())
 class ReadableRouteViewAsTests(ScopeCase):
-    """Run every readable URL GET as an open access targeting each of the four roles."""
+    """Run marked routes and fixture-backed candidates for each of the four target roles."""
 
     @classmethod
     def setUpClass(cls):
@@ -411,6 +439,8 @@ class ReadableRouteViewAsTests(ScopeCase):
         super().tearDownClass()
 
     def setUp(self):
+        self._readable_route_setup_complete = False
+        self.addCleanup(self._cleanup_incomplete_setup)
         super().setUp()
         self.google_harness = RoleHttpHarness(organization=self.org)
         self.agency_admin_client, self.agency_admin = self.google_harness.make_administrator(
@@ -426,8 +456,225 @@ class ReadableRouteViewAsTests(ScopeCase):
         self.google_harness.change(self.agency_admin_client, user, role="SUPPLY_OFFICER")
         self.targets["SUPPLY_OFFICER"] = (client, user)
         self.targets["ADMINISTRATOR"] = (self.agency_admin_client, self.agency_admin)
+        self.route_values = self._seed_route_family_fixtures()
         self.routes = dict(_named_routes())
         self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
+        self._readable_route_setup_complete = True
+
+    def _cleanup_incomplete_setup(self):
+        if self._readable_route_setup_complete:
+            return
+        for database in self.databases:
+            call_command(
+                "flush",
+                database=database,
+                verbosity=0,
+                interactive=False,
+                reset_sequences=True,
+            )
+
+    def _seed_route_family_fixtures(self):
+        """Synthetic, cross-linked checklist, kit, session, paper and deficiency rows."""
+        from cya.checklists.cutover import migrate_to_vehicle_checklists
+        from cya.operations.templates import create_vehicle_checklist
+
+        organization_id = str(self.org.pk)
+        vehicle_id = str(self.vehicles[0].pk)
+        admin_id = str(self.agency_admin.pk)
+        crew = self.targets["CREW"][1]
+        crew_id = str(crew.pk)
+
+        def context(actor_id):
+            return {"organization_id": organization_id, "actor_id": str(actor_id), **command_ids()}
+
+        slot_id = new_id()
+        compartment_effective_at = timezone.now() - timedelta(days=1)
+        compartments = [
+            Compartment.objects.create(
+                organization=self.org,
+                vehicle=vehicle,
+                stable_slot_id=slot_id,
+                revision=1,
+                label="Synthetic sealed compartment",
+                effective_at=compartment_effective_at,
+                sealable=True,
+            )
+            for vehicle in self.vehicles
+        ]
+        compartment = compartments[0]
+        legacy_template = ChecklistTemplate.objects.create(
+            organization=self.org,
+            label="Synthetic legacy route checklist",
+        )
+        legacy_version_id = checklist_commands.save_template_draft(
+            template_id=str(legacy_template.pk),
+            items=[
+                {
+                    "new_item": "Synthetic route inspection item",
+                    "display_order": 1,
+                    "kind": "PRESENCE_CONDITION",
+                    "instructions": "Synthetic route fixture.",
+                    "allowed_outcomes": ["PASSED", "FAILED", "UNABLE_TO_INSPECT"],
+                    "compartment_id": str(compartment.pk),
+                }
+            ],
+            **context(admin_id),
+        ).body["version_id"]
+        checklist_commands.publish_template_version(
+            version_id=legacy_version_id, **context(admin_id)
+        )
+        legacy_item_id = str(
+            ChecklistItemDef.objects.get(checklist_version_id=legacy_version_id).item_id
+        )
+        migrate_to_vehicle_checklists(
+            organization_id=organization_id,
+            actor_id=admin_id,
+            operation_id=str(uuid.uuid4()),
+        )
+        kit_definition_id = create_kit_definition(
+            key="synthetic-route-kit",
+            label="Synthetic route kit",
+            **context(admin_id),
+        ).body["definition_id"]
+        kit_version_id = save_kit_definition_draft(
+            definition_id=kit_definition_id,
+            contents=[
+                {
+                    "new_item": "Synthetic route kit item",
+                    "display_order": 1,
+                    "kind": "PRESENCE_CONDITION",
+                    "allowed_outcomes": ["PASSED", "FAILED"],
+                }
+            ],
+            **context(admin_id),
+        ).body["version_id"]
+        publish_kit_definition_version(version_id=kit_version_id, **context(admin_id))
+        kit_instance_id = add_kit_instance(
+            label="Synthetic route physical kit",
+            vehicle_id=vehicle_id,
+            compartment_id=str(compartment.pk),
+            definition_id=kit_definition_id,
+            **context(admin_id),
+        ).body["kit_id"]
+        designate_kit_sealable(
+            kit_id=kit_instance_id,
+            sealable=True,
+            **context(str(self.targets["SUPERVISOR"][1].pk)),
+        )
+
+        template_id = create_vehicle_checklist(
+            vehicle_id=vehicle_id,
+            label="Synthetic route checklist",
+            **context(admin_id),
+        ).body["checklist_id"]
+        version_id = checklist_commands.save_template_draft(
+            template_id=template_id,
+            items=[
+                {
+                    "item_id": legacy_item_id,
+                    "display_order": 1,
+                    "kind": "PRESENCE_CONDITION",
+                    "instructions": "Synthetic route fixture.",
+                    "allowed_outcomes": ["PASSED", "FAILED", "UNABLE_TO_INSPECT"],
+                    "compartment_id": str(compartment.pk),
+                }
+            ],
+            placements=[{"definition_id": kit_definition_id, "display_order": 10}],
+            **context(admin_id),
+        ).body["version_id"]
+        publication_instant = timezone.now().replace(second=0, microsecond=0)
+        with mock.patch("django.utils.timezone.now", return_value=publication_instant):
+            checklist_commands.publish_template_version(
+                version_id=version_id,
+                effective_at=publication_instant,
+                **context(admin_id),
+            )
+        item_definition = ChecklistItemDef.objects.get(checklist_version_id=version_id)
+        item_id = str(item_definition.item_id)
+
+        kit_item = KitDefinitionItem.objects.get(version_id=kit_version_id)
+
+        now = timezone.now()
+        ensure_default_severities(organization_id, now)
+        category = DeficiencyCategory.objects.create(
+            organization_id=organization_id,
+            stable_category_id=new_id(),
+            revision=1,
+            label="Synthetic route deficiency",
+            supply_related=False,
+            effective_at=now,
+        )
+        deficiency_id = record_check(
+            vehicle_id=vehicle_id,
+            item_id=item_id,
+            checklist_version_id=version_id,
+            outcome="FAILED",
+            purpose="ROUTINE",
+            deficiency={
+                "create": {
+                    "category_id": str(category.stable_category_id),
+                    "severity": "HIGH",
+                    "summary": "Synthetic route deficiency",
+                    "description": "Synthetic route fixture evidence.",
+                }
+            },
+            **context(crew_id),
+        ).body["deficiency_ids"][0]
+        last_event_id = str(
+            DeficiencyEvent.objects.filter(deficiency_id=deficiency_id)
+            .order_by("-sequence")
+            .values_list("pk", flat=True)
+            .first()
+        )
+        supervisor_id = str(self.targets["SUPERVISOR"][1].pk)
+        start_work(
+            deficiency_id=str(deficiency_id),
+            expected_event_id=last_event_id,
+            **context(supervisor_id),
+        )
+        last_event_id = str(
+            DeficiencyEvent.objects.filter(deficiency_id=deficiency_id)
+            .order_by("-sequence")
+            .values_list("pk", flat=True)
+            .first()
+        )
+        record_correction(
+            deficiency_id=str(deficiency_id),
+            expected_event_id=last_event_id,
+            **context(crew_id),
+        )
+
+        session_id = open_or_join_session(
+            vehicle_id=vehicle_id,
+            template_id=template_id,
+            **context(crew_id),
+        ).body["session_id"]
+        publication = ChecklistPublication.objects.get(checklist_version_id=version_id)
+        performance_time = publication.effective_at.astimezone(ZoneInfo(self.org.station_zone))
+        batch_id = record_paper_entry_batch(
+            vehicle_id=vehicle_id,
+            checklist_version_id=version_id,
+            performed_on=performance_time.date(),
+            performed_time=performance_time.time().replace(tzinfo=None),
+            performer_ids=[crew_id],
+            **context(crew_id),
+        ).body["batch_id"]
+
+        return {
+            "vehicle_id": vehicle_id,
+            "template_id": template_id,
+            "legacy_template_id": str(legacy_template.pk),
+            "version_id": version_id,
+            "item_id": item_id,
+            "definition_id": kit_definition_id,
+            "kit_content_item_id": str(kit_item.item_id),
+            "kit_id": str(kit_instance_id),
+            "session_id": str(session_id),
+            "batch_id": str(batch_id),
+            "deficiency_id": str(deficiency_id),
+            "subject_id": str(kit_instance_id),
+            "as_of": timezone.now().isoformat(),
+        }
 
     def _enable_view_as(self, client, user):
         access = troubleshoot.open_access(
@@ -484,7 +731,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             try:
                 for route_name in sorted(READABLE_URL_ROUTE_NAMES):
                     pattern = self.routes[route_name]
-                    url = _route_path(route_name, pattern)
+                    url = _route_path(route_name, pattern, self.route_values)
                     path = urlsplit(url).path
                     self.assertEqual(resolve(path).view_name, route_name)
                     with self.subTest(role=role, route=route_name):
@@ -500,7 +747,28 @@ class ReadableRouteViewAsTests(ScopeCase):
                         with ExitStack() as stack:
                             for connection in connections.all():
                                 stack.enter_context(connection.execute_wrapper(capture_sql))
+                            published_cache.clear()
+                            self.assertIsNone(
+                                readiness_shared_picture.STORE.get(str(self.org.pk)),
+                                f"{role}/{route_name} started with a shared readiness picture",
+                            )
+                            if route_name in {"fleet-readiness", "fleet-readiness-panel"}:
+                                shared_picture_mock = stack.enter_context(
+                                    mock.patch("cya.attention.readiness_views.live_picture")
+                                )
                             response = client.get(url, follow=False)
+                            if route_name in {"fleet-readiness", "fleet-readiness-panel"}:
+                                shared_picture_mock.assert_not_called()
+                            self.assertIsNone(
+                                readiness_shared_picture.STORE.get(str(self.org.pk)),
+                                f"{role}/{route_name} stored a shared readiness picture",
+                            )
+                            if hasattr(readiness_shared_picture.STORE, "_leases"):
+                                self.assertNotIn(
+                                    str(self.org.pk),
+                                    readiness_shared_picture.STORE._leases,
+                                    f"{role}/{route_name} retained a readiness lease",
+                                )
                         if 200 <= response.status_code < 400:
                             successful_routes.add(route_name)
                         self._assert_page_redirect_or_refusal(self, response, route_name, role)
@@ -550,6 +818,11 @@ class ReadableRouteViewAsTests(ScopeCase):
                             response.cookies,
                             f"{role}/{route_name} changed the session cookie",
                         )
+                        self.assertEqual(
+                            [len(cache) for cache in published_cache._CACHES],
+                            [0, 0, 0, 0],
+                            f"{role}/{route_name} populated a shared checklist cache",
+                        )
             finally:
                 troubleshoot.end_access(access.pk, administrator_id=str(self.admin.pk))
                 session = client.session
@@ -557,7 +830,7 @@ class ReadableRouteViewAsTests(ScopeCase):
                 session.save()
                 client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
         self.assertEqual(
-            successful_routes,
+            successful_routes & READABLE_URL_ROUTE_NAMES,
             set(READABLE_URL_ROUTE_NAMES),
             "every route marked readable must reach its page or an in-app redirect "
             "for at least one role",
