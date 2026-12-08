@@ -110,7 +110,7 @@ accept only addresses in the configured system-administration domain.
 
 A system administrator adds an agency-owned domain at `/system-admin/agencies/`. The console
 shows an unverified domain's one-time TXT challenge: publish the name `_cya-verify.<domain>`
-with the exact value `cya-verification=<token>`, then choose **Check DNS record**. Verification
+with the exact value `cya-verification=<token>`, then choose **Check the TXT record**. The console shows the name and the value on separate lines, each with a Copy button. Verification
 queries the deployment's configured DNS resolver and only then marks the domain usable for agency
 sign-in. A failed or unavailable DNS lookup leaves it unverified; retry after the record is
 published and visible to that resolver. The domain is globally unique across agencies. Removing

@@ -1,90 +1,129 @@
-<h1>Agencies and domains</h1>
 <p><a href="{% url 'system-admin-home' %}">System administration</a></p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
-<h2>Agencies</h2>
-<ul>
-  {% for agency in agencies %}
-    <li>
-      {{ agency.name }} — {{ agency.get_state_display }}
-      {% if agency.state == "ACTIVE" %}
-        — <a href="{% url 'system-admin-agency-recover-administrator' agency.id %}">Recover administrator access</a>
-      {% endif %}
-      {% if agency.state == "OFFBOARDING" and agency.offboarding %}
-        <p>Offboarding since {{ agency.offboarding.started_at }}. The agency's database will be
-          dropped on {{ agency.offboarding.drop_due_at }}. Its users cannot sign in.</p>
-        <form method="post" action="{% url 'system-admin-offboarding-cancel' agency.id %}">
-          {% csrf_token %}
-          <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
-          <label>Reason for cancelling
-            <input type="text" name="reason" minlength="10" maxlength="500" required>
-          </label>
-          <button type="submit">Cancel offboarding</button>
-        </form>
-      {% elif agency.state == "ACTIVE" or agency.state == "SUSPENDED" %}
-        <form method="post" action="{% url 'system-admin-offboarding-start' agency.id %}">
-          {% csrf_token %}
-          <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
-          <label>Reason for offboarding (the subscription has ended)
-            <input type="text" name="reason" minlength="10" maxlength="500" required>
-          </label>
-          <button type="submit">Start offboarding</button>
-        </form>
-      {% endif %}
-    </li>
-  {% empty %}
-    <li>No agencies have been provisioned.</li>
-  {% endfor %}
-</ul>
-<h2>Identity provider configuration</h2>
-<p>Google Workspace is the only supported agency identity provider in this release. OAuth
-  credentials and callback settings are supplied by deployment configuration.</p>
-<h2>Modules</h2>
-<p>Vehicle checklist is always subscribed for every agency. No optional modules are available
-  in this release.</p>
-<h2>Server relay and alert recipients</h2>
-<p>Host alerts use the server relay, not an agency's. Set it on the
-  <a href="{% url 'system-admin-server-mail' %}">Server mail</a> page.</p>
-<h2>Agency domains</h2>
-<ul>
-  {% for domain in domains %}
-    <li>
-      {{ domain.domain }} — {{ domain.agency.name }} —
-      {% if domain.verified_at %}
-        Verified {{ domain.verified_at }}
-      {% else %}
-        Unverified. Add TXT record <code>_cya-verify.{{ domain.domain }}</code> with value
-        <code>cya-verification={{ domain.verification_token }}</code>.
-        <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
-          {% csrf_token %}
-          <input type="hidden" name="operation_id" value="{{ domain.verify_operation_id }}">
-          <button type="submit">Check DNS record</button>
-        </form>
-      {% endif %}
-      <form method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
-        {% csrf_token %}
-        <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
-        <button type="submit">Remove domain</button>
-      </form>
-    </li>
-  {% empty %}
-    <li>No agency domains.</li>
-  {% endfor %}
-</ul>
-<h2>Add a domain</h2>
-<form method="post" action="{% url 'system-admin-domain-add' %}">
-  {% csrf_token %}
-  <label>Agency
-    <select name="agency_id" required>
-      <option value="">Choose an active agency</option>
+{% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
+<section class="admin-group" aria-labelledby="console-agencies">
+  <h2 id="console-agencies">Agencies</h2>
+  {% if agencies %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">Agencies</caption>
+      <thead><tr><th scope="col">Agency</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
       {% for agency in agencies %}
-        {% if agency.state == "ACTIVE" %}
-          <option value="{{ agency.id }}">{{ agency.name }}</option>
-        {% endif %}
+        <tr>
+          <td>{{ agency.name }}</td>
+          <td><span class="pill {% if agency.state == "ACTIVE" %}pill-ok{% elif agency.state == "OFFBOARDING" %}pill-wait{% else %}pill-neutral{% endif %}">{{ agency.get_state_display }}</span>{% if agency.state == "OFFBOARDING" and agency.offboarding %}<br><span class="muted">Drop due {{ agency.offboarding.drop_due_at }}</span>{% endif %}</td>
+          <td>{% if agency.state == "ACTIVE" %}<a href="{% url 'system-admin-agency-recover-administrator' agency.id %}" aria-label="Recover administrator access for {{ agency.name }}">Recover administrator access</a>{% endif %}</td>
+        </tr>
       {% endfor %}
-    </select>
-  </label>
-  <label>Domain <input type="text" name="domain" maxlength="253" required></label>
-  <input type="hidden" name="domain_id" value="{{ domain_id }}">
-  <input type="hidden" name="operation_id" value="{{ operation_id }}">
-  <button type="submit">Add domain</button>
-</form>
+      </tbody>
+    </table>
+  </div>
+  {% for agency in agencies %}
+  {% if agency.state == "OFFBOARDING" and agency.offboarding %}
+  <div class="offboarding-panel">
+    <h3 id="offboarding-{{ agency.id }}">{{ agency.name }} is offboarding</h3>
+    <p>Offboarding since {{ agency.offboarding.started_at }}. The agency's database will be dropped on {{ agency.offboarding.drop_due_at }}. Until then only its Administrators can sign in, and only to read and export its records.</p>
+    <form class="admin-form" method="post" action="{% url 'system-admin-offboarding-cancel' agency.id %}" aria-labelledby="offboarding-{{ agency.id }}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
+      <p><label for="offboarding-cancel-reason-{{ agency.id }}">Reason for cancelling</label><br>
+      <input id="offboarding-cancel-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
+      <p><button type="submit" class="button" aria-label="Cancel offboarding of {{ agency.name }}">Cancel offboarding</button></p>
+    </form>
+  </div>
+  {% elif agency.state == "ACTIVE" or agency.state == "SUSPENDED" %}
+  <details class="offboarding-start">
+    <summary>Start offboarding {{ agency.name }}</summary>
+    <p>Use this when the agency's subscription has ended. Its Administrators keep read-only access for 90 days, every other user is signed out, and its database is then dropped. A system administrator can cancel until the drop begins.</p>
+    <form class="admin-form" method="post" action="{% url 'system-admin-offboarding-start' agency.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ agency.offboarding_operation_id }}">
+      <p><label for="offboarding-start-reason-{{ agency.id }}">Reason for offboarding</label><br>
+      <input id="offboarding-start-reason-{{ agency.id }}" type="text" name="reason" minlength="10" maxlength="500" autocomplete="off" required></p>
+      <p><button type="submit" class="button danger" aria-label="Start offboarding of {{ agency.name }}">Start offboarding</button></p>
+    </form>
+  </details>
+  {% endif %}
+  {% endfor %}
+  {% else %}
+  {% include "shell/empty_state.html" with message="No agencies have been provisioned." %}
+  {% endif %}
+</section>
+<section class="admin-group" aria-labelledby="console-domains">
+  <h2 id="console-domains">Agency domains</h2>
+  <p class="muted">People sign in to an agency with Google accounts on its verified domains.</p>
+  {% if domains %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">Agency domains</caption>
+      <thead><tr><th scope="col">Domain</th><th scope="col">Agency</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+      {% for domain in domains %}
+        <tr>
+          <td>{{ domain.domain }}</td>
+          <td>{{ domain.agency.name }}</td>
+          <td>{% if domain.verified_at %}<span class="pill pill-ok">Verified</span>{% else %}<span class="pill pill-wait">Waiting for its TXT record</span>{% endif %}</td>
+          <td>
+            <form class="console-inline-form" method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
+              <button type="submit" class="button danger" aria-label="Remove {{ domain.domain }}">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% for domain in domains %}{% if not domain.verified_at %}
+  <div class="txt-record" aria-labelledby="txt-heading-{{ domain.id }}">
+    <h3 id="txt-heading-{{ domain.id }}">Add this TXT record for {{ domain.domain }}</h3>
+    <dl>
+      <dt>Name</dt>
+      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden aria-label="Copy the name">Copy</button></dd>
+      <dt>Value</dt>
+      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden aria-label="Copy the value">Copy</button></dd>
+    </dl>
+    <p class="muted">Some DNS providers add the domain to the name for you. If yours does, enter only <code>_cya-verify</code> as the name.</p>
+    <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ domain.verify_operation_id }}">
+      <button type="submit" class="button primary" aria-label="Check the TXT record for {{ domain.domain }}">Check the TXT record</button>
+    </form>
+  </div>
+  {% endif %}{% endfor %}
+  <p class="visually-hidden" id="copy-status" role="status"></p>
+  {% else %}
+  {% include "shell/empty_state.html" with message="No agency domains." hint="Add a domain below." %}
+  {% endif %}
+  <h3>Add a domain</h3>
+  <form class="admin-form" method="post" action="{% url 'system-admin-domain-add' %}">
+    {% csrf_token %}
+    <p><label for="console-domain-agency">Agency</label><br>
+    <select id="console-domain-agency" name="agency_id" required>
+      <option value="">Choose an active agency</option>
+      {% for agency in agencies %}{% if agency.state == "ACTIVE" %}
+        <option value="{{ agency.id }}">{{ agency.name }}</option>
+      {% endif %}{% endfor %}
+    </select></p>
+    <p><label for="console-domain-name">Domain</label><br>
+    <input id="console-domain-name" type="text" name="domain" maxlength="253" autocomplete="off" required></p>
+    <input type="hidden" name="domain_id" value="{{ domain_id }}">
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button primary">Add domain</button></p>
+  </form>
+</section>
+<section class="admin-group" aria-labelledby="console-relay">
+  <h2 id="console-relay">Server relay and alert recipients</h2>
+  <p>Host alerts use the server relay, not an agency's. Set it on the
+    <a href="{% url 'system-admin-server-mail' %}">Server mail</a> page.</p>
+</section>
+<section class="admin-group" aria-labelledby="console-release">
+  <h2 id="console-release">This release</h2>
+  <p>Google Workspace is the only supported agency identity provider in this release. OAuth
+    credentials and callback settings are supplied by deployment configuration.</p>
+  <p>Vehicle checklist is always subscribed for every agency. No optional modules are available
+    in this release.</p>
+</section>
+<script>{% include "routing/console_copy.js" %}</script>

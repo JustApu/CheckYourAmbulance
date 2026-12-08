@@ -24,7 +24,6 @@ from django.db.models.functions import Substr
 from django.http import HttpResponseRedirect, JsonResponse
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
@@ -33,7 +32,13 @@ from django.views.decorators.http import require_GET, require_POST
 from cya.accounts.fields import new_id
 from cya.accounts.ratelimit import LIMITER, client_address
 from cya.routing import tickets, troubleshoot
-from cya.routing.admin_views import _canonical_uuid, _log_failure, _page, _unavailable
+from cya.routing.admin_views import (
+    _canonical_uuid,
+    _log_failure,
+    _message,
+    _page,
+    _unavailable,
+)
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     CONTACT_RETENTION_MAX_MONTHS,
@@ -187,13 +192,10 @@ def console(view):
             _log_failure("contact tickets unavailable", exc, correlation_id)
             return _unavailable(request, correlation_id)
         if access is not None and access.scope_kind == TroubleshootAccess.VIEW_AS:
-            return _page(
+            return _message(
                 request,
                 "Contact tickets",
-                format_html(
-                    "<h1>Contact tickets</h1><p>{}</p>",
-                    "Tickets are not available while you have view-as access open. End it first.",
-                ),
+                ["Tickets are not available while you have view-as access open. End it first."],
                 status=403,
             )
         return view(request, *args, **kwargs)
@@ -213,6 +215,24 @@ STATE_LABELS = _labels(ContactTicket.STATES)
 CLASSIFICATION_LABELS = _labels(ContactTicket.CLASSIFICATIONS)
 RETENTION_LABELS = _labels(ContactRetention.KEYS)
 ENTRY_LABELS = _labels(ContactTicketEntry.KINDS)
+# History rows name an event in words (#438). An action or outcome not listed here shows its
+# recorded code, so a new kind of event is still visible rather than hidden.
+HISTORY_ACTIONS = {
+    tickets.CLASSIFIED: "Classified",
+    tickets.REPLY_SENT: "Reply sent",
+    tickets.REPLY_RECEIVED: "Reply received by email added",
+    tickets.NOTE_ADDED: "Note added",
+    tickets.CLOSED: "Closed",
+    tickets.REOPENED: "Reopened",
+    tickets.DELETED: "Deleted as spam",
+    tickets.RETENTION_REMOVED: "Content removed after the retention period",
+}
+HISTORY_OUTCOMES = {
+    "SUCCEEDED": "Succeeded",
+    "DENIED": "Refused",
+    "FAILED": "Failed",
+    "OUTCOME_UNKNOWN": "Outcome unknown",
+}
 
 
 def _row(ticket):
@@ -316,11 +336,11 @@ def _history(ticket_id):
     return [
         {
             "recorded_at": _utc(event.recorded_at),
-            "action": event.action,
+            "action": HISTORY_ACTIONS.get(event.action, event.action),
             "actor": admins.get(event.actor_id, "System administrator")
             if event.actor_kind == RoutingAuditEvent.SYSTEM_ADMIN
             else "System",
-            "outcome": event.outcome,
+            "outcome": HISTORY_OUTCOMES.get(event.outcome, event.outcome),
         }
         for event in events
     ]
@@ -395,7 +415,12 @@ def _render_ticket(request, ticket_id, *, error="", status=200, form=None):
         },
         request=request,
     )
-    return _page(request, "Contact ticket", mark_safe(body), status=status)
+    return _page(
+        request,
+        f"Contact ticket {tickets.reference(str(ticket.pk))}",
+        mark_safe(body),
+        status=status,
+    )
 
 
 @never_cache

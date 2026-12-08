@@ -10,6 +10,7 @@ from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.db import DatabaseError, connections, transaction
 from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
+from django.utils.html import escape
 
 from cya.accounts.fields import new_id
 from cya.live_updates import auth as live_auth
@@ -461,20 +462,41 @@ class ConsoleTests(OffboardingCase):
 
     def test_the_agencies_page_offers_start_then_cancel(self):
         body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
-        self.assertIn("Start offboarding", body)
+        name = escape(self.agency.name)
+        # The full name is in aria-label: a leading space inside a visually hidden span is dropped
+        # from the accessible name ("Start offboardingof ...", heard in NVDA on #444).
+        self.assertIn(f'aria-label="Start offboarding of {name}">Start offboarding</button>', body)
         self.assertNotIn("Cancel offboarding", body)
         self.start()
         body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
-        self.assertIn("Cancel offboarding", body)
+        self.assertIn(
+            f'aria-label="Cancel offboarding of {name}">Cancel offboarding</button>', body
+        )
         self.assertIn("Offboarding since", body)
 
     def test_starting_and_cancelling_through_the_console(self):
         response = self.post(offboarding_views.start, {"operation_id": new_id(), "reason": REASON})
-        self.assertEqual((response.status_code, response["Location"]), (302, domains_views.HOME))
+        self.assertEqual(
+            (response.status_code, response["Location"]),
+            (302, f"{domains_views.HOME}?saved=offboarding_started"),
+        )
         self.assertEqual(self.state(), Agency.OFFBOARDING)
         response = self.post(offboarding_views.cancel, {"operation_id": new_id(), "reason": REASON})
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            (response.status_code, response["Location"]),
+            (302, f"{domains_views.HOME}?saved=offboarding_cancelled"),
+        )
         self.assertEqual(self.state(), Agency.ACTIVE)
+
+    def test_the_page_confirms_a_start_and_a_cancel(self):
+        for saved, text in (
+            ("offboarding_started", "Offboarding started."),
+            ("offboarding_cancelled", "Offboarding cancelled."),
+        ):
+            with self.subTest(saved=saved):
+                request = self.request(f"/system-admin/agencies/?saved={saved}")
+                body = domains_views.home(request).content.decode()
+                self.assertIn(text, body)
 
     def test_refusals_are_shown_on_the_page(self):
         response = self.post(offboarding_views.start, {"operation_id": new_id(), "reason": "no"})

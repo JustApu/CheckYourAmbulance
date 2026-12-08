@@ -15,7 +15,7 @@ from cya.routing.admin_views import _canonical_uuid, _log_failure, _unavailable
 from cya.routing.domains_views import HOME, _render
 
 
-def _change(request, agency_id, service, failure):
+def _change(request, agency_id, service, failure, saved):
     operation_id = request.POST.get("operation_id")
     if not _canonical_uuid(agency_id) or not _canonical_uuid(operation_id):
         return _render(request, error="invalid_operation", status=400)
@@ -33,14 +33,18 @@ def _change(request, agency_id, service, failure):
         correlation_id = new_id()
         _log_failure(failure, exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved={saved}")
 
 
 @never_cache
 @require_POST
 def start(request, agency_id):
     return _change(
-        request, agency_id, offboarding.start_offboarding, "agency offboarding could not start"
+        request,
+        agency_id,
+        offboarding.start_offboarding,
+        "agency offboarding could not start",
+        "offboarding_started",
     )
 
 
@@ -48,5 +52,9 @@ def start(request, agency_id):
 @require_POST
 def cancel(request, agency_id):
     return _change(
-        request, agency_id, offboarding.cancel_offboarding, "agency offboarding could not cancel"
+        request,
+        agency_id,
+        offboarding.cancel_offboarding,
+        "agency offboarding could not cancel",
+        "offboarding_cancelled",
     )

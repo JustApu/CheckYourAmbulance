@@ -14,6 +14,14 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, AgencyDomain, AgencyOffboarding
 
 HOME = "/system-admin/agencies/"
+# Confirmations after a change (#438): the redirect names one of these, never free text.
+SAVED = {
+    "domain_added": "Domain added. Add its TXT record, then check it.",
+    "domain_verified": "Domain verified.",
+    "domain_removed": "Domain removed.",
+    "offboarding_started": "Offboarding started. Only the agency's Administrators can sign in now.",
+    "offboarding_cancelled": "Offboarding cancelled. The agency is back in its earlier state.",
+}
 ERRORS = {
     "agency_not_active": "Domains can only be added to an active agency.",
     "agency_not_found": "That agency was not found.",
@@ -64,6 +72,7 @@ def _render(request, *, error="", form=None, status=200):
             "error": ERRORS.get(error, error),
             "operation_id": new_id(),
             "domain_id": new_id(),
+            "saved": "" if error else SAVED.get(request.GET.get("saved", ""), ""),
         },
         request=request,
     )
@@ -101,7 +110,7 @@ def add(request):
         correlation_id = new_id()
         _log_failure("agency domain could not be added", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=domain_added")
 
 
 @never_cache
@@ -123,7 +132,7 @@ def verify(request, domain_id):
         correlation_id = new_id()
         _log_failure("agency domain verification unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=domain_verified")
 
 
 @never_cache
@@ -145,4 +154,4 @@ def remove(request, domain_id):
         correlation_id = new_id()
         _log_failure("agency domain could not be removed", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{HOME}?saved=domain_removed")
