@@ -546,6 +546,32 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertIn("agency time zone unavailable (OperationalError)", logs.output[0])
         self.assertNotIn("Lock wait", logs.output[0])
 
+    def test_the_recorded_zone_is_read_with_the_agency_not_by_a_later_query(self):
+        # A deferred-field load would be a second routing query outside the page's DatabaseError
+        # handling (Codex, PR #490); make any such load fail, and the page must still render.
+        agency = make_agency(station_zone="America/Denver")
+        with mock.patch.object(
+            Agency, "refresh_from_db", side_effect=OperationalError(2013, "Lost connection")
+        ):
+            response = self.agency_page(agency)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            '<p id="agency-time-zone-value"><code>America/Denver</code></p>',
+            response.content.decode(),
+        )
+
+    def test_a_routing_failure_reading_the_agency_shows_the_unavailable_page(self):
+        with (
+            mock.patch.object(
+                Agency.objects,
+                "using",
+                side_effect=OperationalError(2013, "Lost connection"),
+            ),
+            self.assertLogs("cya.routing.admin_views", "ERROR"),
+        ):
+            response = self.agency_page(self.agency)
+        self.assertEqual(response.status_code, 503)
+
     def test_the_page_offers_no_way_to_change_the_recorded_zone(self):
         agency = make_agency(station_zone="America/Denver")
         body = self.agency_page(agency).content.decode()
