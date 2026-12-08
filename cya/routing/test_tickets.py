@@ -972,6 +972,10 @@ class TicketActionTests(TicketCase):
         listing = self.client.get(HOME).content.decode()
         self.assertIn('href="/system-admin/tickets/retention/"', listing)
         self.assertNotIn('name="months', listing)
+        # The page's title is the name the ticket list links it by (#470 owner check).
+        self.assertRegex(page, r"<h1[^>]*>\s*Retention settings\s*</h1>")
+        self.assertIn('href="/system-admin/tickets/retention/">Retention settings</a>', listing)
+        self.assertNotIn("Contact ticket retention", page)
 
     def test_a_reused_operation_id_for_a_different_change_is_refused(self):
         operation_id = new_id()
