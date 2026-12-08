@@ -2,10 +2,13 @@
 
 import json
 from contextlib import nullcontext
+from io import StringIO
 from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.sessions.backends.signed_cookies import SessionStore
+from django.core.management import CommandError, call_command
+from django.db import OperationalError
 from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
 
@@ -25,13 +28,14 @@ from cya.routing.tests import RoutingAuditCleanup
 from cya.routing.troubleshoot_read import AgencyUnavailable
 
 
-def make_agency(state=Agency.ACTIVE):
+def make_agency(state=Agency.ACTIVE, station_zone=""):
     agency_id = new_id()
     return Agency.objects.using(ROUTING_ALIAS).create(
         id=agency_id,
         name=f"Synthetic agency {agency_id[:8]}",
         state=state,
         database_name=f"cyaa{agency_id.replace('-', '')}",
+        station_zone=station_zone,
     )
 
 
@@ -500,7 +504,79 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         with mock.patch.object(domains_views, "agency_reader") as reader:
             body = self.agency_page(closed).content.decode()
         reader.assert_not_called()
-        self.assertIn("Shown only for an active agency.", body)
+        self.assertIn("Not recorded for this agency.", body)
+
+    def test_the_recorded_zone_is_shown_in_every_state_without_reading_the_agency(self):
+        # TIME-5 (#484): the routing entry carries the zone, so an offboarding agency's page shows
+        # the zone its Administrators still see, and a closed one shows the zone it had.
+        for state in (Agency.ACTIVE, Agency.SUSPENDED, Agency.OFFBOARDING, Agency.CLOSED):
+            with self.subTest(state=state):
+                agency = make_agency(state, station_zone="America/Denver")
+                with mock.patch.object(domains_views, "agency_reader") as reader:
+                    body = self.agency_page(agency).content.decode()
+                reader.assert_not_called()
+                self.assertIn(
+                    '<p id="agency-time-zone-value"><code>America/Denver</code></p>', body
+                )
+
+    def test_an_unrecorded_zone_of_a_suspended_or_offboarding_agency_is_not_read(self):
+        for state in (Agency.SUSPENDED, Agency.OFFBOARDING):
+            with self.subTest(state=state):
+                agency = make_agency(state)
+                with mock.patch.object(domains_views, "agency_reader") as reader:
+                    response = self.agency_page(agency)
+                reader.assert_not_called()
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("Not recorded for this agency.", response.content.decode())
+
+    def test_a_database_error_reading_the_zone_does_not_stop_the_agency_page(self):
+        # For example a lock-wait timeout during a migration fence (#484).
+        with (
+            mock.patch.object(domains_views, "agency_reader", return_value=nullcontext()),
+            mock.patch.object(
+                Organization.objects,
+                "filter",
+                side_effect=OperationalError(1205, "Lock wait timeout exceeded"),
+            ),
+            self.assertLogs("cya.routing.admin_views", "ERROR") as logs,
+        ):
+            response = self.agency_page(self.agency)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("The time zone can't be read right now.", response.content.decode())
+        self.assertIn("agency time zone unavailable (OperationalError)", logs.output[0])
+        self.assertNotIn("Lock wait", logs.output[0])
+
+    def test_the_recorded_zone_is_read_with_the_agency_not_by_a_later_query(self):
+        # A deferred-field load would be a second routing query outside the page's DatabaseError
+        # handling (Codex, PR #490); make any such load fail, and the page must still render.
+        agency = make_agency(station_zone="America/Denver")
+        with mock.patch.object(
+            Agency, "refresh_from_db", side_effect=OperationalError(2013, "Lost connection")
+        ):
+            response = self.agency_page(agency)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            '<p id="agency-time-zone-value"><code>America/Denver</code></p>',
+            response.content.decode(),
+        )
+
+    def test_a_routing_failure_reading_the_agency_shows_the_unavailable_page(self):
+        with (
+            mock.patch.object(
+                Agency.objects,
+                "using",
+                side_effect=OperationalError(2013, "Lost connection"),
+            ),
+            self.assertLogs("cya.routing.admin_views", "ERROR"),
+        ):
+            response = self.agency_page(self.agency)
+        self.assertEqual(response.status_code, 503)
+
+    def test_the_page_offers_no_way_to_change_the_recorded_zone(self):
+        agency = make_agency(station_zone="America/Denver")
+        body = self.agency_page(agency).content.decode()
+        self.assertNotIn('name="station_zone"', body)
+        self.assertNotIn('name="time_zone"', body)
 
     def test_an_unknown_agency_page_is_not_found(self):
         for agency_id in (new_id(), "not-a-uuid"):
@@ -604,3 +680,39 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
                 body = troubleshoot_views.home(self.request(path)).content.decode()
                 self.assertIn('<select id="troubleshoot-agency"', body)
                 self.assertNotIn('type="hidden" name="agency_id"', body)
+
+
+class RecordAgencyZoneCommandTests(RoutingAuditCleanup, TransactionTestCase):
+    """record_agency_zone copies the zone of an entry made before #484, once (TIME-5)."""
+
+    databases = {"default", ROUTING_ALIAS}
+
+    def setUp(self):
+        self.agency = make_agency()
+        self.rows = Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk)
+
+    def run_command(self):
+        out = StringIO()
+        call_command("record_agency_zone", str(self.agency.pk), stdout=out)
+        return out.getvalue().strip()
+
+    def test_it_records_the_zone_once_and_a_rerun_changes_nothing(self):
+        Organization.objects.create(id=self.agency.pk, name="Org", station_zone="America/Chicago")
+        self.assertEqual(self.run_command(), "recorded America/Chicago")
+        self.assertEqual(self.rows.get().station_zone, "America/Chicago")
+        self.assertEqual(self.run_command(), "already recorded America/Chicago")
+
+    def test_a_recorded_zone_that_differs_is_reported_and_left(self):
+        self.rows.update(station_zone="America/Denver")
+        Organization.objects.create(id=self.agency.pk, name="Org", station_zone="America/Chicago")
+        with self.assertRaisesMessage(CommandError, "differs"):
+            self.run_command()
+        self.assertEqual(self.rows.get().station_zone, "America/Denver")
+
+    def test_a_database_without_one_valid_organization_zone_records_nothing(self):
+        with self.assertRaisesMessage(CommandError, "no single organization"):
+            self.run_command()
+        Organization.objects.create(id=self.agency.pk, name="Org", station_zone="Not/AZone")
+        with self.assertRaisesMessage(CommandError, "no single organization"):
+            self.run_command()
+        self.assertEqual(self.rows.get().station_zone, "")

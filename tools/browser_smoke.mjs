@@ -117,7 +117,7 @@ async function testChecklistTimezoneFallback(viewport) {
     // TIME-6 (#477): with no usable agency zone the page says the time can't be shown; it never
     // falls back to UTC or to the browser's zone.
     const text = await row.innerText();
-    assert.match(text, /an unknown time \(reload the page to show it\)/, `${viewport.name}: timestamp fallback did not say the time can't be shown`);
+    assert.match(text, /\(time can't be shown; reload the page\)/, `${viewport.name}: timestamp fallback did not say the time can't be shown`);
     assert.doesNotMatch(text, /UTC|2026-06-0[12] \d\d:\d\d/, `${viewport.name}: timestamp fallback still shows a time`);
   } finally {
     await page.close();

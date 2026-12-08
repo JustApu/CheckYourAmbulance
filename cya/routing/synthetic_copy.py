@@ -115,6 +115,7 @@ class Request:
 class Ready:
     name: str
     plan: provisioning.Plan
+    station_zone: str
     tables: int
     rows: int
 
@@ -153,6 +154,17 @@ def _exists(database):
         "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s", [database]
     )
     return rows[0][0] == 1
+
+
+def source_station_zone(source):
+    """The source organization's time zone, copied into the routing entry (TIME-5, #484)."""
+    rows = _rows(
+        f"SELECT station_zone FROM {quote_identifier(source)}.{quote_identifier(ORGANIZATION_TABLE)} "
+        "LIMIT 2"
+    )
+    if len(rows) != 1:
+        raise CopyRefused("the source must hold exactly one organization")
+    return rows[0][0]
 
 
 def source_agency_id(source):
@@ -283,6 +295,7 @@ def check_ready(request):
     return Ready(
         name=name,
         plan=the_plan,
+        station_zone=source_station_zone(request.source),
         tables=len(record),
         rows=sum(count for count, _checksum in record.values()),
     )
@@ -392,7 +405,7 @@ def copy(request, *, stdout=None):
             step = "credentials file"
             provisioning.write_credentials(the_plan, password, undo)
             step = "routing entry"
-            provisioning.register_agency(the_plan, ready.name, True)
+            provisioning.register_agency(the_plan, ready.name, True, ready.station_zone)
         except BaseException as error:
             leftovers = undo.run()
             raise CopyFailed(step, error, leftovers) from None

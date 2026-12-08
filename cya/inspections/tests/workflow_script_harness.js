@@ -598,7 +598,7 @@ function generic(kind) {
     run.window.CyaTimezones.formatUtc = () => { throw new Error("synthetic timezone failure"); };
     run.context.testUI.setRows([row]); run.context.testUI.render(); run.context.testUI.render();
     assert.equal(run.elements.items.children.length, 1);
-    assert(findClass(item(), "last-check").textContent.includes("an unknown time (reload the page to show it)"), findClass(item(), "last-check").textContent);
+    assert(findClass(item(), "last-check").textContent.includes("(time can't be shown; reload the page)"), findClass(item(), "last-check").textContent);
     assert(!findClass(item(), "last-check").textContent.includes("UTC"), findClass(item(), "last-check").textContent);
     assert.deepEqual(warnings, ["Agency time zone display is unavailable; times are not shown."]);
     const missingHelper = checklist();
