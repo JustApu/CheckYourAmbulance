@@ -7,13 +7,16 @@ the session; JOIN and END are not activity).
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from threading import Event
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from django.db import DatabaseError, transaction
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from cya.attention.checklist import vehicle_checklist
 from cya.checks.models import CheckRecord
@@ -567,6 +570,8 @@ class ExpiredSessionPageTests(CrewUiCase):
         self.assertContains(page, "Incomplete · opened")
         self.assertNotContains(page, "cannot be resumed")
         self.assertNotContains(page, 'id="older-sessions-note"')
+        self.assertNotContains(page, reverse("inspection-search"))
+        self.assertIsNone(page.context["older_search_url"])
         now = timezone.now()
         with mock.patch("cya.inspections.views.timezone") as clock:
             clock.now.return_value = now + 13 * 24 * HOUR
@@ -579,6 +584,19 @@ class ExpiredSessionPageTests(CrewUiCase):
             self.assertNotContains(page, "Open incomplete inspection")
             self.assertContains(page, "No recent inspections on this vehicle.")
             self.assertContains(page, 'id="older-sessions-note"')
+            # Issue #448: the note links to inspection search for this vehicle.
+            link = page.context["older_search_url"]
+            self.assertContains(page, f'<a href="{escape(link)}">Search your inspections')
+        self.assertTrue(link.startswith(reverse("inspection-search") + "?"))
+        query = parse_qs(urlsplit(link).query)
+        self.assertEqual(query["who"], ["mine"])
+        self.assertEqual(query["vehicle"], [str(self.vehicle.pk)])
+        first, last = date.fromisoformat(query["from"][0]), date.fromisoformat(query["to"][0])
+        self.assertEqual((last - first).days + 1, 366)
+        found = self.client.get(link)
+        self.assertEqual(found.status_code, 200)
+        self.assertNotContains(found, '<p class="notice" role="alert"')
+        self.assertContains(found, f'id="session-{session_id}"')
 
     def test_a_reopen_past_the_deadline_is_refused_on_the_wire(self):
         session_id = self.open().json()["result"]["session_id"]
