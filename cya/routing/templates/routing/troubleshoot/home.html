@@ -54,7 +54,7 @@ the latest, and also ends when you sign out. The agency's administrators see who
   </fieldset>
   {% comment %}Each block names the scopes it is for (#469). Without script every block shows; the script shows only the chosen scope's and disables the rest, so their fields are not sent.{% endcomment %}
   <div data-scopes="VEHICLES">
-  <p><label for="troubleshoot-vehicles">Vehicle numbers or VINs</label>
+  <p><label for="troubleshoot-vehicles">Vehicle numbers or VINs, for named vehicles</label>
   <span id="troubleshoot-vehicles-help">Up to {{ max_vehicles }} vehicles, each by its exact number or VIN, one per line or separated by commas. Each must match exactly one vehicle in that agency, or nothing opens.</span>
   <textarea id="troubleshoot-vehicles" name="vehicles" rows="3" aria-describedby="troubleshoot-vehicles-help">{{ form.vehicles }}</textarea></p>
   </div>
