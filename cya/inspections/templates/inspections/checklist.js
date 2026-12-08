@@ -75,8 +75,9 @@
         timezoneDisplayWarningLogged = true;
         window.console.error("Agency time zone display is unavailable; times are not shown.");
       }
-      // Agency pages show times only in the agency's zone (TIME-6, issue #477), never UTC.
-      return "an unknown time (reload the page to show it)";
+      // Agency pages show times only in the agency's zone (TIME-6, issue #477), never UTC. The words
+      // follow "Recorded", "performed", "entered" and "at", so they name no time of their own (#484).
+      return "(time can't be shown; reload the page)";
     }
   }
   // A kit presence row (KDEF-12) has no kit; its kit list line tells two lines of one kit apart.

@@ -216,6 +216,8 @@ class SyntheticCopyTests(TransactionTestCase):
             (NAME, Agency.ACTIVE, self.name, True, False),
         )
         self.assertTrue(agency.applied_migrations)
+        # The routing entry carries the source organization's zone (TIME-5, #484).
+        self.assertEqual(agency.station_zone, "America/New_York")
         # The copy holds what the source holds; the source and its account are unchanged.
         synthetic_copy.compare(before, synthetic_copy.snapshot(self.copy_physical), "copy")
         synthetic_copy.compare(before, synthetic_copy.snapshot(self.source), "source")

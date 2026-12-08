@@ -34,6 +34,7 @@ from cya.kits import positions as position_rules
 from cya.kits.models import KitDefinition, KitDefinitionPublication
 from cya.kits.placements import placements_of
 from cya.operations.vehicles import MAX_NAME, VehicleError, _plan, _run
+from cya.shell.templatetags.station_time import station_strftime
 
 ACTION = "draft_edit_template"
 VEHICLE_LIMIT = 500  # vehicles the impact preview checks (SPEC NFR-6)
@@ -467,7 +468,7 @@ def refresh_specs(organization_id, template, version, specs):
 
 
 def _local(instant):
-    return timezone.localtime(instant).strftime("%Y-%m-%d %H:%M")
+    return station_strftime(instant, "%Y-%m-%d %H:%M")
 
 
 def _slot_refs(definitions):

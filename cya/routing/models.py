@@ -51,6 +51,11 @@ class Agency(models.Model):
     # (issue #392). Null (no record yet) counts as behind.
     applied_migrations = models.JSONField(null=True, default=None, editable=False)
     synthetic = models.BooleanField(default=False)
+    # The agency's IANA time zone (TIME-5), copied from its organization when the routing entry is
+    # written, so the console shows it in every state, closed included (#484). Empty only for an
+    # entry made before the copy, until record_agency_zone fills it. Only an operator procedure
+    # changes an agency's zone (TIME-5; issue #481), and it must change this copy with it.
+    station_zone = models.CharField(max_length=64, blank=True, default="", editable=False)
 
     class Meta:
         db_table = "routing_agency"
