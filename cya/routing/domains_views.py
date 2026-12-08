@@ -33,6 +33,7 @@ SAVED = {
     "offboarding_cancelled": "Offboarding cancelled. The agency is back in its earlier state.",
 }
 ERRORS = {
+    "agency_closed": "A closed agency's domains can't be changed.",
     "agency_not_active": "Domains can only be added to an active agency.",
     "agency_not_found": "That agency was not found.",
     "agency_not_offboarding": "That agency is not offboarding.",
