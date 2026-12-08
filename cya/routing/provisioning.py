@@ -25,11 +25,13 @@ reported by type only, never with their text, which can hold names or credential
 
 import copy
 import io
+import logging
 import os
 import pwd
 import re
 import secrets
 import stat
+import time
 import uuid
 import zoneinfo
 from dataclasses import dataclass, field
@@ -58,6 +60,12 @@ RUNTIME_HOST = re.compile(r"[A-Za-z0-9.%_:/-]{1,255}")
 
 NO_SUCH_GRANT = 1141
 
+logger = logging.getLogger(__name__)
+
+# An undo action that fails is tried once more after this pause (issue #489).
+UNDO_ATTEMPTS = 2
+UNDO_RETRY_DELAY = 1.0
+
 
 class ProvisioningRefused(RuntimeError):
     """The request is not allowed; nothing was created."""
@@ -66,8 +74,11 @@ class ProvisioningRefused(RuntimeError):
 class ProvisioningFailed(RuntimeError):
     """A step failed after something was created. leftovers names what cleanup could not undo."""
 
-    def __init__(self, step, cause, leftovers):
+    def __init__(self, step, cause, leftovers, undo_errors=(), correlation_id=None):
         self.step, self.cause, self.leftovers = step, cause, leftovers
+        # (label, exception class name, database error code or None) for each failed undo.
+        self.undo_errors = list(undo_errors)
+        self.correlation_id = correlation_id
         super().__init__(f"provisioning failed at {step} ({type(cause).__name__})")
 
 
@@ -99,19 +110,52 @@ class Plan:
 @dataclass
 class _Undo:
     steps: list = field(default_factory=list)
+    # (label, exception class name, database error code or None) for each action that failed.
+    errors: list = field(default_factory=list)
+    # Ties the log lines of one failed run together; the operator is shown it with the leftovers.
+    correlation_id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def push(self, label, action):
         self.steps.append((label, action))
 
     def run(self):
-        """Undo in reverse; return the labels of what could not be undone."""
+        """Undo in reverse; return the labels of what could not be undone.
+
+        Each failed action is logged with its label, the exception's class and, for a database
+        error, its numeric code. Never the exception's text: it can hold names, SQL or
+        credentials.
+        """
         leftovers = []
         for label, action in reversed(self.steps):
-            try:
-                action()
-            except Exception:
-                leftovers.append(label)
+            for attempt in range(1, UNDO_ATTEMPTS + 1):
+                try:
+                    action()
+                except Exception as error:
+                    code = _error_code(error)
+                    logger.error(
+                        "provisioning undo could not remove the %s, attempt %d of %d (%s%s); "
+                        "correlation id %s",
+                        label,
+                        attempt,
+                        UNDO_ATTEMPTS,
+                        type(error).__name__,
+                        f", code {code}" if code is not None else "",
+                        self.correlation_id,
+                    )
+                    if attempt == UNDO_ATTEMPTS:
+                        self.errors.append((label, type(error).__name__, code))
+                        leftovers.append(label)
+                    else:
+                        time.sleep(UNDO_RETRY_DELAY)
+                else:
+                    break
         return leftovers
+
+
+def _error_code(error):
+    """A database error's numeric code (MariaDB puts it first in args), else None."""
+    first = error.args[0] if error.args else None
+    return first if isinstance(first, int) and not isinstance(first, bool) else None
 
 
 def runtime_username(agency_id):
@@ -234,8 +278,24 @@ def create_database(the_plan, undo):
     undo.push("database", lambda: drop_database(the_plan))
 
 
+def _execute_fresh(sql, params=None):
+    """Run one statement on a new routing connection, closed afterwards (issue #489).
+
+    The undo actions use it: whatever state the failed step left the shared routing connection
+    in (closed, mid-result or in an error), the cleanup does not depend on it.
+    """
+    settings_dict = copy.deepcopy(connections.settings[ROUTING_ALIAS])
+    settings_dict["NAME"] = connections[ROUTING_ALIAS].settings_dict["NAME"]
+    wrapper = load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, ROUTING_ALIAS)
+    try:
+        with wrapper.cursor() as cursor:
+            cursor.execute(sql, params)
+    finally:
+        wrapper.close()
+
+
 def drop_database(the_plan):
-    _execute(f"DROP DATABASE IF EXISTS {quote_identifier(the_plan.physical_name)}")
+    _execute_fresh(f"DROP DATABASE IF EXISTS {quote_identifier(the_plan.physical_name)}")
 
 
 def migrate_database(the_plan, stdout=None):
@@ -281,7 +341,7 @@ def create_runtime_account(the_plan, host, password, undo):
 
 
 def drop_runtime_account(the_plan, host):
-    _execute("DROP USER IF EXISTS %s@%s", [the_plan.runtime_user, host])
+    _execute_fresh("DROP USER IF EXISTS %s@%s", [the_plan.runtime_user, host])
 
 
 def grant_runtime_privileges(the_plan, host):
@@ -443,8 +503,16 @@ class _ProvisionLock:
         return self
 
     def __exit__(self, *exc):
-        with _routing_cursor() as cursor:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", [self.name])
+        try:
+            with _routing_cursor() as cursor:
+                cursor.execute("SELECT RELEASE_LOCK(%s)", [self.name])
+        except DatabaseError as error:
+            # A named lock belongs to its connection: if that connection is gone, so is the lock.
+            # Raising here would hide the run's own outcome (issue #489).
+            logger.warning(
+                "provisioning lock release failed (%s); the server frees it with the connection",
+                type(error).__name__,
+            )
 
 
 def provision(request, *, agency_id=None, stdout=None):
@@ -480,5 +548,7 @@ def provision(request, *, agency_id=None, stdout=None):
             register_agency(the_plan, name, request.synthetic)
         except BaseException as error:
             leftovers = undo.run()
-            raise ProvisioningFailed(step, error, leftovers) from None
+            raise ProvisioningFailed(
+                step, error, leftovers, undo.errors, undo.correlation_id
+            ) from None
     return the_plan

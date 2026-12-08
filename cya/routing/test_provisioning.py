@@ -16,7 +16,7 @@ from unittest import mock, skipUnless
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, OperationalError, connections
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 
@@ -91,6 +91,42 @@ def _clone_schema(the_plan, stdout=None):
     creation._clone_db(connections.settings[DEFAULT_DB_ALIAS]["NAME"], the_plan.physical_name)
 
 
+class UndoTests(SimpleTestCase):
+    """The undo list on its own: no database (issue #489)."""
+
+    def test_a_failed_undo_is_retried_and_logged_without_its_text(self):
+        undo = provisioning._Undo()
+        undo.push("database", lambda: None)
+        attempts = {"runtime account": 0, "credentials file": 0}
+
+        def refused():
+            attempts["runtime account"] += 1
+            raise OperationalError(1205, "secret-name and SQL text")
+
+        def refused_once():
+            attempts["credentials file"] += 1
+            if attempts["credentials file"] == 1:
+                raise OSError("secret path")
+
+        undo.push("runtime account", refused)
+        undo.push("credentials file", refused_once)
+        with (
+            mock.patch.object(provisioning, "UNDO_RETRY_DELAY", 0),
+            self.assertLogs("cya.routing.provisioning", "ERROR") as logged,
+        ):
+            self.assertEqual(undo.run(), ["runtime account"])
+        self.assertEqual(attempts, {"runtime account": 2, "credentials file": 2})
+        self.assertEqual(undo.errors, [("runtime account", "OperationalError", 1205)])
+        self.assertEqual(len(logged.output), 3)
+        self.assertIn("credentials file, attempt 1 of 2 (OSError)", logged.output[0])
+        self.assertIn(
+            "runtime account, attempt 2 of 2 (OperationalError, code 1205)", logged.output[2]
+        )
+        for line in logged.output:
+            self.assertIn(undo.correlation_id, line)
+            self.assertNotIn("secret", line)
+
+
 @skipUnless(os.environ.get("CYA_DB_SECURITY_TESTS") == "1", "requires disposable DBA principal")
 class ProvisioningTests(TransactionTestCase):
     databases = {"default", "routing"}
@@ -157,6 +193,24 @@ class ProvisioningTests(TransactionTestCase):
     def remove_everything(self):
         self.sql(f"DROP DATABASE IF EXISTS `{self.physical}`")
         self.sql("DROP USER IF EXISTS %s@%s", [self.user, HOST])
+        Agency.objects.filter(pk=self.agency_id).delete()
+
+    def leftovers(self):
+        """What a failed run left behind, by name."""
+        found = {
+            "database": self.database_exists(self.physical),
+            "runtime account": self.account_exists(),
+            "credentials file": os.path.lexists(os.path.join(self.directory, self.name + ".env")),
+            "routing entry": Agency.objects.filter(pk=self.agency_id).exists(),
+        }
+        return [label for label, present in found.items() if present]
+
+    def remove_leftovers(self):
+        self.sql(f"DROP DATABASE IF EXISTS `{self.physical}`")
+        self.sql("DROP USER IF EXISTS %s@%s", [self.user, HOST])
+        path = os.path.join(self.directory, self.name + ".env")
+        if os.path.lexists(path):
+            os.unlink(path)
         Agency.objects.filter(pk=self.agency_id).delete()
 
     def assert_nothing_left(self):
@@ -447,26 +501,57 @@ class ProvisioningTests(TransactionTestCase):
             "write_credentials",
             "register_agency",
         ]
+        # Problems are collected as plain text and asserted once, so a failure names its step and
+        # why the undo failed, and the parallel runner can always report it (issue #489).
+        problems = []
         for step in steps:
-            with self.subTest(step):
-                original = getattr(provisioning, step)
-                # The routing entry commits in its own transaction as the last step, so its
-                # failure is injected before it; every other step fails after doing its work.
-                before = step == "register_agency"
+            original = getattr(provisioning, step)
+            # The routing entry commits in its own transaction as the last step, so its failure
+            # is injected before it; every other step fails after doing its work.
+            before = step == "register_agency"
 
-                def failing(*args, original=original, before=before, **kwargs):
-                    if not before:
-                        original(*args, **kwargs)
-                    raise RuntimeError("injected")
+            def failing(*args, original=original, before=before, **kwargs):
+                if not before:
+                    original(*args, **kwargs)
+                raise RuntimeError("injected")
 
-                with (
-                    mock.patch.object(provisioning, step, failing),
-                    self.assertRaises(provisioning.ProvisioningFailed) as caught,
-                ):
+            with mock.patch.object(provisioning, step, failing):
+                try:
                     self.provision()
-                self.assertIsInstance(caught.exception.cause, RuntimeError)
-                self.assertEqual(caught.exception.leftovers, [])
-                self.assert_nothing_left()
+                except provisioning.ProvisioningFailed as error:
+                    caught = error
+                else:
+                    problems.append(f"{step}: provisioning did not fail")
+                    continue
+            if not isinstance(caught.cause, RuntimeError):
+                problems.append(f"{step}: failed with {type(caught.cause).__name__}")
+            if caught.leftovers or caught.undo_errors:
+                problems.append(f"{step}: undo left {caught.leftovers}: {caught.undo_errors}")
+            left = self.leftovers()
+            if left:
+                problems.append(f"{step}: still present afterwards: {left}")
+                self.remove_leftovers()
+        self.assertEqual(problems, [])
+
+    def test_the_undo_does_not_depend_on_the_shared_routing_connection(self):
+        """A failed step that leaves the routing connection dead still gets its cleanup."""
+
+        def breaking(the_plan, *args, **kwargs):
+            # Close the socket under Django, as a dropped connection would.
+            connections[ROUTING_ALIAS].connection.close()
+            raise RuntimeError("injected")
+
+        try:
+            with (
+                mock.patch.object(provisioning, "write_organization", breaking),
+                self.assertRaises(provisioning.ProvisioningFailed) as caught,
+            ):
+                self.provision()
+        finally:
+            connections[ROUTING_ALIAS].close()
+        self.assertEqual(caught.exception.leftovers, [])
+        self.assertEqual(caught.exception.undo_errors, [])
+        self.assert_nothing_left()
 
     def test_an_existing_database_is_never_adopted_or_dropped(self):
         self.sql(f"CREATE DATABASE `{self.physical}`")

@@ -395,5 +395,5 @@ def copy(request, *, stdout=None):
             provisioning.register_agency(the_plan, ready.name, True)
         except BaseException as error:
             leftovers = undo.run()
-            raise CopyFailed(step, error, leftovers) from None
+            raise CopyFailed(step, error, leftovers, undo.errors, undo.correlation_id) from None
     return the_plan
