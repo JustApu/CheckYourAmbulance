@@ -34,6 +34,7 @@ from cya.inspections.workflow_views import STATUS_LABELS
 from cya.schedules.engine import resolve_local
 from cya.shell.navigation import roles_for
 from cya.shell.views import deny_section
+from cya.view_as.context import current_frame
 
 logger = logging.getLogger(__name__)
 READERS = frozenset({Role.SUPERVISOR.value, Role.ADMINISTRATOR.value})
@@ -161,7 +162,13 @@ def _screen(request, template, background=False):
     if error:
         raise Http404
     try:
-        picture = _picture(user, as_of, share=background)
+        # A view-as page may show the current picture, but it cannot update or lease the
+        # agency-wide live snapshot. Compute this request's own picture instead.
+        picture = _picture(
+            user,
+            as_of,
+            share=None if current_frame() is not None else background,
+        )
     except (DatabaseError, DeficiencyError, ValueError) as failure:
         logger.error("fleet readiness unavailable (%s)", type(failure).__name__)
         return render(
