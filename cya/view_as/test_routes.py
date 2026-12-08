@@ -16,6 +16,7 @@ from channels.routing import URLRouter
 from channels.sessions import SessionMiddlewareStack
 from django.conf import settings
 from django.contrib.sessions.backends.signed_cookies import SessionStore
+from django.core.management import call_command
 from django.db import connections, transaction
 from django.test import RequestFactory, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
@@ -159,9 +160,8 @@ def _route_path(name, pattern, route_values=None):
     route_values = route_values or {}
     kwargs.update({key: value for key, value in route_values.items() if key in kwargs})
     if (
-        (name.startswith("checklist-template") or name.startswith("checklist-override"))
-        and "template_id" in kwargs
-    ):
+        name.startswith("checklist-template") or name.startswith("checklist-override")
+    ) and "template_id" in kwargs:
         kwargs["template_id"] = route_values.get("legacy_template_id", kwargs["template_id"])
     if name.startswith("kit-definition-content") and "item_id" in kwargs:
         kwargs["item_id"] = route_values.get("kit_content_item_id", kwargs["item_id"])
@@ -437,6 +437,8 @@ class ReadableRouteViewAsTests(ScopeCase):
         super().tearDownClass()
 
     def setUp(self):
+        self._readable_route_setup_complete = False
+        self.addCleanup(self._cleanup_incomplete_setup)
         super().setUp()
         self.google_harness = RoleHttpHarness(organization=self.org)
         self.agency_admin_client, self.agency_admin = self.google_harness.make_administrator(
@@ -455,6 +457,19 @@ class ReadableRouteViewAsTests(ScopeCase):
         self.route_values = self._seed_route_family_fixtures()
         self.routes = dict(_named_routes())
         self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
+        self._readable_route_setup_complete = True
+
+    def _cleanup_incomplete_setup(self):
+        if self._readable_route_setup_complete:
+            return
+        for database in self.databases:
+            call_command(
+                "flush",
+                database=database,
+                verbosity=0,
+                interactive=False,
+                reset_sequences=True,
+            )
 
     def _seed_route_family_fixtures(self):
         """Synthetic, cross-linked checklist, kit, session, paper and deficiency rows."""
@@ -560,9 +575,13 @@ class ReadableRouteViewAsTests(ScopeCase):
             placements=[{"definition_id": kit_definition_id, "display_order": 10}],
             **context(admin_id),
         ).body["version_id"]
-        checklist_commands.publish_template_version(
-            version_id=version_id, **context(admin_id)
-        )
+        publication_instant = timezone.now().replace(second=0, microsecond=0)
+        with mock.patch("django.utils.timezone.now", return_value=publication_instant):
+            checklist_commands.publish_template_version(
+                version_id=version_id,
+                effective_at=publication_instant,
+                **context(admin_id),
+            )
         item_definition = ChecklistItemDef.objects.get(checklist_version_id=version_id)
         item_id = str(item_definition.item_id)
 

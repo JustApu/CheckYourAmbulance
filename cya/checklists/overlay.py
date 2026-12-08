@@ -320,7 +320,9 @@ def _published_requirements(version, override):
     cached = published_cache.lookup(published_cache.version_requirements, key)
     if cached is None:
         cached = tuple(_requirements(version, override))
-        published_cache.remember(published_cache.version_requirements, [(key, cached)])
+        published_cache.remember_for_resolution(
+            published_cache.version_requirements, [(key, cached)]
+        )
     return list(cached)
 
 
@@ -362,7 +364,9 @@ def _requirement_owners(definition_ids):
                 item_def_id__in=missing
             ).values_list("item_def_id", "requirement_id")
         ]
-        published_cache.remember(published_cache.item_requirement_map, found)
+        published_cache.remember_for_resolution(
+            published_cache.item_requirement_map, found
+        )
         owner.update(
             (definition_id, requirement) for definition_id, requirement in found if requirement
         )
@@ -407,7 +411,9 @@ def _requirement_version_contents(version_ids):
                 expiration_tracked=row[9],
             )
             found.append((content.version_id, content))
-        published_cache.remember(published_cache.requirement_versions, found)
+        published_cache.remember_for_resolution(
+            published_cache.requirement_versions, found
+        )
         contents.update(found)
     return contents
 
@@ -566,7 +572,9 @@ def _resolved_placements(organization_id, vehicle_id, template_version_id, as_of
             .order_by("display_order", "id")
             .values_list("pk", "definition_id", "display_order")
         )
-        published_cache.remember(published_cache.version_placements, [(key, placements)])
+        published_cache.remember_for_resolution(
+            published_cache.version_placements, [(key, placements)]
+        )
     if not placements:
         return ()
     definitions = {

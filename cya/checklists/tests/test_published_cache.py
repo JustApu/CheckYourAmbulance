@@ -22,7 +22,7 @@ from cya.checklists.models import (
 )
 from cya.checklists.overlay import resolve_checklist
 from cya.checklists.tests.support import ChecklistCase
-from cya.view_as.context import ViewAsContext, use as use_view_as
+from cya.view_as.context import ViewAsContext, bind
 
 
 class _Rollback(Exception):
@@ -92,7 +92,7 @@ class CacheEqualityTests(PublishedCacheCase):
             agency_id=str(self.org.pk),
         )
 
-        with use_view_as(context):
+        with bind(context):
             resolved = self.resolve_at(timezone.now())
 
         self.assertTrue(resolved.items)
