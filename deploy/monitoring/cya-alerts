@@ -72,6 +72,10 @@ DEFAULTS = {
     "access_log_tail_bytes": 4 * 1024 * 1024,
     "probe_failures_to_alert": 2,
     "probe_timeout": 15,
+    # The operating system's IANA time-zone rules, which the application reads (issue #482). The
+    # package manager keeps the packaged file's time, so its age is the age of the installed rules.
+    "tzdata_file": "/usr/share/zoneinfo/tzdata.zi",
+    "tzdata_max_age_days": 365,
 }
 # nginx's default `[17/Nov/2026:02:43:20 +0000]`, or an ISO 8601 `[2026-11-17T02:43:20+00:00]`
 # from a `$time_iso8601` log format (the Ubuntu rehearsal host uses one).
@@ -305,6 +309,30 @@ def error_conditions(config, at):
     return {}
 
 
+TZDATA_VERSION = re.compile(r"^# version (\d{4}[a-z])\s*$")
+
+
+def tzdata_conditions(config, at):
+    """The time-zone rules are older than the configured age, or can't be read (issue #482).
+
+    A change in daylight-saving law reaches the application only through these rules, so rules
+    left without updates for a year mean the security updates aren't being applied.
+    """
+    path = config["tzdata_file"]
+    try:
+        with open(path) as handle:
+            first = handle.readline()
+        built = os.stat(path).st_mtime
+    except OSError:
+        return {"tzdata": "The time-zone rules (tzdata) could not be read"}
+    match = TZDATA_VERSION.match(first)
+    version = match.group(1) if match else "of unknown version"
+    days = (at - built) / 86400
+    if days > config["tzdata_max_age_days"]:
+        return {"tzdata": f"The time-zone rules (tzdata {version}) are {int(days)} days old"}
+    return {}
+
+
 def server_conditions(config, at):
     found = {}
     for check in (
@@ -314,6 +342,7 @@ def server_conditions(config, at):
         relay_copy_conditions,
         database_conditions,
         error_conditions,
+        tzdata_conditions,
     ):
         found.update(check(config, at))
     return found
