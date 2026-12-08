@@ -540,8 +540,13 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
 
         path = f"/system-admin/troubleshoot/?agency={self.agency.pk}"
         body = troubleshoot_views.home(self.request(path)).content.decode()
-        self.assertIn(f'<option value="{self.agency.pk}" selected>', body)
-        body = troubleshoot_views.home(
-            self.request("/system-admin/troubleshoot/?agency=<x>")
-        ).content.decode()
-        self.assertNotIn(" selected>", body)
+        # #469: the chosen agency is named, with no list to pick from.
+        self.assertIn(f"Agency: <strong>{self.agency.name}</strong>", body)
+        self.assertIn(f'<input type="hidden" name="agency_id" value="{self.agency.pk}">', body)
+        self.assertNotIn('<select id="troubleshoot-agency"', body)
+        for agency in ("<x>", new_id()):
+            with self.subTest(agency=agency):
+                path = f"/system-admin/troubleshoot/?agency={agency}"
+                body = troubleshoot_views.home(self.request(path)).content.decode()
+                self.assertIn('<select id="troubleshoot-agency"', body)
+                self.assertNotIn('type="hidden" name="agency_id"', body)
