@@ -162,7 +162,7 @@ class SearchTests(SearchCase):
             capped = self.search(client).content.decode()
             self.assertNotIn(option, capped, "active vehicles fill the one-row list")
             self.assertIn('name="vehicle_find"', capped)
-            self.assertIn("Only the first 1 vehicles are listed.", capped)
+            self.assertIn("The vehicle list shows vehicles 1 to 1", capped)
             self.assertIn('name="checklist_find"', capped)
             found = self.search(client, f"vehicle_find={vehicle.display_name}")
             self.assertIn(
@@ -178,6 +178,36 @@ class SearchTests(SearchCase):
             self.assertIn(f'<option value="{checklist.pk}" selected>', picked)
         page = self.search(client).content.decode()
         self.assertNotIn('name="vehicle_find"', page, "no Find box when every vehicle is listed")
+
+    def test_same_named_vehicles_are_all_reachable_through_the_list_pages(self):
+        """More same-named vehicles than the list bound: the pages reach every one by link."""
+        client, user = self.sign_in("search-crew")
+        vehicle, checklist = self.vehicle_b()
+        on_b = self.inspection(user, utc(2026, 6, 15, 12), template=checklist, vehicle=vehicle)
+        Vehicle.objects.filter(pk=vehicle.pk).update(active=False, display_name="Synthetic twin")
+        for _ in range(3):
+            Vehicle.objects.create(organization=self.org, display_name="Synthetic twin")
+        option = f'<option value="{vehicle.pk}"'
+        with mock.patch.object(search_views, "MAX_VEHICLES", 2):
+            response = self.search(client, "vehicle_find=Synthetic twin&status=completed")
+            self.assertNotIn(option, response.content.decode(), "Find alone cannot reach it")
+            seen, pages = [], 0
+            while option not in response.content.decode():
+                next_url = response.context["vehicle_list"]["next_url"]
+                self.assertIsNotNone(next_url, "a later page of the list holds the vehicle")
+                self.assertIn("status=completed", next_url, "the filters stay in the list links")
+                self.assertNotIn("vehicle=", next_url.replace("vehicle_", ""))
+                response = self.search(client, next_url.split("?", 1)[1])
+                seen += response.context["vehicle_choices"]
+                pages += 1
+                self.assertLessEqual(len(response.context["vehicle_choices"]), 2)
+            self.assertEqual(pages, 1)
+            self.assertIn("Synthetic twin (inactive)", dict(seen).values())
+            self.assertIsNotNone(response.context["vehicle_list"]["previous_url"])
+            self.assertIsNone(response.context["vehicle_list"]["next_url"])
+            picked = self.search(client, f"vehicle={vehicle.pk}")
+            self.assertEqual(self.listed(picked), [on_b])
+            self.assertEqual(self.search(client, "vehicle_list=x").status_code, 200)
 
     def test_each_status_is_folded_from_the_events_and_filters(self):
         client, user = self.sign_in("search-crew")
