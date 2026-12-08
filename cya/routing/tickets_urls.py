@@ -6,7 +6,7 @@ from cya.routing import tickets_views
 
 urlpatterns = [
     path("", tickets_views.ticket_list, name="system-admin-tickets"),
-    path("retention/", tickets_views.set_retention, name="system-admin-ticket-retention"),
+    path("retention/", tickets_views.retention, name="system-admin-ticket-retention"),
     path("<str:ticket_id>/", tickets_views.ticket_page, name="system-admin-ticket"),
     path(
         "<str:ticket_id>/classify/",

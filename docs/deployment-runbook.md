@@ -955,7 +955,10 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   with the system (operator label `contact-ticket-retention`) as actor. Each removal is recorded
   once, so a rerun or an overlapping run is safe. It prints `removed=…`; `--dry-run` prints
   `expired=…` and changes nothing. It is not wrapped in `for_agencies`. A failed run fails the
-  unit, and DEP-13 alerts.
+  unit, and DEP-13 alerts. A system administrator sets the periods on **Retention settings**
+  (`/system-admin/tickets/retention/`, linked from Contact tickets): one form, one Save, each
+  changed period recorded as its own `CONTACT_RETENTION_CHANGED` event with the old and new
+  periods.
 - **Routing audit delivery** (TEN-9, [issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)):
   run `manage.py deliver_routing_audit --limit 200` every minute (`cya-routing-audit`). It is
   not wrapped in `for_agencies`: it copies each routing audit event that affects an agency (a

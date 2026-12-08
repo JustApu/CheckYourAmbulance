@@ -23,20 +23,4 @@
 </div>
 <p>{% if paged %}<a href="{% url 'system-admin-tickets' %}{% if show == "open" %}?show=open{% endif %}">Newest tickets</a>{% endif %}
   {% if older %}<a href="{% url 'system-admin-tickets' %}?older={{ older }}{% if show == "open" %}&amp;show=open{% endif %}">Older tickets</a> (up to {{ limit }} a page){% endif %}</p>
-<h2>Retention periods</h2>
-<p>A ticket's content is removed once its classification's period has passed since its last
-  event. An unclassified ticket uses the default.</p>
-<ul>
-  {% for period in retention %}
-    <li>
-      <form class="admin-form" method="post" action="{% url 'system-admin-ticket-retention' %}">
-        {% csrf_token %}
-        <input type="hidden" name="classification" value="{{ period.key }}">
-        <input type="hidden" name="operation_id" value="{{ period.operation_id }}">
-        <label>{{ period.label }}
-          <input type="number" name="months" size="4" min="1" max="{{ max_months }}" value="{{ period.months }}" required> months</label>
-        <button type="submit" class="button" aria-label="Change {{ period.label }}">Change</button>
-      </form>
-    </li>
-  {% endfor %}
-</ul>
+<p class="muted">A ticket's content is removed once its classification's retention period has passed. <a href="{% url 'system-admin-ticket-retention' %}">Retention settings</a></p>
