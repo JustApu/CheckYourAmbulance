@@ -12,6 +12,7 @@ from cya.conditions import api as condition_api
 from cya.deficiencies import api as deficiency_api
 from cya.inspections import api as inspection_api
 from cya.inspections import paper_views as inspection_paper_views
+from cya.inspections import search_views as inspection_search_views
 from cya.inspections import settings_views as inspection_settings_views
 from cya.inspections import views as inspection_views
 from cya.inspections import workflow_views
@@ -51,6 +52,8 @@ urlpatterns = [
     path("fleet/readiness/", readiness_views.screen, name="fleet-readiness"),
     path("fleet/readiness/panel/", readiness_views.panel, name="fleet-readiness-panel"),
     path("inspection/", inspection_views.vehicles, name="inspection"),
+    # RPT-1 (issue #485): search the agency's inspections and paper entries.
+    path("inspection/search/", inspection_search_views.search, name="inspection-search"),
     path(
         "inspection/vehicles/<str:vehicle_id>/",
         inspection_views.vehicle,
