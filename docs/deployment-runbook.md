@@ -328,8 +328,8 @@ verified for that agency (TEN-5). Do both steps, in this order:
    above, dry run first. In `--admin-email`, name the first administrator's address on the
    agency's own Workspace domain. Note the agency id it prints.
 2. **Verify the agency's Workspace domain** (a system administrator, in the console). On
-   **Agencies and domains** (`/system-admin/agencies/`), add the domain for the new agency,
-   publish the TXT record the page shows, then check it; see
+   **Agencies** (`/system-admin/agencies/`), open the new agency, add its domain under
+   **Sign-in domains**, publish the TXT record the page shows, then check it; see
    [Agency domain registration](google-workspace-signin.md#agency-domain-registration-ten-2ten-8-issue-367).
 
 Until step 2 passes, every sign-in to the agency is refused, the first administrator's included.
@@ -482,7 +482,10 @@ retirement waits for it (or for an owner-approved audited procedure). The steps:
 ### Troubleshooting access (SPEC TEN-8, TEN-9, issue #369)
 
 A system administrator reads one agency's data only through troubleshooting access, from
-`/system-admin/troubleshoot/`. Opening it needs:
+`/system-admin/troubleshoot/` or from the agency's console page, which opens the form with that
+agency chosen (only its id is in the address). The form asks only for what the chosen scope
+needs: vehicles for named vehicles, the user's email for one user's account or view-as, and the
+reason for every scope. Opening it needs:
 - one active agency;
 - a scope:
   - the agency's configuration;
@@ -547,8 +550,8 @@ normally within a minute. The agency's Administrators see it under **Administrat
 administrator access**, with the system administrator's email (or "The server operator" for a
 run from the server), the account and the reason. Role history shows the grant.
 
-**From the console.** Agencies and domains links **Recover administrator access** for each active
-agency. The form takes the email and a reason and lists the agency's verified domains. If a
+**From the console.** An active agency's page (open it from **Agencies**) links **Recover
+administrator access** under **Administrators**. The form takes the email and a reason and lists the agency's verified domains. If a
 submission is refused or fails, the form comes back with the same operation id; submit it again.
 An id already used for a different request comes back fresh instead. For a suspended agency, only
 a retry of a recovery the agency already committed is accepted; anything else is not found.

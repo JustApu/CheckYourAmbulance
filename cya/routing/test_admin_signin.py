@@ -450,6 +450,55 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(caught.exception.args[0], "cannot_deactivate_last_system_admin")
         self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active)
 
+    def console(self, administrator, path="/system-admin/", data=None):
+        factory = RequestFactory()
+        request = factory.get(path) if data is None else factory.post(path, data)
+        request.cya_system_admin = administrator
+        return request
+
+    def test_the_console_offers_deactivate_only_while_another_admin_is_active(self):
+        # #472: the last active administrator has no Deactivate button, and the page says why.
+        last = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="last@system.example.test"
+        )
+        # A deactivated administrator doesn't count as another one.
+        SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="former@system.example.test", active=False, deactivated_at=timezone.now()
+        )
+        body = admin_views.home(self.console(last)).content.decode()
+        self.assertNotIn(f"/system-admin/administrators/{last.pk}/deactivate/", body)
+        self.assertIn("The last active administrator can't be deactivated.", body)
+        other = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="other@system.example.test"
+        )
+        body = admin_views.home(self.console(last)).content.decode()
+        self.assertIn(f"/system-admin/administrators/{last.pk}/deactivate/", body)
+        self.assertIn(f"/system-admin/administrators/{other.pk}/deactivate/", body)
+        self.assertNotIn("administrator can't be deactivated.", body)
+
+    def test_deactivating_the_last_admin_anyway_explains_the_refusal_in_words(self):
+        last = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="last@system.example.test"
+        )
+        path = f"/system-admin/administrators/{last.pk}/deactivate/"
+        response = admin_views.deactivate_administrator(
+            self.console(last, path, {"operation_id": new_id()}), str(last.pk)
+        )
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The last active system administrator can&#x27;t be deactivated.", body)
+        self.assertNotIn("cannot_deactivate_last_system_admin", body)
+        self.assertTrue(SystemAdministrator.objects.using(ROUTING_ALIAS).get(pk=last.pk).active)
+
+    def test_an_unmapped_refusal_shows_a_sentence_not_a_code(self):
+        administrator = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="admin@system.example.test"
+        )
+        response = admin_views._home(self.console(administrator), error="some_new_code", status=409)
+        body = response.content.decode()
+        self.assertIn("The requested change was refused.", body)
+        self.assertNotIn("some_new_code", body)
+
     def test_deactivation_is_audited_and_keeps_another_admin_active(self):
         first = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
             email="first@system.example.test"

@@ -456,19 +456,24 @@ class ConsoleTests(OffboardingCase):
         request.cya_system_admin = self.admin
         return request
 
+    def agency_page(self, query=""):
+        path = f"/system-admin/agencies/{self.agency.pk}/{query}"
+        response = domains_views.agency(self.request(path), str(self.agency.pk))
+        return response.content.decode()
+
     def post(self, view, data):
         path = f"/system-admin/agencies/{self.agency.pk}/offboarding/"
         return view(self.request(path, data), str(self.agency.pk))
 
     def test_the_agencies_page_offers_start_then_cancel(self):
-        body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
+        body = self.agency_page()
         name = escape(self.agency.name)
         # The full name is in aria-label: a leading space inside a visually hidden span is dropped
         # from the accessible name ("Start offboardingof ...", heard in NVDA on #444).
         self.assertIn(f'aria-label="Start offboarding of {name}">Start offboarding</button>', body)
         self.assertNotIn("Cancel offboarding", body)
         self.start()
-        body = domains_views.home(self.request("/system-admin/agencies/")).content.decode()
+        body = self.agency_page()
         self.assertIn(
             f'aria-label="Cancel offboarding of {name}">Cancel offboarding</button>', body
         )
@@ -478,13 +483,13 @@ class ConsoleTests(OffboardingCase):
         response = self.post(offboarding_views.start, {"operation_id": new_id(), "reason": REASON})
         self.assertEqual(
             (response.status_code, response["Location"]),
-            (302, f"{domains_views.HOME}?saved=offboarding_started"),
+            (302, f"{domains_views.agency_url(self.agency.pk)}?saved=offboarding_started"),
         )
         self.assertEqual(self.state(), Agency.OFFBOARDING)
         response = self.post(offboarding_views.cancel, {"operation_id": new_id(), "reason": REASON})
         self.assertEqual(
             (response.status_code, response["Location"]),
-            (302, f"{domains_views.HOME}?saved=offboarding_cancelled"),
+            (302, f"{domains_views.agency_url(self.agency.pk)}?saved=offboarding_cancelled"),
         )
         self.assertEqual(self.state(), Agency.ACTIVE)
 
@@ -494,8 +499,7 @@ class ConsoleTests(OffboardingCase):
             ("offboarding_cancelled", "Offboarding cancelled."),
         ):
             with self.subTest(saved=saved):
-                request = self.request(f"/system-admin/agencies/?saved={saved}")
-                body = domains_views.home(request).content.decode()
+                body = self.agency_page(f"?saved={saved}")
                 self.assertIn(text, body)
 
     def test_refusals_are_shown_on_the_page(self):

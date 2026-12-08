@@ -148,6 +148,7 @@ URL_ROUTE_NAMES = frozenset(
         "system-admin-add",
         "system-admin-deactivate",
         "system-admin-agencies",
+        "system-admin-agency",
         "system-admin-server-mail",
         "system-admin-server-mail-save",
         "system-admin-server-mail-test",

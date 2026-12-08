@@ -1,10 +1,10 @@
 <p>Signed in as {{ administrator.email }}.</p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
-{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>The requested change was refused ({{ error }}).</p></div>{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
 <section class="admin-group" aria-labelledby="console-areas">
   <h2 id="console-areas">Manage</h2>
   <ul class="admin-cards">
-    <li><a href="{% url 'system-admin-agencies' %}" class="admin-card"><span class="admin-card-title">Agencies and domains</span> <span class="admin-card-text">Agencies and their sign-in domains</span></a></li>
+    <li><a href="{% url 'system-admin-agencies' %}" class="admin-card"><span class="admin-card-title">Agencies</span> <span class="admin-card-text">Sign-in domains, administrator recovery, troubleshooting and offboarding</span></a></li>
     <li><a href="{% url 'system-admin-server-mail' %}" class="admin-card"><span class="admin-card-title">Server mail</span> <span class="admin-card-text">The relay host alerts are sent through, and the operator and deputy addresses they reach</span></a></li>
     <li><a href="{% url 'system-admin-troubleshoot' %}" class="admin-card"><span class="admin-card-title">Troubleshooting access</span> <span class="admin-card-text">Open scoped, read-only access to one agency</span></a></li>
     <li><a href="{% url 'system-admin-tickets' %}" class="admin-card"><span class="admin-card-title">Contact tickets</span> <span class="admin-card-text">Messages sent through the website's contact form</span></a></li>
@@ -22,7 +22,7 @@
         <tr>
           <td>{{ entry.email }}</td>
           <td>{% if entry.active %}<span class="pill pill-ok">Active</span>{% else %}<span class="pill pill-neutral">Inactive</span>{% endif %}</td>
-          <td>{% if entry.active %}
+          <td>{% if entry.active and not can_deactivate %}<span class="muted">The last active administrator can't be deactivated.</span>{% elif entry.active %}
             <form class="console-inline-form" method="post" action="{% url 'system-admin-deactivate' entry.id %}">
               {% csrf_token %}
               <input type="hidden" name="operation_id" value="{{ entry.operation_id }}">

@@ -183,6 +183,9 @@ SCRIPT_HARNESSES = {
     "cya/seals/templates/seals/vehicle.js": "cya/seals/tests/vehicle_script_harness.js",
     # Routing has no focused UI suite, so a change here runs the full suite as well (#438).
     "cya/routing/templates/routing/console_copy.js": "cya/routing/tests/console_copy_harness.js",
+    "cya/routing/templates/routing/troubleshoot_scope.js": (
+        "cya/routing/tests/troubleshoot_scope_harness.js"
+    ),
 }
 
 # These scripts are read and executed in Chromium rather than a mock-DOM harness.
