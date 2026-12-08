@@ -475,8 +475,12 @@ def _reads_back(the_plan, password):
     return os.waitstatus_to_exitcode(status) == 0
 
 
-def register_agency(the_plan, name, synthetic):
-    """The routing entry, with the migrations applied in the new database as its TEN-11 record."""
+def register_agency(the_plan, name, synthetic, station_zone):
+    """The routing entry, with the migrations applied in the new database as its TEN-11 record.
+
+    It also carries the organization's time zone (TIME-5, #484), the one the request named or the
+    copied source holds, so the console shows it from here in every state.
+    """
     with use_agency(the_plan.agency_id, the_plan.database_name):
         applied = schema.database_migrations()
     with transaction.atomic(using=ROUTING_ALIAS):
@@ -489,6 +493,7 @@ def register_agency(the_plan, name, synthetic):
             database_name=the_plan.database_name,
             synthetic=synthetic,
             applied_migrations=applied,
+            station_zone=station_zone,
         )
 
 
@@ -545,7 +550,7 @@ def provision(request, *, agency_id=None, stdout=None):
             step = "credentials file"
             write_credentials(the_plan, password, undo)
             step = "routing entry"
-            register_agency(the_plan, name, request.synthetic)
+            register_agency(the_plan, name, request.synthetic, request.time_zone)
         except BaseException as error:
             leftovers = undo.run()
             raise ProvisioningFailed(

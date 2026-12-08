@@ -18,16 +18,34 @@ def repeated_wall_time(local):
     return local.replace(fold=1 - local.fold).utcoffset() != local.utcoffset()
 
 
-@register.filter
-def station_time(value, precision="minutes"):
-    """Format an aware instant in the active station zone, without Django's fold suppression."""
-    if not isinstance(value, datetime) or timezone.is_naive(value):
-        return ""
-    local = value.astimezone(timezone.get_current_timezone())
-    pattern = "%Y-%m-%d %H:%M:%S" if precision == "seconds" else "%Y-%m-%d %H:%M"
+# The forms a page may show (#484): a full date and time, with seconds, the time alone, or the
+# weekday and time. Each one marks the repeated hour.
+PATTERNS = {
+    "minutes": "%Y-%m-%d %H:%M",
+    "seconds": "%Y-%m-%d %H:%M:%S",
+    "time": "%H:%M",
+    "weekday": "%a %H:%M",
+}
+
+
+def local_strftime(local, pattern):
+    """A local datetime in the given pattern, with the zone abbreviation in a repeated hour."""
     if repeated_wall_time(local):
         pattern += " %Z"
     return local.strftime(pattern)
+
+
+def station_strftime(value, pattern):
+    """An aware instant in the active station zone, for text built in Python (#484)."""
+    if not isinstance(value, datetime) or timezone.is_naive(value):
+        return ""
+    return local_strftime(value.astimezone(timezone.get_current_timezone()), pattern)
+
+
+@register.filter
+def station_time(value, precision="minutes"):
+    """Format an aware instant in the active station zone, without Django's fold suppression."""
+    return station_strftime(value, PATTERNS[precision])
 
 
 @register.filter
