@@ -461,6 +461,10 @@ class SystemAdminLifecycleTests(RoutingAuditCleanup, TransactionTestCase):
         last = SystemAdministrator.objects.using(ROUTING_ALIAS).create(
             email="last@system.example.test"
         )
+        # A deactivated administrator doesn't count as another one.
+        SystemAdministrator.objects.using(ROUTING_ALIAS).create(
+            email="former@system.example.test", active=False, deactivated_at=timezone.now()
+        )
         body = admin_views.home(self.console(last)).content.decode()
         self.assertNotIn(f"/system-admin/administrators/{last.pk}/deactivate/", body)
         self.assertIn("The last active administrator can't be deactivated.", body)
