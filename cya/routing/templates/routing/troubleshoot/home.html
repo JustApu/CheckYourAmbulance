@@ -34,37 +34,48 @@ the latest, and also ends when you sign out. The agency's administrators see who
 <form class="admin-form" method="post" action="{% url 'system-admin-troubleshoot-open' %}">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  {% if chosen_agency %}
+  <p>Agency: <strong>{{ chosen_agency.name }}</strong> <a href="{% url 'system-admin-troubleshoot' %}">Choose another agency</a></p>
+  <input type="hidden" name="agency_id" value="{{ chosen_agency.id }}">
+  {% else %}
   <p><label for="troubleshoot-agency">Agency</label>
   <select id="troubleshoot-agency" name="agency_id" required>
     {% for agency in agencies %}
-      <option value="{{ agency.id }}"{% if form.agency_id == agency.id|stringformat:"s" %} selected{% endif %}>{{ agency.name }}</option>
+      <option value="{{ agency.id }}">{{ agency.name }}</option>
     {% endfor %}
   </select></p>
+  {% endif %}
   <fieldset>
     <legend>What to look at</legend>
-    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if form.scope_kind != "VEHICLES" and form.scope_kind != "USER" and form.scope_kind != "VIEW_AS" %} checked{% endif %}> The agency&#39;s configuration</label>
-    <label><input type="radio" name="scope_kind" value="VEHICLES"{% if form.scope_kind == "VEHICLES" %} checked{% endif %}> Named vehicles</label>
-    <label><input type="radio" name="scope_kind" value="USER"{% if form.scope_kind == "USER" %} checked{% endif %}> One user&#39;s account</label>
-    <label><input type="radio" name="scope_kind" value="VIEW_AS"{% if form.scope_kind == "VIEW_AS" %} checked{% endif %}> View the application as one user</label>
+    <label><input type="radio" name="scope_kind" value="CONFIGURATION"{% if scope_kind != "VEHICLES" and scope_kind != "USER" and scope_kind != "VIEW_AS" %} checked{% endif %}> The agency&#39;s configuration</label>
+    <label><input type="radio" name="scope_kind" value="VEHICLES"{% if scope_kind == "VEHICLES" %} checked{% endif %}> Named vehicles</label>
+    <label><input type="radio" name="scope_kind" value="USER"{% if scope_kind == "USER" %} checked{% endif %}> One user&#39;s account</label>
+    <label><input type="radio" name="scope_kind" value="VIEW_AS"{% if scope_kind == "VIEW_AS" %} checked{% endif %}> View the application as one user</label>
   </fieldset>
+  {% comment %}Each block names the scopes it is for (#469). Without script every block shows; the script shows only the chosen scope's and disables the rest, so their fields are not sent.{% endcomment %}
+  <div data-scopes="VEHICLES">
   <p><label for="troubleshoot-vehicles">Vehicle numbers or VINs, for named vehicles</label>
-  <span id="troubleshoot-vehicles-help">Up to {{ max_vehicles }} vehicles, each by its exact number or VIN, one per line or separated by commas.</span>
+  <span id="troubleshoot-vehicles-help">Up to {{ max_vehicles }} vehicles, each by its exact number or VIN, one per line or separated by commas. Each must match exactly one vehicle in that agency, or nothing opens.</span>
   <textarea id="troubleshoot-vehicles" name="vehicles" rows="3" aria-describedby="troubleshoot-vehicles-help">{{ form.vehicles }}</textarea></p>
-  <p><label for="troubleshoot-user">Email, for one user&#39;s account</label>
-  <input id="troubleshoot-user" name="user_email" type="email" maxlength="254" autocomplete="off" value="{{ form.user_email }}"></p>
-  <p><label for="troubleshoot-target">Email, for viewing as one user</label>
-  <span id="troubleshoot-target-help">The one active user of that agency with this exact email, holding at least one role. You see
-  the application as they do, read-only, and can change nothing. Text people typed, such as deficiency
-  descriptions and notes, is shown as they see it and may contain personal or patient information entered
-  by mistake: do not copy it out of the application. The email is not kept.</span>
-  <input id="troubleshoot-target" name="target_email" type="email" maxlength="254" autocomplete="off" aria-describedby="troubleshoot-target-help" value="{{ form.target_email }}"></p>
-  <p>Each vehicle or the email must match exactly one record in that agency, or nothing opens. A refused
-  attempt is still recorded, with its reason, and shown to the agency&#39;s administrators.</p>
+  </div>
+  <div data-scopes="USER VIEW_AS">
+  <p><label for="troubleshoot-email">Email of the user</label>
+  <span id="troubleshoot-email-help">For one user&#39;s account or for viewing as one user. It must match exactly one active user of that agency, or nothing opens.</span>
+  <input id="troubleshoot-email" name="email" type="email" maxlength="254" autocomplete="off" aria-describedby="troubleshoot-email-help" value="{{ form.email }}"></p>
+  </div>
+  <div data-scopes="VIEW_AS">
+  <p id="troubleshoot-view-as-warning">Viewing as a user: they must hold at least one role. You see the application as they do,
+  read-only, and can change nothing. Text people typed, such as deficiency descriptions and notes, is shown
+  as they see it and may contain personal or patient information entered by mistake: do not copy it out of
+  the application. The email is not kept.</p>
+  </div>
+  <p>A refused attempt is still recorded, with its reason, and shown to the agency&#39;s administrators.</p>
   <p><label for="troubleshoot-reason">Reason</label>
   <span id="troubleshoot-reason-help">{{ reason_min }} to {{ reason_max }} characters. Do not enter patient information.</span>
   <textarea id="troubleshoot-reason" name="reason" minlength="{{ reason_min }}" maxlength="{{ reason_max }}" required aria-describedby="troubleshoot-reason-help">{{ form.reason }}</textarea></p>
   <button type="submit" class="button primary">Open access</button>
 </form>
+<script>{% include "routing/troubleshoot_scope.js" %}</script>
 {% else %}
 {% include "shell/empty_state.html" with message="No active agencies." %}
 {% endif %}

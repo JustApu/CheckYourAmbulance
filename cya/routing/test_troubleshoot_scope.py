@@ -313,6 +313,27 @@ class OpenByNameTests(ScopeCase):
         self.assertNotContains(page, str(self.users[1].pk))
         self.assertNotContains(page, "Crew 1")
 
+    def test_the_form_asks_each_scope_only_for_its_own_fields(self):
+        # #469: each block names its scopes; the script shows only the chosen one's.
+        page = self.client.get(PREFIX).content.decode()
+        self.assertEqual(page.count('name="email"'), 1)
+        self.assertNotIn("user_email", page)
+        self.assertNotIn("target_email", page)
+        self.assertIn('<div data-scopes="VEHICLES">', page)
+        self.assertIn('<div data-scopes="USER VIEW_AS">', page)
+        vehicles = page.index('<div data-scopes="VEHICLES">')
+        view_as = page.index('<div data-scopes="VIEW_AS">')
+        self.assertGreater(page.index('name="vehicles"'), vehicles)
+        self.assertLess(
+            page.index('name="vehicles"'), page.index('<div data-scopes="USER VIEW_AS">')
+        )
+        self.assertGreater(page.index("patient information entered by mistake"), view_as)
+        self.assertIn('querySelectorAll("[data-scopes]")', page)
+
+    def test_one_email_field_serves_a_user_account_scope(self):
+        response = self.post_open("USER", email="CREW1@example.test", user_email="x@example.test")
+        self.assertEqual(response.status_code, 302)
+
     def test_vehicles_named_by_exact_number_open_with_their_ids(self):
         response = self.post_open("VEHICLES", vehicles="M0," + chr(10) + " m1 ")
         self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
@@ -337,7 +358,7 @@ class OpenByNameTests(ScopeCase):
         self.assertEqual(event.reason_code, troubleshoot.SCOPE_NOT_FOUND)
 
     def test_a_user_named_by_exact_email_opens_with_their_id(self):
-        response = self.post_open("USER", user_email="CREW1@example.test")
+        response = self.post_open("USER", email="CREW1@example.test")
         self.assertRedirects(response, PREFIX, fetch_redirect_response=False)
         access = TroubleshootAccess.objects.using(ROUTING_ALIAS).get()
         self.assertEqual(access.scope_ids, [str(self.users[1].pk)])
@@ -346,7 +367,7 @@ class OpenByNameTests(ScopeCase):
         operation_id = new_id()
         for _attempt in range(2):  # a resubmitted form is a second recorded attempt
             response = self.post_open(
-                "USER", operation_id=operation_id, user_email="nobody@example.test"
+                "USER", operation_id=operation_id, email="nobody@example.test"
             )
             self.assertEqual(response.status_code, 409)
             self.assertContains(response, "the attempt was recorded", status_code=409)
@@ -398,7 +419,7 @@ class OpenByNameTests(ScopeCase):
     def test_a_reused_form_id_with_different_names_records_each_attempt(self):
         operation_id = new_id()
         for email in ("nobody@example.test", "someone@example.test", "nobody@example.test"):
-            response = self.post_open("USER", operation_id=operation_id, user_email=email)
+            response = self.post_open("USER", operation_id=operation_id, email=email)
             self.assertEqual(response.status_code, 409)
         denied = self.opened("DENIED")
         # Every attempt is its own event, a repeat of the first included.
@@ -454,8 +475,8 @@ class OpenByNameTests(ScopeCase):
             ("VEHICLES", {"vehicles": ""}),
             ("VEHICLES", {"vehicles": many}),
             ("VEHICLES", {"vehicles": "M" * 51}),
-            ("USER", {"user_email": ""}),
-            ("USER", {"user_email": "not-an-email"}),
+            ("USER", {"email": ""}),
+            ("USER", {"email": "not-an-email"}),
         ):
             with self.subTest(kind=kind, fields=fields):
                 self.assertEqual(self.post_open(kind, **fields).status_code, 409)
@@ -463,13 +484,13 @@ class OpenByNameTests(ScopeCase):
 
     def test_names_are_not_resolved_while_access_is_open(self):
         self.open("CONFIGURATION")
-        response = self.post_open("USER", user_email="crew0@example.test")
+        response = self.post_open("USER", email="crew0@example.test")
         self.assertContains(response, "already have open access", status_code=409)
         self.assertFalse(self.opened("DENIED"))
 
     def test_no_name_ever_appears_in_a_url(self):
         responses = [
-            self.post_open("USER", user_email="crew0@example.test"),
+            self.post_open("USER", email="crew0@example.test"),
             self.post_open("VEHICLES", vehicles="M0"),
         ]
         for response in responses:

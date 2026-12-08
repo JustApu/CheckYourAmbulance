@@ -140,13 +140,18 @@ def _render(request, *, error="", status=200, form=None):
         correlation_id = new_id()
         _log_failure("troubleshooting page unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
+    form = form or {}
+    # An agency already chosen (from its console page, #469) is shown by name, not as a list.
+    chosen = next((a for a in agencies if str(a.pk) == form.get("agency_id")), None)
     body = render_to_string(
         "routing/troubleshoot/home.html",
         {
             "access": access,
             "agency_name": agency_name,
             "agencies": agencies,
-            "form": form or {},
+            "chosen_agency": chosen,
+            "form": form,
+            "scope_kind": form.get("scope_kind") or TroubleshootAccess.CONFIGURATION,
             "error": REFUSALS.get(error, error),
             "operation_id": new_id(),
             "max_hours": TROUBLESHOOT_MAX_HOURS,
@@ -186,7 +191,7 @@ def _named(form):
             raise troubleshoot.TroubleshootRefused("invalid_scope_ids")
         return numbers
     if form["scope_kind"] == TroubleshootAccess.USER:
-        email = form["user_email"].strip()
+        email = form["email"].strip()
         if not 3 <= len(email) <= 254 or "@" not in email:
             raise troubleshoot.TroubleshootRefused("invalid_scope_ids")
         return [email]
@@ -211,7 +216,7 @@ def _open_view_as(administrator_id, form, operation_id):
     reused) is recorded by refuse_open with the agency, the reason and the code, never the email.
     The target is read through the read-only agency connection.
     """
-    email = form["target_email"].strip()
+    email = form["email"].strip()
     if not 3 <= len(email) <= 254 or "@" not in email:
         raise troubleshoot.TroubleshootRefused("invalid_target_email")
     troubleshoot.normalize_reason(form["reason"])
@@ -281,8 +286,8 @@ def open_access(request):
         "scope_kind": request.POST.get("scope_kind", ""),
         "reason": request.POST.get("reason", ""),
         "vehicles": request.POST.get("vehicles", ""),
-        "user_email": request.POST.get("user_email", ""),
-        "target_email": request.POST.get("target_email", ""),
+        # One email field serves both user scopes (#469); it is read only for them.
+        "email": request.POST.get("email", ""),
     }
     if not _canonical_uuid(operation_id):
         return _render(request, error="invalid_operation", status=400, form=form)

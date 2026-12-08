@@ -497,7 +497,10 @@ retirement waits for it (or for an owner-approved audited procedure). The steps:
 ### Troubleshooting access (SPEC TEN-8, TEN-9, issue #369)
 
 A system administrator reads one agency's data only through troubleshooting access, from
-`/system-admin/troubleshoot/`. Opening it needs:
+`/system-admin/troubleshoot/` or from the agency's console page, which opens the form with that
+agency chosen (only its id is in the address). The form asks only for what the chosen scope
+needs: vehicles for named vehicles, the user's email for one user's account or view-as, and the
+reason for every scope. Opening it needs:
 - one active agency;
 - a scope:
   - the agency's configuration;
