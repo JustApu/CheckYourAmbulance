@@ -607,6 +607,20 @@ function generic(kind) {
     assert.equal(missingHelper.elements.items.children.length, 1, "missing shared formatter hid the checklist row");
   }
   {
+    // Out-of-date browser rules (TIME-6, #482): no time, no reload advice, and no second warning
+    // here; the shared script warns once itself.
+    const run = checklist(), item = () => run.elements.items.children[0], errors = [];
+    run.window.console = {error: (message) => errors.push(message)};
+    run.window.CyaTimezones.formatUtc = () => {
+      const error = new Error("synthetic rules out of step"); error.outOfStep = true; throw error;
+    };
+    run.context.testUI.setRows([row]); run.context.testUI.render();
+    const text = findClass(item(), "last-check").textContent;
+    assert(text.includes("(time can't be shown in this browser)"), text);
+    assert(!text.includes("reload"), text);
+    assert.deepEqual(errors, []);
+  }
+  {
     // Issue 104: window status, latest recorded result and deficiency lifecycle remain separate.
     const run = checklist(), item = () => run.elements.items.children[0];
     const dueFail = {...row, obligation_state: "DUE", obligation_outcome: null, item_attention: "ATTENTION",
