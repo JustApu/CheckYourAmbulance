@@ -3,7 +3,8 @@
   {% if state == "INVALIDATED" %}<p id="paper-invalidated" class="notice"><strong>This paper entry was invalidated.</strong> Its records stay in history but no longer count, and nothing more can be copied under it. If the sheet still needs entering, start a new paper entry from the vehicle page.</p>{% endif %}
   <dl class="paper-facts">
     <dt>Time on the sheet</dt>
-    <dd>{{ paper_written }}; saved as {{ paper.performed_at|station_time }}.{% if paper_note %} {{ paper_note }}{% endif %}</dd>
+    {% comment %}Only a time a clock change moved (the note says how) is saved as something other than what is written (#477).{% endcomment %}
+    <dd>{{ paper_written }}{% if paper_note %}; saved as {{ paper.performed_at|station_time }}. {{ paper_note }}{% else %}.{% endif %}</dd>
     <dt>Performed by</dt>
     <dd id="paper-performers"></dd>
     <dt>Entered by</dt>

@@ -7,14 +7,19 @@ behavior is exercised by paper_entry_script_harness.js and workflow_script_harne
 
 import json
 import re
-from datetime import date, time
+from datetime import UTC, date, datetime, time
+from types import SimpleNamespace
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
-from django.test import override_settings
+from django.template.loader import render_to_string
+from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
 
 from cya.authorization.commands import change_role
 from cya.checklists.tests.support import ids
 from cya.checks.commands import record_check
+from cya.inspections.paper_views import RESOLUTION_NOTES
 from cya.paper.commands import record_paper_entry_batch
 from cya.paper.invalidation import invalidate_paper_entry_batch
 from cya.paper.tests.support import ZONE, PaperCheckCase
@@ -221,10 +226,9 @@ class PaperScreenTests(PaperUiCase):
         self.assertIn("Seal records from this sheet", page)
         self.assertNotIn(f"/inspection/vehicles/{self.vehicle.pk}/seals/", page)
         self.assertIn("Paper entry", page)
-        self.assertIn(
-            "2026-06-02 06:15; saved as 2026-06-02 06:15.",
-            page,
-        )
+        # An ordinary time is shown once, as written (#477); "saved as" is only for a moved time.
+        self.assertIn("<dd>2026-06-02 06:15.</dd>", page)
+        self.assertNotIn("06:15; saved as", page)
         self.assertIn(f"Version ID {self.version}", page)
         self.assertIn("You are recorded as the person entering these records", page)
         self.assertIn("are not listed, because no kit version was named for them", page)
@@ -316,3 +320,47 @@ class PaperChecklistApiTests(PaperUiCase):
             f"/api/v1/vehicles/{self.vehicles[1].pk}/checklist?paper_entry_batch_id={batch_id}"
         )
         self.assertEqual(other.status_code, 404, "another vehicle's read cannot name the batch")
+
+
+class PaperBannerTimeTests(SimpleTestCase):
+    """The banner's sheet time (#477): shown once as written, and "saved as" only for a moved one."""
+
+    def banner(self, written, performed_at, resolution):
+        paper = SimpleNamespace(
+            performed_at=performed_at,
+            template_label="Daily",
+            revision=1,
+            checklist_version_id=uuid4(),
+            kit_versions=[],
+            unprinted_kit_labels=[],
+        )
+        with timezone.override(ZoneInfo("America/New_York")):
+            return render_to_string(
+                "inspections/paper_banner.html",
+                {
+                    "paper": paper,
+                    "paper_written": written,
+                    "paper_note": RESOLUTION_NOTES[resolution],
+                    "state": "OPEN",
+                    "vehicle": SimpleNamespace(pk=uuid4()),
+                },
+            )
+
+    def test_an_exact_time_is_shown_once(self):
+        page = self.banner("2026-06-02 06:15", datetime(2026, 6, 2, 10, 15, tzinfo=UTC), "EXACT")
+        self.assertIn("<dd>2026-06-02 06:15.</dd>", page)
+        self.assertNotIn("saved as", page)
+
+    def test_a_time_the_clocks_skipped_shows_what_it_was_saved_as(self):
+        # 02:30 did not exist on 2026-03-08 in New York; the first valid time is 03:00 EDT.
+        page = self.banner(
+            "2026-03-08 02:30", datetime(2026, 3, 8, 7, 0, tzinfo=UTC), "GAP_FORWARD"
+        )
+        self.assertIn("2026-03-08 02:30; saved as 2026-03-08 03:00. That time did not exist", page)
+
+    def test_a_repeated_time_shows_which_of_the_two_was_saved(self):
+        # 01:30 happened twice on 2026-11-01 in New York; the first (EDT) was used.
+        page = self.banner(
+            "2026-11-01 01:30", datetime(2026, 11, 1, 5, 30, tzinfo=UTC), "AMBIGUOUS_FIRST"
+        )
+        self.assertIn("2026-11-01 01:30; saved as 2026-11-01 01:30 EDT. That time happened", page)
