@@ -103,7 +103,9 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
         agency = (
             Agency.objects.using(ROUTING_ALIAS)
             .filter(pk=agency_id)
-            .only("id", "name", "state")
+            # The zone is read here too, so a routing failure is caught below rather than by
+            # a later deferred-field query outside this try (Codex, PR #490).
+            .only("id", "name", "state", "station_zone")
             .first()
         )
         if agency is None:
