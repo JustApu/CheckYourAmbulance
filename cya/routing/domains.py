@@ -294,10 +294,29 @@ def remove_domain(domain_id, *, actor_id, operation_id):
             ):
                 return None
             raise DomainChangeRefused("operation_id_conflict")
+        owner = (
+            AgencyDomain.objects.using(ROUTING_ALIAS)
+            .filter(pk=domain_id)
+            .values_list("agency_id", flat=True)
+            .first()
+        )
+        if owner is None:
+            raise DomainChangeRefused("domain_not_found")
+        # A closed agency is read-only and keeps its domains (issue #468). Lock the agency
+        # before the domain, as verification does, so a closure can't race the removal.
+        agency = (
+            Agency.objects.using(ROUTING_ALIAS)
+            .select_for_update()
+            .filter(pk=owner)
+            .exclude(state=Agency.CLOSED)
+            .first()
+        )
+        if agency is None:
+            raise DomainChangeRefused("agency_closed")
         row = (
             AgencyDomain.objects.using(ROUTING_ALIAS)
             .select_for_update()
-            .filter(pk=domain_id)
+            .filter(pk=domain_id, agency_id=agency.pk)
             .first()
         )
         if row is None:
