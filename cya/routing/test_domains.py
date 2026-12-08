@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest import mock
 
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.test import RequestFactory, TransactionTestCase
@@ -471,6 +472,37 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(
             response["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_removed"
         )
+
+    def test_a_replayed_removal_returns_to_the_agency_list(self):
+        self.add_domain()
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        operation_id = new_id()
+        path = f"/system-admin/agencies/domains/{row.pk}/remove/"
+        first = domains_views.remove(
+            self.request(path, {"operation_id": operation_id}), str(row.pk)
+        )
+        again = domains_views.remove(
+            self.request(path, {"operation_id": operation_id}), str(row.pk)
+        )
+        self.assertEqual(
+            first["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_removed"
+        )
+        self.assertEqual(again["Location"], "/system-admin/agencies/?saved=domain_removed")
+
+    def test_verifying_a_domain_returns_to_its_own_agency_page(self):
+        self.add_domain()
+        row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
+        other = make_agency()
+        path = f"/system-admin/agencies/domains/{row.pk}/verify/"
+        with mock.patch.object(domains, "verify_domain") as verify:
+            response = domains_views.verify(
+                self.request(path, {"operation_id": new_id()}), str(row.pk)
+            )
+        verify.assert_called_once()
+        self.assertEqual(
+            response["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_verified"
+        )
+        self.assertNotIn(str(other.pk), response["Location"])
 
     def test_troubleshooting_preselects_only_a_valid_agency_id_from_the_address(self):
         from cya.routing import troubleshoot_views
