@@ -97,7 +97,7 @@ def station_time_labels(text):
 
 
 DATE_FILTER = re.compile(r"""\|date:(['"])(.*?)\1""")
-UTC_FILTER = re.compile(r"""\|utc(?!\|date:(['"])c\1)""")
+UTC_FILTER = re.compile(r"""\|utc\b(?!\|date:(['"])c\1)""")
 UTC_TEXT = re.compile(r"\bUTC\b")
 # Date formats an agency page may use besides 'c' (machine-readable). Each one shows a local value:
 # input prefills in the agency's zone, a date without a time, and the view-as end time.
@@ -111,6 +111,10 @@ LOCAL_DATE_FORMATS = {
 
 # A formatted instant in a Python string followed by a UTC label, as in "{at:%H:%M} UTC".
 PYTHON_UTC_LABEL = re.compile(r"\}\s?UTC\b")
+# A machine-readable datetime attribute, and the two forms that always give UTC (TIME-6): Django
+# renders an aware value, and anything |date formats, in the active zone (Codex review of #479).
+DATETIME_ATTR = re.compile(r'datetime="([^"]*)"')
+UTC_ATTR_VALUE = re.compile(r"\{\{ [\w.]+(\|utc_iso|\|utc\|date:'c') \}\}")
 
 
 def agency_sources():
@@ -156,11 +160,32 @@ class AgencyLocalTimeTests(SimpleTestCase):
                     found.append(f"{path.relative_to(root).as_posix()}:{number}")
         self.assertEqual(found, [], "format the instant with station_time, without a UTC label")
 
+    def test_machine_readable_datetime_attributes_stay_utc(self):
+        found = []
+        for name, text in agency_sources():
+            for match in DATETIME_ATTR.finditer(text):
+                if not UTC_ATTR_VALUE.fullmatch(match.group(1)):
+                    found.append(f"{name}: {match.group(0)}")
+        self.assertEqual(found, [], "render a datetime attribute with |utc_iso")
+
+    def test_utc_iso_gives_utc_whatever_the_active_zone(self):
+        at = datetime(2026, 6, 2, 10, 15, tzinfo=UTC)
+        page = Template("{% load station_time %}{{ at|utc_iso }} {{ at|date:'c' }} {{ x|utc_iso }}")
+        with timezone.override(ZoneInfo("America/New_York")):
+            out = page.render(Context({"at": at, "x": datetime(2026, 6, 2, 10, 15)}))
+        # |date:'c' alone would give the agency's offset; |utc_iso gives UTC, and nothing when naive.
+        self.assertEqual(out, "2026-06-02T10:15:00+00:00 2026-06-02T06:15:00-04:00 ")
+
     def test_the_checks_catch_each_form(self):
+        self.assertIsNone(UTC_ATTR_VALUE.fullmatch("{{ row.at|date:'c' }}"))
+        self.assertIsNone(UTC_ATTR_VALUE.fullmatch("{{ row.at.isoformat }}"))
+        self.assertIsNotNone(UTC_ATTR_VALUE.fullmatch("{{ row.at|utc_iso }}"))
+        self.assertIsNotNone(UTC_ATTR_VALUE.fullmatch("{{ banner.ends_at|utc|date:'c' }}"))
         self.assertIsNotNone(PYTHON_UTC_LABEL.search('f"(effective {at:%Y-%m-%d %H:%M} UTC)"'))
         self.assertIsNone(PYTHON_UTC_LABEL.search("at.astimezone(UTC)"))
         self.assertEqual(DATE_FILTER.search('{{ at|date:"Y-m-d H:i" }}').group(2), "Y-m-d H:i")
         self.assertIsNone(UTC_FILTER.search("{{ at|utc|date:'c' }}"))
+        self.assertIsNone(UTC_FILTER.search("{{ at|utc_iso }}"))
         self.assertIsNotNone(UTC_FILTER.search('{{ at|utc|date:"Y-m-d H:i" }}'))
         self.assertIsNotNone(UTC_TEXT.search("saved as 10:15 UTC."))
 
