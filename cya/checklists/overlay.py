@@ -364,9 +364,7 @@ def _requirement_owners(definition_ids):
                 item_def_id__in=missing
             ).values_list("item_def_id", "requirement_id")
         ]
-        published_cache.remember_for_resolution(
-            published_cache.item_requirement_map, found
-        )
+        published_cache.remember_for_resolution(published_cache.item_requirement_map, found)
         owner.update(
             (definition_id, requirement) for definition_id, requirement in found if requirement
         )
@@ -411,9 +409,7 @@ def _requirement_version_contents(version_ids):
                 expiration_tracked=row[9],
             )
             found.append((content.version_id, content))
-        published_cache.remember_for_resolution(
-            published_cache.requirement_versions, found
-        )
+        published_cache.remember_for_resolution(published_cache.requirement_versions, found)
         contents.update(found)
     return contents
 

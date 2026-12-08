@@ -38,11 +38,10 @@ from cya.checklists.models import (
 )
 from cya.checklists.tests.support import ids as command_ids
 from cya.checks.commands import record_check
-from cya.deficiencies.models import DeficiencyCategory
+from cya.deficiencies.commands import record_correction, start_work
+from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
 from cya.inspections.commands import open_or_join_session
-from cya.live_updates.groups import vehicle_group, view_as_group
-from cya.live_updates.routing import websocket_urlpatterns
 from cya.kits.commands import add_kit_instance
 from cya.kits.definitions import (
     create_kit_definition,
@@ -50,6 +49,9 @@ from cya.kits.definitions import (
     save_kit_definition_draft,
 )
 from cya.kits.models import KitDefinitionItem
+from cya.kits.sealable import designate_kit_sealable
+from cya.live_updates.groups import vehicle_group, view_as_group
+from cya.live_updates.routing import websocket_urlpatterns
 from cya.paper.commands import record_paper_entry_batch
 from cya.routing import troubleshoot
 from cya.routing.context import ROUTING_ALIAS
@@ -80,8 +82,6 @@ ROUTE_PARAMS = {
     "name": "favicon.svg",
 }
 ROUTE_QUERY = {
-    "api-deficiency-assignment": {"as_of": "2026-12-05T12:00:00Z"},
-    "api-deficiency-dependency": {"as_of": "2026-12-05T12:00:00Z"},
     "api-deficiency-suggestions": {"vehicle_id": UUID},
     "inspection-paper-entry-new": {"template": UUID},
 }
@@ -171,6 +171,8 @@ def _route_path(name, pattern, route_values=None):
         query["template"] = route_values.get("template_id", query["template"])
     if name == "api-deficiency-suggestions":
         query["vehicle_id"] = route_values.get("vehicle_id", query["vehicle_id"])
+    if name in {"api-deficiency-assignment", "api-deficiency-dependency"}:
+        query["as_of"] = route_values["as_of"]
     if query:
         path += "?" + urlencode(query)
     return path
@@ -554,6 +556,11 @@ class ReadableRouteViewAsTests(ScopeCase):
             definition_id=kit_definition_id,
             **context(admin_id),
         ).body["kit_id"]
+        designate_kit_sealable(
+            kit_id=kit_instance_id,
+            sealable=True,
+            **context(str(self.targets["SUPERVISOR"][1].pk)),
+        )
 
         template_id = create_vehicle_checklist(
             vehicle_id=vehicle_id,
@@ -613,6 +620,29 @@ class ReadableRouteViewAsTests(ScopeCase):
             },
             **context(crew_id),
         ).body["deficiency_ids"][0]
+        last_event_id = str(
+            DeficiencyEvent.objects.filter(deficiency_id=deficiency_id)
+            .order_by("-sequence")
+            .values_list("pk", flat=True)
+            .first()
+        )
+        supervisor_id = str(self.targets["SUPERVISOR"][1].pk)
+        start_work(
+            deficiency_id=str(deficiency_id),
+            expected_event_id=last_event_id,
+            **context(supervisor_id),
+        )
+        last_event_id = str(
+            DeficiencyEvent.objects.filter(deficiency_id=deficiency_id)
+            .order_by("-sequence")
+            .values_list("pk", flat=True)
+            .first()
+        )
+        record_correction(
+            deficiency_id=str(deficiency_id),
+            expected_event_id=last_event_id,
+            **context(crew_id),
+        )
 
         session_id = open_or_join_session(
             vehicle_id=vehicle_id,
@@ -643,6 +673,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "batch_id": str(batch_id),
             "deficiency_id": str(deficiency_id),
             "subject_id": str(kit_instance_id),
+            "as_of": timezone.now().isoformat(),
         }
 
     def _enable_view_as(self, client, user):
