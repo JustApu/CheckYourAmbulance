@@ -9,6 +9,8 @@ not join answers exactly like one that does not exist.
 
 import logging
 from datetime import timedelta
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError
 from django.db.models import F, OuterRef, Subquery
@@ -356,6 +358,24 @@ def _paper_entries(user, vehicle, instant):
     ]
 
 
+def _older_search_url(user, vehicle, instant):
+    """Inspection search for the user's own sessions on this vehicle (issue #448).
+
+    The range is the longest search allows, ending today in station time, so it reaches the
+    sessions the vehicle page leaves out; the search page can move it further back.
+    """
+    from cya.inspections.search_views import MAX_SPAN_DAYS  # imports this module
+
+    today = instant.astimezone(ZoneInfo(user.organization.station_zone)).date()
+    query = {
+        "who": "mine",
+        "vehicle": str(vehicle.pk),
+        "from": (today - timedelta(days=MAX_SPAN_DAYS - 1)).isoformat(),
+        "to": today.isoformat(),
+    }
+    return f"{reverse('inspection-search')}?{urlencode(query)}"
+
+
 @never_cache
 @require_GET
 def vehicle(request, vehicle_id):
@@ -375,6 +395,7 @@ def vehicle(request, vehicle_id):
         "checklists": _checklists(templates, sessions),
         "sessions": sessions,
         "older_sessions": older_sessions,
+        "older_search_url": _older_search_url(user, found, now) if older_sessions else None,
         "recent_session_days": RECENT_SESSION_DAYS,
         "can_paper": can_paper,
         "paper_batches": paper_batches,
