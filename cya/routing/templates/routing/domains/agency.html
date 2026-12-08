@@ -34,9 +34,9 @@
     <h3 id="txt-heading-{{ domain.id }}">Add this TXT record for {{ domain.domain }}</h3>
     <dl>
       <dt>Name</dt>
-      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden aria-label="Copy the name">Copy</button></dd>
+      <dd><code id="txt-name-{{ domain.id }}">_cya-verify.{{ domain.domain }}</code> <button type="button" class="button copy-button" data-copy="txt-name-{{ domain.id }}" hidden aria-label="Copy the name for {{ domain.domain }}">Copy</button></dd>
       <dt>Value</dt>
-      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden aria-label="Copy the value">Copy</button></dd>
+      <dd><code id="txt-value-{{ domain.id }}">cya-verification={{ domain.verification_token }}</code> <button type="button" class="button copy-button" data-copy="txt-value-{{ domain.id }}" hidden aria-label="Copy the value for {{ domain.domain }}">Copy</button></dd>
     </dl>
     <p class="muted">Some DNS providers add the domain to the name for you. If yours does, enter only <code>_cya-verify</code> as the name.</p>
     <form method="post" action="{% url 'system-admin-domain-verify' domain.id %}">
