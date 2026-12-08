@@ -64,7 +64,7 @@ class ViewAsCase(ScopeCase):
                 "agency_id": TEST_AGENCY_ID,
                 "scope_kind": "VIEW_AS",
                 "reason": REASON,
-                "target_email": email,
+                "email": email,
                 **fields,
             },
         )
@@ -218,15 +218,13 @@ class ViewAsOpenTests(ViewAsCase):
     def test_a_malformed_form_or_unknown_agency_reads_and_records_nothing(self):
         before = self.writes()
         for fields in (
-            {"target_email": "not-an-email"},
+            {"email": "not-an-email"},
             {"reason": "short"},
             {"agency_id": new_id()},
             {"agency_id": "not-a-uuid"},
         ):
             with self.subTest(fields=fields):
-                response = self.post_view_as(
-                    fields.pop("target_email", "crew0@example.test"), **fields
-                )
+                response = self.post_view_as(fields.pop("email", "crew0@example.test"), **fields)
                 self.assertEqual(response.status_code, 409)
         self.assertEqual(self.writes(), before)
 
