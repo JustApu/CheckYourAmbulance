@@ -109,6 +109,10 @@ LOCAL_DATE_FORMATS = {
 }
 
 
+# A formatted instant in a Python string followed by a UTC label, as in "{at:%H:%M} UTC".
+PYTHON_UTC_LABEL = re.compile(r"\}\s?UTC\b")
+
+
 def agency_sources():
     """Every template and script agency users see: all apps' templates but the console's."""
     root = pathlib.Path(__file__).resolve().parents[1]
@@ -137,7 +141,24 @@ class AgencyLocalTimeTests(SimpleTestCase):
                 found += [f"{name}: UTC" for _ in UTC_TEXT.finditer(text)]
         self.assertEqual(found, [])
 
+    def test_no_agency_message_built_in_python_labels_a_time_utc(self):
+        # Refusals and import errors are built in Python and shown on agency pages (#477).
+        root = pathlib.Path(__file__).resolve().parents[1]
+        found = []
+        for path in sorted(root.glob("*/**/*.py")):
+            parts = set(path.relative_to(root).parts)
+            if parts & {"routing", "tests", "testing", "migrations", "management"}:
+                continue
+            if path.name.startswith("test_"):
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if PYTHON_UTC_LABEL.search(line):
+                    found.append(f"{path.relative_to(root).as_posix()}:{number}")
+        self.assertEqual(found, [], "format the instant with station_time, without a UTC label")
+
     def test_the_checks_catch_each_form(self):
+        self.assertIsNotNone(PYTHON_UTC_LABEL.search('f"(effective {at:%Y-%m-%d %H:%M} UTC)"'))
+        self.assertIsNone(PYTHON_UTC_LABEL.search("at.astimezone(UTC)"))
         self.assertEqual(DATE_FILTER.search('{{ at|date:"Y-m-d H:i" }}').group(2), "Y-m-d H:i")
         self.assertIsNone(UTC_FILTER.search("{{ at|utc|date:'c' }}"))
         self.assertIsNotNone(UTC_FILTER.search('{{ at|utc|date:"Y-m-d H:i" }}'))

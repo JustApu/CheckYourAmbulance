@@ -317,7 +317,8 @@ local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-z
 ```
 
 Then run the same command without `--dry-run`. It prints the agency id, database and runtime
-account.
+account. A synthetic test agency takes `--synthetic`, and its name must start with
+"Synthetic test agency"; a production agency's name must not.
 
 Choose `--time-zone` carefully: it is the agency's IANA zone (SPEC TIME-5, issue #477), and every
 page its users see shows times in it (TIME-6). Neither the console nor the agency's Administrators can
@@ -331,9 +332,9 @@ Obligations already generated within the 48-hour horizon (TIME-1) were computed 
 force when they were generated. After an update that changes the rules of an agency's zone, run
 `generate_obligations` for that agency; it revisits the due instants in its window
 ([obligation generation](obligation-generation.md)). Proving that this replaces the old instants
-after a rule change is part of issue #482; until then, check the agency's due times by hand. Browsers convert times on agency pages with their own
-copy of the rules; server-rendered pages are authoritative. A synthetic test agency takes `--synthetic`, and its name must start with
-"Synthetic test agency"; a production agency's name must not.
+after a rule change is part of issue #482; until then, check the agency's due times by hand.
+Browsers convert times on agency pages with their own copy of the rules; server-rendered pages are
+authoritative.
 
 **Setting up an agency is two steps** ([issue #49](https://github.com/JustApu/CheckYourAmbulance/issues/49)).
 Provisioning alone lets no one in: an agency user can sign in only with a Google Workspace domain
