@@ -73,11 +73,10 @@
     } catch (_error) {
       if (!timezoneDisplayWarningLogged && window.console && typeof window.console.error === "function") {
         timezoneDisplayWarningLogged = true;
-        window.console.error("Agency time zone display is unavailable; showing this timestamp in UTC.");
+        window.console.error("Agency time zone display is unavailable; times are not shown.");
       }
-      var instant = typeof iso === "string" && iso ? new Date(iso) : null;
-      return !instant || isNaN(instant.getTime()) ? String(iso || "") :
-        instant.toISOString().replace(/\.000Z$/, " UTC").replace(/Z$/, " UTC").replace("T", " ");
+      // Agency pages show times only in the agency's zone (TIME-6, issue #477), never UTC.
+      return "an unknown time (reload the page to show it)";
     }
   }
   // A kit presence row (KDEF-12) has no kit; its kit list line tells two lines of one kit apart.

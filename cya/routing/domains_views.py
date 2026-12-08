@@ -2,7 +2,8 @@
 
 The agencies page lists one row per agency. Each agency's own page, keyed by its id, holds what a
 system administrator can do for it: its sign-in domains, administrator recovery (#453),
-troubleshooting access (TEN-8) and offboarding (TEN-14). Every change is a POST with CSRF
+troubleshooting access (TEN-8) and offboarding (TEN-14). It also shows the agency's time zone,
+which is set at agency setup and can't be changed here (TIME-5, issue #477). Every change is a POST with CSRF
 protection and a one-time operation id, recorded in the routing audit log; a closed agency's page
 offers no changes.
 """
@@ -20,6 +21,7 @@ from cya.routing import domains
 from cya.routing.admin_views import _canonical_uuid, _log_failure, _page, _unavailable
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, AgencyDomain, AgencyOffboarding
+from cya.routing.troubleshoot_read import AgencyUnavailable, agency_reader
 
 HOME = "/system-admin/agencies/"
 # Confirmations after a change (#438): the redirect names one of these, never free text.
@@ -135,6 +137,7 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
             "active": agency.state == Agency.ACTIVE,
             "closed": agency.state == Agency.CLOSED,
             "startable": agency.state in (Agency.ACTIVE, Agency.SUSPENDED),
+            "time_zone": _agency_time_zone(agency),
             "offboarding": open_offboarding,
             "history": history,
             "domains": domain_rows,
@@ -148,6 +151,27 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
         request=request,
     )
     return _page(request, agency.name, mark_safe(body), status=status)
+
+
+def _agency_time_zone(agency):
+    """The agency's IANA zone (TIME-5), read from its own database; None when it can't be read.
+
+    Only an active agency's database is read, read-only, under the TEN-11 lease.
+    """
+    if agency.state != Agency.ACTIVE:
+        return None
+    from cya.accounts.models import Organization
+
+    try:
+        with agency_reader(str(agency.pk)):
+            return (
+                Organization.objects.filter(pk=agency.pk)
+                .values_list("station_zone", flat=True)
+                .first()
+            )
+    except (AgencyUnavailable, DatabaseError) as exc:
+        _log_failure("agency time zone unavailable", exc, new_id())
+        return None
 
 
 def _domain_agency_id(domain_id):

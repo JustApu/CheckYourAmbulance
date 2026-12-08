@@ -96,6 +96,54 @@ def station_time_labels(text):
     return [match.group(0) for match in STATION_TIME.finditer(COMMENTS.sub("", text))]
 
 
+DATE_FILTER = re.compile(r"""\|date:(['"])(.*?)\1""")
+UTC_FILTER = re.compile(r"""\|utc(?!\|date:(['"])c\1)""")
+UTC_TEXT = re.compile(r"\bUTC\b")
+# Date formats an agency page may use besides 'c' (machine-readable). Each one shows a local value:
+# input prefills in the agency's zone, a date without a time, and the view-as end time.
+LOCAL_DATE_FORMATS = {
+    ("inspections/templates/inspections/deficiency.html", r"Y-m-d\TH:i"),
+    ("attention/templates/attention/readiness.html", r"Y-m-d\\TH:i"),
+    ("shell/templates/shell/home.html", "l, F j"),
+    ("shell/templates/shell/view_as_banner.html", "H:i"),
+}
+
+
+def agency_sources():
+    """Every template and script agency users see: all apps' templates but the console's."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for path in sorted(root.glob("*/templates/**/*")):
+        if path.suffix not in {".html", ".js", ".txt"} or "routing" in path.parts:
+            continue
+        yield path.relative_to(root).as_posix(), COMMENTS.sub("", path.read_text(encoding="utf-8"))
+
+
+class AgencyLocalTimeTests(SimpleTestCase):
+    """Agency pages show times only in the agency's zone (SPEC TIME-6, issue #477)."""
+
+    def test_instants_are_formatted_through_station_time(self):
+        found = []
+        for name, text in agency_sources():
+            for match in DATE_FILTER.finditer(text):
+                if match.group(2) != "c" and (name, match.group(2)) not in LOCAL_DATE_FORMATS:
+                    found.append(f"{name}: |date:{match.group(2)}")
+        self.assertEqual(found, [], "use |station_time, which marks a repeated fall-back hour")
+
+    def test_no_agency_page_converts_to_or_shows_utc(self):
+        found = []
+        for name, text in agency_sources():
+            found += [f"{name}: |utc" for _ in UTC_FILTER.finditer(text)]
+            if name != "shell/templates/shell/timezone.js":
+                found += [f"{name}: UTC" for _ in UTC_TEXT.finditer(text)]
+        self.assertEqual(found, [])
+
+    def test_the_checks_catch_each_form(self):
+        self.assertEqual(DATE_FILTER.search('{{ at|date:"Y-m-d H:i" }}').group(2), "Y-m-d H:i")
+        self.assertIsNone(UTC_FILTER.search("{{ at|utc|date:'c' }}"))
+        self.assertIsNotNone(UTC_FILTER.search('{{ at|utc|date:"Y-m-d H:i" }}'))
+        self.assertIsNotNone(UTC_TEXT.search("saved as 10:15 UTC."))
+
+
 class StationTimeLabelTests(SimpleTestCase):
     """Station time is the only zone shown, so no screen labels it (owner, 2026-11-24)."""
 

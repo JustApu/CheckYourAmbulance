@@ -222,7 +222,7 @@ class PaperScreenTests(PaperUiCase):
         self.assertNotIn(f"/inspection/vehicles/{self.vehicle.pk}/seals/", page)
         self.assertIn("Paper entry", page)
         self.assertIn(
-            "2026-06-02 06:15 (America/New_York); saved as 2026-06-02 10:15 UTC.",
+            "2026-06-02 06:15; saved as 2026-06-02 06:15.",
             page,
         )
         self.assertIn(f"Version ID {self.version}", page)

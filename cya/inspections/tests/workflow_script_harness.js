@@ -592,14 +592,15 @@ function generic(kind) {
     assert.deepEqual(marked(item()), ["failed"], "the server's newer recorded Fail outranks this page's earlier saved Pass");
   }
   {
-    // A display-zone failure must not make the checklist unusable; keep an explicit UTC timestamp.
+    // A display-zone failure must not make the checklist unusable, and it never shows UTC (TIME-6).
     const run = checklist(), item = () => run.elements.items.children[0], warnings = [];
     run.window.console = {error: (message) => warnings.push(message)};
     run.window.CyaTimezones.formatUtc = () => { throw new Error("synthetic timezone failure"); };
     run.context.testUI.setRows([row]); run.context.testUI.render(); run.context.testUI.render();
     assert.equal(run.elements.items.children.length, 1);
-    assert(findClass(item(), "last-check").textContent.includes("2026-06-01 00:00:00 UTC"), findClass(item(), "last-check").textContent);
-    assert.deepEqual(warnings, ["Agency time zone display is unavailable; showing this timestamp in UTC."]);
+    assert(findClass(item(), "last-check").textContent.includes("an unknown time (reload the page to show it)"), findClass(item(), "last-check").textContent);
+    assert(!findClass(item(), "last-check").textContent.includes("UTC"), findClass(item(), "last-check").textContent);
+    assert.deepEqual(warnings, ["Agency time zone display is unavailable; times are not shown."]);
     const missingHelper = checklist();
     delete missingHelper.window.CyaTimezones;
     missingHelper.context.testUI.setRows([row]); missingHelper.context.testUI.render();
