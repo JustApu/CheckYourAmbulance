@@ -74,7 +74,7 @@
 
 {% if crew_history %}
 <details class="crew-history"><summary>Crew history</summary>
-<ul>{% for row in crew_history %}<li><time datetime="{{ row.at|date:'c' }}">{{ row.at|station_time }}</time> {{ row.text }}</li>{% endfor %}</ul>
+<ul>{% for row in crew_history %}<li><time datetime="{{ row.at|utc_iso }}">{{ row.at|station_time }}</time> {{ row.text }}</li>{% endfor %}</ul>
 </details>
 {% endif %}
 </section>
