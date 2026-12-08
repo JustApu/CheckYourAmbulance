@@ -91,6 +91,9 @@ ERRORS = {
     ),
 }
 STATUS = {"ticket_not_found": 404, "invalid_operation": 400}
+# On the retention form a period out of range or an unknown classification is a bad form, not a
+# conflict (#470).
+RETENTION_STATUS = {**STATUS, "invalid_retention_period": 400, "invalid_classification": 400}
 RETENTION_PAGE = "/system-admin/tickets/retention/"
 # The retention page's confirmations (#470): the redirect names one of these, never free text.
 RETENTION_SAVED = {
@@ -596,7 +599,11 @@ def retention(request):
     except tickets.TicketRefused as exc:
         code = exc.args[0]
         return _render_retention(
-            request, error=code, status=STATUS.get(code, 409), submitted=submitted, shown=shown
+            request,
+            error=code,
+            status=RETENTION_STATUS.get(code, 409),
+            submitted=submitted,
+            shown=shown,
         )
     except DatabaseError as exc:
         correlation_id = new_id()

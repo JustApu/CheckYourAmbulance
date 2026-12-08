@@ -877,7 +877,7 @@ class TicketActionTests(TicketCase):
 
     def test_one_refused_period_changes_none_of_them(self):
         response = self.save_retention(SPAM=3, SALES=1201)
-        self.assertIn(response.status_code, (400, 409))
+        self.assertEqual(response.status_code, 400)
         self.assertIn("Enter a retention period of 1 to 1200 months.", response.content.decode())
         self.assertEqual((self.months("SPAM"), self.months("SALES")), (36, 36))
         self.assertFalse(events(action=tickets.RETENTION_CHANGED))
@@ -906,12 +906,14 @@ class TicketActionTests(TicketCase):
         self.save_retention(was={"SPAM": 12}, SPAM=12, SALES=24)
         self.assertEqual((self.months("SPAM"), self.months("SALES")), (12, 24))
 
-    def test_a_retry_after_another_change_is_refused_and_changes_nothing(self):
+    def test_a_retry_after_another_change_replays_and_changes_nothing(self):
         operation_id = new_id()
         self.assertEqual(self.save_retention(operation_id, SPAM=6).status_code, 302)
         ContactRetention.objects.using(ROUTING_ALIAS).filter(pk="SPAM").update(months=12)
+        # The identical Save again is a replay of the one already applied (one operation id,
+        # one request): it answers as the first did and does not put 6 back over the later 12.
         response = self.save_retention(operation_id, SPAM=6)
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.status_code, 302)
         self.assertEqual(self.months("SPAM"), 12)
         self.assertEqual(len(events(action=tickets.RETENTION_CHANGED)), 1)
 
