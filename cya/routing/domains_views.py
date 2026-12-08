@@ -7,6 +7,8 @@ protection and a one-time operation id, recorded in the routing audit log; a clo
 offers no changes.
 """
 
+import uuid
+
 from django.db import DatabaseError
 from django.db.models import Count, Q
 from django.http import HttpResponseRedirect
@@ -48,7 +50,9 @@ ERRORS = {
 
 
 def agency_url(agency_id):
-    return f"{HOME}{agency_id}/"
+    """The agency's console page. The path is built from a parsed UUID, never from request text,
+    so a redirect to it stays on this console (callers have already refused a non-UUID)."""
+    return f"{HOME}{uuid.UUID(str(agency_id))}/"
 
 
 def _saved(request, error):
