@@ -698,7 +698,7 @@ def retention_operation_id(operation_id, classification):
     return str(uuid.uuid5(RETENTION_NAMESPACE, f"save:{operation_id}:{classification}"))
 
 
-def set_retentions(changes, *, actor_id, operation_id):
+def set_retentions(changes, *, actor_id, operation_id, expected=None):
     """Change several retention periods with one Save (#470): changes is {classification: months}.
 
     Every value is checked before anything is written and all are applied in one routing
@@ -706,6 +706,11 @@ def set_retentions(changes, *, actor_id, operation_id):
     the old and new periods, under an id derived from the form's operation id, so a retry of the
     same Save records nothing twice. A period already at its new value is left alone and records
     nothing. Returns the classifications changed, in key order.
+
+    expected is {classification: months} as the form showed them. Under the row locks, a period
+    whose current value is no longer the one shown was changed by someone else since, so the
+    Save is refused (retention_changed, with those classifications as args[1]) rather than
+    overwrite it. A retry of a Save already applied is a replay and is not compared.
     """
     operation_id = _operation(operation_id)
     for classification, months in changes.items():
@@ -723,19 +728,32 @@ def set_retentions(changes, *, actor_id, operation_id):
             .filter(pk__in=list(changes))
             .order_by("pk")
         }
+        stale = []
         for classification in sorted(changes):
             row = rows.get(classification)
             if row is None:
                 raise TicketRefused("retention_not_found")
+            row_operation_id = retention_operation_id(operation_id, classification)
+            replay = (
+                RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+                .filter(operation_id=row_operation_id)
+                .exists()
+            )
+            if not replay and expected is not None and row.months != expected.get(classification):
+                stale.append(classification)
+                continue
             if row.months == changes[classification]:
                 continue
             _change_retention(
                 row,
                 changes[classification],
                 actor_id=actor_id,
-                operation_id=retention_operation_id(operation_id, classification),
+                operation_id=row_operation_id,
             )
             changed.append(classification)
+        if stale:
+            # Raised inside the transaction, so the rows already changed above roll back.
+            raise TicketRefused("retention_changed", stale)
     return changed
 
 

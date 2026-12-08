@@ -917,6 +917,39 @@ class TicketActionTests(TicketCase):
         self.assertEqual(self.months("SPAM"), 12)
         self.assertEqual(len(events(action=tickets.RETENTION_CHANGED)), 1)
 
+    def test_a_save_over_a_concurrent_change_to_the_same_period_is_refused(self):
+        # Codex review of #475: the page showed SPAM at 36, another administrator then set it to
+        # 12, and this Save edits SPAM to 6 (and SALES to 24). Nothing is saved, the 12 is kept,
+        # and SPAM is re-shown at 12 while the SALES edit is kept on the form.
+        ContactRetention.objects.using(ROUTING_ALIAS).filter(pk="SPAM").update(months=12)
+        response = self.save_retention(SPAM=6, SALES=24)
+        self.assertEqual(response.status_code, 409)
+        page = response.content.decode()
+        self.assertIn("Another administrator changed a period you edited", page)
+        self.assertEqual((self.months("SPAM"), self.months("SALES")), (12, 36))
+        self.assertEqual(events(action=tickets.RETENTION_CHANGED), [])
+        self.assertEqual(
+            (self.field(page, "months_SPAM"), self.field(page, "was_SPAM")), ("12", "12")
+        )
+        self.assertEqual(
+            (self.field(page, "months_SALES"), self.field(page, "was_SALES")), ("24", "36")
+        )
+        # Saving the re-shown form is a deliberate choice: SPAM stays 12 unless edited again.
+        self.save_retention(was={"SPAM": 12}, SPAM=12, SALES=24)
+        self.assertEqual((self.months("SPAM"), self.months("SALES")), (12, 24))
+
+    def test_the_service_refuses_a_stale_expected_period_under_its_lock(self):
+        ContactRetention.objects.using(ROUTING_ALIAS).filter(pk="SPAM").update(months=12)
+        with self.assertRaises(tickets.TicketRefused) as caught:
+            tickets.set_retentions(
+                {"SPAM": 6},
+                actor_id=str(self.admin.pk),
+                operation_id=new_id(),
+                expected={"SPAM": 36},
+            )
+        self.assertEqual(caught.exception.args, ("retention_changed", ["SPAM"]))
+        self.assertEqual(self.months("SPAM"), 12)
+
     def test_a_form_missing_a_period_is_refused_whole(self):
         data = {"operation_id": new_id()}
         for key, _label in ContactRetention.KEYS:

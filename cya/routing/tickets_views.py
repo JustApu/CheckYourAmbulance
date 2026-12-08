@@ -76,6 +76,10 @@ ERRORS = {
         f"Enter a retention period of 1 to {CONTACT_RETENTION_MAX_MONTHS} months."
     ),
     "retention_not_found": "That retention period was not found.",
+    "retention_changed": (
+        "Another administrator changed a period you edited since this page was shown. Nothing was "
+        "saved. That period now shows its current value: check it and save again."
+    ),
     tickets.REPLY_NOT_ACCEPTED: (
         f"The reply was not sent: the mail server did not accept it ({tickets.REPLY_NOT_ACCEPTED})."
         " Nothing was recorded as sent."
@@ -594,10 +598,20 @@ def retention(request):
             changes[key] = months
     try:
         changed = tickets.set_retentions(
-            changes, actor_id=str(request.cya_system_admin.pk), operation_id=operation_id
+            changes,
+            actor_id=str(request.cya_system_admin.pk),
+            operation_id=operation_id,
+            # The service compares an edited row with the value shown, under its lock, so a
+            # change made to the same row since the page was shown is refused, not overwritten.
+            expected={key: _months(shown[key]) for key in changes},
         )
     except tickets.TicketRefused as exc:
         code = exc.args[0]
+        if code == "retention_changed":
+            # Show those rows at their current period, so a second Save is a deliberate choice.
+            for key in exc.args[1]:
+                submitted.pop(key, None)
+                shown.pop(key, None)
         return _render_retention(
             request,
             error=code,
