@@ -12,13 +12,16 @@ from unittest import mock
 from uuid import uuid4
 
 from django.db import connection
+from django.db.models.signals import post_init
 from django.test.utils import CaptureQueriesContext
 
 from cya.accounts.models import Organization
 from cya.checklists.models import Vehicle
 from cya.inspections import search_views
 from cya.inspections.commands import end_session, open_or_join_session
+from cya.inspections.models import InspectionSession
 from cya.paper.invalidation import invalidate_paper_entry_batch
+from cya.paper.models import PaperEntryBatch
 from cya.tests.test_cross_organization_isolation import other_agency, signed_in_client
 
 from .test_paper_entry_ui import PaperUiCase
@@ -131,6 +134,18 @@ class SearchTests(SearchCase):
         self.assertEqual(self.listed(self.search(client, "from=2026-06-01&to=2026-06-12")), [on_a])
         page = self.search(client, f"vehicle={vehicle.pk}").content.decode()
         self.assertIn(f'<option value="{vehicle.pk}" selected>', page)
+
+    def test_an_inactive_vehicle_stays_searchable(self):
+        client, user = self.sign_in("search-crew")
+        vehicle, checklist = self.vehicle_b()
+        on_b = self.inspection(user, utc(2026, 6, 15, 12), template=checklist, vehicle=vehicle)
+        Vehicle.objects.filter(pk=vehicle.pk).update(active=False)
+        response = self.search(client, f"vehicle={vehicle.pk}")
+        self.assertEqual(self.listed(response), [on_b])
+        self.assertIn(
+            f'<option value="{vehicle.pk}" selected>{vehicle.display_name} (inactive)</option>',
+            response.content.decode(),
+        )
 
     def test_each_status_is_folded_from_the_events_and_filters(self):
         client, user = self.sign_in("search-crew")
@@ -296,6 +311,33 @@ class SearchBoundTests(SearchCase):
                 "Only the newest 2 matching inspections are searched. Narrow the dates or filters.",
                 bounded.content.decode(),
             )
+
+    def test_one_bound_covers_both_kinds_together(self):
+        """Sessions and paper entries share MAX_SCAN: no search loads more objects than that."""
+        client, user = self.sign_in("search-crew")
+        made = []
+        for number in (11, 12, 13):
+            made.append(self.inspection(user, utc(2026, 6, number, 12)))
+            made.append(
+                self.sheet_on(user, [user], date(2026, 6, number), entered=utc(2026, 6, number, 13))
+            )
+        newest_first = self.listed(self.search(client))
+        self.assertEqual(sorted(newest_first), sorted(made))
+        loaded = []
+
+        def count(sender, instance, **kwargs):
+            if sender in (InspectionSession, PaperEntryBatch):
+                loaded.append(instance)
+
+        post_init.connect(count)
+        try:
+            with mock.patch.object(search_views, "MAX_SCAN", 3):
+                bounded = self.search(client)
+        finally:
+            post_init.disconnect(count)
+        self.assertEqual(self.listed(bounded), newest_first[:3])
+        self.assertLessEqual(len(loaded), 3, "at most MAX_SCAN inspections are loaded")
+        self.assertIn("Only the newest 3 matching inspections", bounded.content.decode())
 
     def test_the_query_count_does_not_grow_with_the_rows(self):
         client, user = self.sign_in("search-crew")
