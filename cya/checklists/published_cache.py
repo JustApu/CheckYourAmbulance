@@ -104,6 +104,15 @@ def remember(cache, items):
         cache.put_many(items)
 
 
+def remember_for_resolution(cache, items):
+    """Cache a resolution result only for an ordinary, writable request."""
+    from cya.view_as.context import current_frame
+
+    if current_frame() is not None:
+        return
+    remember(cache, items)
+
+
 def clear():
     for cache in _CACHES:
         cache.clear()
@@ -128,6 +137,7 @@ __all__ = [
     "item_requirement_map",
     "lookup",
     "remember",
+    "remember_for_resolution",
     "requirement_versions",
     "version_placements",
     "version_requirements",
