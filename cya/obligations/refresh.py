@@ -29,7 +29,11 @@ DETERMINATION_COMMANDS = frozenset(
         "RECORD_SESSION_ROSTER_CORRECTION",
     )
 )
-OBLIGATION_COMMANDS = frozenset(("OBLIGATIONS_RECONCILE", "AD_HOC_INSPECTION_REQUEST"))
+# SCHEDULE_ZONE_CHANGE (SPEC 15.1.0 TIME-5; issue #481) retires obligations as generation does: a
+# SUPERSEDED determination and a RETIRE selection of each.
+OBLIGATION_COMMANDS = frozenset(
+    ("OBLIGATIONS_RECONCILE", "AD_HOC_INSPECTION_REQUEST", "SCHEDULE_ZONE_CHANGE")
+)
 
 
 def refresh_for_receipt(receipt):

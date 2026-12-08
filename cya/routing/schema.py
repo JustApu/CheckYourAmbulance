@@ -11,7 +11,8 @@ Two parts, both seen by every application process:
   MIGRATE); under an operator's fence it records the migrations and leaves the fence for
   agency_maintenance --off, and under a restore's fence it refuses to migrate at all
   (begin_migration, finish_migration). Provisioning writes the record with the
-  routing row (issue #392).
+  routing row (issue #392). A time-zone change raises and lowers its own fence (ZONE; SPEC 15.1.0
+  TIME-5, issue #481), which a migration records under and leaves, as an operator's.
 - **The check.** With the fence off, an agency is "behind" when this code has a migration that the
   record lacks (a new release before migrate_agencies ran). The code's migrations come from its
   migration files, with no database connection, and the record from the routing row, so the
@@ -138,8 +139,20 @@ class NotHeldForRestore(RuntimeError):
 # Who holds a raised fence (Agency.maintenance_reason). A migration lowers only a fence it raised
 # itself (MIGRATE, including one left up by a failed earlier migration, so a retry can finish);
 # an operator's fence (MANUAL) it records under but leaves up; a restore's (RESTORE) it refuses,
-# running nothing, because the restore is still writing the database (Codex, PR #395).
+# running nothing, because the restore is still writing the database (Codex, PR #395). A time-zone
+# change's fence (ZONE, SPEC 15.1.0 TIME-5; issue #481) names the change's operation id
+# (Agency.maintenance_operation); a migration treats it as an operator's, recording and leaving it,
+# and only the zone change lowers it (cya.routing.zone_changes).
 FENCE_MIGRATE, FENCE_MANUAL, FENCE_RESTORE = "MIGRATE", "MANUAL", "RESTORE"
+FENCE_ZONE = "ZONE"
+
+
+class FenceHeld(RuntimeError):
+    """The fence is already held by another holder; nothing was changed."""
+
+    def __init__(self, holder):
+        super().__init__(f"the agency's fence is held ({holder or 'no holder'})")
+        self.holder = holder
 
 
 def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
@@ -159,24 +172,110 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
     (issue #392) and clears the reason. If they cannot be read, the error propagates and the fence
     stays up.
 
+    A zone change's fence (ZONE, issue #481) is like a migration's here: an operator's --on takes
+    it over and --off lowers it, as an override. The change stays Pending, and the zone job does
+    not apply it under another holder's fence (cya.routing.zone_changes).
+
     audit, if given, records the change in the routing audit log (see _change_fence_row).
     """
+    if reason == FENCE_ZONE:
+        raise ValueError("a zone change raises its fence with raise_zone_fence")
     if on:
 
-        def decide(maintenance, held_by):
+        def decide(maintenance, held_by, held_for):
             if maintenance and held_by == FENCE_RESTORE:
                 return {"maintenance": True}
-            return {"maintenance": True, "maintenance_reason": reason}
+            return {
+                "maintenance": True,
+                "maintenance_reason": reason,
+                "maintenance_operation": None,
+            }
 
     else:
         _refuse_if_restoring(fence_holder(agency_id))
         applied = _read_record(agency_id)
 
-        def decide(maintenance, held_by):
+        def decide(maintenance, held_by, held_for):
             _refuse_if_restoring((maintenance, held_by))
-            return {"maintenance": False, "maintenance_reason": "", "applied_migrations": applied}
+            return {
+                "maintenance": False,
+                "maintenance_reason": "",
+                "maintenance_operation": None,
+                "applied_migrations": applied,
+            }
 
     _change_fence_row(agency_id, decide, audit)
+
+
+def zone_fence_operation(agency_id):
+    """The operation id of the zone change the agency's fence is held for, or None."""
+    from cya.routing.models import Agency
+
+    row = (
+        Agency.objects.filter(pk=agency_id)
+        .values_list("maintenance", "maintenance_reason", "maintenance_operation")
+        .first()
+    )
+    if row is None:
+        raise LookupError("no such agency")
+    maintenance, held_by, held_for = row
+    return str(held_for) if maintenance and held_by == FENCE_ZONE else None
+
+
+def raise_zone_fence(agency_id, operation_id, audit=None):
+    """Raise the fence for the zone change operation_id (TIME-5 "Raising it"; issue #481).
+
+    Waits for in-flight request leases like every fence change. A fence already held for this
+    change is left as it is and returns False; one held by anyone else (a migration, a restore, an
+    operator or another change) raises FenceHeld and changes nothing. Returns True when this call
+    raised it. audit as for _change_fence_row; it runs only when the fence is raised, under the
+    row lock, so it may also refuse (for example a change that has ended) and change nothing.
+    """
+    operation_id = str(operation_id)
+    raised = []
+
+    def decide(maintenance, held_by, held_for):
+        if maintenance and held_by == FENCE_ZONE and held_for == operation_id:
+            return None
+        if maintenance:
+            raise FenceHeld(held_by)
+        raised.append(True)
+        return {
+            "maintenance": True,
+            "maintenance_reason": FENCE_ZONE,
+            "maintenance_operation": operation_id,
+        }
+
+    _change_fence_row(agency_id, decide, audit)
+    return bool(raised)
+
+
+def lower_zone_fence(agency_id, operation_id, audit=None, also=None):
+    """Lower the fence only if it is held for the zone change operation_id, recording the agency's
+    migrations as any lowering does (read just before, schema owner only). Returns True if lowered.
+
+    also, if given, are further routing_agency values for the same UPDATE (the zone change's own
+    columns), applied whether or not the fence was lowered; with nothing to change and no fence of
+    this change, nothing is written. audit as for _change_fence_row.
+    """
+    operation_id = str(operation_id)
+    applied = _read_record(agency_id)
+    lowered = []
+
+    def decide(maintenance, held_by, held_for):
+        values = dict(also or {})
+        if maintenance and held_by == FENCE_ZONE and held_for == operation_id:
+            lowered.append(True)
+            values.update(
+                maintenance=False,
+                maintenance_reason="",
+                maintenance_operation=None,
+                applied_migrations=applied,
+            )
+        return values or None
+
+    _change_fence_row(agency_id, decide, audit)
+    return bool(lowered)
 
 
 def fence_holder(agency_id):
@@ -206,7 +305,7 @@ def begin_migration(agency_id):
     so it calls begin_migration again and drains again (Codex, PR #395).
     """
 
-    def decide(maintenance, held_by):
+    def decide(maintenance, held_by, held_for):
         _refuse_if_restoring((maintenance, held_by))
         if maintenance:
             return {}
@@ -225,7 +324,7 @@ def finish_migration(agency_id):
     applied = _read_record(agency_id)
     lowered = []
 
-    def decide(maintenance, held_by):
+    def decide(maintenance, held_by, held_for):
         if maintenance and held_by == FENCE_MIGRATE:
             lowered.append(True)
             return {"maintenance": False, "maintenance_reason": "", "applied_migrations": applied}
@@ -239,7 +338,7 @@ def restore_done(agency_id, audit=None):
     """Release a restore's hold under the caller's agency lock: the fence stays up, now an
     operator's (MANUAL), so a migration may run and --off lowers it. audit as for set_maintenance."""
 
-    def decide(maintenance, held_by):
+    def decide(maintenance, held_by, held_for):
         if not (maintenance and held_by == FENCE_RESTORE):
             raise NotHeldForRestore("the agency's fence is not held for a restore")
         return {"maintenance_reason": FENCE_MANUAL}
@@ -248,15 +347,17 @@ def restore_done(agency_id, audit=None):
 
 
 def _change_fence_row(agency_id, decide, audit=None):
-    """Lock the agency's routing row, pass decide(maintenance, maintenance_reason) the values read
-    under that lock, and UPDATE the row with what it returns plus a new generation, which is
-    returned. decide may raise to change nothing. Waits for in-flight request leases
+    """Lock the agency's routing row, pass decide(maintenance, maintenance_reason,
+    maintenance_operation) the values read under that lock, and UPDATE the row with what it returns
+    plus a new generation, which is returned. decide may raise to change nothing, or return None
+    to write nothing (no UPDATE, no event). Waits for in-flight request leases
     (FENCE_LOCK_WAIT_SECONDS).
 
     With audit, the UPDATE is made by audit(prior, new, apply) instead, in the same transaction and
-    under the row lock: prior and new are {"maintenance", "reason"} before and after, and apply
-    makes the change. An operator command passes one that records the change with
-    cya.routing.audit.record_change (TEN-9; issue #368), so the change and its event commit together.
+    under the row lock: prior and new are {"maintenance", "reason"} before and after (with
+    "operation" too when either is a zone change's fence, issue #481), and apply makes the change.
+    An operator command passes one that records the change with cya.routing.audit.record_change
+    (TEN-9; issue #368), so the change and its event commit together.
     """
     from django.db import transaction
 
@@ -268,11 +369,16 @@ def _change_fence_row(agency_id, decide, audit=None):
         try:
             rows = Agency.objects.filter(pk=agency_id)
             current = (
-                rows.select_for_update().values_list("maintenance", "maintenance_reason").first()
+                rows.select_for_update()
+                .values_list("maintenance", "maintenance_reason", "maintenance_operation")
+                .first()
             )
             if current is None:
                 raise LookupError("no such agency")
-            values = decide(bool(current[0]), current[1])
+            held_for = str(current[2]) if current[2] is not None else None
+            values = decide(bool(current[0]), current[1], held_for)
+            if values is None:
+                return rows.values_list("schema_generation", flat=True).get()
 
             def apply():
                 rows.update(schema_generation=F("schema_generation") + 1, **values)
@@ -285,6 +391,9 @@ def _change_fence_row(agency_id, decide, audit=None):
                     "maintenance": values.get("maintenance", prior["maintenance"]),
                     "reason": values.get("maintenance_reason", prior["reason"]),
                 }
+                if FENCE_ZONE in (prior["reason"], new["reason"]):
+                    prior["operation"] = held_for
+                    new["operation"] = values.get("maintenance_operation", held_for)
                 audit(prior, new, apply)
             return rows.values_list("schema_generation", flat=True).get()
         finally:

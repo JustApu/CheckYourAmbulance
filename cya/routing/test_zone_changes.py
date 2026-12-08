@@ -1,0 +1,592 @@
+"""Changing an agency's time zone (SPEC 15.1.0 TIME-5 "Changing the zone"; issue #481, part 1).
+
+The agency is the test agency: its organization has the test agency's id, and its routing entry
+names the test database, so the change's two transactions run against the real routing and agency
+test databases. A daily 06:00 schedule in UTC is bound to one vehicle with three items, and
+generation has run at 2026-06-01 00:00 UTC, so obligations are due at 06:00 UTC on 06-01 and
+06-02. In America/New_York (EDT, UTC-4) 06:00 local is 10:00 UTC. The drain after raising the fence
+is zero here.
+"""
+
+from datetime import timedelta
+from io import StringIO
+from unittest import mock
+from uuid import uuid4
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import DatabaseError, transaction
+
+from cya.accounts.fields import new_id
+from cya.accounts.models import Organization
+from cya.conditions.evaluator import record_obligation_determination
+from cya.conditions.models import ObligationDetermination
+from cya.core.audit_repository import append_receipt
+from cya.core.models import AuditEvent, CommandReceipt
+from cya.obligations.models import ObligationSelection
+from cya.obligations.tests.support import ObligationCase
+from cya.routing import schema, zone_changes
+from cya.routing.audit import RoutingActor, record_change
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import (
+    Agency,
+    AgencyZoneChange,
+    AgencyZoneChangeEnd,
+    AppendOnly,
+    RoutingAuditEvent,
+    RoutingAuditOutbox,
+)
+from cya.routing.tests import RoutingAuditCleanup
+from cya.schedules import zone_change
+from cya.schedules.models import ScheduleRule
+from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from tools.command_identity import worker_operation_id
+
+NEW_YORK = "America/New_York"
+REASON = "The county moved the station's dispatch to Eastern time."
+
+
+class ZoneCase(RoutingAuditCleanup, ObligationCase):
+    databases = {"default", ROUTING_ALIAS}
+
+    def make_org(self):
+        return Organization.objects.create(
+            id=TEST_AGENCY_ID, name="Sample Agency", station_zone="UTC"
+        )
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(zone_changes, "drain_seconds", return_value=0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        Agency.objects.using(ROUTING_ALIAS).create(
+            id=TEST_AGENCY_ID,
+            name="Agency A synthetic",
+            database_name=TEST_SELECTION.database_name,
+            applied_migrations=schema.database_migrations(),
+            station_zone="UTC",
+        )
+        self.published_version()
+        self.publish_schedule("test-0600")
+        self.bind(reconcile=False)
+        self.generate()
+
+    def record(self, zone=NEW_YORK, effective_at=None, reason=REASON):
+        return zone_changes.record_zone_change(
+            TEST_AGENCY_ID,
+            new_zone=zone,
+            effective_at=effective_at,
+            reason=reason,
+            operator="synthetic-operator",
+        )
+
+    def apply(self, change):
+        with zone_changes.job_lock():
+            return zone_changes.apply_change(change, label="test")
+
+    def agency(self):
+        return Agency.objects.using(ROUTING_ALIAS).get(pk=TEST_AGENCY_ID)
+
+    def fence(self):
+        row = self.agency()
+        return (row.maintenance, row.maintenance_reason, row.maintenance_operation)
+
+    def end(self, change):
+        return AgencyZoneChangeEnd.objects.using(ROUTING_ALIAS).filter(change_id=change.pk).first()
+
+    def zone(self):
+        return Organization.objects.get(pk=TEST_AGENCY_ID).station_zone
+
+    def actions(self):
+        return list(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action__startswith="AGENCY_ZONE_")
+            .order_by("recorded_at", "id")
+            .values_list("action", flat=True)
+        )
+
+    def zone_receipts(self):
+        return CommandReceipt.objects.filter(command_type=zone_change.COMMAND_TYPE).count()
+
+    def assert_applied(self, change):
+        self.assertEqual(self.zone(), change.new_zone)
+        self.assertEqual(self.agency().station_zone, change.new_zone)
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertEqual(self.end(change).outcome, AgencyZoneChangeEnd.APPLIED)
+        self.assertEqual(self.zone_receipts(), 1)
+        revision = ScheduleRule.objects.get(slot="test-0600", revision=2)
+        self.assertEqual(
+            (revision.zone, revision.wall_time.hour, revision.recurrence, revision.effective_at),
+            (change.new_zone, 6, "DAILY", change.effective_at),
+        )
+
+
+class ZoneChangeTests(ZoneCase):
+    def test_a_change_effective_now_is_applied_at_once_and_regenerated_in_the_new_zone(self):
+        out = StringIO()
+        call_command(
+            "change_agency_zone",
+            agency=TEST_AGENCY_ID,
+            zone=NEW_YORK,
+            effective_at="now",
+            reason=REASON,
+            stdout=out,
+        )
+        self.assertIn("recorded pending", out.getvalue())
+        self.assertIn("applied at", out.getvalue())
+        change = AgencyZoneChange.objects.using(ROUTING_ALIAS).get()
+        self.assert_applied(change)
+        self.assertEqual(
+            (change.old_zone, change.new_zone, change.reason), ("UTC", NEW_YORK, REASON)
+        )
+        # Every obligation was due after the instant, and 06:00 UTC is not 06:00 in New York.
+        self.assertEqual(self.obligations(), [])
+        retired = ObligationDetermination.objects.filter(determination_type="SUPERSEDED")
+        self.assertEqual(retired.count(), 6)
+        for determination in retired:
+            self.assertEqual(determination.evaluated_inputs["reason"], "ZONE_CHANGED")
+            self.assertIn("UTC to America/New_York", determination.explanation)
+        self.assertEqual(ObligationSelection.objects.filter(selection_type="RETIRE").count(), 6)
+        # The receipt's audit event names the operation, the zones, the instant and the reason.
+        event = AuditEvent.objects.get(action=zone_change.COMMAND_TYPE)
+        values = event.new_snapshot["values"]
+        self.assertEqual(values["operation_id"], str(change.operation_id))
+        self.assertEqual((values["old_zone"], values["new_zone"]), ("UTC", NEW_YORK))
+        self.assertEqual(values["reason"], REASON)
+        self.assertEqual([r["slot"] for r in values["revisions"]], ["test-0600"])
+        self.assertEqual(event.service_identity, zone_change.SERVICE_IDENTITY)
+        self.assertEqual(
+            self.actions(),
+            [zone_changes.RECORDED, zone_changes.FENCE_ON, zone_changes.APPLIED],
+        )
+        # Each routing event is copied to the agency's audit log through the outbox.
+        self.assertEqual(
+            RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
+            .filter(event__action__startswith="AGENCY_ZONE_", agency_id=TEST_AGENCY_ID)
+            .count(),
+            3,
+        )
+        summary = self.generate()
+        self.assertEqual(summary.failures, [])
+        self.assertEqual(self.due_instants(), [self.at(hours=10), self.at(days=1, hours=10)])
+        self.assertEqual({r.status for r in self.generate().results}, {"UNCHANGED"})
+        # An Applied change is never applied again.
+        self.assertEqual(self.apply(change), "ENDED")
+        self.assertEqual(zone_changes.run().applied, 0)
+        self.assertEqual(self.zone_receipts(), 1)
+
+    def test_an_in_window_obligation_is_retired_and_not_revived(self):
+        self.clock.set(self.at(hours=5, minutes=30))  # the 06:00 UTC window is open
+        change = self.record()
+        self.assertEqual(self.apply(change), "APPLIED")
+        summary = self.generate()
+        self.assertEqual(summary.failures, [])
+        self.assertEqual(self.due_instants(), [self.at(hours=10), self.at(days=1, hours=10)])
+
+    def test_an_obligation_someone_acted_on_keeps_its_instant(self):
+        self.clock.set(self.at(hours=5, minutes=30))
+        kept = min(self.obligations(), key=lambda o: (o.due_at, str(o.pk)))  # due 06:00 today
+        record_obligation_determination(
+            organization=self.org,
+            obligation_id=str(kept.pk),
+            determination_type="WAIVED",
+            vehicle_id=str(kept.vehicle_id),
+            due_at=kept.due_at,
+            explanation="Synthetic carry-over waiver.",
+            evaluated_inputs={},
+        )
+        preview = zone_changes.preview(TEST_AGENCY_ID, new_zone=NEW_YORK)
+        self.assertNotIn(str(kept.pk), {r["obligation_id"] for r in preview.retirements})
+        self.assertEqual(len(preview.retirements), 5)
+        self.assertEqual(self.apply(self.record()), "APPLIED")
+        self.assertEqual([str(o.pk) for o in self.obligations()], [str(kept.pk)])
+        self.assertEqual(self.generate().failures, [])
+        self.assertIn(str(kept.pk), {str(o.pk) for o in self.obligations()})
+        self.assertEqual(
+            self.due_instants(), [self.at(hours=6), self.at(hours=10), self.at(days=1, hours=10)]
+        )
+
+    def test_nothing_is_retired_where_the_old_and_new_zones_agree(self):
+        change = self.record(zone="Africa/Abidjan")  # UTC+0 all year
+        self.assertEqual(self.apply(change), "APPLIED")
+        self.assertEqual(ObligationSelection.objects.filter(selection_type="RETIRE").count(), 0)
+        self.assertEqual(self.generate().failures, [])
+        self.assertEqual(self.due_instants(), [self.at(hours=6), self.at(days=1, hours=6)])
+
+    def test_the_dry_run_shows_revisions_and_retirements_and_writes_nothing(self):
+        out = StringIO()
+        call_command(
+            "change_agency_zone",
+            agency=TEST_AGENCY_ID,
+            zone=NEW_YORK,
+            effective_at="now",
+            reason=REASON,
+            dry_run=True,
+            stdout=out,
+        )
+        text = out.getvalue()
+        self.assertIn(
+            "revision: slot test-0600 revision 2: 06:00:00 DAILY in America/New_York", text
+        )
+        self.assertEqual(text.count("retire: obligation"), 6)
+        self.assertEqual(AgencyZoneChange.objects.using(ROUTING_ALIAS).count(), 0)
+        self.assertEqual(self.actions(), [])
+        self.assertEqual(self.zone(), "UTC")
+
+    def test_a_later_change_is_applied_by_the_job_once_due_and_not_before(self):
+        instant = self.at(days=1)
+        change = self.record(effective_at=instant)
+        result = zone_changes.run(now=self.at(hours=1))
+        self.assertEqual((result.applied, result.pending, result.alerts), (0, 1, []))
+        self.assertEqual(self.zone(), "UTC")
+        self.assertIsNone(self.end(change))
+        self.clock.set(instant + timedelta(minutes=5))
+        result = zone_changes.run()
+        self.assertEqual((result.applied, result.pending, result.alerts), (1, 0, []))
+        self.assert_applied(change)
+        # Due before the instant: kept. Due after it: retired and regenerated in the new zone.
+        self.assertEqual(self.generate().failures, [])
+        self.assertEqual(
+            self.due_instants(),
+            [self.at(hours=6), self.at(days=1, hours=10), self.at(days=2, hours=10)],
+        )
+
+    def test_recording_is_refused_for_invalid_requests(self):
+        cases = [
+            ({"zone": "Mars/Olympus_Mons"}, "invalid_zone"),
+            ({"zone": "UTC"}, "same_zone"),
+            ({"reason": "   "}, "invalid_reason"),
+            ({"effective_at": self.at(hours=-1)}, "instant_past"),
+        ]
+        for kwargs, code in cases:
+            with (
+                self.subTest(code=code),
+                self.assertRaises(zone_changes.ZoneChangeRefused) as raised,
+            ):
+                self.record(**kwargs)
+            self.assertEqual(raised.exception.code, code)
+        self.record(effective_at=self.at(days=3))
+        with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
+            self.record(zone="America/Chicago", effective_at=self.at(days=4))
+        self.assertEqual(raised.exception.code, "pending_change")
+        self.assertEqual(AgencyZoneChange.objects.using(ROUTING_ALIAS).count(), 1)
+
+    def test_recording_is_refused_for_a_closed_agency_or_a_later_schedule_revision(self):
+        self.publish_schedule("test-0600", effective_at=self.at(days=2))
+        with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
+            self.record()
+        self.assertEqual(raised.exception.code, "schedule_revision_later")
+        self.assertEqual(self.record(effective_at=self.at(days=3)).new_zone, NEW_YORK)
+        zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Synthetic cancel.")
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.CLOSED)
+        with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
+            self.record(effective_at=self.at(days=3))
+        self.assertEqual(raised.exception.code, "agency_state")
+
+    def test_a_pending_change_can_be_cancelled_until_its_fence_is_raised(self):
+        change = self.record(effective_at=self.at(days=1))
+        cancelled = zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Synthetic cancel.")
+        self.assertEqual(cancelled.pk, change.pk)
+        self.assertEqual(self.end(change).outcome, AgencyZoneChangeEnd.CANCELLED)
+        self.assertEqual(zone_changes.run(now=self.at(days=2)).applied, 0)
+        self.assertEqual(self.zone(), "UTC")
+        with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
+            zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Again.")
+        self.assertEqual(raised.exception.code, "no_pending_change")
+        second = self.record(effective_at=self.at(days=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, second.operation_id)
+        with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
+            zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Too late.")
+        self.assertEqual(raised.exception.code, "fence_held")
+        self.assertEqual(
+            self.actions(),
+            [zone_changes.RECORDED, zone_changes.CANCELLED, zone_changes.RECORDED],
+        )
+
+    def test_a_fence_held_by_another_holder_blocks_the_change(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_MANUAL)
+        result = zone_changes.run(now=self.at(hours=2))
+        self.assertEqual(result.applied, 0)
+        self.assertEqual(len(result.alerts), 1)
+        self.assertIn("fence_held", result.alerts[0])
+        self.assertEqual(self.fence(), (True, schema.FENCE_MANUAL, None))
+        self.assertIsNone(self.end(change))
+        self.assertEqual(self.zone(), "UTC")
+        schema.set_maintenance(TEST_AGENCY_ID, False)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_a_busy_agency_lock_applies_nothing_and_lowers_the_fence_this_run_raised(self):
+        change = self.record(effective_at=self.at(hours=1))
+        real = schema.agency_lock
+
+        def busy_unless_immediate(agency_id, timeout):
+            if timeout:
+                raise schema.AgencyBusy("synthetic busy agency")
+            return real(agency_id, timeout)
+
+        with mock.patch.object(zone_changes, "agency_lock", side_effect=busy_unless_immediate):
+            result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("agency_busy", result.alerts[0])
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertIsNone(self.end(change))
+        self.assertEqual(self.zone_receipts(), 0)
+        self.assertEqual(
+            self.actions(),
+            [zone_changes.RECORDED, zone_changes.FENCE_ON, zone_changes.FENCE_OFF],
+        )
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_a_failed_agency_transaction_applies_nothing_and_lowers_its_fence(self):
+        change = self.record(effective_at=self.at(hours=1))
+        with mock.patch.object(
+            zone_change, "apply_zone_change", side_effect=RuntimeError("synthetic")
+        ):
+            result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("failed (RuntimeError)", result.alerts[0])
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertIsNone(self.end(change))
+        self.assertEqual(self.zone(), "UTC")
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+
+class ZoneChangeRecoveryTests(ZoneCase):
+    def test_a_run_stopped_after_raising_the_fence_is_resumed(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
+        # The job finds the fence even before the change is due.
+        result = zone_changes.run(now=self.at(minutes=30))
+        self.assertEqual((result.applied, result.alerts), (1, []))
+        self.assert_applied(change)
+
+    def test_a_run_stopped_after_the_agency_transaction_is_not_applied_twice(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        zone_change.apply_zone_change(TEST_AGENCY_ID, zone_changes._spec(change))
+        self.assertEqual(self.zone(), NEW_YORK)
+        self.assertEqual(self.agency().station_zone, "UTC")  # one database changed, still fenced
+        result = zone_changes.run(now=self.at(minutes=30))
+        self.assertEqual((result.applied, result.alerts), (1, []))
+        self.assert_applied(change)
+        self.assertEqual(ScheduleRule.objects.filter(slot="test-0600").count(), 2)
+
+    def test_a_rolled_back_routing_transaction_keeps_the_fence_until_a_run_completes_it(self):
+        change = self.record(effective_at=self.at(hours=1))
+        real = schema.lower_zone_fence
+
+        def fail_when_applying(agency_id, operation_id, audit=None, also=None):
+            if also:
+                raise DatabaseError("synthetic routing failure")
+            return real(agency_id, operation_id, audit=audit, also=also)
+
+        with mock.patch.object(zone_changes, "lower_zone_fence", side_effect=fail_when_applying):
+            result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("its fence stays raised", result.alerts[0])
+        self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
+        self.assertIsNone(self.end(change))
+        self.assertEqual(self.zone(), NEW_YORK)
+        result = zone_changes.run(now=self.at(hours=2))
+        self.assertEqual((result.applied, result.alerts), (1, []))
+        self.assert_applied(change)
+        again = zone_changes.run(now=self.at(hours=3))
+        self.assertEqual((again.applied, again.alerts), (0, []))
+        self.assertEqual(self.zone_receipts(), 1)
+
+    def test_a_zone_fence_with_no_pending_change_alerts(self):
+        change = self.record()
+        self.assertEqual(self.apply(change), "APPLIED")
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        result = zone_changes.run()
+        self.assertEqual(result.applied, 0)
+        self.assertIn("not pending", result.alerts[0])
+        with self.assertRaises(CommandError):
+            call_command("apply_zone_changes", stdout=StringIO(), stderr=StringIO())
+        schema.set_maintenance(TEST_AGENCY_ID, False)
+        self.assertEqual(zone_changes.run().alerts, [])
+
+    def test_a_migration_under_a_zone_fence_records_and_leaves_it(self):
+        change = self.record(effective_at=self.at(days=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        self.assertFalse(schema.finish_migration(TEST_AGENCY_ID))
+        self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
+        with self.assertRaises(ValueError):
+            schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_ZONE)
+
+    # --- database guards -------------------------------------------------------------------
+
+    def zone_receipt(self, service="operator.zone_change"):
+        key = zone_change.job_key(new_id())
+        with transaction.atomic():
+            return append_receipt(
+                organization=self.org,
+                operation_id=str(
+                    worker_operation_id(str(self.org.pk), service, zone_change.COMMAND_TYPE, key)
+                ),
+                service_identity=service,
+                job_key=key,
+                command_type=zone_change.COMMAND_TYPE,
+                request_digest="0" * 64,
+                response_status=200,
+                response_body={},
+                correlation_id=str(uuid4()),
+            )
+
+    def refused(self, operation, message):
+        with self.assertRaisesMessage(DatabaseError, message), transaction.atomic():
+            operation()
+
+    def test_the_schedule_guard_accepts_a_zone_change_only_from_its_command_in_the_zone(self):
+        def revision(receipt, zone="UTC"):
+            current = ScheduleRule.objects.filter(slot="test-0600").order_by("-revision").first()
+            return ScheduleRule.objects.create(
+                organization=self.org,
+                command=receipt,
+                actor_user=None,
+                actor_roles_at_time=[],
+                recorded_at=receipt.recorded_at,
+                slot="test-0600",
+                revision=current.revision + 1,
+                effective_at=self.at(days=5),
+                zone=zone,
+                recurrence="DAILY",
+                wall_time=current.wall_time,
+            )
+
+        other = self.zone_receipt(service="operator.schedules")
+        self.refused(lambda: revision(other), "schedule evidence mismatch")
+        receipt = self.zone_receipt()
+        self.refused(lambda: revision(receipt, zone=NEW_YORK), "schedule station zone mismatch")
+        with transaction.atomic():
+            self.assertEqual(revision(receipt).revision, 2)
+
+    def test_the_obligation_guards_accept_only_a_retirement_of_an_untouched_obligation(self):
+        receipt = self.zone_receipt()
+        obligation = self.obligations()[0]
+
+        def determination(**overrides):
+            fields = {
+                "id": new_id(),
+                "organization": self.org,
+                "command": receipt,
+                "recorded_at": receipt.recorded_at,
+                "actor_user": None,
+                "actor_roles_at_time": [],
+                "service_identity": receipt.service_identity,
+                "job_key": receipt.job_key,
+                "obligation_id": str(obligation.pk),
+                "vehicle_id": str(obligation.vehicle_id),
+                "due_at": obligation.due_at,
+                "determination_type": "SUPERSEDED",
+                "explanation": "Synthetic zone change.",
+                "evaluated_inputs": {},
+            }
+            fields.update(overrides)
+            return ObligationDetermination.objects.create(**fields)
+
+        self.refused(
+            lambda: determination(determination_type="WAIVED"), "invalid zone change retirement"
+        )
+        self.refused(lambda: determination(explanation=" "), "invalid zone change retirement")
+        tail = ObligationSelection.objects.get(selected_obligation=obligation)
+
+        def selection(kind, determination_id=None):
+            return ObligationSelection.objects.create(
+                id=new_id(),
+                organization=self.org,
+                vehicle_id=tail.vehicle_id,
+                item_id=tail.item_id,
+                kit_key=tail.kit_key,
+                due_at=tail.due_at,
+                sequence=2,
+                selection_type=kind,
+                selected_obligation=None,
+                previous_selection=tail,
+                supersession_determination_id=determination_id,
+                command=receipt,
+                recorded_at=receipt.recorded_at,
+                actor_user=None,
+                actor_roles_at_time=[],
+                service_identity=receipt.service_identity,
+                job_key=receipt.job_key,
+            )
+
+        self.refused(lambda: selection("REPLACE"), "selection receipt attribution mismatch")
+        with transaction.atomic():
+            first = determination()
+            selection("RETIRE", first.pk)
+        # Once anything is recorded against the obligation, a zone change cannot retire it.
+        self.refused(lambda: determination(), "invalid zone change retirement")
+
+    def test_the_routing_guards_keep_one_pending_change_and_the_fence_order(self):
+        change = self.record(effective_at=self.at(days=1))
+
+        def insert_change():
+            change_id = new_id()
+            record_change(
+                operation_id=(operation := new_id()),
+                actor=RoutingActor.operator("synthetic"),
+                action=zone_changes.RECORDED,
+                target=(zone_changes.TARGET, change_id),
+                agency=TEST_AGENCY_ID,
+                prior=None,
+                new={"synthetic": True},
+                apply=lambda: AgencyZoneChange.objects.using(ROUTING_ALIAS).create(
+                    id=change_id,
+                    agency_id=TEST_AGENCY_ID,
+                    operation_id=operation,
+                    old_zone="UTC",
+                    new_zone="America/Chicago",
+                    effective_at=self.at(days=2),
+                    reason="Synthetic.",
+                    operator="synthetic",
+                    recorded_at=self.clock.now,
+                ),
+            )
+
+        def insert_end(outcome):
+            operation = new_id()
+            record_change(
+                operation_id=operation,
+                actor=RoutingActor.operator("synthetic"),
+                action=f"AGENCY_ZONE_CHANGE_{outcome}",
+                target=(zone_changes.TARGET, str(change.pk)),
+                agency=TEST_AGENCY_ID,
+                prior=None,
+                new={"synthetic": True},
+                apply=lambda: AgencyZoneChangeEnd.objects.using(ROUTING_ALIAS).create(
+                    change=change,
+                    outcome=outcome,
+                    ended_at=self.clock.now,
+                    operator="synthetic",
+                    operation_id=operation,
+                ),
+            )
+
+        def routing_refused(operation, message):
+            with (
+                self.assertRaisesMessage(DatabaseError, message),
+                transaction.atomic(using=ROUTING_ALIAS),
+            ):
+                operation()
+
+        routing_refused(insert_change, "the agency already has a pending zone change")
+        routing_refused(lambda: insert_end("APPLIED"), "an applied zone change needs the new zone")
+        with self.assertRaisesMessage(DatabaseError, "a zone change end needs its audit event"):
+            with transaction.atomic(using=ROUTING_ALIAS):
+                AgencyZoneChangeEnd.objects.using(ROUTING_ALIAS).create(
+                    change=change,
+                    outcome="CANCELLED",
+                    ended_at=self.clock.now,
+                    operator="synthetic",
+                    operation_id=new_id(),
+                )
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        routing_refused(
+            lambda: insert_end("CANCELLED"), "the fence is still held for the zone change"
+        )
+        with self.assertRaises(AppendOnly):
+            AgencyZoneChange.objects.using(ROUTING_ALIAS).filter(pk=change.pk).update(reason="x")
