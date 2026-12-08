@@ -189,7 +189,9 @@ class OverridePageTests(KitCase):
         latest = self.overrides().last()
         self.assertEqual(str(latest.template_version.revision), "2")
         self.assertEqual(self.entries(), [("Synthetic masks", "REMOVE")])
-        self.assertNotContains(self.client_.get(self.url), "out of date")
+        # The override's own notice is gone. (The bare phrase also appears in the shared time
+        # script's message for out-of-date browser rules, inlined into every page; #482.)
+        self.assertNotContains(self.client_.get(self.url), "This override is out of date")
 
     def test_the_template_page_lists_vehicles_for_overrides(self):
         self.bind()
