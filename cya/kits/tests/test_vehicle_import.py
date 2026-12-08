@@ -398,6 +398,8 @@ class ReviewFindingTests(VehicleImportCase):
         self.assertEqual(self.errors(self.file()), [])
         errors = self.errors(self.file(compartments=self.compartments("Renamed drawer")))
         self.assertTrue(any("already scheduled" in e for e in errors), errors)
+        # The scheduled instant is shown in the agency's zone, never labelled UTC (#477).
+        self.assertFalse(any(" UTC" in e for e in errors), errors)
         self.assertEqual(self.drawer(vehicle).count(), 2)
 
     def test_5_a_revision_scheduled_after_the_preview_makes_it_stale(self):

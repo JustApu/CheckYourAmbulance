@@ -31,16 +31,16 @@
 {% if state == "OPEN" %}{% include "inspections/readings_form.html" %}{% endif %}
 {% elif past_deadline %}
 <section class="notice" aria-label="Session ended" id="session-deadline-passed">
-  <p>This inspection reached its time limit at <time datetime="{{ resume_deadline.isoformat }}">{{ resume_deadline|station_time }}</time> and can no longer be resumed. Its records are kept. To continue, start a new inspection from the vehicle page; checks already made still count.</p>
+  <p>This inspection reached its time limit at <time datetime="{{ resume_deadline|utc_iso }}">{{ resume_deadline|station_time }}</time> and can no longer be resumed. Its records are kept. To continue, start a new inspection from the vehicle page; checks already made still count.</p>
   <a class="button primary" href="{% url 'inspection-vehicle' vehicle.pk %}">Go to {{ vehicle.display_name }}</a>
 </section>
 {% elif state != "OPEN" %}
 <section class="notice" aria-label="Session ended">
-  <p>This session is {{ state_label|lower }}. Reopen it to record more checks until <time datetime="{{ resume_deadline.isoformat }}">{{ resume_deadline|station_time }}</time>; completed checks keep their original times.</p>
+  <p>This session is {{ state_label|lower }}. Reopen it to record more checks until <time datetime="{{ resume_deadline|utc_iso }}">{{ resume_deadline|station_time }}</time>; completed checks keep their original times.</p>
   <button type="button" id="reopen-session" class="button primary">Reopen session</button>
 </section>
 {% else %}
-<p class="muted" id="session-deadline">This inspection ends by <time datetime="{{ resume_deadline.isoformat }}">{{ resume_deadline|station_time }}</time>. After that, start a new one.</p>
+<p class="muted" id="session-deadline">This inspection ends by <time datetime="{{ resume_deadline|utc_iso }}">{{ resume_deadline|station_time }}</time>. After that, start a new one.</p>
 {% include "inspections/readings_form.html" %}{% endif %}
 
 <section aria-labelledby="checklist-heading">

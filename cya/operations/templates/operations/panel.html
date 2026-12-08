@@ -3,7 +3,7 @@
 <h2 id="current-heading">Current status</h2>
 {% if current %}
 <p class="status-line"><span class="pill status-pill" data-status="{{ current.status }}">{{ current.status_label }}</span>
-<span class="muted">since <time datetime="{{ current.recorded_at.isoformat }}">{{ current.recorded_at|station_time }}</time> · set by {{ current.actor }}</span></p>
+<span class="muted">since <time datetime="{{ current.recorded_at|utc_iso }}">{{ current.recorded_at|station_time }}</time> · set by {{ current.actor }}</span></p>
 {% if current.restrictions %}<p>Restrictions: {{ current.restrictions }}</p>{% endif %}
 <p>{{ current.explanation }}</p>
 {% else %}

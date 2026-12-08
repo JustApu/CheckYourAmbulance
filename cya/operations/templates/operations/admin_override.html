@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}
 <p role="status">{{ saved }}</p>{% endif %}
@@ -15,8 +16,8 @@
 <h2 id="status-heading">Status</h2>
 <ul>
   <li>Overrides are drafted over revision {{ target.revision }}, the template's latest published version.</li>
-  <li>{% if in_force %}In force: override revision {{ in_force.override_version.revision }}, since {{ in_force.effective_at|date:"Y-m-d H:i" }} ({{ zone }}).{% else %}No override is in force: this vehicle uses the template as published.{% endif %}</li>
-  {% for p in scheduled %}<li>Scheduled: override revision {{ p.override_version.revision }} takes effect {{ p.effective_at|date:"Y-m-d H:i" }} ({{ zone }}).</li>{% endfor %}
+  <li>{% if in_force %}In force: override revision {{ in_force.override_version.revision }}, since {{ in_force.effective_at|station_time }} ({{ zone }}).{% else %}No override is in force: this vehicle uses the template as published.{% endif %}</li>
+  {% for p in scheduled %}<li>Scheduled: override revision {{ p.override_version.revision }} takes effect {{ p.effective_at|station_time }} ({{ zone }}).</li>{% endfor %}
   {% if draft and not stale %}<li>Draft: override revision {{ draft.revision }}, not yet published.</li>{% endif %}
   {% if not bound %}<li>This vehicle is not bound to this template, now or later. You can prepare a draft, but it can be published only once the vehicle is bound.</li>{% endif %}
 </ul>
@@ -51,7 +52,7 @@
 {% if publish %}
 <section aria-labelledby="publish-check-heading">
 <h2 id="publish-check-heading">Before you publish override revision {{ draft.revision }}</h2>
-<p>It would take effect {% if publish.when == "at" %}{{ publish.effective_at|date:"Y-m-d H:i" }} ({{ zone }}){% else %}now{% endif %}. It cannot take effect before revision {{ target.revision }} of the template{% if publish.template_effective_at %}, which takes effect {{ publish.template_effective_at|date:"Y-m-d H:i" }} ({{ zone }}){% endif %}. The vehicle's checklist will be the one shown below.</p>
+<p>It would take effect {% if publish.when == "at" %}{{ publish.effective_at|station_time }} ({{ zone }}){% else %}now{% endif %}. It cannot take effect before revision {{ target.revision }} of the template{% if publish.template_effective_at %}, which takes effect {{ publish.template_effective_at|station_time }} ({{ zone }}){% endif %}. The vehicle's checklist will be the one shown below.</p>
 <form method="post" action="{% url 'checklist-override' template.pk vehicle.pk %}">
   {% csrf_token %}
   <input type="hidden" name="stage" value="publish">

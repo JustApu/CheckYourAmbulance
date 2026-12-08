@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}
 <p role="status">{{ saved }}</p>{% endif %}
@@ -51,7 +52,7 @@
   <caption class="visually-hidden">Notification email given up, oldest first</caption>
   <thead><tr><th scope="col">Queued</th><th scope="col">Notice</th><th scope="col">Attempts</th><th scope="col">Why</th></tr></thead>
   <tbody>{% for row in given_up %}
-    <tr><td>{{ row.queued_at|date:"M j, H:i" }}</td><td>{{ row.event_type }}</td><td>{{ row.attempts }}</td><td>{{ row.reason }}</td></tr>{% endfor %}
+    <tr><td>{{ row.queued_at|station_time }}</td><td>{{ row.event_type }}</td><td>{{ row.attempts }}</td><td>{{ row.reason }}</td></tr>{% endfor %}
   </tbody>
 </table>
 <form method="post" action="{% url 'mail-relay' %}" aria-labelledby="not-sent-heading">

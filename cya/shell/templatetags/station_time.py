@@ -5,7 +5,7 @@ one exception is the hour a fall-back transition repeats: there the same wall ti
 instants, so it carries the zone abbreviation ("01:30 EDT", then "01:30 EST").
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from django import template
 from django.utils import timezone
@@ -28,3 +28,15 @@ def station_time(value, precision="minutes"):
     if repeated_wall_time(local):
         pattern += " %Z"
     return local.strftime(pattern)
+
+
+@register.filter
+def utc_iso(value):
+    """An aware instant as ISO 8601 in UTC, for a machine-readable attribute (TIME-6, #477).
+
+    Django renders an aware datetime, and anything a date filter formats, in the active zone, so
+    `|date:'c'` would carry the agency's offset. This always gives UTC.
+    """
+    if not isinstance(value, datetime) or timezone.is_naive(value):
+        return ""
+    return value.astimezone(UTC).isoformat()

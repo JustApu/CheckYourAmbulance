@@ -24,7 +24,7 @@
   {% for c in checklists %}
     <li class="active-inspection checklist-inspection" data-template="{{ c.id }}">
       {% if c.in_progress %}
-      <p><strong>{{ c.label }}:</strong> in progress · started <time datetime="{{ c.in_progress.opened_at.isoformat }}">{{ c.in_progress.opened_at|station_time }}</time></p>
+      <p><strong>{{ c.label }}:</strong> in progress · started <time datetime="{{ c.in_progress.opened_at|utc_iso }}">{{ c.in_progress.opened_at|station_time }}</time></p>
       {% if c.in_progress.participant %}
       <a class="button primary" href="{{ c.in_progress.url }}">Continue {{ c.label }} inspection</a>
       {% elif c.joinable %}
@@ -34,7 +34,7 @@
       {% endif %}
       {% if c.resume %}<p class="muted">Your incomplete {{ c.label }} inspection cannot be resumed while this one is in progress.</p>{% endif %}
       {% elif c.resume %}
-      <p><strong>{{ c.label }}:</strong> incomplete · opened <time datetime="{{ c.resume.opened_at.isoformat }}">{{ c.resume.opened_at|station_time }}</time> · can be resumed until <time datetime="{{ c.resume.resume_until.isoformat }}">{{ c.resume.resume_until|station_time }}</time></p>
+      <p><strong>{{ c.label }}:</strong> incomplete · opened <time datetime="{{ c.resume.opened_at|utc_iso }}">{{ c.resume.opened_at|station_time }}</time> · can be resumed until <time datetime="{{ c.resume.resume_until|utc_iso }}">{{ c.resume.resume_until|station_time }}</time></p>
       <a class="button primary" href="{{ c.resume.url }}">Resume incomplete {{ c.label }} inspection</a>
       {% if c.bound %}<button type="button" class="button start-session" data-template="{{ c.id }}">Start a new {{ c.label }} inspection</button>{% endif %}
       {% else %}
@@ -55,7 +55,7 @@
   <ul class="plain">
   {% for b in paper_batches %}
     <li class="session-row">
-      <span class="session-row-status"><span class="pill pill-paper">Paper entry</span> <strong>{{ b.template_label }}</strong>, revision {{ b.revision }} · performed <time datetime="{{ b.performed_at.isoformat }}">{{ b.performed_at|station_time }}</time> · entered <time datetime="{{ b.recorded_at.isoformat }}">{{ b.recorded_at|station_time }}</time></span>
+      <span class="session-row-status"><span class="pill pill-paper">Paper entry</span> <strong>{{ b.template_label }}</strong>, revision {{ b.revision }} · performed <time datetime="{{ b.performed_at|utc_iso }}">{{ b.performed_at|station_time }}</time> · entered <time datetime="{{ b.recorded_at|utc_iso }}">{{ b.recorded_at|station_time }}</time></span>
       <a class="button" href="{{ b.url }}">Continue copying<span class="visually-hidden"> the {{ b.template_label }} sheet performed {{ b.performed_at|station_time }}</span></a>
     </li>
   {% endfor %}
@@ -69,7 +69,7 @@
   <ul class="plain">
   {% for s in sessions %}
     <li class="session-row">
-      <span class="session-row-status"><strong>{{ s.template_label }}</strong> · {{ s.state_label }} · opened <time datetime="{{ s.opened_at.isoformat }}">{{ s.opened_at|station_time }}</time></span>
+      <span class="session-row-status"><strong>{{ s.template_label }}</strong> · {{ s.state_label }} · opened <time datetime="{{ s.opened_at|utc_iso }}">{{ s.opened_at|station_time }}</time></span>
       {% if s.participant and s.state == "OPEN" %}{% if not s.featured %}<a class="button" href="{{ s.url }}">Continue {{ s.template_label }} inspection</a>{% endif %}
       {% elif s.participant and s.state == "INCOMPLETE" %}{% if not s.featured %}<a class="button" href="{{ s.url }}">Open incomplete inspection</a>{% endif %}
       {% elif s.participant and s.state == "CLOSED" %}<a class="button" href="{{ s.url }}">Open closed inspection</a>
