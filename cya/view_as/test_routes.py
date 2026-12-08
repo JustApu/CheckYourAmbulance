@@ -172,7 +172,7 @@ def _route_path(name, pattern, route_values=None):
     if name == "api-deficiency-suggestions":
         query["vehicle_id"] = route_values.get("vehicle_id", query["vehicle_id"])
     if name in {"api-deficiency-assignment", "api-deficiency-dependency"}:
-        query["as_of"] = route_values["as_of"]
+        query["as_of"] = route_values.get("as_of", timezone.now().isoformat())
     if query:
         path += "?" + urlencode(query)
     return path
