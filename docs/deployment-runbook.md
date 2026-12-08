@@ -389,8 +389,9 @@ characters) and is kept in both audit logs.
    - With a later instant, `apply_zone_changes` applies it at that instant (below).
 3. **Cancel** a pending change, until its fence is raised:
    `change_agency_zone --agency <id> --cancel --reason "..."` (audited,
-   `AGENCY_ZONE_CHANGE_CANCELLED`). Once its fence is up it can no longer be cancelled; the run
-   completes it.
+   `AGENCY_ZONE_CHANGE_CANCELLED`). Once its fence is up, or once the agency's database has the
+   change (after an override lowered its fence), it can no longer be cancelled; the run completes
+   it.
 
 **What applying does.** The run raises the agency's maintenance fence for the change (holder
 `ZONE` with its operation id, audited `AGENCY_ZONE_FENCE_ON`) and waits out the drain, as before a
@@ -402,9 +403,12 @@ naming the operation, both zones, the instant, the reason and the revisions), an
 transaction that copies the zone to the routing entry, marks the change Applied
 (`AGENCY_ZONE_CHANGE_APPLIED`) and lowers the fence. It applies nothing, and the change stays
 Pending, when the fence is held by a migration, a restore or an operator, or a job or migration
-still holds the agency's lock after 15 minutes. A fence this run raised is then lowered
-(`AGENCY_ZONE_FENCE_OFF`) if the agency's lock is free, and otherwise stays raised for the next
-run.
+still holds the agency's lock after 15 minutes. The change's fence, whichever run raised it, is
+then lowered (`AGENCY_ZONE_FENCE_OFF`) if the agency's lock is free and the agency's transaction
+has not committed, and otherwise stays raised for the next run. Before raising the fence the run
+checks that the agency is still in the old zone and that no slot has since gained a schedule
+revision effective at or after the instant; if either fails it alerts without raising the fence,
+and the operator cancels the change.
 
 **`apply_zone_changes`** is the recurring job: each run applies every Pending change now due and
 resumes every agency whose fence is held for a zone change (a run stopped after raising the fence,

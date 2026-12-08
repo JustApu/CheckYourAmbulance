@@ -11,17 +11,24 @@ for a name that is not an IANA zone or is the agency's current zone, an agency t
 or suspended, an agency that already has a Pending change ("Later instants": at most one, checked
 under the agency row's lock and by an insert trigger), and a slot whose schedule already has a
 revision effective at or after the instant (a new revision must take effect after it). Until its
-fence is raised the operator may cancel it (cancel_change, AGENCY_ZONE_CHANGE_CANCELLED).
+fence is raised, and unless the agency's database already has it, the operator may cancel it
+(cancel_change, AGENCY_ZONE_CHANGE_CANCELLED).
 
 **Applying** (apply_change), at once for a change effective now and otherwise by the recurring job
 (run) once it is due, in two transactions, one per database (TEN-4):
 1. The fence. The run raises the agency's maintenance fence for the change (ZONE, naming its
    operation id; AGENCY_ZONE_FENCE_ON), waits the migration drain for requests and live-update
    sockets that passed the fence before it went up, then takes the agency's lock, which waits for
-   every running job. If the lock is not free within AGENCY_LOCK_TIMEOUT seconds, or the fence is
-   already held by a migration, a restore, an operator or another change, it applies nothing,
-   leaves a fence it did not raise as it was, lowers one it raised (AGENCY_ZONE_FENCE_OFF), and
-   the change stays Pending ("Raising it").
+   every running job. Before raising it, the run checks in the agency's database that the
+   agency's transaction would not be refused (the agency is still in the old zone and no slot has
+   since gained a revision effective at or after the instant), so a change that cannot apply
+   alerts each run without taking the agency down. If the lock is not free within
+   AGENCY_LOCK_TIMEOUT seconds, or the fence is already held by a migration, a restore, an
+   operator or another change, it applies nothing, leaves another holder's fence as it was, and
+   lowers the change's own fence (AGENCY_ZONE_FENCE_OFF), whichever run raised it, once it holds
+   the agency's lock and has found no receipt of the agency's transaction; the change stays
+   Pending ("Raising it"). If the lock is still taken, or the receipt can't be read, the fence
+   stays raised and the next run resumes the change.
 2. The agency's transaction (cya.schedules.zone_change), unless its receipt already committed
    under the change's operation id.
 3. One routing transaction: the routing entry's copy of the zone is set (#484), the change is
@@ -327,6 +334,14 @@ def cancel_zone_change(agency_id, *, reason, operator=None, now=None):
                 "fence_held",
                 "the change is being applied (its fence is raised); it can no longer be cancelled",
             )
+        # An operator's override may have lowered the fence after the agency's transaction
+        # committed; cancelling then would leave the two databases in different zones. No run
+        # can commit it meanwhile: that needs the fence, which waits for this row's lock.
+        if _receipt_exists(agency, change.operation_id):
+            raise ZoneChangeRefused(
+                "agency_applied",
+                "the agency's database already has the change; run apply_zone_changes to finish it",
+            )
         operation_id = new_id()
 
         def apply():
@@ -421,13 +436,53 @@ def _applied_audit(change, label, now):
     return audit
 
 
+def _receipt_exists(agency, operation_id):
+    """Whether the agency's transaction of the change has committed (read in its database)."""
+    from cya.schedules.zone_change import receipt_exists
+
+    with use_agency(str(agency.pk), agency.database_name):
+        return receipt_exists(str(agency.pk), str(operation_id))
+
+
+def _check_applicable(agency, change):
+    """Before the fence goes up: refuse a change the agency's transaction would refuse."""
+    from cya.accounts.models import Organization
+    from cya.schedules.zone_change import current_revisions, later_revisions, receipt_exists
+
+    agency_id = str(agency.pk)
+    with use_agency(agency_id, agency.database_name):
+        if receipt_exists(agency_id, str(change.operation_id)):
+            return  # committed already; the run only finishes the routing side
+        zone = Organization.objects.values_list("station_zone", flat=True).get(pk=agency_id)
+        if zone != change.old_zone:
+            raise ZoneChangeBlocked(
+                "zone_not_current",
+                "the agency is no longer in the change's old zone; cancel the change",
+            )
+        later = later_revisions(current_revisions(agency_id), change.effective_at)
+        if later:
+            raise ZoneChangeBlocked(
+                "schedule_revision_later",
+                "these slots have a schedule revision effective at or after the instant: "
+                + ", ".join(later)
+                + "; cancel the change",
+            )
+
+
 def _lower_own(change, label):
-    """Lower the fence this run raised, if it is still held for the change (applies nothing)."""
+    """Lower the change's fence, if it is still held for the change (applies nothing)."""
     lower_zone_fence(
         str(change.agency_id),
         str(change.operation_id),
         audit=_fence_audit(change, FENCE_OFF, label),
     )
+
+
+def _lower_unapplied(agency, change, label):
+    """Under the agency's lock: lower the change's fence unless the agency's transaction has
+    committed. If the receipt can't be read, the error propagates and the fence stays raised."""
+    if not _receipt_exists(agency, change.operation_id):
+        _lower_own(change, label)
 
 
 def apply_change(change, *, label=JOB_LABEL, now=None):
@@ -445,8 +500,8 @@ def apply_change(change, *, label=JOB_LABEL, now=None):
     agency_id, operation_id = str(agency.pk), str(change.operation_id)
     if agency.state not in APPLICABLE or drop_begun(agency_id):
         raise ZoneChangeBlocked("agency_state", f"the agency is {agency.state}; cancel the change")
-    raised = False
     if zone_fence_operation(agency_id) != operation_id:
+        _check_applicable(agency, change)
         try:
             raised = raise_zone_fence(
                 agency_id, operation_id, audit=_fence_audit(change, FENCE_ON, label)
@@ -483,26 +538,28 @@ def apply_change(change, *, label=JOB_LABEL, now=None):
                     also={"station_zone": change.new_zone},
                 )
             except Exception:
-                if raised and not agency_done:
-                    # If lowering fails too, the fence stays raised and the run reports the
-                    # first error; the next run resumes the change.
+                if not agency_done:
+                    # Whichever run raised it, the change's fence is lowered unless the agency's
+                    # transaction committed: an error may come after a commit whose reply was
+                    # lost (OutcomeUnknown), so the receipt decides. If lowering or the read
+                    # fails too, the fence stays raised and the run reports the first error;
+                    # the next run resumes the change.
                     with suppress(Exception):
-                        _lower_own(change, label)
+                        _lower_unapplied(agency, change, label)
                 raise
     except AgencyBusy:
-        if raised:
-            # Lowered only under the agency's lock, as agency_maintenance --off lowers, so it
-            # never drops under a migration that has started under it; if the lock is still
-            # taken, the fence stays and the next run resumes the change.
-            try:
-                with agency_lock(agency_id, 0):
-                    _lower_own(change, label)
-            except AgencyBusy:
-                raise ZoneChangeBlocked(
-                    "agency_busy",
-                    "a job or migration still holds the agency's lock; the fence stays raised "
-                    "and the next run resumes the change",
-                ) from None
+        # Lowered only under the agency's lock, as agency_maintenance --off lowers, so it never
+        # drops under a migration that has started under it; if the lock is still taken, the
+        # fence stays and the next run resumes the change.
+        try:
+            with agency_lock(agency_id, 0):
+                _lower_unapplied(agency, change, label)
+        except AgencyBusy:
+            raise ZoneChangeBlocked(
+                "agency_busy",
+                "a job or migration still holds the agency's lock; the fence stays raised "
+                "and the next run resumes the change",
+            ) from None
         raise ZoneChangeBlocked(
             "agency_busy", "a job or migration still holds the agency's lock"
         ) from None
@@ -581,7 +638,9 @@ def apply_one(change, result, label):
             f"({blocked.code}: {blocked}); it stays pending"
         )
     except Exception as error:  # reported as an alert; the other changes still run
-        held = zone_fence_operation(str(change.agency_id)) == str(change.operation_id)
+        held = False
+        with suppress(Exception):  # the routing database may be failing too
+            held = zone_fence_operation(str(change.agency_id)) == str(change.operation_id)
         result.alerts.append(
             f"agency {change.agency_id}: zone change {change.operation_id} failed "
             f"({type(error).__name__}); it stays pending"

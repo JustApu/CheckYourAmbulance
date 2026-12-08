@@ -339,6 +339,33 @@ class ZoneChangeTests(ZoneCase):
         self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
         self.assert_applied(change)
 
+    def test_a_still_busy_lock_keeps_the_fence_and_the_next_run_resumes_the_change(self):
+        change = self.record(effective_at=self.at(hours=1))
+        with mock.patch.object(
+            zone_changes, "agency_lock", side_effect=schema.AgencyBusy("synthetic busy agency")
+        ):
+            result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("the fence stays raised", result.alerts[0])
+        self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
+        self.assertEqual(self.zone_receipts(), 0)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_a_change_that_can_no_longer_apply_alerts_without_raising_the_fence(self):
+        change = self.record(effective_at=self.at(hours=1))
+        # Published after the change was recorded: the agency's transaction would refuse it.
+        self.publish_schedule("test-0600", effective_at=self.at(days=2))
+        result = zone_changes.run(now=self.at(hours=2))
+        self.assertEqual(result.applied, 0)
+        self.assertIn("schedule_revision_later", result.alerts[0])
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertEqual(self.actions(), [zone_changes.RECORDED])
+        Organization.objects.filter(pk=TEST_AGENCY_ID).update(station_zone="America/Chicago")
+        result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("zone_not_current", result.alerts[0])
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertIsNone(self.end(change))
+
     def test_a_failed_agency_transaction_applies_nothing_and_lowers_its_fence(self):
         change = self.record(effective_at=self.at(hours=1))
         with mock.patch.object(
@@ -360,6 +387,49 @@ class ZoneChangeRecoveryTests(ZoneCase):
         self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
         # The job finds the fence even before the change is due.
         result = zone_changes.run(now=self.at(minutes=30))
+        self.assertEqual((result.applied, result.alerts), (1, []))
+        self.assert_applied(change)
+
+    def test_a_resumed_run_that_applies_nothing_lowers_the_fence_an_earlier_run_raised(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        with mock.patch.object(
+            zone_change, "apply_zone_change", side_effect=RuntimeError("synthetic")
+        ):
+            result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("failed (RuntimeError)", result.alerts[0])
+        self.assertNotIn("fence stays raised", result.alerts[0])
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertEqual(self.zone(), "UTC")
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_an_error_after_the_agency_commit_keeps_the_fence(self):
+        change = self.record(effective_at=self.at(hours=1))
+        real = zone_change.apply_zone_change
+
+        def commit_then_fail(organization_id, spec):
+            real(organization_id, spec)
+            raise RuntimeError("synthetic lost commit reply")
+
+        with mock.patch.object(zone_change, "apply_zone_change", side_effect=commit_then_fail):
+            result = zone_changes.run(now=self.at(hours=2))
+        self.assertIn("its fence stays raised", result.alerts[0])
+        self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
+        self.assertEqual(self.zone(), NEW_YORK)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_a_change_the_agency_database_has_cannot_be_cancelled_after_an_override(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        zone_change.apply_zone_change(TEST_AGENCY_ID, zone_changes._spec(change))
+        schema.set_maintenance(TEST_AGENCY_ID, False)  # an operator's override
+        with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
+            zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Synthetic cancel.")
+        self.assertEqual(raised.exception.code, "agency_applied")
+        self.assertIsNone(self.end(change))
+        result = zone_changes.run(now=self.at(hours=2))
         self.assertEqual((result.applied, result.alerts), (1, []))
         self.assert_applied(change)
 
