@@ -3,7 +3,7 @@
 {% load station_time %}
 {% block head %}{% if home %}<style>{% include "inspections/inspection.css" %}</style>{% endif %}{% endblock %}
 {% block page_heading %}{% if home %}<h1>{{ home.greeting.text }}</h1>
-<p class="home-when">{{ home.greeting.now|date:"l, F j" }} · {{ home.greeting.now|time:"H:i" }}</p>{% else %}<h1>{{ title }}</h1>{% endif %}{% endblock %}
+<p class="home-when">{{ home.greeting.now|date:"l, F j" }} · {{ home.greeting.now|station_time:"time" }}</p>{% else %}<h1>{{ title }}</h1>{% endif %}{% endblock %}
 {% block content %}
 {% if not home %}
 {% if cya_menu %}
@@ -37,7 +37,7 @@
   {% for row in home.in_progress %}
     <li>
       <p class="home-progress-title"><strong>{{ row.vehicle }}</strong> · {{ row.check }}</p>
-      <p class="muted tabular">{{ row.checked }} item{{ row.checked|pluralize }} checked{% if row.by_others %} · {{ row.by_others }} by teammates{% endif %} · last activity {{ row.last_activity_at|time:"H:i" }}</p>
+      <p class="muted tabular">{{ row.checked }} item{{ row.checked|pluralize }} checked{% if row.by_others %} · {{ row.by_others }} by teammates{% endif %} · last activity {{ row.last_activity_at|station_time:"time" }}</p>
       <a class="button{% if forloop.first %} primary{% endif %}" href="{{ row.url }}">Continue inspection</a>
     </li>
   {% endfor %}

@@ -1,4 +1,4 @@
-{% load tz %}<div class="view-as-banner" role="region" aria-label="Viewing as a user">
-  <p class="view-as-banner-text"><strong>Read-only view as {{ banner.target }}</strong> at {{ banner.agency }}, by system administrator {{ banner.administrator }}. Ends at <time datetime="{{ banner.ends_at|utc|date:'c' }}">{{ banner.ends_at|date:"H:i" }}</time>.</p>
+{% load tz station_time %}<div class="view-as-banner" role="region" aria-label="Viewing as a user">
+  <p class="view-as-banner-text"><strong>Read-only view as {{ banner.target }}</strong> at {{ banner.agency }}, by system administrator {{ banner.administrator }}. Ends at <time datetime="{{ banner.ends_at|utc|date:'c' }}">{{ banner.ends_at|station_time:"time" }}</time>.</p>
   <form method="post" action="{% url 'system-admin-troubleshoot-end' banner.access_id %}">{% csrf_token %}<button type="submit" class="button">End</button></form>
 </div>

@@ -186,6 +186,8 @@ class ProvisioningTests(TransactionTestCase):
             (agency.state, agency.database_name, agency.synthetic, agency.maintenance),
             (Agency.ACTIVE, self.name, False, False),
         )
+        # The routing entry carries the organization's zone, for the console in every state (#484).
+        self.assertEqual(agency.station_zone, self.request().time_zone)
         self.assertEqual(the_plan.runtime_user, self.user)
         status = os.lstat(the_plan.credentials_path)
         self.assertEqual(status.st_mode & 0o777, 0o600)

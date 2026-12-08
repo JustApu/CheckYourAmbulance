@@ -158,10 +158,14 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
 
 
 def _agency_time_zone(agency):
-    """The agency's IANA zone (TIME-5), read from its own database; None when it can't be read.
+    """The agency's IANA zone (TIME-5); None when it isn't recorded and can't be read.
 
-    Only an active agency's database is read, read-only, under the TEN-11 lease.
+    The routing entry carries it (#484), so it is shown in every state. An entry made before that
+    copy, until record_agency_zone has run, falls back to an active agency's own database, read
+    read-only under the TEN-11 lease.
     """
+    if agency.station_zone:
+        return agency.station_zone
     if agency.state != Agency.ACTIVE:
         return None
     from cya.accounts.models import Organization

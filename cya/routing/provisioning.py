@@ -416,9 +416,16 @@ def _reads_back(the_plan, password):
 
 
 def register_agency(the_plan, name, synthetic):
-    """The routing entry, with the migrations applied in the new database as its TEN-11 record."""
+    """The routing entry, with the migrations applied in the new database as its TEN-11 record.
+
+    It also carries the organization's time zone (TIME-5, #484), read from the new database: the
+    console shows it from here in every state. An agency database holds one organization.
+    """
+    from cya.accounts.models import Organization
+
     with use_agency(the_plan.agency_id, the_plan.database_name):
         applied = schema.database_migrations()
+        station_zone = Organization.objects.values_list("station_zone", flat=True).get()
     with transaction.atomic(using=ROUTING_ALIAS):
         launch_gate.check_new_agency(synthetic=synthetic)
         capacity.check_new_agency()
@@ -429,6 +436,7 @@ def register_agency(the_plan, name, synthetic):
             database_name=the_plan.database_name,
             synthetic=synthetic,
             applied_migrations=applied,
+            station_zone=station_zone,
         )
 
 

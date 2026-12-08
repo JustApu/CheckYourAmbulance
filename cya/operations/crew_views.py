@@ -29,6 +29,7 @@ from cya.kits import admin_pages
 from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.operations import assignments
 from cya.shell import navigation
+from cya.shell.templatetags.station_time import local_strftime
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +108,8 @@ def until_on(day_text, text, zone, now, after=None):
 def when(instant, zone, now):
     """'18:00', or 'Thu 06:00' when it is not today in station time."""
     local, today = instant.astimezone(zone), now.astimezone(zone).date()
-    return local.strftime("%H:%M") if local.date() == today else local.strftime("%a %H:%M")
+    # The repeated fall-back hour carries the zone abbreviation, as station_time does (#484).
+    return local_strftime(local, "%H:%M" if local.date() == today else "%a %H:%M")
 
 
 def _names(organization_id, person_ids):

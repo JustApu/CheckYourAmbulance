@@ -22,7 +22,9 @@ from cya.accounts.middleware import (
 from cya.accounts.models import Organization, User
 from cya.accounts.returns import sign_in_location
 from cya.authorization.tests.stubs import configure_backend
+from cya.operations.crew_views import when as crew_when
 from cya.shell import navigation
+from cya.shell.templatetags.station_time import station_strftime
 
 ROLES = {}  # user id -> role names, read by the injected lookup below
 LOOKUP = "cya.tests.test_shell.lookup"
@@ -64,6 +66,30 @@ class StationTimeFilterTests(SimpleTestCase):
             self.assertEqual(self.render(first), "2025-11-02 01:30 EDT")
             self.assertEqual(self.render(second), "2025-11-02 01:30 EST")
             self.assertEqual(self.render(first, "seconds"), "2025-11-02 01:30:00 EDT")
+            # The short forms mark the repeated hour too (#484).
+            self.assertEqual(self.render(first, "time"), "01:30 EDT")
+            self.assertEqual(self.render(second, "time"), "01:30 EST")
+            self.assertEqual(self.render(first, "weekday"), "Sun 01:30 EDT")
+            self.assertEqual(self.render(datetime(2025, 11, 2, 7, 0, tzinfo=UTC), "time"), "02:00")
+
+    def test_text_built_in_python_marks_the_repeated_hour(self):
+        first = datetime(2025, 11, 2, 5, 30, tzinfo=UTC)
+        second = datetime(2025, 11, 2, 6, 30, tzinfo=UTC)
+        zone = ZoneInfo("America/New_York")
+        # The crew "until" text and the kit messages (#484).
+        self.assertEqual(crew_when(first, zone, first), "01:30 EDT")
+        self.assertEqual(crew_when(second, zone, first), "01:30 EST")
+        self.assertEqual(
+            crew_when(second, zone, datetime(2025, 11, 1, 12, tzinfo=UTC)), "Sun 01:30 EST"
+        )
+        self.assertEqual(crew_when(datetime(2026, 6, 1, 16, tzinfo=UTC), zone, first), "Mon 12:00")
+        with timezone.override(zone):
+            self.assertEqual(station_strftime(second, "%Y-%m-%d %H:%M"), "2025-11-02 01:30 EST")
+            self.assertEqual(station_strftime(datetime(2025, 11, 2, 5, 30), "%H:%M"), "")
+
+    def test_an_unknown_form_is_an_error_not_a_silent_default(self):
+        with self.assertRaises(KeyError):
+            self.render(datetime(2026, 6, 1, 16, 0, tzinfo=UTC), "hours")
 
     def test_a_day_long_fall_back_keeps_both_occurrences_distinct(self):
         # Pacific/Kwajalein moved from UTC+11 to UTC-12 in 1969, repeating 23 hours of wall time
@@ -105,8 +131,20 @@ LOCAL_DATE_FORMATS = {
     ("inspections/templates/inspections/deficiency.html", r"Y-m-d\TH:i"),
     ("attention/templates/attention/readiness.html", r"Y-m-d\\TH:i"),
     ("shell/templates/shell/home.html", "l, F j"),
-    ("shell/templates/shell/view_as_banner.html", "H:i"),
 }
+# |time formats a wall time of day that is not an instant (a schedule slot's time); anything else
+# would bypass station_time's repeated-hour mark (#484).
+TIME_FILTER = re.compile(r"\{\{\s*([\w.]+)\|time\b")
+LOCAL_TIME_VALUES = {
+    ("operations/templates/operations/admin_assignments.html", "s.wall_time"),
+    ("operations/templates/operations/admin_bindings.html", "s.wall_time"),
+}
+# A |date with no format renders an instant in Django's DATE_FORMAT, without the repeated-hour mark.
+BARE_DATE_FILTER = re.compile(r"\|date\b(?!:)")
+# A Python strftime pattern with an hour. A UTC machine form ends in Z; a naive wall time of day
+# entered on paper is not an instant. Every other instant goes through station_strftime (#484).
+PYTHON_HOUR_FORMAT = re.compile(r"""strftime\((['"])([^'"]*%H[^'"]*)\1\)""")
+PYTHON_WALL_TIMES = {"inspections/paper_views.py", "paper/commands.py"}
 
 
 # A formatted instant in a Python string followed by a UTC label, as in "{at:%H:%M} UTC".
@@ -115,6 +153,20 @@ PYTHON_UTC_LABEL = re.compile(r"\}\s?UTC\b")
 # renders an aware value, and anything |date formats, in the active zone (Codex review of #479).
 DATETIME_ATTR = re.compile(r'datetime="([^"]*)"')
 UTC_ATTR_VALUE = re.compile(r"\{\{ [\w.]+(\|utc_iso|\|utc\|date:'c') \}\}")
+
+
+def agency_python_lines():
+    """(name, line number, line) of the Python that builds agency pages and their messages."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for path in sorted(root.glob("*/**/*.py")):
+        parts = set(path.relative_to(root).parts)
+        if parts & {"routing", "tests", "testing", "migrations", "management"}:
+            continue
+        if path.name.startswith("test_") or path.name == "station_time.py":
+            continue
+        name = path.relative_to(root).as_posix()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            yield name, number, line
 
 
 def agency_sources():
@@ -137,6 +189,24 @@ class AgencyLocalTimeTests(SimpleTestCase):
                     found.append(f"{name}: |date:{match.group(2)}")
         self.assertEqual(found, [], "use |station_time, which marks a repeated fall-back hour")
 
+    def test_no_agency_page_formats_an_instant_with_time_or_a_bare_date(self):
+        found = []
+        for name, text in agency_sources():
+            for match in TIME_FILTER.finditer(text):
+                if (name, match.group(1)) not in LOCAL_TIME_VALUES:
+                    found.append(f"{name}: {match.group(0)}")
+            found += [f"{name}: |date" for _ in BARE_DATE_FILTER.finditer(text)]
+        self.assertEqual(found, [], 'use |station_time:"time" or "weekday" (#484)')
+
+    def test_no_agency_text_built_in_python_formats_an_hour_without_station_strftime(self):
+        found = []
+        for name, number, line in agency_python_lines():
+            for match in PYTHON_HOUR_FORMAT.finditer(line):
+                if match.group(2).endswith("Z") or name in PYTHON_WALL_TIMES:
+                    continue
+                found.append(f"{name}:{number}")
+        self.assertEqual(found, [], "use station_strftime or local_strftime (#484)")
+
     def test_no_agency_page_converts_to_or_shows_utc(self):
         found = []
         for name, text in agency_sources():
@@ -147,17 +217,11 @@ class AgencyLocalTimeTests(SimpleTestCase):
 
     def test_no_agency_message_built_in_python_labels_a_time_utc(self):
         # Refusals and import errors are built in Python and shown on agency pages (#477).
-        root = pathlib.Path(__file__).resolve().parents[1]
-        found = []
-        for path in sorted(root.glob("*/**/*.py")):
-            parts = set(path.relative_to(root).parts)
-            if parts & {"routing", "tests", "testing", "migrations", "management"}:
-                continue
-            if path.name.startswith("test_"):
-                continue
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if PYTHON_UTC_LABEL.search(line):
-                    found.append(f"{path.relative_to(root).as_posix()}:{number}")
+        found = [
+            f"{name}:{number}"
+            for name, number, line in agency_python_lines()
+            if PYTHON_UTC_LABEL.search(line)
+        ]
         self.assertEqual(found, [], "format the instant with station_time, without a UTC label")
 
     def test_machine_readable_datetime_attributes_stay_utc(self):
@@ -188,6 +252,17 @@ class AgencyLocalTimeTests(SimpleTestCase):
         self.assertIsNone(UTC_FILTER.search("{{ at|utc_iso }}"))
         self.assertIsNotNone(UTC_FILTER.search('{{ at|utc|date:"Y-m-d H:i" }}'))
         self.assertIsNotNone(UTC_TEXT.search("saved as 10:15 UTC."))
+        self.assertEqual(TIME_FILTER.search('{{ row.at|time:"H:i" }}').group(1), "row.at")
+        self.assertIsNone(TIME_FILTER.search('{{ row.at|station_time:"time" }}'))
+        self.assertIsNotNone(BARE_DATE_FILTER.search("{{ row.at|date }}"))
+        self.assertIsNone(BARE_DATE_FILTER.search("{{ row.at|date:'c' }}"))
+        self.assertEqual(
+            PYTHON_HOUR_FORMAT.search('local.strftime("%a %H:%M")').group(2), "%a %H:%M"
+        )
+        self.assertTrue(
+            PYTHON_HOUR_FORMAT.search('at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")').group(2).endswith("Z")
+        )
+        self.assertIsNone(PYTHON_HOUR_FORMAT.search('local_strftime(local, "%H:%M")'))
 
 
 class StationTimeLabelTests(SimpleTestCase):
