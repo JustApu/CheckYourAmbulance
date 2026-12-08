@@ -690,23 +690,74 @@ def set_retention(classification, months, *, actor_id, operation_id):
         )
         if row is None:
             raise TicketRefused("retention_not_found")
-        old = row.months
-
-        def apply():
-            row.months = months
-            row.save(using=ROUTING_ALIAS)
-
-        # The retention row's key is not a UUID, so the event's target is a fixed id per key.
-        _record(
-            operation_id=operation_id,
-            actor=RoutingActor.system_admin(actor_id),
-            action=RETENTION_CHANGED,
-            target=(RETENTION_TARGET_TYPE, retention_target_id(classification)),
-            prior={"classification": classification, "months": old},
-            new={"classification": classification, "months": months},
-            apply=apply,
-        )
+        _change_retention(row, months, actor_id=actor_id, operation_id=operation_id)
     return row
+
+
+def _change_retention(row, months, *, actor_id, operation_id):
+    """Record and apply one period's change; the caller holds the row's lock."""
+    classification, old = row.pk, row.months
+
+    def apply():
+        row.months = months
+        row.save(using=ROUTING_ALIAS)
+
+    # The retention row's key is not a UUID, so the event's target is a fixed id per key.
+    _record(
+        operation_id=operation_id,
+        actor=RoutingActor.system_admin(actor_id),
+        action=RETENTION_CHANGED,
+        target=(RETENTION_TARGET_TYPE, retention_target_id(classification)),
+        prior={"classification": classification, "months": old},
+        new={"classification": classification, "months": months},
+        apply=apply,
+    )
+
+
+def retention_operation_id(operation_id, classification):
+    """One Save's operation id for one period (#470): a retry derives the same ids."""
+    return str(uuid.uuid5(RETENTION_NAMESPACE, f"save:{operation_id}:{classification}"))
+
+
+def set_retentions(changes, *, actor_id, operation_id):
+    """Change several retention periods with one Save (#470): changes is {classification: months}.
+
+    Every value is checked before anything is written and all are applied in one routing
+    transaction, so a refusal changes nothing. Each change is its own RETENTION_CHANGED event with
+    the old and new periods, under an id derived from the form's operation id, so a retry of the
+    same Save records nothing twice. A period already at its new value is left alone and records
+    nothing. Returns the classifications changed, in key order.
+    """
+    operation_id = _operation(operation_id)
+    for classification, months in changes.items():
+        if classification not in RETENTION_KEYS:
+            raise TicketRefused("invalid_classification")
+        if not isinstance(months, int) or not 1 <= months <= CONTACT_RETENTION_MAX_MONTHS:
+            raise TicketRefused("invalid_retention_period")
+    changed = []
+    with transaction.atomic(using=ROUTING_ALIAS):
+        actor_id = _active_actor(actor_id)
+        rows = {
+            row.pk: row
+            for row in ContactRetention.objects.using(ROUTING_ALIAS)
+            .select_for_update()
+            .filter(pk__in=list(changes))
+            .order_by("pk")
+        }
+        for classification in sorted(changes):
+            row = rows.get(classification)
+            if row is None:
+                raise TicketRefused("retention_not_found")
+            if row.months == changes[classification]:
+                continue
+            _change_retention(
+                row,
+                changes[classification],
+                actor_id=actor_id,
+                operation_id=retention_operation_id(operation_id, classification),
+            )
+            changed.append(classification)
+    return changed
 
 
 def retention_target_id(classification):

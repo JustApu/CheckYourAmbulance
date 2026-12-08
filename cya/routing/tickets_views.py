@@ -27,7 +27,7 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from cya.accounts.fields import new_id
 from cya.accounts.ratelimit import LIMITER, client_address
@@ -91,6 +91,12 @@ ERRORS = {
     ),
 }
 STATUS = {"ticket_not_found": 404, "invalid_operation": 400}
+RETENTION_PAGE = "/system-admin/tickets/retention/"
+# The retention page's confirmations (#470): the redirect names one of these, never free text.
+RETENTION_SAVED = {
+    "saved": "Retention periods saved.",
+    "unchanged": "Nothing was changed.",
+}
 
 
 # The intake ------------------------------------------------------------------------------------
@@ -284,20 +290,10 @@ def _render_list(request, *, error="", status=200):
     try:
         listed, older, show = _list_page(request)
         rows = [_row(ticket) for ticket in listed]
-        periods = tickets.retention_periods()
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("contact ticket list unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    retention = [
-        {
-            "key": key,
-            "label": label,
-            "months": periods.get(key),
-            "operation_id": new_id(),
-        }
-        for key, label in ContactRetention.KEYS
-    ]
     body = render_to_string(
         "routing/tickets/list.html",
         {
@@ -306,8 +302,6 @@ def _render_list(request, *, error="", status=200):
             "older": older,
             "show": show,
             "paged": bool(request.GET.get("older")),
-            "retention": retention,
-            "max_months": CONTACT_RETENTION_MAX_MONTHS,
             "error": ERRORS.get(error, error),
         },
         request=request,
@@ -521,29 +515,78 @@ def delete(request, ticket_id):
     return _action(request, ticket_id, lambda **kw: tickets.delete(ticket_id, **kw))
 
 
-@never_cache
-@require_POST
-@console
-def set_retention(request):
-    operation_id = request.POST.get("operation_id")
-    classification = request.POST.get("classification", "")
-    raw = request.POST.get("months", "").strip()
-    if not _canonical_uuid(operation_id):
-        return _render_list(request, error="invalid_operation", status=400)
-    if not raw.isascii() or not raw.isdigit() or len(raw) > 4:
-        return _render_list(request, error="invalid_retention_period", status=400)
+def _months(raw):
+    """Whole months as ASCII digits, or None (the service checks the range)."""
+    raw = raw.strip()
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 4 else None
+
+
+def _render_retention(request, *, error="", status=200, submitted=None):
+    """The retention settings (TEN-16, #470): every period in one form with one Save."""
     try:
-        tickets.set_retention(
-            classification,
-            int(raw),
-            actor_id=str(request.cya_system_admin.pk),
-            operation_id=operation_id,
+        periods = tickets.retention_periods()
+    except DatabaseError as exc:
+        correlation_id = new_id()
+        _log_failure("contact retention unavailable", exc, correlation_id)
+        return _unavailable(request, correlation_id)
+    submitted = submitted or {}
+    rows = [
+        {
+            "key": key,
+            "label": label,
+            "months": periods.get(key),
+            "value": submitted.get(key, periods.get(key)),
+        }
+        for key, label in ContactRetention.KEYS
+    ]
+    body = render_to_string(
+        "routing/tickets/retention.html",
+        {
+            "rows": rows,
+            "max_months": CONTACT_RETENTION_MAX_MONTHS,
+            "operation_id": new_id(),
+            "error": ERRORS.get(error, error),
+            "saved": "" if error else RETENTION_SAVED.get(request.GET.get("saved", ""), ""),
+        },
+        request=request,
+    )
+    return _page(request, "Contact ticket retention", mark_safe(body), status=status)
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@console
+def retention(request):
+    if request.method == "GET":
+        return _render_retention(request)
+    operation_id = request.POST.get("operation_id")
+    submitted = {key: request.POST.get(f"months_{key}", "") for key, _ in ContactRetention.KEYS}
+    if not _canonical_uuid(operation_id):
+        return _render_retention(
+            request, error="invalid_operation", status=400, submitted=submitted
+        )
+    changes = {}
+    for key, raw in submitted.items():
+        months = _months(raw)
+        if months is None:
+            return _render_retention(
+                request, error="invalid_retention_period", status=400, submitted=submitted
+            )
+        # Only a row the administrator changed on this form is applied: a period changed
+        # elsewhere since the page was shown is not overwritten with the value it showed.
+        if months != _months(request.POST.get(f"was_{key}", "")):
+            changes[key] = months
+    try:
+        changed = tickets.set_retentions(
+            changes, actor_id=str(request.cya_system_admin.pk), operation_id=operation_id
         )
     except tickets.TicketRefused as exc:
         code = exc.args[0]
-        return _render_list(request, error=code, status=STATUS.get(code, 409))
+        return _render_retention(
+            request, error=code, status=STATUS.get(code, 409), submitted=submitted
+        )
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("contact retention change unavailable", exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(HOME)
+    return HttpResponseRedirect(f"{RETENTION_PAGE}?saved={'saved' if changed else 'unchanged'}")

@@ -1,0 +1,20 @@
+<p><a href="{% url 'system-admin-tickets' %}">Contact tickets</a></p>
+{% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
+<p>Each classification keeps a ticket's content for its own period, counted from the ticket's last
+  event. An unclassified ticket uses the default. The recurring job then removes the content; the
+  ticket's dates, state and history stay.</p>
+<p><strong>Shortening a period can remove content from existing tickets at the job's next run.</strong></p>
+<form class="admin-form" method="post" action="{% url 'system-admin-ticket-retention' %}">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <fieldset>
+    <legend>Retention periods, in months (1 to {{ max_months }})</legend>
+    {% for row in rows %}
+    <p><label for="retention-{{ row.key }}">{{ row.label }}</label><br>
+      <input id="retention-{{ row.key }}" type="number" inputmode="numeric" name="months_{{ row.key }}" min="1" max="{{ max_months }}" value="{{ row.value }}" required> months
+      <input type="hidden" name="was_{{ row.key }}" value="{{ row.months }}"></p>
+    {% endfor %}
+  </fieldset>
+  <p><button type="submit" class="button primary">Save</button></p>
+</form>
