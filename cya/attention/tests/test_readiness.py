@@ -731,6 +731,15 @@ class SharedPictureHttpTests(CrewUiCase):
         self.assertContains(self.sup.get("/fleet/readiness/"), "Renamed medic")
         self.assertContains(self.sup.get(self.PANEL), "Renamed medic")  # it stored its own
 
+    def test_read_only_screen_and_panel_compute_without_storing_a_shared_picture(self):
+        with mock.patch("cya.attention.readiness_views.current_frame", return_value=object()):
+            self.assertEqual(self.sup.get("/fleet/readiness/").status_code, 200)
+            self.assertEqual(self.sup.get(self.PANEL).status_code, 200)
+
+        self.assertIsNone(shared_picture.STORE.get(str(self.org.pk)))
+        if hasattr(shared_picture.STORE, "_leases"):
+            self.assertEqual(shared_picture.STORE._leases, {})
+
     def test_the_api_and_as_of_views_neither_read_nor_store_a_shared_picture(self):
         self.sup.get("/fleet/readiness/")
         stored = shared_picture.STORE.get(str(self.org.pk))

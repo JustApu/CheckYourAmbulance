@@ -90,8 +90,13 @@ def lookup(cache, key):
 
 def remember(cache, items):
     """Store (key, value) pairs once the reading transaction commits (at once in autocommit)."""
-    from cya.view_as.context import guard_effect
+    from cya.view_as.context import current_frame, guard_effect
 
+    # Published content is safe to read from an existing process cache, but a read-only
+    # request must not populate the shared cache on a miss. The route can still render from
+    # its database reads without turning a harmless miss into a refused view-as request.
+    if current_frame() is not None:
+        return
     guard_effect("SHARED_CACHE_WRITE")
     if not _enabled:
         return
