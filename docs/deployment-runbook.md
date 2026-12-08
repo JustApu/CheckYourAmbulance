@@ -487,7 +487,9 @@ retirement waits for it (or for an owner-approved audited procedure). The steps:
    `daily/` and `monthly/` objects of that database. Its binary-log entries expire with the logs
    within 30 days ([Retention and pruning](#retention-and-pruning-dep-8-ten-14)).
 5. **Close the routing entry.** It stays, marked `CLOSED`, with only the agency's name, domains and
-   dates; it then no longer counts toward the cap.
+   dates; it then no longer counts toward the cap. A system administrator may later remove one of
+   its domains from the agency's console page, so that another agency can add and verify it
+   (SPEC TEN-14, amendment 14.2.0); the removal is in the routing audit log.
 6. **Drop the source.** Once no release can be rolled back to it, drop the previous release's
    database (`cya`) and its runtime account, take the source out of the backup configuration
    (`DATABASES=`), and delete its full backups as in step 4.
