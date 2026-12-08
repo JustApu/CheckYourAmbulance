@@ -4,7 +4,7 @@ The agencies page lists one row per agency. Each agency's own page, keyed by its
 system administrator can do for it: its sign-in domains, administrator recovery (#453),
 troubleshooting access (TEN-8) and offboarding (TEN-14). Every change is a POST with CSRF
 protection and a one-time operation id, recorded in the routing audit log; a closed agency's page
-is read-only.
+offers no changes.
 """
 
 from django.db import DatabaseError
@@ -31,6 +31,7 @@ SAVED = {
     "offboarding_cancelled": "Offboarding cancelled. The agency is back in its earlier state.",
 }
 ERRORS = {
+    "agency_closed": "A closed agency's domains can't be changed.",
     "agency_not_active": "Domains can only be added to an active agency.",
     "agency_not_found": "That agency was not found.",
     "agency_not_offboarding": "That agency is not offboarding.",
@@ -225,7 +226,9 @@ def _domain_change(request, domain_id, service, failure, saved):
         correlation_id = new_id()
         _log_failure(failure, exc, correlation_id)
         return _unavailable(request, correlation_id)
-    return HttpResponseRedirect(f"{agency_url(agency_id)}?saved={saved}")
+    # A replayed removal finds its domain already gone, so its agency is unknown: the list instead.
+    target = agency_url(agency_id) if agency_id else HOME
+    return HttpResponseRedirect(f"{target}?saved={saved}")
 
 
 @never_cache
