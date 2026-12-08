@@ -4,8 +4,8 @@ The agencies page lists one row per agency. Each agency's own page, keyed by its
 system administrator can do for it: its sign-in domains, administrator recovery (#453),
 troubleshooting access (TEN-8) and offboarding (TEN-14). It also shows the agency's time zone,
 which is set at agency setup and can't be changed here (TIME-5, issue #477). Every change is a POST with CSRF
-protection and a one-time operation id, recorded in the routing audit log; a closed agency's page
-offers no changes.
+protection and a one-time operation id, recorded in the routing audit log. A closed agency's page
+offers only removing a domain, so another agency can use it (TEN-14, amendment 14.2.0; #480).
 """
 
 import uuid
@@ -35,7 +35,6 @@ SAVED = {
     "offboarding_cancelled": "Offboarding cancelled. The agency is back in its earlier state.",
 }
 ERRORS = {
-    "agency_closed": "A closed agency's domains can't be changed.",
     "agency_not_active": "Domains can only be added to an active agency.",
     "agency_not_found": "That agency was not found.",
     "agency_not_offboarding": "That agency is not offboarding.",

@@ -118,9 +118,7 @@ def _parse(request, user, zone, now):
         except ValueError:
             vehicle_id = None
         if vehicle_id is None or not (
-            Vehicle.objects.filter(
-                organization_id=user.organization_id, pk=vehicle_id, active=True
-            ).exists()
+            Vehicle.objects.filter(organization_id=user.organization_id, pk=vehicle_id).exists()
         ):
             errors.append("Choose a vehicle from the list.")
         else:
@@ -153,25 +151,22 @@ def _parse(request, user, zone, now):
 
 
 def _candidates(user, zone, values, chosen):
-    """(newest-first candidates of both kinds, at most MAX_SCAN; whether the scan was bounded)."""
+    """(newest-first candidates of both kinds, at most MAX_SCAN; whether the scan was bounded).
+
+    One bound for both kinds together: a first query reads only the (instant, id) keys of the
+    newest MAX_SCAN + 1 matches across both kinds (a UNION ALL when both are searched), and only
+    the first MAX_SCAN of those are then loaded as objects, so no search loads more than
+    MAX_SCAN inspections.
+    """
     org = user.organization_id
     start = _start_of(chosen["first"], zone)
     end = _start_of(chosen["last"] + timedelta(days=1), zone)
     status = values["status"]
-    rows = []
+    keyed = []
+    sessions = batches = None
     if status != "paper":
-        last_check = CheckRecord.objects.filter(session=OuterRef("pk")).order_by(
-            "-recorded_at", "-id"
-        )
-        sessions = (
-            InspectionSession.objects.filter(
-                organization_id=org, opened_at__gte=start, opened_at__lt=end
-            )
-            .select_related("vehicle", "checklist_version__template")
-            .annotate(
-                last_check_at=Subquery(last_check.values("recorded_at")[:1]),
-                last_check_command=Subquery(last_check.values("command_id")[:1]),
-            )
+        sessions = InspectionSession.objects.filter(
+            organization_id=org, opened_at__gte=start, opened_at__lt=end
         )
         if values["who"] == "mine":
             sessions = sessions.filter(
@@ -183,14 +178,11 @@ def _candidates(user, zone, values, chosen):
             sessions = sessions.filter(vehicle_id=chosen["vehicle"])
         if chosen["checklist"]:
             sessions = sessions.filter(checklist_version__template_id=chosen["checklist"])
-        rows += [
-            ("session", s.opened_at, str(s.pk), s)
-            for s in sessions.order_by("-opened_at", "-pk")[: MAX_SCAN + 1]
-        ]
+        keyed.append(sessions.order_by().values_list("opened_at", "id"))
     if status in ("", "paper"):
         batches = PaperEntryBatch.objects.filter(
             organization_id=org, performed_at__gte=start, performed_at__lt=end
-        ).select_related("vehicle", "checklist_version__template")
+        )
         if values["who"] == "mine":
             batches = batches.filter(
                 pk__in=PaperEntryPerformer.objects.filter(
@@ -201,12 +193,35 @@ def _candidates(user, zone, values, chosen):
             batches = batches.filter(vehicle_id=chosen["vehicle"])
         if chosen["checklist"]:
             batches = batches.filter(checklist_version__template_id=chosen["checklist"])
+        keyed.append(batches.order_by().values_list("performed_at", "id"))
+    keys = keyed[0] if len(keyed) == 1 else keyed[0].union(keyed[1], all=True)
+    first_column = "opened_at" if sessions is not None else "performed_at"
+    keys = list(keys.order_by(f"-{first_column}", "-id")[: MAX_SCAN + 1])
+    bounded = len(keys) > MAX_SCAN
+    wanted = [pk for _at, pk in keys[:MAX_SCAN]]
+    rows = []
+    if sessions is not None and wanted:
+        last_check = CheckRecord.objects.filter(session=OuterRef("pk")).order_by(
+            "-recorded_at", "-id"
+        )
+        rows += [
+            ("session", s.opened_at, str(s.pk), s)
+            for s in InspectionSession.objects.filter(organization_id=org, pk__in=wanted)
+            .select_related("vehicle", "checklist_version__template")
+            .annotate(
+                last_check_at=Subquery(last_check.values("recorded_at")[:1]),
+                last_check_command=Subquery(last_check.values("command_id")[:1]),
+            )
+        ]
+    if batches is not None and wanted:
         rows += [
             ("paper", b.performed_at, str(b.pk), b)
-            for b in batches.order_by("-performed_at", "-pk")[: MAX_SCAN + 1]
+            for b in PaperEntryBatch.objects.filter(
+                organization_id=org, pk__in=wanted
+            ).select_related("vehicle", "checklist_version__template")
         ]
     rows.sort(key=lambda row: (row[1], row[2]), reverse=True)
-    return rows[:MAX_SCAN], len(rows) > MAX_SCAN
+    return rows, bounded
 
 
 def _session_statuses(sessions, now):
@@ -328,11 +343,12 @@ def _page(request, rows, query):
 
 
 def _choices(user):
+    # Inactive vehicles stay searchable: their inspections are still the agency's records.
     vehicles = [
-        (str(pk), name)
-        for pk, name in Vehicle.objects.filter(organization_id=user.organization_id, active=True)
-        .order_by("display_name", "pk")
-        .values_list("pk", "display_name")[:MAX_VEHICLES]
+        (str(pk), name if active else f"{name} (inactive)")
+        for pk, name, active in Vehicle.objects.filter(organization_id=user.organization_id)
+        .order_by("-active", "display_name", "pk")
+        .values_list("pk", "display_name", "active")[:MAX_VEHICLES]
     ]
     checklists = []
     for template in (

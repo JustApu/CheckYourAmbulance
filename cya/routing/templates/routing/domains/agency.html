@@ -2,7 +2,7 @@
 {% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
 {% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
 <p>State: <span class="pill {% if active %}pill-ok{% elif agency.state == "OFFBOARDING" %}pill-wait{% else %}pill-neutral{% endif %}">{{ agency.get_state_display }}</span></p>
-{% if closed %}<p class="muted">This agency is closed. Its name, domains and dates are kept here; nothing can be changed.</p>{% endif %}
+{% if closed %}<p class="muted">This agency is closed. Its name, domains and dates are kept here. A domain can be removed so another agency can use it; nothing else can be changed.</p>{% endif %}
 
 <section class="admin-group" aria-labelledby="agency-time-zone">
   <h2 id="agency-time-zone">Time zone</h2>
@@ -17,19 +17,19 @@
   <div class="table-scroll">
     <table>
       <caption class="visually-hidden">Sign-in domains</caption>
-      <thead><tr><th scope="col">Domain</th><th scope="col">Status</th>{% if not closed %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+      <thead><tr><th scope="col">Domain</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
       {% for domain in domains %}
         <tr>
           <td>{{ domain.domain }}</td>
           <td>{% if domain.verified_at %}<span class="pill pill-ok">Verified</span>{% else %}<span class="pill pill-wait">Waiting for its TXT record</span>{% endif %}</td>
-          {% if not closed %}<td>
+          <td>
             <form class="console-inline-form" method="post" action="{% url 'system-admin-domain-remove' domain.id %}">
               {% csrf_token %}
               <input type="hidden" name="operation_id" value="{{ domain.remove_operation_id }}">
               <button type="submit" class="button danger" aria-label="Remove {{ domain.domain }}">Remove</button>
             </form>
-          </td>{% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>

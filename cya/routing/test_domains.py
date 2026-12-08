@@ -282,15 +282,32 @@ class DomainServiceTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(len(self.events("AGENCY_DOMAIN_REMOVED")), 1)
         self.assertEqual(self.outboxes().count(), 2)
 
-    def test_removal_refuses_a_closed_agencys_domain_and_keeps_it(self):
+    def test_removing_a_closed_agencys_domain_frees_it_for_another_agency(self):
+        # TEN-14, amendment 14.2.0 (#480): a domain a closed agency held can be given to another.
         row = self.add()
         Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
+        other = make_agency()
         with self.assertRaises(domains.DomainChangeRefused) as caught:
-            domains.remove_domain(str(row.pk), actor_id=str(self.admin.pk), operation_id=new_id())
-        self.assertEqual(caught.exception.args[0], "agency_closed")
-        self.assertTrue(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
-        self.assertEqual(self.events("AGENCY_DOMAIN_REMOVED"), [])
-        self.assertEqual(self.outboxes().count(), 1)
+            domains.add_domain(
+                "ems.example.test",
+                agency_id=str(other.pk),
+                actor_id=str(self.admin.pk),
+                operation_id=new_id(),
+            )
+        self.assertEqual(caught.exception.args[0], "domain_already_owned")
+        domains.remove_domain(str(row.pk), actor_id=str(self.admin.pk), operation_id=new_id())
+        self.assertFalse(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
+        (removed,) = self.events("AGENCY_DOMAIN_REMOVED")
+        self.assertEqual(str(removed.agency_id), str(self.agency.pk))
+        self.assertEqual(removed.new_snapshot["domain"], "ems.example.test")
+        freed = domains.add_domain(
+            "ems.example.test",
+            agency_id=str(other.pk),
+            actor_id=str(self.admin.pk),
+            operation_id=new_id(),
+        )
+        self.assertEqual(freed.agency_id, other.pk)
+        self.assertIsNone(freed.verified_at)
 
 
 class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
@@ -436,7 +453,7 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertIn(f'href="/system-admin/troubleshoot/?agency={self.agency.pk}"', body)
         self.assertIn(f"/system-admin/agencies/{self.agency.pk}/offboarding/start/", body)
 
-    def test_a_closed_agency_page_shows_its_domains_read_only(self):
+    def test_a_closed_agency_page_offers_only_removing_a_domain(self):
         closed = make_agency(Agency.CLOSED)
         AgencyDomain.objects.using(ROUTING_ALIAS).create(
             id=new_id(), agency=closed, domain="closed.example.test", verification_token="x" * 32
@@ -446,7 +463,10 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("closed.example.test", body)
         self.assertIn("This agency is closed.", body)
-        self.assertNotIn('method="post"', body)
+        # TEN-14, amendment 14.2.0 (#480): the one change a closed agency's page offers.
+        self.assertEqual(body.count('method="post"'), 1)
+        self.assertIn("/system-admin/agencies/domains/", body)
+        self.assertIn('aria-label="Remove closed.example.test"', body)
         self.assertNotIn("troubleshoot", body)
         self.assertNotIn("recover-administrator", body)
 
@@ -534,7 +554,7 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
         )
         self.assertEqual(again["Location"], "/system-admin/agencies/?saved=domain_removed")
 
-    def test_a_direct_removal_post_for_a_closed_agency_is_refused(self):
+    def test_removing_a_closed_agencys_domain_returns_to_its_page(self):
         self.add_domain()
         row = AgencyDomain.objects.using(ROUTING_ALIAS).get(domain="ems.example.test")
         Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
@@ -544,12 +564,11 @@ class DomainConsoleViewTests(RoutingAuditCleanup, TransactionTestCase):
             ),
             str(row.pk),
         )
-        self.assertEqual(response.status_code, 409)
-        self.assertIn(
-            "A closed agency&#x27;s domains can&#x27;t be changed.", response.content.decode()
+        self.assertEqual(
+            response["Location"], f"/system-admin/agencies/{self.agency.pk}/?saved=domain_removed"
         )
-        self.assertTrue(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
-        self.assertFalse(
+        self.assertFalse(AgencyDomain.objects.using(ROUTING_ALIAS).filter(pk=row.pk).exists())
+        self.assertTrue(
             RoutingAuditEvent.objects.using(ROUTING_ALIAS)
             .filter(action="AGENCY_DOMAIN_REMOVED")
             .exists()

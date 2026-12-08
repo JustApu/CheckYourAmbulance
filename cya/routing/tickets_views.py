@@ -565,7 +565,7 @@ def _render_retention(request, *, error="", status=200, submitted=None, shown=No
         },
         request=request,
     )
-    return _page(request, "Contact ticket retention", mark_safe(body), status=status)
+    return _page(request, "Retention settings", mark_safe(body), status=status)
 
 
 @never_cache
