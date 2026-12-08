@@ -415,17 +415,14 @@ def _reads_back(the_plan, password):
     return os.waitstatus_to_exitcode(status) == 0
 
 
-def register_agency(the_plan, name, synthetic):
+def register_agency(the_plan, name, synthetic, station_zone):
     """The routing entry, with the migrations applied in the new database as its TEN-11 record.
 
-    It also carries the organization's time zone (TIME-5, #484), read from the new database: the
-    console shows it from here in every state. An agency database holds one organization.
+    It also carries the organization's time zone (TIME-5, #484), the one the request named or the
+    copied source holds, so the console shows it from here in every state.
     """
-    from cya.accounts.models import Organization
-
     with use_agency(the_plan.agency_id, the_plan.database_name):
         applied = schema.database_migrations()
-        station_zone = Organization.objects.values_list("station_zone", flat=True).get()
     with transaction.atomic(using=ROUTING_ALIAS):
         launch_gate.check_new_agency(synthetic=synthetic)
         capacity.check_new_agency()
@@ -485,7 +482,7 @@ def provision(request, *, agency_id=None, stdout=None):
             step = "credentials file"
             write_credentials(the_plan, password, undo)
             step = "routing entry"
-            register_agency(the_plan, name, request.synthetic)
+            register_agency(the_plan, name, request.synthetic, request.time_zone)
         except BaseException as error:
             leftovers = undo.run()
             raise ProvisioningFailed(step, error, leftovers) from None
