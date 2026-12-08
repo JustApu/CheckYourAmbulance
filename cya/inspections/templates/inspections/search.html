@@ -10,18 +10,24 @@
 {% endfor %}</fieldset>
 <div class="deficiency-filter-grid">
 <label for="search-vehicle">Vehicle
-<select id="search-vehicle" name="vehicle">
+<select id="search-vehicle" name="vehicle"{% if vehicle_list.cut %} aria-describedby="search-vehicle-cut"{% endif %}>
 <option value="">All vehicles</option>
 {% for vehicle_id, name in vehicle_choices %}<option value="{{ vehicle_id }}"{% if filters.vehicle == vehicle_id %} selected{% endif %}>{{ name }}</option>
 {% endfor %}</select>
 </label>
-<label for="search-checklist">Checklist
-<select id="search-checklist" name="checklist">
+{% if show_vehicle_find %}<label for="search-vehicle-find">Find a vehicle by name
+<input id="search-vehicle-find" type="search" name="vehicle_find" value="{{ filters.vehicle_find }}" maxlength="100">
+</label>
+{% endif %}<label for="search-checklist">Checklist
+<select id="search-checklist" name="checklist"{% if checklist_list.cut %} aria-describedby="search-checklist-cut"{% endif %}>
 <option value="">All checklists</option>
 {% for template_id, label in checklist_choices %}<option value="{{ template_id }}"{% if filters.checklist == template_id %} selected{% endif %}>{{ label }}</option>
 {% endfor %}</select>
 </label>
-<label for="search-status">Status
+{% if show_checklist_find %}<label for="search-checklist-find">Find a checklist by name
+<input id="search-checklist-find" type="search" name="checklist_find" value="{{ filters.checklist_find }}" maxlength="100">
+</label>
+{% endif %}<label for="search-status">Status
 <select id="search-status" name="status">
 <option value="">Any status</option>
 {% for code, label in status_choices %}<option value="{{ code }}"{% if filters.status == code %} selected{% endif %}>{{ label }}</option>
@@ -34,7 +40,11 @@
 <input id="search-to" type="date" name="to" value="{{ filters.to }}">
 </label>
 </div>
-<p class="muted">Dates are days in your agency's local time. The search starts at the last 14 days.</p>
+{% if vehicle_list.cut %}<p class="muted" id="search-vehicle-cut">The vehicle list shows vehicles {{ vehicle_list.first }} to {{ vehicle_list.last }}{% if filters.vehicle_find %} that match{% endif %}, active ones first. Use the links to see the others, or type part of a name in Find a vehicle by name and search again. Find changes only the list, not the results.</p>
+<p class="list-pages">{% if vehicle_list.previous_url %}<a href="{{ vehicle_list.previous_url }}">Previous vehicles</a> {% endif %}{% if vehicle_list.next_url %}<a href="{{ vehicle_list.next_url }}">More vehicles</a>{% endif %}</p>
+{% endif %}{% if checklist_list.cut %}<p class="muted" id="search-checklist-cut">The checklist list shows checklists {{ checklist_list.first }} to {{ checklist_list.last }}{% if filters.checklist_find %} that match{% endif %}. Use the links to see the others, or type part of a name in Find a checklist by name and search again. Find changes only the list, not the results.</p>
+<p class="list-pages">{% if checklist_list.previous_url %}<a href="{{ checklist_list.previous_url }}">Previous checklists</a> {% endif %}{% if checklist_list.next_url %}<a href="{{ checklist_list.next_url }}">More checklists</a>{% endif %}</p>
+{% endif %}<p class="muted">Dates are days in your agency's local time. The search starts at the last 14 days.</p>
 <div class="deficiency-filter-actions">
 <button type="submit" class="button primary">Search</button>
 <a class="button" href="{% url 'inspection-search' %}">Clear filters</a>

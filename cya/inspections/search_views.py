@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
@@ -41,7 +41,18 @@ MAX_CHECKLISTS = 200  # checklist choices the form offers
 MAX_SPAN_DAYS = 366
 DEFAULT_DAYS = 14  # owner decision 2026-12-08: as the vehicle page's 14-day list (#441)
 PARAMETER_LIMIT = 100
-FILTER_FIELDS = ("who", "vehicle", "checklist", "status", "from", "to")
+FILTER_FIELDS = (
+    "who",
+    "vehicle",
+    "vehicle_find",
+    "vehicle_list",
+    "checklist",
+    "checklist_find",
+    "checklist_list",
+    "status",
+    "from",
+    "to",
+)
 WHO_CHOICES = (("mine", "Only mine"), ("everyone", "Everyone's"))
 STATUS_LABELS = {
     "in_progress": "In progress",
@@ -102,7 +113,11 @@ def _parse(request, user, zone, now):
     values = {
         "who": raw["who"] or "mine",
         "vehicle": raw["vehicle"],
+        "vehicle_find": raw["vehicle_find"],
+        "vehicle_list": raw["vehicle_list"],
         "checklist": raw["checklist"],
+        "checklist_find": raw["checklist_find"],
+        "checklist_list": raw["checklist_list"],
         "status": raw["status"],
         "from": raw["from"] or (today - timedelta(days=DEFAULT_DAYS - 1)).isoformat(),
         "to": raw["to"] or today.isoformat(),
@@ -342,28 +357,116 @@ def _page(request, rows, query):
     }
 
 
-def _choices(user):
-    # Inactive vehicles stay searchable: their inspections are still the agency's records.
-    vehicles = [
-        (str(pk), name if active else f"{name} (inactive)")
-        for pk, name, active in Vehicle.objects.filter(organization_id=user.organization_id)
-        .order_by("-active", "display_name", "pk")
-        .values_list("pk", "display_name", "active")[:MAX_VEHICLES]
+def _list_number(value):
+    """A choice-list page number from the address: a malformed one means the first page."""
+    return int(value) if value.isdigit() and 0 < int(value) <= 10**6 else 1
+
+
+def _list_page(queryset, number, size):
+    """(rows of page `number`, whether a later page exists, the first row's position)."""
+    offset = (number - 1) * size
+    rows = list(queryset[offset : offset + size + 1])
+    return rows[:size], len(rows) > size, offset + 1
+
+
+def _list_url(query, field, number):
+    kept = {key: value for key, value in query.items() if key != field}
+    if number > 1:
+        kept[field] = number
+    return reverse("inspection-search") + "?" + urlencode(kept)
+
+
+def _choices(user, values, chosen, query):
+    """The vehicle and checklist choices, each a bounded page of its list.
+
+    Inactive vehicles and checklists stay in the lists, marked "(inactive)": their inspections
+    are still the agency's records. A list shows at most its bound at a time. When an agency has
+    more, the page says so and links to the list's next and previous pages, so every vehicle and
+    checklist can be reached even when many share a name; a "Find" box narrows the list by name
+    (it does not filter results). The chosen one is always listed.
+    """
+    org = user.organization_id
+    vehicles = Vehicle.objects.filter(organization_id=org)
+    if values["vehicle_find"]:
+        vehicles = vehicles.filter(display_name__icontains=values["vehicle_find"])
+    vehicle_number = _list_number(values["vehicle_list"])
+    found, vehicles_more, vehicle_first = _list_page(
+        vehicles.order_by("-active", "display_name", "pk").values_list(
+            "pk", "display_name", "active"
+        ),
+        vehicle_number,
+        MAX_VEHICLES,
+    )
+    vehicles_cut = vehicles_more or vehicle_number > 1
+    if chosen["vehicle"] and str(chosen["vehicle"]) not in {str(pk) for pk, _n, _a in found}:
+        found = (
+            list(
+                Vehicle.objects.filter(organization_id=org, pk=chosen["vehicle"]).values_list(
+                    "pk", "display_name", "active"
+                )
+            )
+            + found
+        )
+    vehicle_choices = [
+        (str(pk), name if active else f"{name} (inactive)") for pk, name, active in found
     ]
-    checklists = []
-    for template in (
-        ChecklistTemplate.objects.filter(organization_id=user.organization_id)
-        .select_related("vehicle")
-        .order_by("label", "pk")[:MAX_CHECKLISTS]
-    ):
+    templates = ChecklistTemplate.objects.filter(organization_id=org).select_related("vehicle")
+    if values["checklist_find"]:
+        text = values["checklist_find"]
+        templates = templates.filter(
+            Q(label__icontains=text) | Q(vehicle__display_name__icontains=text)
+        )
+    checklist_number = _list_number(values["checklist_list"])
+    listed, checklists_more, checklist_first = _list_page(
+        templates.order_by("label", "pk"), checklist_number, MAX_CHECKLISTS
+    )
+    checklists_cut = checklists_more or checklist_number > 1
+    if chosen["checklist"] and str(chosen["checklist"]) not in {str(t.pk) for t in listed}:
+        listed = (
+            list(
+                ChecklistTemplate.objects.filter(
+                    organization_id=org, pk=chosen["checklist"]
+                ).select_related("vehicle")
+            )
+            + listed
+        )
+    checklist_choices = []
+    for template in listed:
         # Each vehicle has its own checklists, often with the same label (SPEC 5.0.0 CHK-1).
         label = template.label
         if template.vehicle is not None:
             label = f"{label} ({template.vehicle.display_name})"
         if not template.active:
             label += " (inactive)"
-        checklists.append((str(template.pk), label))
-    return vehicles, checklists
+        checklist_choices.append((str(template.pk), label))
+    return {
+        "vehicle_choices": vehicle_choices,
+        "vehicle_list": {
+            "cut": vehicles_cut,
+            "first": vehicle_first,
+            "last": vehicle_first + MAX_VEHICLES - 1,
+            "next_url": _list_url(query, "vehicle_list", vehicle_number + 1)
+            if vehicles_more
+            else None,
+            "previous_url": _list_url(query, "vehicle_list", vehicle_number - 1)
+            if vehicle_number > 1
+            else None,
+        },
+        "show_vehicle_find": vehicles_cut or bool(values["vehicle_find"]),
+        "checklist_choices": checklist_choices,
+        "checklist_list": {
+            "cut": checklists_cut,
+            "first": checklist_first,
+            "last": checklist_first + MAX_CHECKLISTS - 1,
+            "next_url": _list_url(query, "checklist_list", checklist_number + 1)
+            if checklists_more
+            else None,
+            "previous_url": _list_url(query, "checklist_list", checklist_number - 1)
+            if checklist_number > 1
+            else None,
+        },
+        "show_checklist_find": checklists_cut or bool(values["checklist_find"]),
+    }
 
 
 @never_cache
@@ -380,15 +483,13 @@ def search(request):
     if not errors:
         candidates, limited = _candidates(user, zone, values, chosen)
         page = _page(request, _rows(user, candidates, values, now), query)
-    vehicles, checklists = _choices(user)
     context = {
         "title": "Inspection search",
         "filters": values,
         "filter_errors": errors,
         "who_choices": WHO_CHOICES,
         "status_choices": STATUS_CHOICES,
-        "vehicle_choices": vehicles,
-        "checklist_choices": checklists,
+        **_choices(user, values, chosen, query),
         "page": page,
         "limited": limited,
         "max_scan": MAX_SCAN,
