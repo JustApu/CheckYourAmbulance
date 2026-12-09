@@ -89,8 +89,8 @@ class AlreadyCopied(RuntimeError):
 class CopyFailed(provisioning.ProvisioningFailed):
     """A step failed after something was created. leftovers names what cleanup could not undo."""
 
-    def __init__(self, step, cause, leftovers):
-        super().__init__(step, cause, leftovers)
+    def __init__(self, step, cause, leftovers, undo_errors=(), correlation_id=None):
+        super().__init__(step, cause, leftovers, undo_errors, correlation_id)
         self.args = (f"the copy failed at {step} ({type(cause).__name__})",)
 
 
