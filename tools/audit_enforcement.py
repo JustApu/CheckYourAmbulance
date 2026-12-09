@@ -25,10 +25,11 @@ MUTABLE = frozenset(
 # backup-deletion receipts and checks, and undeliverable outbox records are append-only.
 # System-administrator lifecycle rows are mutable only through
 # audited TEN-8 services. Troubleshooting access, its end (TEN-8; issue #369) and the requests
-# made during a view-as access (TEN-15; issue #415) are append-only. Contact tickets, their
+# made during a view-as access (TEN-15; issue #415) are append-only, and so are an agency's
+# time-zone changes and their ends (TIME-5; issue #481), which only the schema owner writes. Contact tickets, their
 # entries and retention periods (TEN-16; issue #425) are mutable only through the audited ticket
 # services. Provisioning requests (SPEC 15.0.0 TEN-10; issue #478) change only their state, along
-# the transitions their trigger allows (migration cya_routing 0019); an operator's approval of one
+# the transitions their trigger allows (migration cya_routing 0020); an operator's approval of one
 # (SPEC 15.3.0) and the job's record of each change it makes are append-only.
 ROUTING_APPEND_ONLY = frozenset(
     {
@@ -47,6 +48,8 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_backup_deletion_receipt",
         "routing_backup_deletion_check",
         "routing_audit_undeliverable",
+        "routing_agency_zone_change",
+        "routing_agency_zone_change_end",
         "routing_provisioning_approval",
         "routing_provisioning_job_change",
     }

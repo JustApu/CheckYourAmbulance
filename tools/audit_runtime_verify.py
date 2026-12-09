@@ -43,7 +43,7 @@ from tools.audit_enforcement import (
 # entries deleted when it is deleted or its retention period ends, and a retention period is only
 # ever updated (its rows are seeded by migration). A system administrator's provisioning request
 # (SPEC 15.0.0 TEN-10; issue #478) is inserted, cancelled and retried by runtime code; the
-# trigger of migration cya_routing 0019 keeps its other columns fixed, allows only TEN-10's state
+# trigger of migration cya_routing 0020 keeps its other columns fixed, allows only TEN-10's state
 # transitions and refuses a delete. The job that runs requests is the schema owner, and so is the
 # operator command that approves one (SPEC 15.3.0): the runtime only reads approvals, so it can
 # never approve a request itself, and it holds nothing on routing_provisioning_job_change, the

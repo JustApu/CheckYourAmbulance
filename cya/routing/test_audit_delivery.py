@@ -465,6 +465,51 @@ class AgencyMaintenanceAuditTests(DeliveryCase):
         self.assertEqual(self.deliver().delivered, 3)
         self.assertEqual(self.agency_row(off.pk).action, "AGENCY_MAINTENANCE_OFF")
 
+    def test_on_records_its_raise_once(self):
+        # The raise under the lock leaves the first raise's fence as it is: no second event.
+        call_command(
+            "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+        )
+        self.assertEqual([event.action for event in self.events()], ["AGENCY_MAINTENANCE_ON"])
+        self.assertEqual(self.fence(), (True, "MANUAL"))
+
+    def test_on_records_its_raise_again_after_a_concurrent_off(self):
+        # Codex on PR #496: a concurrent --off may lower the fence between --on's first raise and
+        # its raise under the lock. That raise is then a fence change of its own and is recorded,
+        # so the audit trail ends with the fence on, as it is.
+        from cya.routing.management.commands import agency_maintenance
+
+        real = agency_maintenance.set_maintenance
+        interleaved = []
+
+        def off_after_the_first_raise(agency, on, *args, **kwargs):
+            result = real(agency, on, *args, **kwargs)
+            if on and not kwargs.get("locked") and not interleaved:
+                interleaved.append(True)
+                call_command(
+                    "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--off", stdout=io.StringIO()
+                )
+                self.assertEqual(self.fence(), (False, ""))
+            return result
+
+        with mock.patch.object(agency_maintenance, "set_maintenance", off_after_the_first_raise):
+            call_command(
+                "agency_maintenance", "--agency", OTHER_AGENCY_ID, "--on", stdout=io.StringIO()
+            )
+        self.assertEqual(interleaved, [True])
+        self.assertEqual(self.fence(), (True, "MANUAL"))
+        events = self.events()
+        self.assertEqual(
+            [event.action for event in events],
+            ["AGENCY_MAINTENANCE_ON", "AGENCY_MAINTENANCE_OFF", "AGENCY_MAINTENANCE_ON"],
+        )
+        self.assertEqual(events[-1].prior_snapshot, {"maintenance": False, "reason": ""})
+        self.assertEqual(events[-1].new_snapshot, {"maintenance": True, "reason": "MANUAL"})
+
+    def fence(self):
+        agency = Agency.objects.get(pk=OTHER_AGENCY_ID)
+        return (agency.maintenance, agency.maintenance_reason)
+
     def test_a_refused_change_records_nothing(self):
         schema.set_maintenance(OTHER_AGENCY_ID, True, schema.FENCE_RESTORE)
         with self.assertRaisesRegex(CommandError, "held for a restore"):

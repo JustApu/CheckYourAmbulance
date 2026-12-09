@@ -126,7 +126,7 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
 
 
 class RequestRowTests(JobCase):
-    """The triggers of migration cya_routing 0019: TEN-10's states, each write audited."""
+    """The triggers of migration cya_routing 0020: TEN-10's states, each write audited."""
 
     def update(self, row, sql, params=()):
         with connections[ROUTING_ALIAS].cursor() as cursor:
