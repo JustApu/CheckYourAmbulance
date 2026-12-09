@@ -417,6 +417,17 @@ class ConditionTests(AlertsCase):
             {"tzdata": "The time-zone rules (tzdata) could not be read"},
         )
 
+    def test_malformed_time_zone_rules_are_an_unreadable_condition(self):
+        # Codex on PR #491: invalid bytes must reach the alert path, not abort the checks.
+        path = os.path.join(self.dir.name, "tzdata.zi")
+        with open(path, "wb") as handle:
+            handle.write(b"# version 2026\xff\xfe\nR x 2000 o - Jan 1 0 0 -\n")
+        config = {**self.config, "tzdata_file": path}
+        self.assertEqual(
+            alerts.tzdata_conditions(config, 1_800_000_000),
+            {"tzdata": "The time-zone rules (tzdata) could not be read"},
+        )
+
     def test_probe_alerts_after_two_failures_in_a_row(self):
         url = "https://cya.example.test/"
         down = lambda u: 502  # noqa: E731

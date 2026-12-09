@@ -320,10 +320,10 @@ def tzdata_conditions(config, at):
     """
     path = config["tzdata_file"]
     try:
-        with open(path) as handle:
+        with open(path, encoding="utf-8") as handle:
             first = handle.readline()
         built = os.stat(path).st_mtime
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # malformed bytes are an unreadable file
         return {"tzdata": "The time-zone rules (tzdata) could not be read"}
     match = TZDATA_VERSION.match(first)
     version = match.group(1) if match else "of unknown version"
