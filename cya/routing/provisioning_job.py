@@ -111,8 +111,10 @@ def change_state(row_id, old, new, *, reason="", actor=None, runtime_host=None):
         if row is None:
             return None
         prior = _snapshot(row)
+        operation_id = new_id()
         row.state, row.reason, row.state_changed_at = new, _short(reason), timezone.now()
-        fields = ["state", "reason", "state_changed_at"]
+        row.change_operation_id = operation_id  # the trigger checks this change's event
+        fields = ["state", "reason", "state_changed_at", "change_operation_id"]
         if runtime_host is not None:
             row.runtime_host = runtime_host
             fields.append("runtime_host")
@@ -122,7 +124,7 @@ def change_state(row_id, old, new, *, reason="", actor=None, runtime_host=None):
             row.save(using=ROUTING_ALIAS, update_fields=fields)
 
         record_change(
-            operation_id=new_id(),
+            operation_id=operation_id,
             actor=actor,
             action=START_ACTION if new == ProvisioningRequest.RUNNING else FINISH_ACTION,
             target=(REQUEST_TARGET, row.pk),

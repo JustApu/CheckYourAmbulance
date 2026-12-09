@@ -18,9 +18,15 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.routing import names, provisioning, provisioning_job
+from cya.routing import names, provisioning, provisioning_job, provisioning_requests
+from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import Agency, ProvisioningRequest, RoutingAuditEvent
+from cya.routing.models import (
+    Agency,
+    ProvisioningRequest,
+    RoutingAuditEvent,
+    SystemAdministrator,
+)
 from cya.routing.test_domains import make_admin
 from cya.routing.tests import RoutingAuditCleanup
 
@@ -65,23 +71,33 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
 
-    def request(self, state=ProvisioningRequest.QUEUED, **fields):
-        now = timezone.now()
-        values = dict(
+    # How the job reaches each state from Queued.
+    PATHS = {
+        ProvisioningRequest.QUEUED: (),
+        ProvisioningRequest.RUNNING: (ProvisioningRequest.RUNNING,),
+        ProvisioningRequest.FAILED: (ProvisioningRequest.RUNNING, ProvisioningRequest.FAILED),
+    }
+
+    def request(self, state=ProvisioningRequest.QUEUED):
+        """A request submitted as the console submits one, moved to state as the job moves it.
+
+        The triggers refuse a row or a change without its audit event (Codex, PR #499), so
+        tests make requests the way the services do.
+        """
+        row = provisioning_requests.submit(
+            actor_id=str(self.admin.pk),
             operation_id=new_id(),
-            agency_id=new_id(),
             name="Example Agency",
             time_zone="America/New_York",
             admin_email="admin@agency.example",
             synthetic=False,
-            requested_by=self.admin,
-            requested_at=now,
-            state=state,
-            state_changed_at=now,
-            runtime_host=HOST if state != ProvisioningRequest.QUEUED else "",
         )
-        values.update(fields)
-        return ProvisioningRequest.objects.using(ROUTING_ALIAS).create(**values)
+        old = ProvisioningRequest.QUEUED
+        for new in self.PATHS[state]:
+            host = HOST if new == ProvisioningRequest.RUNNING else None
+            self.assertIsNotNone(provisioning_job.change_state(row.pk, old, new, runtime_host=host))
+            old = new
+        return ProvisioningRequest.objects.using(ROUTING_ALIAS).get(pk=row.pk)
 
     def state(self, row):
         row = ProvisioningRequest.objects.using(ROUTING_ALIAS).get(pk=row.pk)
@@ -105,7 +121,7 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
 
 
 class RequestRowTests(JobCase):
-    """The trigger of migration cya_routing 0019 (TEN-10's states)."""
+    """The triggers of migration cya_routing 0019: TEN-10's states, each write audited."""
 
     def update(self, row, sql, params=()):
         with connections[ROUTING_ALIAS].cursor() as cursor:
@@ -113,13 +129,133 @@ class RequestRowTests(JobCase):
                 f"UPDATE routing_provisioning_request SET {sql} WHERE id = %s", [*params, row.pk]
             )
 
+    def audited(self, row, action, sql, params=(), *, actor=None, outcome="SUCCEEDED"):
+        """A bare UPDATE made with its own routing audit event, as the services make one."""
+        operation_id = new_id()
+
+        def apply():
+            self.update(
+                row,
+                f"{sql}, change_operation_id = %s, state_changed_at = %s",
+                [*params, operation_id, timezone.now()],
+            )
+
+        with transaction.atomic(using=ROUTING_ALIAS):
+            record_change(
+                operation_id=operation_id,
+                actor=actor or RoutingActor.system_admin(str(self.admin.pk)),
+                action=action,
+                target=("provisioning_request", row.pk),
+                prior=None,
+                new={"request_id": str(row.pk)},
+                apply=apply,
+                outcome=outcome,
+            )
+
+    def refused(self, call, *args, **kwargs):
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            call(*args, **kwargs)
+
     def test_only_tenten_transitions_are_allowed(self):
         row = self.request()
-        self.update(row, "state = 'CANCELLED'")
+        self.audited(row, provisioning_requests.CANCEL_ACTION, "state = 'CANCELLED'")
         for state in ("QUEUED", "RUNNING", "DONE"):
-            with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
-                self.update(row, "state = %s", [state])
+            self.refused(
+                self.audited, row, provisioning_requests.RETRY_ACTION, f"state = '{state}'"
+            )
         self.assertEqual(self.state(row)[0], "CANCELLED")
+
+    def test_a_request_is_inserted_only_queued_with_its_submission_event(self):
+        def insert(operation_id, **fields):
+            now = timezone.now()
+            values = dict(
+                id=new_id(),
+                operation_id=operation_id,
+                change_operation_id=operation_id,
+                agency_id=new_id(),
+                name="Example Agency",
+                time_zone="America/New_York",
+                admin_email="admin@agency.example",
+                synthetic=False,
+                requested_by=self.admin,
+                requested_at=now,
+                state=ProvisioningRequest.QUEUED,
+                state_changed_at=now,
+            )
+            values.update(fields)
+            return ProvisioningRequest.objects.using(ROUTING_ALIAS).create(**values)
+
+        # A bare INSERT, as the runtime login could make one, is refused: no event names it.
+        self.refused(insert, new_id())
+        # An event of another operation, action or administrator does not authorize it.
+        submitted = self.request()
+        self.refused(insert, submitted.operation_id)  # its event names another request
+        other = make_admin()
+        operation_id = new_id()
+        row_id = new_id()
+        with transaction.atomic(using=ROUTING_ALIAS):
+            record_change(
+                operation_id=operation_id,
+                actor=RoutingActor.system_admin(str(other.pk)),
+                action=provisioning_requests.SUBMIT_ACTION,
+                target=("provisioning_request", row_id),
+                prior=None,
+                new={"request_id": row_id},
+            )
+        self.refused(insert, operation_id, id=row_id)  # requested_by is not the event's admin
+        self.refused(insert, operation_id, id=row_id, requested_by=other, state="RUNNING")
+        SystemAdministrator.objects.using(ROUTING_ALIAS).filter(pk=other.pk).update(
+            active=False, deactivated_at=timezone.now()
+        )
+        self.refused(insert, operation_id, id=row_id, requested_by=other)  # no longer active
+        self.assertEqual(ProvisioningRequest.objects.using(ROUTING_ALIAS).count(), 1)
+
+    def test_a_change_without_its_own_event_is_refused(self):
+        queued, failed, running = (
+            self.request(),
+            self.request(ProvisioningRequest.FAILED),
+            self.request(ProvisioningRequest.RUNNING),
+        )
+        # Bare UPDATEs, as the runtime login could make them, with or without a new id.
+        self.refused(self.update, queued, "state = 'CANCELLED'")
+        self.refused(
+            self.update, queued, "state = 'CANCELLED', change_operation_id = %s", [new_id()]
+        )
+        self.refused(self.update, failed, "state = 'QUEUED', change_operation_id = %s", [new_id()])
+        self.refused(self.update, running, "state = 'DONE', change_operation_id = %s", [new_id()])
+        # An event of the wrong action or actor kind does not authorize the change.
+        self.refused(
+            self.audited, queued, provisioning_requests.RETRY_ACTION, "state = 'CANCELLED'"
+        )
+        self.refused(
+            self.audited,
+            running,
+            provisioning_job.FINISH_ACTION,
+            "state = 'DONE'",
+            outcome="DONE",
+        )  # an administrator's event, not the job's
+        self.refused(
+            self.audited,
+            running,
+            provisioning_job.FINISH_ACTION,
+            "state = 'DONE'",
+            actor=RoutingActor.operator("Ops: test"),
+            outcome="FAILED",
+        )  # the outcome names another state
+        self.assertEqual(
+            [self.state(row)[0] for row in (queued, failed, running)],
+            ["QUEUED", "FAILED", "RUNNING"],
+        )
+
+    def test_an_event_authorizes_one_change(self):
+        row = self.request(ProvisioningRequest.FAILED)
+        self.audited(row, provisioning_requests.RETRY_ACTION, "state = 'QUEUED'")
+        # The retry's event is the row's change id now; replaying it after a later change fails.
+        retry = ProvisioningRequest.objects.using(ROUTING_ALIAS).get(pk=row.pk).change_operation_id
+        provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host=HOST)
+        provisioning_job.change_state(row.pk, "RUNNING", "FAILED")
+        self.refused(self.update, row, "state = 'QUEUED', change_operation_id = %s", [retry])
+        self.assertEqual(self.state(row)[0], "FAILED")
 
     def test_a_request_is_fixed_once_made_and_never_deleted(self):
         row = self.request()
@@ -134,10 +270,20 @@ class RequestRowTests(JobCase):
 
     def test_the_runtime_host_is_set_only_when_a_run_starts(self):
         row = self.request(ProvisioningRequest.FAILED)
-        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
-            self.update(row, "state = 'QUEUED', runtime_host = 'elsewhere'")
-        self.update(row, "state = 'QUEUED'")
-        self.update(row, "state = 'RUNNING', runtime_host = 'elsewhere'")
+        self.refused(
+            self.audited,
+            row,
+            provisioning_requests.RETRY_ACTION,
+            "state = 'QUEUED', runtime_host = 'elsewhere'",
+        )
+        self.audited(row, provisioning_requests.RETRY_ACTION, "state = 'QUEUED'")
+        self.audited(
+            row,
+            provisioning_job.START_ACTION,
+            "state = 'RUNNING', runtime_host = 'elsewhere'",
+            actor=RoutingActor.operator("Ops: test"),
+            outcome="RUNNING",
+        )
         self.assertEqual(self.state(row)[0], "RUNNING")
 
 
@@ -195,8 +341,8 @@ class RunTests(JobCase):
 
     def test_a_request_cancelled_before_it_starts_is_not_run(self):
         row = self.request()
-        ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=row.pk).update(
-            state="CANCELLED", state_changed_at=timezone.now()
+        provisioning_requests.cancel(
+            str(row.pk), actor_id=str(self.admin.pk), operation_id=new_id()
         )
         with mock.patch.object(provisioning, "provision") as provision:
             self.assertIsNone(provisioning_job.run_one(row, runtime_host=HOST))

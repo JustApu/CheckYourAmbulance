@@ -989,10 +989,13 @@ class ProvisioningRequest(models.Model):
     creates (database, runtime account, credentials file, routing entry) is named from it, so a
     run, its cleanup and the recovery after a stop all find the same items.
 
-    Only the state, its time and its reason ever change, and only along the transitions the
-    BEFORE UPDATE trigger of migration cya_routing 0019 allows; the trigger also keeps every
-    other column fixed, and refuses a delete. Runtime code changes a request only to cancel or
-    retry it; the job runs in the schema-owner role.
+    Only the state, its time, its reason and change_operation_id ever change, and only along
+    the transitions the BEFORE UPDATE trigger of migration cya_routing 0019 allows; the trigger
+    also keeps every other column fixed, and refuses a delete. Each row and each change is
+    written only with its routing audit event (record_change), which the triggers require: a
+    request is inserted Queued with its submission's event, and every change carries the
+    operation id of its own event. Runtime code changes a request only to cancel or retry it;
+    the job runs in the schema-owner role.
     """
 
     QUEUED, RUNNING, DONE = "QUEUED", "RUNNING", "DONE"
@@ -1040,6 +1043,9 @@ class ProvisioningRequest(models.Model):
     # The host part of the runtime account, set by the job when it starts the request, so the
     # recovery and the operator's cleanup remove the account the run created.
     runtime_host = models.CharField(max_length=255, blank=True, default="")
+    # The operation id of the audited change that set the current state: the submission's on
+    # insert, then a new one with each change (the triggers check its event).
+    change_operation_id = IdentityIDField(unique=True)
 
     class Meta:
         db_table = "routing_provisioning_request"
@@ -1062,7 +1068,8 @@ class ProvisioningRequest(models.Model):
             models.CheckConstraint(
                 condition=models.Q(id__regex=UUID_PATTERN)
                 & models.Q(operation_id__regex=UUID_PATTERN)
-                & models.Q(agency_id__regex=UUID_PATTERN),
+                & models.Q(agency_id__regex=UUID_PATTERN)
+                & models.Q(change_operation_id__regex=UUID_PATTERN),
                 name="routing_prov_ids_uuid",
             ),
             # The job records the host when it starts the request: queued requests have none.

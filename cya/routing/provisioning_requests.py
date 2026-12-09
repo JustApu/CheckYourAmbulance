@@ -140,6 +140,7 @@ def submit(*, actor_id, operation_id, name, time_zone, admin_email, synthetic, n
                 requested_at=now,
                 state=ProvisioningRequest.QUEUED,
                 state_changed_at=now,
+                change_operation_id=operation_id,
             )
             try:
                 record_change(
@@ -184,11 +185,15 @@ def _change(request_id, *, actor_id, operation_id, action, old, new, refused_cod
             raise RequestRefused(refused_code)
         prior = _snapshot(row)
         row.state, row.state_changed_at = new, timezone.now()
+        row.change_operation_id = operation_id  # the trigger checks this change's event
         if new == ProvisioningRequest.QUEUED:
             row.reason = ""
 
         def apply():
-            row.save(using=ROUTING_ALIAS, update_fields=["state", "state_changed_at", "reason"])
+            row.save(
+                using=ROUTING_ALIAS,
+                update_fields=["state", "state_changed_at", "reason", "change_operation_id"],
+            )
 
         try:
             record_change(

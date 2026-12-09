@@ -5,7 +5,7 @@ from unittest import mock
 from django.test import RequestFactory, TransactionTestCase
 
 from cya.accounts.fields import new_id
-from cya.routing import provisioning_requests, provisioning_views
+from cya.routing import provisioning_job, provisioning_requests, provisioning_views
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import ProvisioningRequest, RoutingAuditEvent
 from cya.routing.test_domains import make_admin, make_agency
@@ -17,6 +17,15 @@ FIELDS = {
     "admin_email": "first.admin@agency.example",
     "synthetic": False,
 }
+
+
+def set_state(row, *states):
+    """Move a request as the job does: each change with its audit event (the triggers need it)."""
+    old = ProvisioningRequest.objects.using(ROUTING_ALIAS).get(pk=row.pk).state
+    for state in states:
+        host = "localhost" if state == ProvisioningRequest.RUNNING else None
+        assert provisioning_job.change_state(row.pk, old, state, runtime_host=host) is not None
+        old = state
 
 
 class RequestCase(RoutingAuditCleanup, TransactionTestCase):
@@ -108,12 +117,7 @@ class CancelRetryTests(RequestCase):
         )
 
     def set_state(self, row, *states):
-        # The trigger lets the runtime host be set only as a run starts (Queued to Running).
-        for state in states:
-            changes = {"state": state}
-            if state == "RUNNING":
-                changes["runtime_host"] = "localhost"
-            ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=row.pk).update(**changes)
+        set_state(row, *states)
 
     def test_a_queued_request_can_be_cancelled_once_and_never_after_it_starts(self):
         row = self.submit()
@@ -164,10 +168,7 @@ class ConsoleViewTests(RequestCase):
     def test_the_page_lists_requests_with_their_actions(self):
         queued = self.submit()
         done = self.submit(name="Synthetic test agency D", synthetic=True)
-        ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=done.pk).update(
-            state="RUNNING", runtime_host="localhost"
-        )
-        ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=done.pk).update(state="DONE")
+        set_state(done, "RUNNING", "DONE")
         response = provisioning_views.home(self.request(provisioning_views.PAGE))
         body = response.content.decode()
         self.assertEqual(response.status_code, 200)

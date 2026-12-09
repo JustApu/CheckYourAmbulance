@@ -1,11 +1,23 @@
 """Provisioning requests (SPEC 15.0.0 TEN-10; issue #478).
 
 routing_provisioning_request holds a system administrator's request for a new agency and where it
-stands. Its BEFORE UPDATE trigger keeps every column but the state, its time and its reason fixed
-(the runtime host is set once, when a run starts), and allows only the transitions TEN-10
-describes; its BEFORE DELETE trigger refuses any delete. The routing runtime login gains SELECT,
-INSERT and UPDATE on it, to submit, cancel and retry a request; the provisioning job, which runs
-requests, is the schema owner.
+stands. Its BEFORE UPDATE trigger keeps every column but the state, its time, its reason and
+the operation id of its latest change fixed (the runtime host is set once, when a run starts),
+and allows only the transitions TEN-10 describes; its BEFORE DELETE trigger refuses any delete.
+The routing runtime login gains SELECT, INSERT and UPDATE on it, to submit, cancel and retry a
+request; the provisioning job, which runs requests, is the schema owner.
+
+Like the offboarding records (cya_routing 0015), a row is written only with its routing audit
+event (Codex, PR #499): the services record the event first (cya.routing.audit.record_change),
+then write the row in the same transaction, and the triggers refuse a row whose event is not
+there. A new request needs the SUCCEEDED PROVISIONING_REQUEST_SUBMIT event of its operation id,
+naming it and the active system administrator who requested it, and starts Queued. Each change of
+state carries a new change_operation_id, whose event must name the request, the action and actor
+kind of that transition (cancel and retry: an active system administrator; the job's start and
+finish: an operator command, with the new state as its outcome), and be recorded no earlier than
+the request's previous change, so an old event never authorizes a second change. A row written
+any other way is refused, so the runtime login cannot queue or move a request around the
+services.
 """
 
 import django.db.models.deletion
@@ -38,8 +50,65 @@ FIXED = (
     "requested_by_id",
     "requested_at",
 )
+INSERT_TRIGGER = "cya_routing_provisioning_request_bi"
 UPDATE_TRIGGER = "cya_routing_provisioning_request_bu"
 DELETE_TRIGGER = "cya_routing_provisioning_request_bd"
+# Each transition's audit event: its action, its actor kind, and its outcome (None: SUCCEEDED).
+ADMIN_CHANGES = {
+    ("QUEUED", "CANCELLED"): "PROVISIONING_REQUEST_CANCEL",
+    ("FAILED", "QUEUED"): "PROVISIONING_REQUEST_RETRY",
+}
+JOB_START = ("QUEUED", "RUNNING")
+
+
+def _event(operation_id, where):
+    return f"""EXISTS (
+      SELECT 1 FROM `routing_audit_event` e
+      WHERE e.operation_id = {operation_id}
+        AND e.target_type = 'provisioning_request' AND e.target_id = NEW.id
+        AND e.agency_id IS NULL AND {where}
+    )"""
+
+
+def _by_active_admin(actor_id):
+    return (
+        "e.actor_kind = 'SYSTEM_ADMIN' AND e.actor_id = "
+        f"{actor_id} AND EXISTS (SELECT 1 FROM `routing_system_administrator` s "
+        "WHERE s.id = e.actor_id AND s.active)"
+    )
+
+
+_submitted = _event(
+    "NEW.operation_id",
+    "e.action = 'PROVISIONING_REQUEST_SUBMIT' AND e.outcome = 'SUCCEEDED' AND "
+    + _by_active_admin("NEW.requested_by_id"),
+)
+INSERT_TRIGGER_SQL = f"""CREATE TRIGGER `{INSERT_TRIGGER}` BEFORE INSERT ON `{TABLE}`
+FOR EACH ROW
+BEGIN
+  IF NOT (NEW.state = 'QUEUED' AND NEW.runtime_host = '' AND NEW.reason = ''
+          AND BINARY NEW.change_operation_id = BINARY NEW.operation_id) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning request starts queued';
+  END IF;
+  IF NOT {_submitted} THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning request needs its audit event';
+  END IF;
+END"""
+_admin_change = " OR ".join(
+    f"(OLD.state = '{old}' AND NEW.state = '{new}' AND e.action = '{action}' "
+    "AND e.outcome = 'SUCCEEDED')"
+    for (old, new), action in ADMIN_CHANGES.items()
+)
+_job_change = (
+    "(e.actor_kind = 'OPERATOR' AND e.outcome = NEW.state AND e.action = "
+    f"IF(OLD.state = '{JOB_START[0]}' AND NEW.state = '{JOB_START[1]}', "
+    "'PROVISIONING_REQUEST_START', 'PROVISIONING_REQUEST_FINISH'))"
+)
+_changed = _event(
+    "NEW.change_operation_id",
+    f"e.recorded_at >= OLD.state_changed_at AND (({_admin_change}) AND "
+    f"{_by_active_admin('e.actor_id')} OR {_job_change})",
+)
 _fixed = " OR ".join(f"NOT (BINARY OLD.`{c}` <=> BINARY NEW.`{c}`)" for c in FIXED)
 _allowed = " OR ".join(f"(OLD.state = '{old}' AND NEW.state = '{new}')" for old, new in TRANSITIONS)
 UPDATE_TRIGGER_SQL = f"""CREATE TRIGGER `{UPDATE_TRIGGER}` BEFORE UPDATE ON `{TABLE}`
@@ -54,6 +123,9 @@ BEGIN
   IF NOT (BINARY OLD.runtime_host <=> BINARY NEW.runtime_host)
      AND NOT (OLD.state = 'QUEUED' AND NEW.state = 'RUNNING') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the runtime host is set only when a run starts';
+  END IF;
+  IF BINARY OLD.change_operation_id = BINARY NEW.change_operation_id OR NOT {_changed} THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning request change needs its audit event';
   END IF;
 END"""
 DELETE_TRIGGER_SQL = (
@@ -128,6 +200,12 @@ class Migration(migrations.Migration):
                 ("reason", models.CharField(blank=True, default="", max_length=200)),
                 ("runtime_host", models.CharField(blank=True, default="", max_length=255)),
                 (
+                    "change_operation_id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin", max_length=36, unique=True
+                    ),
+                ),
+                (
                     "requested_by",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.PROTECT,
@@ -173,6 +251,10 @@ class Migration(migrations.Migration):
                                 "agency_id__regex",
                                 "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                             ),
+                            (
+                                "change_operation_id__regex",
+                                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            ),
                         ),
                         name="routing_prov_ids_uuid",
                     ),
@@ -188,8 +270,12 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.RunSQL(
-            [UPDATE_TRIGGER_SQL, DELETE_TRIGGER_SQL],
-            [f"DROP TRIGGER `{DELETE_TRIGGER}`", f"DROP TRIGGER `{UPDATE_TRIGGER}`"],
+            [INSERT_TRIGGER_SQL, UPDATE_TRIGGER_SQL, DELETE_TRIGGER_SQL],
+            [
+                f"DROP TRIGGER `{DELETE_TRIGGER}`",
+                f"DROP TRIGGER `{UPDATE_TRIGGER}`",
+                f"DROP TRIGGER `{INSERT_TRIGGER}`",
+            ],
         ),
         # Last, so that a reverse refuses before it removes anything (it runs first in reverse).
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_requests),
