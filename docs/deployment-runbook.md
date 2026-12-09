@@ -340,7 +340,11 @@ installed rules' version, the first line of `/usr/share/zoneinfo/tzdata.zi` (for
 `# version 2026f`), with the other versions in the private record. The host monitor alerts when
 those rules are more than a year old (see [Operations alerts](#operations-alerts-spec-dep-13-issue-8)).
 Browsers convert times on agency pages with their own copy of the rules; server-rendered pages are
-authoritative.
+authoritative. Each agency page carries the zone's offsets under the server's rules over the past
+and next year (`cya/shell/zone_rules.py`); a browser whose rules disagree converts no time on the
+page, refuses entered times with "This browser's time-zone rules are out of date", and logs one
+console warning (TIME-6). A user who reports that message needs an updated browser, not a server
+change.
 
 **Setting up an agency is two steps** ([issue #49](https://github.com/JustApu/CheckYourAmbulance/issues/49)).
 Provisioning alone lets no one in: an agency user can sign in only with a Google Workspace domain

@@ -36,6 +36,46 @@
     return wallStamp(wallAt(wholeSecond, zone)) - wholeSecond;
   }
 
+  // TIME-6 (issue #482): the page carries the agency zone's offsets under the server's rules
+  // (shell/zone_rules.py). If this browser's rules give any other offset at one of those
+  // instants, its rules are out of step: it converts no time either way, and says so once.
+  var OUT_OF_STEP_ENTRY = "This browser's time-zone rules are out of date. Update the browser or use another device.";
+  var stepChecks = {}, stepWarned = false;
+
+  function serverRules() {
+    if (typeof document === "undefined" || !document.getElementById) { return null; }
+    var node = document.getElementById("cya-zone-rules");
+    if (!node) { return null; }
+    try { return JSON.parse(node.textContent); } catch (_error) { return null; }
+  }
+
+  function rulesInStep(zone) {
+    if (!Object.prototype.hasOwnProperty.call(stepChecks, zone)) {
+      var rules = serverRules(), inStep = true;
+      if (rules && rules.zone === zone && Array.isArray(rules.offsets)) {
+        try {
+          inStep = rules.offsets.every(function (pair) { return offsetAt(pair[0], zone) === pair[1] * 1000; });
+        } catch (_error) {
+          // An unknown zone is reported by the callers' own checks.
+          inStep = true;
+        }
+      }
+      stepChecks[zone] = inStep;
+      if (!inStep && !stepWarned && root.console && typeof root.console.warn === "function") {
+        stepWarned = true;
+        root.console.warn("This browser's time-zone rules for " + zone +
+          " differ from the server's; times are not converted in this page.");
+      }
+    }
+    return stepChecks[zone];
+  }
+
+  function outOfStep(message) {
+    var error = new Error(message);
+    error.outOfStep = true;
+    return error;
+  }
+
   function parseWall(text) {
     var match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(text);
     if (!match) { throw new Error("Choose a valid agency-local date and time."); }
@@ -70,6 +110,7 @@
     } catch (_error) {
       throw new Error("The agency time zone is unavailable. Contact an administrator.");
     }
+    if (!rulesInStep(zone)) { throw outOfStep(OUT_OF_STEP_ENTRY); }
     var requested = parseWall(text), localStamp = wallStamp(requested);
     // Collect offsets around the entered wall time. Exact round trips identify normal and
     // repeated wall times; sorting chooses the first occurrence, as TIME-3 requires.
@@ -155,6 +196,7 @@
     if (typeof zone !== "string" || !zone.trim()) {
       throw new Error("The agency time zone is unavailable. Contact an administrator.");
     }
+    if (!rulesInStep(zone)) { throw outOfStep("This browser's time-zone rules are out of date; the time can't be shown."); }
     try {
       var fields = {}, showSeconds = precision === "seconds";
       var formatOptions = {
@@ -176,5 +218,5 @@
     }
   }
 
-  root.CyaTimezones = {formatUtc: formatUtc, toUtc: toUtc};
+  root.CyaTimezones = {formatUtc: formatUtc, toUtc: toUtc, rulesInStep: rulesInStep};
 })(typeof window === "undefined" ? globalThis : window);

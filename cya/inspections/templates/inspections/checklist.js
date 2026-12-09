@@ -70,7 +70,10 @@
   function when(iso) {
     try {
       return window.CyaTimezones.formatUtc(iso, config.time_zone);
-    } catch (_error) {
+    } catch (error) {
+      // Out-of-date browser rules (TIME-6, #482): the shared script has already warned once, and
+      // reloading would not help.
+      if (error && error.outOfStep) { return "(time can't be shown in this browser)"; }
       if (!timezoneDisplayWarningLogged && window.console && typeof window.console.error === "function") {
         timezoneDisplayWarningLogged = true;
         window.console.error("Agency time zone display is unavailable; times are not shown.");
