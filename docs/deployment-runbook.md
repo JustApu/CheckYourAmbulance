@@ -487,7 +487,10 @@ characters) and is kept in both audit logs.
 3. **Cancel** a pending change, until its fence is raised:
    `change_agency_zone --agency <id> --cancel --reason "..."` (audited,
    `AGENCY_ZONE_CHANGE_CANCELLED`). Once its fence is up, or once the agency's database has the
-   change, it can no longer be cancelled; the run completes it.
+   change, it can no longer be cancelled; the run completes it. A cancellation waits up to 60
+   seconds for a zone-change run (or a notice being sent) to finish, so it never lands while the
+   change's notice is going out; if a run is still in progress, it is refused
+   (`zone_job_busy`) and nothing changes: run it again.
 
 **What applying does.** The run raises the agency's maintenance fence for the change (holder
 `ZONE` with its operation id, audited `AGENCY_ZONE_FENCE_ON`) and waits out the drain, as before a

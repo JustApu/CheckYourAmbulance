@@ -8,6 +8,7 @@ generation has run at 2026-06-01 00:00 UTC, so obligations are due at 06:00 UTC 
 is zero here.
 """
 
+import threading
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -966,6 +967,67 @@ class ZoneChangeNoticeTests(ZoneCase):
         self.relay()
         self.assertEqual(zone_changes.run(now=self.at(hours=1)).notice_alerts, [])
         self.assertEqual(NoticeTransport.sent, [])
+
+    def test_attempts_are_not_recorded_without_their_audit_event(self):
+        # Codex on PR #497: a batch's attempts commit only with its audit event. If the event
+        # cannot be written, no recipient counts as reached, so the next run sends again.
+        self.command(zone=NEW_YORK, effective_at=self.at(days=1).isoformat(), reason=REASON)
+        self.relay()
+        with mock.patch.object(zone_notices, "record_change", side_effect=RuntimeError("audit")):
+            result = zone_changes.run(now=self.at(hours=1))
+        self.assertEqual(len(NoticeTransport.sent), 2)
+        self.assertEqual(len(result.notice_alerts), 1)
+        self.assertIn("recorded notice failed (RuntimeError)", result.notice_alerts[0])
+        self.assertEqual(self.notices("RECORDED"), [])
+        self.assertEqual(self.notice_events(), [])
+        result = zone_changes.run(now=self.at(hours=2))
+        self.assertEqual(result.notice_alerts, [])
+        self.assertEqual(sorted(m["to"] for m in NoticeTransport.sent[2:]), ADMINS)
+        self.assertEqual(self.notices("RECORDED"), ["SENT", "SENT"])
+        self.assertEqual(self.notice_events(), [zone_notices.NOTICE_SENT])
+
+    def test_a_cancellation_waits_for_a_notice_being_sent(self):
+        # Codex on PR #497: a sender checks that the change is not cancelled, then sends; a
+        # cancellation committing in between would leave Administrators told of a change that
+        # was cancelled. The cancellation takes the job's lock, which the sender holds.
+        self.command(zone=NEW_YORK, effective_at=self.at(days=1).isoformat(), reason=REASON)
+        self.relay()
+        change = AgencyZoneChange.objects.using(ROUTING_ALIAS).get()
+        outcome = []
+        real_send = NoticeTransport.send
+
+        def cancel_elsewhere():
+            try:
+                zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Synthetic cancel.")
+                outcome.append("cancelled")
+            except zone_changes.ZoneChangeRefused as refused:
+                outcome.append(refused.code)
+            except Exception as error:  # reported below
+                outcome.append(repr(error))
+            finally:
+                connections.close_all()
+
+        def send_while_a_cancel_is_tried(transport, *args, **kwargs):
+            if not outcome:
+                other = threading.Thread(target=cancel_elsewhere)
+                other.start()
+                other.join(30)
+                self.assertFalse(other.is_alive())
+            return real_send(transport, *args, **kwargs)
+
+        with (
+            mock.patch.object(zone_changes, "CANCEL_LOCK_WAIT_SECONDS", 1),
+            mock.patch.object(NoticeTransport, "send", send_while_a_cancel_is_tried),
+        ):
+            self.assertEqual(zone_changes.run(now=self.at(hours=1)).notice_alerts, [])
+        # Refused while the notice was being sent: nothing was cancelled behind it.
+        self.assertEqual(outcome, ["zone_job_busy"])
+        self.assertIsNone(self.end(change))
+        self.assertEqual(sorted(m["to"] for m in NoticeTransport.sent), ADMINS)
+        # Once the run has ended, the cancellation goes through and is announced.
+        out, err = self.command(cancel=True, reason="Synthetic cancel.")
+        self.assertIn("cancelled notice sent", out)
+        self.assertEqual(self.end(change).outcome, AgencyZoneChangeEnd.CANCELLED)
 
     def test_without_a_relay_the_job_alerts_until_seven_days_have_passed(self):
         out, err = self.command(

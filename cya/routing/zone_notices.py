@@ -22,8 +22,13 @@ recipient not yet reached.
   an alert (its unit fails). The job retries a notice for NOTICE_RETRY_DAYS after the change was
   recorded or cancelled, then stops; the alerts of those days are the operations signal.
 
+- A batch's attempts are written in the transaction of its audit event, so neither commits
+  without the other (PR #497 review).
+
 Only the schema owner writes the notice table; both callers run in that role. Callers hold the
-zone job's lock (cya.routing.zone_changes.job_lock), so two senders never overlap.
+zone job's lock (cya.routing.zone_changes.job_lock), so two senders never overlap; a cancellation
+commits under the same lock (cancel_zone_change), so a change is never cancelled while its notice
+is being sent.
 """
 
 import uuid
@@ -176,14 +181,22 @@ def send_notice(change, event, now=None):
         except relay_rules.SendFailure as failure:
             code = failure.code
         outcomes[digest] = code
-        AgencyZoneChangeNotice(
-            change=change,
-            event=event,
-            recipient_digest=digest,
-            outcome=code,
-            attempted_at=now,
-        ).save(using=ROUTING_ALIAS)
     codes = sorted({code for code in outcomes.values() if code != "SENT"})
+
+    def apply():
+        for digest, code in outcomes.items():
+            AgencyZoneChangeNotice(
+                change=change,
+                event=event,
+                recipient_digest=digest,
+                outcome=code,
+                attempted_at=now,
+            ).save(using=ROUTING_ALIAS)
+
+    # The attempts and the batch's audit event commit together (Codex, PR #497): if the event
+    # cannot be written, no attempt is recorded either, so the next run sends to those recipients
+    # again rather than counting them reached with no audit record. A recipient may then get the
+    # message twice; it is never missed silently.
     with transaction.atomic(using=ROUTING_ALIAS):
         record_change(
             operation_id=str(uuid.uuid4()),
@@ -201,6 +214,7 @@ def send_notice(change, event, now=None):
             },
             outcome="FAILED" if codes else "SUCCEEDED",
             reason_code=codes[0] if codes else None,
+            apply=apply,
         )
     if codes or waiting:
         return [f"{label} was not sent to every recipient ({', '.join(codes) or 'retry'})"]

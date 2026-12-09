@@ -100,6 +100,8 @@ APPLICABLE = (Agency.ACTIVE, Agency.SUSPENDED, Agency.OFFBOARDING)
 JOB_LABEL = "zone change job (apply_zone_changes)"
 # As long as a migration waits for running jobs (for_agencies MIGRATE_LOCK_TIMEOUT).
 AGENCY_LOCK_TIMEOUT = 900
+# How long a cancellation waits for a run (or a notice being sent) to release the job's lock.
+CANCEL_LOCK_WAIT_SECONDS = 60
 
 
 class ZoneChangeRefused(ValueError):
@@ -321,12 +323,30 @@ def record_zone_change(
 
 
 def cancel_zone_change(agency_id, *, reason, operator=None, now=None):
-    """Cancel the agency's Pending change; refused once its fence is held for it."""
+    """Cancel the agency's Pending change; refused once its fence is held for it.
+
+    The cancellation commits under the zone job's lock, which every sender of a notice holds
+    (cya.routing.zone_notices), so it never commits while the change's notice is being sent: a
+    sender that found the change not cancelled sends before it can be (Codex, PR #497). It waits
+    up to CANCEL_LOCK_WAIT_SECONDS for a run to end; if one still holds the lock, it is refused
+    (zone_job_busy) and nothing changes.
+    """
     require_owner()
     now = now or timezone.now()
     reason = checked_reason(reason)
     operator = (operator or who())[:ZONE_OPERATOR_MAX]
     agency = _agency(agency_id)
+    try:
+        with job_lock(wait=CANCEL_LOCK_WAIT_SECONDS):
+            return _cancel(agency, reason=reason, operator=operator, now=now)
+    except ZoneJobBusy:
+        raise ZoneChangeRefused(
+            "zone_job_busy",
+            "a zone-change run is in progress; nothing was cancelled (run --cancel again)",
+        ) from None
+
+
+def _cancel(agency, *, reason, operator, now):
     with transaction.atomic(using=ROUTING_ALIAS):
         Agency.objects.using(ROUTING_ALIAS).select_for_update().filter(pk=str(agency.pk)).first()
         change = pending_change(agency.pk)
@@ -570,11 +590,12 @@ def apply_change(change, *, label=JOB_LABEL, now=None):
 
 
 @contextmanager
-def job_lock():
-    """One run at a time, whether the job's or an immediate apply's (a MariaDB named lock)."""
+def job_lock(wait=0):
+    """One run at a time, whether the job's, an immediate apply's, a notice's or a
+    cancellation's (a MariaDB named lock). wait is how many seconds to wait for it."""
     name = lock_name("zone-changes")
     with connections[ROUTING_ALIAS].cursor() as cursor:
-        cursor.execute("SELECT GET_LOCK(%s, 0)", [name])
+        cursor.execute("SELECT GET_LOCK(%s, %s)", [name, wait])
         (got,) = cursor.fetchone()
     if got != 1:
         raise ZoneJobBusy("another zone-change run is in progress")
