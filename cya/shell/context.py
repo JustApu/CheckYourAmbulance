@@ -1,6 +1,7 @@
 from django.conf import settings
 
 from cya.shell import navigation
+from cya.shell.zone_rules import page_zone_rules
 
 
 def shell(request):
@@ -30,7 +31,15 @@ def shell(request):
         # Development pages mark <html data-cya-debug>: shared scripts fail loudly there (issue #314).
         "cya_debug": settings.DEBUG,
         "cya_admin_url": next((m["url"] for m in more if m["key"] == "administration"), None),
+        # The agency zone's offsets under the server's rules, for page scripts (TIME-6, #482).
+        "cya_zone_rules": page_zone_rules(_station_zone(user)),
     }
+
+
+def _station_zone(user):
+    """The signed-in agency user's zone, or "" off agency pages."""
+    organization = getattr(user, "organization", None) if user is not None else None
+    return getattr(organization, "station_zone", "") or ""
 
 
 def view_as_banner(request, user):

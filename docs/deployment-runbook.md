@@ -336,7 +336,11 @@ force when they were generated. After an update that changes the rules of an age
 ([obligation generation](obligation-generation.md)). Proving that this replaces the old instants
 after a rule change is part of issue #482; until then, check the agency's due times by hand.
 Browsers convert times on agency pages with their own copy of the rules; server-rendered pages are
-authoritative.
+authoritative. Each agency page carries the zone's offsets under the server's rules over the past
+and next year (`cya/shell/zone_rules.py`); a browser whose rules disagree converts no time on the
+page, refuses entered times with "This browser's time-zone rules are out of date", and logs one
+console warning (TIME-6). A user who reports that message needs an updated browser, not a server
+change.
 
 **Setting up an agency is two steps** ([issue #49](https://github.com/JustApu/CheckYourAmbulance/issues/49)).
 Provisioning alone lets no one in: an agency user can sign in only with a Google Workspace domain
