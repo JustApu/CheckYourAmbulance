@@ -1,0 +1,62 @@
+<p><a href="{% url 'system-admin-agencies' %}">Agencies</a></p>
+{% if saved %}{% include "shell/save_state.html" with state="saved" text=saved %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
+<section class="admin-group" aria-labelledby="provisioning-new">
+  <h2 id="provisioning-new">Request a new agency</h2>
+  <p class="muted">The request is checked now and queued. Once an operator approves it on the server, a separate job there creates the agency's database, account and first administrator, then the agency appears under Agencies. Its time zone can't be changed afterwards. Add and verify its sign-in domains on its page once it is done.</p>
+  <form class="admin-form" method="post" action="{% url 'system-admin-provisioning-submit' %}">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="provisioning-name">Agency name</label><br>
+    <input id="provisioning-name" type="text" name="name" maxlength="200" autocomplete="off" value="{{ form.name }}" required></p>
+    <p><label for="provisioning-zone">Time zone</label><br>
+    <input id="provisioning-zone" type="text" name="time_zone" maxlength="64" autocomplete="off" list="provisioning-zones" value="{{ form.time_zone }}" aria-describedby="provisioning-zone-hint" required>
+    <span id="provisioning-zone-hint" class="muted">An IANA time zone, for example America/New_York.</span></p>
+    <datalist id="provisioning-zones">{% for zone in zones %}<option value="{{ zone }}">{% endfor %}</datalist>
+    <p><label for="provisioning-email">First administrator's email</label><br>
+    <input id="provisioning-email" type="email" name="admin_email" maxlength="254" autocomplete="off" value="{{ form.admin_email }}" required></p>
+    <p><input id="provisioning-synthetic" type="checkbox" name="synthetic"{% if form.synthetic %} checked{% endif %} aria-describedby="provisioning-synthetic-hint">
+    <label for="provisioning-synthetic">Synthetic test agency</label><br>
+    <span id="provisioning-synthetic-hint" class="muted">Its name must start with "{{ synthetic_prefix }}"; a production agency's name must not.</span></p>
+    <p><button type="submit" class="button primary">Request agency</button></p>
+  </form>
+</section>
+<section class="admin-group" aria-labelledby="provisioning-requests">
+  <h2 id="provisioning-requests">Requests</h2>
+  {% if requests %}
+  <div class="table-scroll">
+    <table>
+      <caption class="visually-hidden">Provisioning requests, newest first</caption>
+      <thead><tr><th scope="col">Agency</th><th scope="col">Requested</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+      {% for row in requests %}
+        <tr>
+          <td>{% if row.state == "DONE" %}<a href="{% url 'system-admin-agency' row.agency_id %}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}<br><span class="muted">{{ row.time_zone }}{% if row.synthetic %}, synthetic{% endif %}</span></td>
+          <td>{{ row.requested_at }}</td>
+          <td><span class="pill {{ row.pill }}">{{ row.get_state_display }}</span>{% if row.state == "QUEUED" %}<br><span class="muted">{% if row.approved %}Approved{% else %}Awaiting an operator's approval{% endif %}</span>{% endif %}{% if row.reason %}<br><span class="muted">{{ row.reason }}</span>{% endif %}</td>
+          <td>
+            {% if row.state == "QUEUED" %}
+            <form class="console-inline-form" method="post" action="{% url 'system-admin-provisioning-cancel' row.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ row.action_operation_id }}">
+              <button type="submit" class="button" aria-label="Cancel the request for {{ row.name }}">Cancel</button>
+            </form>
+            {% elif row.state == "FAILED" %}
+            <form class="console-inline-form" method="post" action="{% url 'system-admin-provisioning-retry' row.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ row.action_operation_id }}">
+              <button type="submit" class="button" aria-label="Retry the request for {{ row.name }}">Retry</button>
+            </form>
+            {% elif row.state == "NEEDS_OPERATOR" %}
+            <span class="muted">An operator must finish its cleanup on the server.</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {% include "shell/empty_state.html" with message="No agency has been requested here yet." %}
+  {% endif %}
+</section>

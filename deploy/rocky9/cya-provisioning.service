@@ -1,0 +1,26 @@
+[Unit]
+Description=Check Your Ambulance: run system administrators' provisioning requests (schema owner; SPEC 15.0.0 TEN-10, issue #478)
+After=mariadb.service
+# Skipped, not failed, on a release without the command (a rollback past issue #478).
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/run_provisioning.py
+
+[Service]
+# Root in the schema-owner role, like provision_agency run by an operator: the schema owner creates
+# the agency database and runtime account, and root writes the credentials file in the root-owned
+# credentials directory for the service user. The web application never starts this unit; it only
+# records requests, which this job reads. provisioning.env sets CYA_PROVISION_RUNTIME_HOST (the
+# host part of each new runtime account, as for provision_agency --runtime-host) and
+# CYA_PROVISION_SERVICE_USER (the service user who owns the credentials files). Oneshot, and the
+# command holds a MariaDB named lock, so runs never overlap; a run it interrupted is reconciled by
+# the next one. It exits non-zero, so this unit fails and DEP-13 alerts, when a request was marked
+# Needs operator or a cleanup removal failed in that run.
+Type=oneshot
+User=root
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/owner.env
+EnvironmentFile=/etc/check-your-ambulance/provisioning.env
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py run_provisioning --runtime-host ${CYA_PROVISION_RUNTIME_HOST} --service-user ${CYA_PROVISION_SERVICE_USER}

@@ -366,6 +366,94 @@ auto-enrollment; see
 [Agency accounts and auto-enrollment](google-workspace-signin.md#agency-accounts-and-auto-enrollment-ten-6-issue-365).
 Google Workspace is the only identity provider for agencies in this release.
 
+### Requests from the console (SPEC 15.0.0 TEN-10, issue #478)
+
+From SPEC 15.0.0, a system administrator may also request a new agency in the
+system-administration console: **Agencies**, then **Request a new agency**
+(`/system-admin/agencies/requests/`). The form takes the agency's name, its IANA time zone, the
+first administrator's email and whether it is a synthetic test agency, and checks them as the dry
+run does, launch gate and capacity included; a refused request is recorded and nothing is
+queued. The page lists the requests as Queued (awaiting an operator's approval, or approved),
+Running, Done, Refused, Failed, Needs operator or Cancelled. A Queued request can be cancelled, and a Failed one retried (the same request, so the
+same agency id). A Done request links to the new agency's page for its domains. The web
+application only
+records the request; it never runs a provisioning step and gains no right to create databases or
+accounts, grant privileges or read the credentials directory. The **provisioning job**,
+`manage.py run_provisioning`, runs requests with the same steps as `provision_agency`, one at a
+time, as root in the schema-owner role, but only requests an operator has approved (SPEC 15.3.0,
+below). Each pass:
+
+1. finishes every cleanup *intent* a stop left without an *outcome* (below);
+2. reconciles each request it left **Running**: **Done** if the agency's routing entry exists;
+   otherwise it removes what the interrupted run left (credentials file, runtime account,
+   database, each only if present) and marks the request **Failed** ("the run was
+   interrupted"), or **Needs operator** if a removal fails;
+3. runs approved queued requests, oldest first, and records **Done**, **Refused** (a check failed at
+   that time), **Failed** (with a short reason; everything the run created was removed) or
+   **Needs operator** (a removal failed).
+
+**Cleanup records.** Every removal of something a run created is recorded in the routing audit
+log in two steps, each committed before the next action: `PROVISIONING_CLEANUP_INTENT` (target
+the request) before it, written only for an item that is present, and
+`PROVISIONING_CLEANUP_OUTCOME` (target the intent: `REMOVED`, `REMOVED_AFTER_STOP` or
+`NOT_REMOVED`) after it. The job's start and outcome are `PROVISIONING_REQUEST_START` and
+`PROVISIONING_REQUEST_FINISH`. None of these name the administrator's email or hold an error's
+text; the job's log names errors by class and, for a failed run, gives a correlation id.
+
+**Approve a request** (SPEC 15.3.0). The job runs a queued request only once an operator has
+approved it on the server. The web application's database login can read an approval but never
+record one, so a request that reached the routing database any other way than through the console
+still never runs. Before approving, confirm the request with the system administrator who made it,
+outside the console. As root with `owner.env`, like the job:
+
+```sh
+local/venv/bin/python manage.py approve_provisioning_request --list
+local/venv/bin/python manage.py approve_provisioning_request --request <request id> --show
+local/venv/bin/python manage.py approve_provisioning_request --request <request id>     --operator "<your name>: <why>"
+```
+
+`--list` and `--show` change nothing. Approving records `PROVISIONING_REQUEST_APPROVE` (actor
+kind operator, with the `--operator` text) in the routing audit log with the approval, and the
+console then shows the request as approved; the job runs it at its next pass. Only a Queued
+request can be approved, once. The approval stays with the request: a Failed request a system
+administrator retries runs again without a new approval. A request never approved stays Queued
+until it is approved or cancelled in the console.
+
+**Install the job** (owner's deployment go-ahead first). On the application host, as root:
+
+```sh
+install -m 0600 /dev/null /etc/check-your-ambulance/provisioning.env
+printf 'CYA_PROVISION_RUNTIME_HOST=%s\nCYA_PROVISION_SERVICE_USER=%s\n' \
+    '<host the application connects from>' '<service user>' \
+    > /etc/check-your-ambulance/provisioning.env
+install -m 0644 deploy/rocky9/cya-provisioning.service deploy/rocky9/cya-provisioning.timer \
+    /etc/systemd/system/
+systemctl daemon-reload
+systemctl start cya-provisioning.service
+journalctl -u cya-provisioning.service -n 20 --no-pager   # "no requests" on a quiet host
+systemctl enable --now cya-provisioning.timer
+```
+
+The values are the ones `provision_agency` takes as `--runtime-host` and `--service-user`, and
+the schema owner needs the privileges listed under "Before the first run" above. Add
+`cya-provisioning.service` to the `jobs` in `monitor.json` (the example lists it): the unit fails,
+and DEP-13 alerts, when a request was marked Needs operator or a cleanup removal failed in that
+run. The timer runs a pass every minute; the command holds a MariaDB named lock, so passes never
+overlap.
+
+**A request marked Needs operator.** Read the job's log for the request id and the correlation
+id, fix the cause, then remove what remains and mark the request Failed:
+
+```sh
+local/venv/bin/python manage.py clean_up_provisioning_request --request <request id> \
+    --operator "<your name>: <why>"
+```
+
+Run it as root with `owner.env`, like the job; it waits for no job, but refuses while a pass
+holds the lock. It completes any open intent first, records each removal the same way, and marks
+the request Failed only when nothing remains, so a system administrator can retry it. If
+something still remains, the request stays Needs operator and the command exits non-zero.
+
 ### Changing an agency's time zone (SPEC 15.1.0 TIME-5, issue #481)
 
 Only this procedure changes an agency's zone after setup. Run it on the server, in the schema-owner
@@ -852,7 +940,9 @@ append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
 `routing_troubleshoot_end`, `routing_troubleshoot_request`), `SELECT`, `INSERT`, `UPDATE` on
 `routing_system_administrator` for audited TEN-8 lifecycle changes, and, for contact tickets
 (TEN-16), `SELECT`, `INSERT`, `UPDATE` on `routing_contact_ticket`, `SELECT`, `INSERT`, `DELETE`
-on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention` (see
+on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention`, and,
+for provisioning requests (TEN-10, issue #478), `SELECT`, `INSERT`, `UPDATE` on
+`routing_provisioning_request` and only `SELECT` on `routing_provisioning_approval` (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
@@ -1436,6 +1526,8 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 **Release step: agency offboarding, part B** ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335)). Migration `cya_routing 0016` lets the routing audit log name an agency user as the actor (`AGENCY_USER`, always with the user's id): an offboarding agency's Administrator whose read-only request was refused. The runtime grants do not change. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then `verify_audit_schema`. From this release, an offboarding agency's Administrators can sign in until the drop is due and read every agency page, export and download, through a read-only agency connection; any other request, and any attempt to send email, notify or write a file, is refused (403) and recorded in the routing audit log as `OFFBOARDING_DENIED`. Every other user of the agency is signed out on their next request and refused at sign-in with the reason `agency_service_ended`. Nothing is written to an offboarding agency's database by its users' requests: an Administrator's sign-in and sign-out are recorded in the routing audit log as `OFFBOARDING_SIGN_IN` and `OFFBOARDING_SIGN_OUT` (actor `AGENCY_USER`), and refused sign-ins as `AGENCY_SIGN_IN`, each copied to the agency's own audit log by audit delivery. Live updates stay off for an offboarding agency.
 
 **Release step: agency offboarding, part C** ([issue #335](https://github.com/JustApu/CheckYourAmbulance/issues/335), SPEC 14.0.0 TEN-14). Migration `cya_routing 0017` adds the append-only tables for the warnings (`routing_agency_offboarding_notice`, `routing_agency_offboarding_warning`), the drop (`routing_agency_drop` when it begins, `routing_agency_drop_confirmed` once the database is gone and the marker uploaded), backup-deletion receipts and their check (`routing_backup_deletion_receipt`, `routing_backup_deletion_check`) and undeliverable audit copies (`routing_audit_undeliverable`). It replaces the `routing_agency` state trigger so that an offboarding agency becomes `CLOSED` only once its drop is confirmed, and adds a trigger that refuses a cancellation once the drop has begun and a `DROPPED` end before the drop is confirmed. The runtime login gets no privilege on `routing_agency_drop_confirmed`, so only the schema owner's job can end an offboarding as dropped. From this release, a request, a `for_agencies` job or audit delivery never reaches an agency whose drop has begun, even if it selected the agency earlier: each checks for the drop-begun record under its lock, and the drop-begun record is committed only under the agency's lock, so a job, migration or delivery still running in the agency finishes first (the run alerts and retries next hour if the lock stays taken). The routing runtime login gains `SELECT` on `routing_agency_drop` and `routing_audit_undeliverable`; until it holds them, cancelling offboarding, `for_agencies` jobs and routing audit delivery fail. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. Install the new `cya-backup-upload` (it now also accepts removal markers, `removed/<database>--<UTC stamp>`), `cya-backup-full-all` and `cya-backup-full` into `/usr/local/sbin`, and the new `cya-backup-retention-check` on the restore host. An agency whose drop has begun is never backed up and is counted as `dropping=`. Its backups and the drop share a per-database barrier, `/var/lib/cya-backup/agency/<database>.lock`: a full backup holds it from its fresh log to its last upload and re-reads the drop-begun records once it has it, and the drop-begun record is committed only while `run_offboarding` holds it (Codex on #463). So no backup of the agency is uploaded after its drop begins: one already running finishes first, and one that the night's cycle reaches later backs nothing up, although the cycle read its list hours earlier. If a backup holds the barrier when the drop is due, the run alerts (`the drop waits for the agency's full backup to finish`) and retries the next hour. `run_offboarding` finds the barrier in `CYA_BACKUP_STATE` (default `/var/lib/cya-backup`, the backup scripts' state directory), so it must run on the database host, as the unit does. The retention check stops expecting a database once its removal marker is in the store, even if the newest cycle, recorded before the drop began, names it, and counts the markers as `removed=`. A marked database's objects can still appear after the custodian's deletion run, for example from an upload retried by hand. The #336 deletion command deletes every version of a marked database each time it runs, so run it again after any such upload, and before the day-31 check relies on the receipt. Install `cya-offboarding.service` and `.timer` from `deploy/backup` in `/etc/systemd/system/`, run `systemctl daemon-reload`, run one pass by hand and read its line (`systemctl start cya-offboarding.service`, then `journalctl -u cya-offboarding.service -n 20 --no-pager`), then `systemctl enable --now cya-offboarding.timer`, and add `cya-offboarding.service` to the `jobs` in `monitor.json` (the example lists it). The unit runs `manage.py run_offboarding` hourly as root with `owner.env`: root, because the removal marker is uploaded with the backup upload key, and the schema owner, because it drops the agency database. It needs `STORE_TYPE=rclone` in `backup.conf`: the legacy SSH store cannot hold `removed/`, so a drop there stops after the database is dropped and alerts until the store is changed.
+
+**Release step: provisioning requests** ([issue #478](https://github.com/JustApu/CheckYourAmbulance/issues/478), SPEC 15.0.0 TEN-10). Migration `cya_routing 0020` adds `routing_provisioning_request`, a system administrator's request for a new agency. Its triggers keep every column but the state, its time, its reason and the id of its latest change fixed (the runtime host is set once, when a run starts), allow only TEN-10's transitions and refuse a delete. They also refuse any row or change without its routing audit event: a new request needs its submission's event by an active system administrator, a cancel or retry needs that administrator's event, and the job's start and finish need its own events. The runtime login can still record routing audit events, so the migration also adds `routing_provisioning_approval` (SPEC 15.3.0): an operator's approval, append-only, recorded only for a Queued request with its own `PROVISIONING_REQUEST_APPROVE` event, and required by the trigger before a request becomes Running; and `routing_provisioning_job_change`, the job's own record of each change it makes (append-only, written with its operator event), which the trigger requires for every job transition, so the runtime login cannot forge the job's start or outcome. The routing runtime login gains `SELECT, INSERT, UPDATE` on `routing_provisioning_request`, for the console's submit, cancel and retry, and only `SELECT` on `routing_provisioning_approval`, and nothing on `routing_provisioning_job_change`; until it holds them, the console's **New agencies** page fails. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview with `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run`, then run it without `--dry-run`; then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. Then install the provisioning job (see [Requests from the console](#requests-from-the-console-spec-1500-ten-10-issue-478)): it needs the owner's deployment go-ahead, since it creates databases and accounts. Until the job is installed, requests made in the console stay Queued; once it is, each still waits for an operator's approval (`approve_provisioning_request`, in [Requests from the console](#requests-from-the-console-spec-1500-ten-10-issue-478)).
 
   - **Warnings.** Each run sends any warning whose time has come (30, 14, 7 and 1 days before the drop is due) through the server relay, one message per recipient, to the agency's active Administrators and the active system administrators. A missed warning is sent at the next run. A recipient already reached is not sent the warning again; the routing database records each recipient only by a keyed digest of the address (derived from `CYA_SECRET_KEY`), never the address. A warning counts as sent once every recipient was reached or refused it permanently (`REJECTED`, which alerts once).
   - **The drop.** Once the drop is due and the 1-day warning was sent at least 24 hours earlier, the run commits the drop-begun record (its instant is the drop instant), drops the database, confirms it is gone, uploads the empty marker with `cya-backup-upload`, and then records the drop done: the agency becomes `CLOSED`, and every routing audit copy not yet delivered to its audit log is recorded as undeliverable. If any step fails the run alerts, and the next run continues from the drop-begun record with the same instant and marker. The run also alerts while a due drop waits on its 1-day warning, and every run once a drop is 30 days late. The agency's own runtime account and credentials file are not removed: as the DBA, `DROP USER '<cyar account>'@'<account host>'`, and as root, remove `<CYA_AGENCY_CREDENTIALS_DIR>/<database name>.env`, after the drop is done.

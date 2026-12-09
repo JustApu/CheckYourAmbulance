@@ -5,10 +5,24 @@ Everything done for one agency is under its id: <agency_id>/...
 
 from django.urls import path
 
-from cya.routing import domains_views, offboarding_views, recovery_views
+from cya.routing import domains_views, offboarding_views, provisioning_views, recovery_views
 
 urlpatterns = [
     path("", domains_views.home, name="system-admin-agencies"),
+    # Provisioning requests (SPEC 15.0.0 TEN-10; issue #478). Before the agency routes, which
+    # would otherwise take "requests" as an agency id.
+    path("requests/", provisioning_views.home, name="system-admin-provisioning"),
+    path("requests/new/", provisioning_views.submit, name="system-admin-provisioning-submit"),
+    path(
+        "requests/<str:request_id>/cancel/",
+        provisioning_views.cancel,
+        name="system-admin-provisioning-cancel",
+    ),
+    path(
+        "requests/<str:request_id>/retry/",
+        provisioning_views.retry,
+        name="system-admin-provisioning-retry",
+    ),
     path("<str:agency_id>/", domains_views.agency, name="system-admin-agency"),
     path("<str:agency_id>/domains/", domains_views.add, name="system-admin-domain-add"),
     path(

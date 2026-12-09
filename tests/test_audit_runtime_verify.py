@@ -147,6 +147,10 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT SELECT, UPDATE ON `cya_routing`.`routing_contact_retention` "
             "TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT, UPDATE ON `cya_routing`.`routing_provisioning_request` "
+            "TO `cya_web`@`localhost`",
+            "GRANT SELECT ON `cya_routing`.`routing_provisioning_approval` "
+            "TO `cya_web`@`localhost`",
         ]
 
     def test_the_listed_privileges_are_accepted(self):
@@ -179,6 +183,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "GRANT DELETE ON `cya_routing`.`routing_contact_ticket` TO `cya_web`@`localhost`",
             "GRANT UPDATE ON `cya_routing`.`routing_contact_ticket_entry` TO `cya_web`@`localhost`",
             "GRANT INSERT ON `cya_routing`.`routing_contact_retention` TO `cya_web`@`localhost`",
+            "GRANT DELETE ON `cya_routing`.`routing_provisioning_request` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`django_migrations` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.* TO `cya_web`@`localhost`",
             "GRANT SELECT ON *.* TO `cya_web`@`localhost`",
@@ -219,6 +224,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_contact_ticket": {"SELECT", "INSERT", "UPDATE"},
                 "routing_contact_ticket_entry": {"SELECT", "INSERT", "DELETE"},
                 "routing_contact_retention": {"SELECT", "UPDATE"},
+                "routing_provisioning_request": {"SELECT", "INSERT", "UPDATE"},
+                "routing_provisioning_approval": {"SELECT"},
             },
         )
 

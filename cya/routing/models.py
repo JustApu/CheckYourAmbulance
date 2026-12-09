@@ -1071,3 +1071,173 @@ class AgencyZoneChangeEnd(AppendOnlyRow):
 
     def __str__(self):
         return f"AgencyZoneChangeEnd {self.pk}"
+
+
+# Provisioning requests (SPEC 15.0.0 TEN-10; issue #478). A system administrator requests a new
+# agency in the console; the provisioning job, a separate service in the schema-owner role, runs it.
+PROVISIONING_REASON_MAX = 200
+
+
+class ProvisioningRequest(models.Model):
+    """A request to provision one agency, and where it stands (SPEC 15.0.0 TEN-10; #478).
+
+    The agency id is fixed when the request is accepted and is never reused: every item a run
+    creates (database, runtime account, credentials file, routing entry) is named from it, so a
+    run, its cleanup and the recovery after a stop all find the same items.
+
+    Only the state, its time, its reason and change_operation_id ever change, and only along
+    the transitions the BEFORE UPDATE trigger of migration cya_routing 0020 allows; the trigger
+    also keeps every other column fixed, and refuses a delete. Each row and each change is
+    written only with its routing audit event (record_change), which the triggers require: a
+    request is inserted Queued with its submission's event, and every change carries the
+    operation id of its own event. Runtime code changes a request only to cancel or retry it;
+    the job runs in the schema-owner role.
+    """
+
+    QUEUED, RUNNING, DONE = "QUEUED", "RUNNING", "DONE"
+    REFUSED, FAILED, NEEDS_OPERATOR, CANCELLED = "REFUSED", "FAILED", "NEEDS_OPERATOR", "CANCELLED"
+    STATES = [
+        (QUEUED, "Queued"),
+        (RUNNING, "Running"),
+        (DONE, "Done"),
+        (REFUSED, "Refused"),
+        (FAILED, "Failed"),
+        (NEEDS_OPERATOR, "Needs operator"),
+        (CANCELLED, "Cancelled"),
+    ]
+    # The trigger's transitions, as (from, to); every other change of state is refused.
+    TRANSITIONS = frozenset(
+        {
+            (QUEUED, RUNNING),
+            (QUEUED, CANCELLED),
+            (RUNNING, DONE),
+            (RUNNING, REFUSED),
+            (RUNNING, FAILED),
+            (RUNNING, NEEDS_OPERATOR),
+            (FAILED, QUEUED),
+            (NEEDS_OPERATOR, FAILED),
+        }
+    )
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    # The submission's one-time operation id; its routing audit event has the same id.
+    operation_id = IdentityIDField(unique=True)
+    agency_id = IdentityIDField(unique=True)
+    name = models.CharField(max_length=200)
+    time_zone = models.CharField(max_length=64)
+    admin_email = models.EmailField(max_length=254)
+    synthetic = models.BooleanField()
+    requested_by = models.ForeignKey(
+        SystemAdministrator, on_delete=models.PROTECT, related_name="+"
+    )
+    requested_at = models.DateTimeField()
+    state = models.CharField(max_length=16, choices=STATES)
+    state_changed_at = models.DateTimeField()
+    # Why it was refused, failed or needs an operator: a short, fixed text, never an error's
+    # own text or a credential.
+    reason = models.CharField(max_length=PROVISIONING_REASON_MAX, blank=True, default="")
+    # The host part of the runtime account, set by the job when it starts the request, so the
+    # recovery and the operator's cleanup remove the account the run created.
+    runtime_host = models.CharField(max_length=255, blank=True, default="")
+    # The operation id of the audited change that set the current state: the submission's on
+    # insert, then a new one with each change (the triggers check its event).
+    change_operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_provisioning_request"
+        indexes = [models.Index(fields=["state", "requested_at"], name="routing_prov_state")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=[
+                        "QUEUED",
+                        "RUNNING",
+                        "DONE",
+                        "REFUSED",
+                        "FAILED",
+                        "NEEDS_OPERATOR",
+                        "CANCELLED",
+                    ]
+                ),
+                name="routing_prov_state_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN)
+                & models.Q(agency_id__regex=UUID_PATTERN)
+                & models.Q(change_operation_id__regex=UUID_PATTERN),
+                name="routing_prov_ids_uuid",
+            ),
+            # The job records the host when it starts the request: queued requests have none.
+            models.CheckConstraint(
+                condition=~models.Q(state="RUNNING") | ~models.Q(runtime_host=""),
+                name="routing_prov_running_host",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ProvisioningRequest {self.pk}"
+
+
+class ProvisioningApproval(models.Model):
+    """An operator's approval of one queued provisioning request (SPEC 15.3.0 TEN-10; #478).
+
+    The job runs a request only once it has one: the BEFORE UPDATE trigger of migration
+    cya_routing 0020 refuses Queued to Running without it. An operator records it on the server
+    with `manage.py approve_provisioning_request`, in the schema-owner role, with its routing audit
+    event. The web application's database login may only read it (SPEC 15.3.0), so a request that
+    reached the routing database by any path other than the console still never runs unapproved.
+    It is append-only; an approval is for its request only, and a retried request keeps it.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    request = models.OneToOneField(
+        ProvisioningRequest, on_delete=models.PROTECT, related_name="approval"
+    )
+    # The approval's one-time operation id; its routing audit event has the same id.
+    operation_id = IdentityIDField(unique=True)
+    approved_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_provisioning_approval"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN),
+                name="routing_prov_approval_ids_uuid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ProvisioningApproval {self.pk}"
+
+
+class ProvisioningJobChange(models.Model):
+    """The job's own record of each change of state it makes (SPEC 15.3.0 TEN-10; #478).
+
+    The provisioning job and the operator's cleanup, in the schema-owner role, write one with
+    each Running, Done, Refused, Failed or Needs operator they set, under the change's operation
+    id. The request's BEFORE UPDATE trigger (migration cya_routing 0020) accepts a job transition
+    only with it. The web application's database login holds no privilege on it, so it cannot
+    forge the job's start or outcome even though it can write routing audit events (Codex, PR
+    #499 review 6255396771). Append-only.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    request = models.ForeignKey(ProvisioningRequest, on_delete=models.PROTECT, related_name="+")
+    # The change's operation id: the request's change_operation_id, and its audit event's.
+    operation_id = IdentityIDField(unique=True)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_provisioning_job_change"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN),
+                name="routing_prov_job_change_ids_uuid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ProvisioningJobChange {self.pk}"
