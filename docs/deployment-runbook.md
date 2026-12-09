@@ -323,7 +323,8 @@ account. A synthetic test agency takes `--synthetic`, and its name must start wi
 
 Choose `--time-zone` carefully: it is the agency's IANA zone (SPEC TIME-5, issue #477), and every
 page its users see shows times in it (TIME-6). Neither the console nor the agency's Administrators can
-change it; a later change needs the operator procedure of issue #481, which is not built yet. The
+change it; a later change needs the operator procedure below
+([Changing an agency's time zone](#changing-an-agencys-time-zone-spec-1510-time-5-issue-481)). The
 routing entry keeps a copy of it (issue #484), so the agency's page in the system-administration
 console shows it, read-only, in every state, closed included.
 
@@ -364,6 +365,81 @@ account. From the agency's own administration pages they add the agency's users 
 auto-enrollment; see
 [Agency accounts and auto-enrollment](google-workspace-signin.md#agency-accounts-and-auto-enrollment-ten-6-issue-365).
 Google Workspace is the only identity provider for agencies in this release.
+
+### Changing an agency's time zone (SPEC 15.1.0 TIME-5, issue #481)
+
+Only this procedure changes an agency's zone after setup. Run it on the server, in the schema-owner
+role, like `provision_agency`. Every command takes the agency id; `--reason` is required (1 to 500
+characters) and is kept in both audit logs.
+
+1. **Dry run first.** Example (synthetic agency id):
+
+   ```bash
+   python manage.py change_agency_zone --agency 00000000-0000-4000-8000-000000000000 \
+       --zone America/New_York --effective-at 2027-01-05T09:00:00+00:00 \
+       --reason "The station moved to Eastern time." --dry-run
+   ```
+
+   It writes nothing. It prints a `revision:` line for each schedule slot (the next revision, at
+   the same local wall time in the new zone, effective at the instant) and a `retire:` line for
+   each obligation that would be retired as things stand now: a routine obligation due after the
+   instant that no one has acted on (no determination, check or seal link) and whose due instant
+   is not an occurrence of its slot's new revision. The next generation run creates the
+   inspections again under the new revisions.
+2. **Record the change.** Run the same command without `--dry-run`. `--effective-at` is `now` or
+   an ISO 8601 instant with a UTC offset, not in the past. The command refuses a name that is not
+   an IANA zone, the agency's current zone, an agency that is not active or suspended, an agency
+   that already has a pending change (at most one), a routing entry whose zone differs from the
+   agency's (inspect it first), and an instant at or before which a slot already has a later
+   schedule revision (publish no future revision, or choose a later instant). The change is
+   recorded as Pending in the routing database, with its operation id, audited
+   (`AGENCY_ZONE_CHANGE_RECORDED`).
+   - With `now` the command then applies it at once and prints `applied at ...`.
+   - With a later instant, `apply_zone_changes` applies it at that instant (below).
+3. **Cancel** a pending change, until its fence is raised:
+   `change_agency_zone --agency <id> --cancel --reason "..."` (audited,
+   `AGENCY_ZONE_CHANGE_CANCELLED`). Once its fence is up, or once the agency's database has the
+   change, it can no longer be cancelled; the run completes it.
+
+**What applying does.** The run raises the agency's maintenance fence for the change (holder
+`ZONE` with its operation id, audited `AGENCY_ZONE_FENCE_ON`) and waits out the drain, as before a
+migration. While the fence is up the agency's users are refused and recurring jobs skip it, so do
+it at a quiet time; it normally takes seconds. Under the agency's lock it then commits one
+transaction in the agency's database (command `SCHEDULE_ZONE_CHANGE`, service identity
+`operator.zone_change`: the zone, each slot's new revision, the retirements and an audit event
+naming the operation, both zones, the instant, the reason and the revisions), and then one routing
+transaction that copies the zone to the routing entry, marks the change Applied
+(`AGENCY_ZONE_CHANGE_APPLIED`) and lowers the fence. It applies nothing, and the change stays
+Pending, when the fence is held by a migration, a restore or an operator, or a job or migration
+still holds the agency's lock after 15 minutes. The change's fence, whichever run raised it, is
+then lowered (`AGENCY_ZONE_FENCE_OFF`) if the agency's lock is free and the agency's transaction
+has not committed, and otherwise stays raised for the next run. Before raising the fence the run
+checks that the agency is still in the old zone and that no slot has since gained a schedule
+revision effective at or after the instant; if either fails it alerts without raising the fence,
+and the operator cancels the change.
+
+**`apply_zone_changes`** is the recurring job: each run applies every Pending change now due and
+resumes every agency whose fence is held for a zone change (a run stopped after raising the fence,
+or after the agency's transaction: that transaction is never applied twice). It prints
+`applied=N pending=N alerts=N`, writes each alert to standard error and exits non-zero on any
+alert. One run at a time; a second prints that a run is in progress and does nothing. Its timer and
+units, and the console's list of an agency's zone changes and the email notice to the agency's
+Administrators, are the rest of issue #481 and not built yet: until then, run
+`python manage.py apply_zone_changes` by hand at or after a later change's instant.
+
+**Recovery.** If an apply fails or stops, run `apply_zone_changes`; it completes the change. An
+alert that the agency's fence is held for a zone change that is not pending means the fence names
+an ended change: inspect the agency, then lower the fence with `agency_maintenance --off`. An
+operator's `agency_maintenance --off` lowers a Pending zone change's fence, as an override, only
+while the change's agency transaction has not committed: the change stays Pending, and the next
+run raises its fence again. Once that transaction has committed, `--off` refuses and leaves the
+fence up, because the agency would be seen with one database changed and not the other; run
+`apply_zone_changes` to finish the change. `agency_maintenance --on` leaves a zone change's fence
+as the change's (it is already up). Only `--on --restore` takes it over, and only once it holds the
+agency's lock, so never while a run is applying the change; if the change's agency transaction has
+committed it refuses and leaves the fence the change's: run `apply_zone_changes`, then rerun
+`--on --restore`. Agency migrations under a zone change's fence record the applied migrations and
+leave the fence up.
 
 ### Copying the synthetic database into a synthetic test agency (SPEC 10.0.0 TEN-12, issue #371)
 
@@ -1346,6 +1422,8 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 6. The agency's **Outgoing mail** page now has no recipient fields; its relay still sends that agency's notification email, and its test email goes to the Administrator who sends it.
 
 **Release step: the agency relay's old recipient columns** ([issue #452](https://github.com/JustApu/CheckYourAmbulance/issues/452)). Agency migration `cya_notifications 0008` drops `operator_addresses` and `deputy_addresses` from `mail_relay`, unused since the server relay step above. Deploy it only after that step's release, so the routing database already records `cya_routing 0013`. If any agency's relay still holds an address and the routing database does not record `0013`, the migration stops for that agency before dropping anything (`RecipientsNotMoved`); a relay with no addresses never needs the check. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. The runtime grants do not change: `mail_relay` keeps its table grants and has no column grants. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, then restart traffic. Reversing the migration adds both columns back, empty.
+
+**Release step: changing an agency's time zone** ([issue #481](https://github.com/JustApu/CheckYourAmbulance/issues/481), SPEC 15.1.0 TIME-5). Routing migration `cya_routing 0019` adds the zone-change tables `routing_agency_zone_change` and `routing_agency_zone_change_end` (append-only, each insert guarded by its routing audit event, at most one pending change per agency), the `ZONE` fence holder and `routing_agency.maintenance_operation` (the change that holds a `ZONE` fence). Agency migrations `cya_schedules 0004` and `cya_obligations 0021` let the `SCHEDULE_ZONE_CHANGE` command of the service identity `operator.zone_change` append schedule revisions and retire untouched obligations. The runtime grants do not change: only the schema owner writes the new tables. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then `verify_audit_schema` (it checks the new routing triggers too). Nothing needs filling in. The procedure is [Changing an agency's time zone](#changing-an-agencys-time-zone-spec-1510-time-5-issue-481); the recurring `apply_zone_changes` timer is not installed yet. Rolling back: `cya_routing 0019` refuses to reverse once any zone change has been recorded or a `ZONE` fence is held.
 
 **Release step: the agency time zone in the routing entry** ([issue #484](https://github.com/JustApu/CheckYourAmbulance/issues/484)). Migration `cya_routing 0018` adds `station_zone` to `routing_agency`, a copy of the agency's IANA zone (SPEC TIME-5), so the console shows it for a suspended, offboarding or closed agency too. Provisioning and the synthetic copy write it from this release on. The runtime grants do not change. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then fill the entries made before this release with `for_agencies --all-agencies --include-suspended -- record_agency_zone {agency}`. It prints `recorded <zone>` or `already recorded <zone>` for each agency, and running it again changes nothing. It fails for an agency whose database has no single organization with a valid zone, or whose recorded zone differs from the organization's, and changes nothing for it; `for_agencies` names the agency and exits non-zero. A closed agency's database is gone, so its zone can't be recorded, and its page says "Not recorded for this agency." Until the command has run, an active agency's page reads the zone from its database as before.
 

@@ -28,7 +28,9 @@ Rules for an anchor (vehicle, item, D):
 - A selected obligation: REPLACE or RETIRE it if its requirement as recorded before the freeze
   instant differs or no longer applies; otherwise nothing.
 - A RETIRE tail and the requirement applies again (judged against the new window the same
-  way): REPLACE with no determination, unless the vehicle is out of service.
+  way): REPLACE with no determination, unless the vehicle is out of service. A time-zone
+  change's RETIRE is judged with the change's own records counted (_after_zone_change; TIME-5,
+  issue #481), so the old zone's instant is never revived.
 
 Out-of-service status gates only the creation of new obligations; an existing obligation is
 never retired for it (its exemption is derived from the status stream, SPEC 19.2).
@@ -135,7 +137,7 @@ def _tails(organization_id, vehicle_id, due_at):
         ObligationSelection.objects.filter(
             organization_id=organization_id, vehicle_id=vehicle_id, due_at=due_at
         )
-        .select_related("selected_obligation__requirement_version__schedule_rule")
+        .select_related("selected_obligation__requirement_version__schedule_rule", "command")
         .order_by("item_id", "kit_key", "-sequence")
     )
     tails = {}
@@ -195,12 +197,12 @@ def _action_for(key, tail, resolver, now, exempt):
         # latest records when they still require the item, else from the last obligation
         # that was selected for the anchor.
         early_at = latest.early_at if latest is not None else _last_early_at(resolver, key)
-        cutoff = min(now + timedelta(microseconds=1), early_at)
+        cutoff = _after_zone_change(tail, min(now + timedelta(microseconds=1), early_at))
         want = resolver.at(cutoff).items.get(key)
         if want is None:
             return None
         if want.early_at != early_at:  # the requirement as recorded then has its own window
-            cutoff = min(now + timedelta(microseconds=1), want.early_at)
+            cutoff = _after_zone_change(tail, min(now + timedelta(microseconds=1), want.early_at))
             want = resolver.at(cutoff).items.get(key)
             if want is None:
                 return None
@@ -226,6 +228,39 @@ def _action_for(key, tail, resolver, now, exempt):
     if want.requirement_id != current and not _carried_over(selected, want):
         return Action("REPLACE", *common, want, "REQUIREMENT_CHANGED", cutoff)
     return None
+
+
+ZONE_CHANGE_COMMAND = "SCHEDULE_ZONE_CHANGE"
+
+
+def _after_zone_change(tail, cutoff):
+    """The cutoff for a RETIRE tail written by a time-zone change: never before the change.
+
+    A zone change (SPEC 15.1.0 TIME-5; issue #481) retires every obligation due after its
+    instant that no one has acted on, in-window ones included, and the next run creates them
+    again under the new revisions (TIME-1). Judged as recorded before the old obligation's window,
+    the old revision would still put an occurrence at the retired instant and revive it. So the
+    change's own records (its revisions, recorded with the retirement) always count here.
+    """
+    if tail.command.command_type != ZONE_CHANGE_COMMAND:
+        return cutoff
+    # A later change counts too: it may put an occurrence back at the retired instant, and judged
+    # as of the first change it would stay missing (Codex, PR #496).
+    from cya.core.models import CommandReceipt
+
+    latest = (
+        CommandReceipt.objects.filter(
+            organization_id=tail.command.organization_id,
+            command_type=ZONE_CHANGE_COMMAND,
+            recorded_at__gte=tail.recorded_at,
+        )
+        .order_by("-recorded_at")
+        .values_list("recorded_at", flat=True)
+        .first()
+    )
+    return max(
+        cutoff, max(tail.recorded_at, latest or tail.recorded_at) + timedelta(microseconds=1)
+    )
 
 
 def _carried_over(selected, want):

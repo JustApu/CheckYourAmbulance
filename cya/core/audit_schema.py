@@ -106,6 +106,20 @@ def inspect_routing_audit_guards(cursor):
         )
         if [tuple(row) for row in cursor.fetchall()] != [(timing, event)]:
             raise ValueError("missing routing agency state trigger")
+    # A zone change and its end need their audit event; at most one change of an agency is
+    # pending, and an end waits for the change's fence to be lowered (TIME-5; issue #481,
+    # migration cya_routing 0019).
+    for table, name in (
+        ("routing_agency_zone_change", "cya_routing_agency_zone_change_bi"),
+        ("routing_agency_zone_change_end", "cya_routing_agency_zone_change_end_bi"),
+    ):
+        cursor.execute(
+            "SELECT ACTION_TIMING, EVENT_MANIPULATION FROM information_schema.TRIGGERS "
+            "WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = %s AND TRIGGER_NAME = %s",
+            [table, name],
+        )
+        if [tuple(row) for row in cursor.fetchall()] != [("BEFORE", "INSERT")]:
+            raise ValueError("missing routing zone change trigger")
     return set(ROUTING_APPEND_ONLY)
 
 

@@ -126,9 +126,10 @@ class Command(BaseCommand):
                     if not lowered:
                         self.stdout.write(
                             f"agency {agency_id}: migrated and recorded; the fence is not this "
-                            "migration's (an operator or a restore holds it), so it stays on. "
-                            "Lower it with agency_maintenance (--restore-done first if a restore "
-                            "holds it, then --off)."
+                            "migration's (an operator, a restore or a zone change holds it), so it "
+                            "stays on. Lower it with agency_maintenance (--restore-done first if a "
+                            "restore holds it, then --off); apply_zone_changes lowers a zone "
+                            "change's (issue #481)."
                         )
                 else:
                     with agency_lock(agency_id, JOB_LOCK_TIMEOUT):

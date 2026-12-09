@@ -8,8 +8,8 @@ in every state. Provisioning records it from #484 on; this fills entries made be
 agency's database is gone, so its zone can't be recorded.
 
 Running it again changes nothing. A recorded zone that differs from the agency's own is reported as
-an error and left as it is: only the operator procedure for a zone change (TIME-5; issue #481)
-changes it, together with the organization's.
+an error and left as it is: only the operator procedure for a zone change (TIME-5; issue #481,
+change_agency_zone) changes it, together with the organization's.
 """
 
 import zoneinfo

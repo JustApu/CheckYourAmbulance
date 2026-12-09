@@ -41,9 +41,13 @@ class Agency(models.Model):
     # cache, so no worker keeps serving from a check made before the change.
     maintenance = models.BooleanField(default=False)
     # Who holds the raised fence (cya.routing.schema): MIGRATE (a migration, lowered when it
-    # succeeds), MANUAL (an operator; lowered only by agency_maintenance --off) or RESTORE (a restore
-    # is writing the database; no migration runs). Empty while the fence is down (issue #392).
+    # succeeds), MANUAL (an operator; lowered only by agency_maintenance --off), RESTORE (a restore
+    # is writing the database; no migration runs) or ZONE (a time-zone change, SPEC 15.1.0 TIME-5,
+    # issue #481). Empty while the fence is down (issue #392).
     maintenance_reason = models.CharField(max_length=8, blank=True, default="", editable=False)
+    # For a ZONE fence, the operation id of the zone change it is held for (TIME-5: the fence
+    # "records who holds it, here the zone change under its operation id"); null otherwise.
+    maintenance_operation = IdentityIDField(null=True, blank=True, default=None, editable=False)
     schema_generation = models.PositiveIntegerField(default=0)
     # The migrations applied in the agency's database, [[app_label, name], ...], read there by the
     # schema owner and written when the fence is lowered or the agency is provisioned. The TEN-11
@@ -53,8 +57,9 @@ class Agency(models.Model):
     synthetic = models.BooleanField(default=False)
     # The agency's IANA time zone (TIME-5), copied from its organization when the routing entry is
     # written, so the console shows it in every state, closed included (#484). Empty only for an
-    # entry made before the copy, until record_agency_zone fills it. Only an operator procedure
-    # changes an agency's zone (TIME-5; issue #481), and it must change this copy with it.
+    # entry made before the copy, until record_agency_zone fills it. Only the operator procedure
+    # changes an agency's zone (TIME-5; issue #481, cya.routing.zone_changes), and it changes this
+    # copy with it, in the routing transaction that marks the change Applied.
     station_zone = models.CharField(max_length=64, blank=True, default="", editable=False)
 
     class Meta:
@@ -69,8 +74,21 @@ class Agency(models.Model):
                 name="routing_agency_database_name",
             ),
             models.CheckConstraint(
-                condition=models.Q(maintenance_reason__in=["", "MIGRATE", "MANUAL", "RESTORE"]),
+                condition=models.Q(
+                    maintenance_reason__in=["", "MIGRATE", "MANUAL", "RESTORE", "ZONE"]
+                ),
                 name="routing_agency_maintenance_reason",
+            ),
+            # A ZONE fence names its zone change's operation; no other holder names one.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(maintenance_reason="ZONE", maintenance_operation__isnull=False)
+                    | (
+                        ~models.Q(maintenance_reason="ZONE")
+                        & models.Q(maintenance_operation__isnull=True)
+                    )
+                ),
+                name="routing_agency_maintenance_operation",
             ),
             # The name marks a synthetic agency, and only a synthetic one.
             models.CheckConstraint(
@@ -975,3 +993,81 @@ class RoutingAuditUndeliverable(AppendOnlyRow):
 
     def __str__(self):
         return f"RoutingAuditUndeliverable {self.pk}"
+
+
+# Changing an agency's time zone (SPEC 15.1.0 TIME-5 "Changing the zone"; issue #481).
+ZONE_REASON_MAX = 500
+ZONE_OPERATOR_MAX = 200
+
+
+class AgencyZoneChange(AppendOnlyRow):
+    """An operator's change of an agency's IANA time zone, recorded Pending (TIME-5).
+
+    Append-only: it ends with an AgencyZoneChangeEnd, APPLIED or CANCELLED, so a change with no
+    end is Pending. At most one change of an agency is Pending: the service checks it under the
+    agency row's lock, and an insert trigger refuses a second (migration 0019). operation_id is
+    the routing audit event that recorded it, and the agency transaction's receipt is derived
+    from it (cya.routing.zone_changes), so a run that stops is resumed, never repeated.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
+    operation_id = IdentityIDField(unique=True)
+    old_zone = models.CharField(max_length=64)
+    new_zone = models.CharField(max_length=64)
+    effective_at = models.DateTimeField()
+    reason = models.CharField(max_length=ZONE_REASON_MAX)
+    # Who recorded it ($SUDO_USER, else the login), as the routing audit event's actor label.
+    operator = models.CharField(max_length=ZONE_OPERATOR_MAX)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_agency_zone_change"
+        indexes = [
+            models.Index(fields=["agency", "recorded_at"], name="routing_zone_change_agency"),
+            models.Index(fields=["effective_at"], name="routing_zone_change_due"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(new_zone=models.F("old_zone")),
+                name="routing_zone_change_differs",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(reason=""), name="routing_zone_change_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyZoneChange {self.pk}"
+
+
+class AgencyZoneChangeEnd(AppendOnlyRow):
+    """How a zone change ended; at most one per change.
+
+    APPLIED: both databases have the new zone, and the fence held for the change was lowered in
+    the same routing transaction. CANCELLED: the operator cancelled it before its fence was
+    raised. Insert triggers check both (migration 0019).
+    """
+
+    APPLIED, CANCELLED = "APPLIED", "CANCELLED"
+    OUTCOMES = [(APPLIED, "Applied"), (CANCELLED, "Cancelled")]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    change = models.OneToOneField(AgencyZoneChange, on_delete=models.PROTECT, related_name="end")
+    outcome = models.CharField(max_length=9, choices=OUTCOMES)
+    ended_at = models.DateTimeField()
+    # The operator who cancelled, or the command or job that applied it.
+    operator = models.CharField(max_length=ZONE_OPERATOR_MAX)
+    operation_id = IdentityIDField(unique=True)
+
+    class Meta:
+        db_table = "routing_agency_zone_change_end"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(outcome__in=["APPLIED", "CANCELLED"]),
+                name="routing_zone_change_end_outcome",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyZoneChangeEnd {self.pk}"

@@ -177,6 +177,15 @@ losers roll back the whole command and rerun reconciliation. The latest event
 selects at most one effective obligation even though immutable history retains
 multiple requirement versions. No mutable effective flag is authoritative.
 
+An agency's zone change (SPEC TIME-5 "Changing the zone", issue #481) retires, in its one
+`SCHEDULE_ZONE_CHANGE` command, each selected routine obligation due after the instant that no one
+has acted on (no determination, no check link, no seal inspection or substitution link) and whose
+due instant is not an occurrence of its slot's new revision: a `SUPERSEDED` determination
+(`evaluated_inputs.reason` `ZONE_CHANGED`) and a `RETIRE` selection that references it. Generation
+then selects the new revision's instants. Generation's freeze rule judges a retired anchor as of
+the retirement, so a retirement inside the early window is not revived
+(`cya.obligations.planning._after_zone_change`).
+
 Publication reconciles affected pre-created **pre-window** obligations in its
 own transaction. Future-effective versions affect only D at or after their
 effective instant. Generation re-reads publications after taking the same
@@ -566,7 +575,7 @@ references a command receipt with an authorized `command_type`:
 | `vehicle_assignment_limit` | `cya_vehicle_assignment_limit_bi` | `'VEHICLE_ASSIGNMENT_LIMIT_SET'` |
 | `session_resume_limit` | `cya_session_resume_limit_bi` | `'SESSION_RESUME_LIMIT_SET'` |
 | `notification_requeue` | `cya_notification_requeue_bi` | `'NOTIFICATION_REQUEUE'` |
-| `schedule_rule` | `cya_schedule_rule_bi` | `'SCHEDULE_PUBLISH'`, `'SCHEDULE_SEED'` |
+| `schedule_rule` | `cya_schedule_rule_bi` | `'SCHEDULE_PUBLISH'`, `'SCHEDULE_SEED'`; also `'SCHEDULE_ZONE_CHANGE'` from the service identity `operator.zone_change` with no actor (schedules 0004, SPEC TIME-5, issue #481: an agency's zone change appends each slot's next revision in the new zone) |
 | `requirement_binding` | `cya_requirement_binding_bi` | `'REQUIREMENT_BIND'`, `'VEHICLE_IMPORT'`, `'VEHICLE_DUPLICATE'`, `'CHECKLIST_CUTOVER'` (migrated assignments) |
 | `checklist_cutover`, `legacy_checklist_map`, `legacy_version_map`, `legacy_item_def_map`, `legacy_position_map` | `cya_<table>_bi` | `'CHECKLIST_CUTOVER'` |
 | `vehicle_item_requirement`, `vehicle_item_requirement_version`, `item_requirement_map` | `cya_<table>_bi` | `'CHECKLIST_PUBLISH'`, `'ITEM_REQUIREMENT_CUTOVER'`; the version table also `'ITEM_REQUIREMENT_PUBLISH'` (0015); the requirement and version tables also `'VEHICLE_DUPLICATE'` (0016, issue #256 C4: a duplicated vehicle's copied requirements) |
@@ -576,7 +585,8 @@ references a command receipt with an authorized `command_type`:
 | `vehicle_position_key` | `cya_vehicle_position_key_bi` | `'CHECKLIST_CUTOVER'`, `'POSITION_ADD'`, `'POSITION_KEY_SET'`, `'VEHICLE_DUPLICATE'`, `'VEHICLE_IMPORT'` |
 | `requirement_version` | `cya_requirement_version_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by binding origin |
 | `obligation` | `cya_obligation_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by routine flag |
-| `obligation_selection` | `cya_obligation_selection_bi` | `'OBLIGATIONS_RECONCILE'` |
+| `obligation_selection` | `cya_obligation_selection_bi` | `'OBLIGATIONS_RECONCILE'`; also `'SCHEDULE_ZONE_CHANGE'`, for a `RETIRE` only (obligations 0021, issue #481) |
+| `obligation_determination` | `cya_obligation_determination_bi` | the commands that record determinations (last rewritten by checks 0023), plus `'SCHEDULE_ZONE_CHANGE'`, only for a first `SUPERSEDED` determination with an explanation, of an obligation with no other determination and no check or seal link (obligations 0021, issue #481) |
 | `odometer_obligation` | `cya_odometer_obligation_bi` | `'OBLIGATIONS_RECONCILE'` |
 | `audit_event` | `cya_audit_attribution_bi` | When `command_id` is non-null: `NEW.action = r.command_type` (or auxiliary actions `'ROSTER_CONFLICT_DETECTED'`, `'ROSTER_CONFLICT_NOTIFICATION_DELIVERED'`, `'ROSTER_CONFLICT_NOTIFICATION_FAILED'` when `r.command_type = 'RECORD_SESSION_ROSTER_CORRECTION'`) |
 
