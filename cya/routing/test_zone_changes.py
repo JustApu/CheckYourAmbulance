@@ -452,6 +452,57 @@ class ZoneChangeRecoveryTests(ZoneCase):
         self.assertEqual((result.applied, result.alerts), (1, []))
         self.assert_applied(change)
 
+    def test_a_restore_started_during_an_apply_takes_the_fence_only_after_it(self):
+        # Codex on PR #496: --on --restore raises before it waits for the agency's lock, so it
+        # must not take a zone change's fence from an apply already past its fence check.
+        change = self.record(effective_at=self.at(hours=1))
+        real = zone_change.apply_zone_change
+        seen = []
+
+        def restore_starts(agency_id, spec):
+            schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_RESTORE)
+            seen.append(self.fence())
+            return real(agency_id, spec)
+
+        with mock.patch.object(zone_change, "apply_zone_change", restore_starts):
+            self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assertEqual(seen, [(True, "ZONE", str(change.operation_id))])
+        self.assert_applied(change)
+        self.assertEqual(self.fence(), (False, "", None))
+        # The restore's raise under the lock then holds the fence as its own.
+        schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_RESTORE, locked=True)
+        self.assertEqual(self.fence(), (True, "RESTORE", None))
+
+    def test_a_restore_takes_over_a_change_s_fence_under_the_lock_until_it_commits(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        held = (True, "ZONE", str(change.operation_id))
+        zone_change.apply_zone_change(TEST_AGENCY_ID, zone_changes._spec(change))
+        with self.assertRaises(schema.ZoneChangeCommitted):
+            schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_RESTORE, locked=True)
+        self.assertEqual(self.fence(), held)
+        with self.assertRaises(CommandError) as raised:
+            call_command(
+                "agency_maintenance",
+                agency=TEST_AGENCY_ID,
+                on=True,
+                restore=True,
+                stdout=StringIO(),
+            )
+        self.assertIn("run apply_zone_changes", str(raised.exception))
+        self.assertEqual(self.fence(), held)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_a_restore_takes_over_a_change_s_fence_before_its_agency_transaction(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        call_command(
+            "agency_maintenance", agency=TEST_AGENCY_ID, on=True, restore=True, stdout=StringIO()
+        )
+        self.assertEqual(self.fence(), (True, "RESTORE", None))
+        self.assertIsNone(self.end(change))
+
     def test_an_override_still_lowers_a_fence_whose_agency_transaction_has_not_committed(self):
         change = self.record(effective_at=self.at(hours=1))
         schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)

@@ -161,7 +161,7 @@ class FenceHeld(RuntimeError):
         self.holder = holder
 
 
-def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
+def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None, locked=False):
     """Turn an agency's fence on (held by reason) or off in the routing database.
 
     Every change bumps the generation. The UPDATE needs the agency row's exclusive lock, so it waits
@@ -179,7 +179,11 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
     stays up.
 
     A zone change's fence (ZONE, issue #481): an operator's --on leaves it the change's (the fence
-    is already up), and only a restore takes it over. --off lowers it, as an override, only while
+    is already up), and only a restore takes it over, and only with locked=True: the caller holds
+    the agency's lock (agency_lock), so no zone change is part-way through applying (Codex, PR
+    #496). Without it the fence is left as it is and nothing is written. Even under the lock a
+    restore refuses (ZoneChangeCommitted, no change) when the change's agency transaction has
+    committed: apply_zone_changes must finish it first. --off lowers it, as an override, only while
     the change's agency transaction has not committed; once it has, --off raises
     ZoneChangeCommitted and changes nothing (Codex, PR #496), and apply_zone_changes finishes the
     change. The change stays Pending, and the zone job does not apply it under another holder's
@@ -190,12 +194,17 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
     if reason == FENCE_ZONE:
         raise ValueError("a zone change raises its fence with raise_zone_fence")
     if on:
+        if reason == FENCE_RESTORE and locked:
+            _refuse_if_zone_committed(agency_id)
 
         def decide(maintenance, held_by, held_for):
             if maintenance and held_by == FENCE_RESTORE:
                 return {"maintenance": True}
-            if maintenance and held_by == FENCE_ZONE and reason != FENCE_RESTORE:
-                return {"maintenance": True}
+            if maintenance and held_by == FENCE_ZONE:
+                if reason != FENCE_RESTORE:
+                    return {"maintenance": True}
+                if not locked:
+                    return None  # taken over under the agency's lock, if at all
             return {
                 "maintenance": True,
                 "maintenance_reason": reason,

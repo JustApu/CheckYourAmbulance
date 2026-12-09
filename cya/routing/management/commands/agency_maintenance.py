@@ -136,10 +136,15 @@ class Command(BaseCommand):
                 option = "--on --restore" if restore else "--on"
                 audit = operator_audit(agency, "AGENCY_MAINTENANCE_ON", option, reason)
                 set_maintenance(agency, True, holder, audit=audit)
+                # A restore takes over a zone change's fence only under the lock (Codex, PR #496):
+                # the raise above left it the change's, so the takeover is the audited change.
+                deferred = restore and fence_holder(agency)[1] == FENCE_ZONE
                 try:
                     with agency_lock(agency, LOCK_TIMEOUT):
                         # Every job or migration that held the lock has ended.
-                        set_maintenance(agency, True, holder)
+                        set_maintenance(
+                            agency, True, holder, audit=audit if deferred else None, locked=True
+                        )
                 except AgencyBusy as error:
                     raise CommandError(
                         "the fence was raised, but a job still holds the agency's lock; "
@@ -171,7 +176,8 @@ class Command(BaseCommand):
         except ZoneChangeCommitted as error:
             raise CommandError(
                 "the fence is held for a zone change whose agency transaction has committed, so "
-                "it stays on; run apply_zone_changes to finish the change"
+                "it stays the change's; run apply_zone_changes to finish the change, then rerun "
+                "this command"
             ) from error
         except MigrationRecordUnreadable as error:
             raise CommandError(

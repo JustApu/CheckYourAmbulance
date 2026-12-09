@@ -435,8 +435,11 @@ while the change's agency transaction has not committed: the change stays Pendin
 run raises its fence again. Once that transaction has committed, `--off` refuses and leaves the
 fence up, because the agency would be seen with one database changed and not the other; run
 `apply_zone_changes` to finish the change. `agency_maintenance --on` leaves a zone change's fence
-as the change's (it is already up); only `--on --restore` takes it over. Agency migrations under a
-zone change's fence record the applied migrations and leave the fence up.
+as the change's (it is already up). Only `--on --restore` takes it over, and only once it holds the
+agency's lock, so never while a run is applying the change; if the change's agency transaction has
+committed it refuses and leaves the fence the change's: run `apply_zone_changes`, then rerun
+`--on --restore`. Agency migrations under a zone change's fence record the applied migrations and
+leave the fence up.
 
 ### Copying the synthetic database into a synthetic test agency (SPEC 10.0.0 TEN-12, issue #371)
 
