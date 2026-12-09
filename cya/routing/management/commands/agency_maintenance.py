@@ -51,10 +51,12 @@ from cya.routing.audit import RoutingActor, record_change
 from cya.routing.schema import (
     FENCE_MANUAL,
     FENCE_RESTORE,
+    FENCE_ZONE,
     AgencyBusy,
     MigrationRecordUnreadable,
     NotHeldForRestore,
     RestoreInProgress,
+    ZoneChangeCommitted,
     agency_lock,
     fence_holder,
     set_maintenance,
@@ -166,14 +168,21 @@ class Command(BaseCommand):
             raise CommandError(
                 "a migration or job holds the agency's lock; the fence was not changed"
             ) from error
+        except ZoneChangeCommitted as error:
+            raise CommandError(
+                "the fence is held for a zone change whose agency transaction has committed, so "
+                "it stays on; run apply_zone_changes to finish the change"
+            ) from error
         except MigrationRecordUnreadable as error:
             raise CommandError(
                 "cannot read the agency's applied migrations (run as the schema owner); "
                 "the fence is still on"
             ) from error
         if on:
-            restoring = fence_holder(agency)[1] == FENCE_RESTORE
-            held = "for a restore" if restoring else "by the operator"
+            holder_now = fence_holder(agency)[1]
+            held = {FENCE_RESTORE: "for a restore", FENCE_ZONE: "for a zone change"}.get(
+                holder_now, "by the operator"
+            )
             self.stdout.write(f"agency {agency}: maintenance on, held {held}; running jobs ended")
         elif restore_done:
             self.stdout.write(

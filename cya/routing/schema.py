@@ -132,6 +132,12 @@ class RestoreInProgress(RuntimeError):
     """The agency's fence is held for a restore; no migration may run until it is released."""
 
 
+class ZoneChangeCommitted(RuntimeError):
+    """The fence is held for a zone change whose agency transaction has committed: lowering it
+    would show the agency with one database changed and not the other, so it stays up until
+    apply_zone_changes completes the routing transaction (Codex, PR #496)."""
+
+
 class NotHeldForRestore(RuntimeError):
     """--restore-done was asked for an agency whose fence is not held for a restore."""
 
@@ -172,9 +178,12 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
     (issue #392) and clears the reason. If they cannot be read, the error propagates and the fence
     stays up.
 
-    A zone change's fence (ZONE, issue #481) is like a migration's here: an operator's --on takes
-    it over and --off lowers it, as an override. The change stays Pending, and the zone job does
-    not apply it under another holder's fence (cya.routing.zone_changes).
+    A zone change's fence (ZONE, issue #481): an operator's --on leaves it the change's (the fence
+    is already up), and only a restore takes it over. --off lowers it, as an override, only while
+    the change's agency transaction has not committed; once it has, --off raises
+    ZoneChangeCommitted and changes nothing (Codex, PR #496), and apply_zone_changes finishes the
+    change. The change stays Pending, and the zone job does not apply it under another holder's
+    fence (cya.routing.zone_changes).
 
     audit, if given, records the change in the routing audit log (see _change_fence_row).
     """
@@ -185,6 +194,8 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
         def decide(maintenance, held_by, held_for):
             if maintenance and held_by == FENCE_RESTORE:
                 return {"maintenance": True}
+            if maintenance and held_by == FENCE_ZONE and reason != FENCE_RESTORE:
+                return {"maintenance": True}
             return {
                 "maintenance": True,
                 "maintenance_reason": reason,
@@ -193,6 +204,7 @@ def set_maintenance(agency_id, on, reason=FENCE_MANUAL, audit=None):
 
     else:
         _refuse_if_restoring(fence_holder(agency_id))
+        _refuse_if_zone_committed(agency_id)
         applied = _read_record(agency_id)
 
         def decide(maintenance, held_by, held_for):
@@ -399,6 +411,32 @@ def _change_fence_row(agency_id, decide, audit=None):
         finally:
             with connections[ROUTING_ALIAS].cursor() as cursor:
                 cursor.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT")
+
+
+def _refuse_if_zone_committed(agency_id):
+    """Raise ZoneChangeCommitted if the fence is held for a Pending zone change whose agency
+    transaction has committed. Read in the agency's database; if it cannot be read, the error propagates and
+    the fence stays up."""
+    from cya.routing.models import Agency, AgencyZoneChange
+
+    operation_id = zone_fence_operation(agency_id)
+    if operation_id is None:
+        return
+    pending = AgencyZoneChange.objects.filter(
+        agency_id=agency_id, operation_id=operation_id, end__isnull=True
+    ).exists()
+    if not pending:
+        return  # an ended change's fence: the operator inspects it and lowers it
+    from cya.schedules.zone_change import receipt_exists
+
+    row = Agency.objects.filter(pk=agency_id).values_list("database_name", flat=True).first()
+    with use_agency(agency_id, row):
+        committed = receipt_exists(agency_id, operation_id)
+    if committed:
+        raise ZoneChangeCommitted(
+            f"the agency's fence is held for zone change {operation_id}, whose agency "
+            "transaction has committed"
+        )
 
 
 def _read_record(agency_id):

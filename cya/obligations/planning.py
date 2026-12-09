@@ -244,7 +244,23 @@ def _after_zone_change(tail, cutoff):
     """
     if tail.command.command_type != ZONE_CHANGE_COMMAND:
         return cutoff
-    return max(cutoff, tail.recorded_at + timedelta(microseconds=1))
+    # A later change counts too: it may put an occurrence back at the retired instant, and judged
+    # as of the first change it would stay missing (Codex, PR #496).
+    from cya.core.models import CommandReceipt
+
+    latest = (
+        CommandReceipt.objects.filter(
+            organization_id=tail.command.organization_id,
+            command_type=ZONE_CHANGE_COMMAND,
+            recorded_at__gte=tail.recorded_at,
+        )
+        .order_by("-recorded_at")
+        .values_list("recorded_at", flat=True)
+        .first()
+    )
+    return max(
+        cutoff, max(tail.recorded_at, latest or tail.recorded_at) + timedelta(microseconds=1)
+    )
 
 
 def _carried_over(selected, want):
