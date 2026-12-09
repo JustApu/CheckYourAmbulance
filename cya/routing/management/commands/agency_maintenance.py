@@ -95,6 +95,16 @@ def operator_audit(agency, action, option, reason):
     return audit
 
 
+def _recording(audit, recorded):
+    """audit, noting in recorded that it ran (it runs only when the fence row is written)."""
+
+    def run(prior, new, apply):
+        recorded.append(True)
+        return audit(prior, new, apply)
+
+    return run
+
+
 class Command(BaseCommand):
     help = "Hold, release or lower an agency's maintenance fence."
 
@@ -134,16 +144,20 @@ class Command(BaseCommand):
                 # lowers) cannot leave it down when this returns. The first raise is the audited
                 # change.
                 option = "--on --restore" if restore else "--on"
-                audit = operator_audit(agency, "AGENCY_MAINTENANCE_ON", option, reason)
+                recorded = []
+                audit = _recording(
+                    operator_audit(agency, "AGENCY_MAINTENANCE_ON", option, reason), recorded
+                )
                 set_maintenance(agency, True, holder, audit=audit)
-                # A restore takes over a zone change's fence only under the lock (Codex, PR #496):
-                # the raise above left it the change's, so the takeover is the audited change.
-                deferred = restore and fence_holder(agency)[1] == FENCE_ZONE
+                # A restore takes over a zone change's fence only under the lock (Codex, PR #496),
+                # so the raise above may have written nothing. Whether it was audited is known from
+                # that call itself, not from a later read of the holder (the change may finish in
+                # between): if it was not, the raise under the lock is the audited change.
                 try:
                     with agency_lock(agency, LOCK_TIMEOUT):
                         # Every job or migration that held the lock has ended.
                         set_maintenance(
-                            agency, True, holder, audit=audit if deferred else None, locked=True
+                            agency, True, holder, audit=None if recorded else audit, locked=True
                         )
                 except AgencyBusy as error:
                     raise CommandError(
