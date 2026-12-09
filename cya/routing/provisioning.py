@@ -1,7 +1,8 @@
 """Provision a new agency (SPEC 9.0.0 TEN-10, TEN-4; issue #364).
 
-Run by an operator through manage.py provision_agency, in the schema-owner role, never from the
-web interface. The steps, in order:
+Run in the schema-owner role, never by the web application: by an operator through manage.py
+provision_agency, or by the provisioning job (cya.routing.provisioning_job; SPEC 15.0.0, issue
+#478) for a system administrator's request. The steps, in order:
 
 1. Refuse a second production agency while the launch gate (#372) is closed, and any new agency
    once the host holds its supported maximum (cya.routing.capacity; issue #370).
@@ -19,7 +20,8 @@ web interface. The steps, in order:
    agency.
 
 Each step that creates something registers how to undo it. If a later step fails, the undo steps
-run in reverse, so a failed run leaves no database, account, file or routing entry. Errors are
+run in reverse, so a failed run leaves no database, account, file or routing entry. For the job,
+each removal is recorded first as an intent and then as an outcome (_Undo.recorder). Errors are
 reported by type only, never with their text, which can hold names or credentials.
 """
 
@@ -71,6 +73,10 @@ class ProvisioningRefused(RuntimeError):
     """The request is not allowed; nothing was created."""
 
 
+class ProvisioningBusy(ProvisioningRefused):
+    """Another provisioning holds the lock; nothing was created, and the request may run later."""
+
+
 class ProvisioningFailed(RuntimeError):
     """A step failed after something was created. leftovers names what cleanup could not undo."""
 
@@ -114,6 +120,9 @@ class _Undo:
     errors: list = field(default_factory=list)
     # Ties the log lines of one failed run together; the operator is shown it with the leftovers.
     correlation_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # The provisioning job's cleanup records (SPEC 15.0.0 TEN-10; issue #478), or None for the
+    # operator command. See CleanupRecorder.
+    recorder: object = None
 
     def push(self, label, action):
         self.steps.append((label, action))
@@ -127,6 +136,12 @@ class _Undo:
         """
         leftovers = []
         for label, action in reversed(self.steps):
+            if self.recorder is not None:
+                if not self._record_intent(label):
+                    leftovers.append(label)
+                    continue
+                if self.recorder.intent_id is None:
+                    continue  # Not present: nothing to remove, and nothing is recorded.
             for attempt in range(1, UNDO_ATTEMPTS + 1):
                 try:
                     action()
@@ -145,11 +160,49 @@ class _Undo:
                     if attempt == UNDO_ATTEMPTS:
                         self.errors.append((label, type(error).__name__, code))
                         leftovers.append(label)
+                        self._record_outcome(label, removed=False)
                     else:
                         time.sleep(UNDO_RETRY_DELAY)
                 else:
+                    self._record_outcome(label, removed=True)
                     break
         return leftovers
+
+    def _record_intent(self, label):
+        """With a recorder: check the item and, if present, commit its intent first.
+
+        False when the check or the record failed: then nothing is removed, since a removal
+        must never go unrecorded, and the item is a leftover.
+        """
+        self.recorder.intent_id = None
+        try:
+            self.recorder.record_intent(label)
+        except Exception as error:
+            logger.error(
+                "provisioning cleanup could not record its intent for the %s (%s); "
+                "correlation id %s",
+                label,
+                type(error).__name__,
+                self.correlation_id,
+            )
+            self.errors.append((label, type(error).__name__, _error_code(error)))
+            return False
+        return True
+
+    def _record_outcome(self, label, *, removed):
+        if self.recorder is None:
+            return
+        try:
+            self.recorder.record_outcome(label, removed=removed)
+        except Exception as error:
+            # The intent stays without an outcome; the job's next start completes it.
+            logger.error(
+                "provisioning cleanup could not record its outcome for the %s (%s); "
+                "correlation id %s",
+                label,
+                type(error).__name__,
+                self.correlation_id,
+            )
 
 
 def _error_code(error):
@@ -298,6 +351,19 @@ def drop_database(the_plan):
     _execute_fresh(f"DROP DATABASE IF EXISTS {quote_identifier(the_plan.physical_name)}")
 
 
+def _query_fresh(sql, params=None):
+    """Like _execute_fresh, returning the rows."""
+    settings_dict = copy.deepcopy(connections.settings[ROUTING_ALIAS])
+    settings_dict["NAME"] = connections[ROUTING_ALIAS].settings_dict["NAME"]
+    wrapper = load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, ROUTING_ALIAS)
+    try:
+        with wrapper.cursor() as cursor:
+            cursor.execute(sql, params)
+            return cursor.fetchall()
+    finally:
+        wrapper.close()
+
+
 def migrate_database(the_plan, stdout=None):
     with use_agency(the_plan.agency_id, the_plan.database_name):
         call_command("migrate", interactive=False, verbosity=0, stdout=stdout)
@@ -342,6 +408,60 @@ def create_runtime_account(the_plan, host, password, undo):
 
 def drop_runtime_account(the_plan, host):
     _execute_fresh("DROP USER IF EXISTS %s@%s", [the_plan.runtime_user, host])
+
+
+# What a run creates and its cleanup removes, in the order of removal: the reverse of creation.
+CLEANUP_ITEMS = ("credentials file", "runtime account", "database")
+
+
+def cleanup_plan(agency_id):
+    """The names a run for this agency id used, for its cleanup only: no file owner is looked up."""
+    database_name = names.database_name(str(uuid.UUID(str(agency_id))))
+    return Plan(
+        agency_id=str(uuid.UUID(str(agency_id))),
+        database_name=database_name,
+        physical_name=physical_name(database_name),
+        runtime_user=runtime_username(agency_id),
+        credentials_path=os.path.join(_credentials_directory(), database_name + ".env"),
+        owner_uid=-1,
+        owner_gid=-1,
+    )
+
+
+def item_present(the_plan, host, item):
+    """Whether one item a run creates exists now. Each check uses a new connection."""
+    if item == "credentials file":
+        return os.path.lexists(the_plan.credentials_path)
+    if item == "database":
+        rows = _query_fresh(
+            "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s",
+            [the_plan.physical_name],
+        )
+        return rows[0][0] > 0
+    if item == "runtime account":
+        try:
+            _query_fresh("SHOW GRANTS FOR %s@%s", [the_plan.runtime_user, host])
+        except DatabaseError as error:
+            if _error_code(error) == NO_SUCH_GRANT:
+                return False
+            raise
+        return True
+    raise ValueError("unknown provisioning item")
+
+
+def remove_item(the_plan, host, item):
+    """Remove one item a run created; removing one that is already gone succeeds."""
+    if item == "credentials file":
+        try:
+            os.unlink(the_plan.credentials_path)
+        except FileNotFoundError:
+            pass
+    elif item == "database":
+        drop_database(the_plan)
+    elif item == "runtime account":
+        drop_runtime_account(the_plan, host)
+    else:
+        raise ValueError("unknown provisioning item")
 
 
 def grant_runtime_privileges(the_plan, host):
@@ -504,7 +624,7 @@ class _ProvisionLock:
             cursor.execute("SELECT GET_LOCK(%s, %s)", [self.name, PROVISION_LOCK_TIMEOUT])
             (got,) = cursor.fetchone()
         if got != 1:
-            raise ProvisioningRefused("another provisioning is running")
+            raise ProvisioningBusy("another provisioning is running")
         return self
 
     def __exit__(self, *exc):
@@ -520,8 +640,12 @@ class _ProvisionLock:
             )
 
 
-def provision(request, *, agency_id=None, stdout=None):
-    """Provision one agency. Return its Plan; raise ProvisioningRefused or ProvisioningFailed."""
+def provision(request, *, agency_id=None, stdout=None, recorder=None):
+    """Provision one agency. Return its Plan; raise ProvisioningRefused or ProvisioningFailed.
+
+    recorder, from the provisioning job, records each cleanup removal as an intent and an outcome
+    (SPEC 15.0.0 TEN-10); the operator command passes none.
+    """
     name = check_request(request)
     the_plan = plan(request, agency_id)
     host = request.runtime_host
@@ -530,7 +654,7 @@ def provision(request, *, agency_id=None, stdout=None):
         check_limits(synthetic=request.synthetic)
         if os.path.lexists(the_plan.credentials_path):
             raise ProvisioningRefused("a credentials file for this database already exists")
-        undo = _Undo()
+        undo = _Undo(recorder=recorder)
         step = "start"
         try:
             step = "create database"

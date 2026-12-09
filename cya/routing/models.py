@@ -975,3 +975,102 @@ class RoutingAuditUndeliverable(AppendOnlyRow):
 
     def __str__(self):
         return f"RoutingAuditUndeliverable {self.pk}"
+
+
+# Provisioning requests (SPEC 15.0.0 TEN-10; issue #478). A system administrator requests a new
+# agency in the console; the provisioning job, a separate service in the schema-owner role, runs it.
+PROVISIONING_REASON_MAX = 200
+
+
+class ProvisioningRequest(models.Model):
+    """A request to provision one agency, and where it stands (SPEC 15.0.0 TEN-10; #478).
+
+    The agency id is fixed when the request is accepted and is never reused: every item a run
+    creates (database, runtime account, credentials file, routing entry) is named from it, so a
+    run, its cleanup and the recovery after a stop all find the same items.
+
+    Only the state, its time and its reason ever change, and only along the transitions the
+    BEFORE UPDATE trigger of migration cya_routing 0019 allows; the trigger also keeps every
+    other column fixed, and refuses a delete. Runtime code changes a request only to cancel or
+    retry it; the job runs in the schema-owner role.
+    """
+
+    QUEUED, RUNNING, DONE = "QUEUED", "RUNNING", "DONE"
+    REFUSED, FAILED, NEEDS_OPERATOR, CANCELLED = "REFUSED", "FAILED", "NEEDS_OPERATOR", "CANCELLED"
+    STATES = [
+        (QUEUED, "Queued"),
+        (RUNNING, "Running"),
+        (DONE, "Done"),
+        (REFUSED, "Refused"),
+        (FAILED, "Failed"),
+        (NEEDS_OPERATOR, "Needs operator"),
+        (CANCELLED, "Cancelled"),
+    ]
+    # The trigger's transitions, as (from, to); every other change of state is refused.
+    TRANSITIONS = frozenset(
+        {
+            (QUEUED, RUNNING),
+            (QUEUED, CANCELLED),
+            (RUNNING, DONE),
+            (RUNNING, REFUSED),
+            (RUNNING, FAILED),
+            (RUNNING, NEEDS_OPERATOR),
+            (FAILED, QUEUED),
+            (NEEDS_OPERATOR, FAILED),
+        }
+    )
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    # The submission's one-time operation id; its routing audit event has the same id.
+    operation_id = IdentityIDField(unique=True)
+    agency_id = IdentityIDField(unique=True)
+    name = models.CharField(max_length=200)
+    time_zone = models.CharField(max_length=64)
+    admin_email = models.EmailField(max_length=254)
+    synthetic = models.BooleanField()
+    requested_by = models.ForeignKey(
+        SystemAdministrator, on_delete=models.PROTECT, related_name="+"
+    )
+    requested_at = models.DateTimeField()
+    state = models.CharField(max_length=16, choices=STATES)
+    state_changed_at = models.DateTimeField()
+    # Why it was refused, failed or needs an operator: a short, fixed text, never an error's
+    # own text or a credential.
+    reason = models.CharField(max_length=PROVISIONING_REASON_MAX, blank=True, default="")
+    # The host part of the runtime account, set by the job when it starts the request, so the
+    # recovery and the operator's cleanup remove the account the run created.
+    runtime_host = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "routing_provisioning_request"
+        indexes = [models.Index(fields=["state", "requested_at"], name="routing_prov_state")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=[
+                        "QUEUED",
+                        "RUNNING",
+                        "DONE",
+                        "REFUSED",
+                        "FAILED",
+                        "NEEDS_OPERATOR",
+                        "CANCELLED",
+                    ]
+                ),
+                name="routing_prov_state_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN)
+                & models.Q(agency_id__regex=UUID_PATTERN),
+                name="routing_prov_ids_uuid",
+            ),
+            # The job records the host when it starts the request: queued requests have none.
+            models.CheckConstraint(
+                condition=~models.Q(state="RUNNING") | ~models.Q(runtime_host=""),
+                name="routing_prov_running_host",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ProvisioningRequest {self.pk}"
