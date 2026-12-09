@@ -118,6 +118,10 @@ NON_AGENCY_ID_VIEWS = {
     # unknown or ineligible one is refused on the console (cya.routing.test_offboarding).
     "system-admin-offboarding-start",
     "system-admin-offboarding-cancel",
+    # A provisioning request is a routing record of CheckYour, not of any agency (issue #478); an
+    # unknown one is 404 (cya.routing.test_provisioning_requests).
+    "system-admin-provisioning-cancel",
+    "system-admin-provisioning-retry",
     "system-admin-troubleshoot-end",
     "system-admin-troubleshoot-access",
     "system-admin-troubleshoot-configuration",

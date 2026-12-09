@@ -108,10 +108,12 @@ class CancelRetryTests(RequestCase):
         )
 
     def set_state(self, row, *states):
+        # The trigger lets the runtime host be set only as a run starts (Queued to Running).
         for state in states:
-            ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=row.pk).update(
-                state=state, runtime_host="localhost" if state == "RUNNING" else row.runtime_host
-            )
+            changes = {"state": state}
+            if state == "RUNNING":
+                changes["runtime_host"] = "localhost"
+            ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=row.pk).update(**changes)
 
     def test_a_queued_request_can_be_cancelled_once_and_never_after_it_starts(self):
         row = self.submit()

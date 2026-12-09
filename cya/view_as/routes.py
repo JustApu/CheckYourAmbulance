@@ -159,6 +159,12 @@ URL_ROUTE_NAMES = frozenset(
         "system-admin-agency-recover-administrator",
         "system-admin-offboarding-start",
         "system-admin-offboarding-cancel",
+        # Provisioning requests (SPEC 15.0.0 TEN-10, issue #478): never readable under view-as;
+        # their views also refuse a view-as request themselves.
+        "system-admin-provisioning",
+        "system-admin-provisioning-submit",
+        "system-admin-provisioning-cancel",
+        "system-admin-provisioning-retry",
         "system-admin-troubleshoot",
         "system-admin-troubleshoot-open",
         "system-admin-troubleshoot-end",

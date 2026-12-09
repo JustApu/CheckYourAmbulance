@@ -844,7 +844,9 @@ append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
 `routing_troubleshoot_end`, `routing_troubleshoot_request`), `SELECT`, `INSERT`, `UPDATE` on
 `routing_system_administrator` for audited TEN-8 lifecycle changes, and, for contact tickets
 (TEN-16), `SELECT`, `INSERT`, `UPDATE` on `routing_contact_ticket`, `SELECT`, `INSERT`, `DELETE`
-on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention` (see
+on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention`, and,
+for provisioning requests (TEN-10, issue #478), `SELECT`, `INSERT`, `UPDATE` on
+`routing_provisioning_request` (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
