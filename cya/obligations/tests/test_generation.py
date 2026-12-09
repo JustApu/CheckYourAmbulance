@@ -1,6 +1,8 @@
 """Ahead-of-time generation: horizon, idempotency, repair, exemption, schedules and failures."""
 
 from datetime import UTC, datetime, time, timedelta
+from unittest import mock
+from zoneinfo import ZoneInfo
 
 from django.core.management import call_command
 from django.db import DatabaseError, transaction
@@ -20,6 +22,7 @@ from cya.obligations.models import (
 )
 from cya.obligations.tests.support import START, ObligationCase
 from cya.operations import commands as operation_commands
+from cya.schedules import engine
 from cya.schedules.models import ScheduleRule
 
 
@@ -336,6 +339,39 @@ class FallBackTests(DaylightSavingCase):
             o for o in self.obligations() if o.due_at == datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
         )
         self.assertEqual(first.grace_at - first.early_at, timedelta(hours=2))
+
+
+class RuleChangeTests(DaylightSavingCase):
+    """A change in daylight-saving law reaches generation through the zone's rules (#482).
+
+    The zone name stays America/New_York; only its rules change, as when the server's tzdata is
+    updated. The next run retires the pending occurrences computed under the old rules and creates
+    them at the same local wall time under the new ones.
+    """
+
+    clock_start = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+
+    def test_the_next_run_moves_pending_occurrences_to_the_new_rules(self):
+        self.prepare(time(6))
+        self.generate(horizon=48)
+        # 06:00 EDT is 10:00 UTC.
+        before = [datetime(2026, 6, 2, 10, tzinfo=UTC), datetime(2026, 6, 3, 10, tzinfo=UTC)]
+        self.assertEqual(self.due_instants(), before)
+
+        def new_rules(name):
+            # New York's rules without daylight saving: EST all year, as America/Panama has.
+            return ZoneInfo("America/Panama" if name == "America/New_York" else name)
+
+        with mock.patch.object(engine, "ZoneInfo", new_rules):
+            summary = self.generate(horizon=48)
+        self.assertEqual(summary.failures, [])
+        # 06:00 EST is 11:00 UTC.
+        self.assertEqual(
+            self.due_instants(),
+            [datetime(2026, 6, 2, 11, tzinfo=UTC), datetime(2026, 6, 3, 11, tzinfo=UTC)],
+        )
+        retired = self.selection_events().filter(selection_type="RETIRE")
+        self.assertEqual({e.due_at for e in retired}, set(before))
 
 
 class DeactivationTests(GenerationCase):

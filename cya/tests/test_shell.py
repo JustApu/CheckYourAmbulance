@@ -24,7 +24,9 @@ from cya.accounts.returns import sign_in_location
 from cya.authorization.tests.stubs import configure_backend
 from cya.operations.crew_views import when as crew_when
 from cya.shell import navigation
+from cya.shell.context import _station_zone
 from cya.shell.templatetags.station_time import station_strftime
+from cya.shell.zone_rules import page_zone_rules, zone_offsets
 
 ROLES = {}  # user id -> role names, read by the injected lookup below
 LOOKUP = "cya.tests.test_shell.lookup"
@@ -885,3 +887,64 @@ class SharedScriptDebugFlagTests(SimpleTestCase):
             html = self.render()
         self.assertIn('<html lang="en">', html)
         self.assertNotIn('<html lang="en" data-cya-debug>', html)
+
+
+def epoch_ms(text):
+    return int(datetime.fromisoformat(text).timestamp()) * 1000
+
+
+class ZoneRulesTests(SimpleTestCase):
+    """The offsets a page carries for its browser to compare (TIME-6, issue #482)."""
+
+    def offsets(self, name="America/New_York"):
+        return zone_offsets(name, datetime(2026, 6, 1).date())
+
+    def test_each_change_of_offset_has_its_last_second_before_and_first_after(self):
+        offsets = dict(self.offsets())
+        for change, before, after in (
+            ("2025-11-02T06:00:00+00:00", -14400, -18000),
+            ("2026-03-08T07:00:00+00:00", -18000, -14400),
+            ("2026-11-01T06:00:00+00:00", -14400, -18000),
+            ("2027-03-14T07:00:00+00:00", -18000, -14400),
+        ):
+            at = epoch_ms(change)
+            self.assertEqual((offsets[at - 1000], offsets[at]), (before, after), change)
+
+    def test_samples_span_the_past_year_and_the_next_about_monthly(self):
+        instants = [at for at, _ in self.offsets("UTC")]
+        self.assertLessEqual(instants[0], epoch_ms("2025-06-01T00:00:00+00:00"))
+        self.assertGreaterEqual(instants[-1], epoch_ms("2027-06-01T00:00:00+00:00"))
+        gaps = {later - earlier for earlier, later in zip(instants, instants[1:], strict=False)}
+        self.assertEqual(gaps, {30 * 86400 * 1000})
+
+    def test_every_offset_is_the_servers(self):
+        zone = ZoneInfo("Australia/Lord_Howe")
+        for at, offset in self.offsets("Australia/Lord_Howe"):
+            instant = datetime.fromtimestamp(at / 1000, UTC)
+            self.assertEqual(offset, instant.astimezone(zone).utcoffset().total_seconds())
+
+    def test_no_rules_without_a_known_zone(self):
+        self.assertIsNone(page_zone_rules(""))
+        self.assertIsNone(page_zone_rules("Invalid/Zone"))
+        rules = page_zone_rules("America/New_York", datetime(2026, 6, 1).date())
+        self.assertEqual(rules["zone"], "America/New_York")
+        self.assertEqual(rules["offsets"], [list(pair) for pair in self.offsets()])
+
+
+@override_settings(CYA_ROLE_LOOKUP=LOOKUP)
+class ZoneRulesMarkupTests(ShellTestCase):
+    def test_agency_pages_carry_the_rules_before_the_shared_script(self):
+        html = self.client_for(self.make_user(roles=["CREW"])).get("/status/").content.decode()
+        match = re.search(
+            r'<script id="cya-zone-rules" type="application/json">(.*?)</script>', html
+        )
+        self.assertIsNotNone(match)
+        self.assertIn('"zone": "America/New_York"', match.group(1))
+        self.assertLess(html.index('id="cya-zone-rules"'), html.index("CyaTimezones ="))
+
+    def test_pages_without_an_agency_user_carry_none(self):
+        self.assertEqual(_station_zone(None), "")
+        self.assertEqual(_station_zone(SimpleNamespace(organization=None)), "")
+        html = render_to_string("shell/base.html", {"title": "Signed out"})
+        self.assertNotIn('id="cya-zone-rules"', html)
+        self.assertIn("CyaTimezones =", html)

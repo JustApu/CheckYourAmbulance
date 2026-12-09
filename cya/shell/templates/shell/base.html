@@ -15,7 +15,8 @@
 <meta name="theme-color" content="#0B1426" media="(prefers-color-scheme: dark)">
 <script>{% include "shell/theme_bootstrap.js" %}</script>
 <style>{% include "shell/shell.css" %}</style>
-<script>{% include "shell/timezone.js" %}</script>
+{% if cya_zone_rules %}{{ cya_zone_rules|json_script:"cya-zone-rules" }}
+{% endif %}<script>{% include "shell/timezone.js" %}</script>
 <script>{% include "shell/dialogs.js" %}</script>
 {% block head %}{% endblock %}
 </head>

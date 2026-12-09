@@ -35,5 +35,7 @@
   "database_ping": ["mariadb-admin", "--connect-timeout=5", "ping"],
   "access_log": "/var/log/nginx/access.log",
   "errors_window_seconds": 600,
-  "errors_threshold": 20
+  "errors_threshold": 20,
+  "tzdata_file": "/usr/share/zoneinfo/tzdata.zi",
+  "tzdata_max_age_days": 365
 }

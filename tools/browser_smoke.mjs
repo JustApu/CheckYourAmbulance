@@ -666,6 +666,36 @@ async function testAgencyTimezoneConversion() {
       });
       assert.match(invalid[0], /valid agency-local date and time/);
       assert.match(invalid[1], /agency time zone is unavailable/);
+      // TIME-6 (#482): with the server's offsets on the page, rules that agree change nothing, and
+      // rules that disagree (here, the server's have ended daylight saving time) convert nothing.
+      for (const [summer, inStep] of [[-14400, true], [-18000, false]]) {
+        const rules = JSON.stringify({zone: "America/New_York", offsets: [
+          [Date.parse("2026-01-15T00:00:00Z"), -18000],
+          [Date.parse("2026-03-08T06:59:59Z"), -18000],
+          [Date.parse("2026-03-08T07:00:00Z"), summer],
+          [Date.parse("2026-07-15T00:00:00Z"), summer],
+        ]});
+        const warnings = [];
+        const listener = (message) => { if (message.type() === "warning") { warnings.push(message.text()); } };
+        page.on("console", listener);
+        await page.setContent(`<script type="application/json" id="cya-zone-rules">${rules}</script><script>${timezoneScript}</script>`);
+        const result = await page.evaluate(() => {
+          const attempt = (run) => { try { return run(); } catch (error) { return `${error.outOfStep ? "out of step: " : ""}${error.message}`; } };
+          return {
+            shown: attempt(() => window.CyaTimezones.formatUtc("2026-06-01T16:00:00Z", "America/New_York")),
+            entered: attempt(() => window.CyaTimezones.toUtc("2026-06-01T12:00", "America/New_York")),
+          };
+        });
+        page.off("console", listener);
+        if (inStep) {
+          assert.deepEqual(result, {shown: "2026-06-01 12:00", entered: "2026-06-01T16:00:00.000Z"}, `device ${deviceZone}: rules in step changed conversion`);
+          assert.deepEqual(warnings, [], `device ${deviceZone}: rules in step logged a warning`);
+        } else {
+          assert.match(result.shown, /^out of step: .*can't be shown/, `device ${deviceZone}: out-of-step rules showed a time`);
+          assert.equal(result.entered, "out of step: This browser's time-zone rules are out of date. Update the browser or use another device.");
+          assert.equal(warnings.length, 1, `device ${deviceZone}: out-of-step rules did not warn once`);
+        }
+      }
       console.log(`device ${deviceZone}: station-local normal, DST fold and DST gap conversion passed`);
     } finally {
       await context.close();
