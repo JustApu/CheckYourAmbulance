@@ -22,7 +22,7 @@ from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, ove
 
 from cya.accounts.models import Organization, User
 from cya.authorization.models import RoleGrant
-from cya.routing import context, launch_gate, names, provisioning, schema
+from cya.routing import context, launch_gate, names, provisioning, schema, synthetic_copy
 from cya.routing.context import ROUTING_ALIAS, Selection, physical_name, use_agency
 from cya.routing.middleware import SESSION_AGENCY_KEY, AgencyMiddleware
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
@@ -93,6 +93,15 @@ def _clone_schema(the_plan, stdout=None):
 
 class UndoTests(SimpleTestCase):
     """The undo list on its own: no database (issue #489)."""
+
+    def test_both_failures_carry_the_undo_errors_and_correlation_id(self):
+        errors = [("database", "OperationalError", 2013)]
+        for failure in (provisioning.ProvisioningFailed, synthetic_copy.CopyFailed):
+            with self.subTest(failure=failure.__name__):
+                error = failure("grants", OSError(), ["database"], errors, "the-id")
+                self.assertEqual(error.leftovers, ["database"])
+                self.assertEqual(error.undo_errors, errors)
+                self.assertEqual(error.correlation_id, "the-id")
 
     def test_a_failed_undo_is_retried_and_logged_without_its_text(self):
         undo = provisioning._Undo()
@@ -550,7 +559,10 @@ class ProvisioningTests(TransactionTestCase):
             ):
                 self.provision()
         finally:
-            connections[ROUTING_ALIAS].close()
+            # Its socket is already gone, so closing it reports an error; Django forgets the
+            # connection either way, and the next query opens a new one.
+            with contextlib.suppress(DatabaseError):
+                connections[ROUTING_ALIAS].close()
         self.assertEqual(caught.exception.leftovers, [])
         self.assertEqual(caught.exception.undo_errors, [])
         self.assert_nothing_left()
