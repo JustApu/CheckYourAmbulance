@@ -399,8 +399,7 @@ characters) and is kept in both audit logs.
 3. **Cancel** a pending change, until its fence is raised:
    `change_agency_zone --agency <id> --cancel --reason "..."` (audited,
    `AGENCY_ZONE_CHANGE_CANCELLED`). Once its fence is up, or once the agency's database has the
-   change (after an override lowered its fence), it can no longer be cancelled; the run completes
-   it.
+   change, it can no longer be cancelled; the run completes it.
 
 **What applying does.** The run raises the agency's maintenance fence for the change (holder
 `ZONE` with its operation id, audited `AGENCY_ZONE_FENCE_ON`) and waits out the drain, as before a
@@ -431,9 +430,13 @@ Administrators, are the rest of issue #481 and not built yet: until then, run
 **Recovery.** If an apply fails or stops, run `apply_zone_changes`; it completes the change. An
 alert that the agency's fence is held for a zone change that is not pending means the fence names
 an ended change: inspect the agency, then lower the fence with `agency_maintenance --off`. An
-operator's `agency_maintenance --on` or `--off` overrides a zone change's fence, which leaves the
-change Pending; the next run raises its fence again. Agency migrations under a zone change's fence
-record the applied migrations and leave the fence up.
+operator's `agency_maintenance --off` lowers a Pending zone change's fence, as an override, only
+while the change's agency transaction has not committed: the change stays Pending, and the next
+run raises its fence again. Once that transaction has committed, `--off` refuses and leaves the
+fence up, because the agency would be seen with one database changed and not the other; run
+`apply_zone_changes` to finish the change. `agency_maintenance --on` leaves a zone change's fence
+as the change's (it is already up); only `--on --restore` takes it over. Agency migrations under a
+zone change's fence record the applied migrations and leave the fence up.
 
 ### Copying the synthetic database into a synthetic test agency (SPEC 10.0.0 TEN-12, issue #371)
 

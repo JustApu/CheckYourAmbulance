@@ -183,6 +183,16 @@ class ZoneChangeTests(ZoneCase):
         self.assertEqual(summary.failures, [])
         self.assertEqual(self.due_instants(), [self.at(hours=10), self.at(days=1, hours=10)])
 
+    def test_a_second_change_restores_an_instant_the_first_retired(self):
+        # Codex on PR #496: the second change's revision must count for the first's retirement.
+        self.clock.set(self.at(hours=5, minutes=30))  # the 06:00 UTC window is open
+        self.assertEqual(self.apply(self.record()), "APPLIED")
+        self.assertEqual(self.generate().failures, [])
+        self.clock.set(self.at(hours=5, minutes=40))
+        self.assertEqual(self.apply(self.record(zone="UTC")), "APPLIED")
+        self.assertEqual(self.generate().failures, [])
+        self.assertEqual(self.due_instants(), [self.at(hours=6), self.at(days=1, hours=6)])
+
     def test_an_obligation_someone_acted_on_keeps_its_instant(self):
         self.clock.set(self.at(hours=5, minutes=30))
         kept = min(self.obligations(), key=lambda o: (o.due_at, str(o.pk)))  # due 06:00 today
@@ -420,17 +430,34 @@ class ZoneChangeRecoveryTests(ZoneCase):
         self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
         self.assert_applied(change)
 
-    def test_a_change_the_agency_database_has_cannot_be_cancelled_after_an_override(self):
+    def test_an_override_never_lowers_or_takes_over_a_committed_change_s_fence(self):
+        # Codex on PR #496: --off must not show the agency with one database changed.
         change = self.record(effective_at=self.at(hours=1))
         schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
         zone_change.apply_zone_change(TEST_AGENCY_ID, zone_changes._spec(change))
-        schema.set_maintenance(TEST_AGENCY_ID, False)  # an operator's override
+        held = (True, "ZONE", str(change.operation_id))
+        with self.assertRaises(schema.ZoneChangeCommitted):
+            schema.set_maintenance(TEST_AGENCY_ID, False)
+        self.assertEqual(self.fence(), held)
+        with self.assertRaises(CommandError) as raised:
+            call_command("agency_maintenance", agency=TEST_AGENCY_ID, off=True, stdout=StringIO())
+        self.assertIn("run apply_zone_changes", str(raised.exception))
+        schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_MANUAL)  # --on keeps it
+        self.assertEqual(self.fence(), held)
         with self.assertRaises(zone_changes.ZoneChangeRefused) as raised:
             zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Synthetic cancel.")
-        self.assertEqual(raised.exception.code, "agency_applied")
+        self.assertEqual(raised.exception.code, "fence_held")
         self.assertIsNone(self.end(change))
         result = zone_changes.run(now=self.at(hours=2))
         self.assertEqual((result.applied, result.alerts), (1, []))
+        self.assert_applied(change)
+
+    def test_an_override_still_lowers_a_fence_whose_agency_transaction_has_not_committed(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        schema.set_maintenance(TEST_AGENCY_ID, False)
+        self.assertEqual(self.fence(), (False, "", None))
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
         self.assert_applied(change)
 
     def test_a_run_stopped_after_the_agency_transaction_is_not_applied_twice(self):
