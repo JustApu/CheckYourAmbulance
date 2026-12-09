@@ -30,8 +30,9 @@ the general procedure. Keep operator and deputy identities private. Name the acc
 operator before the pilot. The deputy may be appointed after the pilot in M7; it is not
 a pilot or M6 release gate. Use a supported Linux release with security updates, MariaDB
 11.8 (SPEC §17.5, amendment 8.8.0), Python compatible with the pinned Django release, a reverse
-proxy and a service manager. Record exact versions privately and sanitized version/build
-evidence in the rehearsal result.
+proxy and a service manager. Record exact versions privately, including the time-zone rules
+(`head -1 /usr/share/zoneinfo/tzdata.zi`, issue #482), and sanitized version/build evidence in the
+rehearsal result.
 
 DEP-4 is a **planning figure, not a ceiling**. Initial allocation for evaluating
 quotes: VPS USD 15/month, off-host storage USD 7/month, monitoring USD 3/month,
@@ -333,8 +334,12 @@ time-zone database, not by changing an agency's zone. Python reads the operating
 Obligations already generated within the 48-hour horizon (TIME-1) were computed under the rules in
 force when they were generated. After an update that changes the rules of an agency's zone, run
 `generate_obligations` for that agency; it revisits the due instants in its window
-([obligation generation](obligation-generation.md)). Proving that this replaces the old instants
-after a rule change is part of issue #482; until then, check the agency's due times by hand.
+([obligation generation](obligation-generation.md)), retires the pending occurrences computed under
+the old rules and creates them at the same local wall time under the new ones (a test proves it,
+issue #482). Run it with `--dry-run` first and read what it would change. Each deploy records the
+installed rules' version, the first line of `/usr/share/zoneinfo/tzdata.zi` (for example
+`# version 2026f`), with the other versions in the private record. The host monitor alerts when
+those rules are more than a year old (see [Operations alerts](#operations-alerts-spec-dep-13-issue-8)).
 Browsers convert times on agency pages with their own copy of the rules; server-rendered pages are
 authoritative. Each agency page carries the zone's offsets under the server's rules over the past
 and next year (`cya/shell/zone_rules.py`); a browser whose rules disagree converts no time on the
@@ -1350,6 +1355,8 @@ application, its virtual environment or the database is down.
 - **Thresholds:** a file system is low when its free space is under `disk_min_free_percent` (10) **or** under `disk_min_free_gb` (2). A percentage alone is too little on a small data disk; size the floor to at least what a restore copy, snapshot or dump would need there. A `disks` entry can instead be an object with its own thresholds, for example `{"path": "/srv/backups", "min_free_gb": 20}`.
 - **Each file system is reported once,** under the first path that reaches it, using the strictest thresholds of the paths that reach it.
 - **After a storage change** (a new disk, a moved data directory or binary logs, a bind mount), check where each directory really lives with `findmnt -T <path>`. Run `cya-alerts check` once and read the journal.
+
+**Time-zone rules** ([issue #482](https://github.com/JustApu/CheckYourAmbulance/issues/482)). The check alerts when the installed IANA rules (`tzdata_file`, by default `/usr/share/zoneinfo/tzdata.zi`) are older than `tzdata_max_age_days` (365, owner decision 2026-12-08), or can't be read. Their age is the file's time, which the package manager keeps from the package, and the alert names the version from its first line. Rules a year old mean the `tzdata` package isn't getting security updates, and a change in daylight-saving law would not reach the application. Update the package, then follow the time-zone rules note under [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364).
 
 **Timing.** Each condition is emailed once when it starts, at most every 6 hours while it lasts,
 and once when it clears. A send that fails is retried on the next run. The state is kept in

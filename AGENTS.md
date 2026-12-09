@@ -46,7 +46,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `7d75adc2d974003410a2ee951fd155a5086fc97e` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `6997dcbc50abe29531b04df6f94ac5e08292e4e0` | Non-normative |
-| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `979e2bbe283d3f1bcd9f8b8e7a3c550bb11f7412` | Non-normative |
+| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `0254f772f4552d00e47e0b90bf0bfbef3ca08cbd` | Non-normative |
 
 ## Model and reasoning efficiency
 
