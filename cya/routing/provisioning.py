@@ -70,7 +70,14 @@ UNDO_RETRY_DELAY = 1.0
 
 
 class ProvisioningRefused(RuntimeError):
-    """The request is not allowed; nothing was created."""
+    """The request is not allowed; nothing was created.
+
+    code names the check for the console (SPEC 15.0.0 TEN-10), which shows its own text for it.
+    """
+
+    def __init__(self, message, code="refused"):
+        super().__init__(message)
+        self.code = code
 
 
 class ProvisioningBusy(ProvisioningRefused):
@@ -261,25 +268,42 @@ def _file_owner(service_user):
     return me.pw_uid, me.pw_gid
 
 
+def check_fields(*, name, time_zone, admin_email, synthetic):
+    """The request's own checks, which the console also makes (SPEC 15.0.0 TEN-10).
+
+    Return the normalized name; refuse otherwise. No database, file or role is involved.
+    """
+    name = name.strip() if isinstance(name, str) else ""
+    if not name or len(name) > 200:
+        raise ProvisioningRefused("the agency name must be 1 to 200 characters", "invalid_name")
+    if synthetic != name.startswith(SYNTHETIC_NAME_PREFIX):
+        raise ProvisioningRefused(
+            f"a synthetic agency's name, and only its name, starts with {SYNTHETIC_NAME_PREFIX!r}",
+            "invalid_synthetic_name",
+        )
+    if not isinstance(time_zone, str) or time_zone not in zoneinfo.available_timezones():
+        raise ProvisioningRefused("the time zone is not an IANA time zone", "invalid_time_zone")
+    try:
+        validate_email(admin_email)
+    except ValidationError:
+        raise ProvisioningRefused(
+            "the administrator's email is not a valid address", "invalid_admin_email"
+        ) from None
+    return name
+
+
 def check_request(request):
     """Validate everything that needs no write; return the normalized name. Refuse otherwise."""
     if settings.CYA_DATABASE_ROLE != "schema_owner":
         raise ProvisioningRefused("provisioning requires the schema_owner role")
-    name = request.name.strip()
-    if not name or len(name) > 200:
-        raise ProvisioningRefused("the agency name must be 1 to 200 characters")
-    if request.synthetic != name.startswith(SYNTHETIC_NAME_PREFIX):
-        raise ProvisioningRefused(
-            f"a synthetic agency's name, and only its name, starts with {SYNTHETIC_NAME_PREFIX!r}"
-        )
-    if request.time_zone not in zoneinfo.available_timezones():
-        raise ProvisioningRefused("the time zone is not an IANA time zone")
+    name = check_fields(
+        name=request.name,
+        time_zone=request.time_zone,
+        admin_email=request.admin_email,
+        synthetic=request.synthetic,
+    )
     if not RUNTIME_HOST.fullmatch(request.runtime_host or ""):
         raise ProvisioningRefused("the runtime host is not a valid MariaDB host")
-    try:
-        validate_email(request.admin_email)
-    except ValidationError:
-        raise ProvisioningRefused("the administrator's email is not a valid address") from None
     return name
 
 
@@ -291,9 +315,12 @@ def check_limits(*, synthetic):
     """
     try:
         launch_gate.check_new_agency(synthetic=synthetic)
+    except launch_gate.LaunchGateClosed as error:
+        raise ProvisioningRefused(str(error), "launch_gate_closed") from None
+    try:
         capacity.check_new_agency()
-    except (launch_gate.LaunchGateClosed, capacity.CapacityReached) as error:
-        raise ProvisioningRefused(str(error)) from None
+    except capacity.CapacityReached as error:
+        raise ProvisioningRefused(str(error), "capacity_reached") from None
 
 
 def plan(request, agency_id=None):
