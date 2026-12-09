@@ -190,7 +190,7 @@ class ConsoleViewTests(RequestCase):
         rows = {row.pk: row for row in provisioning_requests.recent()}
         self.assertEqual((rows[waiting.pk].approved, rows[approved.pk].approved), (False, True))
         body = provisioning_views.home(self.request(provisioning_views.PAGE)).content.decode()
-        self.assertEqual(body.count("Awaiting an operator&#x27;s approval"), 1)
+        self.assertEqual(body.count("Awaiting an operator's approval"), 1)
         self.assertEqual(body.count('<br><span class="muted">Approved</span>'), 1)
 
     def test_submitting_queues_and_a_refusal_keeps_the_form(self):
