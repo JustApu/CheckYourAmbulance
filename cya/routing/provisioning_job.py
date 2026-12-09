@@ -44,6 +44,7 @@ from cya.routing.models import (
     PROVISIONING_REASON_MAX,
     Agency,
     ProvisioningApproval,
+    ProvisioningJobChange,
     ProvisioningRequest,
     RoutingAuditEvent,
 )
@@ -131,6 +132,11 @@ def change_state(row_id, old, new, *, reason="", actor=None, runtime_host=None):
         new_snapshot = _snapshot(row)
 
         def apply():
+            # The job's own record of the change, which the trigger requires and the runtime
+            # login cannot write (Codex, PR #499 review 6255396771).
+            ProvisioningJobChange.objects.using(ROUTING_ALIAS).create(
+                request=row, operation_id=operation_id, recorded_at=row.state_changed_at
+            )
             row.save(using=ROUTING_ALIAS, update_fields=fields)
 
         record_change(

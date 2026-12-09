@@ -329,6 +329,7 @@ ROUTING_AUDIT_TABLES = (
     "routing_agency_offboarding_end",
     "routing_agency_offboarding",
     "routing_provisioning_approval",
+    "routing_provisioning_job_change",
     # Not append-only, but it refuses a delete too (issue #478).
     "routing_provisioning_request",
 )

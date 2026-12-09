@@ -29,7 +29,7 @@ MUTABLE = frozenset(
 # entries and retention periods (TEN-16; issue #425) are mutable only through the audited ticket
 # services. Provisioning requests (SPEC 15.0.0 TEN-10; issue #478) change only their state, along
 # the transitions their trigger allows (migration cya_routing 0019); an operator's approval of one
-# (SPEC 15.3.0) is append-only.
+# (SPEC 15.3.0) and the job's record of each change it makes are append-only.
 ROUTING_APPEND_ONLY = frozenset(
     {
         "routing_audit_event",
@@ -48,6 +48,7 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_backup_deletion_check",
         "routing_audit_undeliverable",
         "routing_provisioning_approval",
+        "routing_provisioning_job_change",
     }
 )
 ROUTING_MUTABLE = frozenset(

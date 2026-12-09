@@ -428,6 +428,63 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         with self.assertRaises(OperationalError):
                             cursor.execute(statement)
 
+    def test_runtime_cannot_forge_the_provisioning_jobs_transitions(self):
+        # Codex, PR #499 review 6255396771: the runtime login can record an operator's FINISH
+        # event and UPDATE an approved, running request, but the trigger also needs the job's own
+        # record of the change, on which the runtime login holds nothing.
+        from django.db import DatabaseError
+        from django.utils import timezone
+
+        from cya.routing import provisioning_job, provisioning_requests
+        from cya.routing.audit import RoutingActor, record_change
+        from cya.routing.models import ProvisioningRequest
+        from cya.routing.test_domains import make_admin
+        from cya.routing.tests import truncate_routing_audit
+
+        admin = make_admin()
+        self.addCleanup(truncate_routing_audit)
+        row = provisioning_requests.submit(
+            actor_id=str(admin.pk),
+            operation_id=str(uuid.uuid4()),
+            name="Synthetic test agency forged finish",
+            time_zone="America/New_York",
+            admin_email="admin@agency.example",
+            synthetic=True,
+        )
+        provisioning_job.approve(row.pk, label="Ops: test")
+        provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host="localhost")
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            operation_id = str(uuid.uuid4())
+
+            def apply():
+                ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=row.pk).update(
+                    state="DONE", change_operation_id=operation_id, state_changed_at=timezone.now()
+                )
+
+            with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+                record_change(
+                    operation_id=operation_id,
+                    actor=RoutingActor.operator(provisioning_job.JOB_LABEL),
+                    action=provisioning_job.FINISH_ACTION,
+                    target=("provisioning_request", str(row.pk)),
+                    prior=None,
+                    new={"state": "DONE"},
+                    apply=apply,
+                    outcome="DONE",
+                )
+            with wrapper.cursor() as cursor:
+                for statement in (
+                    "INSERT INTO routing_provisioning_job_change "
+                    "(id, request_id, operation_id, recorded_at) "
+                    "VALUES (UUID(), UUID(), UUID(), UTC_TIMESTAMP())",
+                    "SELECT COUNT(*) FROM routing_provisioning_job_change",
+                ):
+                    with self.subTest(statement=statement.split()[0]):
+                        with self.assertRaises(OperationalError):
+                            cursor.execute(statement)
+        self.assertEqual(ProvisioningRequest.objects.get(pk=row.pk).state, "RUNNING")
+
     def test_runtime_can_change_admin_rows_but_cannot_delete_them(self):
         administrator_id = str(uuid.uuid4())
         email = f"runtime-{uuid.uuid4().hex}@system.example.test"

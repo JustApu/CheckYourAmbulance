@@ -24,6 +24,7 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
     ProvisioningApproval,
+    ProvisioningJobChange,
     ProvisioningRequest,
     RoutingAuditEvent,
     SystemAdministrator,
@@ -133,11 +134,24 @@ class RequestRowTests(JobCase):
                 f"UPDATE routing_provisioning_request SET {sql} WHERE id = %s", [*params, row.pk]
             )
 
-    def audited(self, row, action, sql, params=(), *, actor=None, outcome="SUCCEEDED"):
-        """A bare UPDATE made with its own routing audit event, as the services make one."""
+    def audited(
+        self, row, action, sql, params=(), *, actor=None, outcome="SUCCEEDED", job_record=None
+    ):
+        """A bare UPDATE made with its own routing audit event, as the services make one.
+
+        An operator's change also gets the job's record of it, as the job writes one, unless
+        job_record is False (what the runtime login could do: it cannot write that record).
+        """
         operation_id = new_id()
+        actor = actor or RoutingActor.system_admin(str(self.admin.pk))
+        if job_record is None:
+            job_record = actor.kind == "OPERATOR"
 
         def apply():
+            if job_record:
+                ProvisioningJobChange.objects.using(ROUTING_ALIAS).create(
+                    request_id=row.pk, operation_id=operation_id, recorded_at=timezone.now()
+                )
             self.update(
                 row,
                 f"{sql}, change_operation_id = %s, state_changed_at = %s",
@@ -147,7 +161,7 @@ class RequestRowTests(JobCase):
         with transaction.atomic(using=ROUTING_ALIAS):
             record_change(
                 operation_id=operation_id,
-                actor=actor or RoutingActor.system_admin(str(self.admin.pk)),
+                actor=actor,
                 action=action,
                 target=("provisioning_request", row.pk),
                 prior=None,
@@ -263,6 +277,51 @@ class RequestRowTests(JobCase):
             [self.state(row)[0] for row in (queued, failed, running)],
             ["QUEUED", "FAILED", "RUNNING"],
         )
+
+    def test_a_job_transition_needs_the_jobs_own_record(self):
+        # Codex, PR #499 review 6255396771: the runtime login can record an operator's FINISH
+        # event and UPDATE the row, but cannot write the job's record of the change.
+        running = self.request(ProvisioningRequest.RUNNING)
+        queued = self.request()
+        operator = RoutingActor.operator(provisioning_job.JOB_LABEL)
+        for row, sql, action, outcome in (
+            (running, "state = 'DONE'", provisioning_job.FINISH_ACTION, "DONE"),
+            (running, "state = 'FAILED'", provisioning_job.FINISH_ACTION, "FAILED"),
+            (
+                queued,
+                "state = 'RUNNING', runtime_host = 'localhost'",
+                provisioning_job.START_ACTION,
+                "RUNNING",
+            ),
+        ):
+            with self.subTest(outcome=outcome):
+                self.refused(
+                    self.audited,
+                    row,
+                    action,
+                    sql,
+                    actor=operator,
+                    outcome=outcome,
+                    job_record=False,
+                )
+        # The record needs its operator event, and is append-only.
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            ProvisioningJobChange.objects.using(ROUTING_ALIAS).create(
+                request_id=running.pk, operation_id=new_id(), recorded_at=timezone.now()
+            )
+        for sql in (
+            "UPDATE routing_provisioning_job_change SET recorded_at = UTC_TIMESTAMP()",
+            "DELETE FROM routing_provisioning_job_change",
+        ):
+            with self.subTest(sql=sql.split()[0]), self.assertRaises(DatabaseError):
+                with transaction.atomic(using=ROUTING_ALIAS):
+                    with connections[ROUTING_ALIAS].cursor() as cursor:
+                        cursor.execute(sql)
+        self.assertEqual([self.state(row)[0] for row in (running, queued)], ["RUNNING", "QUEUED"])
+        # The job's own changes carry their record.
+        provisioning_job.change_state(running.pk, "RUNNING", "DONE")
+        changes = ProvisioningJobChange.objects.using(ROUTING_ALIAS).filter(request_id=running.pk)
+        self.assertEqual(changes.count(), 2)  # its start and its outcome
 
     def test_an_event_authorizes_one_change(self):
         row = self.request(ProvisioningRequest.FAILED)

@@ -25,6 +25,12 @@ approval: routing_provisioning_approval, written only by the schema owner with i
 event (`manage.py approve_provisioning_request`), and read-only to the runtime login. The BEFORE
 UPDATE trigger refuses Queued to Running without one, so the job never runs a request an operator
 has not approved. An approval is append-only, and is recorded only for a queued request.
+
+For the same reason the job's own transitions (start, its outcomes, and the operator's cleanup
+marking Failed) need routing_provisioning_job_change, which the job writes in the schema-owner
+role with each change, under the change's operation id (Codex, PR #499 review 6255396771). The
+runtime login holds no privilege on it, so a forged operator event and a raw UPDATE never move a
+request as the job would.
 """
 
 import django.db.models.deletion
@@ -63,6 +69,8 @@ UPDATE_TRIGGER = "cya_routing_provisioning_request_bu"
 DELETE_TRIGGER = "cya_routing_provisioning_request_bd"
 APPROVAL_TABLE = "routing_provisioning_approval"
 APPROVAL_INSERT_TRIGGER = "cya_routing_provisioning_approval_bi"
+JOB_CHANGE_TABLE = "routing_provisioning_job_change"
+JOB_CHANGE_INSERT_TRIGGER = "cya_routing_provisioning_job_change_bi"
 # Each transition's audit event: its action, its actor kind, and its outcome (None: SUCCEEDED).
 ADMIN_CHANGES = {
     ("QUEUED", "CANCELLED"): "PROVISIONING_REQUEST_CANCEL",
@@ -118,13 +126,15 @@ _admin_change = " OR ".join(
     "AND e.outcome = 'SUCCEEDED')"
     for (old, new), action in ADMIN_CHANGES.items()
 )
+# A job transition also needs the job's own record of it, which only the schema owner writes.
 _job_change = (
     "(e.actor_kind = 'OPERATOR' AND e.outcome = NEW.state AND ("
     + " OR ".join(
         f"(OLD.state = '{old}' AND NEW.state = '{new}' AND e.action = '{action}')"
         for (old, new), action in JOB_CHANGES.items()
     )
-    + "))"
+    + f") AND EXISTS (SELECT 1 FROM `{JOB_CHANGE_TABLE}` j "
+    "WHERE j.operation_id = NEW.change_operation_id AND j.request_id = NEW.id))"
 )
 _changed = _event(
     "NEW.change_operation_id",
@@ -177,6 +187,20 @@ BEGIN
   END IF;
 END"""
 APPROVAL_APPEND_ONLY_SQL = append_only_triggers(APPROVAL_TABLE)
+# The job's record of a change it makes: only with that change's operator event.
+JOB_CHANGE_INSERT_TRIGGER_SQL = f"""CREATE TRIGGER `{JOB_CHANGE_INSERT_TRIGGER}` BEFORE INSERT
+ON `{JOB_CHANGE_TABLE}` FOR EACH ROW
+BEGIN
+  IF NOT EXISTS (
+      SELECT 1 FROM `routing_audit_event` e
+      WHERE e.operation_id = NEW.operation_id
+        AND e.target_type = 'provisioning_request' AND e.target_id = NEW.request_id
+        AND e.agency_id IS NULL AND e.actor_kind = 'OPERATOR'
+        AND e.action IN ('PROVISIONING_REQUEST_START', 'PROVISIONING_REQUEST_FINISH')) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning job change needs its audit event';
+  END IF;
+END"""
+JOB_CHANGE_APPEND_ONLY_SQL = append_only_triggers(JOB_CHANGE_TABLE)
 
 
 def refuse_reverse_with_requests(apps, schema_editor):
@@ -363,6 +387,55 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
+        migrations.CreateModel(
+            name="ProvisioningJobChange",
+            fields=[
+                (
+                    "id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin",
+                        default=cya.accounts.fields.new_ordered_id,
+                        editable=False,
+                        max_length=36,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                (
+                    "operation_id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin", max_length=36, unique=True
+                    ),
+                ),
+                ("recorded_at", models.DateTimeField()),
+                (
+                    "request",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="cya_routing.provisioningrequest",
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "routing_provisioning_job_change",
+                "constraints": [
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            (
+                                "id__regex",
+                                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            ),
+                            (
+                                "operation_id__regex",
+                                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            ),
+                        ),
+                        name="routing_prov_job_change_ids_uuid",
+                    ),
+                ],
+            },
+        ),
         migrations.RunSQL(
             [
                 INSERT_TRIGGER_SQL,
@@ -370,8 +443,13 @@ class Migration(migrations.Migration):
                 DELETE_TRIGGER_SQL,
                 APPROVAL_INSERT_TRIGGER_SQL,
                 *APPROVAL_APPEND_ONLY_SQL,
+                JOB_CHANGE_INSERT_TRIGGER_SQL,
+                *JOB_CHANGE_APPEND_ONLY_SQL,
             ],
             [
+                f"DROP TRIGGER `cya_{JOB_CHANGE_TABLE}_bd`",
+                f"DROP TRIGGER `cya_{JOB_CHANGE_TABLE}_bu`",
+                f"DROP TRIGGER `{JOB_CHANGE_INSERT_TRIGGER}`",
                 f"DROP TRIGGER `cya_{APPROVAL_TABLE}_bd`",
                 f"DROP TRIGGER `cya_{APPROVAL_TABLE}_bu`",
                 f"DROP TRIGGER `{APPROVAL_INSERT_TRIGGER}`",

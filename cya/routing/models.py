@@ -1114,3 +1114,34 @@ class ProvisioningApproval(models.Model):
 
     def __str__(self):
         return f"ProvisioningApproval {self.pk}"
+
+
+class ProvisioningJobChange(models.Model):
+    """The job's own record of each change of state it makes (SPEC 15.3.0 TEN-10; #478).
+
+    The provisioning job and the operator's cleanup, in the schema-owner role, write one with
+    each Running, Done, Refused, Failed or Needs operator they set, under the change's operation
+    id. The request's BEFORE UPDATE trigger (migration cya_routing 0019) accepts a job transition
+    only with it. The web application's database login holds no privilege on it, so it cannot
+    forge the job's start or outcome even though it can write routing audit events (Codex, PR
+    #499 review 6255396771). Append-only.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    request = models.ForeignKey(ProvisioningRequest, on_delete=models.PROTECT, related_name="+")
+    # The change's operation id: the request's change_operation_id, and its audit event's.
+    operation_id = IdentityIDField(unique=True)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_provisioning_job_change"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN),
+                name="routing_prov_job_change_ids_uuid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ProvisioningJobChange {self.pk}"
