@@ -387,6 +387,46 @@ class ConditionTests(AlertsCase):
         self.assertEqual(example["disks"], ["/"])
         self.assertIs(example["database_disks"], True)
         self.assertEqual(example["disk_min_free_gb"], 2)
+        self.assertEqual(example["tzdata_file"], alerts.DEFAULTS["tzdata_file"])
+        self.assertEqual(example["tzdata_max_age_days"], 365)
+
+    def tzdata(self, first_line, age_days, at=1_800_000_000):
+        path = os.path.join(self.dir.name, "tzdata.zi")
+        with open(path, "w") as handle:
+            handle.write(first_line + "\nR x 2000 o - Jan 1 0 0 -\n")
+        os.utime(path, (at - age_days * 86400, at - age_days * 86400))
+        return alerts.tzdata_conditions({**self.config, "tzdata_file": path}, at)
+
+    def test_time_zone_rules_older_than_a_year_alert(self):
+        # Owner decision on #482: warn when the installed rules are more than a year old.
+        self.assertEqual(self.tzdata("# version 2026f", 30), {})
+        self.assertEqual(self.tzdata("# version 2026f", 365), {})
+        self.assertEqual(
+            self.tzdata("# version 2024a", 400),
+            {"tzdata": "The time-zone rules (tzdata 2024a) are 400 days old"},
+        )
+        self.assertEqual(
+            self.tzdata("# unexpected", 400),
+            {"tzdata": "The time-zone rules (tzdata of unknown version) are 400 days old"},
+        )
+
+    def test_unreadable_time_zone_rules_are_a_condition(self):
+        config = {**self.config, "tzdata_file": os.path.join(self.dir.name, "missing.zi")}
+        self.assertEqual(
+            alerts.tzdata_conditions(config, 1_800_000_000),
+            {"tzdata": "The time-zone rules (tzdata) could not be read"},
+        )
+
+    def test_malformed_time_zone_rules_are_an_unreadable_condition(self):
+        # Codex on PR #491: invalid bytes must reach the alert path, not abort the checks.
+        path = os.path.join(self.dir.name, "tzdata.zi")
+        with open(path, "wb") as handle:
+            handle.write(b"# version 2026\xff\xfe\nR x 2000 o - Jan 1 0 0 -\n")
+        config = {**self.config, "tzdata_file": path}
+        self.assertEqual(
+            alerts.tzdata_conditions(config, 1_800_000_000),
+            {"tzdata": "The time-zone rules (tzdata) could not be read"},
+        )
 
     def test_probe_alerts_after_two_failures_in_a_row(self):
         url = "https://cya.example.test/"
