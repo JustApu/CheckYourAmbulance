@@ -28,7 +28,7 @@ from cya.view_as.context import refuse
 TITLE = "New agencies"
 PAGE = "/system-admin/agencies/requests/"
 SAVED = {
-    "submitted": "Request queued. The provisioning job will run it shortly.",
+    "submitted": "Request queued. An operator approves it on the server before the job runs it.",
     "cancelled": "Request cancelled.",
     "retried": "Request queued again.",
 }

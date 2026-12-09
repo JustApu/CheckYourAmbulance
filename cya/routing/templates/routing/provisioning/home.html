@@ -3,7 +3,7 @@
 {% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><p>{{ error }}</p></div>{% endif %}
 <section class="admin-group" aria-labelledby="provisioning-new">
   <h2 id="provisioning-new">Request a new agency</h2>
-  <p class="muted">The request is checked now and queued. A separate job on the server creates the agency's database, account and first administrator, then the agency appears under Agencies. Its time zone can't be changed afterwards. Add and verify its sign-in domains on its page once it is done.</p>
+  <p class="muted">The request is checked now and queued. Once an operator approves it on the server, a separate job there creates the agency's database, account and first administrator, then the agency appears under Agencies. Its time zone can't be changed afterwards. Add and verify its sign-in domains on its page once it is done.</p>
   <form class="admin-form" method="post" action="{% url 'system-admin-provisioning-submit' %}">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
@@ -33,7 +33,7 @@
         <tr>
           <td>{% if row.state == "DONE" %}<a href="{% url 'system-admin-agency' row.agency_id %}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}<br><span class="muted">{{ row.time_zone }}{% if row.synthetic %}, synthetic{% endif %}</span></td>
           <td>{{ row.requested_at }}</td>
-          <td><span class="pill {{ row.pill }}">{{ row.get_state_display }}</span>{% if row.reason %}<br><span class="muted">{{ row.reason }}</span>{% endif %}</td>
+          <td><span class="pill {{ row.pill }}">{{ row.get_state_display }}</span>{% if row.state == "QUEUED" %}<br><span class="muted">{% if row.approved %}Approved{% else %}Awaiting an operator's approval{% endif %}</span>{% endif %}{% if row.reason %}<br><span class="muted">{{ row.reason }}</span>{% endif %}</td>
           <td>
             {% if row.state == "QUEUED" %}
             <form class="console-inline-form" method="post" action="{% url 'system-admin-provisioning-cancel' row.id %}">

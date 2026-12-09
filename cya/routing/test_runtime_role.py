@@ -76,6 +76,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT ON `cya_routing`.`routing_contact_ticket_entry` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_provisioning_approval` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_provisioning_request` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`"
@@ -300,7 +302,11 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant(
             "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_provisioning_request` TO {account}"
         )
-        for table in ("routing_agency_drop", "routing_audit_undeliverable"):
+        for table in (
+            "routing_agency_drop",
+            "routing_audit_undeliverable",
+            "routing_provisioning_approval",
+        ):
             self.grant(f"GRANT SELECT ON `{{db}}`.`{table}` TO {{account}}")
 
     def grants(self):
@@ -384,6 +390,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
                     ".`routing_provisioning_request` "
                     f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT ON `{self.database}`.`routing_provisioning_approval` "
+                    f"TO `{self.username}`@`{HOST}`",
                 ]
             ),
         )
@@ -401,6 +409,24 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             finally:
                 connections[DEFAULT_DB_ALIAS].close()
                 connections[DEFAULT_DB_ALIAS] = previous
+
+    def test_runtime_cannot_approve_a_provisioning_request(self):
+        # SPEC 15.3.0: the web application's login reads approvals but never records one, so a
+        # request it forges (with a forged audit event) still never runs.
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM routing_provisioning_approval")
+                for statement in (
+                    "INSERT INTO routing_provisioning_approval "
+                    "(id, request_id, operation_id, approved_at) "
+                    "VALUES (UUID(), UUID(), UUID(), UTC_TIMESTAMP())",
+                    "UPDATE routing_provisioning_approval SET approved_at = UTC_TIMESTAMP()",
+                    "DELETE FROM routing_provisioning_approval",
+                ):
+                    with self.subTest(statement=statement.split()[0]):
+                        with self.assertRaises(OperationalError):
+                            cursor.execute(statement)
 
     def test_runtime_can_change_admin_rows_but_cannot_delete_them(self):
         administrator_id = str(uuid.uuid4())

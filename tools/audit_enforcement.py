@@ -28,7 +28,8 @@ MUTABLE = frozenset(
 # made during a view-as access (TEN-15; issue #415) are append-only. Contact tickets, their
 # entries and retention periods (TEN-16; issue #425) are mutable only through the audited ticket
 # services. Provisioning requests (SPEC 15.0.0 TEN-10; issue #478) change only their state, along
-# the transitions their trigger allows (migration cya_routing 0019).
+# the transitions their trigger allows (migration cya_routing 0019); an operator's approval of one
+# (SPEC 15.3.0) is append-only.
 ROUTING_APPEND_ONLY = frozenset(
     {
         "routing_audit_event",
@@ -46,6 +47,7 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_backup_deletion_receipt",
         "routing_backup_deletion_check",
         "routing_audit_undeliverable",
+        "routing_provisioning_approval",
     }
 )
 ROUTING_MUTABLE = frozenset(

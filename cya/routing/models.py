@@ -1081,3 +1081,36 @@ class ProvisioningRequest(models.Model):
 
     def __str__(self):
         return f"ProvisioningRequest {self.pk}"
+
+
+class ProvisioningApproval(models.Model):
+    """An operator's approval of one queued provisioning request (SPEC 15.3.0 TEN-10; #478).
+
+    The job runs a request only once it has one: the BEFORE UPDATE trigger of migration
+    cya_routing 0019 refuses Queued to Running without it. An operator records it on the server
+    with `manage.py approve_provisioning_request`, in the schema-owner role, with its routing audit
+    event. The web application's database login may only read it (SPEC 15.3.0), so a request that
+    reached the routing database by any path other than the console still never runs unapproved.
+    It is append-only; an approval is for its request only, and a retried request keeps it.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    request = models.OneToOneField(
+        ProvisioningRequest, on_delete=models.PROTECT, related_name="approval"
+    )
+    # The approval's one-time operation id; its routing audit event has the same id.
+    operation_id = IdentityIDField(unique=True)
+    approved_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_provisioning_approval"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN),
+                name="routing_prov_approval_ids_uuid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ProvisioningApproval {self.pk}"

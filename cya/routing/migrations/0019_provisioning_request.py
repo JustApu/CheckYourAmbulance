@@ -18,12 +18,20 @@ finish: an operator command, with the new state as its outcome), and be recorded
 the request's previous change, so an old event never authorizes a second change. A row written
 any other way is refused, so the runtime login cannot queue or move a request around the
 services.
+
+The runtime login can still write routing audit events, so that evidence alone cannot tell a
+forged request from a real one (Codex, PR #499). SPEC 15.3.0 therefore adds an operator's
+approval: routing_provisioning_approval, written only by the schema owner with its routing audit
+event (`manage.py approve_provisioning_request`), and read-only to the runtime login. The BEFORE
+UPDATE trigger refuses Queued to Running without one, so the job never runs a request an operator
+has not approved. An approval is append-only, and is recorded only for a queued request.
 """
 
 import django.db.models.deletion
 from django.db import migrations, models
 
 import cya.accounts.fields
+from tools.audit_enforcement import append_only_triggers
 
 # Only the state, its time and its reason change, and only along these transitions; a request is
 # never deleted (SPEC 15.0.0 TEN-10). One statement per trigger; MariaDB takes a BEGIN ... END
@@ -53,6 +61,8 @@ FIXED = (
 INSERT_TRIGGER = "cya_routing_provisioning_request_bi"
 UPDATE_TRIGGER = "cya_routing_provisioning_request_bu"
 DELETE_TRIGGER = "cya_routing_provisioning_request_bd"
+APPROVAL_TABLE = "routing_provisioning_approval"
+APPROVAL_INSERT_TRIGGER = "cya_routing_provisioning_approval_bi"
 # Each transition's audit event: its action, its actor kind, and its outcome (None: SUCCEEDED).
 ADMIN_CHANGES = {
     ("QUEUED", "CANCELLED"): "PROVISIONING_REQUEST_CANCEL",
@@ -132,6 +142,10 @@ BEGIN
   IF NOT ({_allowed}) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not an allowed provisioning request transition';
   END IF;
+  IF OLD.state = 'QUEUED' AND NEW.state = 'RUNNING' AND NOT EXISTS (
+      SELECT 1 FROM `{APPROVAL_TABLE}` a WHERE a.request_id = NEW.id) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning request runs only once approved';
+  END IF;
   IF NOT (BINARY OLD.runtime_host <=> BINARY NEW.runtime_host)
      AND NOT (OLD.state = 'QUEUED' AND NEW.state = 'RUNNING') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the runtime host is set only when a run starts';
@@ -144,6 +158,25 @@ DELETE_TRIGGER_SQL = (
     f"CREATE TRIGGER `{DELETE_TRIGGER}` BEFORE DELETE ON `{TABLE}` FOR EACH ROW "
     "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning request is never deleted'"
 )
+
+# An operator's approval (SPEC 15.3.0): only of a queued request, and only with its own routing
+# audit event, recorded by an operator command. The runtime login cannot insert one at all.
+APPROVAL_INSERT_TRIGGER_SQL = f"""CREATE TRIGGER `{APPROVAL_INSERT_TRIGGER}` BEFORE INSERT
+ON `{APPROVAL_TABLE}` FOR EACH ROW
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM `{TABLE}` r WHERE r.id = NEW.request_id AND r.state = 'QUEUED') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'only a queued provisioning request is approved';
+  END IF;
+  IF NOT EXISTS (
+      SELECT 1 FROM `routing_audit_event` e
+      WHERE e.operation_id = NEW.operation_id
+        AND e.target_type = 'provisioning_request' AND e.target_id = NEW.request_id
+        AND e.agency_id IS NULL AND e.action = 'PROVISIONING_REQUEST_APPROVE'
+        AND e.outcome = 'SUCCEEDED' AND e.actor_kind = 'OPERATOR') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a provisioning approval needs its audit event';
+  END IF;
+END"""
+APPROVAL_APPEND_ONLY_SQL = append_only_triggers(APPROVAL_TABLE)
 
 
 def refuse_reverse_with_requests(apps, schema_editor):
@@ -281,9 +314,67 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
+        migrations.CreateModel(
+            name="ProvisioningApproval",
+            fields=[
+                (
+                    "id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin",
+                        default=cya.accounts.fields.new_ordered_id,
+                        editable=False,
+                        max_length=36,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                (
+                    "operation_id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin", max_length=36, unique=True
+                    ),
+                ),
+                ("approved_at", models.DateTimeField()),
+                (
+                    "request",
+                    models.OneToOneField(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="approval",
+                        to="cya_routing.provisioningrequest",
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "routing_provisioning_approval",
+                "constraints": [
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            (
+                                "id__regex",
+                                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            ),
+                            (
+                                "operation_id__regex",
+                                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            ),
+                        ),
+                        name="routing_prov_approval_ids_uuid",
+                    ),
+                ],
+            },
+        ),
         migrations.RunSQL(
-            [INSERT_TRIGGER_SQL, UPDATE_TRIGGER_SQL, DELETE_TRIGGER_SQL],
             [
+                INSERT_TRIGGER_SQL,
+                UPDATE_TRIGGER_SQL,
+                DELETE_TRIGGER_SQL,
+                APPROVAL_INSERT_TRIGGER_SQL,
+                *APPROVAL_APPEND_ONLY_SQL,
+            ],
+            [
+                f"DROP TRIGGER `cya_{APPROVAL_TABLE}_bd`",
+                f"DROP TRIGGER `cya_{APPROVAL_TABLE}_bu`",
+                f"DROP TRIGGER `{APPROVAL_INSERT_TRIGGER}`",
                 f"DROP TRIGGER `{DELETE_TRIGGER}`",
                 f"DROP TRIGGER `{UPDATE_TRIGGER}`",
                 f"DROP TRIGGER `{INSERT_TRIGGER}`",

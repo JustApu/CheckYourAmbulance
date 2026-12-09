@@ -7,7 +7,7 @@ from django.test import RequestFactory, TransactionTestCase
 from cya.accounts.fields import new_id
 from cya.routing import provisioning_job, provisioning_requests, provisioning_views
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import ProvisioningRequest, RoutingAuditEvent
+from cya.routing.models import ProvisioningApproval, ProvisioningRequest, RoutingAuditEvent
 from cya.routing.test_domains import make_admin, make_agency
 from cya.routing.tests import RoutingAuditCleanup
 
@@ -20,8 +20,14 @@ FIELDS = {
 
 
 def set_state(row, *states):
-    """Move a request as the job does: each change with its audit event (the triggers need it)."""
+    """Move a request as the job does: each change with its audit event (the triggers need it).
+
+    A request the job starts is approved by an operator first (SPEC 15.3.0).
+    """
     old = ProvisioningRequest.objects.using(ROUTING_ALIAS).get(pk=row.pk).state
+    approvals = ProvisioningApproval.objects.using(ROUTING_ALIAS).filter(request_id=row.pk)
+    if ProvisioningRequest.RUNNING in states and not approvals.exists():
+        provisioning_job.approve(row.pk, label="Ops: test")
     for state in states:
         host = "localhost" if state == ProvisioningRequest.RUNNING else None
         assert provisioning_job.change_state(row.pk, old, state, runtime_host=host) is not None
@@ -176,6 +182,16 @@ class ConsoleViewTests(RequestCase):
         self.assertIn(f"/system-admin/agencies/requests/{queued.pk}/cancel/", body)
         self.assertIn(f"/system-admin/agencies/{done.agency_id}/", body)
         self.assertNotIn(FIELDS["admin_email"], body)
+
+    def test_a_queued_request_shows_whether_an_operator_approved_it(self):
+        waiting = self.submit()
+        approved = self.submit(name="Synthetic test agency A", synthetic=True)
+        provisioning_job.approve(approved.pk, label="Ops: test")
+        rows = {row.pk: row for row in provisioning_requests.recent()}
+        self.assertEqual((rows[waiting.pk].approved, rows[approved.pk].approved), (False, True))
+        body = provisioning_views.home(self.request(provisioning_views.PAGE)).content.decode()
+        self.assertEqual(body.count("Awaiting an operator&#x27;s approval"), 1)
+        self.assertEqual(body.count('<br><span class="muted">Approved</span>'), 1)
 
     def test_submitting_queues_and_a_refusal_keeps_the_form(self):
         data = {**FIELDS, "operation_id": new_id()}

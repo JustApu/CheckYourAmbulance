@@ -1,4 +1,4 @@
-"""The provisioning job and its cleanup records (SPEC 15.0.0 TEN-10; issue #478, part A).
+"""The provisioning job, its approval and its cleanup records (SPEC 15.3.0 TEN-10; issue #478).
 
 The provisioning steps themselves are tested in test_provisioning (they need CREATE USER, so they
 run only in the security lane). Here provision, and the checks and removals of the items a run
@@ -23,6 +23,7 @@ from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
+    ProvisioningApproval,
     ProvisioningRequest,
     RoutingAuditEvent,
     SystemAdministrator,
@@ -78,11 +79,12 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
         ProvisioningRequest.FAILED: (ProvisioningRequest.RUNNING, ProvisioningRequest.FAILED),
     }
 
-    def request(self, state=ProvisioningRequest.QUEUED):
+    def request(self, state=ProvisioningRequest.QUEUED, *, approve=True):
         """A request submitted as the console submits one, moved to state as the job moves it.
 
         The triggers refuse a row or a change without its audit event (Codex, PR #499), so
-        tests make requests the way the services do.
+        tests make requests the way the services do. It is approved by an operator, as the job
+        needs (SPEC 15.3.0), unless approve is False.
         """
         row = provisioning_requests.submit(
             actor_id=str(self.admin.pk),
@@ -92,6 +94,8 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
             admin_email="admin@agency.example",
             synthetic=False,
         )
+        if approve:
+            provisioning_job.approve(row.pk, label="Ops: test")
         old = ProvisioningRequest.QUEUED
         for new in self.PATHS[state]:
             host = HOST if new == ProvisioningRequest.RUNNING else None
@@ -298,6 +302,144 @@ class RequestRowTests(JobCase):
             outcome="RUNNING",
         )
         self.assertEqual(self.state(row)[0], "RUNNING")
+
+
+class ApprovalTests(JobCase):
+    """SPEC 15.3.0: the job runs only a request an operator approved on the server."""
+
+    def run_job(self):
+        def provision(request, *, agency_id, stdout, recorder):
+            pass
+
+        with mock.patch.object(provisioning, "provision", provision), Items().patch():
+            return provisioning_job.run(runtime_host=HOST, service_user="cya")
+
+    def test_the_job_runs_only_an_approved_request(self):
+        waiting, approved = self.request(approve=False), self.request()
+        self.assertEqual(self.run_job().counts, {"DONE": 1})
+        self.assertEqual(self.state(approved)[0], "DONE")
+        self.assertEqual(self.state(waiting)[0], "QUEUED")
+        self.assertEqual(provisioning_job.pending_approval(), [waiting])
+        provisioning_job.approve(waiting.pk, label="Ops: checked the request")
+        self.assertEqual(provisioning_job.pending_approval(), [])
+        self.assertEqual(self.run_job().counts, {"DONE": 1})
+        self.assertEqual(self.state(waiting)[0], "DONE")
+
+    def test_forged_evidence_cannot_start_an_unapproved_request(self):
+        # Codex, PR #499: the runtime login can record a SUBMIT event and the request itself
+        # (as the console does) and then an operator's START event. Without an approval, which
+        # it cannot write, the request still never runs.
+        row = self.request(approve=False)
+        rows = RequestRowTests(methodName="run")
+        rows.admin = self.admin
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            rows.audited(
+                row,
+                provisioning_job.START_ACTION,
+                "state = 'RUNNING', runtime_host = 'localhost'",
+                actor=RoutingActor.operator(provisioning_job.JOB_LABEL),
+                outcome="RUNNING",
+            )
+        with self.assertRaises(DatabaseError):
+            provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host=HOST)
+        self.assertEqual(self.state(row)[0], "QUEUED")
+
+    def test_an_approval_needs_a_queued_request_and_its_own_event(self):
+        def insert(request, operation_id=None):
+            ProvisioningApproval.objects.using(ROUTING_ALIAS).create(
+                request=request, operation_id=operation_id or new_id(), approved_at=timezone.now()
+            )
+
+        queued = self.request(approve=False)
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            insert(queued)  # no event names it
+        # An administrator's event, or an operator's event of another action, is not enough.
+        for actor, action in (
+            (RoutingActor.system_admin(str(self.admin.pk)), provisioning_job.APPROVE_ACTION),
+            (RoutingActor.operator("Ops: test"), provisioning_job.START_ACTION),
+        ):
+            with self.subTest(action=action, actor=actor.kind):
+                operation_id = new_id()
+                with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+                    record_change(
+                        operation_id=operation_id,
+                        actor=actor,
+                        action=action,
+                        target=("provisioning_request", queued.pk),
+                        prior=None,
+                        new={"approved": True},
+                    )
+                    insert(queued, operation_id)
+        provisioning_requests.cancel(
+            str(queued.pk), actor_id=str(self.admin.pk), operation_id=new_id()
+        )
+        with self.assertRaises(provisioning_job.ApprovalRefused):
+            provisioning_job.approve(queued.pk, label="Ops: test")  # cancelled
+        self.assertFalse(ProvisioningApproval.objects.using(ROUTING_ALIAS).exists())
+
+    def test_an_approval_is_audited_once_and_append_only(self):
+        row = self.request(approve=False)
+        approval = provisioning_job.approve(row.pk, label="Ops: checked the request")
+        (event,) = self.events(provisioning_job.APPROVE_ACTION)
+        self.assertEqual(
+            (event.actor_kind, event.actor_label, event.operation_id, event.target_id),
+            ("OPERATOR", "Ops: checked the request", approval.operation_id, str(row.pk)),
+        )
+        self.assertIsNone(event.agency_id)
+        self.assertNotIn("admin@agency.example", str(event.new_snapshot))
+        for request_id, message in (
+            (row.pk, "already approved"),
+            (new_id(), "no such"),
+            ("not-an-id", "not a provisioning request id"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(provisioning_job.ApprovalRefused, message):
+                    provisioning_job.approve(request_id, label="Ops: test")
+        for sql in (
+            "UPDATE routing_provisioning_approval SET approved_at = UTC_TIMESTAMP()",
+            "DELETE FROM routing_provisioning_approval",
+        ):
+            with self.subTest(sql=sql.split()[0]):
+                with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+                    with connections[ROUTING_ALIAS].cursor() as cursor:
+                        cursor.execute(sql)
+        self.assertEqual(len(self.events(provisioning_job.APPROVE_ACTION)), 1)
+
+    def test_a_retried_request_keeps_its_approval(self):
+        row = self.request(ProvisioningRequest.FAILED)
+        provisioning_requests.retry(str(row.pk), actor_id=str(self.admin.pk), operation_id=new_id())
+        self.assertEqual(self.run_job().counts, {"DONE": 1})
+        self.assertEqual(self.state(row)[0], "DONE")
+
+    def test_the_operator_command_lists_shows_and_approves(self):
+        row = self.request(approve=False)
+
+        def command(*args):
+            out = StringIO()
+            call_command("approve_provisioning_request", *args, stdout=out)
+            return out.getvalue()
+
+        listed = command("--list")
+        self.assertIn(str(row.pk), listed)
+        self.assertIn("Example Agency (production agency, America/New_York)", listed)
+        self.assertIn(str(row.pk), command("--request", str(row.pk), "--show"))
+        self.assertFalse(ProvisioningApproval.objects.using(ROUTING_ALIAS).exists())
+        for args in (
+            (),
+            ("--request", str(row.pk)),
+            ("--request", str(row.pk), "--operator", " "),
+            ("--list", "--request", str(row.pk)),
+            ("--request", str(row.pk), "--show", "--operator", "Ops: test"),
+            ("--request", "not-an-id", "--operator", "Ops: test"),
+        ):
+            with self.subTest(args=args), self.assertRaises(CommandError):
+                command(*args)
+        self.assertIn(
+            "Approved", command("--request", str(row.pk), "--operator", "Ops: checked it")
+        )
+        self.assertEqual(command("--list").strip(), "No request is awaiting approval.")
+        with self.assertRaisesRegex(CommandError, "already approved"):
+            command("--request", str(row.pk), "--operator", "Ops: again")
 
 
 class RunTests(JobCase):

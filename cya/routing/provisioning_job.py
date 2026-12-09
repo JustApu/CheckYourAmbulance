@@ -10,13 +10,17 @@ named lock:
 2. It reconciles each request it left Running: Done if the routing entry for its agency id exists;
    otherwise it removes what the interrupted run left, recording each removal, and marks it Failed
    ("the run was interrupted"), or Needs operator if a removal fails.
-3. It runs queued requests one at a time, oldest first, with cya.routing.provisioning.provision,
+3. It runs approved queued requests one at a time, oldest first, with cya.routing.provisioning.provision,
    and records Done, Refused, Failed or Needs operator.
 
 Cleanup records are routing audit events (TEN-9), each committed before the next action: an intent
 (PROVISIONING_CLEANUP_INTENT, its target the request) before a removal, written only for an item
 that is present, and an outcome (PROVISIONING_CLEANUP_OUTCOME, its target the intent) after it.
 They have no agency: the request never had a routing entry, so no agency audit log receives them.
+
+The job runs only a request an operator has approved (SPEC 15.3.0), with
+`manage.py approve_provisioning_request` (approve below); the web application's database login
+cannot record an approval, and the request's trigger refuses Queued to Running without one.
 
 The operator completes the cleanup of a request marked Needs operator with
 `manage.py clean_up_provisioning_request`, which marks it Failed once nothing remains.
@@ -39,6 +43,7 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     PROVISIONING_REASON_MAX,
     Agency,
+    ProvisioningApproval,
     ProvisioningRequest,
     RoutingAuditEvent,
 )
@@ -48,6 +53,7 @@ logger = logging.getLogger(__name__)
 JOB_LABEL = "provisioning job"
 START_ACTION = "PROVISIONING_REQUEST_START"
 FINISH_ACTION = "PROVISIONING_REQUEST_FINISH"
+APPROVE_ACTION = "PROVISIONING_REQUEST_APPROVE"
 INTENT_ACTION = "PROVISIONING_CLEANUP_INTENT"
 OUTCOME_ACTION = "PROVISIONING_CLEANUP_OUTCOME"
 REQUEST_TARGET = "provisioning_request"
@@ -65,6 +71,10 @@ class JobBusy(RuntimeError):
 
 class CleanupRefused(ValueError):
     """The operator's cleanup does not apply to this request."""
+
+
+class ApprovalRefused(ValueError):
+    """The operator's approval does not apply to this request."""
 
 
 @dataclass
@@ -322,7 +332,7 @@ def run_one(row, *, runtime_host, service_user=None, stdout=None):
 def _next_queued():
     return (
         ProvisioningRequest.objects.using(ROUTING_ALIAS)
-        .filter(state=ProvisioningRequest.QUEUED)
+        .filter(state=ProvisioningRequest.QUEUED, approval__isnull=False)
         .order_by("requested_at", "id")
         .first()
     )
@@ -374,16 +384,85 @@ def run(*, runtime_host, service_user=None, stdout=None):
     return result
 
 
+def _request_id(request_id, refused):
+    try:
+        return str(uuid.UUID(str(request_id)))
+    except ValueError:
+        raise refused("not a provisioning request id") from None
+
+
+def pending_approval():
+    """Queued requests that no operator has approved yet, oldest first."""
+    return list(
+        ProvisioningRequest.objects.using(ROUTING_ALIAS)
+        .filter(state=ProvisioningRequest.QUEUED, approval__isnull=True)
+        .select_related("requested_by")
+        .order_by("requested_at", "id")
+    )
+
+
+def find_request(request_id):
+    """The request, for the operator to read before approving it."""
+    request_id = _request_id(request_id, ApprovalRefused)
+    row = (
+        ProvisioningRequest.objects.using(ROUTING_ALIAS)
+        .select_related("requested_by")
+        .filter(pk=request_id)
+        .first()
+    )
+    if row is None:
+        raise ApprovalRefused("no such provisioning request")
+    return row
+
+
+def approve(request_id, *, label):
+    """An operator's approval of one queued request (SPEC 15.3.0 TEN-10), with its audit event.
+
+    Runs in the schema-owner role: the runtime login cannot insert an approval. Returns the
+    approval.
+    """
+    request_id = _request_id(request_id, ApprovalRefused)
+    actor = _actor(label)
+    operation_id = new_id()
+    with transaction.atomic(using=ROUTING_ALIAS):
+        row = (
+            ProvisioningRequest.objects.using(ROUTING_ALIAS)
+            .select_for_update()
+            .filter(pk=request_id)
+            .first()
+        )
+        if row is None:
+            raise ApprovalRefused("no such provisioning request")
+        if ProvisioningApproval.objects.using(ROUTING_ALIAS).filter(request=row).exists():
+            raise ApprovalRefused("the request is already approved")
+        if row.state != ProvisioningRequest.QUEUED:
+            raise ApprovalRefused("only a queued request is approved")
+        approval = ProvisioningApproval(
+            request=row, operation_id=operation_id, approved_at=timezone.now()
+        )
+
+        def apply():
+            approval.save(using=ROUTING_ALIAS, force_insert=True)
+
+        record_change(
+            operation_id=operation_id,
+            actor=actor,
+            action=APPROVE_ACTION,
+            target=(REQUEST_TARGET, row.pk),
+            prior={**_snapshot(row), "approved": False},
+            new={**_snapshot(row), "approved": True},
+            apply=apply,
+        )
+    return approval
+
+
 def operator_cleanup(request_id, *, label):
     """The operator's cleanup of a request marked Needs operator. Returns what remains.
 
     Under the job's lock, so it never runs beside the job. Marks the request Failed when nothing
     remains.
     """
-    try:
-        request_id = str(uuid.UUID(str(request_id)))
-    except ValueError:
-        raise CleanupRefused("not a provisioning request id") from None
+    request_id = _request_id(request_id, CleanupRefused)
     actor = _actor(label)
     with _JobLock():
         row = ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=request_id).first()

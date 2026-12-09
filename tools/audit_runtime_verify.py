@@ -44,7 +44,9 @@ from tools.audit_enforcement import (
 # ever updated (its rows are seeded by migration). A system administrator's provisioning request
 # (SPEC 15.0.0 TEN-10; issue #478) is inserted, cancelled and retried by runtime code; the
 # trigger of migration cya_routing 0019 keeps its other columns fixed, allows only TEN-10's state
-# transitions and refuses a delete. The job that runs requests is the schema owner. A routing
+# transitions and refuses a delete. The job that runs requests is the schema owner, and so is the
+# operator command that approves one (SPEC 15.3.0): the runtime only reads approvals, so it can
+# never approve a request itself. A routing
 # table that runtime code needs later gets its entry here; anything not listed is refused.
 ROUTING_RUNTIME_PRIVILEGES = {
     "routing_agency": frozenset({"SELECT"}),
@@ -65,6 +67,7 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_contact_ticket_entry": frozenset({"SELECT", "INSERT", "DELETE"}),
     "routing_contact_retention": frozenset({"SELECT", "UPDATE"}),
     "routing_provisioning_request": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "routing_provisioning_approval": frozenset({"SELECT"}),
 }
 
 # An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).

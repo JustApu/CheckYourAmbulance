@@ -5,7 +5,8 @@ system-administration console. The request is checked as the dry run checks it (
 zone, the administrator's email, the launch gate and the host's capacity). A request that fails a
 check is refused with its reason, recorded in the routing audit log, and nothing is queued. An
 accepted request is recorded as Queued with the id of the agency it will create; the provisioning
-job (cya.routing.provisioning_job) runs it. The web application runs no provisioning step.
+job (cya.routing.provisioning_job) runs it once an operator has approved it on the server (SPEC
+15.3.0). The web application runs no provisioning step and cannot approve a request.
 
 A Queued request may be cancelled; a Failed one retried, which queues the same request again (same
 agency id, so it never creates a second agency). A Refused request is never retried: a new request
@@ -26,7 +27,12 @@ from cya.accounts.fields import new_id
 from cya.routing import provisioning, troubleshoot
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import ProvisioningRequest, RoutingAuditEvent, SystemAdministrator
+from cya.routing.models import (
+    ProvisioningApproval,
+    ProvisioningRequest,
+    RoutingAuditEvent,
+    SystemAdministrator,
+)
 
 SUBMIT_ACTION = "PROVISIONING_REQUEST_SUBMIT"
 CANCEL_ACTION = "PROVISIONING_REQUEST_CANCEL"
@@ -238,6 +244,14 @@ def retry(request_id, *, actor_id, operation_id):
 
 def recent(limit=50):
     """The newest requests, for the console."""
-    return list(
+    rows = list(
         ProvisioningRequest.objects.using(ROUTING_ALIAS).order_by("-requested_at", "-id")[:limit]
     )
+    approved = set(
+        ProvisioningApproval.objects.using(ROUTING_ALIAS)
+        .filter(request_id__in=[row.pk for row in rows])
+        .values_list("request_id", flat=True)
+    )
+    for row in rows:
+        row.approved = row.pk in approved
+    return rows
