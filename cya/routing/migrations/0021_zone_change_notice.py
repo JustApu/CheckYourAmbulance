@@ -45,7 +45,7 @@ def refuse_reverse_with_rows(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("cya_routing", "0019_agency_zone_change"),
+        ("cya_routing", "0020_provisioning_request"),
     ]
 
     operations = [

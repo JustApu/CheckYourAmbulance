@@ -76,6 +76,10 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT ON `cya_routing`.`routing_contact_ticket_entry` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_provisioning_approval` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_provisioning_request` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`"
                 ".`routing_server_relay` "
                 "TO 'cya_web'@'localhost'",
@@ -295,7 +299,14 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "GRANT SELECT, INSERT, DELETE ON `{db}`.`routing_contact_ticket_entry` TO {account}"
         )
         self.grant("GRANT SELECT, UPDATE ON `{db}`.`routing_contact_retention` TO {account}")
-        for table in ("routing_agency_drop", "routing_audit_undeliverable"):
+        self.grant(
+            "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_provisioning_request` TO {account}"
+        )
+        for table in (
+            "routing_agency_drop",
+            "routing_audit_undeliverable",
+            "routing_provisioning_approval",
+        ):
             self.grant(f"GRANT SELECT ON `{{db}}`.`{table}` TO {{account}}")
 
     def grants(self):
@@ -376,6 +387,11 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"TO `{self.username}`@`{HOST}`",
                     f"GRANT SELECT, UPDATE ON `{self.database}`.`routing_contact_retention` "
                     f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT, UPDATE ON `{self.database}`"
+                    ".`routing_provisioning_request` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT ON `{self.database}`.`routing_provisioning_approval` "
+                    f"TO `{self.username}`@`{HOST}`",
                 ]
             ),
         )
@@ -393,6 +409,81 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             finally:
                 connections[DEFAULT_DB_ALIAS].close()
                 connections[DEFAULT_DB_ALIAS] = previous
+
+    def test_runtime_cannot_approve_a_provisioning_request(self):
+        # SPEC 15.3.0: the web application's login reads approvals but never records one, so a
+        # request it forges (with a forged audit event) still never runs.
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM routing_provisioning_approval")
+                for statement in (
+                    "INSERT INTO routing_provisioning_approval "
+                    "(id, request_id, operation_id, approved_at) "
+                    "VALUES (UUID(), UUID(), UUID(), UTC_TIMESTAMP())",
+                    "UPDATE routing_provisioning_approval SET approved_at = UTC_TIMESTAMP()",
+                    "DELETE FROM routing_provisioning_approval",
+                ):
+                    with self.subTest(statement=statement.split()[0]):
+                        with self.assertRaises(OperationalError):
+                            cursor.execute(statement)
+
+    def test_runtime_cannot_forge_the_provisioning_jobs_transitions(self):
+        # Codex, PR #499 review 6255396771: the runtime login can record an operator's FINISH
+        # event and UPDATE an approved, running request, but the trigger also needs the job's own
+        # record of the change, on which the runtime login holds nothing.
+        from django.db import DatabaseError
+        from django.utils import timezone
+
+        from cya.routing import provisioning_job, provisioning_requests
+        from cya.routing.audit import RoutingActor, record_change
+        from cya.routing.models import ProvisioningRequest
+        from cya.routing.test_domains import make_admin
+        from cya.routing.tests import truncate_routing_audit
+
+        admin = make_admin()
+        self.addCleanup(truncate_routing_audit)
+        row = provisioning_requests.submit(
+            actor_id=str(admin.pk),
+            operation_id=str(uuid.uuid4()),
+            name="Synthetic test agency forged finish",
+            time_zone="America/New_York",
+            admin_email="admin@agency.example",
+            synthetic=True,
+        )
+        provisioning_job.approve(row.pk, label="Ops: test")
+        provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host="localhost")
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            operation_id = str(uuid.uuid4())
+
+            def apply():
+                ProvisioningRequest.objects.using(ROUTING_ALIAS).filter(pk=row.pk).update(
+                    state="DONE", change_operation_id=operation_id, state_changed_at=timezone.now()
+                )
+
+            with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+                record_change(
+                    operation_id=operation_id,
+                    actor=RoutingActor.operator(provisioning_job.JOB_LABEL),
+                    action=provisioning_job.FINISH_ACTION,
+                    target=("provisioning_request", str(row.pk)),
+                    prior=None,
+                    new={"state": "DONE"},
+                    apply=apply,
+                    outcome="DONE",
+                )
+            with wrapper.cursor() as cursor:
+                for statement in (
+                    "INSERT INTO routing_provisioning_job_change "
+                    "(id, request_id, operation_id, recorded_at) "
+                    "VALUES (UUID(), UUID(), UUID(), UTC_TIMESTAMP())",
+                    "SELECT COUNT(*) FROM routing_provisioning_job_change",
+                ):
+                    with self.subTest(statement=statement.split()[0]):
+                        with self.assertRaises(OperationalError):
+                            cursor.execute(statement)
+        self.assertEqual(ProvisioningRequest.objects.get(pk=row.pk).state, "RUNNING")
 
     def test_runtime_can_change_admin_rows_but_cannot_delete_them(self):
         administrator_id = str(uuid.uuid4())

@@ -63,7 +63,9 @@ class RecurringJobUnitTests(SimpleTestCase):
     JOBS = sorted(
         path
         for path in (DEPLOY / "rocky9").glob("cya-*.service")
-        if path.name != "cya.service"  # the application itself, not a job
+        # The application itself, and the provisioning job, which runs as root in the
+        # schema-owner role (PrivilegedJobUnitTests), are not runtime jobs.
+        if path.name not in ("cya.service", "cya-provisioning.service")
     )
     # Jobs that write what only the schema owner may write: the same unprivileged identity, with
     # the schema owner's environment, as `cya-manage owner` runs a command (issue #481).
@@ -133,3 +135,29 @@ class RecurringJobUnitTests(SimpleTestCase):
                 " manage.py for_agencies --all-agencies -- notify_check_due --limit 50"
             )
         )
+
+
+class PrivilegedJobUnitTests(SimpleTestCase):
+    """The provisioning job (SPEC 15.0.0 TEN-10, issue #478) is the one job that is not the
+    runtime identity: it creates databases and accounts as the schema owner."""
+
+    def test_the_provisioning_job_runs_once_at_a_time_as_the_schema_owner(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-provisioning.service")
+        self.assertEqual(unit["Type"], ["oneshot"])
+        self.assertEqual(unit["User"], ["root"])
+        self.assertEqual(
+            unit["EnvironmentFile"],
+            [
+                "/etc/check-your-ambulance/owner.env",
+                "/etc/check-your-ambulance/provisioning.env",
+            ],
+        )
+        self.assertEqual(unit["WorkingDirectory"], ["/srv/cya/current"])
+        self.assertEqual(len(unit["TimeoutStartSec"]), 1)
+        for setting in ("NoNewPrivileges", "PrivateTmp", "PrivateDevices"):
+            self.assertEqual(unit[setting], ["yes"], setting)
+        [command] = unit["ExecStart"]
+        self.assertTrue(
+            command.startswith("/srv/cya/current/local/venv/bin/python manage.py run_provisioning ")
+        )
+        self.assertTrue((DEPLOY / "rocky9" / "cya-provisioning.timer").is_file())

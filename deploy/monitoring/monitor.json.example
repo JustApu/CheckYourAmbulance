@@ -24,6 +24,7 @@
     "cya-contact-retention.service",
     "cya-offboarding.service",
     "cya-zone-changes.service",
+    "cya-provisioning.service",
     "cya-backup-full-all.service",
     "cya-backup-binlog.service",
     "cya-binlog-prune.service",

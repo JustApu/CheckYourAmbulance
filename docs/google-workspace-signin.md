@@ -119,6 +119,10 @@ one is an audited change and immediately removes it from the allowed sign-in dom
 
 For a new agency, verifying its domain is the second of the two setup steps; see
 [Provisioning an agency](deployment-runbook.md#provisioning-an-agency-spec-900-ten-10-issue-364).
+A system administrator can also request the agency itself in the console, under **Request a new
+agency** (`/system-admin/agencies/requests/`); the provisioning job on the server creates it, and
+the request links to the agency's page once it is done. See
+[Requests from the console](deployment-runbook.md#requests-from-the-console-spec-1500-ten-10-issue-478).
 
 If none of an agency's own Administrators can act, a system administrator can add one whose email
 is on a verified domain, with a reason that goes to the audit logs. See
