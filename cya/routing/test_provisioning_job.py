@@ -242,6 +242,19 @@ class RequestRowTests(JobCase):
             actor=RoutingActor.operator("Ops: test"),
             outcome="FAILED",
         )  # the outcome names another state
+        # The job's events never authorize an administrator's cancel or retry (Codex, PR #499).
+        operator = RoutingActor.operator("Ops: test")
+        for row, state in ((queued, "CANCELLED"), (failed, "QUEUED")):
+            for action in (provisioning_job.START_ACTION, provisioning_job.FINISH_ACTION):
+                with self.subTest(state=state, action=action):
+                    self.refused(
+                        self.audited,
+                        row,
+                        action,
+                        f"state = '{state}'",
+                        actor=operator,
+                        outcome=state,
+                    )
         self.assertEqual(
             [self.state(row)[0] for row in (queued, failed, running)],
             ["QUEUED", "FAILED", "RUNNING"],

@@ -58,7 +58,16 @@ ADMIN_CHANGES = {
     ("QUEUED", "CANCELLED"): "PROVISIONING_REQUEST_CANCEL",
     ("FAILED", "QUEUED"): "PROVISIONING_REQUEST_RETRY",
 }
-JOB_START = ("QUEUED", "RUNNING")
+# The job's own transitions (an operator command): only these; a cancel or retry is never one
+# (Codex, PR #499).
+JOB_CHANGES = {
+    ("QUEUED", "RUNNING"): "PROVISIONING_REQUEST_START",
+    ("RUNNING", "DONE"): "PROVISIONING_REQUEST_FINISH",
+    ("RUNNING", "REFUSED"): "PROVISIONING_REQUEST_FINISH",
+    ("RUNNING", "FAILED"): "PROVISIONING_REQUEST_FINISH",
+    ("RUNNING", "NEEDS_OPERATOR"): "PROVISIONING_REQUEST_FINISH",
+    ("NEEDS_OPERATOR", "FAILED"): "PROVISIONING_REQUEST_FINISH",
+}
 
 
 def _event(operation_id, where):
@@ -100,9 +109,12 @@ _admin_change = " OR ".join(
     for (old, new), action in ADMIN_CHANGES.items()
 )
 _job_change = (
-    "(e.actor_kind = 'OPERATOR' AND e.outcome = NEW.state AND e.action = "
-    f"IF(OLD.state = '{JOB_START[0]}' AND NEW.state = '{JOB_START[1]}', "
-    "'PROVISIONING_REQUEST_START', 'PROVISIONING_REQUEST_FINISH'))"
+    "(e.actor_kind = 'OPERATOR' AND e.outcome = NEW.state AND ("
+    + " OR ".join(
+        f"(OLD.state = '{old}' AND NEW.state = '{new}' AND e.action = '{action}')"
+        for (old, new), action in JOB_CHANGES.items()
+    )
+    + "))"
 )
 _changed = _event(
     "NEW.change_operation_id",
