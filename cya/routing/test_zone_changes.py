@@ -458,6 +458,96 @@ class ZoneChangeRecoveryTests(ZoneCase):
         self.assertEqual((result.applied, result.alerts), (1, []))
         self.assert_applied(change)
 
+    def test_a_restore_started_during_an_apply_takes_the_fence_only_after_it(self):
+        # Codex on PR #496: --on --restore raises before it waits for the agency's lock, so it
+        # must not take a zone change's fence from an apply already past its fence check.
+        change = self.record(effective_at=self.at(hours=1))
+        real = zone_change.apply_zone_change
+        seen = []
+
+        def restore_starts(agency_id, spec):
+            schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_RESTORE)
+            seen.append(self.fence())
+            return real(agency_id, spec)
+
+        with mock.patch.object(zone_change, "apply_zone_change", restore_starts):
+            self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assertEqual(seen, [(True, "ZONE", str(change.operation_id))])
+        self.assert_applied(change)
+        self.assertEqual(self.fence(), (False, "", None))
+        # The restore's raise under the lock then holds the fence as its own.
+        schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_RESTORE, locked=True)
+        self.assertEqual(self.fence(), (True, "RESTORE", None))
+
+    def test_a_restore_takes_over_a_change_s_fence_under_the_lock_until_it_commits(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        held = (True, "ZONE", str(change.operation_id))
+        zone_change.apply_zone_change(TEST_AGENCY_ID, zone_changes._spec(change))
+        with self.assertRaises(schema.ZoneChangeCommitted):
+            schema.set_maintenance(TEST_AGENCY_ID, True, schema.FENCE_RESTORE, locked=True)
+        self.assertEqual(self.fence(), held)
+        with self.assertRaises(CommandError) as raised:
+            call_command(
+                "agency_maintenance",
+                agency=TEST_AGENCY_ID,
+                on=True,
+                restore=True,
+                stdout=StringIO(),
+            )
+        self.assertIn("run apply_zone_changes", str(raised.exception))
+        self.assertEqual(self.fence(), held)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+        self.assert_applied(change)
+
+    def test_a_restore_is_audited_when_the_change_ends_before_it_takes_the_lock(self):
+        # Codex on PR #496: the first raise writes nothing under a zone change's fence; if the
+        # change then completes, the raise under the lock must still record the operator's --on.
+        from cya.routing.management.commands import agency_maintenance
+
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        real = agency_maintenance.set_maintenance
+
+        def change_ends_after_the_first_raise(*args, **kwargs):
+            result = real(*args, **kwargs)
+            if not kwargs.get("locked"):  # the first raise, which wrote nothing
+                self.assertEqual(self.fence(), (True, "ZONE", str(change.operation_id)))
+                self.assertEqual(zone_changes.run(now=self.at(hours=2)).applied, 1)
+            return result
+
+        with mock.patch.object(
+            agency_maintenance, "set_maintenance", change_ends_after_the_first_raise
+        ):
+            call_command(
+                "agency_maintenance",
+                agency=TEST_AGENCY_ID,
+                on=True,
+                restore=True,
+                stdout=StringIO(),
+            )
+        self.assertEqual(self.end(change).outcome, AgencyZoneChangeEnd.APPLIED)
+        self.assertEqual((self.zone(), self.agency().station_zone), (change.new_zone,) * 2)
+        self.assertEqual(self.fence(), (True, "RESTORE", None))
+        on = list(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action="AGENCY_MAINTENANCE_ON")
+            .values_list("prior_snapshot", "new_snapshot")
+        )
+        self.assertEqual(len(on), 1)
+        self.assertEqual((on[0][0]["maintenance"], on[0][1]["reason"]), (False, "RESTORE"))
+
+    def test_a_restore_takes_over_a_change_s_fence_before_its_agency_transaction(self):
+        change = self.record(effective_at=self.at(hours=1))
+        schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)
+        call_command(
+            "agency_maintenance", agency=TEST_AGENCY_ID, on=True, restore=True, stdout=StringIO()
+        )
+        self.assertEqual(self.fence(), (True, "RESTORE", None))
+        self.assertIsNone(self.end(change))
+        on = RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(action="AGENCY_MAINTENANCE_ON")
+        self.assertEqual(on.count(), 1)  # the takeover under the lock, recorded once
+
     def test_an_override_still_lowers_a_fence_whose_agency_transaction_has_not_committed(self):
         change = self.record(effective_at=self.at(hours=1))
         schema.raise_zone_fence(TEST_AGENCY_ID, change.operation_id)

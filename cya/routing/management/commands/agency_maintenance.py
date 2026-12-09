@@ -95,6 +95,31 @@ def operator_audit(agency, action, option, reason):
     return audit
 
 
+def _recording(audit, recorded):
+    """audit, noting in recorded that it ran (it runs only when the fence row is written)."""
+
+    def run(prior, new, apply):
+        recorded.append(True)
+        return audit(prior, new, apply)
+
+    return run
+
+
+def _unless_in_force(audit, recorded):
+    """The audit hook for --on's raise under the lock. It is decided there, under the row lock, from
+    what that raise changes: when an earlier raise of this command was recorded and is still in
+    force (the fence is unchanged), the raise is applied without a second event; otherwise it is a
+    fence change of its own and is recorded (Codex, PR #496: a concurrent --off may lower the fence
+    between the two raises)."""
+
+    def run(prior, new, apply):
+        if recorded and prior == new:
+            return apply()
+        return audit(prior, new, apply)
+
+    return run
+
+
 class Command(BaseCommand):
     help = "Hold, release or lower an agency's maintenance fence."
 
@@ -131,15 +156,27 @@ class Command(BaseCommand):
             if on:
                 # Raised at once, so no new request, job or migration starts while it waits;
                 # raised again under the lock, so a concurrent --off (which holds the lock while it
-                # lowers) cannot leave it down when this returns. The first raise is the audited
-                # change.
+                # lowers) cannot leave it down when this returns. Each raise that changes the fence
+                # is recorded, and only once.
                 option = "--on --restore" if restore else "--on"
-                audit = operator_audit(agency, "AGENCY_MAINTENANCE_ON", option, reason)
-                set_maintenance(agency, True, holder, audit=audit)
+                recorded = []
+                on_audit = operator_audit(agency, "AGENCY_MAINTENANCE_ON", option, reason)
+                set_maintenance(agency, True, holder, audit=_recording(on_audit, recorded))
+                # A restore takes over a zone change's fence only under the lock (Codex, PR #496),
+                # so the raise above may have written nothing; and a concurrent --off may lower the
+                # fence before the lock is taken. So whether the raise under the lock is recorded is
+                # decided there, under the row lock, from what it changes: not from a read of the
+                # holder in between, and not only from whether the raise above was recorded.
                 try:
                     with agency_lock(agency, LOCK_TIMEOUT):
                         # Every job or migration that held the lock has ended.
-                        set_maintenance(agency, True, holder)
+                        set_maintenance(
+                            agency,
+                            True,
+                            holder,
+                            audit=_unless_in_force(on_audit, recorded),
+                            locked=True,
+                        )
                 except AgencyBusy as error:
                     raise CommandError(
                         "the fence was raised, but a job still holds the agency's lock; "
@@ -171,7 +208,8 @@ class Command(BaseCommand):
         except ZoneChangeCommitted as error:
             raise CommandError(
                 "the fence is held for a zone change whose agency transaction has committed, so "
-                "it stays on; run apply_zone_changes to finish the change"
+                "it stays the change's; run apply_zone_changes to finish the change, then rerun "
+                "this command"
             ) from error
         except MigrationRecordUnreadable as error:
             raise CommandError(
