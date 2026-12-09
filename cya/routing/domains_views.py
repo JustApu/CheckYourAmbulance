@@ -3,12 +3,14 @@
 The agencies page lists one row per agency. Each agency's own page, keyed by its id, holds what a
 system administrator can do for it: its sign-in domains, administrator recovery (#453),
 troubleshooting access (TEN-8) and offboarding (TEN-14). It also shows the agency's time zone,
-which is set at agency setup and can't be changed here (TIME-5, issue #477). Every change is a POST with CSRF
+which is set at agency setup and can't be changed here (TIME-5, issue #477), and lists its past
+and pending zone changes, which an operator makes on the server (issue #481). Every change is a POST with CSRF
 protection and a one-time operation id, recorded in the routing audit log. A closed agency's page
 offers only removing a domain, so another agency can use it (TEN-14, amendment 14.2.0; #480).
 """
 
 import uuid
+from datetime import UTC, datetime
 
 from django.db import DatabaseError
 from django.db.models import Count, Q
@@ -22,7 +24,7 @@ from cya.accounts.fields import new_id
 from cya.routing import domains
 from cya.routing.admin_views import _canonical_uuid, _log_failure, _page, _unavailable
 from cya.routing.context import ROUTING_ALIAS
-from cya.routing.models import Agency, AgencyDomain, AgencyOffboarding
+from cya.routing.models import Agency, AgencyDomain, AgencyOffboarding, RoutingAuditEvent
 from cya.routing.troubleshoot_read import AgencyUnavailable, agency_reader
 
 HOME = "/system-admin/agencies/"
@@ -124,6 +126,7 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
             .select_related("end")
             .order_by("-started_at", "-id")
         )
+        zone_changes = _zone_changes(agency.pk)
     except DatabaseError as exc:
         correlation_id = new_id()
         _log_failure("agency console unavailable", exc, correlation_id)
@@ -144,6 +147,7 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
             "closed": agency.state == Agency.CLOSED,
             "startable": agency.state in (Agency.ACTIVE, Agency.SUSPENDED),
             "time_zone": _agency_time_zone(agency),
+            "zone_changes": zone_changes,
             "offboarding": open_offboarding,
             "history": history,
             "domains": domain_rows,
@@ -157,6 +161,59 @@ def _render_agency(request, agency_id, *, error="", form=None, status=200):
         request=request,
     )
     return _page(request, agency.name, mark_safe(body), status=status)
+
+
+# The routing audit events of a zone change (cya.routing.zone_changes), which the console reads:
+# the routing runtime login may read the audit log, not the zone-change tables.
+ZONE_RECORDED = "AGENCY_ZONE_CHANGE_RECORDED"
+ZONE_ENDS = {"AGENCY_ZONE_CHANGE_APPLIED": "Applied", "AGENCY_ZONE_CHANGE_CANCELLED": "Cancelled"}
+
+
+def _utc_text(value):
+    """An RFC 3339 UTC instant from an audit snapshot, as the console shows it."""
+    try:
+        instant = datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    except ValueError:
+        return str(value)
+    return instant.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _zone_changes(agency_id):
+    """The agency's past and pending zone changes, newest first (TIME-5 "The console").
+
+    Each one is read from its routing audit events: the recorded change (old and new zones, the
+    effective instant and the reason) and how it ended, if it has. A change with no end is
+    Pending."""
+    events = (
+        RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+        .filter(
+            agency_id=str(agency_id),
+            target_type="agency_zone_change",
+            outcome="SUCCEEDED",
+            action__in=[ZONE_RECORDED, *ZONE_ENDS],
+        )
+        .order_by("recorded_at", "id")
+        .values_list("action", "target_id", "new_snapshot", "recorded_at")
+    )
+    changes = {}
+    for action, target_id, new, recorded_at in events:
+        new = new if isinstance(new, dict) else {}
+        if action == ZONE_RECORDED:
+            changes[str(target_id)] = {
+                "old_zone": new.get("old_zone", ""),
+                "new_zone": new.get("new_zone", ""),
+                "effective_at": _utc_text(new.get("effective_at", "")),
+                "effective_key": str(new.get("effective_at", "")),
+                "reason": new.get("reason", ""),
+                "recorded_at": recorded_at,
+                "status": "Pending",
+                "ended_at": None,
+            }
+        elif str(target_id) in changes:
+            changes[str(target_id)].update(status=ZONE_ENDS[action], ended_at=recorded_at)
+    return sorted(
+        changes.values(), key=lambda c: (c["effective_key"], c["recorded_at"]), reverse=True
+    )
 
 
 def _agency_time_zone(agency):

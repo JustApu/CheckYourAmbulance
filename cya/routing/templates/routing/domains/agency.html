@@ -7,7 +7,26 @@
 <section class="admin-group" aria-labelledby="agency-time-zone">
   <h2 id="agency-time-zone">Time zone</h2>
   {% if time_zone %}<p id="agency-time-zone-value"><code>{{ time_zone }}</code></p>{% elif active %}<p class="muted">The time zone can't be read right now.</p>{% else %}<p class="muted">Not recorded for this agency.</p>{% endif %}
-  <p class="muted">Set at agency setup. Every page the agency's users see shows times in this zone. It can't be changed here.</p>
+  <p class="muted">Set at agency setup. Every page the agency's users see shows times in this zone. It can't be changed here; an operator changes it on the server, and its Administrators are emailed.</p>
+  {% if zone_changes %}
+  <h3 id="agency-zone-changes">Zone changes</h3>
+  <div class="table-scroll">
+    <table aria-labelledby="agency-zone-changes">
+      <thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Effective</th><th scope="col">Reason</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+      {% for change in zone_changes %}
+        <tr>
+          <td><code>{{ change.old_zone }}</code></td>
+          <td><code>{{ change.new_zone }}</code></td>
+          <td>{{ change.effective_at }}</td>
+          <td>{{ change.reason }}</td>
+          <td>{% if change.status == "Applied" %}<span class="pill pill-ok">Applied</span>{% elif change.status == "Cancelled" %}<span class="pill pill-neutral">Cancelled</span>{% else %}<span class="pill pill-wait">Pending</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 </section>
 
 <section class="admin-group" aria-labelledby="agency-domains">

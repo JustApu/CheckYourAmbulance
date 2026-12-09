@@ -414,10 +414,36 @@ and the operator cancels the change.
 resumes every agency whose fence is held for a zone change (a run stopped after raising the fence,
 or after the agency's transaction: that transaction is never applied twice). It prints
 `applied=N pending=N alerts=N`, writes each alert to standard error and exits non-zero on any
-alert. One run at a time; a second prints that a run is in progress and does nothing. Its timer and
-units, and the console's list of an agency's zone changes and the email notice to the agency's
-Administrators, are the rest of issue #481 and not built yet: until then, run
-`python manage.py apply_zone_changes` by hand at or after a later change's instant.
+alert. One run at a time; a second prints that a run is in progress and does nothing. The
+`cya-zone-changes` timer runs it every 5 minutes in the schema-owner role (see
+[Scheduled application jobs](#scheduled-application-jobs)), so a later change is applied within
+minutes of its instant; to apply one at once after its instant, run
+`/usr/local/sbin/cya-manage owner apply_zone_changes`.
+
+**Notice.** Recording a change, and cancelling one, emails the agency's active Administrators
+through the server relay, one message per recipient: the old and new zones and the effective
+instant (in the old zone, the new zone and UTC). The reason is not included. The command sends it
+right after it records or cancels the change and prints `recorded notice sent ...` or
+`cancelled notice sent ...`; if any recipient was not reached (no server relay, the relay key
+missing from the schema owner's environment, the agency's database unreadable, no active
+Administrator with an address, or a send failure), it says so on standard error, still succeeds,
+and the job retries. Each run of `apply_zone_changes` sends every notice of the last 7 days that
+has not reached every recipient it was first sent to (never an Administrator added since), and a
+notice it could not send is an alert. A recipient already reached, or whose server refused the
+message for good, is not sent it again. Recipients are recorded only as a keyed digest of the
+address. Each batch is recorded in the routing audit log (`ZONE_CHANGE_NOTICE_SENT` or
+`ZONE_CHANGE_NOTICE_FAILED`) and copied to the agency's. After 7 days the job stops retrying;
+tell the Administrators another way if it never got through.
+
+**Console.** The agency's page in the system-administration console lists its past and pending
+zone changes, read-only, under **Time zone**: the old and new zones, the effective instant (UTC),
+the reason and whether it is Pending, Applied or Cancelled. It reads them from the routing audit
+log.
+
+**Paper times.** A time written on a paper sheet is stored as written, with the zone it was
+written in. After a change, the paper-entry banner of a sheet written before it shows that time
+followed by its zone's name (for example `2027-01-04 06:15 America/Chicago`), while every instant,
+the banner's "saved as" included, is shown in the new zone.
 
 **Recovery.** If an apply fails or stops, run `apply_zone_changes`; it completes the change. An
 alert that the agency's fence is held for a zone change that is not pending means the fence names
@@ -988,7 +1014,9 @@ below show each job's own command, which the unit templates wrap this way.
 
 Run recurring management commands with the protected runtime environment,
 `CYA_DATABASE_ROLE=runtime`, and the unprivileged application service identity.
-Do not use the schema-owner account for recurring work. Configure the host
+Do not use the schema-owner account for recurring work, except in the two jobs that write what
+only the schema owner may: offboarding (`cya-offboarding`) and agency time-zone changes
+(`cya-zone-changes`), each described below or in its release step. Configure the host
 service manager or cron only after testing the command manually on synthetic
 data; keep output and logs private. Verify that each schedule remains enabled
 and runs after a host reboot. Failed runs of these jobs alert through [operations alerts](#operations-alerts-spec-dep-13-issue-8)
@@ -1030,6 +1058,17 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   (`/system-admin/tickets/retention/`, linked from Contact tickets): one form, one Save, each
   changed period recorded as its own `CONTACT_RETENTION_CHANGED` event with the old and new
   periods.
+- **Agency time-zone changes** (SPEC 15.1.0 TIME-5, [issue #481](https://github.com/JustApu/CheckYourAmbulance/issues/481)):
+  run `manage.py apply_zone_changes` every 5 minutes (`cya-zone-changes`). Unlike the jobs above,
+  it runs in the schema-owner role (`owner.env`, as `cya-manage owner` runs a command), as the
+  unprivileged service identity: it writes an agency's schedule revisions and the routing
+  zone-change records, which only the schema owner may write. It is not wrapped in
+  `for_agencies`. It applies each pending change once due, resumes one a stopped run left, and
+  sends any Administrators' notice not yet sent; see
+  [Changing an agency's time zone](#changing-an-agencys-time-zone-spec-1510-time-5-issue-481).
+  It prints `applied=… pending=… alerts=…` and exits non-zero, so the unit fails and DEP-13
+  alerts, on any alert. One run at a time (a MariaDB named lock shared with `change_agency_zone`);
+  another run prints that one is in progress and exits 0.
 - **Routing audit delivery** (TEN-9, [issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)):
   run `manage.py deliver_routing_audit --limit 200` every minute (`cya-routing-audit`). It is
   not wrapped in `for_agencies`: it copies each routing audit event that affects an agency (a
@@ -1406,7 +1445,9 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 
 **Release step: the agency relay's old recipient columns** ([issue #452](https://github.com/JustApu/CheckYourAmbulance/issues/452)). Agency migration `cya_notifications 0008` drops `operator_addresses` and `deputy_addresses` from `mail_relay`, unused since the server relay step above. Deploy it only after that step's release, so the routing database already records `cya_routing 0013`. If any agency's relay still holds an address and the routing database does not record `0013`, the migration stops for that agency before dropping anything (`RecipientsNotMoved`); a relay with no addresses never needs the check. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`. The runtime grants do not change: `mail_relay` keeps its table grants and has no column grants. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner, then restart traffic. Reversing the migration adds both columns back, empty.
 
-**Release step: changing an agency's time zone** ([issue #481](https://github.com/JustApu/CheckYourAmbulance/issues/481), SPEC 15.1.0 TIME-5). Routing migration `cya_routing 0019` adds the zone-change tables `routing_agency_zone_change` and `routing_agency_zone_change_end` (append-only, each insert guarded by its routing audit event, at most one pending change per agency), the `ZONE` fence holder and `routing_agency.maintenance_operation` (the change that holds a `ZONE` fence). Agency migrations `cya_schedules 0004` and `cya_obligations 0021` let the `SCHEDULE_ZONE_CHANGE` command of the service identity `operator.zone_change` append schedule revisions and retire untouched obligations. The runtime grants do not change: only the schema owner writes the new tables. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then `verify_audit_schema` (it checks the new routing triggers too). Nothing needs filling in. The procedure is [Changing an agency's time zone](#changing-an-agencys-time-zone-spec-1510-time-5-issue-481); the recurring `apply_zone_changes` timer is not installed yet. Rolling back: `cya_routing 0019` refuses to reverse once any zone change has been recorded or a `ZONE` fence is held.
+**Release step: zone-change notices, console list and timer** ([issue #481](https://github.com/JustApu/CheckYourAmbulance/issues/481), part 2, SPEC 15.1.0 TIME-5). Routing migration `cya_routing 0020` adds `routing_agency_zone_change_notice` (append-only: each attempt to email one of an agency's Administrators about a zone change, the recipient named only by a keyed digest). Only the schema owner writes it; the runtime grants do not change (the console reads the zone changes from the routing audit log, which the runtime login may already read). With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `verify_audit_schema` (it now counts 18 append-only routing tables). The schema owner's environment needs `CYA_MAIL_RELAY_KEY` to send the notices, as for the server relay step. Install `cya-zone-changes.service` and `.timer` from `deploy/rocky9` in `/etc/systemd/system/`, run `systemctl daemon-reload`, run one pass by hand and read its line (`systemctl start cya-zone-changes.service`, then `journalctl -u cya-zone-changes.service -n 20 --no-pager`, `applied=… pending=… alerts=0`), then `systemctl enable --now cya-zone-changes.timer`, and add `cya-zone-changes.service` to the `jobs` in `monitor.json` (the example lists it). Rolling back: `cya_routing 0020` refuses to reverse once any notice has been recorded; stop and disable the timer first.
+
+**Release step: changing an agency's time zone** ([issue #481](https://github.com/JustApu/CheckYourAmbulance/issues/481), SPEC 15.1.0 TIME-5). Routing migration `cya_routing 0019` adds the zone-change tables `routing_agency_zone_change` and `routing_agency_zone_change_end` (append-only, each insert guarded by its routing audit event, at most one pending change per agency), the `ZONE` fence holder and `routing_agency.maintenance_operation` (the change that holds a `ZONE` fence). Agency migrations `cya_schedules 0004` and `cya_obligations 0021` let the `SCHEDULE_ZONE_CHANGE` command of the service identity `operator.zone_change` append schedule revisions and retire untouched obligations. The runtime grants do not change: only the schema owner writes the new tables. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then `verify_audit_schema` (it checks the new routing triggers too). Nothing needs filling in. The procedure is [Changing an agency's time zone](#changing-an-agencys-time-zone-spec-1510-time-5-issue-481); the recurring `apply_zone_changes` timer is installed by the next release step (part 2). Rolling back: `cya_routing 0019` refuses to reverse once any zone change has been recorded or a `ZONE` fence is held.
 
 **Release step: the agency time zone in the routing entry** ([issue #484](https://github.com/JustApu/CheckYourAmbulance/issues/484)). Migration `cya_routing 0018` adds `station_zone` to `routing_agency`, a copy of the agency's IANA zone (SPEC TIME-5), so the console shows it for a suspended, offboarding or closed agency too. Provisioning and the synthetic copy write it from this release on. The runtime grants do not change. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`, then `migrate_agencies`, then fill the entries made before this release with `for_agencies --all-agencies --include-suspended -- record_agency_zone {agency}`. It prints `recorded <zone>` or `already recorded <zone>` for each agency, and running it again changes nothing. It fails for an agency whose database has no single organization with a valid zone, or whose recorded zone differs from the organization's, and changes nothing for it; `for_agencies` names the agency and exits non-zero. A closed agency's database is gone, so its zone can't be recorded, and its page says "Not recorded for this agency." Until the command has run, an active agency's page reads the zone from its database as before.
 

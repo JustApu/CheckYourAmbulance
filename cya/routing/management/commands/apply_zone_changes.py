@@ -7,7 +7,9 @@ agency whose fence is held for a zone change, and for every Pending change now d
 or resumes each. One line of counts per run. It exits non-zero, so the unit fails and an
 operations alert is raised, when a due change could not be applied (its fence is held by someone
 else, a job held the agency's lock too long, or a step failed) or a fence is held for a zone
-change that is not pending. The lines name agencies and operations by id. Another run in progress
+change that is not pending. It also sends each email notice of a recorded or cancelled change
+that has not reached every Administrator yet (cya.routing.zone_notices), and a notice not sent is
+an alert too, though it never holds a change back. The lines name agencies and operations by id. Another run in progress
 is not an error: it does nothing and says so.
 """
 
@@ -27,10 +29,9 @@ class Command(BaseCommand):
             return
         except ZoneChangeRefused as refused:
             raise CommandError(str(refused)) from None
-        self.stdout.write(
-            f"applied={result.applied} pending={result.pending} alerts={len(result.alerts)}"
-        )
-        for line in result.alerts:
+        alerts = result.alerts + result.notice_alerts
+        self.stdout.write(f"applied={result.applied} pending={result.pending} alerts={len(alerts)}")
+        for line in alerts:
             self.stderr.write(line)
-        if result.alerts:
-            raise CommandError(f"{len(result.alerts)} zone change condition(s) need attention")
+        if alerts:
+            raise CommandError(f"{len(alerts)} zone change condition(s) need attention")

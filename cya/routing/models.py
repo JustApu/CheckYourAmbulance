@@ -1071,3 +1071,43 @@ class AgencyZoneChangeEnd(AppendOnlyRow):
 
     def __str__(self):
         return f"AgencyZoneChangeEnd {self.pk}"
+
+
+class AgencyZoneChangeNotice(AppendOnlyRow):
+    """One attempt to email one of the agency's Administrators about a zone change (TIME-5
+    "Notice"): that it was recorded, or that it was cancelled.
+
+    As for the offboarding warnings, the recipient is named only by a keyed digest of the address
+    (cya.routing.offboarding_jobs.recipient_digest): the addresses are the agency's data. A later
+    run sends only to recipients not yet reached (cya.routing.zone_notices).
+    """
+
+    RECORDED, CANCELLED = "RECORDED", "CANCELLED"
+    EVENTS = [(RECORDED, "Recorded"), (CANCELLED, "Cancelled")]
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    change = models.ForeignKey(AgencyZoneChange, on_delete=models.PROTECT, related_name="+")
+    event = models.CharField(max_length=9, choices=EVENTS)
+    recipient_digest = models.CharField(max_length=64, db_collation="ascii_bin")
+    # A relay SEND_CODES code: SENT, or why it was not.
+    outcome = models.CharField(max_length=16)
+    attempted_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "routing_agency_zone_change_notice"
+        indexes = [
+            models.Index(fields=["change", "event"], name="routing_zone_notice_change"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(event__in=["RECORDED", "CANCELLED"]),
+                name="routing_zone_notice_event",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(recipient_digest__regex=r"^[0-9a-f]{64}$"),
+                name="routing_zone_notice_digest",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyZoneChangeNotice {self.pk}"

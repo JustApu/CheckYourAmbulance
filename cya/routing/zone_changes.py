@@ -1,4 +1,4 @@
-"""Changing an agency's time zone (SPEC 15.1.0 TIME-5 "Changing the zone"; issue #481, part 1).
+"""Changing an agency's time zone (SPEC 15.1.0 TIME-5 "Changing the zone"; issue #481).
 
 An operator changes an agency's IANA zone with change_agency_zone, in the schema-owner role,
 after a dry run (preview) that shows each slot's new schedule revision and each obligation that
@@ -43,6 +43,9 @@ change, skips the agency's transaction if its receipt exists, and commits the ro
 An Applied change is never applied again. Once the agency's transaction has committed, a failure
 never lowers the fence: the agency stays unavailable rather than seen with one database changed and
 not the other, and the job alerts until it is finished.
+
+The email notice to the agency's Administrators when a change is recorded or cancelled is
+cya.routing.zone_notices: the command sends it, and each run of the job sends any not yet sent.
 
 An operator's agency_maintenance --on or --off overrides a zone change's fence like a migration's
 (cya.routing.schema): the change stays Pending, and the job does not apply it while another holder
@@ -588,6 +591,9 @@ class RunResult:
     pending: int = 0  # Pending changes not yet due
     # Safe lines naming agencies and operations by id; any entry makes the run fail (an alert).
     alerts: list = field(default_factory=list)
+    # Notices to Administrators not sent (cya.routing.zone_notices): an alert too, kept apart
+    # because a notice never blocks a change.
+    notice_alerts: list = field(default_factory=list)
 
 
 def _work(now, result):
@@ -656,4 +662,8 @@ def run(now=None, label=JOB_LABEL):
     with job_lock():
         for change in _work(now, result):
             apply_one(change, result, label)
+        # After applying, so a fence this run lowered no longer keeps the agency unreadable.
+        from cya.routing.zone_notices import send_due
+
+        result.notice_alerts.extend(send_due(now))
     return result

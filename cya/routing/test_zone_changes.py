@@ -1,4 +1,4 @@
-"""Changing an agency's time zone (SPEC 15.1.0 TIME-5 "Changing the zone"; issue #481, part 1).
+"""Changing an agency's time zone (SPEC 15.1.0 TIME-5 "Changing the zone"; issue #481).
 
 The agency is the test agency: its organization has the test agency's id, and its routing entry
 names the test database, so the change's two transactions run against the real routing and agency
@@ -13,9 +13,11 @@ from io import StringIO
 from unittest import mock
 from uuid import uuid4
 
+from cryptography.fernet import Fernet
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connections, transaction
+from django.test import RequestFactory, override_settings
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -23,19 +25,23 @@ from cya.conditions.evaluator import record_obligation_determination
 from cya.conditions.models import ObligationDetermination
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.notifications.relay import SendFailure, encrypt_password
 from cya.obligations.models import ObligationSelection
 from cya.obligations.tests.support import ObligationCase
-from cya.routing import schema, zone_changes
+from cya.routing import domains_views, schema, zone_changes, zone_notices
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
     AgencyZoneChange,
     AgencyZoneChangeEnd,
+    AgencyZoneChangeNotice,
     AppendOnly,
     RoutingAuditEvent,
     RoutingAuditOutbox,
+    ServerRelay,
 )
+from cya.routing.test_domains import make_admin
 from cya.routing.tests import RoutingAuditCleanup
 from cya.schedules import zone_change
 from cya.schedules.models import ScheduleRule
@@ -660,3 +666,231 @@ class ZoneChangeRecoveryTests(ZoneCase):
         )
         with self.assertRaises(AppendOnly):
             AgencyZoneChange.objects.using(ROUTING_ALIAS).filter(pk=change.pk).update(reason="x")
+
+
+# --- Part 2: the Administrators' notice and the console's list (issue #481) --------------------
+
+ADMINS = ["chief@agency.example.test", "deputy@agency.example.test"]
+NOTICE_KEY = Fernet.generate_key().decode()
+
+
+class NoticeTransport:
+    """Records each message; addresses in `fail` raise that address's code."""
+
+    sent = []
+    fail = {}
+
+    def send(self, relay, password, recipients, subject, body, headers=None):
+        (address,) = recipients
+        if address in NoticeTransport.fail:
+            raise SendFailure(NoticeTransport.fail[address])
+        NoticeTransport.sent.append({"to": address, "subject": subject, "body": body})
+
+
+@override_settings(
+    CYA_MAIL_RELAY_KEY=NOTICE_KEY,
+    CYA_MAIL_RELAY_TRANSPORT="cya.routing.test_zone_changes.NoticeTransport",
+)
+class ZoneChangeNoticeTests(ZoneCase):
+    def setUp(self):
+        super().setUp()
+        NoticeTransport.sent = []
+        NoticeTransport.fail = {}
+        self.admins = list(ADMINS)
+        patcher = mock.patch.object(
+            zone_notices, "administrator_addresses", side_effect=lambda agency: self.admins
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def relay(self):
+        ServerRelay.objects.using(ROUTING_ALIAS).create(
+            id=1,
+            host="smtp-relay.example.test",
+            port=587,
+            tls_mode="STARTTLS",
+            auth_mode="PASSWORD",
+            username="relay-user",
+            password_ciphertext=encrypt_password("synthetic-relay-password"),  # synthetic
+            sender="alerts@example.test",
+            operator_addresses=["operator@example.test"],
+            deputy_addresses=[],
+            revision=1,
+        )
+
+    def command(self, **options):
+        out, err = StringIO(), StringIO()
+        call_command("change_agency_zone", agency=TEST_AGENCY_ID, stdout=out, stderr=err, **options)
+        return out.getvalue(), err.getvalue()
+
+    def notices(self, event):
+        return list(
+            AgencyZoneChangeNotice.objects.using(ROUTING_ALIAS)
+            .filter(event=event)
+            .order_by("attempted_at", "id")
+            .values_list("outcome", flat=True)
+        )
+
+    def notice_events(self):
+        return list(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action__startswith="ZONE_CHANGE_NOTICE_")
+            .order_by("recorded_at", "id")
+            .values_list("action", flat=True)
+        )
+
+    def test_recording_and_cancelling_email_the_administrators_once(self):
+        self.relay()
+        out, err = self.command(
+            zone=NEW_YORK, effective_at=self.at(days=1).isoformat(), reason=REASON
+        )
+        self.assertIn("recorded notice sent to the agency's Administrators", out)
+        self.assertEqual(err, "")
+        self.assertEqual(sorted(m["to"] for m in NoticeTransport.sent), ADMINS)
+        message = NoticeTransport.sent[0]
+        self.assertIn("America/New_York", message["subject"])
+        # The old and new zones and the effective instant, in each zone and in UTC; no reason.
+        self.assertIn("from UTC to America/New_York", message["body"])
+        self.assertIn(
+            "effective 2026-06-02 00:00 UTC time (2026-06-01 20:00 America/New_York time; "
+            "2026-06-02 00:00 UTC)",
+            message["body"],
+        )
+        self.assertNotIn(REASON, message["body"])
+        self.assertEqual(self.notices("RECORDED"), ["SENT", "SENT"])
+        self.assertEqual(self.notice_events(), [zone_notices.NOTICE_SENT])
+        # Copied to the agency's audit log through the outbox; the change's own events unchanged.
+        self.assertTrue(
+            RoutingAuditOutbox.objects.using(ROUTING_ALIAS)
+            .filter(event__action=zone_notices.NOTICE_SENT, agency_id=TEST_AGENCY_ID)
+            .exists()
+        )
+        self.assertEqual(self.actions(), [zone_changes.RECORDED])
+        # A rerun of the job sends nothing more.
+        result = zone_changes.run(now=self.at(hours=1))
+        self.assertEqual((result.alerts, result.notice_alerts), ([], []))
+        self.assertEqual(len(NoticeTransport.sent), 2)
+        out, err = self.command(cancel=True, reason="Synthetic cancel.")
+        self.assertIn("cancelled notice sent", out)
+        self.assertEqual(len(NoticeTransport.sent), 4)
+        self.assertIn("was cancelled", NoticeTransport.sent[-1]["subject"])
+        self.assertIn("The agency stays in UTC.", NoticeTransport.sent[-1]["body"])
+        self.assertEqual(self.notices("CANCELLED"), ["SENT", "SENT"])
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).notice_alerts, [])
+        self.assertEqual(len(NoticeTransport.sent), 4)
+
+    def test_a_failed_send_blocks_nothing_and_is_retried_only_for_those_not_reached(self):
+        self.relay()
+        NoticeTransport.fail = {ADMINS[0]: "DEFERRED"}
+        out, err = self.command(zone=NEW_YORK, effective_at="now", reason=REASON)
+        # The change was still applied; the failure is reported, not raised.
+        self.assertIn("applied at", out)
+        self.assertIn("not sent to every recipient (DEFERRED); apply_zone_changes retries", err)
+        self.assertNotIn("chief", err)
+        self.assert_applied(AgencyZoneChange.objects.using(ROUTING_ALIAS).get())
+        self.assertEqual([m["to"] for m in NoticeTransport.sent], [ADMINS[1]])
+        self.assertEqual(self.notice_events(), [zone_notices.NOTICE_FAILED])
+        # An Administrator added since is not sent this change's notice.
+        self.admins.append("new@agency.example.test")
+        result = zone_changes.run(now=self.at(hours=1))
+        self.assertEqual(len(result.notice_alerts), 1)
+        self.assertIn("DEFERRED", result.notice_alerts[0])
+        with self.assertRaises(CommandError):
+            call_command("apply_zone_changes", stdout=StringIO(), stderr=StringIO())
+        NoticeTransport.fail = {}
+        sent_before = len(NoticeTransport.sent)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).notice_alerts, [])
+        self.assertEqual([m["to"] for m in NoticeTransport.sent[sent_before:]], [ADMINS[0]])
+        self.assertEqual(zone_changes.run(now=self.at(hours=3)).notice_alerts, [])
+        self.assertEqual(len(NoticeTransport.sent), sent_before + 1)
+        self.assertEqual(self.notices("RECORDED").count("SENT"), 2)
+
+    def test_a_permanent_refusal_counts_as_reached_and_alerts_once(self):
+        self.relay()
+        NoticeTransport.fail = {ADMINS[0]: "REJECTED"}
+        change = self.record(effective_at=self.at(days=1))
+        with zone_changes.job_lock():
+            problems = zone_notices.send_notice(change, "RECORDED")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("refused by 1 recipient(s)", problems[0])
+        self.assertEqual(self.notice_events(), [zone_notices.NOTICE_SENT])
+        self.assertEqual(zone_changes.run(now=self.at(hours=1)).notice_alerts, [])
+        self.assertEqual(len(NoticeTransport.sent), 1)
+
+    def test_without_a_relay_the_job_alerts_until_seven_days_have_passed(self):
+        out, err = self.command(
+            zone=NEW_YORK, effective_at=self.at(days=30).isoformat(), reason=REASON
+        )
+        self.assertIn("recorded pending", out)
+        self.assertIn("(SERVER_RELAY_NOT_SET); apply_zone_changes retries it", err)
+        result = zone_changes.run(now=self.at(days=6))
+        self.assertEqual(result.alerts, [])
+        self.assertEqual(len(result.notice_alerts), 1)
+        self.assertIn("SERVER_RELAY_NOT_SET", result.notice_alerts[0])
+        self.assertEqual(zone_changes.run(now=self.at(days=8)).notice_alerts, [])
+        self.assertEqual(AgencyZoneChangeNotice.objects.using(ROUTING_ALIAS).count(), 0)
+        self.assertEqual(self.notice_events(), [])
+
+    def test_a_relay_set_later_sends_the_notice_on_the_next_run(self):
+        self.record(effective_at=self.at(days=1))
+        self.admins = []
+        self.relay()
+        result = zone_changes.run(now=self.at(hours=1))
+        self.assertIn("NO_RECIPIENTS", result.notice_alerts[0])
+        self.admins = list(ADMINS)
+        self.assertEqual(zone_changes.run(now=self.at(hours=2)).notice_alerts, [])
+        self.assertEqual(sorted(m["to"] for m in NoticeTransport.sent), ADMINS)
+
+    def test_notice_rows_are_append_only(self):
+        self.relay()
+        change = self.record(effective_at=self.at(days=1))
+        with zone_changes.job_lock():
+            zone_notices.send_notice(change, "RECORDED")
+        notice = AgencyZoneChangeNotice.objects.using(ROUTING_ALIAS).first()
+        with self.assertRaises(AppendOnly):
+            notice.delete()
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            with connections[ROUTING_ALIAS].cursor() as cursor:
+                cursor.execute(
+                    "UPDATE routing_agency_zone_change_notice SET outcome = 'X' WHERE id = %s",
+                    [str(notice.pk)],
+                )
+
+    def test_the_console_lists_past_and_pending_changes_read_only(self):
+        first = self.record(effective_at=self.at(days=1))
+        zone_changes.cancel_zone_change(TEST_AGENCY_ID, reason="Synthetic cancel.")
+        applied = self.record(zone="America/Chicago")
+        self.assertEqual(self.apply(applied), "APPLIED")
+        pending = zone_changes.record_zone_change(
+            TEST_AGENCY_ID,
+            new_zone=NEW_YORK,
+            effective_at=self.at(days=5),
+            reason="Synthetic <b>later</b> change.",
+            operator="synthetic-operator",
+        )
+        rows = domains_views._zone_changes(TEST_AGENCY_ID)
+        self.assertEqual(
+            [(r["old_zone"], r["new_zone"], r["status"]) for r in rows],
+            [
+                ("America/Chicago", NEW_YORK, "Pending"),
+                ("UTC", NEW_YORK, "Cancelled"),
+                ("UTC", "America/Chicago", "Applied"),
+            ],
+        )
+        self.assertEqual(rows[1]["effective_at"], "2026-06-02 00:00 UTC")
+        self.assertEqual(rows[1]["reason"], first.reason)
+        request = RequestFactory().get(f"/system-admin/agencies/{TEST_AGENCY_ID}/")
+        request.cya_system_admin = make_admin()
+        body = domains_views.agency(request, TEST_AGENCY_ID).content.decode()
+        self.assertIn('<h3 id="agency-zone-changes">Zone changes</h3>', body)
+        self.assertIn("Synthetic &lt;b&gt;later&lt;/b&gt; change.", body)
+        self.assertIn('<span class="pill pill-wait">Pending</span>', body)
+        self.assertIn('<span class="pill pill-ok">Applied</span>', body)
+        self.assertNotIn('name="station_zone"', body)
+        self.assertEqual(str(pending.agency_id), TEST_AGENCY_ID)
+
+    def test_an_agency_with_no_zone_change_shows_no_list(self):
+        request = RequestFactory().get(f"/system-admin/agencies/{TEST_AGENCY_ID}/")
+        request.cya_system_admin = make_admin()
+        body = domains_views.agency(request, TEST_AGENCY_ID).content.decode()
+        self.assertNotIn("agency-zone-changes", body)
