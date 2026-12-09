@@ -155,7 +155,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_NOTIFICATION_MAX_ATTEMPTS` | Attempts before `GAVE_UP`; default 5, allowed 1–20 |
 | `CYA_NOTIFICATION_RETRY_SECONDS` | Base retry delay, doubled per attempt; default 60 seconds, allowed 1–86400 |
 | `CYA_ROUTING_AUDIT_ALERT_MINUTES` | How long a routing audit event may wait for its agency's audit log before `deliver_routing_audit` fails its run and alerts (TEN-9, issue #368); default 60 minutes, allowed 1–10080 |
-| `CYA_MAIL_RELAY_KEY` | Fernet key for the outgoing-mail relay password (SPEC DEP-10 exception, DEP-13). Generate privately with `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` and keep it only in the root-owned runtime file. Rotating it means re-entering the relay password on **Administration → Outgoing mail**. Not needed when the relay authenticates by IP address |
+| `CYA_MAIL_RELAY_KEY` | Fernet key for the outgoing-mail relay password (SPEC DEP-10 exception, DEP-13). Generate privately with `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` and keep it only in the root-owned runtime file, and in the schema owner's environment where a release step or a schema-owner job needs it (the server relay migration; the zone-change notices of `apply_zone_changes`). Rotating it means re-entering the relay password on **Administration → Outgoing mail**. Not needed when the relay authenticates by IP address |
 | `CYA_LIVE_MAX_CONNECTIONS_PER_USER` | WebSocket connection limit per user per process; default 4, allowed 1–32 |
 | `CYA_LIVE_AUTH_RECHECK_SECONDS` | WebSocket authorization recheck interval; default 60 seconds, allowed 10–300 |
 | `CYA_VIEW_AS_LIVE_RECHECK_SECONDS` | The bound within which a view-as WebSocket closes when its close message is dropped (TEN-15): it checks its access every half of this, and a check that takes longer than the other half closes the connection; default 2 seconds, allowed 1–2, the bound SPEC TEN-15 sets for a lost close message |
@@ -431,10 +431,13 @@ right after it records or cancels the change and prints `recorded notice sent ..
 `cancelled notice sent ...`; if any recipient was not reached (no server relay, the relay key
 missing from the schema owner's environment, the agency's database unreadable, no active
 Administrator with an address, or a send failure), it says so on standard error, still succeeds,
-and the job retries. Each run of `apply_zone_changes` sends every notice of the last 7 days that
-has not reached every recipient it was first sent to (never an Administrator added since), and a
-notice it could not send is an alert. A recipient already reached, or whose server refused the
-message for good, is not sent it again. Recipients are recorded only as a keyed digest of the
+and the job retries. Each run of `apply_zone_changes` sends every notice of the last 7 days to
+the agency's current active Administrators it has not reached (an Administrator added since is
+told too), retrying a recipient at most once an hour; a notice not yet sent to every one of them
+is an alert. A recipient already reached is not sent it again. A refusal is retried too: the
+relay reports any refusal the same way, including one of every message. The change notice is not
+sent once the change was cancelled, and the cancellation notice only if a change notice reached
+someone. Recipients are recorded only as a keyed digest of the
 address. Each batch is recorded in the routing audit log (`ZONE_CHANGE_NOTICE_SENT` or
 `ZONE_CHANGE_NOTICE_FAILED`) and copied to the agency's. After 7 days the job stops retrying;
 tell the Administrators another way if it never got through.

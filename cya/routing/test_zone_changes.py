@@ -28,7 +28,7 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications.relay import SendFailure, encrypt_password
 from cya.obligations.models import ObligationSelection
 from cya.obligations.tests.support import ObligationCase
-from cya.routing import domains_views, schema, zone_changes, zone_notices
+from cya.routing import domains_views, offboarding_jobs, schema, zone_changes, zone_notices
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
@@ -779,7 +779,7 @@ class ZoneChangeNoticeTests(ZoneCase):
         self.assertEqual(zone_changes.run(now=self.at(hours=2)).notice_alerts, [])
         self.assertEqual(len(NoticeTransport.sent), 4)
 
-    def test_a_failed_send_blocks_nothing_and_is_retried_only_for_those_not_reached(self):
+    def test_a_failed_send_blocks_nothing_and_is_retried_for_those_not_reached(self):
         self.relay()
         NoticeTransport.fail = {ADMINS[0]: "DEFERRED"}
         out, err = self.command(zone=NEW_YORK, effective_at="now", reason=REASON)
@@ -790,32 +790,65 @@ class ZoneChangeNoticeTests(ZoneCase):
         self.assert_applied(AgencyZoneChange.objects.using(ROUTING_ALIAS).get())
         self.assertEqual([m["to"] for m in NoticeTransport.sent], [ADMINS[1]])
         self.assertEqual(self.notice_events(), [zone_notices.NOTICE_FAILED])
-        # An Administrator added since is not sent this change's notice.
+        # Within the retry interval the job only alerts; an Administrator added since is told too.
         self.admins.append("new@agency.example.test")
-        result = zone_changes.run(now=self.at(hours=1))
-        self.assertEqual(len(result.notice_alerts), 1)
-        self.assertIn("DEFERRED", result.notice_alerts[0])
         with self.assertRaises(CommandError):
             call_command("apply_zone_changes", stdout=StringIO(), stderr=StringIO())
+        self.assertEqual(
+            [m["to"] for m in NoticeTransport.sent], [ADMINS[1], "new@agency.example.test"]
+        )
+        result = zone_changes.run(now=self.at(hours=2))
+        self.assertEqual(len(result.notice_alerts), 1)
+        self.assertIn("DEFERRED", result.notice_alerts[0])
+        self.assertEqual(len(NoticeTransport.sent), 2)
         NoticeTransport.fail = {}
-        sent_before = len(NoticeTransport.sent)
-        self.assertEqual(zone_changes.run(now=self.at(hours=2)).notice_alerts, [])
-        self.assertEqual([m["to"] for m in NoticeTransport.sent[sent_before:]], [ADMINS[0]])
-        self.assertEqual(zone_changes.run(now=self.at(hours=3)).notice_alerts, [])
-        self.assertEqual(len(NoticeTransport.sent), sent_before + 1)
-        self.assertEqual(self.notices("RECORDED").count("SENT"), 2)
+        self.assertEqual(zone_changes.run(now=self.at(hours=4)).notice_alerts, [])
+        self.assertEqual(NoticeTransport.sent[-1]["to"], ADMINS[0])
+        self.assertEqual(zone_changes.run(now=self.at(hours=6)).notice_alerts, [])
+        self.assertEqual(len(NoticeTransport.sent), 3)
+        self.assertEqual(self.notices("RECORDED").count("SENT"), 3)
 
-    def test_a_permanent_refusal_counts_as_reached_and_alerts_once(self):
+    def test_a_refusal_is_retried_since_the_relay_may_refuse_every_message(self):
+        # PR #497 review: the relay maps any 5xx, including a sender or policy refusal, to
+        # REJECTED, so a refusal is not taken as final for that recipient.
         self.relay()
-        NoticeTransport.fail = {ADMINS[0]: "REJECTED"}
+        NoticeTransport.fail = {address: "REJECTED" for address in ADMINS}
         change = self.record(effective_at=self.at(days=1))
         with zone_changes.job_lock():
-            problems = zone_notices.send_notice(change, "RECORDED")
+            problems = zone_notices.send_notice(change, "RECORDED", now=self.at(hours=1))
         self.assertEqual(len(problems), 1)
-        self.assertIn("refused by 1 recipient(s)", problems[0])
-        self.assertEqual(self.notice_events(), [zone_notices.NOTICE_SENT])
+        self.assertIn("not sent to every recipient (REJECTED)", problems[0])
+        self.assertEqual(self.notice_events(), [zone_notices.NOTICE_FAILED])
+        NoticeTransport.fail = {}
+        self.assertIn(
+            "to retry", zone_changes.run(now=self.at(hours=1, minutes=30)).notice_alerts[0]
+        )
+        self.assertEqual(zone_changes.run(now=self.at(hours=3)).notice_alerts, [])
+        self.assertEqual(sorted(m["to"] for m in NoticeTransport.sent), ADMINS)
+
+    def test_a_batch_stopped_partway_is_completed_by_the_next_run(self):
+        # PR #497 review: rows are written per send, so a stop leaves some recipients untried.
+        self.relay()
+        change = self.record(effective_at=self.at(days=1))
+        AgencyZoneChangeNotice(
+            change=change,
+            event="RECORDED",
+            recipient_digest=offboarding_jobs.recipient_digest(ADMINS[0]),
+            outcome="SENT",
+            attempted_at=self.at(),
+        ).save(using=ROUTING_ALIAS)
         self.assertEqual(zone_changes.run(now=self.at(hours=1)).notice_alerts, [])
-        self.assertEqual(len(NoticeTransport.sent), 1)
+        self.assertEqual([m["to"] for m in NoticeTransport.sent], [ADMINS[1]])
+
+    def test_a_change_cancelled_before_its_notice_went_out_sends_neither(self):
+        out, err = self.command(
+            zone=NEW_YORK, effective_at=self.at(days=1).isoformat(), reason=REASON
+        )
+        self.assertIn("SERVER_RELAY_NOT_SET", err)
+        self.command(cancel=True, reason="Synthetic cancel.")
+        self.relay()
+        self.assertEqual(zone_changes.run(now=self.at(hours=1)).notice_alerts, [])
+        self.assertEqual(NoticeTransport.sent, [])
 
     def test_without_a_relay_the_job_alerts_until_seven_days_have_passed(self):
         out, err = self.command(

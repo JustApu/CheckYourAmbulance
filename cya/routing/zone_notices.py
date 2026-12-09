@@ -7,9 +7,13 @@ cancels the change, and again from each run of the recurring job (apply_zone_cha
 recipient not yet reached.
 
 - Each attempt is an AgencyZoneChangeNotice naming the recipient by a keyed digest only, so a
-  rerun never sends twice to a recipient already reached (or who refused the message for good).
-  The first attempt fixes who the notice is for: a later run retries only those of them it has
-  not reached, never an Administrator added since.
+  rerun never sends twice to a recipient already reached. Each run sends to the agency's current
+  active Administrators it has not reached, so a batch that stopped partway is completed and an
+  Administrator added since is told too. A refused or failed recipient is retried at most once
+  every RETRY_INTERVAL: a relay that refuses every message (a 5xx reply) looks like a refusal by
+  each recipient, so no refusal counts as reached (PR #497 review).
+- The recorded notice is not sent once the change was cancelled, and the cancellation notice only
+  if a recorded notice reached someone: nobody is told of a cancelled change they never heard of.
 - Each batch that tried at least one recipient is a routing audit event
   (ZONE_CHANGE_NOTICE_SENT, or ZONE_CHANGE_NOTICE_FAILED naming the failure codes), copied to the
   agency's audit log. Its action deliberately does not start with AGENCY_ZONE_: the notice is not
@@ -45,12 +49,12 @@ NOTICE_SENT = "ZONE_CHANGE_NOTICE_SENT"
 NOTICE_FAILED = "ZONE_CHANGE_NOTICE_FAILED"
 TARGET = "agency_zone_change"
 NOTICE_RETRY_DAYS = 7
-# Refusals that a retry cannot change: that recipient counts as reached.
-PERMANENT_CODES = offboarding_jobs.PERMANENT_CODES
+# A recipient not reached is tried again at most this often (5-minute job runs).
+RETRY_INTERVAL = timedelta(hours=1)
 
-RECORDED_SUBJECT = "Check Your Ambulance: {name} will show times in {new_zone}"
+RECORDED_SUBJECT = "Check Your Ambulance: the time zone of {name} changes to {new_zone}"
 RECORDED_BODY = (
-    "The time zone of {name} in Check Your Ambulance is changing from {old_zone} to "
+    "The time zone of {name} in Check Your Ambulance changes from {old_zone} to "
     "{new_zone}, effective {old_local} {old_zone} time ({new_local} {new_zone} time; "
     "{utc} UTC).\n\n"
     "From then on, every page shows times in {new_zone}. Inspection schedules keep their local "
@@ -92,35 +96,49 @@ def message(agency, change, event):
     return RECORDED_SUBJECT.format(**values), RECORDED_BODY.format(**values)
 
 
-def _attempts(change, event):
-    """(every recipient tried, those reached or refused for good), as digests."""
-    rows = list(
+def _history(change, event):
+    """{digest: (reached, last attempt)} of the notice's attempts."""
+    history = {}
+    rows = (
         AgencyZoneChangeNotice.objects.using(ROUTING_ALIAS)
         .filter(change_id=change.pk, event=event)
-        .values_list("recipient_digest", "outcome")
+        .values_list("recipient_digest", "outcome", "attempted_at")
     )
-    tried = {digest for digest, _outcome in rows}
-    reached = {
-        digest for digest, outcome in rows if outcome == "SENT" or outcome in PERMANENT_CODES
-    }
-    return tried, reached
+    for digest, outcome, attempted_at in rows:
+        reached, last = history.get(digest, (False, None))
+        history[digest] = (
+            reached or outcome == "SENT",
+            attempted_at if last is None else max(last, attempted_at),
+        )
+    return history
 
 
-def outstanding(change, event):
-    """Whether the notice still has a recipient to reach (or was never tried)."""
-    tried, reached = _attempts(change, event)
-    return not tried or bool(tried - reached)
+def _ended_as(change):
+    end = AgencyZoneChangeEnd.objects.using(ROUTING_ALIAS).filter(change_id=change.pk).first()
+    return end.outcome if end else None
 
 
-def send_notice(change, event):
-    """Send the change's notice to each recipient not yet reached.
+def _recorded_reached_someone(change):
+    return (
+        AgencyZoneChangeNotice.objects.using(ROUTING_ALIAS)
+        .filter(change_id=change.pk, event=AgencyZoneChangeNotice.RECORDED, outcome="SENT")
+        .exists()
+    )
+
+
+def send_notice(change, event, now=None):
+    """Send the change's notice to each current Administrator not yet reached.
 
     Returns a list of safe, address-free problem lines (empty once every recipient was reached).
     """
-    agency = Agency.objects.using(ROUTING_ALIAS).get(pk=change.agency_id)
-    tried, reached = _attempts(change, event)
-    if tried and not tried - reached:
+    now = now or timezone.now()
+    if event == AgencyZoneChangeNotice.RECORDED:
+        if _ended_as(change) == AgencyZoneChangeEnd.CANCELLED:
+            return []
+    elif not _recorded_reached_someone(change):
         return []
+    agency = Agency.objects.using(ROUTING_ALIAS).get(pk=change.agency_id)
+    history = _history(change, event)
     label = f"agency {agency.pk}: the zone change {change.operation_id} {event.lower()} notice"
     relay = ServerRelay.objects.using(ROUTING_ALIAS).filter(pk=1).first()
     if relay is None:
@@ -133,18 +151,21 @@ def send_notice(change, event):
         addresses = administrator_addresses(agency)
     except Exception:  # the agency database cannot be read now (fenced or failing)
         return [f"{label} was not sent (AGENCY_UNREADABLE)"]
-    recipients = []
+    recipients, waiting = [], 0
     for address in addresses:
         digest = offboarding_jobs.recipient_digest(address)
-        # The first attempt fixes the recipients; later runs retry only those not reached.
-        if digest in reached or (tried and digest not in tried):
+        reached, last = history.get(digest, (False, None))
+        if reached or digest in {d for d, _a in recipients}:
             continue
-        if digest not in {d for d, _a in recipients}:
-            recipients.append((digest, address))
+        if last is not None and now - last < RETRY_INTERVAL:
+            waiting += 1
+            continue
+        recipients.append((digest, address))
     if not recipients:
-        if tried:
-            # Those still to reach are no longer the agency's active Administrators.
-            return []
+        if waiting:
+            return [f"{label} was not sent to every recipient ({waiting} to retry)"]
+        if history:
+            return []  # every current Administrator was reached
         return [f"{label} was not sent (NO_RECIPIENTS)"]
     subject, body = message(agency, change, event)
     outcomes = {}
@@ -160,16 +181,14 @@ def send_notice(change, event):
             event=event,
             recipient_digest=digest,
             outcome=code,
-            attempted_at=timezone.now(),
+            attempted_at=now,
         ).save(using=ROUTING_ALIAS)
-    retry = sorted({code for code in outcomes.values() if code != "SENT"} - PERMANENT_CODES)
-    refused = sum(1 for code in outcomes.values() if code in PERMANENT_CODES)
     codes = sorted({code for code in outcomes.values() if code != "SENT"})
     with transaction.atomic(using=ROUTING_ALIAS):
         record_change(
             operation_id=str(uuid.uuid4()),
             actor=RoutingActor.operator("zone change notice"),
-            action=NOTICE_FAILED if retry else NOTICE_SENT,
+            action=NOTICE_FAILED if codes else NOTICE_SENT,
             target=(TARGET, str(change.pk)),
             agency=str(agency.pk),
             prior=None,
@@ -180,15 +199,12 @@ def send_notice(change, event):
                 "sent": sum(1 for code in outcomes.values() if code == "SENT"),
                 "codes": codes,
             },
-            outcome="FAILED" if retry else "SUCCEEDED",
-            reason_code=retry[0] if retry else None,
+            outcome="FAILED" if codes else "SUCCEEDED",
+            reason_code=codes[0] if codes else None,
         )
-    problems = []
-    if retry:
-        problems.append(f"{label} was not sent to every recipient ({', '.join(retry)})")
-    if refused:
-        problems.append(f"{label} was refused by {refused} recipient(s)")
-    return problems
+    if codes or waiting:
+        return [f"{label} was not sent to every recipient ({', '.join(codes) or 'retry'})"]
+    return []
 
 
 def send_due(now=None):
@@ -214,10 +230,8 @@ def send_due(now=None):
         work.append((end.change, AgencyZoneChangeNotice.CANCELLED))
     problems = []
     for change, event in work:
-        if not outstanding(change, event):
-            continue
         try:
-            problems.extend(send_notice(change, event))
+            problems.extend(send_notice(change, event, now))
         except Exception as error:  # reported; the other notices still go out
             problems.append(
                 f"agency {change.agency_id}: the zone change {change.operation_id} "
