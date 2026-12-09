@@ -83,7 +83,7 @@ class Command(BaseCommand):
                 left = ", ".join(error.leftovers)
                 raise CommandError(
                     f"{error}. Cleanup could not remove: {left}. Remove them by hand before "
-                    "retrying."
+                    f"retrying. The log has why, under correlation id {error.correlation_id}."
                 ) from None
             raise CommandError(f"{error}. Everything this run created was removed.") from None
         self.stdout.write(
