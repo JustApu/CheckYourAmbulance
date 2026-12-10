@@ -14,7 +14,8 @@ the reset is never in either, so it is applied normally.
 """
 
 from django.core.management.base import CommandError
-from django.db import transaction
+from django.db import router, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 
 # Every migration of the old chain, as the last release before the reset recorded them.
@@ -370,12 +371,70 @@ def refusal(database, applied):
     return None
 
 
+def _live_columns(connection):
+    """{table: {column, ...}} for every base table of the connection's database."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT c.TABLE_NAME, c.COLUMN_NAME FROM information_schema.COLUMNS c "
+            "JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA "
+            "AND t.TABLE_NAME = c.TABLE_NAME AND t.TABLE_TYPE = 'BASE TABLE' "
+            "WHERE c.TABLE_SCHEMA = DATABASE()"
+        )
+        columns = {}
+        for table, column in cursor.fetchall():
+            columns.setdefault(table, set()).add(column)
+    return columns
+
+
+def initial_only_mismatch(connection, applied):
+    """Why a record of the reset's initial migrations alone cannot be trusted, or None.
+
+    Each app's 0001_initial is named the same in both chains, so a database whose old-chain
+    migrate stopped after its initial migrations records exactly what a new database records
+    part way through its own migrate. Their tables tell them apart: while any app records its
+    initial migration but not its database rules, every table the recorded reset migrations
+    build must exist with exactly their columns, or the database is refused.
+    """
+    pending = {
+        app
+        for app, name in RESET_PAIRS
+        if name == "0001_initial"
+        and (app, name) in applied
+        and not any(
+            a == app and "database_rules" in n and (a, n) in applied for a, n in RESET_PAIRS
+        )
+    }
+    if not pending:
+        return None
+    loader = MigrationLoader(connection, ignore_no_migrations=True)
+    nodes = [pair for pair in sorted(applied & RESET_PAIRS) if pair in loader.graph.nodes]
+    state = loader.project_state(nodes, at_end=True)
+    live = _live_columns(connection)
+    for model in state.apps.get_models(include_auto_created=True):
+        meta = model._meta
+        if meta.app_label not in pending or not meta.managed or meta.proxy:
+            continue
+        if not router.allow_migrate_model(connection.alias, model):
+            continue
+        expected = {field.column for field in meta.local_concrete_fields}
+        if live.get(meta.db_table) != expected:
+            return (
+                f"{connection.settings_dict['NAME']} records the reset's initial migrations without "
+                f"their database rules, and its table {meta.db_table} does not match them; it may "
+                "be an old-chain database whose migrate stopped after its initial migrations "
+                "(issue #501). Its record was not changed. Rebuild it, or restore it and finish the "
+                "old chain with the last release before the reset."
+            )
+    return None
+
+
 def switch_record(connection, *, dry_run=False):
     """Replace a complete old-chain record with the reset migrations'; return what was done.
 
     Returns None when the database records nothing of the old chain beyond the initial
     migrations (a new database, or one already switched). Raises CommandError, changing nothing,
-    when the record holds only part of the old chain or a migration in neither list. The record
+    when the record holds only part of the old chain or a migration in neither list, or holds
+    initial migrations alone over tables they did not build (initial_only_mismatch). The record
     is read again under a row lock inside the transaction, so two runs at once cannot both
     write it.
     """
@@ -386,6 +445,9 @@ def switch_record(connection, *, dry_run=False):
     with transaction.atomic(using=connection.alias):
         applied = set(recorder.migration_qs.select_for_update().values_list("app", "name"))
         if not applied & OLD_ONLY:
+            problem = initial_only_mismatch(connection, applied)
+            if problem:
+                raise CommandError(problem)
             return None
         problem = refusal(database, applied)
         if problem:

@@ -966,6 +966,19 @@ database may instead be dropped and created again with `provision_agency` (a syn
 as described above). Moving
 or rebuilding the test VMs' databases needs the owner's go-ahead, like every deploy there.
 
+A record of the reset's initial migrations alone, without their `database_rules` migrations, is
+what both an old-chain database whose `migrate` stopped after its first migrations and a new
+database part way through its own `migrate` record. `migrate` then compares the database's tables
+and columns with the ones those initial migrations build, continues if they match, and otherwise
+refuses (`its table … does not match them`) and changes nothing: rebuild such a database, or
+restore it and finish the old chain with the last release before the reset.
+
+**Reversing.** Each app's `database_rules` migration ends with a guard that refuses to reverse it
+while any of the app's tables holds a row, so no reversal through the reset migrations drops data
+(it replaces the old chain's 55 refuse-reverse guards, each of which refused while particular rows
+existed). Reversing an app's initial migration needs its rules migration reversed first, so the
+guard covers it too.
+
 **No rollback by code alone.** Once a database's record is moved, a release from before the reset
 refuses it: that release's code expects the old migrations, so every agency is behind (503) and
 its `migrate` would try to create tables that exist. To go back, restore the backup taken before

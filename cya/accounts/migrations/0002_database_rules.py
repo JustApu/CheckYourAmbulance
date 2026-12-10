@@ -52,6 +52,22 @@ END IF""",
 }
 
 
+def refuse_reverse_with_rows(apps, schema_editor):
+    """Refuse to reverse while any of cya_accounts's tables holds a row (issue #501).
+
+    The old chain's refuse-reverse guards each refused while particular rows existed; this one
+    refuses while any row of the app exists, so no reversal through the reset migrations drops
+    data. It is the migration's last operation, so on reverse it runs first.
+    """
+    alias = schema_editor.connection.alias
+    for model in apps.get_app_config("cya_accounts").get_models(include_auto_created=True):
+        if model._meta.managed and model._default_manager.using(alias).exists():
+            raise RuntimeError(
+                f"cannot reverse cya_accounts while {model._meta.db_table} holds rows (issue #501); "
+                "restore a backup or rebuild the database instead"
+            )
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0001_initial"),
@@ -72,4 +88,5 @@ class Migration(migrations.Migration):
             sql=list(TRIGGERS.values()),
             reverse_sql=[f"DROP TRIGGER IF EXISTS `{name}`" for name in reversed(TRIGGERS)],
         ),
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_rows),
     ]

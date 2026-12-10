@@ -1,14 +1,19 @@
 """Moving a database's migration record from the old chain to the reset migrations (issue #501)."""
 
+import importlib
 from io import StringIO
+from types import SimpleNamespace
+from unittest import mock
 
+from django.apps import apps as django_apps
 from django.core.management import call_command, get_commands
 from django.core.management.base import CommandError
 from django.db import connection, connections
+from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import SimpleTestCase, TestCase
 
-from cya.routing import schema
+from cya.routing import migration_reset, schema
 from cya.routing.migration_reset import (
     OLD_ONLY,
     OLD_PAIRS,
@@ -16,6 +21,8 @@ from cya.routing.migration_reset import (
     refusal,
     switch_record,
 )
+
+RULES_PAIRS = frozenset(pair for pair in RESET_PAIRS if "database_rules" in pair[1])
 
 
 def recorded(on=connection):
@@ -87,6 +94,24 @@ class SwitchRecordTests(TestCase):
             switch_record(connection)
         self.assertEqual(recorded(), OLD_PAIRS | {stray})
 
+    def test_initial_migrations_alone_over_their_own_tables_are_accepted(self):
+        # A new database part way through its migrate: no rules recorded yet, tables as built.
+        record_exactly(RESET_PAIRS - RULES_PAIRS)
+        self.assertIsNone(switch_record(connection))
+        self.assertEqual(recorded(), RESET_PAIRS - RULES_PAIRS)
+
+    def test_initial_migrations_alone_over_other_tables_are_refused_unchanged(self):
+        # The same record over an old chain's first tables: a column the reset builds is missing.
+        record_exactly(RESET_PAIRS - RULES_PAIRS)
+        live = migration_reset._live_columns(connection)
+        live["organization"].discard("station_zone")
+        with (
+            mock.patch.object(migration_reset, "_live_columns", return_value=live),
+            self.assertRaisesRegex(CommandError, "table organization does not match"),
+        ):
+            switch_record(connection)
+        self.assertEqual(recorded(), RESET_PAIRS - RULES_PAIRS)
+
     def test_a_switched_record_is_current_for_the_schema_check(self):
         # TEN-11 compares the code's migrations with the agency's record (issue #392): the old
         # chain's record is behind, and the switched one is current.
@@ -133,3 +158,38 @@ class MigrateCommandTests(TestCase):
         record_exactly(OLD_PAIRS - {max(OLD_ONLY)}, on=self.routing)
         with self.assertRaisesRegex(CommandError, "the first missing is"):
             self.migrate(plan=True)
+
+
+class ReverseGuardTests(TestCase):
+    """Each app's rules migration refuses to be reversed while the app holds rows (issue #501)."""
+
+    databases = {"default", "routing"}
+
+    def test_every_app_ends_with_its_rules_migration_and_that_ends_with_the_guard(self):
+        loader = MigrationLoader(None, ignore_no_migrations=True)
+        leaves = {pair for pair in loader.graph.leaf_nodes() if pair[0].startswith("cya_")}
+        self.assertEqual(leaves, RULES_PAIRS)
+        for pair in sorted(RULES_PAIRS):
+            last = loader.graph.nodes[pair].operations[-1]
+            with self.subTest(pair):
+                self.assertEqual(last.reverse_code.__name__, "refuse_reverse_with_rows")
+
+    def rules(self, app):
+        (pair,) = [pair for pair in RULES_PAIRS if pair[0] == app]
+        return importlib.import_module(f"cya.{app[4:]}.migrations.{pair[1]}")
+
+    def guard(self, app):
+        return self.rules(app).refuse_reverse_with_rows
+
+    def test_the_guard_refuses_while_the_app_holds_rows(self):
+        # The routing rules migration's own seed: the contact-ticket retention periods.
+        editor = SimpleNamespace(connection=connections["routing"])
+        self.rules("cya_routing").seed_retention(django_apps, editor)
+        with self.assertRaisesRegex(RuntimeError, "cannot reverse cya_routing while"):
+            self.guard("cya_routing")(django_apps, editor)
+
+    def test_the_guard_allows_an_app_with_no_rows(self):
+        editor = SimpleNamespace(connection=connection)
+        models = django_apps.get_app_config("cya_paper").get_models(include_auto_created=True)
+        self.assertFalse(any(model.objects.exists() for model in models))
+        self.guard("cya_paper")(django_apps, editor)
