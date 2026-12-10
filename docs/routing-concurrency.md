@@ -117,6 +117,10 @@ by the view-as context. The reader:
   limited to active agencies);
 - holds the same request lease, and refuses (as "upgrading") while the fence is up, the drop has
   begun or the schema is behind;
+- reads the state **again under the lease** (`troubleshoot_read._still_active`, issue #509). An
+  offboarding started or a suspension committed after the lookup refuses the read before any agency
+  data is read, as `_selection_current` does for ordinary requests. There is no retry: the
+  troubleshooting page or view-as request is refused;
 - always opens a new, read-only connection (`use_agency(read_only=True)`); for view-as, statements
   are screened by the view-as frame.
 

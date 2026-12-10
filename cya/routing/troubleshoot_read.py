@@ -48,9 +48,31 @@ def usable_access(access_id, administrator_id, *, kind=None, object_id=None):
     return access
 
 
+def _still_active(agency_id):
+    """Whether the agency is ACTIVE, read under the caller's request lease (issue #509).
+
+    Every change of routing_agency.state (offboarding started, cancelled or ended, a suspension)
+    waits for the lease, so the state read here holds until the block ends, as
+    cya.routing.middleware._selection_current relies on for ordinary requests.
+    """
+    from django.db import connections
+
+    with connections[ROUTING_ALIAS].cursor() as cursor:
+        cursor.execute(
+            "SELECT state FROM routing_agency WHERE id = %s LOCK IN SHARE MODE", [agency_id]
+        )
+        row = cursor.fetchone()
+    return row is not None and row[0] == Agency.ACTIVE
+
+
 @contextmanager
 def agency_reader(agency_id):
-    """Run the block against the agency's database, read-only, under the TEN-11 lease."""
+    """Run the block against the agency's database, read-only, under the TEN-11 lease.
+
+    The agency must be ACTIVE both when it is looked up and again under the lease: a state change
+    committed between the two (an offboarding started, a suspension) refuses the read before any
+    agency data is read (TEN-14: troubleshooting stays limited to active agencies; issue #509).
+    """
     agency = (
         Agency.objects.using(ROUTING_ALIAS)
         .filter(pk=agency_id, state=Agency.ACTIVE)
@@ -66,6 +88,8 @@ def agency_reader(agency_id):
     with request_lease(str(agency.pk)) as live:
         if live is None or live[0]:
             raise AgencyUnavailable("agency_upgrading")
+        if not _still_active(str(agency.pk)):
+            raise AgencyUnavailable("agency_not_active")
         maintenance, generation = live
         with use_agency(str(agency.pk), agency.database_name, read_only=True):
             try:
