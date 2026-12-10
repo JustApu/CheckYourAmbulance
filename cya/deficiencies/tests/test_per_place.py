@@ -10,9 +10,7 @@ from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import tag
+from django.db import DatabaseError
 
 from cya.attention.checklist import vehicle_checklist
 from cya.attention.facts import deficiency_facts
@@ -439,36 +437,3 @@ class BeforeTheCutoverTests(PerPlaceCase):
         self.assertFalse(DeficiencyRequirementMap.objects.filter(deficiency_id=deficiency_id))
         (fact,) = deficiency_facts(str(self.org.pk), str(self.vehicle.pk))
         self.assertEqual((fact.item_ids, fact.item_units), ({str(self.suction.pk)}, frozenset()))
-
-
-@tag("migration_rollback")
-class PlaceGuardMigrationTests(PerPlaceCase):
-    def test_the_per_place_guards_reverse_and_reapply(self):
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        try:
-            executor.migrate([("cya_deficiencies", "0025_deficiency_place_guards")])
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE "
-                    "TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='cya_check_suspension_bi'"
-                )
-                self.assertNotIn("item_requirement_version_id", cursor.fetchone()[0])
-        finally:
-            MigrationExecutor(connection).migrate(latest)
-        with connection.cursor() as cursor:
-            for trigger in (
-                "cya_check_suspension_bi",
-                "cya_verification_scope_row_bi",
-                "cya_deficiency_scope_expansion_bi",
-                "cya_deficiency_event_bi",
-                "cya_check_record_bi",
-                "cya_deficiency_requirement_map_bi",
-            ):
-                cursor.execute(
-                    "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE "
-                    "TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=%s",
-                    [trigger],
-                )
-                (statement,) = cursor.fetchone()
-                self.assertIn("item_requirement", statement, trigger)

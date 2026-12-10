@@ -1,11 +1,9 @@
 """Physical tenant, attribution, UUID and JSON checks bypass Python validation."""
 
-from importlib import import_module
 from uuid import uuid4
 
 from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase, tag
 from django.utils import timezone
 
@@ -20,6 +18,84 @@ from tools.audit_enforcement import (
     append_only_triggers,
     immutable_header_guard,
 )
+
+# The audit-table classification frozen by the old core migration 0004 (audit integrity),
+# kept here when the migrations were reset (#501). Tables classified after it are listed in
+# AuditIntegrityTests.AFTER_BASELINE.
+BASELINE = {
+    "A": (
+        "attachment",
+        "audit_event",
+        "check_event",
+        "check_obligation_link",
+        "check_record",
+        "check_suspension",
+        "checklist_publication",
+        "command_receipt",
+        "deficiency_affected_item",
+        "deficiency_event",
+        "deficiency_evidence",
+        "deficiency_link",
+        "determination_check",
+        "engine_hours_entry",
+        "kit_inspection",
+        "kit_inspection_item",
+        "kit_seal_event",
+        "notification_delivery_event",
+        "notification_outbox",
+        "obligation",
+        "obligation_determination",
+        "obligation_selection",
+        "odometer_entry",
+        "odometer_obligation",
+        "odometer_obligation_link",
+        "reading_event",
+        "requirement_version",
+        "role_grant",
+        "roster_member",
+        "roster_snapshot",
+        "seal_substitution",
+        "seal_substitution_obligation",
+        "session_event",
+        "session_participant",
+        "session_roster_correction",
+        "status_request",
+        "vehicle_status_event",
+        "verification_scope_row",
+    ),
+    "V": (
+        "checklist_item_def",
+        "checklist_version",
+        "compartment",
+        "conditional_rule",
+        "deficiency_category",
+        "na_rule",
+        "schedule_rule",
+        "shared_satisfaction_rule",
+        "stocking_deviation",
+        "vehicle_override_item",
+        "vehicle_override_version",
+        "vehicle_system",
+    ),
+    "M": (
+        "checklist_template",
+        "deficiency",
+        "deficiency_lock",
+        "deficiency_projection",
+        "inspection_session",
+        "item",
+        "item_lock",
+        "kit_instance",
+        "kit_lock",
+        "notification_pref",
+        "organization",
+        "session_projection",
+        "user",
+        "user_preference",
+        "vehicle",
+        "vehicle_lock",
+    ),
+}
 
 
 class AuditIntegrityTests(TestCase):
@@ -187,8 +263,8 @@ class AuditIntegrityTests(TestCase):
                 self.rejects(self.audit, **case)
         self.assertEqual(AuditEvent.objects.count(), 0)
 
-    # Tables added to the live manifest after the frozen baseline, each with its own feature
-    # migration installing guards and grants (the baseline migration's docstring requires that).
+    # Tables added to the live manifest after the frozen baseline (BASELINE above), each with
+    # its own guards and grants.
     # Listing one here is a deliberate act: an undeclared addition or reclassification fails.
     AFTER_BASELINE = {
         "A": {
@@ -258,8 +334,8 @@ class AuditIntegrityTests(TestCase):
         },
     }
 
-    def test_manifest_baseline_is_migration_owned_and_matches_live_classes(self):
-        baseline = import_module("cya.core.migrations.0004_audit_integrity").TABLE_CLASSES
+    def test_manifest_is_the_frozen_baseline_plus_the_declared_additions(self):
+        baseline = BASELINE
         self.assertEqual(len(baseline["A"]), 38)
         for kind, current in (("A", APPEND_ONLY), ("M", MUTABLE), ("V", VERSIONED)):
             self.assertEqual(set(baseline[kind]) | self.AFTER_BASELINE[kind], current)
@@ -411,17 +487,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
             finally:
                 cursor.execute("DROP TABLE IF EXISTS vehicle_lock")
 
-    def test_integrity_migrations_reverse_and_reapply_on_empty_disposable_schema(self):
-        targets = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        try:
-            MigrationExecutor(connection).migrate([("cya_core", "0002_audit_append_only")])
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='cya_audit_attribution_bi'"
-                )
-                self.assertEqual(cursor.fetchone()[0], 0)
-        finally:
-            MigrationExecutor(connection).migrate(targets)
+    def test_every_audited_table_has_its_guards_and_organization_keys(self):
         with connection.cursor() as cursor:
             self.assertEqual(
                 inspect_audit_guards(cursor),

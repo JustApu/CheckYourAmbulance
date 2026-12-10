@@ -4,9 +4,7 @@
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import tag
+from django.db import DatabaseError
 
 from cya.attention.tests.support import AttentionCase
 from cya.core.audit_commands import CommandDenied
@@ -343,56 +341,6 @@ class EarlyEndDatabaseGuardTests(EndMixin, VerificationBase):
             CheckSuspension.objects.filter(pk=end.pk).update(recorded_at=end.recorded_at)
         with self.assertRaises(DatabaseError):
             CheckSuspension.objects.filter(pk=end.pk).delete()
-
-
-@tag("migration_rollback")
-class EarlyEndMigrationTests(EndMixin, VerificationBase):
-    def trigger(self, name):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=%s",
-                [name],
-            )
-            row = cursor.fetchone()
-        return None if row is None else row[0]
-
-    def target(self, leaves):
-        graph = MigrationExecutor(connection).loader.graph
-        rollback_boundary = ("cya_deficiencies", "0019_check_suspension_end")
-        target = [leaf for leaf in leaves if rollback_boundary not in graph.forwards_plan(leaf)]
-        target.append(("cya_deficiencies", "0018_acknowledgement_maximum_cap"))
-        return target
-
-    def test_reversal_restores_the_previous_triggers_and_forward_reinstalls_them(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        before = (self.trigger("cya_deficiency_event_bi"), self.trigger("cya_check_suspension_bi"))
-        self.assertIn("SUSPENSION_ENDED", before[0])
-        self.assertIn("SUSPENSION_ENDED", before[1])
-        try:
-            executor.migrate(self.target(leaves))
-            for name in ("cya_deficiency_event_bi", "cya_check_suspension_bi"):
-                self.assertNotIn("SUSPENSION_ENDED", self.trigger(name))
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(
-                before,
-                (self.trigger("cya_deficiency_event_bi"), self.trigger("cya_check_suspension_bi")),
-            )
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
-
-    def test_reversal_is_refused_once_an_early_end_exists(self):
-        deficiency_id, (own,) = self.suspended()
-        self.end(deficiency_id, own)
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        try:
-            with self.assertRaisesRegex(RuntimeError, "early suspension ends"):
-                executor.migrate(self.target(leaves))
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
-        self.assertIn("SUSPENSION_ENDED", self.trigger("cya_deficiency_event_bi"))
 
 
 class EarlyEndObligationTests(EndMixin, AttentionCase, VerificationBase):

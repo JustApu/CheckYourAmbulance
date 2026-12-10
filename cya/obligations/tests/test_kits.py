@@ -1,12 +1,8 @@
 """One obligation per kit instance (SPEC 1.8.0, TIME-1a; OQ-53, OQ-54; issue 92 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/92))."""
 
-from importlib import import_module
 from uuid import uuid4, uuid5
 
-from django.apps import apps as django_apps
-from django.db import DatabaseError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import tag
+from django.db import DatabaseError, transaction
 
 from cya.checklists.models import Compartment
 from cya.conditions.models import ObligationDetermination
@@ -347,76 +343,6 @@ class GuardTests(KitObligationCase):
             kit_instance_id=self.reference, due_at=event.due_at
         ).first()
         self.refused(lambda: self.clone(event, selected_obligation_id=mine.pk))
-
-
-@tag("migration_rollback")
-class MigrationTests(KitObligationCase):
-    def check_record_schema(self):
-        """The partial rollback must restore every check key, index and append-only trigger."""
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT CONSTRAINT_NAME,COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME "
-                "FROM information_schema.KEY_COLUMN_USAGE "
-                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='check_record' "
-                "ORDER BY CONSTRAINT_NAME,ORDINAL_POSITION"
-            )
-            keys = cursor.fetchall()
-            cursor.execute(
-                "SELECT INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME "
-                "FROM information_schema.STATISTICS "
-                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='check_record' "
-                "ORDER BY INDEX_NAME,SEQ_IN_INDEX"
-            )
-            indexes = cursor.fetchall()
-            cursor.execute(
-                "SELECT TRIGGER_NAME,ACTION_TIMING,EVENT_MANIPULATION,ACTION_STATEMENT "
-                "FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='check_record' "
-                "ORDER BY TRIGGER_NAME"
-            )
-            triggers = cursor.fetchall()
-        return keys, indexes, triggers
-
-    def test_reversing_refuses_before_changing_anything_when_kit_rows_exist(self):
-        self.add_kit("B")
-        self.assertEqual(self.generate().failures, [])
-        leaves = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        before = self.check_record_schema()
-        try:
-            with self.assertRaises(RuntimeError) as caught:
-                MigrationExecutor(connection).migrate(
-                    [("cya_obligations", "0002_obligation_guards")]
-                )
-            self.assertIn("nothing was changed", str(caught.exception))
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
-        self.assertEqual(self.check_record_schema(), before)
-        applied = MigrationExecutor(connection).loader.applied_migrations
-        self.assertIn(("cya_obligations", "0003_kit_instance_anchor"), applied)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "
-                "AND TABLE_NAME='obligation' AND COLUMN_NAME='kit_key'"
-            )
-            self.assertEqual(cursor.fetchone()[0], 1)
-        self.assertEqual(
-            set(self.by_kit()), {self.reference, *[k for k in self.by_kit() if k != self.reference]}
-        )
-        self.assertGreaterEqual(len(self.by_kit()), 2)
-
-
-class KitMigrationTests(KitCase):
-    def test_kits_that_predate_assignment_history_are_refused_not_dropped(self):
-        migration = import_module("cya.kits.migrations.0001_initial")
-        self.add_kit("Existing")
-
-        class Editor:
-            pass
-
-        editor = Editor()
-        editor.connection = connection
-        with self.assertRaisesRegex(RuntimeError, "nothing was changed"):
-            migration.refuse_unrecorded_kits(django_apps, editor)
 
 
 class KitHistoryTests(HistoryAssertions, KitCase):

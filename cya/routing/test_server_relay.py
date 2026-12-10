@@ -1,18 +1,15 @@
 """The server relay and alert recipients in the routing database (SPEC 13.0.0 DEP-13; #445).
 
-Covers the audited routing commands, the console page, the host-copy export (routing only) and
-the upgrade step that moves the designated organization's relay (migration 0013). No network:
-the SMTP transport is StubTransport through CYA_MAIL_RELAY_TRANSPORT.
+Covers the audited routing commands, the console page and the host-copy export (routing only).
+No network: the SMTP transport is StubTransport through CYA_MAIL_RELAY_TRANSPORT.
 """
 
-import importlib
 import json
 import os
 import stat
 import tempfile
 import threading
 from io import StringIO
-from types import SimpleNamespace
 from unittest import mock
 
 from cryptography.fernet import Fernet
@@ -23,12 +20,9 @@ from django.test import RequestFactory, TestCase, TransactionTestCase, override_
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.accounts.models import Organization
-from cya.notifications.models import MailRelay
 from cya.notifications.relay import RelayError, SendFailure, decrypt_password, encrypt_password
-from cya.notifications.tests.support import NotificationCase
-from cya.routing import names, schema, server_relay, server_relay_views, troubleshoot
-from cya.routing.context import ROUTING_ALIAS, use_agency
+from cya.routing import server_relay, server_relay_views, troubleshoot
+from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
     Agency,
     RoutingAuditEvent,
@@ -38,13 +32,11 @@ from cya.routing.models import (
     TroubleshootAccess,
 )
 from cya.routing.tests import RoutingAuditCleanup
-from cya.testing.agency import TEST_AGENCY_ID
 
 KEY = Fernet.generate_key().decode()
 SECRET = "synthetic-server-relay-password-3"  # synthetic
 STUB = "cya.routing.test_server_relay.StubTransport"
 REASON = "Checklist publication fails for the night shift."
-MOVE = importlib.import_module("cya.routing.migrations.0013_move_designated_relay")
 
 
 class StubTransport:
@@ -583,141 +575,3 @@ class ServerRelayExportTests(TestCase):
         with open(self.output) as handle:
             self.assertEqual(handle.read(), good)
         self.assertEqual(os.listdir(self.directory), ["mail-relay.json"])
-
-
-class _Rows:
-    """Stands in for the manager of the historical HostAlertRelayAgency model, which the
-    current models no longer have (migration 0013 drops it)."""
-
-    def __init__(self, agency_id=None):
-        self.rows = [SimpleNamespace(agency_id=agency_id)] if agency_id else []
-
-    def using(self, alias):
-        return self
-
-    def all(self):
-        return self
-
-    def first(self):
-        return self.rows[0] if self.rows else None
-
-    def delete(self):
-        self.rows = []
-
-
-class _Apps:
-    def __init__(self, selection):
-        self.selection = SimpleNamespace(objects=selection)
-
-    def get_model(self, app_label, name):
-        return {
-            "HostAlertRelayAgency": self.selection,
-            "Agency": Agency,
-            "ServerRelay": ServerRelay,
-        }[name]
-
-
-@override_settings(CYA_MAIL_RELAY_KEY=KEY)
-class MoveDesignatedRelayTests(NotificationCase):
-    """Migration 0013 (AC-38(7)): the designated organization's relay becomes the server relay."""
-
-    databases = {"default", ROUTING_ALIAS}
-    EDITOR = SimpleNamespace(connection=SimpleNamespace(alias=ROUTING_ALIAS))
-
-    def make_org(self):
-        return Organization.objects.create(
-            id=TEST_AGENCY_ID, name="Synthetic relay organization", station_zone="UTC"
-        )
-
-    def setUp(self):
-        super().setUp()
-        agency_id = str(self.org.pk)
-        database_name = names.database_name(agency_id)
-        with use_agency(agency_id, database_name):
-            applied_migrations = schema.database_migrations()
-        self.agency = Agency.objects.using(ROUTING_ALIAS).create(
-            id=agency_id,
-            name="Synthetic relay agency",
-            database_name=database_name,
-            applied_migrations=applied_migrations,
-        )
-        # The agency's relay. Its recipient columns are gone (cya_notifications 0008, #452);
-        # test_relay_recipients_migration moves a row that still has them.
-        self.source = MailRelay.objects.create(
-            organization=self.org,
-            host="smtp-relay.example.test",
-            port=465,
-            tls_mode="TLS",
-            auth_mode="PASSWORD",
-            username="relay-user",
-            password_ciphertext=encrypt_password(SECRET),
-            sender="alerts@example.test",
-            revision=7,
-        )
-
-    def move(self, agency_id):
-        selection = _Rows(agency_id)
-        MOVE.move_designated_relay(_Apps(selection), self.EDITOR)
-        return selection
-
-    def test_the_relay_and_password_are_moved_and_the_designation_dropped(self):
-        selection = self.move(str(self.agency.pk))
-        relay = ServerRelay.objects.using(ROUTING_ALIAS).get(pk=1)
-        self.assertEqual(
-            (relay.host, relay.port, relay.tls_mode, relay.auth_mode, relay.username),
-            ("smtp-relay.example.test", 465, "TLS", "PASSWORD", "relay-user"),
-        )
-        self.assertEqual(relay.sender, "alerts@example.test")
-        # Without the agency's recipient columns (#452) the move still runs; it has none to copy.
-        self.assertEqual((relay.operator_addresses, relay.deputy_addresses), ([], []))
-        self.assertEqual(relay.revision, 1)
-        # Encrypted again, not copied: a new token that still reads as the same password.
-        self.assertNotEqual(relay.password_ciphertext, self.source.password_ciphertext)
-        self.assertEqual(decrypt_password(relay.password_ciphertext), SECRET)
-        self.assertIsNone(selection.first())
-
-    def test_running_it_again_keeps_the_server_relay(self):
-        self.move(str(self.agency.pk))
-        first = ServerRelay.objects.using(ROUTING_ALIAS).get(pk=1).password_ciphertext
-        MailRelay.objects.filter(pk=self.source.pk).update(host="changed.example.test")
-        self.move(str(self.agency.pk))
-        relay = ServerRelay.objects.using(ROUTING_ALIAS).get(pk=1)
-        self.assertEqual(
-            (relay.host, relay.password_ciphertext), ("smtp-relay.example.test", first)
-        )
-
-    def test_nothing_is_copied_without_a_designation_a_relay_or_an_open_agency(self):
-        self.move(None)
-        self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-        # A closed agency's state is final (TEN-14 state trigger, #335), so the closed case
-        # closes the agency last, after the no-relay case below.
-        MailRelay.objects.all().delete()
-        self.assertIsNone(self.move(str(self.agency.pk)).first())
-        self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.CLOSED)
-        self.assertIsNone(self.move(str(self.agency.pk)).first())
-        self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-
-    def test_a_suspended_agencys_relay_is_still_moved(self):
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=self.agency.pk).update(state=Agency.SUSPENDED)
-        self.move(str(self.agency.pk))
-        self.assertTrue(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-
-    def test_an_unreadable_password_stops_the_move_before_any_change(self):
-        for key in ("", Fernet.generate_key().decode()):
-            with self.subTest(key=bool(key)), override_settings(CYA_MAIL_RELAY_KEY=key):
-                with self.assertRaises(MOVE.RelayMoveRefused):
-                    selection = _Rows(str(self.agency.pk))
-                    MOVE.move_designated_relay(_Apps(selection), self.EDITOR)
-                self.assertIsNotNone(selection.first())
-                self.assertFalse(ServerRelay.objects.using(ROUTING_ALIAS).exists())
-
-    def test_an_ip_relay_moves_with_no_credential(self):
-        MailRelay.objects.filter(pk=self.source.pk).update(
-            auth_mode="IP", username="", password_ciphertext=""
-        )
-        self.move(str(self.agency.pk))
-        relay = ServerRelay.objects.using(ROUTING_ALIAS).get(pk=1)
-        self.assertEqual(
-            (relay.auth_mode, relay.username, relay.password_ciphertext), ("IP", "", "")
-        )

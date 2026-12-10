@@ -7,9 +7,7 @@ from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, close_old_connections, connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, tag
+from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
 from cya.checklists.models import Compartment, Item
@@ -563,39 +561,3 @@ class DatabaseGuardTests(ExpansionBase):
         ):
             self.expand(deficiency_id)
         self.assertIn("scope expansion instance key mismatch", str(caught.exception))
-
-
-@tag("migration_rollback")
-class MigrationTests(TransactionTestCase):
-    def trigger(self, name):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=%s",
-                [name],
-            )
-            row = cursor.fetchone()
-        return None if row is None else row[0]
-
-    def test_reversal_restores_the_previous_triggers_and_forward_reinstalls_them(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        names = ("cya_deficiency_event_bi", "cya_verification_scope_row_bi")
-        before = [self.trigger(n) for n in names]
-        self.assertIn("SCOPE_EXPANDED", before[0])
-        rollback_boundary = ("cya_deficiencies", "0016_scope_expansion")
-        target = [
-            leaf
-            for leaf in leaves
-            if rollback_boundary not in executor.loader.graph.forwards_plan(leaf)
-        ]
-        target.append(("cya_deficiencies", "0015_verification_reopen"))
-        try:
-            executor.migrate(target)
-            self.assertNotIn("SCOPE_EXPANDED", self.trigger(names[0]))
-            self.assertNotIn("DEFICIENCY_SCOPE_EXPAND", self.trigger(names[1]))
-            self.assertIsNone(self.trigger("cya_deficiency_scope_expansion_bi"))
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(before, [self.trigger(n) for n in names])
-        finally:
-            MigrationExecutor(connection).migrate(leaves)

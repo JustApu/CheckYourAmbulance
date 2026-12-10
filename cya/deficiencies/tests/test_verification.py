@@ -6,9 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, close_old_connections, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, tag
+from django.db import DatabaseError, close_old_connections, transaction
 
 from cya.checklists.models import Compartment, VehicleSystem
 from cya.checks.commands import (
@@ -32,56 +30,6 @@ from cya.deficiencies.tests.support import DeficiencyCase
 from cya.kits.commands import add_kit_instance
 
 NO_KIT = "00000000-0000-0000-0000-000000000000"
-
-
-@tag("migration_rollback")
-class VerificationMigrationTests(TransactionTestCase):
-    def trigger(self, name):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=%s",
-                [name],
-            )
-            row = cursor.fetchone()
-        self.assertIsNotNone(row)
-        return row[0]
-
-    def test_reversal_restores_the_previous_triggers_and_forward_reinstalls_the_guards(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        before = (
-            self.trigger("cya_deficiency_event_bi"),
-            self.trigger("cya_check_record_bi"),
-        )
-        older = {
-            "cya_deficiencies": "0013_empty_scope_closure",
-            "cya_checks": "0009_unable_check_chain_effects",
-        }
-        rollback_boundaries = {
-            ("cya_deficiencies", "0014_verification_events"),
-            ("cya_checks", "0010_verification_checks"),
-        }
-        target = [
-            leaf
-            for leaf in leaves
-            if not any(
-                boundary in executor.loader.graph.forwards_plan(leaf)
-                for boundary in rollback_boundaries
-            )
-        ]
-        target.extend((app, name) for app, name in older.items())
-        try:
-            executor.migrate(target)
-            self.assertNotIn("VERIFICATION_CLOSED", self.trigger("cya_deficiency_event_bi"))
-            self.assertNotIn("verification", self.trigger("cya_check_record_bi"))
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(
-                before,
-                (self.trigger("cya_deficiency_event_bi"), self.trigger("cya_check_record_bi")),
-            )
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
 
 
 class VerificationBase(DeficiencyCase):

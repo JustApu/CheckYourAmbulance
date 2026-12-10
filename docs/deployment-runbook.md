@@ -806,8 +806,9 @@ local/venv/bin/python manage.py recover_agency_administrator --agency <agency id
 It needs the agency's committed recovery, changes nothing in the agency and grants nothing. The
 event names the original actor, plus who repaired it and why. Running it again changes nothing.
 
-**Release step:** the agency migration `cya_authorization` 0007 lets the role-grant guard accept
-recovery receipts; apply it with the usual agency migrations. Reversing it restores 0006.
+**Release step:** none of its own. The role-grant guard that accepts recovery receipts is part of
+the agency schema (`cya_authorization` 0007 added it to the old chain; the reset migrations of
+[issue #501](https://github.com/JustApu/CheckYourAmbulance/issues/501) include it).
 
 ## Database setup and migrations
 
@@ -895,70 +896,66 @@ MariaDB DDL can leave partial changes on failure. Stop on a nonzero exit and
 inspect the migration record and schema; do not fake completion, blindly reverse
 or repeatedly restart. Rehearse the recovery on a copy first.
 
-Migration `cya_obligations.0011_routine_scope_indexes` ([issue #74](https://github.com/JustApu/CheckYourAmbulance/issues/74))
-only builds two secondary indexes, `obligation_vehicle_routine` and
-`projection_vehicle_routine`, and changes no data. In scratch rehearsals MariaDB
-10.11.18 and 11.8.6 accepted both builds as `ALGORITHM=INPLACE, LOCK=NONE`, so they
-do not copy the table or block writers; the instruction above to stop application
-traffic before schema changes still applies. Observed build times on the synthetic
-rehearsal tables (about 130,000 to 147,000 rows each, NFS-backed disk): 1 to 5 s
-when the table was recently read, and 15 to 19 s for the first build after a cold
-start. Expect the time to grow with row count and a busy disk, and record the actual
-time from the rehearsal on a copy. Reversal drops the two indexes (under 4 s in the
-same rehearsals) and changes no data.
+**Migrations reset (issue #501).** The migrations were reset to fresh initial migrations in
+[issue #501](https://github.com/JustApu/CheckYourAmbulance/issues/501) (owner decision,
+2026-12-08), before the first production agency database. Each app has an initial migration and
+a `database_rules` migration, 37 in all (`cya_checks` has two initial migrations). The rules
+migration recreates what the models cannot express: organization-pair keys and foreign keys,
+CHECK constraints, triggers in their firing order, and the routing database's default
+contact-ticket retention periods. A new database built from them has the same schema as one
+migrated to the end of the old chain of 199 migrations: the PR for #501 compared every table,
+column, index, foreign key, CHECK constraint and trigger (with its order and SQL mode) on MariaDB
+10.11, and found only the two differences below; CI and the test host build it on 11.8. Building a fresh agency database took
+161 to 163 s instead of 210 to 219 s (two runs each on a local disk, MariaDB 10.11, measured for
+#501). The notes
+on individual old migrations (their build times and rehearsals) are in the history before #501.
 
-Migrations `cya_obligations.0012_pin_late_window` and `0013_late_window_no_default`
-([issue #80](https://github.com/JustApu/CheckYourAmbulance/issues/80), SPEC 1.31.0) add
-`late_seconds` and a stored generated `late_limit_at` to `obligation` and
-`odometer_obligation`, plus a late-linking index. Existing rows take 12 hours through a
-temporary database default, which 0013 removes; no row is updated, and the append-only
-triggers are unchanged. Adding the stored generated column rebuilds the table. In
-owner-approved rehearsals on disposable copies of the synthetic 129,000-obligation set
-(NFS-backed disk):
+**Moving a database from before the reset.** Every database created before the reset (the
+routing database, each agency database, the synthetic test agency, rehearsal databases, and any
+database restored from a backup taken before the reset) records the old migrations. The reset
+release's `migrate` moves such a record itself: when a database records every one of the 199 old
+migrations, `migrate` replaces those rows of `django_migrations` with the reset migrations, in one
+transaction, prints `replaced the record of the 199 migrations before the reset`, and then has
+nothing to apply. It changes no schema and no data. `migrate --plan` and `migrate --check` only
+say that it would. So the usual commands move each database as they reach it:
 
-| | MariaDB 10.11.18 | MariaDB 11.8.6 |
-|---|---|---|
-| 0012 | 74 s | 49 s |
-| 0013 | 3 s | 3 s |
-| Longest write wait during 0012 | about 32 s | about 0.1 s |
-| Reversal to 0011 (drops the columns, index and checks; no data change) | 7 s | 6 s |
+1. **First, finish the old chain.** With the last release before the reset (main at `723aa1a` or
+   a later commit before #501 merged), run `migrate --database routing` and `migrate_agencies`
+   as usual, so every database records all 199 migrations. A release older than that lacks the
+   last ones (for example the zone-change and provisioning tables): skip this step and the reset
+   release's `migrate` refuses the database.
+2. **Then deploy the reset release** and run, as the schema owner, `migrate --database routing`,
+   then `migrate_agencies`. Each agency's `migrate` moves its record, and lowering the fence
+   records the reset migrations in its routing row, so the agency is current (TEN-11). Then run
+   the usual checks: `migrate --database routing --check`, `verify_audit_schema`,
+   `for_agencies --all-agencies --include-suspended -- verify_audit_schema`, and the runtime
+   checks.
 
-Keep application traffic stopped for this migration, as for every schema change; on 10.11
-writers to `obligation` wait for most of the rebuild. Expect the time to grow with row count
-and disk load, and record the actual figures from a rehearsal on a copy. After it, the
-existing `obligation_projection` rows still hold facts version 1: current readers treat them
-as a missing cache and replay, which is correct but slower, until the projection is rebuilt
-(next section).
+A database whose record stops earlier in the old chain, or holds a migration in neither list, is
+refused (`records 150 of the 199 migrations before the reset ...; the first missing is ...`) and
+left unchanged; for an agency, its fence stays on, as for any failed migration. Migrate it to the
+end of the old chain with the last release before the reset, then run the reset release's
+`migrate` again. A backup taken before the reset is restored the same way: restore it, finish
+its old chain if needed, then `for_agencies --agency <id> -- migrate` with the reset release.
 
-Migration `cya_obligations.0014_projection_facts_digest` ([issue #99](https://github.com/JustApu/CheckYourAmbulance/issues/99))
-adds a stored generated `facts_digest` column (`SHA2(facts, 256)`) to the disposable
-`obligation_projection`, so current reads stop hashing every row on each read. MariaDB
-computes it for existing rows while adding the column, which rebuilds that table; no other
-table or data changes. In the Rocky rehearsal on MariaDB 10.11.18 with 160,500 projection
-rows (NFS-backed disk): apply 33 s (27–30 s without command start-up), reversal to 0013 4 s,
-reapply 27 s; every row's digest matched `SHA2(facts, 256)`. It was not rehearsed at that
-scale on 11.8; CI applied and reversed it on both versions while both were supported, and does so on 11.8 now. Keep traffic stopped as for
-every schema change. No projection rebuild is needed afterwards.
+**Differences from a new database.** A moved database keeps two harmless differences, both left
+by the old chain's workarounds for changing existing tables:
+- `kit_definition.presence_item_id` is nullable, with the CHECK
+  `cya_kit_definition_presence_item_set` requiring a value; a new database declares it `NOT NULL`
+  and has the same CHECK.
+- `session_event.actor_user_id`'s single-column foreign key is named
+  `cya_session_event_actor_user_fk`; a new database has Django's name for it. Both reference
+  `user (id)`, and both tables also have the organization-pair key.
 
-Migration `cya_checks.0024_link_drop_single_column_fks` ([issue #278](https://github.com/JustApu/CheckYourAmbulance/issues/278),
-option B pilot) drops `check_obligation_link`'s four single-column foreign keys and their
-indexes (`command_id`, `actor_user_id`, `obligation_id`, `shared_rule_id`). Each column
-stays enforced by its organization-pair foreign key and indexed by its
-`(organization_id, column)` index. It changes no rows: dropping a foreign key and an index
-does not copy the table. It checks the whole expected shape first (one single-column key per
-column, referencing the expected table, and one single-column index) and refuses any other
-schema before dropping anything. It then drops all eight in one `ALTER TABLE`, so a failure
-leaves the schema unchanged and the migration can be run again. Reversal re-creates the four keys and indexes, which reads the
-whole table to build each index and check each key. In the Ubuntu rehearsal on MariaDB
-11.8.6 with about 114,600 links (a copy of the synthetic rehearsal data on a local disk; measured
-when the keys and the indexes were dropped in two statements):
-apply 9.6 s (4.9 s when repeated), reversal to 0023 22.3 s; the table went from 13 indexes
-to 9 and its index size from 186.9 MB to 139.5 MB, with data unchanged at 31.6 MB. It was
-not rehearsed at that scale on 10.11, which is no longer supported; CI builds the schema with it on 11.8 and
-`test_link_reference_keys` reverses and reapplies it on an empty table. Keep
-traffic stopped as for every schema change, and record the times from a rehearsal on a copy.
-`cya_checks.0025` and `cya_core.0007` change only the ID defaults of the rows a check save
-writes (time-ordered version 7 UUIDs) and run no SQL.
+**Rebuilding instead.** All current data is test data (owner, 2026-11-23), so a test database
+may instead be dropped and created again (`provision_agency`, `copy_synthetic_database`). Moving
+or rebuilding the test VMs' databases needs the owner's go-ahead, like every deploy there.
+
+**No rollback by code alone.** Once a database's record is moved, a release from before the reset
+refuses it: that release's code expects the old migrations, so every agency is behind (503) and
+its `migrate` would try to create tables that exist. To go back, restore the backup taken before
+the move (or rebuild), then deploy the earlier release. Take a backup of every database before
+step 2.
 
 After the DBA creates the runtime accounts, preview grants, inspect the target
 and apply using the actual account name and account host. These synthetic
@@ -1525,6 +1522,16 @@ Other migrations need their own check before release.
 
 **Running the previous release on the new schema.** Reverting code without reversing the schema is the normal rollback. The release notes must say whether the previous release runs on the new schema. For the [PR #330](https://github.com/JustApu/CheckYourAmbulance/pull/330) migrations (`cya_checks 0024`, `0025`, `cya_core 0007`), the previous release `34ba743` was checked on the new schema (2026-11-30, throwaway database on MariaDB 10.11): `check`, `migrate --check` and `verify_audit_schema` were clean, and its check-save and obligation-link tests passed (64 tests).
 
+**Release steps and the migrations reset.** The release steps below were written for the old
+migration chain, and the migration numbers they name are that chain's (for example
+`cya_routing 0019`). Since the reset ([issue #501](https://github.com/JustApu/CheckYourAmbulance/issues/501)),
+those tables, triggers and seeds are built by the reset migrations, and a database from before
+the reset moves to them as described in [Database setup and migrations](#database-setup-and-migrations).
+Each step's other actions (runtime grants, timers, settings, commands such as
+`record_agency_zone`) still apply to a host that had not had that release: carry them out at
+the deploy that moves it. A step's rollback note (a migration that refuses to reverse) describes
+the old chain; after the reset, going back to an earlier release means restoring the databases.
+
 **Release step: vehicle activity baseline** ([issue #130](https://github.com/JustApu/CheckYourAmbulance/issues/130) part 2). The release that adds `vehicle_activity_event` needs one extra step, run before traffic reopens:
 1. Apply the migration plan and install the runtime grants as usual (each agency's through `for_agencies`, see [Database setup and migrations](#database-setup-and-migrations)).
 2. In the protected runtime environment, record each existing vehicle's current active flag as its activity baseline:
@@ -1691,7 +1698,10 @@ and post-deploy check 2) plans against the routing database, and a bare `verify_
 (step 3 and post-deploy check 1) checks only the routing database, not the agencies. To upgrade a current
 release, use the commands in [Database setup and migrations](#database-setup-and-migrations):
 `migrate --database routing`, then `migrate_agencies`, then
-`for_agencies --all-agencies --include-suspended -- verify_audit_schema`.
+`for_agencies --all-agencies --include-suspended -- verify_audit_schema`. The migrations it
+names, and its reversal steps, are those of the old chain, which the reset of
+[issue #501](https://github.com/JustApu/CheckYourAmbulance/issues/501) replaced: no database can
+now be upgraded or reversed through them.
 
 ### Before the window
 

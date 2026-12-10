@@ -35,7 +35,7 @@ class SchemaBehindTests(SimpleTestCase):
 
     def test_the_code_migrations_come_from_the_files(self):
         code = schema.code_migrations()
-        self.assertIn(("cya_routing", "0004_agency_applied_migrations"), code)
+        self.assertIn(("cya_routing", "0002_database_rules"), code)
         self.assertIn(("cya_accounts", "0001_initial"), code)
 
     def test_a_record_with_every_code_migration_is_current(self):
@@ -182,9 +182,7 @@ class SchemaRecordTests(OtherAgencyDatabase, TransactionTestCase):
 
     def test_a_record_lacking_a_code_migration_is_refused(self):
         record = self.full_record()
-        self.record(
-            [pair for pair in record if pair != ["cya_routing", "0004_agency_applied_migrations"]]
-        )
+        self.record([pair for pair in record if pair != ["cya_routing", "0002_database_rules"]])
         self.assert_refused()
         self.record(record[:-1])
         self.assert_refused()

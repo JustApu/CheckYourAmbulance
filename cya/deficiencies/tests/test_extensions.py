@@ -711,18 +711,6 @@ class ExtensionGuardTests(ExtensionCase):
         with transaction.atomic():
             self.event(actor_user=self.supply, actor_roles_at_time=["SUPPLY_OFFICER"])
 
-    def test_the_migration_cannot_be_reversed_while_extension_events_exist(self):
-        from importlib import import_module
-        from types import SimpleNamespace
-
-        migration = import_module("cya.deficiencies.migrations.0008_deadline_extensions")
-        editor = SimpleNamespace(connection=connection)
-        migration._reverse_guard(None, editor)  # nothing to lose yet
-        with transaction.atomic():
-            self.event()
-        with self.assertRaises(RuntimeError):
-            migration._reverse_guard(None, editor)
-
     def test_the_new_columns_belong_to_decisions_alone(self):
         with transaction.atomic():
             request = self.event()

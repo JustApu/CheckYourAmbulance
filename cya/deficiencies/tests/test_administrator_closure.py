@@ -2,8 +2,6 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from importlib import import_module
-from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
@@ -146,14 +144,6 @@ class AdministratorClosureTests(LifecycleCase):
         event = DeficiencyEvent.objects.get(pk=result.body["event_id"])
         self.assertEqual(event.event_type, "EMPTY_SCOPE_CLOSED")
         self.assertEqual(event.actor_user_id, self.admin.pk)
-
-    def test_migration_refuses_reversal_after_an_empty_scope_closure(self):
-        with mock.patch("cya.deficiencies.service.correction_scope", return_value=[]):
-            self.close_empty()
-        migration = import_module("cya.deficiencies.migrations.0013_empty_scope_closure")
-        editor = SimpleNamespace(connection=connection)
-        with self.assertRaisesRegex(RuntimeError, "cannot reverse empty-scope closure"):
-            migration.refuse_reverse_with_data(None, editor)
 
     def test_operation_replay_returns_original_close_event(self):
         operation_id = str(uuid4())

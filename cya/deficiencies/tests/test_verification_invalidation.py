@@ -5,9 +5,8 @@ from threading import Barrier
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, close_old_connections, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import SimpleTestCase, TransactionTestCase, tag
+from django.db import DatabaseError, close_old_connections, transaction
+from django.test import SimpleTestCase
 
 from cya.checklists.models import Compartment
 from cya.checks.commands import CheckError, correct_check, invalidate_chain
@@ -487,36 +486,3 @@ class DatabaseGuardTests(ReopenBase):
             self.assertEqual(self.status(deficiency_id), "CLOSED_VERIFIED")
         self.invalidate(check_id)  # untampered, the same reopening is accepted
         self.assertEqual(self.status(deficiency_id), "OPEN")
-
-
-@tag("migration_rollback")
-class MigrationTests(TransactionTestCase):
-    def trigger(self):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='cya_deficiency_event_bi'"
-            )
-            row = cursor.fetchone()
-        self.assertIsNotNone(row)
-        return row[0]
-
-    def test_reversal_restores_the_previous_trigger_and_forward_reinstalls_the_guard(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        before = self.trigger()
-        self.assertIn("VERIFICATION_REOPENED", before)
-        rollback_boundary = ("cya_deficiencies", "0015_verification_reopen")
-        target = [
-            leaf
-            for leaf in leaves
-            if rollback_boundary not in executor.loader.graph.forwards_plan(leaf)
-        ]
-        target.append(("cya_deficiencies", "0014_verification_events"))
-        try:
-            executor.migrate(target)
-            self.assertNotIn("VERIFICATION_REOPENED", self.trigger())
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(before, self.trigger())
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
