@@ -19,7 +19,7 @@ from django.utils import timezone
 from cya.authorization.commands import change_role
 from cya.checklists.tests.support import ids
 from cya.checks.commands import record_check
-from cya.inspections.paper_views import RESOLUTION_NOTES
+from cya.inspections.paper_views import RESOLUTION_NOTES, banner_context, paper_config
 from cya.paper.commands import record_paper_entry_batch
 from cya.paper.invalidation import invalidate_paper_entry_batch
 from cya.paper.tests.support import ZONE, PaperCheckCase
@@ -345,6 +345,35 @@ class PaperBannerTimeTests(SimpleTestCase):
                     "vehicle": SimpleNamespace(pk=uuid4()),
                 },
             )
+
+    def summary(self, zone):
+        return {
+            "batch_id": str(uuid4()),
+            "performed_at": datetime(2026, 6, 2, 10, 15, tzinfo=UTC),
+            "performed_local_date": date(2026, 6, 2),
+            "performed_local_time": time(6, 15),
+            "performed_zone": zone,
+            "performed_resolution": "EXACT",
+            "invalidated": False,
+            "performers": [],
+            "has_records": False,
+        }
+
+    def test_a_sheet_written_in_an_earlier_zone_names_that_zone(self):
+        # TIME-5 "Records stay as they were" (#481): after a zone change, the time is shown as
+        # written, followed by the zone it was written in; in the current zone, as before.
+        summary = self.summary("America/New_York")
+        with timezone.override(ZoneInfo("America/Chicago")):
+            self.assertEqual(
+                banner_context(summary)["paper_written"], "2026-06-02 06:15 America/New_York"
+            )
+            self.assertEqual(
+                paper_config(summary)["performed_label"], "2026-06-02 06:15 America/New_York"
+            )
+        with timezone.override(ZoneInfo("America/New_York")):
+            self.assertEqual(banner_context(summary)["paper_written"], "2026-06-02 06:15")
+        page = self.banner("2026-06-02 06:15 America/New_York", summary["performed_at"], "EXACT")
+        self.assertIn("<dd>2026-06-02 06:15 America/New_York.</dd>", page)
 
     def test_an_exact_time_is_shown_once(self):
         page = self.banner("2026-06-02 06:15", datetime(2026, 6, 2, 10, 15, tzinfo=UTC), "EXACT")

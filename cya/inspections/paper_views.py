@@ -143,12 +143,19 @@ def paper_entry_new(request, vehicle_id):
     return render(request, "inspections/paper_entry_new.html", context)
 
 
-def _written(summary):
-    """The date and time as written on the sheet (in the batch's station zone)."""
-    return (
+def _written(summary, zone=None):
+    """The date and time as written on the sheet, followed by the zone it was written in when that
+    is not the agency's current zone (TIME-5 "Records stay as they were"; issue #481).
+
+    zone is the agency's current zone, by default the active station zone of the request."""
+    written = (
         f"{summary['performed_local_date'].isoformat()} "
         f"{summary['performed_local_time'].strftime('%H:%M')}"
     )
+    current = zone or timezone.get_current_timezone_name()
+    if summary["performed_zone"] and summary["performed_zone"] != current:
+        written += f" {summary['performed_zone']}"
+    return written
 
 
 def banner_context(summary):

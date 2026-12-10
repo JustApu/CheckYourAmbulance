@@ -597,7 +597,7 @@ class RoutingSchemaVerificationTests(RoutingAuditCase):
             ),
         ):
             call_command("verify_audit_schema", stdout=out)
-        self.assertIn("Verified the routing database: 19 append-only tables", out.getvalue())
+        self.assertIn("Verified the routing database: 20 append-only tables", out.getvalue())
 
     def test_verify_audit_schema_on_the_routing_database_fails_without_its_guards(self):
         with connections[ROUTING_ALIAS].cursor() as cursor:

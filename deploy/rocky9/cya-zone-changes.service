@@ -1,0 +1,26 @@
+[Unit]
+Description=Check Your Ambulance: apply agencies' due time-zone changes and send their notices (schema owner; SPEC 15.1.0 TIME-5, issue #481)
+After=mariadb.service
+# Skipped, not failed, on a release without the command (a rollback past issue #481).
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/apply_zone_changes.py
+
+[Service]
+# The unprivileged identity in the schema-owner role, as `cya-manage owner` runs a command: the
+# job writes the agency's schedule revisions and the routing zone-change records, which only the
+# schema owner may write. Oneshot, and the command holds a MariaDB named lock, so runs never
+# overlap (an operator's change_agency_zone takes the same lock). It exits non-zero, so this unit
+# fails and DEP-13 alerts, when a due change could not be applied, a fence is held for a zone
+# change that is not pending, or an Administrators' notice was not sent. The next run continues
+# where one stopped. A run may wait up to 15 minutes for an agency's lock, so the limit is long.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/owner.env
+TimeoutStartSec=60min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py apply_zone_changes

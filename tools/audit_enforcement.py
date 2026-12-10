@@ -50,6 +50,7 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_audit_undeliverable",
         "routing_agency_zone_change",
         "routing_agency_zone_change_end",
+        "routing_agency_zone_change_notice",
         "routing_provisioning_approval",
         "routing_provisioning_job_change",
     }

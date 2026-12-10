@@ -1,0 +1,11 @@
+[Unit]
+Description=Agency time-zone changes every five minutes
+
+[Timer]
+# Often, so a change is applied within minutes of its instant (TIME-5 "Later instants").
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

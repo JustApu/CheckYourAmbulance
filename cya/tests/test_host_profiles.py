@@ -4,8 +4,9 @@ deploy/ubuntu2604/nginx.conf is the deploy/rocky9 file with only the worker user
 dynamic-modules path changed for Ubuntu's package, so a change to one must reach the other.
 
 The recurring application jobs in deploy/rocky9 (both profiles install them) run as the
-unprivileged identity with the runtime environment, never two at once, from a timer, and
-are watched by the operations alerts (issues #6, #8, #222).
+unprivileged identity with the runtime environment (the zone-change job with the schema owner's,
+issue #481), never two at once, from a timer, and are watched by the operations alerts (issues #6,
+#8, #222).
 """
 
 import json
@@ -66,6 +67,9 @@ class RecurringJobUnitTests(SimpleTestCase):
         # schema-owner role (PrivilegedJobUnitTests), are not runtime jobs.
         if path.name not in ("cya.service", "cya-provisioning.service")
     )
+    # Jobs that write what only the schema owner may write: the same unprivileged identity, with
+    # the schema owner's environment, as `cya-manage owner` runs a command (issue #481).
+    OWNER_JOBS = {"cya-zone-changes.service"}
 
     def test_the_notification_jobs_are_present(self):
         names = {path.stem for path in self.JOBS}
@@ -80,7 +84,10 @@ class RecurringJobUnitTests(SimpleTestCase):
                 self.assertEqual(unit["Type"], ["oneshot"])
                 self.assertEqual(unit["User"], ["cya"])
                 self.assertEqual(unit["Group"], ["cya"])
-                self.assertEqual(unit["EnvironmentFile"], ["/etc/check-your-ambulance/runtime.env"])
+                environment = "owner" if path.name in self.OWNER_JOBS else "runtime"
+                self.assertEqual(
+                    unit["EnvironmentFile"], [f"/etc/check-your-ambulance/{environment}.env"]
+                )
                 self.assertEqual(unit["WorkingDirectory"], ["/srv/cya/current"])
                 self.assertEqual(len(unit["TimeoutStartSec"]), 1)
                 for setting in ("NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices"):
@@ -104,6 +111,18 @@ class RecurringJobUnitTests(SimpleTestCase):
         for path in self.JOBS:
             with self.subTest(path.name):
                 self.assertIn(path.name, config["jobs"])
+
+    def test_the_zone_change_job_runs_in_the_owner_role_often_and_only_with_its_command(self):
+        # SPEC 15.1.0 TIME-5 (#481): a later change is applied by this job once it is due.
+        self.assertEqual({path.name for path in self.JOBS} & self.OWNER_JOBS, self.OWNER_JOBS)
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-zone-changes.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            ["/srv/cya/current/cya/routing/management/commands/apply_zone_changes.py"],
+        )
+        self.assertTrue(unit["ExecStart"][0].endswith(" manage.py apply_zone_changes"))
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-zone-changes.timer")
+        self.assertEqual(timer["OnCalendar"], ["*:0/5"])
 
     def test_the_check_due_job_is_skipped_on_a_release_without_the_command(self):
         unit = unit_settings(DEPLOY / "rocky9" / "cya-notify-check-due.service")

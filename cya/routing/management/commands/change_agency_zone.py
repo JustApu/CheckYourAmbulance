@@ -11,6 +11,10 @@ now is applied at once: the agency is unavailable to its users for those minutes
 maintenance fence. A change effective later (an ISO 8601 instant with a UTC offset) is applied by
 apply_zone_changes once it is due, and until its fence is raised --cancel cancels it. Every step
 is recorded in the routing audit log and copied to the agency's own audit log.
+
+Recording or cancelling a change emails the agency's Administrators (cya.routing.zone_notices).
+A notice that could not be sent to everyone is reported on standard error and does not make the
+command fail; apply_zone_changes retries it.
 """
 
 from datetime import datetime
@@ -18,7 +22,8 @@ from datetime import datetime
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from cya.routing import zone_changes
+from cya.routing import zone_changes, zone_notices
+from cya.routing.models import AgencyZoneChangeNotice
 
 
 def _instant(text):
@@ -64,6 +69,7 @@ class Command(BaseCommand):
                     f"agency {agency}: zone change {change.operation_id} to {change.new_zone} "
                     "cancelled"
                 )
+                self._notify(change, AgencyZoneChangeNotice.CANCELLED)
                 return
             if not zone or not effective_at:
                 raise CommandError("--zone and --effective-at are required")
@@ -80,10 +86,27 @@ class Command(BaseCommand):
             f"agency {agency}: zone change {change.operation_id} from {change.old_zone} to "
             f"{change.new_zone}, effective {change.effective_at.isoformat()}, recorded pending"
         )
+        # Before applying: the notice reads the Administrators while the agency is unfenced.
+        self._notify(change, AgencyZoneChangeNotice.RECORDED)
         if when is not None:
             self.stdout.write("apply_zone_changes applies it once it is due")
             return
         self._apply_now(change)
+
+    def _notify(self, change, event):
+        """Email the agency's Administrators (TIME-5 "Notice"). A failure is reported and blocks
+        nothing: apply_zone_changes retries the notice, and alerts while it is not sent."""
+        try:
+            with zone_changes.job_lock():
+                problems = zone_notices.send_notice(change, event)
+        except zone_changes.ZoneJobBusy:
+            problems = ["the notice was not sent now (a zone-change run is in progress)"]
+        except Exception as error:
+            problems = [f"the notice failed ({type(error).__name__})"]
+        if not problems:
+            self.stdout.write(f"{event.lower()} notice sent to the agency's Administrators")
+        for line in problems:
+            self.stderr.write(f"{line}; apply_zone_changes retries it")
 
     def _apply_now(self, change):
         label = f"change_agency_zone by {zone_changes.who()}"
