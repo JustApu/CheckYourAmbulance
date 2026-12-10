@@ -27,6 +27,7 @@ Read `AGENTS.md` at the start of each task and after updating your checkout. Use
 - Read engineering standards before writing, reviewing, debugging, or modifying code or automation, or conducting a documentation audit (including documentation-only changes).
 - Read the CI routing record before changing lane selection, browser-smoke coverage, or test-host validation policy.
 - Read the non-normative deployment runbook before planning or performing host deployment, hardening or its server rehearsal; its draft status and pending checks do not authorize deployment.
+- Read the non-normative [production release plan](docs/production-release-plan.md) before planning, preparing or performing the first production release, its rollback or the go-live; it authorizes no deployment.
 - Read the non-normative [routing concurrency summary](docs/routing-concurrency.md) before changing or reviewing `cya/routing/middleware.py`, `cya/routing/schema.py`, `cya/routing/troubleshoot_read.py` or `cya/view_as/` (request leases, the agency lock, the fence and the `SelectionChanged` retry); SPEC.md §17.9 wins where they differ.
 - Read the non-normative [crew inspection UI guide](docs/crew-inspection-ui.md) before changing or reviewing crew inspection/checklist screens, especially save announcements, focus behavior, dialogs, or screen-reader behavior.
 - Read the non-normative model-efficiency guide when tier examples, escalation guidance, or provider mappings are needed. The mandatory tier rules below suffice for routine choices.
@@ -49,6 +50,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `6997dcbc50abe29531b04df6f94ac5e08292e4e0` | Non-normative |
 | [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `3df247a2c58db972c974980ba78a3bb719494abf` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `510d1f06ffe7acbf08ad5c3fdc303dd8e56dbeab` | Non-normative |
+| [/docs/production-release-plan.md](docs/production-release-plan.md) | `683504a6b388b62cb6a74050f313328dfccba156` | Non-normative |
 
 ## Model and reasoning efficiency
 
