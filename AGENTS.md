@@ -27,6 +27,7 @@ Read `AGENTS.md` at the start of each task and after updating your checkout. Use
 - Read engineering standards before writing, reviewing, debugging, or modifying code or automation, or conducting a documentation audit (including documentation-only changes).
 - Read the CI routing record before changing lane selection, browser-smoke coverage, or test-host validation policy.
 - Read the non-normative deployment runbook before planning or performing host deployment, hardening or its server rehearsal; its draft status and pending checks do not authorize deployment.
+- Read the non-normative [production release plan](docs/production-release-plan.md) before planning, preparing or performing the first production release, its rollback or the go-live; it authorizes no deployment.
 - Read the non-normative [crew inspection UI guide](docs/crew-inspection-ui.md) before changing or reviewing crew inspection/checklist screens, especially save announcements, focus behavior, dialogs, or screen-reader behavior.
 - Read the non-normative model-efficiency guide when tier examples, escalation guidance, or provider mappings are needed. The mandatory tier rules below suffice for routine choices.
 - `CONTRIBUTING.md` is a non-normative entry point; agents that have read this file and the applicable procedures need not read it too.
@@ -47,6 +48,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `b40981dfd8ae2c59893c8d64018ac91c2ed39ec4` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `6997dcbc50abe29531b04df6f94ac5e08292e4e0` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `510d1f06ffe7acbf08ad5c3fdc303dd8e56dbeab` | Non-normative |
+| [/docs/production-release-plan.md](docs/production-release-plan.md) | `a968bf3f25715c53bd2e562aaf4c8c54ce31fb09` | Non-normative |
 
 ## Model and reasoning efficiency
 
