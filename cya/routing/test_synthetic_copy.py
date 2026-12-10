@@ -425,6 +425,18 @@ class SyntheticCopyTests(TransactionTestCase):
         with self.assertRaisesRegex(synthetic_copy.CopyRefused, "exactly one organization"):
             synthetic_copy.copy(self.request())
         self.sql(f"DELETE FROM `{self.source}`.`organization` WHERE name = 'Second'")
+        # A source last migrated part way along the chain before the reset (issue #501): its
+        # copy's migrate would refuse it, so the copy is refused before anything is written.
+        self.sql(
+            f"INSERT INTO `{self.source}`.`django_migrations` (app, name, applied) "
+            "VALUES ('cya_routing', '0021_zone_change_notice', NOW())"
+        )
+        with self.assertRaisesRegex(synthetic_copy.CopyRefused, "part of the migrations"):
+            synthetic_copy.check_ready(self.request())
+        self.sql(
+            f"DELETE FROM `{self.source}`.`django_migrations` "
+            "WHERE name = '0021_zone_change_notice'"
+        )
         self.assert_nothing_left(before, old_grants)
 
     def test_the_command_reports_a_refusal_without_details(self):

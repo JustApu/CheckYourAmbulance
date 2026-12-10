@@ -344,44 +344,58 @@ RESET_PAIRS = _pairs(RESET)
 OLD_ONLY = OLD_PAIRS - RESET_PAIRS
 
 
+def refusal(database, applied):
+    """Why a database recording these migrations cannot be moved, or None when it can (or has
+    nothing to move). `applied` is a set of (app, name) pairs; `database` names it in the text.
+    """
+    if not applied & OLD_ONLY:
+        return None
+    missing = sorted(OLD_PAIRS - applied)
+    if missing:
+        app, name = missing[0]
+        return (
+            f"{database} records {len(applied & OLD_PAIRS)} of the {len(OLD_PAIRS)} migrations "
+            f"before the reset (issue #501); the first missing is {app} {name}. Migrate it to the "
+            "end of the old chain with the last release before the reset, then run this "
+            "release's migrate again."
+        )
+    unexpected = sorted(applied - OLD_PAIRS)
+    if unexpected:
+        app, name = unexpected[0]
+        return (
+            f"{database} records the migrations before the reset (issue #501) and also "
+            f"{len(unexpected)} other(s), first {app} {name}; its record was not changed. "
+            "Find out how they were recorded before migrating it again."
+        )
+    return None
+
+
 def switch_record(connection, *, dry_run=False):
     """Replace a complete old-chain record with the reset migrations'; return what was done.
 
     Returns None when the database records nothing of the old chain beyond the initial
     migrations (a new database, or one already switched). Raises CommandError, changing nothing,
-    when the record holds only part of the old chain or a migration in neither list.
+    when the record holds only part of the old chain or a migration in neither list. The record
+    is read again under a row lock inside the transaction, so two runs at once cannot both
+    write it.
     """
     recorder = MigrationRecorder(connection)
     if not recorder.has_table():
         return None
-    applied = set(recorder.applied_migrations())
-    old = applied & OLD_PAIRS
-    if not applied & OLD_ONLY:
-        return None
     database = connection.settings_dict["NAME"]
-    missing = sorted(OLD_PAIRS - applied)
-    if missing:
-        app, name = missing[0]
-        raise CommandError(
-            f"{database} records {len(old)} of the {len(OLD_PAIRS)} migrations before the reset "
-            f"(issue #501); the first missing is {app} {name}. Migrate it to the end of the old "
-            "chain with the last release before the reset, then run this release's migrate again."
-        )
-    unexpected = sorted(applied - OLD_PAIRS)
-    if unexpected:
-        app, name = unexpected[0]
-        raise CommandError(
-            f"{database} records the migrations before the reset (issue #501) and also "
-            f"{len(unexpected)} other(s), first {app} {name}; its record was not changed. "
-            "Find out how they were recorded before migrating it again."
-        )
-    if dry_run:
-        return (
-            f"{database} records the {len(OLD_PAIRS)} migrations before the reset (issue #501); "
-            f"migrate will replace them with the {len(RESET_PAIRS)} reset migrations and change "
-            "no schema."
-        )
     with transaction.atomic(using=connection.alias):
+        applied = set(recorder.migration_qs.select_for_update().values_list("app", "name"))
+        if not applied & OLD_ONLY:
+            return None
+        problem = refusal(database, applied)
+        if problem:
+            raise CommandError(problem)
+        if dry_run:
+            return (
+                f"{database} records the {len(OLD_PAIRS)} migrations before the reset "
+                f"(issue #501); migrate will replace them with the {len(RESET_PAIRS)} reset "
+                "migrations and change no schema."
+            )
         for app, name in sorted(OLD_ONLY):
             recorder.migration_qs.filter(app=app, name=name).delete()
         for app, name in sorted(RESET_PAIRS - applied):

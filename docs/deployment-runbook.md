@@ -916,12 +916,14 @@ database restored from a backup taken before the reset) records the old migratio
 release's `migrate` moves such a record itself: when a database records every one of the 199 old
 migrations, `migrate` replaces those rows of `django_migrations` with the reset migrations, in one
 transaction, prints `replaced the record of the 199 migrations before the reset`, and then has
-nothing to apply. It changes no schema and no data. `migrate --plan` and `migrate --check` only
-say that it would. So the usual commands move each database as they reach it:
+nothing to apply. It changes no schema and no data. Before the move, `migrate --plan` prints that
+it would move the record and plans nothing else, and `migrate --check` prints the same and exits 1;
+after it, both report nothing to apply. So the usual commands move each database as they reach it:
 
-1. **First, finish the old chain.** With the last release before the reset (main at `723aa1a` or
-   a later commit before #501 merged), run `migrate --database routing` and `migrate_agencies`
-   as usual, so every database records all 199 migrations. A release older than that lacks the
+1. **First, finish the old chain.** With the last release before the reset (main at `723aa1a`;
+   migrations were frozen from then until #501 merged, so a later main commit before it records
+   the same 199), run `migrate --database routing` and `migrate_agencies` as usual, so every
+   database records all 199 migrations. A release older than that lacks the
    last ones (for example the zone-change and provisioning tables): skip this step and the reset
    release's `migrate` refuses the database.
 2. **Then deploy the reset release** and run, as the schema owner, `migrate --database routing`,
@@ -936,7 +938,19 @@ refused (`records 150 of the 199 migrations before the reset ...; the first miss
 left unchanged; for an agency, its fence stays on, as for any failed migration. Migrate it to the
 end of the old chain with the last release before the reset, then run the reset release's
 `migrate` again. A backup taken before the reset is restored the same way: restore it, finish
-its old chain if needed, then `for_agencies --agency <id> -- migrate` with the reset release.
+its old chain if needed, then release it as for any restore, with the reset release:
+`agency_maintenance --agency <id> --restore-done`, then `for_agencies --agency <id> -- migrate`
+(which moves the record), then `deliver_routing_audit --reconcile-agency <id>`, then
+`agency_maintenance --agency <id> --off`.
+
+**The synthetic source database.** `copy_synthetic_database` migrates each copy it makes (step
+5), and its source (`cya`) is never migrated itself, so its record stays where the release that
+last wrote it left it, part way along the old chain. From the reset release on, the copy refuses
+such a source in step 1, before writing anything (`the source records only part of the
+migrations before the reset`). A synthetic test agency copied before the reset is an agency
+database like any other and moves in step 2. To make a new copy after the reset, the source must
+first record the whole old chain; otherwise copy it with the last release before the reset, then
+deploy the reset release.
 
 **Differences from a new database.** A moved database keeps two harmless differences, both left
 by the old chain's workarounds for changing existing tables:
@@ -947,8 +961,9 @@ by the old chain's workarounds for changing existing tables:
   `cya_session_event_actor_user_fk`; a new database has Django's name for it. Both reference
   `user (id)`, and both tables also have the organization-pair key.
 
-**Rebuilding instead.** All current data is test data (owner, 2026-11-23), so a test database
-may instead be dropped and created again (`provision_agency`, `copy_synthetic_database`). Moving
+**Rebuilding instead.** All current data is test data (owner, 2026-11-23), so a test agency
+database may instead be dropped and created again with `provision_agency` (a synthetic copy only
+as described above). Moving
 or rebuilding the test VMs' databases needs the owner's go-ahead, like every deploy there.
 
 **No rollback by code alone.** Once a database's record is moved, a release from before the reset
