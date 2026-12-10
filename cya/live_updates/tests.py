@@ -407,12 +407,9 @@ class SocketReauthorizationTests(ChecklistCase):
         return {SESSION_USER_KEY: str(user.pk), SESSION_AUTH_TIME_KEY: int(time.time())}
 
     @override_settings(ALLOWED_HOSTS=["example.test"], CYA_LIVE_AUTH_RECHECK_SECONDS=0.2)
-    def assert_socket_rechecks_to_close(self, mutate, *, code=4403, auth_time=None):
+    def assert_socket_rechecks_to_close(self, mutate, *, code=4403):
         store = SessionStore()
-        session = self.session(self.crew)
-        if auth_time is not None:
-            session[SESSION_AUTH_TIME_KEY] = auth_time
-        store.update(session)
+        store.update(self.session(self.crew))
         store.save()
 
         async def exercise():
@@ -471,8 +468,18 @@ class SocketReauthorizationTests(ChecklistCase):
 
     @override_settings(CYA_SESSION_MAX_AGE=300)
     def test_session_expiry_closes_connected_socket(self):
-        expiring_auth_time = int(time.time()) - 299
-        self.assert_socket_rechecks_to_close(lambda: None, auth_time=expiring_auth_time)
+        # The session's age is read from the clock in cya.live_updates.auth. The session starts
+        # fresh, with its full maximum age left however slow the runner is, and that clock jumps
+        # past the maximum age only once the socket is connected and ready: the expiry is
+        # driven, not raced against the wall clock (#503).
+        clock = SimpleNamespace(offset=0)
+        clock.time = lambda: time.time() + clock.offset
+
+        def expire_session():
+            clock.offset = settings.CYA_SESSION_MAX_AGE + 1
+
+        with patch("cya.live_updates.auth.time", clock):
+            self.assert_socket_rechecks_to_close(expire_session)
 
     def test_authorization_check_exception_closes_with_internal_error(self):
         with patch(
