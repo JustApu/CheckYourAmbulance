@@ -83,20 +83,22 @@ class StubTransport:
         StubTransport.sent.append({"to": address, "subject": subject, "body": body})
 
 
-@override_settings(
+JOB_SETTINGS = override_settings(
     CYA_MAIL_RELAY_KEY=KEY,
     CYA_MAIL_RELAY_TRANSPORT=STUB,
     CYA_BACKUP_BUCKET_ID=BUCKET_ID,
     CYA_BACKUP_STORE_PREFIX=STORE_PREFIX,
 )
-class JobCase(RoutingAuditCleanup, TransactionTestCase):
-    databases = {"default", ROUTING_ALIAS}
 
-    def setUp(self):
+
+class JobEnvironment:
+    """Mixin: what the offboarding job needs to run in a test (a stub relay, a stub uploader and a
+    backup-state directory). The class also needs JOB_SETTINGS. Shared with the lifecycle
+    scenario (test_lifecycle_scenario, issue #500), which starts its offboarding later."""
+
+    def set_up_job_environment(self):
         StubTransport.sent = []
         StubTransport.fail = {}
-        self.admin = make_admin()
-        self.agency = make_agency()
         ServerRelay.objects.using(ROUTING_ALIAS).create(
             id=1,
             host="smtp-relay.example.test",
@@ -110,15 +112,6 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
             deputy_addresses=[],
             revision=1,
         )
-        self.started = timezone.now().replace(microsecond=0) - timedelta(days=100)
-        self.row = offboarding.start_offboarding(
-            str(self.agency.pk),
-            actor_id=str(self.admin.pk),
-            operation_id=new_id(),
-            reason=REASON,
-            now=self.started,
-        )
-        self.due = self.row.drop_due_at
         patcher = mock.patch.object(
             offboarding_jobs, "agency_administrator_addresses", return_value=AGENCY_ADMINS
         )
@@ -191,6 +184,27 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
         """Every warning, the 1-day one exactly 24 hours before the due instant."""
         self.run_job(self.due - DAY)
         self.assertEqual(self.warnings(), [1, 7, 14, 30])
+
+
+@JOB_SETTINGS
+class JobCase(JobEnvironment, RoutingAuditCleanup, TransactionTestCase):
+    """An agency whose offboarding started 100 days ago: its drop is due."""
+
+    databases = {"default", ROUTING_ALIAS}
+
+    def setUp(self):
+        self.admin = make_admin()
+        self.agency = make_agency()
+        self.set_up_job_environment()
+        self.started = timezone.now().replace(microsecond=0) - timedelta(days=100)
+        self.row = offboarding.start_offboarding(
+            str(self.agency.pk),
+            actor_id=str(self.admin.pk),
+            operation_id=new_id(),
+            reason=REASON,
+            now=self.started,
+        )
+        self.due = self.row.drop_due_at
 
 
 class WarningTests(JobCase):
