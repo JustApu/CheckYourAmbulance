@@ -23,6 +23,9 @@ from cya.routing.migration_reset import (
 )
 
 RULES_PAIRS = frozenset(pair for pair in RESET_PAIRS if "database_rules" in pair[1])
+# Migrations added after the reset (the first: cya_routing 0003, issue #506). A moved record
+# lists only the reset migrations, so migrate then applies these normally.
+LATER_PAIRS = frozenset(schema.code_migrations() - RESET_PAIRS)
 
 
 def recorded(on=connection):
@@ -118,6 +121,9 @@ class SwitchRecordTests(TestCase):
         record_exactly(OLD_PAIRS)
         self.assertTrue(schema.schema_behind(frozenset(recorded())))
         switch_record(connection)
+        # Behind only by the migrations added after the reset, which migrate applies next.
+        self.assertEqual(schema.schema_behind(frozenset(recorded())), bool(LATER_PAIRS))
+        record_exactly(recorded() | LATER_PAIRS)
         self.assertFalse(schema.schema_behind(frozenset(recorded())))
 
 
@@ -147,11 +153,15 @@ class MigrateCommandTests(TestCase):
         self.assertEqual(caught.exception.code, 1)
         self.assertEqual(recorded(self.routing), OLD_PAIRS)
 
-    def test_plan_after_the_move_has_nothing_to_apply(self):
+    def test_plan_after_the_move_applies_only_the_later_migrations(self):
         switch_record(self.routing)
         out = self.migrate(plan=True)
         self.assertNotIn("migrate will replace", out)
-        self.assertIn("No planned migration operations", out)
+        planned = {line.strip() for line in out.splitlines() if line.startswith("cya_")}
+        self.assertEqual(planned, {f"{app}.{name}" for app, name in LATER_PAIRS})
+        # Once those are applied, nothing is left.
+        record_exactly(recorded(self.routing) | LATER_PAIRS, on=self.routing)
+        self.assertIn("No planned migration operations", self.migrate(plan=True))
         self.migrate(check_unapplied=True)  # exits 0: nothing to apply
 
     def test_a_refused_record_stops_migrate_before_django_plans(self):
@@ -165,10 +175,16 @@ class ReverseGuardTests(TestCase):
 
     databases = {"default", "routing"}
 
-    def test_every_app_ends_with_its_rules_migration_and_that_ends_with_the_guard(self):
+    def test_every_app_migrates_through_its_rules_migration_and_that_ends_with_the_guard(self):
         loader = MigrationLoader(None, ignore_no_migrations=True)
         leaves = {pair for pair in loader.graph.leaf_nodes() if pair[0].startswith("cya_")}
-        self.assertEqual(leaves, RULES_PAIRS)
+        self.assertEqual({app for app, _ in leaves}, {app for app, _ in RULES_PAIRS})
+        # A migration added after the reset (the first: cya_routing 0003, issue #506) comes
+        # after its app's rules migration, never beside it.
+        for leaf in sorted(leaves):
+            (rules,) = [pair for pair in RULES_PAIRS if pair[0] == leaf[0]]
+            with self.subTest(leaf=leaf):
+                self.assertIn(rules, loader.graph.forwards_plan(leaf))
         for pair in sorted(RULES_PAIRS):
             last = loader.graph.nodes[pair].operations[-1]
             with self.subTest(pair):

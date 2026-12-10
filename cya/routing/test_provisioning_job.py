@@ -126,7 +126,7 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
 
 
 class RequestRowTests(JobCase):
-    """The triggers of migration cya_routing 0020: TEN-10's states, each write audited."""
+    """The request triggers (cya_routing 0002_database_rules, 0003): TEN-10's states, audited."""
 
     def update(self, row, sql, params=()):
         with connections[ROUTING_ALIAS].cursor() as cursor:
@@ -182,6 +182,38 @@ class RequestRowTests(JobCase):
                 self.audited, row, provisioning_requests.RETRY_ACTION, f"state = '{state}'"
             )
         self.assertEqual(self.state(row)[0], "CANCELLED")
+
+    def test_any_active_administrator_may_cancel_or_retry_and_an_inactive_one_may_not(self):
+        # Issue #506: SPEC TEN-10 lets any system administrator cancel or retry a request, not
+        # only the one who submitted it; the event's administrator must be active.
+        other = RoutingActor.system_admin(str(make_admin().pk))
+        inactive = RoutingActor.system_admin(str(make_admin(active=False).pk))
+        for state, action, sql in (
+            (
+                ProvisioningRequest.QUEUED,
+                provisioning_requests.CANCEL_ACTION,
+                "state = 'CANCELLED'",
+            ),
+            (ProvisioningRequest.FAILED, provisioning_requests.RETRY_ACTION, "state = 'QUEUED'"),
+        ):
+            with self.subTest(action=action):
+                row = self.request(state)
+                self.refused(self.audited, row, action, sql, actor=inactive)
+                self.assertEqual(self.state(row)[0], state)
+                self.audited(row, action, sql, actor=other)
+                self.assertNotEqual(self.state(row)[0], state)
+
+    def test_the_update_trigger_has_no_self_comparison(self):
+        # Issue #506: migration 0003 removed "e.actor_id = e.actor_id", which was always true.
+        with connections[ROUTING_ALIAS].cursor() as cursor:
+            cursor.execute(
+                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
+                "WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = %s",
+                ["cya_routing_provisioning_request_bu"],
+            )
+            (statement,) = cursor.fetchone()
+        self.assertNotIn("e.actor_id = e.actor_id", statement)
+        self.assertIn("e.actor_kind = 'SYSTEM_ADMIN' AND EXISTS", statement)
 
     def test_a_request_is_inserted_only_queued_with_its_submission_event(self):
         def insert(operation_id, **fields):
