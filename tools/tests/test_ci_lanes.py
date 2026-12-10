@@ -377,7 +377,7 @@ class MigrationRoutingTests(unittest.TestCase):
     def test_a_rename_or_deletion_of_a_migration_input_runs_the_tagged_tests(self):
         # The workflow passes both names of a rename, and a deleted file's path.
         self.assertEqual(
-            excluded("cya/deficiencies/tests/test_correction.py", "cya/deficiencies/tests/x.py"),
+            excluded("cya/tests/test_audit_integrity_db.py", "cya/tests/x.py"),
             (),
         )
         self.assertEqual(excluded("cya/kits/migrations/0002_old.py"), ())
@@ -491,7 +491,7 @@ class MigrationInputMapTests(unittest.TestCase):
         support = {
             p for p in seen if not p.startswith("cya/testing/") and not p.endswith("/__init__.py")
         }
-        self.assertIn("cya/deficiencies/tests/support.py", support)
+        self.assertIn("cya/tests/test_audit_integrity_db.py", support)
         self.assertEqual(support, set(ci_lanes.MIGRATION_TEST_INPUTS))
 
     def test_every_application_module_a_migration_imports_is_listed(self):

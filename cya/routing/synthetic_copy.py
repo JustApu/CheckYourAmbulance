@@ -185,6 +185,23 @@ def source_agency_id(source):
         raise CopyRefused("the source organization's id is not a UUID") from None
 
 
+def check_source_record(source):
+    """Refuse a source whose migration record the copy's migrate would refuse (issue #501).
+
+    Step 5 migrates the copy, and since the migrations reset the copy's migrate can only move a
+    record that holds the whole old chain. A source last migrated part way along it would be
+    dumped and loaded only for step 5 to fail, so it is refused here, before anything is written.
+    """
+    from cya.routing.migration_reset import refusal
+
+    applied = set(_rows(f"SELECT app, name FROM {quote_identifier(source)}.`django_migrations`"))
+    if refusal("the source", applied):
+        raise CopyRefused(
+            "the source records only part of the migrations before the reset (issue #501); "
+            "copy it with the last release before the reset"
+        )
+
+
 def snapshot(database):
     """{table: (row count, checksum)} for every base table of the database."""
     record = {}
@@ -277,6 +294,7 @@ def check_ready(request):
     agency_id = source_agency_id(request.source)
     if agency_id != designated_organization(request):
         raise CopyRefused("the source's organization is not the owner-designated one")
+    check_source_record(request.source)
     the_plan = plan(request, agency_id)
     existing = Agency.objects.filter(pk=agency_id).first()
     if existing is not None:

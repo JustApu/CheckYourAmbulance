@@ -4,9 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest import mock
 
-from django.db import DatabaseError, close_old_connections, connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, tag
+from django.db import DatabaseError, close_old_connections
 
 from cya.checklists.models import ChecklistItemDef, Compartment
 from cya.deficiencies.commands import record_correction, report_deficiency, start_work
@@ -19,59 +17,6 @@ from cya.deficiencies.models import (
 from cya.deficiencies.service import DeficiencyError
 from cya.deficiencies.tests.support import DeficiencyCase
 from cya.kits.commands import add_kit_instance
-
-
-@tag("migration_rollback")
-class CorrectionScopeMigrationTests(TransactionTestCase):
-    def trigger_statement(self):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='cya_deficiency_event_bi'"
-            )
-            row = cursor.fetchone()
-        self.assertIsNotNone(row)
-        return row[0]
-
-    def test_reversal_restores_previous_trigger_and_forward_reinstalls_correction_guard(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        before = self.trigger_statement()
-        rollback_boundary = ("cya_deficiencies", "0012_correction_verification_scope")
-        target = [
-            node
-            for node in leaves
-            if rollback_boundary not in executor.loader.graph.forwards_plan(node)
-        ]
-        target.append(("cya_deficiencies", "0011_administrator_closure_reopen"))
-        try:
-            executor.migrate(target)
-            self.assertNotIn("CORRECTION_RECORDED", self.trigger_statement())
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(self.trigger_statement(), before)
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
-
-    def test_empty_scope_closure_migration_reversal_restores_previous_trigger(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        before = self.trigger_statement()
-        rollback_boundary = ("cya_deficiencies", "0013_empty_scope_closure")
-        target = [
-            node
-            for node in leaves
-            if rollback_boundary not in executor.loader.graph.forwards_plan(node)
-        ]
-        target.append(("cya_deficiencies", "0012_correction_verification_scope"))
-        try:
-            executor.migrate(target)
-            reversed_trigger = self.trigger_statement()
-            self.assertNotIn("EMPTY_SCOPE_CLOSED", reversed_trigger)
-            self.assertIn("CORRECTION_RECORDED", reversed_trigger)
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(self.trigger_statement(), before)
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
 
 
 class CorrectionCase(DeficiencyCase):

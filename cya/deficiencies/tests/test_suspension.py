@@ -8,9 +8,7 @@ from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, close_old_connections, connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, tag
+from django.db import DatabaseError, close_old_connections
 
 from cya.attention.tests.support import AttentionCase
 from cya.checklists.models import Compartment, Item
@@ -657,55 +655,6 @@ class DatabaseGuardTests(SuspensionMixin, VerificationBase):
             CheckSuspension.objects.filter(pk=start.pk).delete()
 
 
-@tag("migration_rollback")
-class MigrationTests(SuspensionMixin, VerificationBase):
-    def trigger(self, name):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS "
-                "WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=%s",
-                [name],
-            )
-            row = cursor.fetchone()
-        return None if row is None else row[0]
-
-    def target(self, leaves):
-        graph = MigrationExecutor(connection).loader.graph
-        rollback_boundary = ("cya_deficiencies", "0017_check_suspension")
-        target = [leaf for leaf in leaves if rollback_boundary not in graph.forwards_plan(leaf)]
-        target.append(("cya_deficiencies", "0016_scope_expansion"))
-        return target
-
-    def test_reversal_restores_the_previous_trigger_and_forward_reinstalls_it(self):
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        before = self.trigger("cya_deficiency_event_bi")
-        self.assertIn("CHECKS_SUSPENDED", before)
-        try:
-            executor.migrate(self.target(leaves))
-            self.assertNotIn("CHECKS_SUSPENDED", self.trigger("cya_deficiency_event_bi"))
-            self.assertIn(
-                "suspension endings are not available yet", self.trigger("cya_deficiency_event_bi")
-            )
-            self.assertIsNone(self.trigger("cya_check_suspension_bi"))
-            MigrationExecutor(connection).migrate(leaves)
-            self.assertEqual(before, self.trigger("cya_deficiency_event_bi"))
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
-
-    def test_reversal_is_refused_once_a_suspension_exists(self):
-        deficiency_id = self.report({"item_id": str(self.suction.pk)})
-        self.suspend(deficiency_id)
-        executor = MigrationExecutor(connection)
-        leaves = executor.loader.graph.leaf_nodes()
-        try:
-            with self.assertRaisesRegex(RuntimeError, "while suspensions exist"):
-                executor.migrate(self.target(leaves))
-        finally:
-            MigrationExecutor(connection).migrate(leaves)
-        self.assertIsNotNone(self.trigger("cya_check_suspension_bi"))
-
-
 class ObligationTests(SuspensionMixin, AttentionCase, VerificationBase):
     """AC-18 end to end over the controllable clock: a 06:00 daily inspection (E 05:00, G 07:00)."""
 
@@ -899,17 +848,3 @@ class ObligationTests(SuspensionMixin, AttentionCase, VerificationBase):
                 self.assertEqual(
                     [(s.obligation.id, s.state, s.evidence_id) for s in replayed], expected, instant
                 )
-
-
-class SuspensionMigrationOrderTests(TransactionTestCase):
-    """The migration's trigger text keeps the previous rules it does not change."""
-
-    def test_the_composed_trigger_relaxes_only_the_suspension_rule(self):
-        from importlib import import_module
-
-        current = import_module("cya.deficiencies.migrations.0017_check_suspension").event_insert()
-        previous = import_module("cya.deficiencies.migrations.0016_scope_expansion").event_insert()
-        self.assertNotIn("suspension endings are not available yet", current)
-        self.assertIn("suspension endings are not available yet", previous)
-        for rule in ("verification closure needs every scope row", "scope expansion keeps"):
-            self.assertIn(rule, current)

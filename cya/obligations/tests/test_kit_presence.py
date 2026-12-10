@@ -1,10 +1,8 @@
 """Physical kit presence obligations and checks (issue #273)."""
 
-from importlib import import_module
 from uuid import uuid4
 
 from django.db import DatabaseError, transaction
-from django.test import tag
 
 from cya.checklists.models import Compartment
 from cya.checks.commands import CheckError, correct_check, record_check
@@ -223,7 +221,6 @@ class PresenceCheckTests(PresenceCase):
         }
         self.assertEqual(found, {self.cabinet_kit: "PASSED"})
 
-    @tag("migration_rollback")
     def test_missing_kit_failure_creates_deficiency_for_that_instance(self):
         from cya.deficiencies.commands import record_correction, start_work
         from cya.deficiencies.models import (
@@ -287,14 +284,6 @@ class PresenceCheckTests(PresenceCase):
         row = VerificationScopeRow.objects.get(deficiency=deficiency, item_id=self.presence_item)
         self.assertEqual(str(row.kit_instance_id), self.cabinet_kit)
         self.assertIsNone(row.definition_id)
-        from django.apps import apps
-
-        reverse_guard = import_module(
-            "cya.deficiencies.migrations.0028_physical_kit_presence_scope"
-        ).forbid_reverse_with_physical_presence
-        message = "cannot reverse physical kit presence scope"
-        with self.assertRaisesRegex(RuntimeError, message):
-            reverse_guard(apps, None)
 
     def test_checklist_and_outage_sheet_show_each_assigned_kit_once(self):
         from cya.attention.checklist import vehicle_checklist

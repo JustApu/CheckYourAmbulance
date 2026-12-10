@@ -1165,7 +1165,7 @@ class TicketRetentionTests(RoutingAuditCleanup, TransactionTestCase):
         return ContactTicket.objects.using(ROUTING_ALIAS).get(pk=ticket.pk)
 
     def test_every_period_starts_at_three_years(self):
-        migration = importlib.import_module("cya.routing.migrations.0011_contact_tickets")
+        migration = importlib.import_module("cya.routing.migrations.0002_database_rules")
         self.assertEqual(migration.DEFAULT_MONTHS, 36)
         self.assertEqual(set(migration.RETENTION_KEYS), set(tickets.RETENTION_KEYS))
         ContactRetention.objects.using(ROUTING_ALIAS).all().delete()

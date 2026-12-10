@@ -51,54 +51,15 @@ MIGRATION_IMPORTS = frozenset(
     {
         "cya/accounts/fields.py",
         "cya/checklists/models.py",
-        "cya/deficiencies/severity.py",
         "cya/obligations/models.py",
-        "cya/routing/context.py",
     }
 )
 # Test modules with tagged classes, and the test-support modules they import (directly or through
 # each other) from a tests package. tools/tests/test_ci_lanes.py fails if this list misses one.
 MIGRATION_TEST_INPUTS = frozenset(
     {
-        "cya/attention/tests/support.py",
-        "cya/checklists/tests/support.py",
-        "cya/checklists/tests/test_item_requirements.py",
-        "cya/checks/tests/support.py",
-        "cya/checks/tests/test_obligation_links.py",
-        "cya/deficiencies/tests/support.py",
-        "cya/deficiencies/tests/test_acknowledgement.py",
-        "cya/deficiencies/tests/test_assignment.py",
-        "cya/deficiencies/tests/test_correction.py",
-        "cya/deficiencies/tests/test_migration_reversal.py",
-        "cya/deficiencies/tests/test_scope_expansion.py",
-        "cya/deficiencies/tests/test_per_place.py",
-        "cya/deficiencies/tests/test_suspension.py",
-        "cya/deficiencies/tests/test_suspension_end.py",
-        "cya/deficiencies/tests/test_verification.py",
-        "cya/deficiencies/tests/test_verification_invalidation.py",
-        "cya/kits/tests/support.py",
-        # Issue #452: dropping the agency relay recipient columns.
-        "cya/notifications/tests/test_relay_recipients_migration.py",
-        "cya/obligations/tests/test_adhoc_migrations.py",
-        "cya/obligations/tests/test_generation.py",
-        "cya/obligations/tests/test_kit_placements.py",
-        "cya/obligations/tests/test_kit_presence.py",
-        "cya/obligations/tests/test_kits.py",
-        "cya/obligations/tests/test_late_window_migration.py",
-        "cya/obligations/tests/test_projection_digest_migration.py",
-        "cya/obligations/tests/support.py",
-        "cya/obligations/tests/synthetic_history.py",
-        "cya/obligations/tests/test_projections.py",
-        "cya/obligations/tests/test_vehicle_checklists.py",
-        "cya/obligations/tests/test_requirement_obligations.py",
-        "cya/obligations/tests/test_routine_index_migration.py",
+        # The audit schema lifecycle tests drop and recreate guards on a disposable schema.
         "cya/tests/test_audit_integrity_db.py",
-        "cya/tests/test_session_per_checklist_migration.py",
-        # Issue #256 Part E: the resume-limit migration test and the session case it builds on.
-        "cya/tests/test_session_deadline_migration.py",
-        # Issue #364: reversing and reapplying the unbound-accounts migration.
-        "cya/tests/test_unbound_accounts_migration.py",
-        "cya/inspections/tests/test_activity.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and
