@@ -26,7 +26,9 @@ from django.test import RequestFactory, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
+from cya.accounts.middleware import SESSION_USER_KEY
 from cya.accounts.models import Organization
+from cya.accounts.views import sign_out
 from cya.routing import (
     middleware,
     offboarding,
@@ -39,7 +41,12 @@ from cya.routing.context import ROUTING_ALIAS, physical_name
 from cya.routing.management.commands import for_agencies
 from cya.routing.management.commands.for_agencies import selected_agencies
 from cya.routing.middleware import SESSION_AGENCY_KEY, SIGN_OUT_PATH, AgencyMiddleware
-from cya.routing.models import Agency, AgencyOffboardingEnd, ProvisioningRequest
+from cya.routing.models import (
+    Agency,
+    AgencyOffboardingEnd,
+    ProvisioningRequest,
+    RoutingAuditEvent,
+)
 from cya.routing.test_domains import make_admin, make_agency
 from cya.routing.test_offboarding_jobs import DAY, JOB_SETTINGS, REASON, JobEnvironment
 from cya.routing.tests import RoutingAuditCleanup
@@ -122,8 +129,19 @@ class LifecycleScenarioTests(
         )
         readable.start()
         self.addCleanup(readable.stop)
-        self.administrator = mock.Mock(pk=new_id(), email="chief@agency.example.test")
-        self.crew = mock.Mock(pk=new_id(), email="crew@agency.example.test")
+        self.administrator = self.user("chief@agency.example.test")
+        self.crew = self.user("crew@agency.example.test")
+
+    def user(self, email):
+        """A signed-in user as CurrentUserMiddleware sets one: what the views read of it."""
+        user_id = new_id()
+        return mock.Mock(
+            pk=user_id,
+            id=user_id,
+            email=email,
+            display_name="",
+            organization_id=str(self.agency.pk),
+        )
 
     def start(self, now=None):
         self.row = offboarding.start_offboarding(
@@ -170,11 +188,32 @@ class LifecycleScenarioTests(
         ended = self.send(user=self.crew, session=crew_session)
         self.assertEqual((ended.status_code, ended.content.decode()), (403, ENDED_TEXT))
         self.assertNotIn(SESSION_AGENCY_KEY, crew_session)
-        # Sign-out reaches its view, but its agency connection is read-only too: it records
-        # itself in the routing audit log (cya.accounts.signin.record_offboarding).
+        # Sign-out reaches its view unframed, but its agency connection is read-only too: a
+        # write there fails (1792) ...
         with self.assertRaises(DatabaseError) as caught:
             self.send("post", SIGN_OUT_PATH, user=self.administrator)
         self.assertEqual(caught.exception.args[0], 1792)
+        # ... and the real sign-out view ends the session and records itself in the routing
+        # audit log instead (cya.accounts.signin.record_offboarding), with the Administrator as
+        # the actor and the offboarding as the target (Codex on PR #508).
+        session = self.session()
+        session[SESSION_USER_KEY] = str(self.administrator.pk)
+        before = len(self.events("OFFBOARDING_SIGN_OUT"))
+        signed_out = self.send(
+            "post", SIGN_OUT_PATH, user=self.administrator, view=sign_out, session=session
+        )
+        self.assertEqual(signed_out.status_code, 200, signed_out.content)
+        self.assertNotIn(SESSION_USER_KEY, session)
+        self.assertNotIn(SESSION_AGENCY_KEY, session)
+        events = self.events("OFFBOARDING_SIGN_OUT")
+        self.assertEqual(len(events), before + 1)
+        event = events[-1]
+        self.assertEqual(
+            (event.actor_kind, event.actor_id, event.outcome),
+            (RoutingAuditEvent.AGENCY_USER, str(self.administrator.pk), "SUCCEEDED"),
+        )
+        self.assertEqual((event.target_type, event.target_id), ("agency_offboarding", self.row.pk))
+        self.assertEqual(str(event.agency_id), str(self.agency.pk))
 
     def assert_active(self):
         self.assertEqual(self.state(), Agency.ACTIVE)
