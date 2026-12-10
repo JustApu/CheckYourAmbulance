@@ -27,6 +27,7 @@ Read `AGENTS.md` at the start of each task and after updating your checkout. Use
 - Read engineering standards before writing, reviewing, debugging, or modifying code or automation, or conducting a documentation audit (including documentation-only changes).
 - Read the CI routing record before changing lane selection, browser-smoke coverage, or test-host validation policy.
 - Read the non-normative deployment runbook before planning or performing host deployment, hardening or its server rehearsal; its draft status and pending checks do not authorize deployment.
+- Read the non-normative [routing concurrency summary](docs/routing-concurrency.md) before changing or reviewing `cya/routing/middleware.py`, `cya/routing/schema.py`, `cya/routing/troubleshoot_read.py` or `cya/view_as/` (request leases, the agency lock, the fence and the `SelectionChanged` retry); SPEC.md §17.9 wins where they differ.
 - Read the non-normative [crew inspection UI guide](docs/crew-inspection-ui.md) before changing or reviewing crew inspection/checklist screens, especially save announcements, focus behavior, dialogs, or screen-reader behavior.
 - Read the non-normative model-efficiency guide when tier examples, escalation guidance, or provider mappings are needed. The mandatory tier rules below suffice for routine choices.
 - `CONTRIBUTING.md` is a non-normative entry point; agents that have read this file and the applicable procedures need not read it too.
@@ -46,6 +47,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `b40981dfd8ae2c59893c8d64018ac91c2ed39ec4` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `6997dcbc50abe29531b04df6f94ac5e08292e4e0` | Non-normative |
+| [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `0e745a6c2d2ecbfe1a0b634dfa7c1c6bf4e35c6f` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `d5a73445897b075601d8300dbee52da86c6151cf` | Non-normative |
 
 ## Model and reasoning efficiency
