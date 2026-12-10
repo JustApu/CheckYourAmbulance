@@ -165,10 +165,16 @@ class ReverseGuardTests(TestCase):
 
     databases = {"default", "routing"}
 
-    def test_every_app_ends_with_its_rules_migration_and_that_ends_with_the_guard(self):
+    def test_every_app_migrates_through_its_rules_migration_and_that_ends_with_the_guard(self):
         loader = MigrationLoader(None, ignore_no_migrations=True)
         leaves = {pair for pair in loader.graph.leaf_nodes() if pair[0].startswith("cya_")}
-        self.assertEqual(leaves, RULES_PAIRS)
+        self.assertEqual({app for app, _ in leaves}, {app for app, _ in RULES_PAIRS})
+        # A migration added after the reset (the first: cya_routing 0003, issue #506) comes
+        # after its app's rules migration, never beside it.
+        for leaf in sorted(leaves):
+            (rules,) = [pair for pair in RULES_PAIRS if pair[0] == leaf[0]]
+            with self.subTest(leaf=leaf):
+                self.assertIn(rules, loader.graph.forwards_plan(leaf))
         for pair in sorted(RULES_PAIRS):
             last = loader.graph.nodes[pair].operations[-1]
             with self.subTest(pair):
