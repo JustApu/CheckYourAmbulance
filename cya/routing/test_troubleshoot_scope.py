@@ -7,13 +7,16 @@ is classified in SCOPE_ROUTES, and no export, download or search route is allowe
 """
 
 import time
+from contextlib import contextmanager
 from datetime import timedelta
+from unittest import mock
 
 from django.conf import settings
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.core.management import call_command
 from django.db import DatabaseError, connections
-from django.test import Client, TransactionTestCase
+from django.http import HttpResponse
+from django.test import Client, RequestFactory, TransactionTestCase
 from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
 
@@ -22,10 +25,11 @@ from cya.accounts.models import Organization, User
 from cya.checklists.models import Vehicle
 from cya.core.models import AuditEvent
 from cya.notifications.models import MailRelay
-from cya.routing import names, troubleshoot
+from cya.routing import names, offboarding, troubleshoot
 from cya.routing import troubleshoot_read as read
 from cya.routing.admin_middleware import SESSION_ADMIN_AUTH_TIME_KEY, SESSION_ADMIN_ID_KEY
 from cya.routing.context import ROUTING_ALIAS, _session_read_only, use_agency
+from cya.routing.middleware import AgencyMiddleware
 from cya.routing.models import (
     Agency,
     RoutingAuditEvent,
@@ -203,6 +207,68 @@ class ReadOnlyConnectionTests(ScopeCase):
                     applied_migrations=[list(pair) for pair in sorted(code_migrations())],
                     schema_generation=0,
                 )
+
+    # Issue #509: the state is checked again under the lease (TEN-14: troubleshooting stays
+    # limited to active agencies). Each change is made at the point it matters, by wrapping
+    # request_lease, as cya/view_as/test_offboarding does; no threads race.
+
+    @contextmanager
+    def before_the_lease(self, change):
+        """Run change once, after agency_reader looked the agency up and before its lease."""
+        real_lease = read.request_lease
+        leases = []
+
+        @contextmanager
+        def lease(agency_id):
+            if not leases:
+                change()
+            leases.append(agency_id)
+            with real_lease(agency_id) as live:
+                yield live
+
+        with mock.patch.object(read, "request_lease", lease):
+            yield leases
+
+    def start_offboarding(self):
+        offboarding.start_offboarding(
+            TEST_AGENCY_ID, actor_id=str(self.admin.pk), operation_id=new_id(), reason=REASON
+        )
+
+    def suspend(self):
+        Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(state=Agency.SUSPENDED)
+
+    def test_a_state_change_before_the_lease_refuses_the_read(self):
+        # Suspension first: leaving OFFBOARDING needs a cancellation record (its trigger).
+        for change in (self.suspend, self.start_offboarding):
+            with self.subTest(change=change.__name__):
+                Agency.objects.using(ROUTING_ALIAS).filter(pk=TEST_AGENCY_ID).update(
+                    state=Agency.ACTIVE
+                )
+                ran = []
+                with self.before_the_lease(change) as leases:
+                    with self.assertRaises(read.AgencyUnavailable) as caught:
+                        with read.agency_reader(TEST_AGENCY_ID):
+                            ran.append(Organization.objects.count())
+                self.assertEqual(caught.exception.args, ("agency_not_active",))
+                self.assertEqual((len(leases), ran), (1, []))
+
+    def test_view_as_refuses_an_agency_that_left_active_before_the_lease(self):
+        ran = []
+
+        def send():
+            request = RequestFactory().get("/")
+            request.session = SessionStore()
+            view = AgencyMiddleware(lambda r: ran.append(r.cya_agency_id) or HttpResponse("ok"))
+            return view(request)
+
+        view_as = mock.Mock(agency_id=TEST_AGENCY_ID)
+        with mock.patch("cya.view_as.context.current", return_value=view_as):
+            self.assertEqual(send().status_code, 200)
+            self.assertEqual(ran, [TEST_AGENCY_ID])
+            with self.before_the_lease(self.start_offboarding):
+                response = send()
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(ran, [TEST_AGENCY_ID])
 
     def test_the_read_functions_return_only_their_fixed_fields(self):
         with read.agency_reader(TEST_AGENCY_ID):

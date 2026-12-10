@@ -8,7 +8,8 @@ request refused (403); with no usable agency at all the request fails closed wit
 An offboarding agency (TEN-14, issue #335 part B) is selected only until its drop's due instant,
 and its requests reach the agency database through a read-only connection that screens each
 statement; cya.view_as.offboarding then admits only its Administrators, read-only. Signing out is
-the one request that gets an ordinary connection, so that it can record the sign-out.
+admitted for any user, still through the read-only connection: the sign-out is recorded in the
+routing audit log (cya.accounts.signin.record_offboarding), not in the agency database.
 
 The middleware is synchronous only (sync_capable, not async_capable) and runs after the session
 middleware (signed cookies, no database). Under ASGI, Django then runs it and the synchronous
