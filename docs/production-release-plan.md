@@ -20,9 +20,9 @@ host names, addresses, account names or people's names (runbook, "Record").
 Production is released when the **first real agency** is served from the host with its backups
 running, its alerts reaching the operator, and the owner's dated "go live"
 ([issue #386](https://github.com/JustApu/CheckYourAmbulance/issues/386), item 5). A **second**
-production agency is a later step, behind the launch gate
-([issue #372](https://github.com/JustApu/CheckYourAmbulance/issues/372)), and is not part of this
-release.
+production agency is a later step and is not part of this release. The launch gate
+([issue #372](https://github.com/JustApu/CheckYourAmbulance/issues/372)) must still pass before the
+owner says "go live" for the first agency (#386 item 5; P9).
 
 Real agencies start with fresh databases (SPEC TEN-12, amendment 10.0.0): nothing from the
 synthetic data becomes an agency's records.
@@ -41,10 +41,14 @@ Each is closed by the person named, with its evidence linked in its issue. Statu
 | P6 | Accountable operator named (DEP-3, DEP-12) | #386 | Owner | Not started |
 | P7 | Pinned release: one commit on main, with release notes saying which runbook release steps apply and whether the previous release runs on its schema (it cannot, across the migration reset) | This plan, §3 | Claude, reviewed by Codex | After P1 |
 | P8 | Release operator named for the window (runbook: "Name one release operator for this procedure") | §3 | Owner | Not started |
+| P9 | Launch gate passed, including the public website's move to Cloudflare and the Google OAuth External audience. Needed **before go-live** (stage D step 5), not before stages A to D's earlier steps | [#372](https://github.com/JustApu/CheckYourAmbulance/issues/372), #386 item 5, #3 | Owner | Open: #365's Google configuration, then #372's close |
 
-The launch gate (#372) is **not** a precondition for the first agency: it blocks only a second
-production agency (provisioning refuses one while the gate is closed). Its open item is the Google
-OAuth External audience, which the owner decided waits on the public website's move to Cloudflare
+**The launch gate (#372, P9) and the first agency.** Provisioning refuses a second active
+production agency while the gate is closed, but not the first, so stage D's provisioning, sign-in,
+backups and DEP-12 check may run before the gate passes. The owner's go-live may not: #386 item 5
+lists #372 having passed among its conditions, and tracker #3 puts first-agency go-live after
+#372. Its open item is the Google OAuth External audience, which the owner decided waits on the
+public website's move to Cloudflare
 ([#372 comment](https://github.com/JustApu/CheckYourAmbulance/issues/372)).
 
 ## 3. The release
@@ -69,29 +73,35 @@ first failed check and use that stage's rollback (§6).
 
 ### Stage A: the host before the release
 
-- **Backups of what exists.** Take a full backup (or a consistent dump) of every database on the
-  host and confirm it restores, so stage B can be undone (§6, stage B).
+- **A restore rehearsal of what exists.** Take a full backup (or a consistent dump) of every
+  database on the host (the routing database and each agency's) and confirm it restores. This
+  proves the method; the recovery point that stage B can be undone to is taken in stage B, after
+  writes stop.
 - **Decide what stays on the host** (owner decisions D1 and D2, §7): the synthetic test agency, the
   rehearsal databases and the test assets now on it.
 - **Network and hardening checks.** Repeat them as the runbook lists them: listeners, IPv4 and IPv6
   firewall, key-only SSH, fail2ban, certificate renewal dry run.
 
-*Done when:* the backup is verified, and D1 and D2 are answered and applied.
+*Done when:* the rehearsal restore is verified, and D1 and D2 are answered and applied.
 
 ### Stage B: deploy the release
 
 Follow the runbook's [Upgrade, failure and recovery](deployment-runbook.md#upgrade-failure-and-recovery):
 1. Announce the outage and the paper procedure (DEP-11).
-2. Run the stop-and-check script (checks A to D).
-3. **Across the migration reset**
+2. Run the stop-and-check script (checks A to D). From here no request or job writes.
+3. **The recovery point.** With writes stopped and before any migration, take a consistent full
+   backup (or dump) of every database to be migrated, by the method stage A proved. Check that it
+   is complete (every database, taken after the stop) and record its instant: this is what stage B
+   rolls back to (§6). The runbook's "check backup freshness" step is met by this backup.
+4. **Across the migration reset**
    ([Database setup and migrations](deployment-runbook.md#database-setup-and-migrations), "Moving a
    database from before the reset"): if the host is on a release before the reset, first finish the
    old chain with the last release before it, then deploy the reset release. A host with no data to
    keep may instead start with fresh databases (D2).
-4. Install the grants, then run the verifications: `migrate --check`, `verify_audit_schema` (with
+5. Install the grants, then run the verifications: `migrate --check`, `verify_audit_schema` (with
    the routing database and each agency), `verify_audit_runtime`, and `check --deploy`.
-5. Install or update the timers and services the release notes name.
-6. Start the application and the timers **from this release only**.
+6. Install or update the timers and services the release notes name.
+7. Start the application and the timers **from this release only**.
 
 *Done when:* every check passes; a request is served (not 503); `cya-alerts send-test` reaches the
 operator and the deputy recipient.
@@ -118,7 +128,8 @@ operator and the deputy recipient.
 3. Backups enabled. The first nightly full backup runs and ships; log shipping follows it.
 4. **Live DEP-12 check** (#386 item 4): production backups run, ship and can be restored, and
    `cya-backup-retention-check` passes.
-5. **Go-live:** the owner's dated "go live" (#386 item 5).
+5. **Go-live:** once the launch gate has passed (P9) and every other condition of #386 item 5
+   holds, the owner's dated "go live".
 
 *Done when:* the owner has said "go live".
 
@@ -126,10 +137,10 @@ operator and the deputy recipient.
 
 | After stage | Check |
 |---|---|
-| A | The full backup restores; the network checks pass |
-| B | Migrations current, audit schema and runtime verified, `check --deploy`, a request served, alerts delivered |
+| A | The rehearsal backup restores; the network checks pass |
+| B | The recovery point taken after the stop covers every database; migrations current, audit schema and runtime verified, `check --deploy`, a request served, alerts delivered |
 | C | Backup units installed (off), alerts delivered to both recipients, the provisioning job's first pass clean, mail authentication passing |
-| D | Sign-in and an application write by the agency's administrator; backup and log shipping run; DEP-12 check; retention check |
+| D | Sign-in and an application write by the agency's administrator; backup and log shipping run; DEP-12 check; retention check; #372 passed before go-live |
 
 ## 6. Rollback by stage
 
@@ -146,9 +157,9 @@ General rules, from SPEC and the runbook:
 
 | Stage | Trigger | Who decides | Rollback | Data at risk |
 |---|---|---|---|---|
-| A | A pre-release backup fails to restore | Release operator | Stop; fix the backup first. Nothing has changed yet. | None |
-| B, before traffic reopens | A migration, grant or verification fails | Release operator | An interrupted migration: the runbook's "An interrupted `migrate`" steps, then continue. Otherwise keep traffic closed, and either fix forward with a reviewed fix, or (owner-authorized) restore the stage A backup and start the previous release. | None: no user has written since the stop |
-| B, after traffic reopens, no real agency yet | A defect found in use (test or synthetic data only) | Owner | Fix forward with a new release (the usual path), or restore the stage A backup with the previous release (owner-authorized). | Only test or synthetic writes since the reopen |
+| A | The rehearsal backup fails to restore | Release operator | Stop; fix the backup method first. Nothing has changed yet. | None |
+| B, before traffic reopens | A migration, grant or verification fails | Release operator | An interrupted migration: the runbook's "An interrupted `migrate`" steps, then continue. Otherwise keep traffic closed, and either fix forward with a reviewed fix, or (owner-authorized) restore the stage B recovery point and start the previous release. If the recovery point is missing or incomplete, do not restore: fix forward. | None, provided the recovery point was taken after writes stopped (stage B step 3) |
+| B, after traffic reopens, no real agency yet | A defect found in use (test or synthetic data only) | Owner | Fix forward with a new release (the usual path), or restore the stage B recovery point with the previous release (owner-authorized). | Every write since the reopen (test or synthetic data only) |
 | C | A backup, alert, job or mail check fails | Release operator | Disable the failing unit, fix it, repeat the check. No agency data exists yet. | None |
 | D, before "go live" | Provisioning, sign-in, the backup or DEP-12 check fails | Owner | A failed provisioning run removes what it created, or marks the request Needs operator for an audited cleanup command (TEN-10); a new request is then submitted, or the Failed one retried. An agency already provisioned is fenced (`agency_maintenance --agency <id> --on`) while it is fixed. It holds no records yet, so a restore is not needed. | The agency's first administrator's setup only |
 | D, after "go live" | A defect affecting the agency | Owner | **Fix forward** with a new release. If records are at risk: fence the agency, then restore only that agency to a chosen instant (TEN-13; owner-authorized), with the paper procedure meanwhile. | Up to the RPO, 15 minutes, for that agency |

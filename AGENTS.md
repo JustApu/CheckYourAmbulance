@@ -48,7 +48,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `b40981dfd8ae2c59893c8d64018ac91c2ed39ec4` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `6997dcbc50abe29531b04df6f94ac5e08292e4e0` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `510d1f06ffe7acbf08ad5c3fdc303dd8e56dbeab` | Non-normative |
-| [/docs/production-release-plan.md](docs/production-release-plan.md) | `a968bf3f25715c53bd2e562aaf4c8c54ce31fb09` | Non-normative |
+| [/docs/production-release-plan.md](docs/production-release-plan.md) | `683504a6b388b62cb6a74050f313328dfccba156` | Non-normative |
 
 ## Model and reasoning efficiency
 
