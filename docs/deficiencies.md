@@ -144,6 +144,16 @@ retired or not-yet-effective code is `422 INVALID_SEVERITY` (path `severity`, or
 create_organization` and by migration 0003 for existing organizations, are Low, Medium, High and
 Critical, each with a concise criteria description (`cya/deficiencies/severity.py`).
 
+**Default categories ([issue #523](https://github.com/JustApu/CheckYourAmbulance/issues/523)).**
+Reporting needs a category, so an organization without one could record no Failed or Unable check
+(`DEFICIENCY_REQUIRED`). Provisioning and `manage.py create_organization` therefore also seed four
+categories, chosen by the owner on 2026-12-11: **Equipment**, **Supplies / stock** (supply
+related), **Vehicle** and **Other** (`cya/deficiencies/categories.py`). Migration
+`cya_deficiencies` 0003 gives the same four to an existing organization that has no category.
+Both insert only where the organization has no category revision at all, so neither overwrites
+nor adds beside categories inserted by hand. Only Supplies / stock lets a Supply Officer assign
+and work its deficiencies (§3.3).
+
 `GET /api/v1/deficiency-severities` returns the levels a reporter may choose now, least severe
 first, as `{code, label, description, rank}`: the screen shows the label and criteria beside the
 choice. An administrator adds, rewords, reorders or retires a level by appending a revision
@@ -880,7 +890,9 @@ effects or none, and the operation id makes the call idempotent. Verify with the
   them equal, because the receipt guard is defined on the shared columns.
 - `deficiency_category` has `stable_category_id` (the id a client sends) beside the revision's
   own `id` (`category_version_id` on the header), as slots do. No command creates categories yet;
-  administrator configuration of them, with the audit of flag changes, is separate work.
+  administrator configuration of them, with the audit of flag changes, is separate work
+  ([issue #11](https://github.com/JustApu/CheckYourAmbulance/issues/11)). Until then an
+  organization starts with four default categories (below).
 - `deficiency_evidence` can name a seal inspection item or kit-count evidence as well as a check or note; the CHECK requires exactly one source. Seal-inspection discrepancies use this evidence without automatically closing the deficiency.
 - `deficiency_link` names its two keys `lower` and `upper`.
 - A target of one item may also carry the item's kit instance; a compartment target carries
