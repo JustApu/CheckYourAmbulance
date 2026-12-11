@@ -15,7 +15,9 @@ ConditionPathExists=/srv/cya/current/cya/routing/management/commands/run_provisi
 # the next one. It exits non-zero, so this unit fails and DEP-13 alerts, when a request was marked
 # Needs operator or a cleanup removal failed in that run.
 Type=oneshot
-User=root
+# No User= line: root is the default. On systemd 259, an explicit User=root together with
+# NoNewPrivileges= and PrivateDevices= starts the service without CAP_SETUID (permitted and
+# effective), so a root job cannot drop to the service user (#516).
 WorkingDirectory=/srv/cya/current
 EnvironmentFile=/etc/check-your-ambulance/owner.env
 EnvironmentFile=/etc/check-your-ambulance/provisioning.env

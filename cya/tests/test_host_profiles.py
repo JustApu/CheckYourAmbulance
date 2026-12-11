@@ -144,7 +144,10 @@ class PrivilegedJobUnitTests(SimpleTestCase):
     def test_the_provisioning_job_runs_once_at_a_time_as_the_schema_owner(self):
         unit = unit_settings(DEPLOY / "rocky9" / "cya-provisioning.service")
         self.assertEqual(unit["Type"], ["oneshot"])
-        self.assertEqual(unit["User"], ["root"])
+        # Root by default, with no User= line: on systemd 259 an explicit User=root with
+        # NoNewPrivileges= and PrivateDevices= drops CAP_SETUID, and the job's credentials
+        # read-back must drop to the service user (#516).
+        self.assertNotIn("User", unit)
         self.assertEqual(
             unit["EnvironmentFile"],
             [
