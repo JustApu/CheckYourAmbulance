@@ -2713,10 +2713,14 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
    /srv/db/mariadb  /var/lib/mariadb  none  bind,x-systemd.requires-mounts-for=/srv/db  0 0
    ```
 
+   Ubuntu 26.04's MariaDB 11.8 package keeps its data in `/var/lib/mariadb` by its built-in
+   default (no `datadir` line under `/etc/mysql/`, and no `/var/lib/mysql`); confirm with
+   `SELECT @@datadir` before mounting, and bind-mount over whatever directory it names.
    `/srv/db/mariadb` is `mysql:mysql`. A drop-in
    `/etc/systemd/system/mariadb.service.d/zz-cya-datadir.conf` with
    `[Unit]` and `RequiresMountsFor=/srv/db /var/lib/mariadb` keeps MariaDB from starting on the
-   empty mount point. After a reboot, `findmnt /var/lib/mariadb` shows the bind mount. The disk
+   empty mount point. After a reboot, `findmnt -T "$(mariadb -N -e 'SELECT @@datadir')"` must
+   show the database volume, so the live data is on the new disk. The disk
    there is network-backed: fio measured about 7 ms per commit cycle against about 1.3 ms on
    the host's local disk, which is why provisioning takes longer there (see
    [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364)). The owner chose it
@@ -2839,8 +2843,8 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
 
        On Ubuntu, `postfix check` warns that `/var/spool/postfix/etc/resolv.conf` is not owned by
        root. Postfix copies systemd-resolved's file into its chroot with that file's owner, so a
-       `chown` is undone at the next copy; Postfix itself cannot write the copy. Expect this
-       warning, and resolve any other (*2026-12-11*).
+       `chown` is undone at the next copy; Postfix itself cannot write the copy. Expect this one
+       warning; resolve every other warning `postfix check` reports (*2026-12-11*).
     6. Only after the MTA checks above pass, run
        `/usr/local/sbin/cya-manage runtime deliver_notifications --dry-run` with
        `CYA_MAIL_DEFAULT_FROM` still unset. Review each organization's pending count and oldest
