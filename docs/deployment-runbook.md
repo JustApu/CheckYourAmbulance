@@ -1491,6 +1491,10 @@ application, its virtual environment or the database is down.
 - a certificate expiring within 14 days, or one that cannot be read;
 - low free space, under 10% or under 2 GB, on each watched file system (see **Disks** below);
 - a full backup not completed within 26 hours, or binary-log shipping not completed within 10 minutes.
+  A job's last run is the finish time systemd holds for it; after a reboot, or once systemd
+  unloads the idle unit, that is empty, and the check reads the newest successful run from
+  the journal instead ([#520](https://github.com/JustApu/CheckYourAmbulance/issues/520)). Keep
+  the journal's retention longer than the longest `stale_after` (26 hours).
   Shipping runs every 5 minutes, so 10 minutes keeps the alert inside the DEP-6 15-minute RPO
   (owner decision 2026-12-03). A host's `monitor.json` that sets `stale_after` replaces the
   default, so on an existing host change `cya-backup-binlog.service` there from 1200 to 600;
