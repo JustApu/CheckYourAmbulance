@@ -266,7 +266,9 @@ from the protected maintenance environment, never from the web interface. In ord
 
 1. refuses the agency if the launch gate is closed (#372) and another production agency that is not
    closed exists, so suspended agencies still count. Synthetic agencies never count. The gate is the code constant
-   `cya.routing.launch_gate.MULTI_AGENCY_GATE_PASSED`; it opens only through a reviewed change.
+   `cya.routing.launch_gate.MULTI_AGENCY_GATE_PASSED`; it changes only through a reviewed change.
+   **The gate passed on 2026-12-10** (#372: every gate has its evidence and the owner confirmed
+   that a second agency may be enabled), so this refusal no longer applies.
    It also refuses any new agency once the host already holds **50 agencies that are not
    closed**, synthetic ones included (`cya.routing.capacity.MAX_SUPPORTED_AGENCIES`; owner
    decision 2026-12-03, [#370](https://github.com/JustApu/CheckYourAmbulance/issues/370)). The
