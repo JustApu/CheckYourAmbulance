@@ -28,6 +28,7 @@ import re
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
@@ -251,6 +252,13 @@ class SmtpTransport:
         message["Subject"] = subject
         for name, value in (headers or {}).items():
             message[name] = value
+        # smtplib adds neither header; RFC 5322 requires Date and expects Message-ID, and
+        # receivers score mail without them down. The ID uses the sender's own domain, so no
+        # host name lookup is needed.
+        if "Date" not in message:
+            message["Date"] = formatdate(usegmt=True)
+        if "Message-ID" not in message:
+            message["Message-ID"] = make_msgid(domain=relay.sender.rpartition("@")[2])
         message.set_content(body)
         context = ssl.create_default_context()
         try:
