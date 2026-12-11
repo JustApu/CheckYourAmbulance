@@ -77,7 +77,10 @@ request middleware bypasses agency selection. The callback verifies the same OID
 claims as agency sign-in, then also requires the verified email domain to equal
 `CYA_SYSTEM_ADMIN_DOMAIN`. No agency user, role or agency is selected.
 
-The deployer configures a separate system-administrator OAuth client and callback.
+The deployer configures the system-administrator callback on an OAuth client: a client of its
+own, or the agency sign-in client with user type External and both callbacks registered (owner
+decision 2026-12-11; the go-live host uses one client). Either way the two modes keep their
+own callbacks, transaction cookies and checks.
 The signed, HttpOnly, Secure, `SameSite=Lax` transaction cookie is scoped to
 `/system-admin/` for 10 minutes. On a successful callback the signed session is
 re-keyed to the administrator identity. Each protected `/system-admin/` request

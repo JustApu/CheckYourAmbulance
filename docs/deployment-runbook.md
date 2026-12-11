@@ -142,7 +142,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_DATABASE_ROLE` | `runtime` for the app; `schema_owner` only for maintenance commands |
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/`. `CYA_GOOGLE_HOSTED_DOMAIN` is optional and only a hint to Google's account chooser: since [issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365), an agency user can sign in only with a Workspace domain verified for an active agency in the system-administration console (TEN-5), so verify each agency's domain before deploying #365 |
 | `CYA_SYSTEM_ADMIN_DOMAIN` | The Google Workspace domain for the separately configured system-administrator identity |
-| `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` | Separate OAuth Web application client for system-administrator sign-in |
+| `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` | OAuth Web application client for system-administrator sign-in. It may be the agency sign-in client itself, with user type External and both callbacks registered (owner decision 2026-12-11; the go-live host runs this way). Each sign-in keeps its own callback and its own account checks |
 | `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` | Exact HTTPS callback `/system-admin/callback/` registered on that client |
 | `CYA_SYSTEM_ADMIN_OIDC_PROVIDER` | Optional provider factory; defaults to `cya.routing.admin_signin.system_admin_google_provider` |
 | `CYA_SESSION_MAX_AGE` | Explicitly chosen revocation bound in seconds; current range 300–86400, default 28800 |
@@ -172,7 +172,8 @@ does not claim a root-only source file prevents exposure by the running process.
 
 Register the callback and verify managed-account behavior using the
 [sign-in procedure](google-workspace-signin.md#configuration) and [issue #25](https://github.com/JustApu/CheckYourAmbulance-archive/issues/25).
-System-administrator sign-in uses its own OAuth client and callback; see the
+System-administrator sign-in uses its own callback, with its own OAuth client or the agency
+sign-in client (see the table above); see the
 [system-administrator procedure](google-workspace-signin.md#separate-system-administrator-mode-ten-8-issue-366).
 Do not substitute offline identity stubs for real-Workspace verification.
 
@@ -302,8 +303,15 @@ remove those by hand before retrying. Errors are reported by type only, never wi
   - global `CREATE USER`, to create, and on failure drop, the runtime account;
   - read access to the `mysql` system tables that `SHOW GRANTS FOR` another account requires.
 
-  CI runs these tests as MariaDB `root`. This narrower set has not yet been rehearsed on a host,
-  so record the exact grants used the first time.
+  CI runs these tests as MariaDB `root`. The first production agency (2026-12-11) was
+  provisioned with exactly this set; the schema owner held, besides `ALL PRIVILEGES` on the
+  routing database:
+
+  ```sql
+  GRANT ALL PRIVILEGES ON `cyaa%`.* TO <schema owner> WITH GRANT OPTION;
+  GRANT CREATE USER ON *.* TO <schema owner>;
+  GRANT SELECT ON `mysql`.* TO <schema owner>;
+  ```
 - **Credentials directory.** It is owned by `root`, not writable by group or others, and the
   service user must be able to traverse it. For example: `install -d -o root -g <service group> -m 0750 <dir>`.
   Provisioning refuses if the service user cannot read the file back.
@@ -442,6 +450,17 @@ the schema owner needs the privileges listed under "Before the first run" above.
 and DEP-13 alerts, when a request was marked Needs operator or a cleanup removal failed in that
 run. The timer runs a pass every minute; the command holds a MariaDB named lock, so passes never
 overlap.
+
+**The unit sets no `User=`.** It runs as root by default. On systemd 259 (Ubuntu 26.04), an
+explicit `User=root` together with `NoNewPrivileges=yes` and `PrivateDevices=yes` starts the
+service without `CAP_SETUID`. The credentials read-back (step 7 above) then cannot drop to the
+service user, and every request fails at "credentials file" and is cleaned up
+([#517](https://github.com/JustApu/CheckYourAmbulance/pull/517)). Keep the line out when adapting the unit. While a pass runs,
+`grep CapEff /proc/<job pid>/status` must show bit 7 (`0x80`) set.
+
+**Duration.** A request takes about as long as the new agency's migrations, and shows
+**Running** meanwhile: about 12 minutes on the go-live host's network-backed database disk
+(2026-12-11), against under 3 minutes on local disk in the [#501](https://github.com/JustApu/CheckYourAmbulance/issues/501) rehearsal.
 
 **A request marked Needs operator.** Read the job's log for the request id and the correlation
 id, fix the cause, then remove what remains and mark the request Failed:
@@ -821,7 +840,8 @@ Create the database explicitly with `CHARACTER SET utf8mb4 COLLATE utf8mb4_unico
 (SPEC §17.5), as development and CI do, on either MariaDB version; never rely on the
 server default, which differs between 10.11 and 11.8. Confirm it before migrating:
 `SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA
-WHERE SCHEMA_NAME = 'cya'` must return `utf8mb4` and `utf8mb4_unicode_ci`.
+WHERE SCHEMA_NAME = 'cya_routing'` (the routing database) must return `utf8mb4` and
+`utf8mb4_unicode_ci`.
 Do not use development passwords or CI's root account. The schema owner needs
 schema migration privileges and the authorized grant-installation capability;
 the runtime account must have no broad grants, roles, delegation, SUPER or DDL.
@@ -1066,11 +1086,12 @@ Schema inspection uses owner credentials; never grant TRIGGER to runtime to
 make it inspect guards. Resolve failed checks before enabling traffic.
 `check --deploy` prints warnings without failing. Before the proxy settings in
 [Proxy and application service](#proxy-and-application-service) are enabled it
-reports `security.W004` and `security.W008`; after them, only `security.W005`
-and `security.W021` may remain. Those two remain because HSTS subdomains and
-preload stay off unless the owner approves them, so do not add
-`--fail-level WARNING` to this command. Any other warning must be
-resolved, and none may be silenced to claim readiness. After any grant change restart app
+reports `security.W004` and `security.W008`; after them, it reports nothing.
+`security.W005` and `security.W021` still apply, because HSTS subdomains and
+preload stay off unless the owner approves them, but the settings list those
+two in `SILENCED_SYSTEM_CHECKS`: a clean result reads "System check identified
+no issues (2 silenced)". Any other warning must be resolved, and no other
+check may be silenced to claim readiness. After any grant change restart app
 connections and repeat runtime verification. Never run the app as schema owner.
 
 ## Obligation projection rebuild and comparison
@@ -1382,6 +1403,14 @@ Checks made there:
 
 The failure path (step 5) and the browser checks (step 4) are not yet rehearsed. On Ubuntu, record
 the package, version and evidence here when they are run.
+
+*2026-12-11, go-live host (Ubuntu 26.04):* the package is `valkey-server` 9.0.6 from Ubuntu's
+repositories. Its unit also uses `/run/valkey`, so the socket is `/run/valkey/valkey.sock`: use
+that path, not step 1's `/run/cya-store/store.sock`, in the server's settings and in
+`CYA_SHARED_STORE_URL`. Step 1's settings went in `/etc/valkey/cya.conf` (root:valkey, 0640),
+included at the end of `/etc/valkey/valkey.conf`, and the application identity joined the
+`valkey` group. The application still runs one process and is not yet pointed at the store,
+so steps 2 to 5 have not been run on Ubuntu.
 
 **A drop-in that resets `EnvironmentFile=`.** Put the store settings in a drop-in whose name sorts
 after every other drop-in of the application's service. On the rehearsal host another drop-in
@@ -2611,7 +2640,8 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
    The stock image allowed password logins (cloud-init drop-in `50-cloud-init.conf`). Create
    `/etc/ssh/sshd_config.d/00-cya-hardening.conf` with `PubkeyAuthentication yes`,
    `PermitRootLogin no`,
-   `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. Validate with `sshd -t`,
+   `PasswordAuthentication no`, `KbdInteractiveAuthentication no` and `X11Forwarding no` (the
+   stock `sshd_config` turns X11 forwarding on; *2026-12-11*). Validate with `sshd -t`,
    inspect effective values with `sshd -T`, reload `ssh`, then verify a fresh key login and a
    refused password login. Keep a second session open until the checks pass.
 2. **Packages.** No module streams or EPEL:
@@ -2668,6 +2698,30 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
    [Database setup and migrations](#database-setup-and-migrations) matter here. The DBA
    channel is `sudo mariadb`, as on Rocky.
 
+   Rocky step 4's single `cya` database and `cya_app` account predate the routing database. Create
+   instead the routing database (`CYA_ROUTING_DB_NAME`), the schema owner with the privileges
+   under [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364), and the
+   routing runtime login from [Routing runtime login](#routing-runtime-login-issue-371).
+
+   *2026-12-11, go-live host:* the database has a disk of its own, so it can be sized, moved and
+   backed up apart from the system. Before the first start of MariaDB (or with it stopped and its
+   directory copied across with `rsync -aHAX`): put an LVM volume on the disk (by its
+   `/dev/disk/by-id/` name), make an ext4 file system labelled `cya-db`, and mount it by UUID:
+
+   ```text
+   UUID=<uuid>      /srv/db           ext4  defaults,noatime  0 2
+   /srv/db/mariadb  /var/lib/mariadb  none  bind,x-systemd.requires-mounts-for=/srv/db  0 0
+   ```
+
+   `/srv/db/mariadb` is `mysql:mysql`. A drop-in
+   `/etc/systemd/system/mariadb.service.d/zz-cya-datadir.conf` with
+   `[Unit]` and `RequiresMountsFor=/srv/db /var/lib/mariadb` keeps MariaDB from starting on the
+   empty mount point. After a reboot, `findmnt /var/lib/mariadb` shows the bind mount. The disk
+   there is network-backed: fio measured about 7 ms per commit cycle against about 1.3 ms on
+   the host's local disk, which is why provisioning takes longer there (see
+   [Provisioning an agency](#provisioning-an-agency-spec-900-ten-10-issue-364)). The owner chose it
+   for its durability; the unused local disk was wiped for removal.
+
 5. **Secrets and management commands.** As on Rocky. sudo's `secure_path` includes
    `/usr/local/sbin`; the rehearsal still called `cya-manage` by full path.
 
@@ -2711,13 +2765,26 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
     apt-get install -y postfix opendkim opendkim-tools
     ```
 
+    To install without the prompt, preseed its two answers first (*2026-12-11*):
+
+    ```sh
+    debconf-set-selections <<'EOF'
+    postfix postfix/main_mailer_type select Internet Site
+    postfix postfix/mailname string <mail FQDN>
+    EOF
+    DEBIAN_FRONTEND=noninteractive apt-get install -y postfix opendkim opendkim-tools
+    ```
+
     `opendkim-tools` supplies `opendkim-genkey` and `opendkim-testkey`.
 
     1. Before enabling mail, confirm with the provider that outbound TCP port 25 is permitted.
        Choose a mail FQDN and a sending domain. Set the provider's PTR for the public sending IP
        to the mail FQDN, and ensure the FQDN resolves back to that IP. Confirm IPv4 and IPv6
        behavior separately; the current Ubuntu profile is IPv4-only. Do not publish an IPv6 SPF
-       address unless a later host is configured and verified to send over IPv6.
+       address unless a later host is configured and verified to send over IPv6. Map the host's
+       own address to the mail FQDN in `/etc/hosts` (`127.0.1.1 <mail FQDN> <short name>`): the
+       application names each message's `Message-ID` after the host's fully qualified name, and
+       with only the short name the IDs end in `@<short name>` (*2026-12-11*).
     2. Preserve Ubuntu's package-installed `/etc/postfix/main.cf`; do not replace it with the
        example, because the package file contains useful defaults such as `smtp_tls_CAfile`.
        Back it up, then apply each setting in
@@ -2732,17 +2799,20 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
        deferred submissions. The queue expires after five days. Empty
        `smtpd_client_event_limit_exceptions` so loopback app submissions remain rate-limited.
        Keep inbound TCP port 25 closed on the project-controlled host firewall; provider-side filtering is optional.
-    3. Generate a 2048-bit DKIM key on the host with selector `cya1` and the chosen sending domain.
+    3. Generate a 2048-bit DKIM key on the host with the chosen sending domain and a selector no
+       other host uses, so that two hosts can sign during a
+       [move to a replacement host](#moving-to-a-replacement-host): `cya1` was the first host's,
+       `cya2` the go-live host's (2026-12-11).
        Ubuntu's OpenDKIM package provides `/etc/dkimkeys` for private keys. Keep that directory
        owned by `opendkim:opendkim`, mode 0700, and generate the key as the service account so the
        key and directory permissions are correct:
 
        ```sh
        install -d -o opendkim -g opendkim -m 0700 /etc/dkimkeys
-       sudo -u opendkim -- sh -c 'umask 077; opendkim-genkey -b 2048 -d <sending-domain> -D /etc/dkimkeys -s cya1'
+       sudo -u opendkim -- sh -c 'umask 077; opendkim-genkey -b 2048 -d <sending-domain> -D /etc/dkimkeys -s <selector>'
        ```
 
-       The private key is `/etc/dkimkeys/cya1.private`; keep it mode 0600 and owned by
+       The private key is `/etc/dkimkeys/<selector>.private`; keep it mode 0600 and owned by
        `opendkim:opendkim`. Configure OpenDKIM from
        [`deploy/mail/opendkim.conf.example`](../deploy/mail/opendkim.conf.example), verifying the
        key path and `UserID` against the installed package. Add the milter lines from
@@ -2753,12 +2823,12 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
        steps to this host.
     4. In DNS, merge the sending IP into the domain's existing SPF record; publish only one SPF
        TXT record for the domain. Publish the generated public key at
-       `cya1._domainkey.<sending-domain>`. Add a DMARC TXT record at
+       `<selector>._domainkey.<sending-domain>`. Add a DMARC TXT record at
        `_dmarc.<sending-domain>` with `p=none` and a monitored `rua` report mailbox for the initial
        observation period. Do not move to `quarantine` or `reject` until reports confirm every
        legitimate sender for the domain and the owner approves that policy.
     5. Validate both files before enabling/restarting the services: `postfix check`,
-       `opendkim-testkey -d <sending-domain> -s cya1 -k /etc/dkimkeys/cya1.private`,
+       `opendkim-testkey -d <sending-domain> -s <selector> -k /etc/dkimkeys/<selector>.private`,
        `systemctl status postfix opendkim`, and `ss -ltnp` showing SMTP bound only to loopback.
        Confirm port 25 is closed from outside, and that OpenDKIM and Postfix both start after a
        reboot. Submit a synthetic message through the local MTA and verify receipt, SPF, DKIM and
@@ -2766,6 +2836,11 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
        test service, verify a report arrives at `rua`, and confirm no body text appears in the
        journal. Never paste message headers, DNS account details, public IPs or operational output
        into GitHub.
+
+       On Ubuntu, `postfix check` warns that `/var/spool/postfix/etc/resolv.conf` is not owned by
+       root. Postfix copies systemd-resolved's file into its chroot with that file's owner, so a
+       `chown` is undone at the next copy; Postfix itself cannot write the copy. Expect this
+       warning, and resolve any other (*2026-12-11*).
     6. Only after the MTA checks above pass, run
        `/usr/local/sbin/cya-manage runtime deliver_notifications --dry-run` with
        `CYA_MAIL_DEFAULT_FROM` still unset. Review each organization's pending count and oldest
@@ -2778,6 +2853,9 @@ SPEC 8.8.0 ([issue #352](https://github.com/JustApu/CheckYourAmbulance/issues/35
        files. A saved agency relay still overrides it. On hosts without a verified local MTA, keep
        this setting empty; relay-less email will remain queued. Finally, send one synthetic app
        notification through the default path, confirm delivery, then enable the delivery timer.
+       The release has no command that queues a test notification. A message sent with Django's
+       `EmailMessage` from `/usr/local/sbin/cya-manage runtime shell -c '…'` uses the same From
+       address, mail settings and headers (*2026-12-11*).
     7. Rotate DKIM by generating a new selector in `/etc/dkimkeys` while the old selector remains
        published, update the OpenDKIM key path and DNS record, restart the signer, verify a newly
        signed message, then retain the old public record until its DNS TTL and the five-day maximum
