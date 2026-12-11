@@ -238,7 +238,7 @@ def journal_success(unit, since, run=subprocess.run):
     `JOB_TYPE=start` with `JOB_RESULT=done` for a success and `failed` otherwise.
     """
     try:
-        output = run(
+        result = run(
             [
                 "journalctl",
                 "--unit",
@@ -258,10 +258,13 @@ def journal_success(unit, since, run=subprocess.run):
             capture_output=True,
             text=True,
             timeout=20,
-        ).stdout
+        )
     except (OSError, subprocess.SubprocessError):
         return None
-    for line in output.splitlines():
+    if result.returncode != 0:
+        # A failed or partial read proves nothing: fail closed, so the stale alert stands.
+        return None
+    for line in result.stdout.splitlines():
         try:
             entry = json.loads(line)
             if entry.get("UNIT") == unit:

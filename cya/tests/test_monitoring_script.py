@@ -272,7 +272,7 @@ class ConditionTests(AlertsCase):
     def test_the_journal_lookup_reads_only_successful_runs_of_that_unit(self):
         unit = "cya-backup-full-all.service"
         line = json.dumps({"UNIT": unit, "__REALTIME_TIMESTAMP": "1797021616190963"})
-        run = mock.Mock(return_value=mock.Mock(stdout=line + "\n"))
+        run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=line + "\n"))
         self.assertEqual(alerts.journal_success(unit, 1797000000.9, run=run), 1797021616.190963)
         command = run.call_args.args[0]
         self.assertEqual(command[:3], ["journalctl", "--unit", unit])
@@ -281,10 +281,13 @@ class ConditionTests(AlertsCase):
             self.assertIn(match, command)
         for stdout in ("", "not json\n", json.dumps({"UNIT": "other.service"}) + "\n", "[]\n"):
             with self.subTest(stdout=stdout):
-                quiet = mock.Mock(return_value=mock.Mock(stdout=stdout))
+                quiet = mock.Mock(return_value=mock.Mock(returncode=0, stdout=stdout))
                 self.assertIsNone(alerts.journal_success(unit, 0, run=quiet))
         missing = mock.Mock(side_effect=FileNotFoundError("journalctl"))
         self.assertIsNone(alerts.journal_success(unit, 0, run=missing))
+        # A journalctl that fails, even after printing a matching success, proves nothing.
+        failed = mock.Mock(return_value=mock.Mock(returncode=1, stdout=line + "\n"))
+        self.assertIsNone(alerts.journal_success(unit, 0, run=failed))
 
     def test_systemd_times_are_read_as_unix_timestamps(self):
         # Found in the issue #8 rehearsal: there is no ExecMainExitTimestampUSec property, so
