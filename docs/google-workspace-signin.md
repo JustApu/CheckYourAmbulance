@@ -236,14 +236,14 @@ Agency sign-in for agencies outside the owner's own Workspace needs the Google C
 
 | Item | Owner's record | Date |
 |---|---|---|
-| Audience: External, publishing status In production (or the stage reached) | _to be recorded by the owner_ | |
-| Consent screen app name, support email and developer contact set | _to be recorded by the owner_ | |
-| Scopes requested: exactly `openid`, `email`, `profile` (the application asks for no others) | _to be recorded by the owner_ | |
-| Public Privacy Policy link | _to be recorded by the owner_ | |
-| Public Terms of Service link | _to be recorded by the owner_ | |
-| Authorized domains | _to be recorded by the owner_ | |
-| Google verification status (submitted, in review, verified) | _to be recorded by the owner_ | |
-| Rollback: how to return to the Internal client (restore the previous `CYA_GOOGLE_CLIENT_ID`/secret and restart; agency domains stay in the routing database) | _to be confirmed by the owner_ | |
+| Audience: External, publishing status In production (or the stage reached) | External; In production | 2026-12-10 |
+| Consent screen app name, support email and developer contact set | Set (Branding page done) | 2026-12-10 |
+| Scopes requested: exactly `openid`, `email`, `profile` (the application asks for no others) | Console: the scopes were set while the app was in testing. Application: the request asks for exactly `openid email profile` (`cya/accounts/oidc.py`), checked by `cya/tests/test_google_data_scope.py` (`test_sign_in_requests_only_openid_email_and_profile`) | 2026-12-10 |
+| Public Privacy Policy link | Entered. The public page answers at `https://www.checkyour.org/privacy` | 2026-12-10 |
+| Public Terms of Service link | Entered. The public page answers at `https://www.checkyour.org/terms` | 2026-12-10 |
+| Authorized domains | Entered (the public website's domain) | 2026-12-10 |
+| Google verification status (submitted, in review, verified) | Branding verified: Google reports "Your branding has been verified and is being shown to users." | 2026-12-10 |
+| Rollback: how to return to the Internal client (restore the previous `CYA_GOOGLE_CLIENT_ID`/secret and restart; agency domains stay in the routing database) | Confirmed: the console's Audience page offers "Make internal", which returns the same client to the Internal audience with no server change. Restoring a previous client ID and secret is needed only if the client itself was replaced, and it was not. | 2026-12-10 |
 
 ## Manual verification with real accounts (owner decision, option B)
 
