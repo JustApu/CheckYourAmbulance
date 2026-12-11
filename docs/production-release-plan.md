@@ -66,6 +66,14 @@ move to Cloudflare; both were done on 2026-12-10
      means restoring the databases (§6).
 3. **Rehearse on the test host first.** The same commit, the same steps, the same checks, recorded.
 
+   **Exception for the first release (owner, 2026-12-11).** The first pinned release, `1f8bcdd`
+   ([issue #516](https://github.com/JustApu/CheckYourAmbulance/issues/516)), was not rehearsed on
+   the test host. It was built on the newly rebuilt, empty go-live host, and its migration plan and
+   checks were run there. The owner accepted this as a dated exception for that release only
+   ([#516 comment](https://github.com/JustApu/CheckYourAmbulance/issues/516#issuecomment-7636140017)).
+   Every later release follows step 3 as written, unless the owner records another dated exception
+   in that release's notes.
+
 ## 4. Stages
 
 Each stage lists what is done, then what must be true before the next stage starts. Stop at the
