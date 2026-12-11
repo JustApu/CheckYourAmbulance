@@ -693,7 +693,8 @@ class ProvisioningTests(TransactionTestCase):
         self.existing_agency()
         service_user, _readable = self.owner()
         options = {"service_user": service_user} if service_user else {}
-        with self.assertRaisesRegex(CommandError, "Refused: .*#372.*Nothing was created"):
+        closed = mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", False)
+        with closed, self.assertRaisesRegex(CommandError, "Refused: .*#372.*Nothing was created"):
             call_command(
                 "provision_agency",
                 name="Example Agency",
