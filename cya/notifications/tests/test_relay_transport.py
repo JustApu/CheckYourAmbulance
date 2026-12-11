@@ -1,6 +1,7 @@
 """SMTP replies as relay send codes (issue #224; Codex review of PR #225). No network."""
 
 import smtplib
+from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -21,6 +22,7 @@ RELAY = SimpleNamespace(
 class FakeSMTP:
     error = None
     refused = {}
+    sent = None
 
     def __init__(self, *args, **kwargs):
         pass
@@ -38,6 +40,7 @@ class FakeSMTP:
         pass
 
     def send_message(self, message):
+        FakeSMTP.sent = message
         if FakeSMTP.error is not None:
             raise FakeSMTP.error
         return FakeSMTP.refused
@@ -84,3 +87,27 @@ class SmtpReplyCodeTests(SimpleTestCase):
         self.assertEqual(self.code_for(error=smtplib.SMTPServerDisconnected()), "CONNECT_FAILED")
         self.assertEqual(self.code_for(error=TimeoutError()), "TIMEOUT")
         self.assertEqual(self.code_for(), "SENT")
+
+
+class MessageHeaderTests(SimpleTestCase):
+    """Every relay message carries Date and a Message-ID on the sender's domain."""
+
+    def sent(self, headers=None):
+        FakeSMTP.error, FakeSMTP.refused, FakeSMTP.sent = None, {}, None
+        with mock.patch.object(relay.smtplib, "SMTP", FakeSMTP):
+            relay.SmtpTransport().send(RELAY, "", ["a@example.test"], "s", "b", headers=headers)
+        return FakeSMTP.sent
+
+    def test_date_and_message_id_are_added(self):
+        message = self.sent()
+        self.assertRegex(message["Message-ID"], r"^<[^@<>\s]+@example\.test>$")
+        self.assertIsNotNone(parsedate_to_datetime(message["Date"]).tzinfo)
+
+    def test_each_message_has_its_own_id(self):
+        self.assertNotEqual(self.sent()["Message-ID"], self.sent()["Message-ID"])
+
+    def test_headers_the_caller_gives_are_kept(self):
+        given = {"Message-ID": "<given@example.test>", "Date": "Fri, 11 Dec 2026 18:00:00 +0000"}
+        message = self.sent(headers=given)
+        self.assertEqual(message.get_all("Message-ID"), ["<given@example.test>"])
+        self.assertEqual(message.get_all("Date"), ["Fri, 11 Dec 2026 18:00:00 +0000"])
