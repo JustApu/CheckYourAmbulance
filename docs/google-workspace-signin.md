@@ -238,7 +238,7 @@ Agency sign-in for agencies outside the owner's own Workspace needs the Google C
 |---|---|---|
 | Audience: External, publishing status In production (or the stage reached) | External; In production | 2026-12-10 |
 | Consent screen app name, support email and developer contact set | Set (Branding page done) | 2026-12-10 |
-| Scopes requested: exactly `openid`, `email`, `profile` (the application asks for no others) | Console: the scopes were set while the app was in testing. Application: the request asks for exactly `openid email profile` (`cya/accounts/oidc.py`), checked by `cya/tests/test_google_data_scope.py` (`test_sign_in_requests_only_openid_email_and_profile`) | 2026-12-10 |
+| Scopes requested: exactly `openid`, `email`, `profile` (the application asks for no others) | Console (owner, 2026-12-10): exactly `openid`, `email` and `profile`, set while the app was in testing. Application: the request asks for exactly `openid email profile` (`cya/accounts/oidc.py`), checked by `cya/tests/test_google_data_scope.py` (`test_sign_in_requests_only_openid_email_and_profile`) | 2026-12-10 |
 | Public Privacy Policy link | Entered. The public page answers at `https://www.checkyour.org/privacy` | 2026-12-10 |
 | Public Terms of Service link | Entered. The public page answers at `https://www.checkyour.org/terms` | 2026-12-10 |
 | Authorized domains | Entered (the public website's domain) | 2026-12-10 |
