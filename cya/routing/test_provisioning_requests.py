@@ -5,7 +5,7 @@ from unittest import mock
 from django.test import RequestFactory, TransactionTestCase
 
 from cya.accounts.fields import new_id
-from cya.routing import provisioning_job, provisioning_requests, provisioning_views
+from cya.routing import launch_gate, provisioning_job, provisioning_requests, provisioning_views
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import ProvisioningApproval, ProvisioningRequest, RoutingAuditEvent
 from cya.routing.test_domains import make_admin, make_agency
@@ -101,10 +101,14 @@ class SubmitTests(RequestCase):
         self.assertTrue(all(event.outcome == "REFUSED" for event in events))
 
     def test_the_launch_gate_is_checked_as_the_dry_run_checks_it(self):
-        make_agency()  # A production agency exists; the gate is closed in this release.
-        self.refused("launch_gate_closed", self.submit)
-        synthetic = self.submit(name="Synthetic test agency B", synthetic=True)
+        make_agency()  # A production agency exists.
+        with mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", False):
+            self.refused("launch_gate_closed", self.submit)
+            synthetic = self.submit(name="Synthetic test agency B", synthetic=True)
         self.assertEqual(synthetic.state, ProvisioningRequest.QUEUED)
+        # The gate passed on 2026-12-10 (#372), so a second production agency is accepted.
+        second = self.submit(name="Second Agency")
+        self.assertEqual(second.state, ProvisioningRequest.QUEUED)
 
     def test_only_an_active_administrator_without_troubleshooting_access(self):
         self.refused("system_admin_actor_inactive", self.submit, actor=make_admin(active=False))

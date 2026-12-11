@@ -638,27 +638,33 @@ class ProvisioningTests(TransactionTestCase):
             synthetic=synthetic,
         )
 
+    def test_the_gate_has_passed(self):
+        # The owner confirmed on 2026-12-10 that a second agency may be enabled (#372).
+        self.assertIs(launch_gate.MULTI_AGENCY_GATE_PASSED, True)
+
     def test_a_second_production_agency_is_refused_while_the_gate_is_closed(self):
         self.existing_agency(state=Agency.SUSPENDED)
-        with self.assertRaisesRegex(provisioning.ProvisioningRefused, "#372"):
-            self.provision()
+        with mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", False):
+            with self.assertRaisesRegex(provisioning.ProvisioningRefused, "#372"):
+                self.provision()
         self.assert_nothing_left()
 
     def test_synthetic_and_closed_agencies_do_not_count(self):
         self.existing_agency(synthetic=True)
         self.existing_agency(state=Agency.CLOSED)
-        self.provision()
+        with mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", False):
+            self.provision()
         self.assertTrue(Agency.objects.filter(pk=self.agency_id, synthetic=False).exists())
 
     def test_a_synthetic_agency_is_allowed_beside_a_production_one(self):
         self.existing_agency()
-        self.provision(name=SYNTHETIC_NAME_PREFIX + " (copy)", synthetic=True)
+        with mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", False):
+            self.provision(name=SYNTHETIC_NAME_PREFIX + " (copy)", synthetic=True)
         self.assertTrue(Agency.objects.get(pk=self.agency_id).synthetic)
 
     def test_an_open_gate_allows_a_second_production_agency(self):
         self.existing_agency()
-        with mock.patch.object(launch_gate, "MULTI_AGENCY_GATE_PASSED", True):
-            self.provision()
+        self.provision()
         self.assertTrue(Agency.objects.filter(pk=self.agency_id).exists())
 
     # The command.

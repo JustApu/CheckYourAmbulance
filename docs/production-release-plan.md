@@ -21,8 +21,8 @@ Production is released when the **first real agency** is served from the host wi
 running, its alerts reaching the operator, and the owner's dated "go live"
 ([issue #386](https://github.com/JustApu/CheckYourAmbulance/issues/386), item 5). A **second**
 production agency is a later step and is not part of this release. The launch gate
-([issue #372](https://github.com/JustApu/CheckYourAmbulance/issues/372)) must still pass before the
-owner says "go live" for the first agency (#386 item 5; P9).
+([issue #372](https://github.com/JustApu/CheckYourAmbulance/issues/372)) had to pass before the
+owner says "go live" for the first agency (#386 item 5; P9); it passed on 2026-12-10.
 
 Real agencies start with fresh databases (SPEC TEN-12, amendment 10.0.0): nothing from the
 synthetic data becomes an agency's records.
@@ -33,23 +33,23 @@ Each is closed by the person named, with its evidence linked in its issue. Statu
 
 | # | Precondition | Where | Who closes it | Status |
 |---|---|---|---|---|
-| P1 | Every M6 engineering issue merged (#500, #509 and #511 are the last open ones) | #3 | Claude writes, Codex reviews | In review |
-| P2 | Default mail relay: DMARC moved from `p=none` to `p=quarantine` after reviewing aggregate reports | [#338](https://github.com/JustApu/CheckYourAmbulance/issues/338) | Owner (DNS) | Waiting on reports |
-| P3 | Privacy tracker closed; published policy matches the service | [#324](https://github.com/JustApu/CheckYourAmbulance/issues/324) | Owner | Needs owner |
+| P1 | Every M6 engineering issue merged (#500, #509 and #511 are the last open ones) | #3 | Claude writes, Codex reviews | #500, #509 and #511 merged 2026-12-10; the #372 gate change is the last |
+| P2 | Default mail relay: DMARC moved from `p=none` to `p=quarantine` after reviewing aggregate reports | [#338](https://github.com/JustApu/CheckYourAmbulance/issues/338) | Owner (DNS) | Not a release precondition: the owner decided on 2026-12-10 that #338 closes after go-live and does not block M6, because too little mail has been sent for aggregate reports |
+| P3 | Privacy tracker closed; published policy matches the service | [#324](https://github.com/JustApu/CheckYourAmbulance/issues/324) | Owner | Done: closed 2026-12-10 on owner direction |
 | P4 | Custody register complete (recovery custodian, backup custodian, operator, deputy recipient), names outside the repository | #386 item 1 | Owner | Template made 2026-12-07 |
 | P5 | Backup store lifecycle rules set; the three B2 keys created exactly as the runbook's key table specifies (every earlier key was deleted on 2026-12-07) | #386 item 2, [#370](https://github.com/JustApu/CheckYourAmbulance/issues/370) | Owner with the operator | Not started |
 | P6 | Accountable operator named (DEP-3, DEP-12) | #386 | Owner | Not started |
 | P7 | Pinned release: one commit on main, with release notes saying which runbook release steps apply and whether the previous release runs on its schema (it cannot, across the migration reset) | This plan, §3 | Claude, reviewed by Codex | After P1 |
 | P8 | Release operator named for the window (runbook: "Name one release operator for this procedure") | §3 | Owner | Not started |
-| P9 | Launch gate passed, including the public website's move to Cloudflare and the Google OAuth External audience. Needed **before go-live** (stage D step 5), not before stages A to D's earlier steps | [#372](https://github.com/JustApu/CheckYourAmbulance/issues/372), #386 item 5, #3 | Owner | Open: #365's Google configuration, then #372's close |
+| P9 | Launch gate passed, including the public website's move to Cloudflare and the Google OAuth External audience. Needed **before go-live** (stage D step 5), not before stages A to D's earlier steps | [#372](https://github.com/JustApu/CheckYourAmbulance/issues/372), #386 item 5, #3 | Owner | Done 2026-12-10: website on Cloudflare, Google External audience In production with branding verified (#365), owner confirmed a second agency may be enabled; #372 closes when the gate change merges |
 
-**The launch gate (#372, P9) and the first agency.** Provisioning refuses a second active
-production agency while the gate is closed, but not the first, so stage D's provisioning, sign-in,
+**The launch gate (#372, P9) and the first agency.** The gate passed on 2026-12-10. While it
+was closed, provisioning refused a second active production agency, but not the first, so stage D's provisioning, sign-in,
 backups and DEP-12 check may run before the gate passes. The owner's go-live may not: #386 item 5
 lists #372 having passed among its conditions, and tracker #3 puts first-agency go-live after
-#372. Its open item is the Google OAuth External audience, which the owner decided waits on the
-public website's move to Cloudflare
-([#372 comment](https://github.com/JustApu/CheckYourAmbulance/issues/372)).
+#372. Its last item was the Google OAuth External audience, which waited on the public website's
+move to Cloudflare; both were done on 2026-12-10
+([#372](https://github.com/JustApu/CheckYourAmbulance/issues/372)).
 
 ## 3. The release
 
