@@ -13,9 +13,7 @@ ConditionPathExists=/srv/cya/current/cya/routing/management/commands/run_offboar
 # on its 1-day warning, is late or failed at any step, or a dropped agency has no complete
 # backup-deletion receipt 31 days after its drop. The next run continues where one stopped.
 Type=oneshot
-# No User= line: root is the default. On systemd 259, an explicit User=root together with
-# NoNewPrivileges= and PrivateDevices= starts the service without CAP_SETUID (permitted and
-# effective), so a root job cannot drop to the service user (#516).
+User=root
 WorkingDirectory=/srv/cya/current
 EnvironmentFile=/etc/check-your-ambulance/owner.env
 TimeoutStartSec=30min
