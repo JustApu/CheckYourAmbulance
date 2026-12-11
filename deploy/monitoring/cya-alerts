@@ -230,7 +230,48 @@ def systemd_time(value):
     return seconds if seconds > 0 else None
 
 
-def job_conditions(config, at, show=unit_property):
+def journal_success(unit, since, run=subprocess.run):
+    """Seconds since the epoch of the unit's newest successful run logged since `since`, or None.
+
+    systemd forgets a unit's exit time at a reboot, and when it unloads an idle unit that nothing
+    references (issue #520). The journal keeps each run's result: when a run finishes, PID 1 logs
+    `JOB_TYPE=start` with `JOB_RESULT=done` for a success and `failed` otherwise.
+    """
+    try:
+        output = run(
+            [
+                "journalctl",
+                "--unit",
+                unit,
+                "--since",
+                f"@{int(since)}",
+                "--reverse",
+                "--lines",
+                "1",
+                "--output",
+                "json",
+                "--no-pager",
+                "_PID=1",
+                "JOB_TYPE=start",
+                "JOB_RESULT=done",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in output.splitlines():
+        try:
+            entry = json.loads(line)
+            if entry.get("UNIT") == unit:
+                return int(entry["__REALTIME_TIMESTAMP"]) / 1_000_000
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
+def job_conditions(config, at, show=unit_property, last_success=journal_success):
     found = {}
     for unit in config["jobs"]:
         props = show(unit, ["LoadState", "Result"])
@@ -244,6 +285,9 @@ def job_conditions(config, at, show=unit_property):
             found[f"stale:{unit}"] = f"{unit} is not installed, so its runs cannot be checked"
             continue
         ended = systemd_time(props.get("ExecMainExitTimestamp"))
+        if ended is None:
+            # Empty after a reboot or an unload, not only when the job never ran (#520).
+            ended = last_success(unit, at - limit)
         if ended is None or at - ended > limit:
             found[f"stale:{unit}"] = f"{unit} has not completed a run in the expected time"
     return found

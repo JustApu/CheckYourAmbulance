@@ -230,6 +230,62 @@ class ConditionTests(AlertsCase):
             {"stale:cya-backup-binlog.service"},
         )
 
+    def test_a_job_without_an_exit_time_is_judged_by_its_journal(self):
+        # Issue #520: after a reboot, or once systemd unloads an idle unit, ExecMainExitTimestamp
+        # is empty although the job ran; the newest success in the journal decides instead.
+        at = 100_000.0
+        limit = 26 * HOUR
+        config = {**self.config, "jobs": [], "stale_after": {"cya-backup-full-all.service": limit}}
+
+        def show(unit, names):
+            return {"LoadState": "loaded", "Result": "success", "ExecMainExitTimestamp": ""}
+
+        asked = []
+
+        def recent(unit, since):
+            asked.append((unit, since))
+            return at - 3 * HOUR
+
+        self.assertEqual(alerts.job_conditions(config, at, show=show, last_success=recent), {})
+        self.assertEqual(asked, [("cya-backup-full-all.service", at - limit)])
+        self.assertEqual(
+            set(alerts.job_conditions(config, at, show=show, last_success=lambda u, s: None)),
+            {"stale:cya-backup-full-all.service"},
+        )
+
+    def test_an_exit_time_systemd_still_holds_is_used_without_the_journal(self):
+        at = 100_000.0
+        config = {**self.config, "jobs": [], "stale_after": {"cya-backup-binlog.service": 600}}
+
+        def show(unit, names):
+            return {
+                "LoadState": "loaded",
+                "Result": "success",
+                "ExecMainExitTimestamp": f"@{int(at - 60)}",
+            }
+
+        def unused(unit, since):
+            raise AssertionError("the journal is read only when systemd has no exit time")
+
+        self.assertEqual(alerts.job_conditions(config, at, show=show, last_success=unused), {})
+
+    def test_the_journal_lookup_reads_only_successful_runs_of_that_unit(self):
+        unit = "cya-backup-full-all.service"
+        line = json.dumps({"UNIT": unit, "__REALTIME_TIMESTAMP": "1797021616190963"})
+        run = mock.Mock(return_value=mock.Mock(stdout=line + "\n"))
+        self.assertEqual(alerts.journal_success(unit, 1797000000.9, run=run), 1797021616.190963)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ["journalctl", "--unit", unit])
+        self.assertIn("@1797000000", command)
+        for match in ("_PID=1", "JOB_TYPE=start", "JOB_RESULT=done"):
+            self.assertIn(match, command)
+        for stdout in ("", "not json\n", json.dumps({"UNIT": "other.service"}) + "\n", "[]\n"):
+            with self.subTest(stdout=stdout):
+                quiet = mock.Mock(return_value=mock.Mock(stdout=stdout))
+                self.assertIsNone(alerts.journal_success(unit, 0, run=quiet))
+        missing = mock.Mock(side_effect=FileNotFoundError("journalctl"))
+        self.assertIsNone(alerts.journal_success(unit, 0, run=missing))
+
     def test_systemd_times_are_read_as_unix_timestamps(self):
         # Found in the issue #8 rehearsal: there is no ExecMainExitTimestampUSec property, so
         # the check reads ExecMainExitTimestamp with --timestamp=unix ("@<seconds>").
