@@ -1614,9 +1614,7 @@ def record_check(
                 else ()
             ),
             paper_batch_id=shape["paper_entry_batch_id"],
-            lock_organization=bool(
-                shape["deficiency"] and shape["deficiency"][0] == "create"
-            ),
+            lock_organization=bool(shape["deficiency"] and shape["deficiency"][0] == "create"),
         ),
         prepare=build,
     )

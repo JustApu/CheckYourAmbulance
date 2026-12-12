@@ -10,7 +10,7 @@ from cya.authorization.persistence import digest
 from cya.core.audit_commands import Plan, run_command
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies.commands import _authorizer, _operation_id
-from cya.deficiencies.models import DeficiencyCategory, DeficiencySeverity, MAX_DESCRIPTION
+from cya.deficiencies.models import MAX_DESCRIPTION, DeficiencyCategory, DeficiencySeverity
 from cya.deficiencies.service import DeficiencyError
 
 ACTION = "configure_deficiency_categories_severities"
@@ -85,8 +85,16 @@ def _snapshot(row, fields):
 
 
 def configure_category(
-    *, category_id, label, supply_related, active, organization_id, actor_id, operation_id,
-    correlation_id, request_attempt_id,
+    *,
+    category_id,
+    label,
+    supply_related,
+    active,
+    organization_id,
+    actor_id,
+    operation_id,
+    correlation_id,
+    request_attempt_id,
 ):
     """Add or revise a category. `category_id=None` creates a new stable identity."""
     _validate_identity(organization_id, actor_id, operation_id)
@@ -109,7 +117,9 @@ def configure_category(
         if category_id and prior is None:
             _refused("CATEGORY_NOT_FOUND", "the category was not found", "category_id")
         if prior and (prior.label, prior.supply_related, prior.active) == (
-            label, supply_related, active
+            label,
+            supply_related,
+            active,
         ):
             _refused("CONFIGURATION_UNCHANGED", "the category already has these values", "label")
         next_active = (
@@ -151,7 +161,8 @@ def configure_category(
         )
 
     return run_command(
-        organization_id=organization_id, operation_id=operation_id,
+        organization_id=organization_id,
+        operation_id=operation_id,
         command_type=CATEGORY_COMMAND,
         request_digest=digest(
             {
@@ -161,17 +172,25 @@ def configure_category(
                 "active": active,
             }
         ),
-        correlation_id=correlation_id, request_attempt_id=request_attempt_id,
-        authorize=_authorizer(
-            organization_id, actor_id, ACTION, lock_organization=True
-        ),
+        correlation_id=correlation_id,
+        request_attempt_id=request_attempt_id,
+        authorize=_authorizer(organization_id, actor_id, ACTION, lock_organization=True),
         prepare=build,
     )
 
 
 def configure_severity(
-    *, code, label, description, rank, active, organization_id, actor_id, operation_id,
-    correlation_id, request_attempt_id,
+    *,
+    code,
+    label,
+    description,
+    rank,
+    active,
+    organization_id,
+    actor_id,
+    operation_id,
+    correlation_id,
+    request_attempt_id,
 ):
     """Add or revise one severity code; ranks among active levels are unique."""
     _validate_identity(organization_id, actor_id, operation_id)
@@ -187,7 +206,10 @@ def configure_severity(
         current = _current_severities(organization_id)
         prior = current.get(code)
         if prior and (prior.label, prior.description, prior.rank, prior.active) == (
-            label, description, rank, active
+            label,
+            description,
+            rank,
+            active,
         ):
             _refused("CONFIGURATION_UNCHANGED", "the severity already has these values", "label")
         next_levels = {key: (row.rank, row.active) for key, row in current.items()}
@@ -218,14 +240,17 @@ def configure_severity(
 
         return Plan(
             response_body={"code": code, "revision": revision, "active": active},
-            apply=apply, response_status=201 if prior is None else 200,
-            target_type="ORGANIZATION", target_id=organization_id,
+            apply=apply,
+            response_status=201 if prior is None else 200,
+            target_type="ORGANIZATION",
+            target_id=organization_id,
             prior_snapshot={"schema_version": 1, "values": prior_values} if prior_values else None,
             new_snapshot={"schema_version": 1, "values": audit_values},
         )
 
     return run_command(
-        organization_id=organization_id, operation_id=operation_id,
+        organization_id=organization_id,
+        operation_id=operation_id,
         command_type=SEVERITY_COMMAND,
         request_digest=digest(
             {
@@ -236,10 +261,9 @@ def configure_severity(
                 "active": active,
             }
         ),
-        correlation_id=correlation_id, request_attempt_id=request_attempt_id,
-        authorize=_authorizer(
-            organization_id, actor_id, ACTION, lock_organization=True
-        ),
+        correlation_id=correlation_id,
+        request_attempt_id=request_attempt_id,
+        authorize=_authorizer(organization_id, actor_id, ACTION, lock_organization=True),
         prepare=build,
     )
 
@@ -278,10 +302,7 @@ def reorder_severities(
         ]
         if not changed:
             _refused("CONFIGURATION_UNCHANGED", "severity ranks already match", "ranks")
-        plans = [
-            (code, prior, rank, new_id(), prior.revision + 1)
-            for code, prior, rank in changed
-        ]
+        plans = [(code, prior, rank, new_id(), prior.revision + 1) for code, prior, rank in changed]
 
         def apply(receipt, _current_actor):
             for code, prior, rank, row_id, revision in plans:
@@ -294,7 +315,9 @@ def reorder_severities(
                     "active": True,
                 }
                 DeficiencySeverity.objects.create(
-                    id=row_id, organization=organization, **values,
+                    id=row_id,
+                    organization=organization,
+                    **values,
                     effective_at=receipt.recorded_at,
                 )
 
@@ -327,12 +350,13 @@ def reorder_severities(
         )
 
     return run_command(
-        organization_id=organization_id, operation_id=operation_id,
-        command_type=SEVERITY_REORDER_COMMAND, request_digest=digest(normalized),
-        correlation_id=correlation_id, request_attempt_id=request_attempt_id,
-        authorize=_authorizer(
-            organization_id, actor_id, ACTION, lock_organization=True
-        ),
+        organization_id=organization_id,
+        operation_id=operation_id,
+        command_type=SEVERITY_REORDER_COMMAND,
+        request_digest=digest(normalized),
+        correlation_id=correlation_id,
+        request_attempt_id=request_attempt_id,
+        authorize=_authorizer(organization_id, actor_id, ACTION, lock_organization=True),
         prepare=build,
     )
 
@@ -355,13 +379,17 @@ def configuration_history(organization_id, as_of=None):
     rows = categories + severities
     events = {}
     revision_ids = {str(row.pk) for row in rows}
-    for event in AuditEvent.objects.filter(
-        organization_id=organization_id,
-        target_type="ORGANIZATION",
-        target_id=organization_id,
-        action__in=(CATEGORY_COMMAND, SEVERITY_COMMAND, SEVERITY_REORDER_COMMAND),
-        recorded_at__lte=cutoff,
-    ).select_related("actor_user").order_by("recorded_at", "id"):
+    for event in (
+        AuditEvent.objects.filter(
+            organization_id=organization_id,
+            target_type="ORGANIZATION",
+            target_id=organization_id,
+            action__in=(CATEGORY_COMMAND, SEVERITY_COMMAND, SEVERITY_REORDER_COMMAND),
+            recorded_at__lte=cutoff,
+        )
+        .select_related("actor_user")
+        .order_by("recorded_at", "id")
+    ):
         snapshot = event.new_snapshot or {}
         values = snapshot.get("values", {})
         revision_id = values.get("revision_id")
@@ -383,8 +411,7 @@ def configuration_history(organization_id, as_of=None):
         event = events.get(str(row.pk))
         receipt = receipts.get(event.command_id) if event and event.command_id else None
         values = {
-            field: getattr(row, field)
-            for field in ("label", "active", "revision", "effective_at")
+            field: getattr(row, field) for field in ("label", "active", "revision", "effective_at")
         }
         if isinstance(row, DeficiencyCategory):
             values.update(
@@ -392,15 +419,17 @@ def configuration_history(organization_id, as_of=None):
             )
         else:
             values.update({"code": row.code, "description": row.description, "rank": row.rank})
-        values.update({
-            "id": row.pk,
-            "actor_user_id": event.actor_user_id if event else None,
-            "actor_display_name": (
-                event.actor_user.display_name if event and event.actor_user_id else None
-            ),
-            "actor_roles_at_time": event.roles_at_time if event else [],
-            "operation_id": receipt.operation_id if receipt else None,
-        })
+        values.update(
+            {
+                "id": row.pk,
+                "actor_user_id": event.actor_user_id if event else None,
+                "actor_display_name": (
+                    event.actor_user.display_name if event and event.actor_user_id else None
+                ),
+                "actor_roles_at_time": event.roles_at_time if event else [],
+                "operation_id": receipt.operation_id if receipt else None,
+            }
+        )
         return values
 
     category_history = [present(row) for row in categories]

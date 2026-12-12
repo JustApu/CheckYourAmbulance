@@ -1,7 +1,7 @@
 """Administrator category and severity configuration is audited and append-only (issue #526)."""
 
-import json
 import importlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
@@ -14,8 +14,7 @@ from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.deficiencies import configuration
-from cya.deficiencies import configuration_api
+from cya.deficiencies import configuration, configuration_api
 from cya.deficiencies.commands import assign_deficiency
 from cya.deficiencies.models import (
     Deficiency,
@@ -79,7 +78,8 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             self.assign_to_supply(after)
         self.assertGreaterEqual(revised.effective_at, self.now)
         audit = next(
-            event for event in AuditEvent.objects.filter(action=configuration.CATEGORY_COMMAND)
+            event
+            for event in AuditEvent.objects.filter(action=configuration.CATEGORY_COMMAND)
             if event.new_snapshot["values"]["revision_id"] == str(revised.pk)
         )
         receipt = CommandReceipt.objects.get(pk=audit.command_id)
@@ -91,7 +91,8 @@ class DeficiencyConfigurationTests(DeficiencyCase):
         self.assertEqual(result.body["revision"], 2)
         as_of = configuration.configuration_history(str(self.org.pk), as_of=self.now)
         pinned_history = [
-            row for row in as_of["category_history"]
+            row
+            for row in as_of["category_history"]
             if row["category_id"] == self.stock.stable_category_id
         ]
         self.assertEqual([row["revision"] for row in pinned_history], [1])
@@ -101,28 +102,38 @@ class DeficiencyConfigurationTests(DeficiencyCase):
         for row in DeficiencyCategory.objects.filter(organization=self.org):
             if row.stable_category_id != self.stock.stable_category_id:
                 self.category_change(
-                    category_id=row.stable_category_id, label=row.label,
-                    supply_related=row.supply_related, active=False,
+                    category_id=row.stable_category_id,
+                    label=row.label,
+                    supply_related=row.supply_related,
+                    active=False,
                 )
         with self.assertRaises(DeficiencyError) as caught:
             self.category_change(
-                category_id=self.stock.stable_category_id, label=self.stock.label,
-                supply_related=self.stock.supply_related, active=False,
+                category_id=self.stock.stable_category_id,
+                label=self.stock.label,
+                supply_related=self.stock.supply_related,
+                active=False,
             )
         self.assertEqual(caught.exception.code, "LAST_ACTIVE_CATEGORY")
         self.category_change(label="Temporary category")
         self.category_change(
-            category_id=self.stock.stable_category_id, label=self.stock.label,
-            supply_related=self.stock.supply_related, active=False,
+            category_id=self.stock.stable_category_id,
+            label=self.stock.label,
+            supply_related=self.stock.supply_related,
+            active=False,
         )
         self.category_change(
-            category_id=self.stock.stable_category_id, label=self.stock.label,
-            supply_related=self.stock.supply_related, active=True,
+            category_id=self.stock.stable_category_id,
+            label=self.stock.label,
+            supply_related=self.stock.supply_related,
+            active=True,
         )
         revisions = list(
             DeficiencyCategory.objects.filter(
                 organization=self.org, stable_category_id=self.stock.stable_category_id
-            ).order_by("revision").values_list("active", flat=True)
+            )
+            .order_by("revision")
+            .values_list("active", flat=True)
         )
         self.assertEqual(revisions, [True, False, True])
 
@@ -151,13 +162,21 @@ class DeficiencyConfigurationTests(DeficiencyCase):
         for row in DeficiencySeverity.objects.filter(organization=self.org):
             if row.code != "LOW":
                 configuration.configure_severity(
-                    code=row.code, label=row.label, description=row.description,
-                    rank=row.rank, active=False, **self.context(self.admin),
+                    code=row.code,
+                    label=row.label,
+                    description=row.description,
+                    rank=row.rank,
+                    active=False,
+                    **self.context(self.admin),
                 )
         with self.assertRaises(DeficiencyError) as last:
             configuration.configure_severity(
-                code="LOW", label="Low", description="Low criteria.", rank=1,
-                active=False, **self.context(self.admin),
+                code="LOW",
+                label="Low",
+                description="Low criteria.",
+                rank=1,
+                active=False,
+                **self.context(self.admin),
             )
         self.assertEqual(last.exception.code, "LAST_ACTIVE_SEVERITY")
 
@@ -167,8 +186,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             **self.context(self.admin),
         )
         self.assertEqual(
-            {(row["code"], row["revision"], row["rank"])
-             for row in result.body["severities"]},
+            {(row["code"], row["revision"], row["rank"]) for row in result.body["severities"]},
             {("LOW", 2, 2), ("MEDIUM", 2, 1)},
         )
         rows = list(DeficiencySeverity.objects.filter(organization=self.org, revision=2))
@@ -190,27 +208,33 @@ class DeficiencyConfigurationTests(DeficiencyCase):
     def test_configuration_history_returns_active_retired_and_audit_attribution(self):
         created = self.category_change()
         self.category_change(
-            category_id=created.body["stable_category_id"], label="New category",
-            supply_related=False, active=False,
+            category_id=created.body["stable_category_id"],
+            label="New category",
+            supply_related=False,
+            active=False,
         )
         view = configuration.configuration_history(str(self.org.pk))
         history = [
-            row for row in view["category_history"]
+            row
+            for row in view["category_history"]
             if row["category_id"] == created.body["stable_category_id"]
         ]
         self.assertEqual([row["revision"] for row in history], [1, 2])
         self.assertEqual(history[1]["actor_user_id"], str(self.admin.pk))
         self.assertEqual(history[1]["actor_display_name"], self.admin.display_name)
         current = next(
-            row for row in view["categories"]
+            row
+            for row in view["categories"]
             if row["category_id"] == created.body["stable_category_id"]
         )
         self.assertFalse(current["active"])
 
     def test_reporter_choices_exclude_retired_categories(self):
         self.category_change(
-            category_id=self.plain.stable_category_id, label=self.plain.label,
-            supply_related=False, active=False,
+            category_id=self.plain.stable_category_id,
+            label=self.plain.label,
+            supply_related=False,
+            active=False,
         )
         options = report_options(str(self.org.pk), timezone.now())
         category_ids = {row["id"] for row in options["categories"]}
@@ -388,34 +412,28 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
             active=False,
             **self.context(self.admin),
         )
-        response = self.request(
-            "GET", configuration_api.configuration_history, actor=self.admin
-        )
+        response = self.request("GET", configuration_api.configuration_history, actor=self.admin)
         self.assertEqual(response.status_code, 200)
         body = json.loads(response.content)
         entry = next(
-            row for row in body["category_history"]
+            row
+            for row in body["category_history"]
             if row["category_id"] == created.body["stable_category_id"]
         )
         self.assertTrue(entry["active"])
         current = next(
-            row for row in body["categories"]
+            row
+            for row in body["categories"]
             if row["category_id"] == created.body["stable_category_id"]
         )
         self.assertFalse(current["active"])
         self.assertEqual(current["actor_user_id"], str(self.admin.pk))
         self.assertEqual(current["actor_display_name"], self.admin.display_name)
-        level_history = [
-            row for row in body["severity_history"] if row["code"] == "API_LEVEL"
-        ]
+        level_history = [row for row in body["severity_history"] if row["code"] == "API_LEVEL"]
         self.assertEqual([row["revision"] for row in level_history], [1, 2])
-        current_level = next(
-            row for row in body["severities"] if row["code"] == "API_LEVEL"
-        )
+        current_level = next(row for row in body["severities"] if row["code"] == "API_LEVEL")
         self.assertFalse(current_level["active"])
-        refused = self.request(
-            "GET", configuration_api.configuration_history, actor=self.crew
-        )
+        refused = self.request("GET", configuration_api.configuration_history, actor=self.crew)
         self.assertEqual(refused.status_code, 403)
 
     def test_category_api_replays_safely_and_denies_non_administrators(self):

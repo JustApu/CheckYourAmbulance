@@ -18,9 +18,7 @@ from cya.deficiencies.api import _json_body, _run
 ACTION = "configure_deficiency_categories_severities"
 CATEGORY_FIELDS = frozenset({"operation_id", "category_id", "label", "supply_related", "active"})
 CATEGORY_REQUIRED = frozenset({"operation_id", "label", "supply_related", "active"})
-SEVERITY_FIELDS = frozenset(
-    {"operation_id", "code", "label", "description", "rank", "active"}
-)
+SEVERITY_FIELDS = frozenset({"operation_id", "code", "label", "description", "rank", "active"})
 REORDER_FIELDS = frozenset({"operation_id", "ranks"})
 
 
@@ -32,7 +30,9 @@ def _admin_user(request, correlation_id):
         state = load_state(DatabaseRoleBackend(), user)
         organization = Organization.objects.get(pk=user.organization_id)
         principal = Principal(
-            str(user.organization_id), str(user.pk), frozenset(state.grants),
+            str(user.organization_id),
+            str(user.pk),
+            frozenset(state.grants),
             user.active is True and organization.active is True,
         )
         require_permission(principal, str(user.organization_id), ACTION)
