@@ -16,8 +16,8 @@ from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.deficiencies import configuration, configuration_api, configuration_views
 from cya.deficiencies import commands as deficiency_commands
+from cya.deficiencies import configuration, configuration_api, configuration_views
 from cya.deficiencies.commands import assign_deficiency
 from cya.deficiencies.models import (
     Deficiency,

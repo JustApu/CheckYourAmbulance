@@ -535,9 +535,7 @@ def regrade_severity(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(
-            organization_id, actor_id, REGRADE_ACTION, share_organization=True
-        ),
+        authorize=_authorizer(organization_id, actor_id, REGRADE_ACTION, share_organization=True),
         prepare=build,
     )
 

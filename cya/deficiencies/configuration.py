@@ -392,9 +392,7 @@ def configuration_history(organization_id, as_of=None):
     categories.sort(key=lambda row: (row.stable_category_id, row.revision))
     severities.sort(key=lambda row: (row.code, row.revision))
     current_categories = list(
-        DeficiencyCategory.objects.filter(
-            organization_id=organization_id, effective_at__lte=cutoff
-        )
+        DeficiencyCategory.objects.filter(organization_id=organization_id, effective_at__lte=cutoff)
         .filter(
             pk=Subquery(
                 DeficiencyCategory.objects.filter(
@@ -409,9 +407,7 @@ def configuration_history(organization_id, as_of=None):
         .order_by("label", "stable_category_id")[: MAX_CONFIGURATION_HISTORY + 1]
     )
     current_severities = list(
-        DeficiencySeverity.objects.filter(
-            organization_id=organization_id, effective_at__lte=cutoff
-        )
+        DeficiencySeverity.objects.filter(organization_id=organization_id, effective_at__lte=cutoff)
         .filter(
             pk=Subquery(
                 DeficiencySeverity.objects.filter(

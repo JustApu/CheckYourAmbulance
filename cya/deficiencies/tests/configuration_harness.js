@@ -54,6 +54,7 @@ function run() {
   };
   const ids = ["configuration-status", "configuration-error", "configuration-categories",
     "configuration-severities", "configuration-category-history", "configuration-severity-history",
+    "configuration-history-truncated",
     "configuration-ranks", "configuration-category-create", "configuration-severity-create",
     "configuration-severity-reorder"];
   const nodes = Object.fromEntries(ids.map((id) => [id, new Element("div", id)]));
@@ -80,6 +81,7 @@ function run() {
     querySelectorAll() { return []; },
   };
   const history = {
+    history_truncated: false,
     categories: [{category_id: "cat-1", label: "Equipment", supply_related: false, active: true, revision: 1}],
     category_history: [{category_id: "cat-1", label: "Equipment", supply_related: false, active: true,
       revision: 1, effective_at: "2026-12-12T12:00:00+00:00", actor_display_name: "Synthetic Admin",
@@ -113,7 +115,7 @@ function run() {
   };
   vm.createContext(context);
   vm.runInContext(source, context);
-  return {nodes, calls};
+  return {nodes, calls, history};
 }
 
 (async () => {
@@ -122,6 +124,7 @@ function run() {
   assert.equal(page.calls[0].url, "/api/v1/deficiency-configuration");
   assert.equal(page.nodes["configuration-categories"].children[0].children.length, 1);
   assert.equal(page.nodes["configuration-status"].textContent, "Configuration loaded.");
+  assert.equal(page.nodes["configuration-history-truncated"].hidden, true);
 
   const create = page.nodes["configuration-category-create"];
   create.fields = {label: "Synthetic category"};
@@ -151,8 +154,10 @@ function run() {
   const unconfirmed = page.calls[4].options.body;
   assert.equal(page.nodes["configuration-status"].textContent, "Save not confirmed.");
   assert.match(page.nodes["configuration-error"].textContent, /Retry this same save/);
+  page.history.history_truncated = true;
   await reorder.listeners.submit({preventDefault() {}, currentTarget: reorder});
   assert.equal(page.calls[5].options.body, unconfirmed); // retry preserves payload and operation id
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(page.nodes["configuration-history-truncated"].hidden, false);
   console.log("deficiency configuration page harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
