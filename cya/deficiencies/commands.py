@@ -12,7 +12,7 @@ from uuid import UUID
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.accounts.models import User
+from cya.accounts.models import Organization, User
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.guard import PermissionDenied, Principal, require_permission
 from cya.authorization.locking import locked_identities
@@ -62,7 +62,14 @@ def _operation_id(value):
         raise service.malformed("operation_id", "operation_id must be a version 4 UUID")
 
 
-def _authorizer(organization_id, actor_id, *actions, assignee_id=None, context=None):
+def _authorizer(
+    organization_id,
+    actor_id,
+    *actions,
+    assignee_id=None,
+    context=None,
+    lock_organization=False,
+):
     """Lock the actor (and any assignee) in id order and require every named action.
 
     The assignee must be an active user of the organization who holds Crew, Supervisor or Supply
@@ -79,7 +86,9 @@ def _authorizer(organization_id, actor_id, *actions, assignee_id=None, context=N
     def authorize(_org):
         wanted = [actor_id] if assignee_id is None else [actor_id, assignee_id]
         try:
-            with locked_identities(organization_id, wanted, lock_organization=False) as (
+            with locked_identities(
+                organization_id, wanted, lock_organization=lock_organization
+            ) as (
                 current_org,
                 users,
             ):
@@ -187,6 +196,10 @@ def report_deficiency(
     }
 
     def build(actor):
+        # Serialize against category/severity configuration before resolving current revisions.
+        # This gives a report racing retirement either the old pre-retirement receipt instant or
+        # the new inactive revision, never an old level with a later recorded_at.
+        Organization.objects.select_for_update().get(pk=organization_id)
         vehicle = (
             Vehicle.objects.select_for_update()
             .filter(organization_id=organization_id, pk=vehicle_id)
@@ -295,6 +308,7 @@ def report_deficiency(
             REPORT_ACTION,
             *((LINK_ACTION,) if related else ()),
             assignee_id=assignee_id,
+            lock_organization=True,
         ),
         prepare=build,
     )
