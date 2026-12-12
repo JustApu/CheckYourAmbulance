@@ -1300,6 +1300,30 @@
     lastItemKey = targetKey;
     showItem(targetKey);
   }
+  // LOC-6 (issue #203): a result chosen in this page's item search moves to its row. The search
+  // reads the vehicle's layout now; the row may be missing from this checklist (another template,
+  // or the 'Needs attention only' filter), and the person is told why rather than left in place.
+  function goToFound(target) {
+    var status = $("find-item-status");
+    var say = function (text) { if (status) { status.textContent = text; } };
+    if (!loadedOnce) { say("The checklist has not loaded yet. Try again in a moment."); return; }
+    var itemId = String(target.item_id || ""), kitId = String(target.kit_id || "");
+    var unit = target.item_requirement_id ? String(target.item_requirement_id) : "";
+    var matches = checklistRows().filter(function (row) {
+      return String(row.item_id) === itemId && String(row.kit_id || "") === kitId &&
+        (!unit || String(row.item_requirement_id || "") === unit);
+    });
+    if (!matches.length) {
+      say(onlyAttention ?
+        "That item does not need attention, so ‘Needs attention only’ hides it. Turn that off to go to it." :
+        "That item is not on this inspection's checklist.");
+      return;
+    }
+    say("");
+    goToRow(matches[0]);
+    if (!itemForKey(key(matches[0]))) { say("That item is not shown on this screen right now."); }
+  }
+  document.addEventListener("cya:find-item-choose", function (event) { goToFound(event.detail || {}); });
   function nextUnchecked() {
     var ordered = orderedRows(), status = $("checklist-bar-status"), start = 0, position = currentPosition();
     if (position) {

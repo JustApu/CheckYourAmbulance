@@ -272,6 +272,35 @@ class FindItemPageTests(CrewUiCase):
         self.assertEqual((page.status_code, page["Location"]), (302, sign_in_location(self.url())))
         self.assertEqual(anonymous.get(self.url(), {"format": "json"}).status_code, 401)
 
+    def test_each_json_result_names_its_checklist_row(self):
+        label = self.a_label()
+        layout = vehicle_label_rows(str(self.org.pk), str(self.vehicle.pk))
+        body = self.client.get(self.url(), {"q": label.split()[0], "format": "json"}).json()
+        target = body["results"][0]["target"]
+        self.assertEqual(set(target), {"item_id", "kit_id", "item_requirement_id"})
+        rows = {
+            (
+                str(r.item_id),
+                str(r.kit_id) if r.kit_id else None,
+                None if r.kit_id else r.item_requirement_id,
+            )
+            for r in layout
+        }
+        found = (target["item_id"], target["kit_id"], target["item_requirement_id"])
+        self.assertIn(found, {(i, k, str(u) if u else None) for i, k, u in rows})
+
+    def test_a_sessions_page_offers_the_search_to_move_to_a_row(self):
+        # LOC-6: in a session, choosing a result moves to its row; the form names the same search.
+        session_id = self.open().json()["result"]["session_id"]
+        page = self.client.get(f"/inspection/sessions/{session_id}/")
+        html = page.content.decode()
+        self.assertIn('id="find-item-form"', html)
+        self.assertIn('data-choose="checklist"', html)
+        self.assertIn(f'action="{self.url()}"', html)
+        self.assertIn('<p id="find-item-status" role="status" aria-live="polite"></p>', html)
+        self.assertIn("cya:find-item-choose", html)
+        self.assertEqual(self.config(page)["find_url"], self.url())
+
     def test_an_unreadable_layout_answers_unavailable_without_a_partial_list(self):
         with mock.patch.object(item_search, "vehicle_label_rows", side_effect=DatabaseError):
             page = self.client.get(self.url(), {"q": "ox"})

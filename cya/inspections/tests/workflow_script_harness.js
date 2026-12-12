@@ -222,7 +222,7 @@ function checklist(state = "OPEN", extra = {}) {
   if (config.test_wide) run.window.matchMedia = () => ({matches: true, addEventListener() {}});
   run.run("cya/shell/templates/shell/dialogs.js"); run.window.CyaDialogs.strict = true;
   run.run("cya/inspections/templates/inspections/checklist.js", source => source.replace("  // ---- start ",
-    "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
+    "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,goToFound,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
   // Verification regressions exercise item actions, including the no-session retry path.
   if (config.verification_for_deficiency_id) run.get("layout-flat").fire("click");
   return run;
@@ -290,6 +290,33 @@ function generic(kind) {
     run.document.activeElement = null;
     run.context.testUI.setRows([row]); run.context.testUI.render();
     assert.equal(run.document.activeElement, null, "a later live render does not reuse the cancelled focus intent");
+  }
+  {
+    // LOC-6 (issue #203): a result chosen in the session's item search moves to its row and
+    // focuses it; a kit item is told apart by its kit, a loose item by its item requirement.
+    const run = checklist(), status = run.get("find-item-status");
+    const loose = {...row, item_id: "loose", item_label: "Synthetic loose", kit_id: null, kit_label: null, item_requirement_id: "req-1"};
+    const elsewhere = {...loose, item_requirement_id: "req-2", compartment_id: "compartment-b", compartment_label: "Rear cabinet"};
+    run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null});
+    assert.equal(status.textContent, "The checklist has not loaded yet. Try again in a moment.",
+      "a choice before the checklist loads says so");
+    run.context.testUI.setRows([row, loose, elsewhere]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "item|kit-a",
+      "choosing a kit item's result focuses that item's row");
+    assert.equal(status.textContent, "", "a successful move leaves no message");
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-2"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "loose||rreq-2",
+      "a loose item kept in two places moves to the place chosen, in its own area");
+    run.context.testUI.goToFound({item_id: "absent", kit_id: null, item_requirement_id: null});
+    assert.equal(status.textContent, "That item is not on this inspection's checklist.",
+      "an item the session's checklist does not have is explained");
+    const filtered = checklist("OPEN", {needs_attention_only: true});
+    filtered.context.testUI.setRows([row]); filtered.context.testUI.render();
+    filtered.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1"});
+    assert.equal(filtered.get("find-item-status").textContent,
+      "That item does not need attention, so ‘Needs attention only’ hides it. Turn that off to go to it.",
+      "an item hidden by the attention filter says how to show it");
   }
   {
     const run = checklist(), other = {...row, item_id: "other-item", item_label: "Synthetic other"};

@@ -9,6 +9,9 @@
   var input = document.getElementById("find-item-query");
   var status = document.getElementById("find-item-status");
   var list = document.getElementById("find-item-results");
+  // On a session's page (LOC-6) each result is a button: choosing it asks the checklist to move
+  // to that row ("cya:find-item-choose"). On the vehicle's page a result is information only.
+  var choose = form.getAttribute("data-choose") === "checklist";
   var MIN = 2, WAIT = 300;
   var timer = null, latest = 0;
   function appendParts(parent, parts) {
@@ -27,6 +30,16 @@
     results.forEach(function (r) {
       var li = document.createElement("li");
       li.className = "find-item-result";
+      var holder = li;
+      if (choose) {
+        holder = document.createElement("button");
+        holder.type = "button";
+        holder.className = "find-item-choose";
+        holder.addEventListener("click", function () {
+          document.dispatchEvent(new CustomEvent("cya:find-item-choose", {detail: r.target || {}}));
+        });
+        li.appendChild(holder);
+      }
       var path = document.createElement("span");
       path.className = "find-item-path";
       appendParts(path, r.place);
@@ -39,15 +52,15 @@
       var item = document.createElement("strong");
       appendParts(item, r.item);
       path.appendChild(item);
-      li.appendChild(path);
+      holder.appendChild(path);
       if (r.alias) {
-        li.appendChild(document.createTextNode(" "));
+        holder.appendChild(document.createTextNode(" "));
         var alias = document.createElement("span");
         alias.className = "muted find-item-alias";
         alias.appendChild(document.createTextNode("(also called "));
         appendParts(alias, r.alias);
         alias.appendChild(document.createTextNode(")"));
-        li.appendChild(alias);
+        holder.appendChild(alias);
       }
       list.appendChild(li);
     });
