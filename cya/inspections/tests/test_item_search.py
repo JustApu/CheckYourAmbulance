@@ -290,8 +290,10 @@ class FindItemPageTests(CrewUiCase):
         first = body["results"][0]
         target = first["target"]
         self.assertEqual(
-            set(target), {"item_id", "kit_id", "item_requirement_id", "place_id", "place"}
+            set(target),
+            {"item_id", "kit_id", "item_requirement_id", "place_id", "place_ids", "place"},
         )
+        self.assertIn(target["place_id"], target["place_ids"] or [None])
         # The target is a row of the item this result names, not merely some row of the layout.
         name = "".join(p["text"] for p in first["item"])
         place = "".join(p["text"] for p in first["place"])
