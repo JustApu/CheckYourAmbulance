@@ -98,10 +98,13 @@ An item may carry **alternate names**, such as "BVM" for a bag-valve-mask, that 
 for (the vehicle item search, LOC-1 to LOC-7). They belong to the organization-wide `item`, so they
 apply on every vehicle.
 
-- **Table:** `item_alias` (A): item, name, `ADD` or `REMOVE`, command receipt, instant, actor and
-  roles. The names in force are those added and not since removed, oldest first
+- **Table:** `item_alias` (A): item, name, `ADD` or `REMOVE`, sequence, command receipt, instant,
+  actor and roles. The names in force are those added and not since removed, oldest first
   (`cya.checklists.aliases.names_in_force`); a removed name stops matching and its rows stay as
-  history.
+  history. `sequence` numbers each item's changes 1, 2, 3, ... in the order they were made: the
+  command reads the item's last number under the organization row lock, and a unique
+  (item, sequence) constraint refuses a duplicate. Names in force and the history page replay
+  the changes by it, because two changes can share an instant and the id is random.
 - **Command:** `cya.checklists.aliases.change_item_alias(item_id, name, action)`, command type
   `ITEM_ALIAS_CHANGE`, policy action `manage_item_alternate_names` (Administrator only, PERM-62;
   a refusal is audited as `DENIED`). It takes the organization row lock, which serializes the

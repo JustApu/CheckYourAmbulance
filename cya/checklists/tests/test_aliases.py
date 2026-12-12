@@ -2,10 +2,12 @@
 
 import re
 from datetime import timedelta
+from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.urls import reverse
+from django.utils import timezone
 
 from cya.accounts.models import Organization
 from cya.checklists import aliases
@@ -142,12 +144,58 @@ class ItemAliasDatabaseTests(AliasCase):
                 item=self.masks,
                 name="Forged",
                 action="ADD",
+                sequence=2,
                 command_id=row.command_id,  # the receipt's instant does not match
                 recorded_at=row.recorded_at + timedelta(seconds=1),
                 actor_user=self.admin,
                 actor_roles_at_time=["ADMINISTRATOR"],
             )
         self.assertEqual(ItemAlias.objects.count(), 1)
+
+    def test_changes_at_the_same_instant_replay_in_the_order_they_were_made(self):
+        # An ADD and then its REMOVE share one recorded_at, and the REMOVE's random id sorts
+        # first: the order made (sequence) decides, not the instant and the id (#525 review).
+        instant = timezone.now()
+        ids = iter(["ffffffff-ffff-4fff-bfff-ffffffffffff", "00000000-0000-4000-8000-000000000000"])
+        with (
+            mock.patch("cya.core.audit_repository.timezone.now", return_value=instant),
+            mock.patch.object(aliases, "new_id", side_effect=lambda: next(ids)),
+        ):
+            self.change("BVM")
+            self.change("BVM", "REMOVE")
+        rows = ItemAlias.objects.order_by("sequence")
+        self.assertEqual(
+            [(r.action, r.sequence, r.recorded_at) for r in rows],
+            [("ADD", 1, instant), ("REMOVE", 2, instant)],
+        )
+        self.assertEqual(self.names(), [])
+        history = aliases.history(str(self.org.pk), self.masks.pk)
+        self.assertEqual([r.action for r in history], ["REMOVE", "ADD"])
+        self.change("BVM")  # the next change takes the next place
+        self.assertEqual(ItemAlias.objects.order_by("-sequence").first().sequence, 3)
+        self.assertEqual(self.names(), ["BVM"])
+
+    def test_two_changes_cannot_share_a_place_in_an_items_stream(self):
+        self.change("BVM")
+        self.change("Ambu bag")
+        self.assertEqual(
+            list(ItemAlias.objects.order_by("sequence").values_list("sequence", flat=True)), [1, 2]
+        )
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cur:
+            cur.execute("UPDATE item_alias SET sequence=0 WHERE sequence=1")  # also append-only
+        row = ItemAlias.objects.get(sequence=1)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ItemAlias.objects.create(
+                organization=self.org,
+                item=self.masks,
+                name="Third",
+                action="ADD",
+                sequence=2,  # already taken
+                command_id=row.command_id,
+                recorded_at=row.recorded_at,
+                actor_user=self.admin,
+                actor_roles_at_time=["ADMINISTRATOR"],
+            )
 
 
 class ItemAliasPageTests(AliasCase):

@@ -6,7 +6,9 @@ Besides the table, this adds the rules every audited append-only table has (0002
 organization-pair foreign keys, the id and roles CHECKs, the append-only triggers and the receipt
 attribution guard on insert. Uniqueness of a name ignoring case and accents, and the limit of ten,
 are kept by the command under the organization row lock: MariaDB has no accent-folding
-expression to index.
+expression to index. Each row's `sequence` (1, 2, 3, ... per item, unique per item) is the order
+the item's changes were made, for replay: two changes can share a recorded_at instant, and the id
+is random.
 
 Reversing drops the table, so it is refused while the table holds a row (the guard is the last
 operation, so on reverse it runs first).
@@ -97,6 +99,7 @@ class Migration(migrations.Migration):
                 ("actor_roles_at_time", models.JSONField(default=list)),
                 ("name", models.CharField(max_length=60)),
                 ("action", models.CharField(max_length=6)),
+                ("sequence", models.PositiveIntegerField()),
                 (
                     "actor_user",
                     models.ForeignKey(
@@ -135,6 +138,12 @@ class Migration(migrations.Migration):
                 "constraints": [
                     models.UniqueConstraint(
                         fields=("organization", "id"), name="item_alias_org_id"
+                    ),
+                    models.UniqueConstraint(
+                        fields=("item", "sequence"), name="item_alias_item_sequence"
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(("sequence__gte", 1)), name="item_alias_sequence"
                     ),
                     models.CheckConstraint(
                         condition=models.Q(("action__in", ("ADD", "REMOVE"))),
