@@ -2,8 +2,8 @@
 
 import importlib
 import json
-from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch

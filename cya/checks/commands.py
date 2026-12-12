@@ -33,7 +33,6 @@ from django.db.models import Exists, Max, OuterRef
 from django.utils import timezone
 
 from cya.accounts.fields import new_id, new_ordered_id
-from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.guard import PermissionDenied, Principal, require_permission
 from cya.authorization.locking import locked_identities

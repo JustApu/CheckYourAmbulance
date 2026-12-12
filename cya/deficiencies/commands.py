@@ -200,9 +200,8 @@ def report_deficiency(
     }
 
     def build(actor):
-        # Serialize against category/severity configuration before resolving current revisions.
-        # This gives a report racing retirement either the old pre-retirement receipt instant or
-        # the new inactive revision, never an old level with a later recorded_at.
+        # The shared organization lock held by the authorizer orders this configuration read
+        # against exclusive edits without serializing concurrent reports.
         vehicle = (
             Vehicle.objects.select_for_update()
             .filter(organization_id=organization_id, pk=vehicle_id)
