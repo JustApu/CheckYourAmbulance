@@ -619,6 +619,12 @@ def _deficiency_place(found):
     return _version_place(version)
 
 
+# SPEC §16.5 PHO-5: shown before a photo file is chosen, and the file input is described by it.
+PHOTO_WARNING = (
+    "Do not photograph patients, patient information or anything that identifies a person."
+)
+
+
 @page
 def deficiency(request, user, deficiency_id):
     found = (
@@ -686,6 +692,10 @@ def deficiency(request, user, deficiency_id):
         {
             "title": found.summary,
             "deficiency": found,
+            # Issue #344: the Photos panel reads the #343 photo API; the page supplies only the
+            # deficiency id and whether it is closed (adding needs an open problem, PHO-5).
+            "photo_warning": PHOTO_WARNING,
+            "photo_config": {"deficiency_id": str(found.pk), "closed": not active},
             "place": _deficiency_place(found),
             "status": STATUS_LABELS[status.status],
             "severity": status.severity_version,

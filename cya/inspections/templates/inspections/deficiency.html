@@ -21,6 +21,7 @@
 </dl>
 {% if dependency %}<p>Work waiting on: {{ dependency.explanation }}</p><p>Follow-up: {% if dependency.follow_up_at %}{{ dependency.follow_up_at|station_time }}{% else %}Not set{% endif %}. The app will not send a reminder.</p>{% endif %}
 </section>
+{% include "inspections/photos_panel.html" %}
 <section class="panel deficiency-next-action" aria-labelledby="next-action-title">
 <h2 id="next-action-title">Next action</h2>
 {% if empty_scope_available %}
@@ -286,4 +287,8 @@
 <a class="workflow-refresh" href="" hidden>Refresh history</a>
 </form>
 </details>
+{% endblock %}
+{% block scripts %}{{ block.super }}<script>
+{% include "inspections/photos.js" %}
+</script>
 {% endblock %}

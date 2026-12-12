@@ -124,6 +124,18 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .deficiency-facts dd { margin: 0; overflow-wrap: anywhere; }
 .deficiency-details > summary { display: block; min-height: 48px; padding: .5rem 0; box-sizing: border-box; font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
 .deficiency-next-action h2 { margin-top: 0; }
+/* Issue #344: a problem's photos. Images scale down to the column; no thumbnails are stored. */
+.deficiency-photos h2 { margin-top: 0; }
+.photos-warning { border-left: 4px solid currentColor; padding-left: .75rem; }
+.photos-list, .photos-uploads { list-style: none; margin: 0; padding: 0; }
+.photos-list > li, .photos-uploads > li { margin: 0 0 1rem; overflow-wrap: anywhere; }
+.photo-image { display: block; max-width: min(100%, 20rem); height: auto; border-radius: 4px; }
+.photo-actions a, .photo-reason-action .button, #photos-submit { min-height: 48px; }
+.photo-actions a { display: inline-flex; align-items: center; }
+.photo-reason-form textarea { width: 100%; box-sizing: border-box; min-height: 4.5rem; }
+.photo-reason-form[hidden], .photo-reason-action .button[hidden], .photos-uploads progress[hidden] { display: none; }
+.photos-uploads progress { width: 100%; max-width: 20rem; }
+#photos-file { max-width: 100%; }
 .deficiency-next-action > .button, .deficiency-primary-form > .button { min-height: 48px; }
 @media (max-width: 40rem) {
   .deficiency-facts { grid-template-columns: minmax(0, 1fr); gap: .1rem; }

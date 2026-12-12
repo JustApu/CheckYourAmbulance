@@ -453,3 +453,40 @@ class DeficiencyActionsUiTests(CrewUiCase):
                 "cya.inspections.workflow_views._authorized", return_value=(other_actor, None)
             ):
                 self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_photos_panel_shows_the_warning_before_the_file_input_and_its_config(self):
+        # Issue #344, SPEC 16.5 PHO-5: the accepted kinds, limits and warning come before the file
+        # input, which is described by them; the script reads the #343 API with the page's id.
+        pk = self.report()
+        page = self.detail(pk)
+        html = page.content.decode()
+        warning = (
+            "Do not photograph patients, patient information or anything that identifies a person."
+        )
+        self.assertContains(page, '<section class="panel deficiency-photos" id="photos"')
+        self.assertContains(page, '<h2 id="photos-title" tabindex="-1">Photos</h2>')
+        self.assertContains(page, warning)
+        self.assertLess(html.index(warning), html.index('id="photos-file"'))
+        self.assertLess(html.index('id="photos-limits"'), html.index('id="photos-file"'))
+        self.assertContains(page, 'aria-describedby="photos-limits photos-warning"')
+        self.assertContains(page, 'accept="image/jpeg,image/png,image/heic,image/heif"')
+        self.assertContains(page, '<p id="photos-status" role="status">Loading photos…</p>')
+        self.assertContains(page, 'id="photos-config"')
+        self.assertEqual(page.context["photo_config"], {"deficiency_id": pk, "closed": False})
+        self.assertContains(page, 'const DEFICIENCY_PATH = "/api/v1/deficiencies/";')
+        # The panel follows the overview and precedes the next action.
+        self.assertLess(
+            html.index('id="deficiency-overview-title"'), html.index('id="photos-title"')
+        )
+        self.assertLess(html.index('id="photos-title"'), html.index('id="next-action-title"'))
+        spec = (Path(__file__).resolve().parents[3] / "SPEC.md").read_text()
+        self.assertIn(f'this warning: "{warning}"', spec)
+        close_administrator(
+            deficiency_id=pk,
+            expected_event_id=self.latest(pk),
+            explanation="Synthetic closure.",
+            **self.context(self.admin),
+        )
+        self.assertEqual(
+            self.detail(pk).context["photo_config"], {"deficiency_id": pk, "closed": True}
+        )

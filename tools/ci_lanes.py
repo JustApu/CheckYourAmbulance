@@ -138,6 +138,7 @@ SCRIPT_HARNESSES = {
     "cya/inspections/templates/inspections/checklist.js": "cya/inspections/tests/workflow_script_harness.js",
     "cya/inspections/templates/inspections/workflows.js": "cya/inspections/tests/workflow_script_harness.js",
     "cya/inspections/templates/inspections/vehicle.js": "cya/inspections/tests/vehicle_script_harness.js",
+    "cya/inspections/templates/inspections/photos.js": "cya/inspections/tests/photos_script_harness.js",
     "cya/inspections/templates/inspections/paper_entry.js": (
         "cya/inspections/tests/paper_entry_script_harness.js"
     ),
