@@ -66,6 +66,11 @@ urlpatterns = [
         name="inspection-vehicle-seals",
     ),
     path(
+        "inspection/vehicles/<str:vehicle_id>/find-item/",
+        inspection_views.vehicle_find_item,
+        name="inspection-vehicle-find-item",
+    ),
+    path(
         "inspection/vehicles/<str:vehicle_id>/print/",
         inspection_views.vehicle_print,
         name="inspection-vehicle-print",

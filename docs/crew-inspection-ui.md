@@ -32,6 +32,42 @@ SPEC RPT-1 and RPT-4 ([issue #485](https://github.com/JustApu/CheckYourAmbulance
 - **Who may open a row.** A session links to its checklist screen only for a participant, and a paper entry to its paper checklist screen only for the person who entered it; those pages answer 404 to anyone else, so other rows are listed without a link.
 - **Read-only.** The page writes nothing and is readable while viewing as a user (TEN-15) and while an agency is offboarding (TEN-14).
 
+## Finding an item on a vehicle
+
+SPEC 15.4.0 §4.9 LOC-1 to LOC-5 and LOC-7 ([issue #203](https://github.com/JustApu/CheckYourAmbulance/issues/203), part B). The vehicle page
+(`/inspection/vehicles/<id>/`, which the vehicle's QR code opens) has a search box. It leads to
+`/inspection/vehicles/<id>/find-item/?q=...` (`inspection-vehicle-find-item`), which lists where
+each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxygen mask".
+
+- **What it searches** (`cya.inspections.item_search.search_vehicle`): the vehicle's current
+  layout, read with `vehicle_label_rows`. That is each item requirement in force, at its place
+  (Not placed included), and each kit instance on the vehicle, with the items of its definition
+  version in force. A kit's presence line counts a kit, not an item kept anywhere, so it is left
+  out. Earlier versions and history are not searched.
+- **Matching:** the typed text must begin a word of one of these, ignoring case and accents
+  (`aliases.fold`):
+  - the item's name;
+  - one of its alternate names in force (part A);
+  - the name of the kit definition that holds it, so "airway" finds the Airway Kit's contents.
+
+  Several words match as typed ("oxygen ma"). At least 2 characters are needed.
+- **What it shows:** the place, then the kit (with the instance's own label when the vehicle has
+  more than one instance of that kit definition), then the item. The matched text is marked with
+  `<mark>`. A matching alternate name is shown beside the item. An item kept in several places
+  appears once for each. Results come in the vehicle's place order, then by item name, at most 50,
+  with a note when there are more. No photo is shown (LOC-5).
+- **Access:** the vehicle page's: the Inspection section's roles, checked on every request, and
+  a refusal is audited. The search reads only and records nothing. On this page a result is
+  information only (LOC-6); choosing a result in an inspection session's checklist is part C.
+- **Page and script:** without the script, the form is an ordinary search. With it
+  (`inspections/find_item.js`), the results follow the typing after a short pause, read from the
+  same URL with `format=json`. The sentence in the `role="status"` region is replaced so a screen
+  reader announces the change politely (LOC-7). A late answer to an older search is dropped, and
+  results are built from text nodes only. The script is tested by
+  `cya/inspections/tests/find_item_script_harness.js`.
+- **Failure:** a layout that cannot be read answers 503 (`{"status": "UNAVAILABLE"}` for the
+  script), never a partial list.
+
 ## Paper checklists for outages
 
 The app is online-only, so an outage stops inspections in the app. Crews then use printed checklists kept in each rig (SPEC §17.8 DEP-11; owner decisions recorded on [issue #9](https://github.com/JustApu/CheckYourAmbulance/issues/9)).
