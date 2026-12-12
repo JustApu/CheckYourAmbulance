@@ -336,14 +336,20 @@ function generic(kind) {
     run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1", place_id: "compartment-c", place: "Front cabinet"});
     assert.equal(run.document.activeElement, before, "the old place is not focused for a moved loose item");
     assert.equal(status.textContent,
-      "This inspection's checklist lists that item under Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Front cabinet.",
+      "This inspection's checklist lists that item in Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Front cabinet.",
       "a moved loose item names where this checklist lists it and where it is now");
     // A kit instance moved after the session opened: the same, for its contents.
     run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null, place_id: "compartment-z", place: "Rear cabinet"});
     assert.equal(run.document.activeElement, before, "the old place is not focused for a moved kit");
     assert.equal(status.textContent,
-      "This inspection's checklist lists that item under Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Rear cabinet.",
+      "This inspection's checklist lists that item in Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Rear cabinet.",
       "a moved kit's item names where this checklist lists it and where it is now");
+    // A place renamed, reordered or retired since the session opened has a new revision id, but
+    // it is the same place: the result lists every revision of it, and the pinned row is focused.
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1", place_id: "compartment-a2", place_ids: ["compartment-a", "compartment-a2"], place: "Driver side compartment"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "loose||rreq-1",
+      "a place revised (not moved) since the session opened still moves to the pinned row");
+    assert.equal(status.textContent, "", "a revised place is not reported as a move");
     // Not placed matches Not placed (no place id on either side).
     const unplaced = {...loose, item_id: "unplaced", item_label: "Synthetic unplaced", item_requirement_id: "req-3", compartment_id: null, compartment_label: null, not_placed: true};
     run.context.testUI.setRows([row, unplaced]); run.context.testUI.render();

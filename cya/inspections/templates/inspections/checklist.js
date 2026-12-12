@@ -1334,20 +1334,25 @@
       return;
     }
     // A session's checklist is the layout as it was when the session opened (its pin), while the
-    // search reads the layout now. Move only to a row at the place the result names: the same
-    // compartment or system revision, or Not placed. When the item has moved since (or its place
-    // was changed, which gives it a new revision), the old row is not focused: the person is
-    // told where this checklist lists it and where the vehicle has it now.
+    // search reads the layout now. Move only to a row at the place the result names: any
+    // revision of the same compartment or system (`place_ids`: a rename, reorder or retirement
+    // since the session opened is still the same place), or Not placed. When the item or its kit
+    // has moved since, the old row is not focused: the person is told where this checklist lists
+    // it and where the vehicle has it now.
     var placeIdOf = function (row) {
       return row.not_placed ? "" : String(row.compartment_id || row.system_id || "");
     };
+    var placeLabelOf = function (row) {
+      return row.not_placed ? "Not placed" : String(row.compartment_label || row.system_label || "Not placed");
+    };
     var here = matches;
     if (Object.prototype.hasOwnProperty.call(target, "place_id")) {
-      var wanted = String(target.place_id || "");
-      here = matches.filter(function (row) { return placeIdOf(row) === wanted; });
+      var wanted = !target.place_id ? [""] :
+        (target.place_ids && target.place_ids.length ? target.place_ids : [target.place_id]).map(String);
+      here = matches.filter(function (row) { return wanted.indexOf(placeIdOf(row)) !== -1; });
     }
     if (!here.length) {
-      say("This inspection's checklist lists that item under " + groupLabelForRow(matches[0]) +
+      say("This inspection's checklist lists that item in " + placeLabelOf(matches[0]) +
         ", as the vehicle was when the inspection started. The vehicle's layout now has it in " +
         String(target.place || "another place") + ".");
       return;

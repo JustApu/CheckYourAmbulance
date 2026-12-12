@@ -18,11 +18,11 @@ systems in theirs, then Not placed.
 """
 
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cya.attention.checklist import vehicle_label_rows
 from cya.checklists.aliases import fold, names_in_force
-from cya.checklists.models import KitInstance
+from cya.checklists.models import Compartment, KitInstance, VehicleSystem
 from cya.kits import positions
 from cya.kits.models import KitDefinition, KitInstanceDefinition
 
@@ -53,6 +53,10 @@ class Found:
     instance: str | None  # which kit instance, when the vehicle has more than one of that kit
     item: tuple  # Parts of the item's name
     alias: tuple | None  # Parts of the alternate name that matched, shown beside the item
+    # Every revision id of that same place (its stable slot). A session's checklist is pinned to
+    # when it opened, and a rename, reorder or retirement since gives the place a new revision:
+    # a pinned row at any of these is at the same place (LOC-6). Empty when Not placed.
+    place_ids: tuple = ()
 
     @property
     def path_text(self):
@@ -257,9 +261,31 @@ def search_vehicle(organization_id, vehicle_id, text):
             )
         )
     found.sort(key=lambda pair: pair[0])
+    shown = [entry for _key, entry in found[:MAX_RESULTS]]
+    same = _same_place(organization_id, vehicle_id, {e.place_id for e in shown if e.place_id})
     return SearchResult(
         query=query,
         too_short=False,
-        results=tuple(entry for _key, entry in found[:MAX_RESULTS]),
+        results=tuple(replace(e, place_ids=same.get(e.place_id, ())) for e in shown),
         total=len(found),
     )
+
+
+def _same_place(organization_id, vehicle_id, revision_ids):
+    """Map each compartment or system revision id to every revision id of its stable slot."""
+    if not revision_ids:
+        return {}
+    result = {}
+    for model in (Compartment, VehicleSystem):
+        scope = model.objects.filter(organization_id=organization_id, vehicle_id=vehicle_id)
+        slot_of = dict(scope.filter(pk__in=revision_ids).values_list("pk", "stable_slot_id"))
+        if not slot_of:
+            continue
+        revisions = {}
+        for pk, slot in scope.filter(stable_slot_id__in=set(slot_of.values())).values_list(
+            "pk", "stable_slot_id"
+        ):
+            revisions.setdefault(slot, []).append(str(pk))
+        for pk, slot in slot_of.items():
+            result[str(pk)] = tuple(sorted(revisions.get(slot, [str(pk)])))
+    return result
