@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.deficiencies import configuration, configuration_api
+from cya.deficiencies import configuration, configuration_api, configuration_views
 from cya.deficiencies.commands import assign_deficiency
 from cya.deficiencies.models import (
     Deficiency,
@@ -25,6 +25,7 @@ from cya.deficiencies.models import (
 from cya.deficiencies.service import DeficiencyError
 from cya.deficiencies.tests.support import DeficiencyCase
 from cya.inspections.workflows import report_options
+from cya.shell import views as shell_views
 
 
 class DeficiencyConfigurationTests(DeficiencyCase):
@@ -429,6 +430,7 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
         self.assertFalse(current["active"])
         self.assertEqual(current["actor_user_id"], str(self.admin.pk))
         self.assertEqual(current["actor_display_name"], self.admin.display_name)
+        self.assertTrue(current["effective_at_display"])
         level_history = [row for row in body["severity_history"] if row["code"] == "API_LEVEL"]
         self.assertEqual([row["revision"] for row in level_history], [1, 2])
         current_level = next(row for row in body["severities"] if row["code"] == "API_LEVEL")
@@ -522,3 +524,34 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
             (response.status_code, json.loads(response.content)["code"]),
             (400, "MALFORMED_REQUEST"),
         )
+
+
+class DeficiencyConfigurationPageTests(DeficiencyCase):
+    def test_configuration_page_is_admin_only_and_points_at_its_apis(self):
+        factory = RequestFactory()
+        admin_request = factory.get("/administration/deficiency-configuration/")
+        admin_request.cya_user = self.admin
+        response = configuration_views.configuration_page(admin_request)
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("api/v1/deficiency-configuration", html)
+        self.assertIn("api/v1/deficiency-configuration/categories", html)
+        self.assertIn("api/v1/deficiency-configuration/severities", html)
+        self.assertIn("Revision history", html)
+
+        landing_request = factory.get("/administration/")
+        landing_request.cya_user = self.admin
+        landing = shell_views.administration(landing_request)
+        self.assertEqual(landing.status_code, 200)
+        self.assertIn("Deficiency categories and severity", landing.content.decode())
+
+        supervisor_request = factory.get("/administration/")
+        supervisor_request.cya_user = self.supervisor
+        supervisor_landing = shell_views.administration(supervisor_request)
+        self.assertEqual(supervisor_landing.status_code, 200)
+        self.assertNotIn("Deficiency categories and severity", supervisor_landing.content.decode())
+
+        crew_request = factory.get("/administration/deficiency-configuration/")
+        crew_request.cya_user = self.crew
+        refused = configuration_views.configuration_page(crew_request)
+        self.assertEqual(refused.status_code, 403)

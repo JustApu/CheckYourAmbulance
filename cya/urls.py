@@ -10,6 +10,8 @@ from cya.authorization import views as authorization
 from cya.checks import api as check_api
 from cya.conditions import api as condition_api
 from cya.deficiencies import api as deficiency_api
+from cya.deficiencies import configuration_api as deficiency_configuration_api
+from cya.deficiencies import configuration_views as deficiency_configuration_views
 from cya.inspections import api as inspection_api
 from cya.inspections import paper_views as inspection_paper_views
 from cya.inspections import search_views as inspection_search_views
@@ -137,6 +139,11 @@ urlpatterns = [
         name="status-vehicle-panel",
     ),
     path("administration/", shell.administration, name="administration"),
+    path(
+        "administration/deficiency-configuration/",
+        deficiency_configuration_views.configuration_page,
+        name="deficiency-configuration",
+    ),
     path("administration/roles/", authorization.roles, name="administration-roles"),
     path(
         "administration/accounts/",
@@ -354,6 +361,26 @@ urlpatterns = [
     ),
     path("api/v1/fleet-readiness", readiness_views.api, name="api-fleet-readiness"),
     path("api/v1/deficiencies", deficiency_api.deficiencies, name="api-deficiencies"),
+    path(
+        "api/v1/deficiency-configuration",
+        deficiency_configuration_api.configuration_history,
+        name="api-deficiency-configuration",
+    ),
+    path(
+        "api/v1/deficiency-configuration/categories",
+        deficiency_configuration_api.categories,
+        name="api-deficiency-category-configuration",
+    ),
+    path(
+        "api/v1/deficiency-configuration/severities",
+        deficiency_configuration_api.severities,
+        name="api-deficiency-severity-configuration",
+    ),
+    path(
+        "api/v1/deficiency-configuration/severities/reorder",
+        deficiency_configuration_api.reorder_severities,
+        name="api-deficiency-severity-reorder",
+    ),
     path(
         "api/v1/deficiency-severities",
         deficiency_api.severities,

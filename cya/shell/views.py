@@ -89,6 +89,12 @@ ADMINISTRATION_LINKS = (
         "set_inspection_resume_limit",
     ),
     (
+        "deficiency-configuration",
+        "Deficiency categories and severity",
+        "manage reporting categories and severity levels, and review their history.",
+        "configure_deficiency_categories_severities",
+    ),
+    (
         "vehicle-files",
         "Vehicle files",
         "export and import one vehicle's VIN, compartments, items and kit list.",
@@ -168,6 +174,7 @@ ADMINISTRATION_GROUPS = (
             "mail-relay",
             "crew-assignment-settings",
             "inspection-session-settings",
+            "deficiency-configuration",
             "system-administrator-access",
         ),
     ),

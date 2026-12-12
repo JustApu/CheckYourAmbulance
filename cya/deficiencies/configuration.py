@@ -365,6 +365,8 @@ def configuration_history(organization_id, as_of=None):
     """Return all category/severity revisions and actor receipts known by the cutoff."""
     from django.utils import timezone
 
+    from cya.shell.templatetags.station_time import station_strftime
+
     cutoff = as_of or timezone.now()
     categories = list(
         DeficiencyCategory.objects.filter(
@@ -428,6 +430,7 @@ def configuration_history(organization_id, as_of=None):
                 ),
                 "actor_roles_at_time": event.roles_at_time if event else [],
                 "operation_id": receipt.operation_id if receipt else None,
+                "effective_at_display": station_strftime(row.effective_at, "seconds"),
             }
         )
         return values
