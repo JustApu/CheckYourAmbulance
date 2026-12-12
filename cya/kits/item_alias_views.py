@@ -120,4 +120,6 @@ def item_names(request, item_id):
     if result.operation_reused:
         # The same form id already made a different change: nothing was applied now.
         return page(409, [admin_pages.REUSED])
-    return HttpResponseRedirect(f"{here}?saved={action}")
+    # A literal, not the posted value (action is already ADD or REMOVE; CodeQL alert 14).
+    saved = "ADD" if action == "ADD" else "REMOVE"
+    return HttpResponseRedirect(f"{here}?saved={saved}")
