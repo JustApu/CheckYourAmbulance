@@ -173,8 +173,7 @@ active code-to-rank map and appends all changed revisions atomically at one rece
 retired level is omitted from reporter choices and can be restored by a new active revision of
 the same code.
 
-The administrator API (wired in `cya/urls.py` after the active issue #203 route claim is
-released) is:
+The administrator API (wired in `cya/urls.py`) is:
 
 - `GET /api/v1/deficiency-configuration`: current categories and severity levels plus full
   revision history, including retired entries and actor/roles/operation attribution.
