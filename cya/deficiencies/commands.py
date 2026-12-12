@@ -12,7 +12,7 @@ from uuid import UUID
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.accounts.models import Organization, User
+from cya.accounts.models import User
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.guard import PermissionDenied, Principal, require_permission
 from cya.authorization.locking import locked_identities
