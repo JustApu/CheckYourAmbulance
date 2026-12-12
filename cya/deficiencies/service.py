@@ -153,9 +153,9 @@ def resolve_category(organization_id, stable_category_id, now):
         .order_by("-revision")
         .first()
     )
-    if category is None:
+    if category is None or not category.active:
         raise DeficiencyError(
-            "UNKNOWN_CATEGORY", "the deficiency category was not found", path="category_id"
+            "UNKNOWN_CATEGORY", "the deficiency category is not available", path="category_id"
         )
     return category
 

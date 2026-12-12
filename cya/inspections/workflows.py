@@ -53,9 +53,7 @@ def report_options(organization_id, instant):
         ).order_by("stable_category_id", "-revision"),
         1000,
     ):
-        categories.setdefault(
-            str(row.stable_category_id), {"id": str(row.stable_category_id), "label": row.label}
-        )
+        categories.setdefault(str(row.stable_category_id), row)
     levels = {}
     for row in bounded(
         DeficiencySeverity.objects.filter(
@@ -66,7 +64,14 @@ def report_options(organization_id, instant):
     ):
         levels.setdefault(row.code, row)
     return {
-        "categories": sorted(categories.values(), key=lambda c: (c["label"], c["id"])),
+        "categories": sorted(
+            (
+                {"id": str(row.stable_category_id), "label": row.label}
+                for row in categories.values()
+                if row.active
+            ),
+            key=lambda category: (category["label"], category["id"]),
+        ),
         "severities": [
             {"code": r.code, "label": r.label, "description": r.description}
             for r in sorted(levels.values(), key=lambda r: (r.rank, r.code))

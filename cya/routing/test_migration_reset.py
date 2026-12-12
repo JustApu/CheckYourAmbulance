@@ -100,7 +100,12 @@ class SwitchRecordTests(TestCase):
     def test_initial_migrations_alone_over_their_own_tables_are_accepted(self):
         # A new database part way through its migrate: no rules recorded yet, tables as built.
         record_exactly(RESET_PAIRS - RULES_PAIRS)
-        self.assertIsNone(switch_record(connection))
+        live = migration_reset._live_columns(connection)
+        # The test database has every migration's columns, but this record models a database
+        # part way through the initial migrations. 0004 adds this column after the reset state.
+        live["deficiency_category"].discard("active")
+        with mock.patch.object(migration_reset, "_live_columns", return_value=live):
+            self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), RESET_PAIRS - RULES_PAIRS)
 
     def test_initial_migrations_alone_over_other_tables_are_refused_unchanged(self):

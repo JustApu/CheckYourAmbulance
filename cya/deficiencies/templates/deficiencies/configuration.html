@@ -1,0 +1,59 @@
+{% extends "shell/base.html" %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · Deficiency categories and severity</p>
+<p>Changes take effect immediately for new deficiencies. Existing deficiencies keep the category and severity revisions recorded when they were reported.</p>
+<div id="configuration-csrf" hidden><form>{% csrf_token %}</form></div>
+{{ config|json_script:"deficiency-configuration-config" }}
+<p id="configuration-status" role="status" aria-live="polite">Loading configuration…</p>
+<div id="configuration-error" class="banner banner-error" role="alert" hidden></div>
+
+<section aria-labelledby="categories-heading">
+  <h2 id="categories-heading">Deficiency categories</h2>
+  <p>At least one category must remain active. Retired categories stay in history and can be restored.</p>
+  <div class="table-scroll" role="region" aria-labelledby="categories-heading" tabindex="0">
+    <table id="configuration-categories"><caption>Current category revisions</caption><thead><tr><th scope="col">Category</th><th scope="col">Supply-related</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
+  </div>
+  <h3>Add a category</h3>
+  <form id="configuration-category-create" class="admin-form" data-kind="category-create">
+    <p><label for="new-category-label">Label</label><br><input id="new-category-label" name="label" maxlength="200" required></p>
+    <p><label class="check"><input type="checkbox" name="supply_related"> Supply-related</label></p>
+    <p><label class="check"><input type="checkbox" name="active" checked> Active</label></p>
+    <button class="button primary" type="submit">Add category</button>
+  </form>
+</section>
+
+<section aria-labelledby="severities-heading">
+  <h2 id="severities-heading">Severity levels</h2>
+  <p>At least one severity must remain active. Active ranks are unique. Use the reorder form to change the order of several levels together.</p>
+  <div class="table-scroll" role="region" aria-labelledby="severities-heading" tabindex="0">
+    <table id="configuration-severities"><caption>Current severity revisions</caption><thead><tr><th scope="col">Code</th><th scope="col">Label and criteria</th><th scope="col">Rank</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
+  </div>
+  <h3>Reorder active severity levels</h3>
+  <form id="configuration-severity-reorder" class="admin-form" data-kind="severity-reorder">
+    <div id="configuration-ranks"></div>
+    <button class="button" type="submit">Save order</button>
+  </form>
+  <h3>Add a severity level</h3>
+  <form id="configuration-severity-create" class="admin-form" data-kind="severity-create">
+    <p><label for="new-severity-code">Code (uppercase letters, digits and underscores)</label><br><input id="new-severity-code" name="code" maxlength="30" pattern="[A-Z][A-Z0-9_]*" required></p>
+    <p><label for="new-severity-label">Label</label><br><input id="new-severity-label" name="label" maxlength="40" required></p>
+    <p><label for="new-severity-description">Criteria</label><br><textarea id="new-severity-description" name="description" maxlength="300" required></textarea></p>
+    <p><label for="new-severity-rank">Rank</label><br><input id="new-severity-rank" name="rank" type="number" min="1" max="65535" step="1" required></p>
+    <p><label class="check"><input type="checkbox" name="active" checked> Active</label></p>
+    <button class="button primary" type="submit">Add severity</button>
+  </form>
+</section>
+
+<details>
+  <summary>Revision history</summary>
+  <p id="configuration-history-truncated" role="status" hidden>Only the 500 most recent revisions of each type are shown.</p>
+  <section aria-labelledby="category-history-heading"><h2 id="category-history-heading">Category history</h2>
+    <div class="table-scroll" role="region" aria-labelledby="category-history-heading" tabindex="0"><table id="configuration-category-history"><caption>All category revisions and audit attribution</caption><thead><tr><th scope="col">Category</th><th scope="col">Revision</th><th scope="col">Status</th><th scope="col">Effective</th><th scope="col">Changed by</th><th scope="col">Roles</th><th scope="col">Operation</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section aria-labelledby="severity-history-heading"><h2 id="severity-history-heading">Severity history</h2>
+    <div class="table-scroll" role="region" aria-labelledby="severity-history-heading" tabindex="0"><table id="configuration-severity-history"><caption>All severity revisions and audit attribution</caption><thead><tr><th scope="col">Level</th><th scope="col">Revision</th><th scope="col">Rank</th><th scope="col">Status</th><th scope="col">Effective</th><th scope="col">Changed by</th><th scope="col">Roles</th><th scope="col">Operation</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</details>
+{% endblock %}
+{% block scripts %}<script>{% include "deficiencies/configuration.js" %}</script>{% endblock %}

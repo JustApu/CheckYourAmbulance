@@ -134,6 +134,7 @@ BROWSER_CSS = frozenset(
 # Every context-bearing client script has an offline Node harness that reads its source.
 SCRIPT_HARNESSES = {
     "cya/attention/templates/attention/readiness.js": "cya/attention/tests/readiness_script_harness.js",
+    "cya/deficiencies/templates/deficiencies/configuration.js": "cya/deficiencies/tests/configuration_harness.js",
     "cya/inspections/templates/inspections/checklist.js": "cya/inspections/tests/workflow_script_harness.js",
     "cya/inspections/templates/inspections/workflows.js": "cya/inspections/tests/workflow_script_harness.js",
     "cya/inspections/templates/inspections/vehicle.js": "cya/inspections/tests/vehicle_script_harness.js",

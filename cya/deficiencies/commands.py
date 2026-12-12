@@ -62,7 +62,15 @@ def _operation_id(value):
         raise service.malformed("operation_id", "operation_id must be a version 4 UUID")
 
 
-def _authorizer(organization_id, actor_id, *actions, assignee_id=None, context=None):
+def _authorizer(
+    organization_id,
+    actor_id,
+    *actions,
+    assignee_id=None,
+    context=None,
+    lock_organization=False,
+    share_organization=False,
+):
     """Lock the actor (and any assignee) in id order and require every named action.
 
     The assignee must be an active user of the organization who holds Crew, Supervisor or Supply
@@ -79,7 +87,12 @@ def _authorizer(organization_id, actor_id, *actions, assignee_id=None, context=N
     def authorize(_org):
         wanted = [actor_id] if assignee_id is None else [actor_id, assignee_id]
         try:
-            with locked_identities(organization_id, wanted, lock_organization=False) as (
+            with locked_identities(
+                organization_id,
+                wanted,
+                lock_organization=lock_organization,
+                share_organization=share_organization,
+            ) as (
                 current_org,
                 users,
             ):
@@ -187,6 +200,8 @@ def report_deficiency(
     }
 
     def build(actor):
+        # The shared organization lock held by the authorizer orders this configuration read
+        # against exclusive edits without serializing concurrent reports.
         vehicle = (
             Vehicle.objects.select_for_update()
             .filter(organization_id=organization_id, pk=vehicle_id)
@@ -295,6 +310,7 @@ def report_deficiency(
             REPORT_ACTION,
             *((LINK_ACTION,) if related else ()),
             assignee_id=assignee_id,
+            share_organization=True,
         ),
         prepare=build,
     )
@@ -519,7 +535,7 @@ def regrade_severity(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, REGRADE_ACTION),
+        authorize=_authorizer(organization_id, actor_id, REGRADE_ACTION, share_organization=True),
         prepare=build,
     )
 

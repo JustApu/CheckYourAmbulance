@@ -587,6 +587,7 @@ def reseal(
             context["actor_id"],
             "verify_break_reseal_kit_seal",
             paper_entry_batch_id,
+            share_organization=any(deficiency_fields.values()),
         ),
         prepare=build,
     )

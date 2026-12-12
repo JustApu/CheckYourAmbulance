@@ -812,11 +812,23 @@ def _paper_action(organization_id, actor_id, batch_id, roles, active):
     return OTHERS_ACTION
 
 
-def _authorize(organization_id, actor_id, *extra_actions, paper_batch_id=None):
+def _authorize(
+    organization_id,
+    actor_id,
+    *extra_actions,
+    paper_batch_id=None,
+    lock_organization=False,
+    share_organization=False,
+):
     backend = DatabaseRoleBackend()
 
     def authorize(_org):
-        with locked_identities(organization_id, [actor_id], lock_organization=False) as (
+        with locked_identities(
+            organization_id,
+            [actor_id],
+            lock_organization=lock_organization,
+            share_organization=share_organization,
+        ) as (
             current_org,
             users,
         ):
@@ -1156,6 +1168,7 @@ def record_check(
         request["paper_entry_batch_id"] = paper_entry_batch_id
 
     def build(actor):
+        selection = shape["deficiency"]
         _vehicle(
             organization_id, shape["vehicle_id"], lock=standalone or shape["session_id"] is not None
         )
@@ -1604,6 +1617,7 @@ def record_check(
                 else ()
             ),
             paper_batch_id=shape["paper_entry_batch_id"],
+            share_organization=bool(shape["deficiency"] and shape["deficiency"][0] == "create"),
         ),
         prepare=build,
     )

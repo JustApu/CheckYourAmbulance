@@ -487,6 +487,7 @@ class NavigationTests(ShellTestCase):
                 "Outgoing mail",
                 "Crew assignments",
                 "Inspection sessions",
+                "Deficiency categories and severity",
                 "System administrator access",
             ],
         )
