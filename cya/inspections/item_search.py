@@ -173,7 +173,8 @@ def _presence_items(organization_id):
 def _place_order(organization_id, vehicle_id):
     """{place id: rank}: compartments, then systems, each in display order, then Not placed.
 
-    The ids are the revisions in force now, as the layout rows carry them (overlay.py).
+    The ids are the revisions in force now, as the layout rows carry them (overlay.py). Not placed
+    is ranked two after the last listed place, leaving the rank between for an unlisted place.
     """
     order = {}
     for kind in ("COMPARTMENT", "SYSTEM"):
@@ -208,8 +209,9 @@ def search_vehicle(organization_id, vehicle_id, text):
     found = []
     for row in rows:
         place_key = str(row.compartment_id or row.system_id or NOT_PLACED)
-        # A place the vehicle's positions do not list (none is expected) sorts before Not placed.
-        rank = places.get(place_key, len(places))
+        # A place the vehicle's positions do not list (a revision taking effect between the two
+        # reads, say) sorts after every listed place and before Not placed.
+        rank = places.get(place_key, places[NOT_PLACED] - 1)
         item_id = str(row.item_id)
         kit = str(row.kit_id) if row.kit_id else None
         item_parts = _match(query, row.item_label)

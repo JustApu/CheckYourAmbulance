@@ -52,13 +52,16 @@
       list.appendChild(li);
     });
   }
+  var repeat = null;
   function announce(text, again) {
+    // Any sentence still waiting to be set again is older than this one: drop it.
+    if (repeat) { clearTimeout(repeat); repeat = null; }
     if (status.textContent !== text) { status.textContent = text; return; }
     if (!again) return;
     // The same sentence again (a retry that failed again): clear it, then set it after a pause so
     // the polite region changes and is announced once more (LOC-7).
     status.textContent = "";
-    setTimeout(function () { status.textContent = text; }, 150);
+    repeat = setTimeout(function () { repeat = null; status.textContent = text; }, 150);
   }
   function search() {
     var text = input.value;

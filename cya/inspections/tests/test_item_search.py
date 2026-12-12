@@ -178,6 +178,18 @@ class SearchLogicTests(SimpleTestCase):
         ):
             order = item_search._place_order(ORG, VEHICLE)
         self.assertEqual(sorted(order, key=order.get), ["c9", "c1", "s1", "Not placed"])
+        # A place the positions did not list sorts after the listed ones, before Not placed.
+        rows = [
+            row("i1", "Oxygen loose"),
+            row("i2", "Oxygen new place", compartment="c7"),
+            row("i3", "Oxygen system part", system="s1"),
+        ]
+        result, _read = self.search("oxygen", rows, order=order)
+        self.assertEqual(
+            [r.item_id for r in result.results],
+            ["i3", "i2", "i1"],
+            [r.path_text for r in result.results],
+        )
 
     def test_a_row_kept_only_for_a_one_off_order_is_not_read(self):
         # vehicle_label_rows falls back to the full checklist path (which keeps a row for an

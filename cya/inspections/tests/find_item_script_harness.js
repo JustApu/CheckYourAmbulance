@@ -160,6 +160,18 @@ const result = (item, extra = {}) => ({
     assert.equal(run.status.textContent, "");
     run.flush();
     assert.equal(run.status.textContent, failed);
+    // A newer answer that arrives before a repeated failure is set again wins: the pending
+    // repeat is dropped, so the failure sentence never covers the new results.
+    run.input.value = "defib"; run.submit();
+    run.requests[3].reject(new Error("offline"));
+    await tick(); await tick();
+    assert.equal(run.status.textContent, "");
+    run.input.value = "oxygen"; run.submit();
+    answer(run.requests[4], 200, {status: "OK", summary: "1 item found.", results: [result("Oxygen mask")]});
+    await tick(); await tick();
+    run.flush();
+    assert.equal(run.status.textContent, "1 item found.");
+    assert.equal(run.list.children.length, 1);
   }
   {
     // A signed-out answer (401) says to sign in again rather than to retry, and clears the list.
