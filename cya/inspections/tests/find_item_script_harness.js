@@ -13,7 +13,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function node(tag) {
   return {
-    tag, children: [], className: "", _text: "",
+    tag, children: [], className: "", _text: "", _on: {}, attributes: {},
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    addEventListener(event, fn) { this._on[event] = fn; },
     get firstChild() { return this.children[0] || null; },
     appendChild(child) { this.children.push(child); return child; },
     removeChild(child) { this.children.splice(this.children.indexOf(child), 1); return child; },
@@ -29,11 +31,14 @@ function marks(element) {
   return found;
 }
 
-function page() {
-  const requests = [], timers = [];
+function page({choose = false} = {}) {
+  const requests = [], timers = [], chosen = [];
   const listeners = {};
   const target = name => ({addEventListener(event, fn) { listeners[name + ":" + event] = fn; }});
-  const form = target("form"), input = Object.assign(target("input"), {value: ""});
+  const form = Object.assign(target("form"), {
+    getAttribute(name) { return name === "data-choose" && choose ? "checklist" : null; },
+  });
+  const input = Object.assign(target("input"), {value: ""});
   const status = node("p"), list = node("ol");
   const document = {
     getElementById(id) {
@@ -46,9 +51,11 @@ function page() {
     },
     createElement: node,
     createTextNode(text) { const t = node("#text"); t._text = String(text); return t; },
+    dispatchEvent(event) { chosen.push(event); return true; },
   };
+  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
   const context = {
-    document, URLSearchParams,
+    document, URLSearchParams, CustomEvent,
     setTimeout(fn) { timers.push(fn); return timers.length; },
     clearTimeout(id) { timers[id - 1] = null; },
     fetch(url, options) {
@@ -60,7 +67,7 @@ function page() {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {
-    input, status, list, requests,
+    input, status, list, requests, chosen,
     type(text) { input.value = text; listeners["input:input"](); },
     flush() { const pending = timers.splice(0); pending.forEach(fn => fn && fn()); },
     submit() { let prevented = false; listeners["form:submit"]({preventDefault() { prevented = true; }}); return prevented; },
@@ -184,6 +191,30 @@ const result = (item, extra = {}) => ({
     await tick(); await tick();
     assert.equal(run.status.textContent, "You are signed out. Reload the page and sign in to search.");
     assert.equal(run.list.children.length, 0);
+  }
+  {
+    // LOC-6: on a session's page each result is a button whose text is the whole path, and
+    // choosing it asks the checklist to move to that row. On the vehicle's page it is not.
+    const target = {item_id: "i1", kit_id: null, item_requirement_id: "r1"};
+    const run = page({choose: true});
+    run.input.value = "oxygen"; run.submit();
+    answer(run.requests[0], 200, {status: "OK", summary: "1 item found.", results: [result("Oxygen mask", {target})]});
+    await tick(); await tick();
+    const button = run.list.children[0].children[0];
+    assert.equal(button.tag, "button");
+    assert.equal(button.type, "button");
+    assert.equal(button.attributes["aria-describedby"], "find-item-hint");
+    assert.equal(button.textContent, "Cab › Oxygen mask");
+    assert.deepEqual(marks(button), ["Ox"]);
+    button._on.click();
+    assert.equal(run.chosen.length, 1);
+    assert.equal(run.chosen[0].type, "cya:find-item-choose");
+    assert.deepEqual(run.chosen[0].detail, target);
+    const plain = page();
+    plain.input.value = "oxygen"; plain.submit();
+    answer(plain.requests[0], 200, {status: "OK", summary: "1 item found.", results: [result("Oxygen mask", {target})]});
+    await tick(); await tick();
+    assert.equal(plain.list.children[0].children[0].tag, "span");
   }
   console.log("find_item_script_harness: ok");
 })().catch(error => { console.error(error); process.exit(1); });

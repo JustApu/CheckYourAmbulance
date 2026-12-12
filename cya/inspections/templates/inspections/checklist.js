@@ -1300,6 +1300,68 @@
     lastItemKey = targetKey;
     showItem(targetKey);
   }
+  // LOC-6 (issue #203): a result chosen in this page's item search moves to its row. The search
+  // reads the vehicle's layout now; the row may be missing from this checklist (another template,
+  // or the 'Needs attention only' filter), and the person is told why rather than left in place.
+  var findRepeat = null;
+  function goToFound(target) {
+    var status = $("find-item-status");
+    // The same sentence again is cleared, then set after a pause, so it is announced again.
+    var say = function (text) {
+      if (!status) { return; }
+      if (findRepeat) { clearTimeout(findRepeat); findRepeat = null; }
+      if (!text || status.textContent !== text) { status.textContent = text; return; }
+      status.textContent = "";
+      findRepeat = setTimeout(function () { findRepeat = null; status.textContent = text; }, 150);
+    };
+    if (!loadedOnce) { say("The checklist has not loaded yet. Try again in a moment."); return; }
+    var itemId = String(target.item_id || ""), kitId = String(target.kit_id || "");
+    var unit = target.item_requirement_id ? String(target.item_requirement_id) : "";
+    var same = function (row) { return String(row.item_id) === itemId && String(row.kit_id || "") === kitId; };
+    var matches = checklistRows().filter(function (row) {
+      return same(row) && (!unit || String(row.item_requirement_id || "") === unit);
+    });
+    // A loose item's row that carries no item requirement (an older line row) is still that item.
+    if (!matches.length && unit) {
+      matches = checklistRows().filter(function (row) { return same(row) && !row.item_requirement_id; });
+    }
+    if (!matches.length) {
+      // With the filter on, the rows here are only those needing attention: the item may be
+      // hidden by the filter or not be on this checklist at all, and this page cannot tell which.
+      say(onlyAttention ?
+        "That item is not shown. ‘Needs attention only’ may be hiding it, or it may not be on this inspection's checklist. Turn that filter off to check." :
+        "That item is not on this inspection's checklist.");
+      return;
+    }
+    // A session's checklist is the layout as it was when the session opened (its pin), while the
+    // search reads the layout now. Move only to a row at the place the result names: any
+    // revision of the same compartment or system (`place_ids`: a rename, reorder or retirement
+    // since the session opened is still the same place), or Not placed. When the item or its kit
+    // has moved since, the old row is not focused: the person is told where this checklist lists
+    // it and where the vehicle has it now.
+    var placeIdOf = function (row) {
+      return row.not_placed ? "" : String(row.compartment_id || row.system_id || "");
+    };
+    var placeLabelOf = function (row) {
+      return row.not_placed ? "Not placed" : String(row.compartment_label || row.system_label || "Not placed");
+    };
+    var here = matches;
+    if (Object.prototype.hasOwnProperty.call(target, "place_id")) {
+      var wanted = !target.place_id ? [""] :
+        (target.place_ids && target.place_ids.length ? target.place_ids : [target.place_id]).map(String);
+      here = matches.filter(function (row) { return wanted.indexOf(placeIdOf(row)) !== -1; });
+    }
+    if (!here.length) {
+      say("This inspection's checklist lists that item in " + placeLabelOf(matches[0]) +
+        ", as the vehicle was when the inspection started. The vehicle's layout now has it in " +
+        String(target.place || "another place") + ".");
+      return;
+    }
+    say("");
+    goToRow(here[0]);
+    if (!itemForKey(key(here[0]))) { say("That item is not shown on this screen right now."); }
+  }
+  document.addEventListener("cya:find-item-choose", function (event) { goToFound(event.detail || {}); });
   function nextUnchecked() {
     var ordered = orderedRows(), status = $("checklist-bar-status"), start = 0, position = currentPosition();
     if (position) {

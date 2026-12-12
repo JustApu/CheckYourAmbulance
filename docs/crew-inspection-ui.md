@@ -35,7 +35,7 @@ SPEC RPT-1 and RPT-4 ([issue #485](https://github.com/JustApu/CheckYourAmbulance
 
 ## Finding an item on a vehicle
 
-SPEC 15.4.0 §4.9 LOC-1 to LOC-5 and LOC-7 ([issue #203](https://github.com/JustApu/CheckYourAmbulance/issues/203), part B). The vehicle page
+SPEC 15.4.0 §4.9 LOC-1 to LOC-7 ([issue #203](https://github.com/JustApu/CheckYourAmbulance/issues/203), parts B and C). The vehicle page
 (`/inspection/vehicles/<id>/`, which the vehicle's QR code opens) has a search box. It leads to
 `/inspection/vehicles/<id>/find-item/?q=...` (`inspection-vehicle-find-item`), which lists where
 each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxygen mask".
@@ -63,7 +63,33 @@ each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxyg
   order, then Not placed. No photo is shown (LOC-5).
 - **Access:** the vehicle page's: the Inspection section's roles, checked on every request, and
   a refusal is audited. The search reads only and records nothing. On this page a result is
-  information only (LOC-6); choosing a result in an inspection session's checklist is part C.
+  information only (LOC-6).
+- **In an inspection session (LOC-6, part C):** the session page (`/inspection/sessions/<id>/`)
+  has the same search above its checklist, from the same URL (`find_url` in the page's config).
+  There each result is a button. Choosing it moves to that row of the session's checklist and
+  focuses it, opening the row's area in the Compartments layout. The JSON answer names each
+  result's row (`target`: `item_id`, `kit_id`, and `item_requirement_id` for a loose item), and
+  `checklist.js` (`goToFound`, on the `cya:find-item-choose` event) finds the row by those keys.
+  A loose item's row that carries no item requirement (an older line row) still matches. A
+  session's checklist is the layout as it was when the session opened, while the search reads
+  the layout now, so `target` also names the result's place now (`place_id`: the compartment or
+  system revision, or null for Not placed; and `place`, its text). The page moves only to a row
+  at that same place. When the item or its kit has moved since the session opened (or its place
+  was changed, which makes a new revision), the old row is not focused: the status says where
+  this checklist lists the item and where the vehicle's layout has it now. The row may also be
+  missing from this checklist altogether. The
+  `role="status"` sentence then says why, and the same sentence chosen again is announced again:
+  - the checklist has not loaded yet;
+  - with "Needs attention only" on, the rows here are only those needing attention, so the page
+    cannot tell a hidden item from one not on the checklist: it names both and asks to turn the
+    filter off;
+  - the item is not on this inspection's checklist, for example another template's item;
+  - the row is not shown on this screen right now.
+
+  Each result button is described by the search's hint. The shell's "/" shortcut focuses this
+  search box on the session page. Choosing a result records nothing. Verification and paper-entry pages have no search. The
+  choice is tested by `find_item_script_harness.js` (the buttons) and
+  `workflow_script_harness.js` (the move).
 - **Page and script:** without the script, the form is an ordinary search. With it
   (`inspections/find_item.js`), the results follow the typing after a short pause, read from the
   same URL with `format=json`. The sentence in the `role="status"` region is replaced so a screen

@@ -222,7 +222,7 @@ function checklist(state = "OPEN", extra = {}) {
   if (config.test_wide) run.window.matchMedia = () => ({matches: true, addEventListener() {}});
   run.run("cya/shell/templates/shell/dialogs.js"); run.window.CyaDialogs.strict = true;
   run.run("cya/inspections/templates/inspections/checklist.js", source => source.replace("  // ---- start ",
-    "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
+    "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,goToFound,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
   // Verification regressions exercise item actions, including the no-session retry path.
   if (config.verification_for_deficiency_id) run.get("layout-flat").fire("click");
   return run;
@@ -290,6 +290,78 @@ function generic(kind) {
     run.document.activeElement = null;
     run.context.testUI.setRows([row]); run.context.testUI.render();
     assert.equal(run.document.activeElement, null, "a later live render does not reuse the cancelled focus intent");
+  }
+  {
+    // LOC-6 (issue #203): a result chosen in the session's item search moves to its row and
+    // focuses it; a kit item is told apart by its kit, a loose item by its item requirement.
+    const run = checklist(), status = run.get("find-item-status");
+    const loose = {...row, item_id: "loose", item_label: "Synthetic loose", kit_id: null, kit_label: null, item_requirement_id: "req-1"};
+    const elsewhere = {...loose, item_requirement_id: "req-2", compartment_id: "compartment-b", compartment_label: "Rear cabinet"};
+    run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null});
+    assert.equal(status.textContent, "The checklist has not loaded yet. Try again in a moment.",
+      "a choice before the checklist loads says so");
+    run.context.testUI.setRows([row, loose, elsewhere]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "item|kit-a",
+      "choosing a kit item's result focuses that item's row");
+    assert.equal(status.textContent, "", "a successful move leaves no message");
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-2"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "loose||rreq-2",
+      "a loose item kept in two places moves to the place chosen, in its own area");
+    run.context.testUI.goToFound({item_id: "absent", kit_id: null, item_requirement_id: null});
+    assert.equal(status.textContent, "That item is not on this inspection's checklist.",
+      "an item the session's checklist does not have is explained");
+    // The same choice again is announced again: the sentence is cleared, then set after a pause.
+    const waiting = run.timers.length;
+    run.context.testUI.goToFound({item_id: "absent", kit_id: null, item_requirement_id: null});
+    assert.equal(status.textContent, "", "a repeated message is cleared first");
+    run.timers.slice(waiting).forEach(fn => fn());
+    assert.equal(status.textContent, "That item is not on this inspection's checklist.", "and then set again");
+    // A loose item's row without an item requirement (an older line row) still matches.
+    const older = {...row, item_id: "older", item_label: "Synthetic older", kit_id: null, kit_label: null, item_requirement_id: null};
+    run.context.testUI.setRows([row, older]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "older", kit_id: null, item_requirement_id: "req-9"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "older|",
+      "a loose item falls back to its row without an item requirement");
+    // The session's checklist is pinned to when it opened; the search reads the layout now. A
+    // result moves only to a row at the same place (the same compartment or system revision).
+    run.context.testUI.setRows([row, loose, elsewhere]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-2", place_id: "compartment-b", place: "Rear cabinet"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "loose||rreq-2",
+      "a result at the row's own place moves there");
+    assert.equal(status.textContent, "", "a move to the same place leaves no message");
+    const before = run.document.activeElement;
+    // A loose item moved after the session opened: its requirement keeps its identity (CHK-11),
+    // but the session's row is at the old place, so it is not focused and the person is told.
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1", place_id: "compartment-c", place: "Front cabinet"});
+    assert.equal(run.document.activeElement, before, "the old place is not focused for a moved loose item");
+    assert.equal(status.textContent,
+      "This inspection's checklist lists that item in Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Front cabinet.",
+      "a moved loose item names where this checklist lists it and where it is now");
+    // A kit instance moved after the session opened: the same, for its contents.
+    run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null, place_id: "compartment-z", place: "Rear cabinet"});
+    assert.equal(run.document.activeElement, before, "the old place is not focused for a moved kit");
+    assert.equal(status.textContent,
+      "This inspection's checklist lists that item in Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Rear cabinet.",
+      "a moved kit's item names where this checklist lists it and where it is now");
+    // A place renamed, reordered or retired since the session opened has a new revision id, but
+    // it is the same place: the result lists every revision of it, and the pinned row is focused.
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1", place_id: "compartment-a2", place_ids: ["compartment-a", "compartment-a2"], place: "Driver side compartment"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "loose||rreq-1",
+      "a place revised (not moved) since the session opened still moves to the pinned row");
+    assert.equal(status.textContent, "", "a revised place is not reported as a move");
+    // Not placed matches Not placed (no place id on either side).
+    const unplaced = {...loose, item_id: "unplaced", item_label: "Synthetic unplaced", item_requirement_id: "req-3", compartment_id: null, compartment_label: null, not_placed: true};
+    run.context.testUI.setRows([row, unplaced]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "unplaced", kit_id: null, item_requirement_id: "req-3", place_id: null, place: "Not placed"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "unplaced||rreq-3",
+      "a Not placed result moves to the Not placed row");
+    const filtered = checklist("OPEN", {needs_attention_only: true});
+    filtered.context.testUI.setRows([row]); filtered.context.testUI.render();
+    filtered.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1"});
+    assert.equal(filtered.get("find-item-status").textContent,
+      "That item is not shown. ‘Needs attention only’ may be hiding it, or it may not be on this inspection's checklist. Turn that filter off to check.",
+      "with the attention filter on, a missing row names both possible reasons");
   }
   {
     const run = checklist(), other = {...row, item_id: "other-item", item_label: "Synthetic other"};
