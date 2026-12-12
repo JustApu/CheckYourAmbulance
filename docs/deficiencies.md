@@ -140,9 +140,8 @@ Severity is data, not a fixed list (SPEC DEF-8, OQ-56). The reporter sends a lev
 server resolves the revision in force and stores that revision on the frozen header
 (`severity_version_id`), so a later reword or retirement never changes an old report. An unknown,
 retired or not-yet-effective code is `422 INVALID_SEVERITY` (path `severity`, or
-`deficiency.create.severity` on a check). The starting levels, seeded by `manage.py
-create_organization` and by migration 0003 for existing organizations, are Low, Medium, High and
-Critical, each with a concise criteria description (`cya/deficiencies/severity.py`).
+`deficiency.create.severity` on a check). The starting levels, seeded by provisioning and by `manage.py
+create_organization`, are Low, Medium, High and Critical, each with a concise criteria description (`cya/deficiencies/severity.py`).
 
 **Default categories ([issue #523](https://github.com/JustApu/CheckYourAmbulance/issues/523)).**
 Reporting needs a category, so an organization without one could record no Failed or Unable check
@@ -892,7 +891,7 @@ effects or none, and the operation id makes the call idempotent. Verify with the
   own `id` (`category_version_id` on the header), as slots do. No command creates categories yet;
   administrator configuration of them, with the audit of flag changes, is separate work
   ([issue #11](https://github.com/JustApu/CheckYourAmbulance/issues/11)). Until then an
-  organization starts with four default categories (below).
+  organization starts with four default categories (see "Default categories" above).
 - `deficiency_evidence` can name a seal inspection item or kit-count evidence as well as a check or note; the CHECK requires exactly one source. Seal-inspection discrepancies use this evidence without automatically closing the deficiency.
 - `deficiency_link` names its two keys `lower` and `upper`.
 - A target of one item may also carry the item's kit instance; a compartment target carries

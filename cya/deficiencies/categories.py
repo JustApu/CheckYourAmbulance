@@ -13,7 +13,7 @@ from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.deficiencies.models import DeficiencyCategory
 
-# (label, supply_related), in the order a reporter is offered them.
+# (label, supply_related). A reporter is offered categories sorted by label (report_options).
 DEFAULT_CATEGORIES = (
     ("Equipment", False),
     ("Supplies / stock", True),
