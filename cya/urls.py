@@ -21,6 +21,7 @@ from cya.inspections import workflow_views
 from cya.kits import (
     definition_admin_views,
     inventory_views,
+    item_alias_views,
     kit_instance_views,
     location_views,
     position_views,
@@ -65,6 +66,11 @@ urlpatterns = [
         "inspection/vehicles/<str:vehicle_id>/seals/",
         seal_views.vehicle_seals,
         name="inspection-vehicle-seals",
+    ),
+    path(
+        "inspection/vehicles/<str:vehicle_id>/find-item/",
+        inspection_views.vehicle_find_item,
+        name="inspection-vehicle-find-item",
     ),
     path(
         "inspection/vehicles/<str:vehicle_id>/print/",
@@ -165,6 +171,16 @@ urlpatterns = [
         "administration/crew-assignments/",
         crew_views.limit_settings,
         name="crew-assignment-settings",
+    ),
+    path(
+        "administration/item-names/",
+        item_alias_views.item_list,
+        name="item-alternate-names",
+    ),
+    path(
+        "administration/item-names/<str:item_id>/",
+        item_alias_views.item_names,
+        name="item-alternate-name-detail",
     ),
     path(
         "administration/inspection-sessions/",

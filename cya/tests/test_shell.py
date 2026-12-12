@@ -463,7 +463,13 @@ class NavigationTests(ShellTestCase):
         self.assertEqual(titles["people"], ["Accounts", "Role administration"])
         self.assertEqual(
             titles["vehicles"],
-            ["Vehicles", "Compartments and systems", "Checklist templates", "Vehicle files"],
+            [
+                "Vehicles",
+                "Compartments and systems",
+                "Checklist templates",
+                "Item alternate names",
+                "Vehicle files",
+            ],
         )
         self.assertEqual(
             titles["kits"],

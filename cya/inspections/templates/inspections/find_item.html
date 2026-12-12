@@ -1,0 +1,22 @@
+{% extends "shell/base.html" %}
+{% block head %}<style>{% include "inspections/inspection.css" %}</style>{% endblock %}
+{% block page_heading %}<h1>Find an item on {{ vehicle.display_name }}</h1>{% endblock %}
+{% block content %}
+<nav class="vehicle-actions" aria-label="Vehicle tasks">
+  <a href="{% url 'inspection-vehicle' vehicle.pk %}">Back to {{ vehicle.display_name }}</a>
+</nav>
+<form id="find-item-form" class="panel" role="search" method="get" action="{% url 'inspection-vehicle-find-item' vehicle.pk %}">
+  <label for="find-item-query">Item name</label>
+  <p class="muted" id="find-item-hint">Type at least 2 characters of an item's name, another name for it, or the name of the kit it is in.</p>
+  <input id="find-item-query" name="q" type="search" value="{{ query }}" maxlength="100" autocomplete="off" aria-describedby="find-item-hint" aria-controls="find-item-results">
+  <button type="submit" class="button primary">Find</button>
+</form>
+<p id="find-item-status" role="status" aria-live="polite">{{ summary }}</p>
+<ol id="find-item-results" class="plain find-item-results" aria-label="Where each item is kept">
+{% for r in result.results %}
+  <li class="find-item-result"><span class="find-item-path">{% for p in r.place %}{% if p.marked %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}{% if r.kit %} › {% for p in r.kit %}{% if p.marked %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}{% if r.instance %} ({{ r.instance }}){% endif %}{% endif %} › <strong>{% for p in r.item %}{% if p.marked %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</strong></span>{% if r.alias %} <span class="muted find-item-alias">(also called {% for p in r.alias %}{% if p.marked %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %})</span>{% endif %}</li>
+{% endfor %}
+</ol>
+{{ config|json_script:"cya-config" }}
+{% endblock %}
+{% block scripts %}<script>{% include "inspections/find_item.js" %}</script>{% endblock %}
