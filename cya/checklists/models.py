@@ -699,11 +699,17 @@ class ItemAlias(CommandRecord):
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
     name = models.CharField(max_length=MAX_ALIAS)
     action = models.CharField(max_length=6)
+    # The change's place in the item's own stream, 1, 2, 3, ...: written under the organization
+    # row lock and unique per item, so replaying the stream in this order is the order the
+    # changes were made, even when two share a recorded_at instant (the id is random).
+    sequence = models.PositiveIntegerField()
 
     class Meta:
         db_table = "item_alias"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="item_alias_org_id"),
+            models.UniqueConstraint(fields=["item", "sequence"], name="item_alias_item_sequence"),
+            models.CheckConstraint(condition=models.Q(sequence__gte=1), name="item_alias_sequence"),
             models.CheckConstraint(
                 condition=models.Q(action__in=ALIAS_ACTIONS), name="item_alias_action"
             ),

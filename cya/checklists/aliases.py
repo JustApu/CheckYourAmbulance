@@ -12,6 +12,8 @@ case and accents are ignored and runs of white space count as one space.
 
 import unicodedata
 
+from django.db.models import Max
+
 from cya.accounts.fields import new_id
 from cya.authorization.persistence import digest
 from cya.checklists.models import (
@@ -70,7 +72,9 @@ def names_in_force(organization_id, item_ids=None):
     if item_ids is not None:
         rows = rows.filter(item_id__in=[str(i) for i in item_ids])
     current = {}
-    for item_id, name, action in rows.order_by("recorded_at", "id").values_list(
+    # Each item's changes in the order they were made (sequence), never by instant and id: two
+    # changes can share an instant and the id is random (#525 review).
+    for item_id, name, action in rows.order_by("item_id", "sequence").values_list(
         "item_id", "name", "action"
     ):
         names = current.setdefault(str(item_id), {})
@@ -86,7 +90,7 @@ def history(organization_id, item_id):
     return list(
         ItemAlias.objects.filter(organization_id=organization_id, item_id=str(item_id))
         .select_related("actor_user")
-        .order_by("-recorded_at", "-id")
+        .order_by("-sequence")
     )
 
 
@@ -163,6 +167,15 @@ def change_item_alias(
             stored = by_fold[key]
             after = [existing for existing in before if fold(existing) != key]
         alias_id = new_id()
+        # The next place in the item's stream, read under the organization row lock this command
+        # holds, so no other change to the item can take it first; the database's unique
+        # (item, sequence) refuses a duplicate if one ever tried.
+        last = (
+            ItemAlias.objects.filter(organization_id=org, item_id=item.pk)
+            .aggregate(last=Max("sequence"))
+            .get("last")
+        )
+        sequence = (last or 0) + 1
 
         def apply(receipt, current):
             ItemAlias.objects.create(
@@ -171,6 +184,7 @@ def change_item_alias(
                 item_id=item.pk,
                 name=stored,
                 action=action,
+                sequence=sequence,
                 command=receipt,
                 recorded_at=receipt.recorded_at,
                 actor_user=current.user,
