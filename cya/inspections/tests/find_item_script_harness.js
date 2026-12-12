@@ -13,7 +13,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function node(tag) {
   return {
-    tag, children: [], className: "", _text: "", _on: {},
+    tag, children: [], className: "", _text: "", _on: {}, attributes: {},
+    setAttribute(name, value) { this.attributes[name] = String(value); },
     addEventListener(event, fn) { this._on[event] = fn; },
     get firstChild() { return this.children[0] || null; },
     appendChild(child) { this.children.push(child); return child; },
@@ -202,6 +203,7 @@ const result = (item, extra = {}) => ({
     const button = run.list.children[0].children[0];
     assert.equal(button.tag, "button");
     assert.equal(button.type, "button");
+    assert.equal(button.attributes["aria-describedby"], "find-item-hint");
     assert.equal(button.textContent, "Cab › Oxygen mask");
     assert.deepEqual(marks(button), ["Ox"]);
     button._on.click();

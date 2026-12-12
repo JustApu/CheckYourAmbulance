@@ -70,13 +70,18 @@ each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxyg
   focuses it, opening the row's area in the Compartments layout. The JSON answer names each
   result's row (`target`: `item_id`, `kit_id`, and `item_requirement_id` for a loose item), and
   `checklist.js` (`goToFound`, on the `cya:find-item-choose` event) finds the row by those keys.
-  The search reads the vehicle's layout now, so the row may be missing from this checklist. The
-  `role="status"` sentence then says why:
+  A loose item's row that carries no item requirement (an older line row) still matches. The
+  search reads the vehicle's layout now, so the row may be missing from this checklist. The
+  `role="status"` sentence then says why, and the same sentence chosen again is announced again:
   - the checklist has not loaded yet;
-  - "Needs attention only" hides the item;
-  - the item is not on this inspection's checklist, for example another template's item.
+  - with "Needs attention only" on, the rows here are only those needing attention, so the page
+    cannot tell a hidden item from one not on the checklist: it names both and asks to turn the
+    filter off;
+  - the item is not on this inspection's checklist, for example another template's item;
+  - the row is not shown on this screen right now.
 
-  Choosing a result records nothing. Verification and paper-entry pages have no search. The
+  Each result button is described by the search's hint. The shell's "/" shortcut focuses this
+  search box on the session page. Choosing a result records nothing. Verification and paper-entry pages have no search. The
   choice is tested by `find_item_script_harness.js` (the buttons) and
   `workflow_script_harness.js` (the move).
 - **Page and script:** without the script, the form is an ordinary search. With it

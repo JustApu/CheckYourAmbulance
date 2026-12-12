@@ -1303,19 +1303,33 @@
   // LOC-6 (issue #203): a result chosen in this page's item search moves to its row. The search
   // reads the vehicle's layout now; the row may be missing from this checklist (another template,
   // or the 'Needs attention only' filter), and the person is told why rather than left in place.
+  var findRepeat = null;
   function goToFound(target) {
     var status = $("find-item-status");
-    var say = function (text) { if (status) { status.textContent = text; } };
+    // The same sentence again is cleared, then set after a pause, so it is announced again.
+    var say = function (text) {
+      if (!status) { return; }
+      if (findRepeat) { clearTimeout(findRepeat); findRepeat = null; }
+      if (!text || status.textContent !== text) { status.textContent = text; return; }
+      status.textContent = "";
+      findRepeat = setTimeout(function () { findRepeat = null; status.textContent = text; }, 150);
+    };
     if (!loadedOnce) { say("The checklist has not loaded yet. Try again in a moment."); return; }
     var itemId = String(target.item_id || ""), kitId = String(target.kit_id || "");
     var unit = target.item_requirement_id ? String(target.item_requirement_id) : "";
+    var same = function (row) { return String(row.item_id) === itemId && String(row.kit_id || "") === kitId; };
     var matches = checklistRows().filter(function (row) {
-      return String(row.item_id) === itemId && String(row.kit_id || "") === kitId &&
-        (!unit || String(row.item_requirement_id || "") === unit);
+      return same(row) && (!unit || String(row.item_requirement_id || "") === unit);
     });
+    // A loose item's row that carries no item requirement (an older line row) is still that item.
+    if (!matches.length && unit) {
+      matches = checklistRows().filter(function (row) { return same(row) && !row.item_requirement_id; });
+    }
     if (!matches.length) {
+      // With the filter on, the rows here are only those needing attention: the item may be
+      // hidden by the filter or not be on this checklist at all, and this page cannot tell which.
       say(onlyAttention ?
-        "That item does not need attention, so ‘Needs attention only’ hides it. Turn that off to go to it." :
+        "That item is not shown. ‘Needs attention only’ may be hiding it, or it may not be on this inspection's checklist. Turn that filter off to check." :
         "That item is not on this inspection's checklist.");
       return;
     }

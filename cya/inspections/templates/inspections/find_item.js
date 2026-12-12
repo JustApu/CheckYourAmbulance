@@ -35,6 +35,8 @@
         holder = document.createElement("button");
         holder.type = "button";
         holder.className = "find-item-choose";
+        // The hint says what choosing does ("choose a result to go to it").
+        holder.setAttribute("aria-describedby", "find-item-hint");
         holder.addEventListener("click", function () {
           document.dispatchEvent(new CustomEvent("cya:find-item-choose", {detail: r.target || {}}));
         });

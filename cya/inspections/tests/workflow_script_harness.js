@@ -311,12 +311,24 @@ function generic(kind) {
     run.context.testUI.goToFound({item_id: "absent", kit_id: null, item_requirement_id: null});
     assert.equal(status.textContent, "That item is not on this inspection's checklist.",
       "an item the session's checklist does not have is explained");
+    // The same choice again is announced again: the sentence is cleared, then set after a pause.
+    const waiting = run.timers.length;
+    run.context.testUI.goToFound({item_id: "absent", kit_id: null, item_requirement_id: null});
+    assert.equal(status.textContent, "", "a repeated message is cleared first");
+    run.timers.slice(waiting).forEach(fn => fn());
+    assert.equal(status.textContent, "That item is not on this inspection's checklist.", "and then set again");
+    // A loose item's row without an item requirement (an older line row) still matches.
+    const older = {...row, item_id: "older", item_label: "Synthetic older", kit_id: null, kit_label: null, item_requirement_id: null};
+    run.context.testUI.setRows([row, older]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "older", kit_id: null, item_requirement_id: "req-9"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "older|",
+      "a loose item falls back to its row without an item requirement");
     const filtered = checklist("OPEN", {needs_attention_only: true});
     filtered.context.testUI.setRows([row]); filtered.context.testUI.render();
     filtered.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1"});
     assert.equal(filtered.get("find-item-status").textContent,
-      "That item does not need attention, so ‘Needs attention only’ hides it. Turn that off to go to it.",
-      "an item hidden by the attention filter says how to show it");
+      "That item is not shown. ‘Needs attention only’ may be hiding it, or it may not be on this inspection's checklist. Turn that filter off to check.",
+      "with the attention filter on, a missing row names both possible reasons");
   }
   {
     const run = checklist(), other = {...row, item_id: "other-item", item_label: "Synthetic other"};

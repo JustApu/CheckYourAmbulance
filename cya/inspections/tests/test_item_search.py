@@ -276,18 +276,23 @@ class FindItemPageTests(CrewUiCase):
         label = self.a_label()
         layout = vehicle_label_rows(str(self.org.pk), str(self.vehicle.pk))
         body = self.client.get(self.url(), {"q": label.split()[0], "format": "json"}).json()
-        target = body["results"][0]["target"]
+        first = body["results"][0]
+        target = first["target"]
         self.assertEqual(set(target), {"item_id", "kit_id", "item_requirement_id"})
+        # The target is a row of the item this result names, not merely some row of the layout.
+        name = "".join(p["text"] for p in first["item"])
         rows = {
             (
                 str(r.item_id),
                 str(r.kit_id) if r.kit_id else None,
-                None if r.kit_id else r.item_requirement_id,
+                None if r.kit_id or not r.item_requirement_id else str(r.item_requirement_id),
             )
             for r in layout
+            if r.item_label == name
         }
+        self.assertTrue(rows, "the result names an item of the layout")
         found = (target["item_id"], target["kit_id"], target["item_requirement_id"])
-        self.assertIn(found, {(i, k, str(u) if u else None) for i, k, u in rows})
+        self.assertIn(found, rows)
 
     def test_a_sessions_page_offers_the_search_to_move_to_a_row(self):
         # LOC-6: in a session, choosing a result moves to its row; the form names the same search.
