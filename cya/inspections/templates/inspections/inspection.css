@@ -237,3 +237,9 @@ html:has(#checklist-bar:not([hidden])) { scroll-padding-bottom: 8rem; }
 .paper-invalidation .button, .mistaken-normal .button { min-height: 48px; }
 .workflow-errors[hidden] { display: none; }
 .paper-invalidation [aria-invalid="true"], .mistaken-normal [aria-invalid="true"] { border-color: var(--danger); border-width: 3px; }
+/* Find an item on a vehicle (SPEC 15.4.0 §4.9 LOC-7, issue #203). */
+.find-item-entry { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin: 0 0 1rem; }
+.find-item-entry label { flex-basis: 100%; }
+.find-item-entry input { box-sizing: border-box; min-height: 48px; width: min(100%, 24rem); padding: .25rem .5rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .5rem; }
+.find-item-results li { padding: .5rem 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.find-item-results mark { padding: 0 .1em; }

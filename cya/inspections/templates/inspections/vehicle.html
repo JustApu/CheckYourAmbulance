@@ -13,6 +13,11 @@
   <a href="{% url 'inspection-deficiency-report' vehicle.pk %}">Report a problem</a>
   <a href="{% url 'inspection-vehicle-print' vehicle.pk %}">Paper checklist for outages</a>
 </nav>
+<form class="find-item-entry" role="search" method="get" action="{% url 'inspection-vehicle-find-item' vehicle.pk %}">
+  <label for="vehicle-find-item">Find an item on this vehicle</label>
+  <input id="vehicle-find-item" name="q" type="search" maxlength="100" autocomplete="off">
+  <button type="submit" class="button">Find</button>
+</form>
 <p id="vehicle-message" class="notice" role="status" hidden></p>
 <form id="csrf-holder">{% csrf_token %}</form>
 
