@@ -69,6 +69,7 @@ def _authorizer(
     assignee_id=None,
     context=None,
     lock_organization=False,
+    share_organization=False,
 ):
     """Lock the actor (and any assignee) in id order and require every named action.
 
@@ -87,7 +88,10 @@ def _authorizer(
         wanted = [actor_id] if assignee_id is None else [actor_id, assignee_id]
         try:
             with locked_identities(
-                organization_id, wanted, lock_organization=lock_organization
+                organization_id,
+                wanted,
+                lock_organization=lock_organization,
+                share_organization=share_organization,
             ) as (
                 current_org,
                 users,
@@ -199,7 +203,6 @@ def report_deficiency(
         # Serialize against category/severity configuration before resolving current revisions.
         # This gives a report racing retirement either the old pre-retirement receipt instant or
         # the new inactive revision, never an old level with a later recorded_at.
-        Organization.objects.select_for_update().get(pk=organization_id)
         vehicle = (
             Vehicle.objects.select_for_update()
             .filter(organization_id=organization_id, pk=vehicle_id)
@@ -308,7 +311,7 @@ def report_deficiency(
             REPORT_ACTION,
             *((LINK_ACTION,) if related else ()),
             assignee_id=assignee_id,
-            lock_organization=True,
+            share_organization=True,
         ),
         prepare=build,
     )
@@ -533,7 +536,9 @@ def regrade_severity(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, REGRADE_ACTION),
+        authorize=_authorizer(
+            organization_id, actor_id, REGRADE_ACTION, share_organization=True
+        ),
         prepare=build,
     )
 

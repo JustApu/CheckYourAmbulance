@@ -70,7 +70,14 @@ class KitDefinitionError(ValueError):
 # --- shared command plumbing -----------------------------------------------------------------
 
 
-def authorizer(organization_id, actor_id, action=ACTION, *, lock_organization=False):
+def authorizer(
+    organization_id,
+    actor_id,
+    action=ACTION,
+    *,
+    lock_organization=False,
+    share_organization=False,
+):
     """Run-command authorization: the actor must be allowed `action` (SPEC 3.3).
 
     lock_organization takes the organization row lock first, before the actor's, for commands
@@ -80,7 +87,10 @@ def authorizer(organization_id, actor_id, action=ACTION, *, lock_organization=Fa
 
     def authorize(_org):
         with locked_identities(
-            organization_id, [actor_id], lock_organization=lock_organization
+            organization_id,
+            [actor_id],
+            lock_organization=lock_organization,
+            share_organization=share_organization,
         ) as (
             current_org,
             users,

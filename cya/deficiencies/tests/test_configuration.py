@@ -2,9 +2,11 @@
 
 import importlib
 import json
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.apps import apps
@@ -15,6 +17,7 @@ from django.utils import timezone
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies import configuration, configuration_api, configuration_views
+from cya.deficiencies import commands as deficiency_commands
 from cya.deficiencies.commands import assign_deficiency
 from cya.deficiencies.models import (
     Deficiency,
@@ -279,6 +282,44 @@ class DeficiencyConfigurationTests(DeficiencyCase):
         )
         self.assertEqual(row.category_version_id, self.plain.pk)
         self.assertLessEqual(row.recorded_at, retired.effective_at)
+
+    def test_two_independent_reports_can_hold_shared_organization_locks(self):
+        second_crew = self.make_user("crew-two")
+        self.grant(second_crew, "CREW")
+        barrier = Barrier(2)
+        original = deficiency_commands.locked_identities
+
+        @contextmanager
+        def synchronized_locks(*args, **kwargs):
+            self.assertTrue(kwargs.get("share_organization"))
+            with original(*args, **kwargs) as identities:
+                barrier.wait(timeout=10)
+                yield identities
+
+        def report(vehicle, actor):
+            close_old_connections()
+            try:
+                return deficiency_commands.report_deficiency(
+                    vehicle_id=str(vehicle.pk),
+                    target={"item_id": str(self.suction.pk)},
+                    **self.new_fields(self.plain),
+                    **self.context(actor),
+                )
+            except Exception as error:
+                return error
+            finally:
+                close_old_connections()
+
+        with patch.object(deficiency_commands, "locked_identities", synchronized_locks):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = list(
+                    pool.map(
+                        lambda args: report(*args),
+                        zip(self.vehicles, (self.crew, second_crew), strict=True),
+                    )
+                )
+        self.assertTrue(all(hasattr(outcome, "body") for outcome in outcomes), outcomes)
+        self.assertEqual(Deficiency.objects.count(), 2)
 
     def test_concurrent_severity_creations_cannot_share_an_active_rank(self):
         barrier = Barrier(2)

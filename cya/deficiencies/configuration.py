@@ -4,6 +4,8 @@ import re
 from datetime import datetime
 from uuid import UUID
 
+from django.db.models import OuterRef, Subquery
+
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.persistence import digest
@@ -361,27 +363,78 @@ def reorder_severities(
     )
 
 
+MAX_CONFIGURATION_HISTORY = 500
+
+
 def configuration_history(organization_id, as_of=None):
-    """Return all category/severity revisions and actor receipts known by the cutoff."""
+    """Return a bounded set of the newest category/severity revisions and their actors."""
     from django.utils import timezone
 
     from cya.shell.templatetags.station_time import station_strftime
 
     cutoff = as_of or timezone.now()
-    categories = list(
+    category_rows = list(
         DeficiencyCategory.objects.filter(
             organization_id=organization_id, effective_at__lte=cutoff
-        ).order_by("stable_category_id", "revision")
+        ).order_by("-effective_at", "-id")[: MAX_CONFIGURATION_HISTORY + 1]
     )
-    severities = list(
+    severity_rows = list(
         DeficiencySeverity.objects.filter(
             organization_id=organization_id, effective_at__lte=cutoff
-        ).order_by("code", "revision")
+        ).order_by("-effective_at", "-id")[: MAX_CONFIGURATION_HISTORY + 1]
     )
-    rows = categories + severities
+    history_truncated = (
+        len(category_rows) > MAX_CONFIGURATION_HISTORY
+        or len(severity_rows) > MAX_CONFIGURATION_HISTORY
+    )
+    categories = category_rows[:MAX_CONFIGURATION_HISTORY]
+    severities = severity_rows[:MAX_CONFIGURATION_HISTORY]
+    categories.sort(key=lambda row: (row.stable_category_id, row.revision))
+    severities.sort(key=lambda row: (row.code, row.revision))
+    current_categories = list(
+        DeficiencyCategory.objects.filter(
+            organization_id=organization_id, effective_at__lte=cutoff
+        )
+        .filter(
+            pk=Subquery(
+                DeficiencyCategory.objects.filter(
+                    organization_id=organization_id,
+                    effective_at__lte=cutoff,
+                    stable_category_id=OuterRef("stable_category_id"),
+                )
+                .order_by("-revision")
+                .values("pk")[:1]
+            )
+        )
+        .order_by("label", "stable_category_id")[: MAX_CONFIGURATION_HISTORY + 1]
+    )
+    current_severities = list(
+        DeficiencySeverity.objects.filter(
+            organization_id=organization_id, effective_at__lte=cutoff
+        )
+        .filter(
+            pk=Subquery(
+                DeficiencySeverity.objects.filter(
+                    organization_id=organization_id,
+                    effective_at__lte=cutoff,
+                    code=OuterRef("code"),
+                )
+                .order_by("-revision")
+                .values("pk")[:1]
+            )
+        )
+        .order_by("rank", "code")[: MAX_CONFIGURATION_HISTORY + 1]
+    )
+    history_truncated = history_truncated or (
+        len(current_categories) > MAX_CONFIGURATION_HISTORY
+        or len(current_severities) > MAX_CONFIGURATION_HISTORY
+    )
+    current_categories = current_categories[:MAX_CONFIGURATION_HISTORY]
+    current_severities = current_severities[:MAX_CONFIGURATION_HISTORY]
+    rows = categories + severities + current_categories + current_severities
     events = {}
     revision_ids = {str(row.pk) for row in rows}
-    for event in (
+    audit_rows = list(
         AuditEvent.objects.filter(
             organization_id=organization_id,
             target_type="ORGANIZATION",
@@ -390,8 +443,10 @@ def configuration_history(organization_id, as_of=None):
             recorded_at__lte=cutoff,
         )
         .select_related("actor_user")
-        .order_by("recorded_at", "id")
-    ):
+        .order_by("-recorded_at", "-id")[: 10 * MAX_CONFIGURATION_HISTORY + 1]
+    )
+    history_truncated = history_truncated or len(audit_rows) > 10 * MAX_CONFIGURATION_HISTORY
+    for event in audit_rows[: 10 * MAX_CONFIGURATION_HISTORY]:
         snapshot = event.new_snapshot or {}
         values = snapshot.get("values", {})
         revision_id = values.get("revision_id")
@@ -437,17 +492,10 @@ def configuration_history(organization_id, as_of=None):
 
     category_history = [present(row) for row in categories]
     severity_history = [present(row) for row in severities]
-    latest_categories = {}
-    for item in category_history:
-        latest_categories[item["category_id"]] = item
-    latest_severities = {}
-    for item in severity_history:
-        latest_severities[item["code"]] = item
     return {
-        "categories": sorted(latest_categories.values(), key=lambda item: item["label"].casefold()),
+        "categories": [present(row) for row in current_categories],
         "category_history": category_history,
-        "severities": sorted(
-            latest_severities.values(), key=lambda item: (item["rank"], item["code"])
-        ),
+        "severities": [present(row) for row in current_severities],
         "severity_history": severity_history,
+        "history_truncated": history_truncated,
     }

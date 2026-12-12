@@ -187,6 +187,7 @@
       renderCurrent(body);
       renderHistory(body, "category_history", categoryHistory, false);
       renderHistory(body, "severity_history", severityHistory, true);
+      document.getElementById("configuration-history-truncated").hidden = !body.history_truncated;
       setStatus("Configuration loaded.");
     } catch (failure) {
       showError("Configuration could not be loaded. Reload this page or contact an administrator. (" + failure.message + ")");
@@ -252,7 +253,11 @@
         }
         clearPending(editor);
         editor.dataset.operationId = newOperationId();
-        showError("Nothing was changed. Check the values and try again. (" + (body.code || "SAVE_REFUSED") + ")");
+        if (body.code === "DUPLICATE_ACTIVE_RANK" && editor.dataset.kind.startsWith("severity-")) {
+          showError("That rank is already used by an active severity. Reorder active levels to free the rank, then save again.");
+        } else {
+          showError("Nothing was changed. Check the values and try again. (" + (body.code || "SAVE_REFUSED") + ")");
+        }
         setStatus("Configuration was not saved.");
         return;
       }

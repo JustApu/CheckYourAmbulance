@@ -113,11 +113,23 @@ def _paper_facts(organization_id, actor, vehicle_id, batch_id):
     )
 
 
-def _seal_authorizer(organization_id, actor_id, action, paper_batch_id, *, lock_organization=False):
+def _seal_authorizer(
+    organization_id,
+    actor_id,
+    action,
+    paper_batch_id,
+    *,
+    lock_organization=False,
+    share_organization=False,
+):
     """The seal action, plus the SPEC 3.3 paper-entry roles for a paper record (LATE-3)."""
     if paper_batch_id is None:
         return authorizer(
-            organization_id, actor_id, action=action, lock_organization=lock_organization
+            organization_id,
+            actor_id,
+            action=action,
+            lock_organization=lock_organization,
+            share_organization=share_organization,
         )
     from cya.checks.commands import _authorize
 
@@ -127,6 +139,7 @@ def _seal_authorizer(organization_id, actor_id, action, paper_batch_id, *, lock_
         action,
         paper_batch_id=paper_batch_id,
         lock_organization=lock_organization,
+        share_organization=share_organization,
     )
 
 
