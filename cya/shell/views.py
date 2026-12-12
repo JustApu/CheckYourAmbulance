@@ -83,6 +83,12 @@ ADMINISTRATION_LINKS = (
         "configure_schedules_thresholds_notifications",
     ),
     (
+        "item-alternate-names",
+        "Item alternate names",
+        "add or remove other names crews may search for an item, such as BVM.",
+        "manage_item_alternate_names",
+    ),
+    (
         "inspection-session-settings",
         "Inspection sessions",
         "set how long an inspection can be resumed after it starts.",
@@ -146,7 +152,13 @@ ADMINISTRATION_GROUPS = (
         "vehicles",
         "Vehicles",
         "Vehicles, their compartments and systems, and their checklists.",
-        ("vehicle-admin-list", "position-vehicles", "checklist-templates", "vehicle-files"),
+        (
+            "vehicle-admin-list",
+            "position-vehicles",
+            "checklist-templates",
+            "item-alternate-names",
+            "vehicle-files",
+        ),
     ),
     (
         "kits",
