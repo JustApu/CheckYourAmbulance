@@ -92,7 +92,36 @@ A Supervisor or Administrator records such a deficiency's place with `assign_def
 
 **Precedence (CHK-10).** When two checklists governing one due instant require the same item (and kit instance), the generator picks the lowest schedule-slot text (code-point order, as the `utf8mb4_bin` column compares), then the lowest checklist precedence. Legacy templates keep their old order, by `template_id`; the two models never govern the same due instant.
 
+## Alternate names of an item (SPEC 15.4.0 §4.9 LOC-3, [issue #203](https://github.com/JustApu/CheckYourAmbulance/issues/203))
+
+An item may carry **alternate names**, such as "BVM" for a bag-valve-mask, that crews can search
+for (the vehicle item search, LOC-1 to LOC-7). They belong to the organization-wide `item`, so they
+apply on every vehicle.
+
+- **Table:** `item_alias` (A): item, name, `ADD` or `REMOVE`, command receipt, instant, actor and
+  roles. The names in force are those added and not since removed, oldest first
+  (`cya.checklists.aliases.names_in_force`); a removed name stops matching and its rows stay as
+  history.
+- **Command:** `cya.checklists.aliases.change_item_alias(item_id, name, action)`, command type
+  `ITEM_ALIAS_CHANGE`, policy action `manage_item_alternate_names` (Administrator only, PERM-62;
+  a refusal is audited as `DENIED`). It takes the organization row lock, which serializes the
+  rules below.
+- **Rules [P]:** a name is stored with its outer white space removed and inner runs made one
+  space; it is 1 to 60 characters with no control characters (`INVALID_NAME`, 422). Compared with
+  `fold` (case and accents ignored, white space collapsed), it may not repeat the item's own name
+  (`SAME_AS_ITEM_NAME`, 422) or another of its names in force (`DUPLICATE_NAME`, 409). An item
+  has at most 10 (`TOO_MANY_NAMES`, 422). Removing a name not in force is `UNKNOWN_NAME` (404); a
+  removal in any case removes the spelling that was added. An unknown or another organization's
+  item is `UNKNOWN_ITEM` (404). The audit snapshots hold the item's names before and after.
+- **Database:** append-only triggers, organization-pair foreign keys, the id and roles CHECKs and
+  a receipt-attribution guard (`cya_item_alias_bi`, `ITEM_ALIAS_CHANGE`) are in
+  `cya_checklists` 0003. Folding has no SQL equivalent, so uniqueness and the limit are kept by
+  the command, not by an index.
+- **Pages:** Administration › Item alternate names (`/administration/item-names/`) finds an item
+  by name; its page lists the names in force, adds or removes one, and shows the history.
+
 ## Freeze rules
+
 
 A template version or override version is **published exactly when a `checklist_publication` row names it**. MariaDB triggers enforce the freeze, independent of the command layer and of the Django admin or ORM:
 

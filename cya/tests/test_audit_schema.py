@@ -75,6 +75,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "vehicle_assignment_event",
                     "vehicle_assignment_limit",
                     "session_resume_limit",
+                    "item_alias",
                     "seal_event",
                     "seal_substitution",
                     "seal_substitution_obligation",

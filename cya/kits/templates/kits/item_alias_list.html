@@ -1,0 +1,25 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · Item alternate names</p>
+<p>Alternate names are other names crews can use to find an item in the vehicle item search, such as "BVM" for a bag-valve-mask. They belong to the item, so they apply on every vehicle.</p>
+<form method="get" action="{% url 'item-alternate-names' %}" role="search">
+  <p><label for="item-search">Find an item by name</label><br>
+  <input id="item-search" name="q" type="search" maxlength="100" value="{{ query }}" autocomplete="off" aria-describedby="item-search-result">
+  <button type="submit" class="button">Search items</button></p>
+</form>
+<p id="item-search-result" aria-live="polite"{% if searched %} tabindex="-1" data-focus-on-load{% endif %}>{% if query %}{{ total }} matching item{{ total|pluralize }}{% else %}{{ total }} item{{ total|pluralize }}{% endif %}{% if total > list_limit %}; showing the first {{ list_limit }}. Search to narrow the list{% endif %}.</p>
+{% if items %}
+<div class="table-scroll" role="region" aria-label="Items and their alternate names" tabindex="0"><table>
+  <caption class="visually-hidden">Items and their alternate names</caption>
+  <thead><tr><th scope="col">Item</th><th scope="col">Alternate names</th></tr></thead>
+  <tbody>
+  {% for item in items %}
+    <tr>
+      <th scope="row"><a href="{% url 'item-alternate-name-detail' item.id %}">{{ item.label }}</a>{% if not item.active %} (inactive){% endif %}</th>
+      <td>{% if item.names %}{{ item.names|join:", " }}{% else %}None{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

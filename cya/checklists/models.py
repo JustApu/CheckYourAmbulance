@@ -681,6 +681,39 @@ class CommandRecord(models.Model):
         abstract = True
 
 
+ALIAS_ACTIONS = ("ADD", "REMOVE")
+# SPEC 15.4.0 §4.9 LOC-3 [P]: an alternate name is 1 to 60 characters; an item has at most 10.
+MAX_ALIAS = 60
+MAX_ALIASES_PER_ITEM = 10
+
+
+class ItemAlias(CommandRecord):
+    """One added or removed alternate name of an organization-wide item (SPEC §4.9 LOC-3).
+
+    Append-only (A): the names in force are those added and not since removed, so history is
+    kept. Written only by cya.checklists.aliases.change_item_alias (command ITEM_ALIAS_CHANGE),
+    which an Administrator runs; the command holds the organization row lock, which serializes
+    the uniqueness and count rules that need the accent-folded name.
+    """
+
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=MAX_ALIAS)
+    action = models.CharField(max_length=6)
+
+    class Meta:
+        db_table = "item_alias"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="item_alias_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(action__in=ALIAS_ACTIONS), name="item_alias_action"
+            ),
+            models.CheckConstraint(condition=non_blank("name"), name="item_alias_name"),
+        ]
+
+    def __str__(self):
+        return f"ItemAlias {self.pk}"
+
+
 # Item requirement ids are version-5 UUIDs (kit instance ids are version 4): a requirement id is
 # the unit key of its obligation stream (issue #256 C2), and readers tell a requirement key from
 # a kit key by its version alone, as they do kit presence line keys (cya.kits.presence). The
