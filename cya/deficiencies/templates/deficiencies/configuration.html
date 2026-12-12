@@ -5,7 +5,7 @@
 <p>Changes take effect immediately for new deficiencies. Existing deficiencies keep the category and severity revisions recorded when they were reported.</p>
 <div id="configuration-csrf" hidden><form>{% csrf_token %}</form></div>
 {{ config|json_script:"deficiency-configuration-config" }}
-<p id="configuration-status" role="status" aria-live="polite">Loading configuration…</p>
+<p id="configuration-status" role="status" aria-live="polite" tabindex="-1">Loading configuration…</p>
 <div id="configuration-error" class="banner banner-error" role="alert" hidden></div>
 
 <section aria-labelledby="categories-heading">

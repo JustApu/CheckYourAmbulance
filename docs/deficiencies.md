@@ -187,6 +187,15 @@ The administrator API (wired in `cya/urls.py`) is:
 All writes require `configure_deficiency_categories_severities` and replay safely by
 `operation_id`. The screen uses these APIs; it does not edit configuration tables directly.
 
+**Screen feedback (issue #532, after the NVDA check on #527).** A successful save is announced in
+the status region by what it did: "Added category …", "Retired category …", "Restored severity …
+(…)", "Saved category …" or "Saved the severity order.", in place of "Configuration loaded.". The
+tables are then rebuilt, so focus moves to that status message rather than being lost. A confirmed
+add clears its form, so pressing its button again finds empty required fields; a form ignores a
+second activation while its save is in flight. A new save clears any earlier error. A refusal or an
+unconfirmed save is never announced as saved, and an unconfirmed save keeps its operation id for
+**Retry same save**.
+
 `GET /api/v1/deficiency-severities` returns the levels a reporter may choose now, least severe
 first, as `{code, label, description, rank}`: the screen shows the label and criteria beside the
 choice. An administrator adds, rewords, reorders or retires a level by appending a revision

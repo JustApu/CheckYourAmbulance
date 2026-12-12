@@ -579,6 +579,13 @@ class DeficiencyConfigurationPageTests(DeficiencyCase):
         self.assertIn("api/v1/deficiency-configuration/categories", html)
         self.assertIn("api/v1/deficiency-configuration/severities", html)
         self.assertIn("Revision history", html)
+        # Issue #532: the status region can take focus, so a save's result is where focus lands
+        # once the tables are rebuilt; the add forms rely on required fields after they are cleared.
+        self.assertIn(
+            '<p id="configuration-status" role="status" aria-live="polite" tabindex="-1">', html
+        )
+        self.assertIn('<input id="new-category-label" name="label" maxlength="200" required>', html)
+        self.assertNotIn("novalidate", html)
 
         landing_request = factory.get("/administration/")
         landing_request.cya_user = self.admin

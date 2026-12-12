@@ -32,6 +32,38 @@
     error.hidden = false;
   }
 
+  // Issue #532: a stale refusal is cleared when a new operation starts, so the alert region never
+  // holds text from an earlier save.
+  function hideError() {
+    error.textContent = "";
+    error.hidden = true;
+  }
+
+  // Issue #532 (NVDA finding B): after a successful save the tables are rebuilt, so focus moves to
+  // the result in the status region, never to <body>.
+  function focusStatus() {
+    status.setAttribute("tabindex", "-1");
+    status.focus();
+  }
+
+  // Issue #532 (NVDA finding A): a successful save is announced by what it did.
+  function successText(editor, body) {
+    const was = editor.dataset.active;
+    const changed = (noun, name) => {
+      if (was === "true" && body.active === false) { return "Retired " + noun + " " + name + "."; }
+      if (was === "false" && body.active === true) { return "Restored " + noun + " " + name + "."; }
+      return "Saved " + noun + " " + name + ".";
+    };
+    switch (editor.dataset.kind) {
+      case "category-create": return "Added category " + body.label + ".";
+      case "category-edit": return changed("category", body.label);
+      case "severity-create": return "Added severity " + body.code + " (" + body.label + ").";
+      case "severity-edit": return changed("severity", body.code + " (" + body.label + ")");
+      case "severity-reorder": return "Saved the severity order.";
+      default: return "Saved.";
+    }
+  }
+
   function clear(node) {
     while (node.firstChild) { node.removeChild(node.firstChild); }
   }
@@ -105,6 +137,7 @@
   function categoryForm(item) {
     const editor = form("category-edit", config.categories_url, "Save category");
     editor.dataset.categoryId = item.category_id;
+    editor.dataset.active = String(Boolean(item.active));
     editor.insertBefore(textField("Label", "label", item.label, {maxlength: 200}), editor.firstChild);
     editor.insertBefore(checkbox("Supply-related", "supply_related", item.supply_related), editor.lastChild);
     editor.insertBefore(checkbox("Active", "active", item.active), editor.lastChild);
@@ -115,6 +148,7 @@
     const editor = form("severity-edit", config.severities_url, "Save severity");
     editor.dataset.code = item.code;
     editor.dataset.rank = item.rank;
+    editor.dataset.active = String(Boolean(item.active));
     const code = document.createElement("p");
     code.textContent = item.code;
     editor.insertBefore(code, editor.firstChild);
@@ -174,9 +208,11 @@
     });
   }
 
-  async function load() {
-    error.hidden = true;
-    setStatus("Loading configuration…");
+  // After a save, `done` names what was saved; it replaces "Configuration loaded." so the result is
+  // what the status region announces.
+  async function load(done) {
+    hideError();
+    if (!done) { setStatus("Loading configuration…"); }
     try {
       const response = await fetch(config.history_url, {
         credentials: "same-origin",
@@ -188,10 +224,10 @@
       renderHistory(body, "category_history", categoryHistory, false);
       renderHistory(body, "severity_history", severityHistory, true);
       document.getElementById("configuration-history-truncated").hidden = !body.history_truncated;
-      setStatus("Configuration loaded.");
+      setStatus(done || "Configuration loaded.");
     } catch (failure) {
       showError("Configuration could not be loaded. Reload this page or contact an administrator. (" + failure.message + ")");
-      setStatus("Configuration unavailable.");
+      setStatus(done ? done + " The page could not refresh; reload it to see the change." : "Configuration unavailable.");
     }
   }
 
@@ -230,8 +266,12 @@
   async function submit(event) {
     event.preventDefault();
     const editor = event.currentTarget;
+    // Issue #532 (finding C): a second activation while a save is in flight sends nothing.
+    if (editor.dataset.busy === "1") { return; }
+    editor.dataset.busy = "1";
     let request = null;
-    error.hidden = true;
+    let confirmed = false;
+    hideError();
     setStatus("Saving configuration…");
     try {
       request = editor.dataset.pendingBody
@@ -261,12 +301,22 @@
         setStatus("Configuration was not saved.");
         return;
       }
+      // From here the server has confirmed the save: nothing below may mark it unconfirmed.
+      confirmed = true;
       clearPending(editor);
       editor.dataset.operationId = newOperationId();
-      setStatus("Saved. Refreshing configuration and history…");
-      await load();
+      const done = successText(editor, request.body);
+      // Issue #532 (finding C): an add form is cleared once the server confirms, so pressing its
+      // button again cannot send the same values; its required fields then stop an empty submit.
+      if (editor.dataset.kind === "category-create" || editor.dataset.kind === "severity-create") {
+        editor.reset();
+      }
+      await load(done);
+      focusStatus();
     } catch (failure) {
-      if (request) {
+      if (confirmed) {
+        showError("Saved, but the page could not refresh. Reload it to see the change. (" + failure.message + ")");
+      } else if (request) {
         markUnconfirmed(editor, request);
         showError("The save outcome is not confirmed. Retry this same save, or reload the page before editing. (" + failure.message + ")");
         setStatus("Save not confirmed.");
@@ -274,6 +324,8 @@
         showError("The save could not be prepared. Check the form and try again. (" + failure.message + ")");
         setStatus("Configuration was not saved.");
       }
+    } finally {
+      delete editor.dataset.busy;
     }
   }
 
