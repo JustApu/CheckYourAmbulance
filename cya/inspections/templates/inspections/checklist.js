@@ -1333,9 +1333,28 @@
         "That item is not on this inspection's checklist.");
       return;
     }
+    // A session's checklist is the layout as it was when the session opened (its pin), while the
+    // search reads the layout now. Move only to a row at the place the result names: the same
+    // compartment or system revision, or Not placed. When the item has moved since (or its place
+    // was changed, which gives it a new revision), the old row is not focused: the person is
+    // told where this checklist lists it and where the vehicle has it now.
+    var placeIdOf = function (row) {
+      return row.not_placed ? "" : String(row.compartment_id || row.system_id || "");
+    };
+    var here = matches;
+    if (Object.prototype.hasOwnProperty.call(target, "place_id")) {
+      var wanted = String(target.place_id || "");
+      here = matches.filter(function (row) { return placeIdOf(row) === wanted; });
+    }
+    if (!here.length) {
+      say("This inspection's checklist lists that item under " + groupLabelForRow(matches[0]) +
+        ", as the vehicle was when the inspection started. The vehicle's layout now has it in " +
+        String(target.place || "another place") + ".");
+      return;
+    }
     say("");
-    goToRow(matches[0]);
-    if (!itemForKey(key(matches[0]))) { say("That item is not shown on this screen right now."); }
+    goToRow(here[0]);
+    if (!itemForKey(key(here[0]))) { say("That item is not shown on this screen right now."); }
   }
   document.addEventListener("cya:find-item-choose", function (event) { goToFound(event.detail || {}); });
   function nextUnchecked() {

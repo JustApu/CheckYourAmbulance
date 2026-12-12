@@ -323,6 +323,33 @@ function generic(kind) {
     run.context.testUI.goToFound({item_id: "older", kit_id: null, item_requirement_id: "req-9"});
     assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "older|",
       "a loose item falls back to its row without an item requirement");
+    // The session's checklist is pinned to when it opened; the search reads the layout now. A
+    // result moves only to a row at the same place (the same compartment or system revision).
+    run.context.testUI.setRows([row, loose, elsewhere]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-2", place_id: "compartment-b", place: "Rear cabinet"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "loose||rreq-2",
+      "a result at the row's own place moves there");
+    assert.equal(status.textContent, "", "a move to the same place leaves no message");
+    const before = run.document.activeElement;
+    // A loose item moved after the session opened: its requirement keeps its identity (CHK-11),
+    // but the session's row is at the old place, so it is not focused and the person is told.
+    run.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1", place_id: "compartment-c", place: "Front cabinet"});
+    assert.equal(run.document.activeElement, before, "the old place is not focused for a moved loose item");
+    assert.equal(status.textContent,
+      "This inspection's checklist lists that item under Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Front cabinet.",
+      "a moved loose item names where this checklist lists it and where it is now");
+    // A kit instance moved after the session opened: the same, for its contents.
+    run.context.testUI.goToFound({item_id: "item", kit_id: "kit-a", item_requirement_id: null, place_id: "compartment-z", place: "Rear cabinet"});
+    assert.equal(run.document.activeElement, before, "the old place is not focused for a moved kit");
+    assert.equal(status.textContent,
+      "This inspection's checklist lists that item under Driver-side exterior compartment, as the vehicle was when the inspection started. The vehicle's layout now has it in Rear cabinet.",
+      "a moved kit's item names where this checklist lists it and where it is now");
+    // Not placed matches Not placed (no place id on either side).
+    const unplaced = {...loose, item_id: "unplaced", item_label: "Synthetic unplaced", item_requirement_id: "req-3", compartment_id: null, compartment_label: null, not_placed: true};
+    run.context.testUI.setRows([row, unplaced]); run.context.testUI.render();
+    run.context.testUI.goToFound({item_id: "unplaced", kit_id: null, item_requirement_id: "req-3", place_id: null, place: "Not placed"});
+    assert.equal(run.document.activeElement && run.document.activeElement.dataset.itemKey, "unplaced||rreq-3",
+      "a Not placed result moves to the Not placed row");
     const filtered = checklist("OPEN", {needs_attention_only: true});
     filtered.context.testUI.setRows([row]); filtered.context.testUI.render();
     filtered.context.testUI.goToFound({item_id: "loose", kit_id: null, item_requirement_id: "req-1"});

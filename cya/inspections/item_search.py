@@ -47,6 +47,7 @@ class Found:
     item_id: str
     kit_id: str | None
     item_requirement_id: str | None
+    place_id: str | None  # the compartment or system revision it is at now; None when Not placed
     place: tuple  # Parts: the compartment or system, or Not placed
     kit: tuple | None  # Parts of the kit's name, for an item in a kit
     instance: str | None  # which kit instance, when the vehicle has more than one of that kit
@@ -242,6 +243,11 @@ def search_vehicle(organization_id, vehicle_id, text):
                     item_id=item_id,
                     kit_id=kit,
                     item_requirement_id=None if kit else row.item_requirement_id,
+                    place_id=(
+                        None
+                        if getattr(row, "not_placed", False)
+                        else str(row.compartment_id or row.system_id or "") or None
+                    ),
                     place=_plain(place),
                     kit=(kit_parts or _plain(kit_names.get(kit, "Kit"))) if kit else None,
                     instance=instance,

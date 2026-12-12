@@ -510,10 +510,15 @@ def vehicle_find_item(request, vehicle_id):
                         "item": _parts(r.item),
                         "alias": _parts(r.alias),
                         # Which checklist row it is, so a session's page can move to it (LOC-6).
+                        # `place_id` and `place` are where the layout has it now. A session's
+                        # checklist is pinned to its start, so the page moves only to a row at
+                        # this same place (the same compartment or system revision, or Not placed).
                         "target": {
                             "item_id": r.item_id,
                             "kit_id": r.kit_id,
                             "item_requirement_id": r.item_requirement_id,
+                            "place_id": r.place_id,
+                            "place": "".join(p.text for p in r.place),
                         },
                     }
                     for r in result.results

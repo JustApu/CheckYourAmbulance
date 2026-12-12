@@ -154,6 +154,8 @@ class SearchLogicTests(SimpleTestCase):
             [r.path_text for r in result.results],
             ["Oxygen system › Oxygen regulator", "Not placed › Spare oxygen cylinder"],
         )
+        # Each result names its place now (LOC-6 compares it with a session's pinned row).
+        self.assertEqual([r.place_id for r in result.results], ["s1", None])
 
     def test_results_follow_the_vehicles_place_order_then_item_name_and_stop_at_fifty(self):
         # The checklist lists c2 first, but the vehicle orders c1 before c2 (CFG-2), and the
@@ -278,9 +280,21 @@ class FindItemPageTests(CrewUiCase):
         body = self.client.get(self.url(), {"q": label.split()[0], "format": "json"}).json()
         first = body["results"][0]
         target = first["target"]
-        self.assertEqual(set(target), {"item_id", "kit_id", "item_requirement_id"})
+        self.assertEqual(
+            set(target), {"item_id", "kit_id", "item_requirement_id", "place_id", "place"}
+        )
         # The target is a row of the item this result names, not merely some row of the layout.
         name = "".join(p["text"] for p in first["item"])
+        place = "".join(p["text"] for p in first["place"])
+        self.assertEqual(target["place"], place)
+        self.assertIn(
+            target["place_id"],
+            {
+                str(r.compartment_id or r.system_id or "") or None
+                for r in layout
+                if r.item_label == name
+            },
+        )
         rows = {
             (
                 str(r.item_id),

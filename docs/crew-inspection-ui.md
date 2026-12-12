@@ -70,8 +70,14 @@ each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxyg
   focuses it, opening the row's area in the Compartments layout. The JSON answer names each
   result's row (`target`: `item_id`, `kit_id`, and `item_requirement_id` for a loose item), and
   `checklist.js` (`goToFound`, on the `cya:find-item-choose` event) finds the row by those keys.
-  A loose item's row that carries no item requirement (an older line row) still matches. The
-  search reads the vehicle's layout now, so the row may be missing from this checklist. The
+  A loose item's row that carries no item requirement (an older line row) still matches. A
+  session's checklist is the layout as it was when the session opened, while the search reads
+  the layout now, so `target` also names the result's place now (`place_id`: the compartment or
+  system revision, or null for Not placed; and `place`, its text). The page moves only to a row
+  at that same place. When the item or its kit has moved since the session opened (or its place
+  was changed, which makes a new revision), the old row is not focused: the status says where
+  this checklist lists the item and where the vehicle's layout has it now. The row may also be
+  missing from this checklist altogether. The
   `role="status"` sentence then says why, and the same sentence chosen again is announced again:
   - the checklist has not loaded yet;
   - with "Needs attention only" on, the rows here are only those needing attention, so the page
