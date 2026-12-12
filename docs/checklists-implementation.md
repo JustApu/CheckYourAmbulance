@@ -120,6 +120,8 @@ apply on every vehicle.
 - **Pages:** Administration › Item alternate names (`/administration/item-names/`) finds an item
   by name; its page lists the names in force, adds or removes one, and shows the history.
 
+## Freeze rules
+
 
 A template version or override version is **published exactly when a `checklist_publication` row names it**. MariaDB triggers enforce the freeze, independent of the command layer and of the Django admin or ORM:
 

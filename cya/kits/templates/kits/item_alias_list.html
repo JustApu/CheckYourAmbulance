@@ -1,7 +1,7 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <p><a href="{% url 'administration' %}">Administration</a> · Item alternate names</p>
-<p>Crews can find where an item is kept on a vehicle by typing its name or one of its alternate names, such as "BVM" for a bag-valve-mask. Alternate names belong to the item, so they apply on every vehicle.</p>
+<p>Alternate names are other names crews can use to find an item in the vehicle item search, such as "BVM" for a bag-valve-mask. They belong to the item, so they apply on every vehicle.</p>
 <form method="get" action="{% url 'item-alternate-names' %}" role="search">
   <p><label for="item-search">Find an item by name</label><br>
   <input id="item-search" name="q" type="search" maxlength="100" value="{{ query }}" autocomplete="off" aria-describedby="item-search-result">

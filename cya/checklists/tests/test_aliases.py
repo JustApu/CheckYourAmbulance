@@ -142,7 +142,7 @@ class ItemAliasDatabaseTests(AliasCase):
                 item=self.masks,
                 name="Forged",
                 action="ADD",
-                command_id=row.command_id,  # a receipt of another instant and type
+                command_id=row.command_id,  # the receipt's instant does not match
                 recorded_at=row.recorded_at + timedelta(seconds=1),
                 actor_user=self.admin,
                 actor_roles_at_time=["ADMINISTRATOR"],

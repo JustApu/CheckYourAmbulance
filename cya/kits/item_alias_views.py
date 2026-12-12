@@ -101,7 +101,7 @@ def item_names(request, item_id):
     if operation_id is None or action not in SAVED:
         return page(400, ["The form could not be read; reload the page and try again."])
     try:
-        aliases.change_item_alias(
+        result = aliases.change_item_alias(
             item_id=str(item.pk),
             name=name,
             action=action,
@@ -117,4 +117,7 @@ def item_names(request, item_id):
     except UNAVAILABLE as error:
         logger.error("item alternate names unavailable (%s)", type(error).__name__)
         return page(503, ["The change could not be completed; nothing was changed. Try again."])
+    if result.operation_reused:
+        # The same form id already made a different change: nothing was applied now.
+        return page(409, [admin_pages.REUSED])
     return HttpResponseRedirect(f"{here}?saved={action}")
