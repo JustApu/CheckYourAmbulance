@@ -344,7 +344,8 @@ class GuardTests(DeficiencyCase):
             self.refused(
                 lambda: cursor.execute(
                     "INSERT INTO deficiency_category (id, organization_id, stable_category_id, "
-                    "revision, label, supply_related, effective_at) VALUES (%s,%s,%s,1,'x',0,NOW())",
+                    "revision, label, supply_related, active, effective_at) "
+                    "VALUES (%s,%s,%s,1,'x',0,1,NOW())",
                     [str(uuid4()), self.org.pk, "not-a-uuid"],
                 )
             )
