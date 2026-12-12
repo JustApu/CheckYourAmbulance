@@ -28,7 +28,7 @@ from cya.attention.checklist import vehicle_checklist
 from cya.authorization.backend import canonical_id
 from cya.checklists.models import ChecklistTemplate, Vehicle
 from cya.checks.models import CheckRecord
-from cya.inspections import printable
+from cya.inspections import item_search, printable
 from cya.inspections.models import (
     InspectionSession,
     SessionEvent,
@@ -444,6 +444,86 @@ def vehicle_print(request, vehicle_id):
         "kits": kits,
     }
     return render(request, "inspections/vehicle_print.html", context)
+
+
+def _parts(parts):
+    return [{"text": p.text, "marked": p.marked} for p in parts] if parts else None
+
+
+def _find_summary(vehicle, result):
+    """The sentence the page announces politely when the results change (LOC-7)."""
+    if result.too_short:
+        return f"Type at least {item_search.MIN_QUERY} characters to find an item."
+    if not result.total:
+        return f"No item on {vehicle.display_name} matches your search."
+    if result.more:
+        return (
+            f"Showing the first {len(result.results)} of {result.total} items found on "
+            f"{vehicle.display_name}. Type more of the name to narrow the search."
+        )
+    noun = "item" if result.total == 1 else "items"
+    return f"{result.total} {noun} found on {vehicle.display_name}."
+
+
+@never_cache
+@require_GET
+def vehicle_find_item(request, vehicle_id):
+    """Find where an item is kept on this vehicle (SPEC 15.4.0 §4.9 LOC-1 to LOC-5, LOC-7).
+
+    A page, and the same answer as JSON (format=json) for the page's script, which re-reads it
+    as the crew member types. It reads only and records nothing; a result is information only
+    here (LOC-6). Access is the vehicle page's, checked on every request (LOC-1).
+    """
+    as_json = request.GET.get("format") == "json"
+    user, refusal = _authorized(request, background=as_json)
+    if refusal:
+        return refusal
+    found = _vehicle(user, vehicle_id)
+    text = request.GET.get("q", "")
+    try:
+        result = item_search.search_vehicle(user.organization_id, found.pk, text)
+    except (DatabaseError, ValueError) as failure:
+        logger.error("item search unavailable (%s)", type(failure).__name__)
+        if as_json:
+            return JsonResponse({"status": "UNAVAILABLE"}, status=503)
+        return render(
+            request,
+            "inspections/workflow_unavailable.html",
+            {
+                "title": "Item search temporarily unavailable",
+                "unavailable_content": "The item search",
+            },
+            status=503,
+        )
+    summary = _find_summary(found, result) if text.strip() else ""
+    if as_json:
+        response = JsonResponse(
+            {
+                "status": "OK",
+                "summary": summary,
+                "results": [
+                    {
+                        "place": _parts(r.place),
+                        "kit": _parts(r.kit),
+                        "instance": r.instance,
+                        "item": _parts(r.item),
+                        "alias": _parts(r.alias),
+                    }
+                    for r in result.results
+                ],
+            }
+        )
+        return response
+    context = {
+        "title": f"Find an item on {found.display_name}",
+        "vehicle": found,
+        "query": text[: item_search.MAX_QUERY],
+        "searched": bool(text.strip()),
+        "result": result,
+        "summary": summary,
+        "config": {"find_url": reverse("inspection-vehicle-find-item", args=[found.pk])},
+    }
+    return render(request, "inspections/find_item.html", context)
 
 
 @never_cache
