@@ -168,6 +168,10 @@ def reseal(
         request["paper_entry_batch_id"] = paper_entry_batch_id  # live digests unchanged
 
     def build(actor):
+        if any(deficiency_fields.values()):
+            # Reseal may create several deficiencies from current configuration in this command.
+            # Serialize that read with configuration edits just like ordinary reports.
+            Organization.objects.select_for_update().get(pk=organization_id)
         paper = None
         if paper_entry_batch_id is not None:
             Vehicle.objects.select_for_update().filter(
@@ -587,6 +591,7 @@ def reseal(
             context["actor_id"],
             "verify_break_reseal_kit_seal",
             paper_entry_batch_id,
+            lock_organization=any(deficiency_fields.values()),
         ),
         prepare=build,
     )
