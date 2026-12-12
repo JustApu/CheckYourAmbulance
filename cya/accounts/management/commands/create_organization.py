@@ -13,6 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from cya.accounts.models import Organization
+from cya.deficiencies.categories import ensure_default_categories
 from cya.deficiencies.severity import ensure_default_severities
 
 
@@ -40,6 +41,9 @@ class Command(BaseCommand):
                 self.stdout.write(f"Dry run: would create organization {name!r} ({time_zone}).")
                 return
             organization = Organization.objects.create(name=name, station_zone=time_zone)
-            # Deficiency severity levels are data; start the organization with the defaults.
-            ensure_default_severities(organization.pk, timezone.now())
+            # Deficiency severity levels and categories are data; start the organization with the
+            # defaults (DEF-8; issue #523: reporting needs a category).
+            now = timezone.now()
+            ensure_default_severities(organization.pk, now)
+            ensure_default_categories(organization.pk, now)
         self.stdout.write(f"Created organization {organization.name!r} ({organization.id}).")
