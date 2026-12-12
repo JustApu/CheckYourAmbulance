@@ -472,7 +472,8 @@ def vehicle_find_item(request, vehicle_id):
 
     A page, and the same answer as JSON (format=json) for the page's script, which re-reads it
     as the crew member types. It reads only and records nothing; a result is information only
-    here (LOC-6). Access is the vehicle page's, checked on every request (LOC-1).
+    here, while the same answer on a session's page moves to that row of its checklist (LOC-6).
+    Access is the vehicle page's, checked on every request (LOC-1).
     """
     as_json = request.GET.get("format") == "json"
     user, refusal = _authorized(request, background=as_json)
@@ -508,6 +509,18 @@ def vehicle_find_item(request, vehicle_id):
                         "instance": r.instance,
                         "item": _parts(r.item),
                         "alias": _parts(r.alias),
+                        # Which checklist row it is, so a session's page can move to it (LOC-6).
+                        # `place_id` and `place` are where the layout has it now; `place_ids` are
+                        # every revision of that same place. A session's checklist is pinned to
+                        # its start, so the page moves only to a row at the same place.
+                        "target": {
+                            "item_id": r.item_id,
+                            "kit_id": r.kit_id,
+                            "item_requirement_id": r.item_requirement_id,
+                            "place_id": r.place_id,
+                            "place_ids": list(r.place_ids),
+                            "place": "".join(p.text for p in r.place),
+                        },
                     }
                     for r in result.results
                 ],
@@ -617,6 +630,8 @@ def session(request, session_id):
             "suggestions": reverse("api-deficiency-suggestions"),
             "deficiency_detail": reverse("deficiencies-detail", args=["DEFICIENCY"]),
         },
+        # The item search on this page (LOC-6): choosing a result moves to its checklist row.
+        "find_url": reverse("inspection-vehicle-find-item", args=[found.vehicle_id]),
     }
     try:
         options = report_options(user.organization_id, now)

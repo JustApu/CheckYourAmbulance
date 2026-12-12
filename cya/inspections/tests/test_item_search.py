@@ -60,6 +60,14 @@ class SearchLogicTests(SimpleTestCase):
                 item_search, "_kit_names", return_value=(names, instances, definitions)
             ),
             mock.patch.object(item_search, "_presence_items", return_value=set(presence)),
+            # Each place's revisions: c1 was revised once (c1, c1b); the others have one.
+            mock.patch.object(
+                item_search,
+                "_same_place",
+                side_effect=lambda _o, _v, ids: {
+                    i: ("c1", "c1b") if i == "c1" else (i,) for i in ids
+                },
+            ),
         ):
             result = item_search.search_vehicle(ORG, VEHICLE, query)
         return result, read
@@ -154,6 +162,9 @@ class SearchLogicTests(SimpleTestCase):
             [r.path_text for r in result.results],
             ["Oxygen system › Oxygen regulator", "Not placed › Spare oxygen cylinder"],
         )
+        # Each result names its place now (LOC-6 compares it with a session's pinned row).
+        self.assertEqual([r.place_id for r in result.results], ["s1", None])
+        self.assertEqual([r.place_ids for r in result.results], [("s1",), ()])
 
     def test_results_follow_the_vehicles_place_order_then_item_name_and_stop_at_fifty(self):
         # The checklist lists c2 first, but the vehicle orders c1 before c2 (CFG-2), and the
@@ -271,6 +282,106 @@ class FindItemPageTests(CrewUiCase):
         page = anonymous.get(self.url())
         self.assertEqual((page.status_code, page["Location"]), (302, sign_in_location(self.url())))
         self.assertEqual(anonymous.get(self.url(), {"format": "json"}).status_code, 401)
+
+    def test_each_json_result_names_its_checklist_row(self):
+        label = self.a_label()
+        layout = vehicle_label_rows(str(self.org.pk), str(self.vehicle.pk))
+        body = self.client.get(self.url(), {"q": label.split()[0], "format": "json"}).json()
+        first = body["results"][0]
+        target = first["target"]
+        self.assertEqual(
+            set(target),
+            {"item_id", "kit_id", "item_requirement_id", "place_id", "place_ids", "place"},
+        )
+        self.assertIn(target["place_id"], target["place_ids"] or [None])
+        # The target is a row of the item this result names, not merely some row of the layout.
+        name = "".join(p["text"] for p in first["item"])
+        place = "".join(p["text"] for p in first["place"])
+        self.assertEqual(target["place"], place)
+        self.assertIn(
+            target["place_id"],
+            {
+                str(r.compartment_id or r.system_id or "") or None
+                for r in layout
+                if r.item_label == name
+            },
+        )
+        rows = {
+            (
+                str(r.item_id),
+                str(r.kit_id) if r.kit_id else None,
+                None if r.kit_id or not r.item_requirement_id else str(r.item_requirement_id),
+            )
+            for r in layout
+            if r.item_label == name
+        }
+        self.assertTrue(rows, "the result names an item of the layout")
+        found = (target["item_id"], target["kit_id"], target["item_requirement_id"])
+        self.assertIn(found, rows)
+
+    def test_a_sessions_pinned_row_and_the_search_agree_on_the_place_after_a_rename(self):
+        # LOC-6: a session's rows are pinned to when it opened, and the search reads the layout
+        # now. For a place that has not moved, the pinned row's place is one of the result's
+        # place_ids, also after the place is renamed (a new revision of the same slot).
+        from django.urls import reverse
+
+        from cya.checklists.models import Compartment
+        from cya.kits.positions import revise_position
+
+        session_id = self.open().json()["result"]["session_id"]
+        rows = self.client.get(
+            reverse("api-vehicle-checklist", args=[self.vehicle.pk]), {"session_id": session_id}
+        ).json()["items"]
+        word = self.a_label().split()[0]
+
+        def placed_results():
+            body = self.client.get(self.url(), {"q": word, "format": "json"}).json()
+            return [r for r in body["results"] if r["target"]["place_id"]]
+
+        def pinned_place(target):
+            for row in rows:
+                same_item = row["item_id"] == target["item_id"]
+                if same_item and (row["kit_id"] or None) == target["kit_id"]:
+                    return row["compartment_id"] or row["system_id"]
+            self.fail("the session's checklist has a row for the result's item")
+
+        results = [
+            r
+            for r in placed_results()
+            if Compartment.objects.filter(pk=r["target"]["place_id"]).exists()
+        ]
+        self.assertTrue(results, "the fixture has an item in a compartment")
+        target = results[0]["target"]
+        self.assertIn(pinned_place(target), target["place_ids"])
+        slot = Compartment.objects.get(pk=target["place_id"]).stable_slot_id
+        revise_position(
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            stable_slot_id=str(slot),
+            label="Synthetic renamed compartment",
+            **self.context(),
+        )
+        after = next(
+            r["target"]
+            for r in placed_results()
+            if r["target"]["item_id"] == target["item_id"]
+            and r["target"]["kit_id"] == target["kit_id"]
+        )
+        self.assertNotEqual(after["place_id"], target["place_id"], "the rename is a new revision")
+        self.assertEqual(after["place"], "Synthetic renamed compartment")
+        self.assertIn(pinned_place(target), after["place_ids"])
+
+    def test_a_sessions_page_offers_the_search_to_move_to_a_row(self):
+        # LOC-6: in a session, choosing a result moves to its row; the form names the same search.
+        session_id = self.open().json()["result"]["session_id"]
+        page = self.client.get(f"/inspection/sessions/{session_id}/")
+        html = page.content.decode()
+        self.assertIn('id="find-item-form"', html)
+        self.assertIn('data-choose="checklist"', html)
+        self.assertIn(f'action="{self.url()}"', html)
+        self.assertIn('<p id="find-item-status" role="status" aria-live="polite"></p>', html)
+        self.assertIn("cya:find-item-choose", html)
+        self.assertEqual(self.config(page)["find_url"], self.url())
 
     def test_an_unreadable_layout_answers_unavailable_without_a_partial_list(self):
         with mock.patch.object(item_search, "vehicle_label_rows", side_effect=DatabaseError):
