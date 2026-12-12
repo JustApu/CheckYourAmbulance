@@ -44,12 +44,16 @@ def marked(parts):
 class SearchLogicTests(SimpleTestCase):
     """The matching, paths and order, over a layout given directly (no database)."""
 
-    def search(self, query, rows, *, aliases=None, kits=None, presence=()):
+    # The vehicle's own place order (CFG-2): compartments c1, c2, then system s1, then Not placed.
+    ORDER = {"c1": 0, "c2": 1, "s1": 2, item_search.NOT_PLACED: 4}
+
+    def search(self, query, rows, *, aliases=None, kits=None, presence=(), order=None):
         kits = kits or {}
         names = {k: v[0] for k, v in kits.items()}
         instances = {k: v[1] for k, v in kits.items()}
         definitions = {k: v[2] for k, v in kits.items() if v[2]}
         with (
+            mock.patch.object(item_search, "_place_order", return_value=order or self.ORDER),
             mock.patch.object(item_search, "vehicle_label_rows", return_value=tuple(rows)) as read,
             mock.patch.object(item_search, "names_in_force", return_value=aliases or {}),
             mock.patch.object(
@@ -148,18 +152,49 @@ class SearchLogicTests(SimpleTestCase):
         )
         self.assertEqual(
             [r.path_text for r in result.results],
-            ["Not placed › Spare oxygen cylinder", "Oxygen system › Oxygen regulator"],
+            ["Oxygen system › Oxygen regulator", "Not placed › Spare oxygen cylinder"],
         )
 
-    def test_results_follow_place_order_then_item_name_and_stop_at_fifty(self):
+    def test_results_follow_the_vehicles_place_order_then_item_name_and_stop_at_fifty(self):
+        # The checklist lists c2 first, but the vehicle orders c1 before c2 (CFG-2), and the
+        # vehicle's order is the one shown (LOC-4).
         rows = [row(f"z{i}", f"Zeta item {i:02}", compartment="c2") for i in range(30)]
         rows += [row(f"a{i}", f"Alpha item {i:02}", compartment="c1") for i in range(30)]
-        result, _read = self.search("item", rows)
+        result, read = self.search("item", rows)
         self.assertEqual((len(result.results), result.total, result.more), (50, 60, True))
-        # c2 appears first in the vehicle's order, so all of its items come first.
-        self.assertEqual(text(result.results[0].item), "Zeta item 00")
-        self.assertEqual(text(result.results[29].item), "Zeta item 29")
-        self.assertEqual(text(result.results[30].item), "Alpha item 00")
+        self.assertEqual(text(result.results[0].item), "Alpha item 00")
+        self.assertEqual(text(result.results[29].item), "Alpha item 29")
+        self.assertEqual(text(result.results[30].item), "Zeta item 00")
+        # Only the layout now is read: never a row kept only for an open one-off order (LOC-2).
+        read.assert_called_once_with(ORG, VEHICLE, layout_only=True)
+
+    def test_the_place_order_is_compartments_then_systems_in_display_order_then_not_placed(self):
+        def revision(pk):
+            return (SimpleNamespace(pk=pk), None)
+
+        listed = {"COMPARTMENT": [revision("c9"), revision("c1")], "SYSTEM": [revision("s1")]}
+        with mock.patch.object(
+            item_search.positions, "positions", side_effect=lambda _o, _v, kind: listed[kind]
+        ):
+            order = item_search._place_order(ORG, VEHICLE)
+        self.assertEqual(sorted(order, key=order.get), ["c9", "c1", "s1", "Not placed"])
+
+    def test_a_row_kept_only_for_a_one_off_order_is_not_read(self):
+        # vehicle_label_rows falls back to the full checklist path (which keeps a row for an
+        # open one-off order whose item or kit has left the vehicle) unless layout_only is set.
+        from cya.attention import checklist
+
+        with (
+            mock.patch.object(checklist, "Vehicle") as vehicle,
+            mock.patch.object(checklist, "_placements", return_value=([], {})),
+            mock.patch.object(checklist, "_adhoc_keys_missing", return_value=True),
+            mock.patch.object(checklist, "_rows", return_value=[]) as full,
+        ):
+            vehicle.objects.filter.return_value.exists.return_value = True
+            self.assertEqual(checklist.vehicle_label_rows(ORG, VEHICLE, layout_only=True), ())
+            full.assert_not_called()
+            checklist.vehicle_label_rows(ORG, VEHICLE)
+            full.assert_called_once()
 
     def test_nothing_matches(self):
         result, _read = self.search("defib", [row("i1", "Oxygen mask")])

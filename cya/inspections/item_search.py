@@ -2,15 +2,19 @@
 
 A crew member types an item's name and sees where it is kept on one vehicle. The search reads the
 vehicle's layout at the moment of the search and nothing else (LOC-2): the rows of the vehicle's
-current checklist, as `vehicle_label_rows` gives them, which are each item requirement in force
-at the place its current version holds (Not placed included) and each kit instance assigned to
-the vehicle with the items of its kit definition version in force. A kit's presence line is not
-an item kept anywhere, so it is left out. The search reads only and records nothing.
+current checklist, as `vehicle_label_rows(..., layout_only=True)` gives them, which are each item
+requirement in force at the place its current version holds (Not placed included) and each kit
+instance assigned to the vehicle with the items of its kit definition version in force. A row the
+checklist keeps only for an open one-off order, for an item or kit no longer there, is not read.
+A kit's presence line is not an item kept anywhere, so it is left out. The search reads only and
+records nothing.
 
 An item matches when the typed text begins a word of its name, of one of its alternate names in
 force, or of the name of the kit definition that holds it (LOC-3), ignoring case and accents
 (`aliases.fold`). [P] At least MIN_QUERY characters are needed, and at most MAX_RESULTS results
-are returned, in the vehicle's place order and then by item name (LOC-4).
+are returned, in the vehicle's place order and then by item name (LOC-4). The place order is the
+vehicle's own (CFG-2, `positions.positions`): its compartments in their display order, then its
+systems in theirs, then Not placed.
 """
 
 import unicodedata
@@ -19,6 +23,7 @@ from dataclasses import dataclass
 from cya.attention.checklist import vehicle_label_rows
 from cya.checklists.aliases import fold, names_in_force
 from cya.checklists.models import KitInstance
+from cya.kits import positions
 from cya.kits.models import KitDefinition, KitInstanceDefinition
 
 MIN_QUERY = 2  # [P] LOC-3: characters needed before a search runs
@@ -165,6 +170,19 @@ def _presence_items(organization_id):
     }
 
 
+def _place_order(organization_id, vehicle_id):
+    """{place id: rank}: compartments, then systems, each in display order, then Not placed.
+
+    The ids are the revisions in force now, as the layout rows carry them (overlay.py).
+    """
+    order = {}
+    for kind in ("COMPARTMENT", "SYSTEM"):
+        for revision, _key in positions.positions(organization_id, vehicle_id, kind):
+            order.setdefault(str(revision.pk), len(order))
+    order[NOT_PLACED] = len(order) + 1
+    return order
+
+
 def search_vehicle(organization_id, vehicle_id, text):
     """The items on the vehicle that `text` finds (LOC-2 to LOC-4).
 
@@ -175,7 +193,7 @@ def search_vehicle(organization_id, vehicle_id, text):
     query = fold(text if isinstance(text, str) else "")[:MAX_QUERY]
     if len(query) < MIN_QUERY:
         return SearchResult(query=query, too_short=True, results=(), total=0)
-    rows = vehicle_label_rows(organization_id, vehicle_id)
+    rows = vehicle_label_rows(organization_id, vehicle_id, layout_only=True)
     presence = _presence_items(organization_id)
     rows = [row for row in rows if str(row.item_id) not in presence]
     kit_ids = sorted({str(row.kit_id) for row in rows if row.kit_id})
@@ -186,11 +204,12 @@ def search_vehicle(organization_id, vehicle_id, text):
     for kit in kit_ids:
         per_kit.setdefault(definitions.get(kit, kit), []).append(kit)
     aliases = names_in_force(organization_id, {str(row.item_id) for row in rows})
-    places = {}
+    places = _place_order(organization_id, vehicle_id)
     found = []
     for row in rows:
-        place_key = row.compartment_id or row.system_id or NOT_PLACED
-        rank = places.setdefault(place_key, len(places))
+        place_key = str(row.compartment_id or row.system_id or NOT_PLACED)
+        # A place the vehicle's positions do not list (none is expected) sorts before Not placed.
+        rank = places.get(place_key, len(places))
         item_id = str(row.item_id)
         kit = str(row.kit_id) if row.kit_id else None
         item_parts = _match(query, row.item_label)

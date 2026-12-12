@@ -52,8 +52,13 @@
       list.appendChild(li);
     });
   }
-  function announce(text) {
-    if (status.textContent !== text) status.textContent = text;
+  function announce(text, again) {
+    if (status.textContent !== text) { status.textContent = text; return; }
+    if (!again) return;
+    // The same sentence again (a retry that failed again): clear it, then set it after a pause so
+    // the polite region changes and is announced once more (LOC-7).
+    status.textContent = "";
+    setTimeout(function () { status.textContent = text; }, 150);
   }
   function search() {
     var text = input.value;
@@ -66,20 +71,31 @@
     var url = config.find_url + "?" + new URLSearchParams({q: text, format: "json"}).toString();
     fetch(url, {credentials: "same-origin", cache: "no-store", headers: {"Accept": "application/json"}})
       .then(function (r) {
+        if (r.status === 401) return {signedOut: true};
         return r.json().then(function (b) { return {ok: r.ok, body: b}; });
       })
       .then(function (a) {
         if (ticket !== latest) return;  // a newer search has started
+        if (a.signedOut) {
+          render([]);
+          announce("You are signed out. Reload the page and sign in to search.", true);
+          return;
+        }
         if (!a.ok || a.body.status !== "OK") throw new Error("unavailable");
         render(a.body.results);
         announce(a.body.summary);
       })
       .catch(function () {
         if (ticket !== latest) return;
-        announce("The search is not available right now. Try again.");
+        // No earlier results stay under a search that failed.
+        render([]);
+        announce("The search is not available right now. Try again.", true);
       });
   }
   input.addEventListener("input", function () {
+    // The text changed: any answer still on its way is for older text, so it is dropped at once,
+    // not only when the next search starts after the pause.
+    latest++;
     if (timer) clearTimeout(timer);
     timer = setTimeout(search, WAIT);
   });

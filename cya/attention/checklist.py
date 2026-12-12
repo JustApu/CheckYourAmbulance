@@ -1249,12 +1249,15 @@ def _adhoc_keys_missing(organization_id, vehicle_id, as_of, placed):
     )
 
 
-def vehicle_label_rows(organization_id, vehicle_id):
+def vehicle_label_rows(organization_id, vehicle_id, *, layout_only=False):
     """The label fields of the vehicle's current checklist rows, without evaluating obligations.
 
     Returns exactly the label fields, in exactly the order, that vehicle_checklist(...).rows
     gives for a current read. It answers from the template structure alone when no one-off order
-    names an item or kit that is not a current row; otherwise it falls back to the full path.
+    names an item or kit that is not a current row; otherwise it falls back to the full path,
+    which also keeps a row for each such order (_ordered_rows). layout_only always answers from
+    the structure: the vehicle's layout now and nothing else, never a row kept only for an order
+    (the item search, SPEC 15.4.0 LOC-2).
     For callers that show or choose by label only: anything that needs a state, a check, a
     deficiency or an attention flag must call vehicle_checklist.
     """
@@ -1264,7 +1267,7 @@ def vehicle_label_rows(organization_id, vehicle_id):
     vehicle_id = str(vehicle_id)
     placed, labels = _placements(organization_id, vehicle_id, instant)
     placed = _one_per_key(placed)
-    if _adhoc_keys_missing(organization_id, vehicle_id, instant, placed):
+    if not layout_only and _adhoc_keys_missing(organization_id, vehicle_id, instant, placed):
         rows = _rows(organization_id, vehicle_id, instant, None, current=True)
         return tuple(_label_row(row) for row in rows)
     placed.sort(key=lambda p: (p[0], p[1], p[2], str(p[3] or "")))

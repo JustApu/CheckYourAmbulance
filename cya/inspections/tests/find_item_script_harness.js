@@ -115,6 +115,21 @@ const result = (item, extra = {}) => ({
     assert.equal(run.list.children.length, 1);
   }
   {
+    // Typing again drops an answer still on its way, before the pause ends: clearing the box
+    // while "oxygen" is in flight never repaints its results.
+    const run = page();
+    run.type("oxygen"); run.flush();
+    assert.equal(run.requests.length, 1);
+    run.type("");  // no pause yet: the timer for the empty box has not fired
+    answer(run.requests[0], 200, {status: "OK", summary: "1 item found.", results: [result("Oxygen mask")]});
+    await tick(); await tick();
+    assert.equal(run.list.children.length, 0);
+    assert.equal(run.status.textContent, "");
+    run.flush();
+    assert.equal(run.status.textContent, "");
+    assert.equal(run.requests.length, 1);
+  }
+  {
     // Fewer than two characters reads nothing and says so; clearing the box clears the results.
     const run = page();
     run.type(" o "); run.flush();
@@ -124,18 +139,39 @@ const result = (item, extra = {}) => ({
     assert.equal(run.status.textContent, "");
   }
   {
-    // Submitting searches at once without leaving the page; a refusal or failure is announced.
+    // Submitting searches at once without leaving the page. A failure clears the earlier results
+    // and is announced; the same failure again is announced again (cleared, then set).
+    const failed = "The search is not available right now. Try again.";
     const run = page();
-    run.input.value = "defib";
+    run.input.value = "oxygen";
     assert.equal(run.submit(), true);
     assert.equal(run.requests.length, 1);
-    answer(run.requests[0], 503, {status: "UNAVAILABLE"});
+    answer(run.requests[0], 200, {status: "OK", summary: "1 item found.", results: [result("Oxygen mask")]});
     await tick(); await tick();
-    assert.equal(run.status.textContent, "The search is not available right now. Try again.");
+    assert.equal(run.list.children.length, 1);
     run.input.value = "defib"; run.submit();
-    run.requests[1].reject(new Error("offline"));
+    answer(run.requests[1], 503, {status: "UNAVAILABLE"});
     await tick(); await tick();
-    assert.equal(run.status.textContent, "The search is not available right now. Try again.");
+    assert.equal(run.status.textContent, failed);
+    assert.equal(run.list.children.length, 0);
+    run.input.value = "defib"; run.submit();
+    run.requests[2].reject(new Error("offline"));
+    await tick(); await tick();
+    assert.equal(run.status.textContent, "");
+    run.flush();
+    assert.equal(run.status.textContent, failed);
+  }
+  {
+    // A signed-out answer (401) says to sign in again rather than to retry, and clears the list.
+    const run = page();
+    run.input.value = "oxygen"; run.submit();
+    answer(run.requests[0], 200, {status: "OK", summary: "1 item found.", results: [result("Oxygen mask")]});
+    await tick(); await tick();
+    run.input.value = "oxygen m"; run.submit();
+    answer(run.requests[1], 401, {});
+    await tick(); await tick();
+    assert.equal(run.status.textContent, "You are signed out. Reload the page and sign in to search.");
+    assert.equal(run.list.children.length, 0);
   }
   console.log("find_item_script_harness: ok");
 })().catch(error => { console.error(error); process.exit(1); });

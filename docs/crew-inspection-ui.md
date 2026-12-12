@@ -9,6 +9,7 @@
 | `/inspection/` | Active vehicles with their operational status. Every built-in role (SPEC §3.3); the server enforces it like the other sections. |
 | `/inspection/vehicles/{id}/` | A responsive vehicle-name/status heading, inspection-history and deficiency tasks, and one entry per vehicle checklist (SPEC 6.0.0 SES-7): Continue or Join its one session in progress, otherwise Start it, or Resume the signed-in user's newest incomplete session of it with Start a new inspection secondary. The list below shows sessions in progress, the signed-in user's own incomplete sessions they can still resume, and their own sessions that ended in the last 14 days ([issue #441](https://github.com/JustApu/CheckYourAmbulance/issues/441)). Every session in progress is listed; the user's sessions that ended most recently fill the rest of 20 rows (rows are shown newest opened first), so the list passes 20 only when more than 20 sessions are in progress. an incomplete session past its resume deadline reads "Incomplete, cannot be resumed", and a note says when older ones are left out. If the page stops after reading 200 of the user's sessions before it can show the rest do not matter, the note says only "Some of your earlier inspections on this vehicle are not listed here." The note ends with "Search your inspections of this vehicle", a link to [inspection search](#inspection-search) filtered to Only mine and this vehicle over the longest range search allows (the 366 days ending today in station time; [issue #448](https://github.com/JustApu/CheckYourAmbulance/issues/448)). A user who may enter paper records (Crew, Supervisor, Administrator; SPEC 8.0.0 §3.3) also gets a secondary "Paper entry: copy an outage sheet" link under each of the vehicle's own checklists, and a "Your recent paper entries" list (their own batches on this vehicle entered in the last 14 days and not invalidated, at most 5, newest first) with Continue copying. Start stays the primary action. |
 | `/inspection/vehicles/{id}/print/` | The paper checklist for outages (issue #9 Part A): the vehicle's current checklist with blank result, count or value, initials and time columns, and one seal-or-contents row per kit, plus a paper reseal section for each sealed kit and sealable cabinet, for printing on US Letter. Linked from the vehicle page as "Paper checklist for outages". Same access as the vehicle page. |
+| `/inspection/vehicles/{id}/find-item/?q=...` | Finding an item on the vehicle ([below](#finding-an-item-on-a-vehicle)): where each matching item is kept, from the search box on the vehicle page. Same access as the vehicle page; with `format=json` it answers the page's script. |
 | `/inspection/kit-reference/` | The kit reference: what a complete kit contains, per kit type, from each active checklist template's revision in force. Printed once per revision and laminated. Same access as the vehicle page. |
 | `/inspection/vehicles/{id}/paper-entry/?template={checklist}` | Paper entry setup ([below](#paper-entry-mode)): asks once for what the outage sheet says, then saves the batch header. Only for a user who may enter paper records (else 403, audited) and only for one of the vehicle's own active checklists (else 404, as is a missing or malformed `template`). |
 | `/inspection/paper-entry/{batch}/` | The paper checklist screen: the checklist screen in Paper entry mode for one batch. Only the batch's entry actor: anyone else's batch answers 404 exactly like one that does not exist, as does a malformed id. |
@@ -40,10 +41,12 @@ SPEC 15.4.0 §4.9 LOC-1 to LOC-5 and LOC-7 ([issue #203](https://github.com/Just
 each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxygen mask".
 
 - **What it searches** (`cya.inspections.item_search.search_vehicle`): the vehicle's current
-  layout, read with `vehicle_label_rows`. That is each item requirement in force, at its place
-  (Not placed included), and each kit instance on the vehicle, with the items of its definition
-  version in force. A kit's presence line counts a kit, not an item kept anywhere, so it is left
-  out. Earlier versions and history are not searched.
+  layout, read with `vehicle_label_rows(..., layout_only=True)`. That is each item requirement in
+  force, at its place (Not placed included), and each kit instance on the vehicle, with the items
+  of its definition version in force. The checklist screen also keeps a row for an open one-off
+  order whose item or kit has since left the vehicle; the search never reads that row. A kit's
+  presence line counts a kit, not an item kept anywhere, so it is left out. Earlier versions and
+  history are not searched.
 - **Matching:** the typed text must begin a word of one of these, ignoring case and accents
   (`aliases.fold`):
   - the item's name;
@@ -55,7 +58,9 @@ each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxyg
   more than one instance of that kit definition), then the item. The matched text is marked with
   `<mark>`. A matching alternate name is shown beside the item. An item kept in several places
   appears once for each. Results come in the vehicle's place order, then by item name, at most 50,
-  with a note when there are more. No photo is shown (LOC-5).
+  with a note when there are more. The place order is the vehicle's own (CFG-2, as the vehicle's
+  positions page lists them): its compartments in display order, then its systems in display
+  order, then Not placed. No photo is shown (LOC-5).
 - **Access:** the vehicle page's: the Inspection section's roles, checked on every request, and
   a refusal is audited. The search reads only and records nothing. On this page a result is
   information only (LOC-6); choosing a result in an inspection session's checklist is part C.
@@ -66,7 +71,9 @@ each matching item is kept on that vehicle, such as "Cab › Airway Kit › Oxyg
   results are built from text nodes only. The script is tested by
   `cya/inspections/tests/find_item_script_harness.js`.
 - **Failure:** a layout that cannot be read answers 503 (`{"status": "UNAVAILABLE"}` for the
-  script), never a partial list.
+  script), never a partial list. The script then clears the earlier results and says the search
+  is not available; when a retry fails the same way, the sentence is cleared and set again so it
+  is announced again. A signed-out answer (401) asks the user to reload the page and sign in.
 
 ## Paper checklists for outages
 
