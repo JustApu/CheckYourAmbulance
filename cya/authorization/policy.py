@@ -68,6 +68,8 @@ POLICY = MappingProxyType(
         # agency's auto-enrollment setting.
         "create_import_user_accounts": ("deny", "deny", "deny", "allow"),
         "set_auto_enrollment": ("deny", "deny", "deny", "allow"),
+        # SPEC 15.4.0 §3.3, §4.9 LOC-3 (issue #203): an item's alternate names.
+        "manage_item_alternate_names": ("deny", "deny", "deny", "allow"),
         "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "allow"),
         "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "allow"),
         "export_saved_filters": ("role_controlled",) * 4,

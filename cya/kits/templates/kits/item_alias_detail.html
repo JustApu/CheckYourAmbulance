@@ -1,0 +1,56 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · <a href="{% url 'item-alternate-names' %}">Item alternate names</a> · {{ item.label }}</p>
+{% if saved %}<p class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">{{ saved }}</span></p>{% endif %}
+{% if errors %}<div class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
+<p>Other names crews can search for <strong>{{ item.label }}</strong> by. A name is matched ignoring letter case and accents. An item can have up to {{ max_names }} alternate names.</p>
+
+<h2 id="current-names">Current alternate names</h2>
+{% if names %}
+<ul aria-labelledby="current-names">
+  {% for name in names %}
+  <li>
+    <form method="post" action="{% url 'item-alternate-name-detail' item.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <input type="hidden" name="action" value="REMOVE">
+      <input type="hidden" name="name" value="{{ name }}">
+      {{ name }} <button type="submit" class="button" aria-label="Remove the alternate name {{ name }}">Remove</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>This item has no alternate names.</p>
+{% endif %}
+
+<h2>Add an alternate name</h2>
+<form method="post" action="{% url 'item-alternate-name-detail' item.pk %}" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="action" value="ADD">
+  <p><label for="alias-name">Alternate name (1 to {{ max_length }} characters)</label><br>
+  <input id="alias-name" name="name" type="text" maxlength="{{ max_length }}" value="{{ entered }}" autocomplete="off" required></p>
+  <p><button type="submit" class="button primary">Add</button></p>
+</form>
+
+<h2>History</h2>
+{% if history %}
+<div class="table-scroll" role="region" aria-label="Alternate name history" tabindex="0"><table>
+  <caption class="visually-hidden">Changes to this item's alternate names, newest first</caption>
+  <thead><tr><th scope="col">When</th><th scope="col">Change</th><th scope="col">Name</th><th scope="col">By</th></tr></thead>
+  <tbody>
+  {% for change in history %}
+    <tr>
+      <td>{{ change.recorded_at|date:"Y-m-d H:i T" }}</td>
+      <td>{% if change.action == "ADD" %}Added{% else %}Removed{% endif %}</td>
+      <td>{{ change.name }}</td>
+      <td>{{ change.actor_user.display_name|default:change.actor_user.email }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p>No changes yet.</p>
+{% endif %}
+{% endblock %}
