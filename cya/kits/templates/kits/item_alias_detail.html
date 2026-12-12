@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{% url 'administration' %}">Administration</a> · <a href="{% url 'item-alternate-names' %}">Item alternate names</a> · {{ item.label }}</p>
 {% if saved %}<p class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">{{ saved }}</span></p>{% endif %}
@@ -42,7 +43,7 @@
   <tbody>
   {% for change in history %}
     <tr>
-      <td>{{ change.recorded_at|date:"Y-m-d H:i T" }}</td>
+      <td><time datetime="{{ change.recorded_at|utc_iso }}">{{ change.recorded_at|station_time }}</time></td>
       <td>{% if change.action == "ADD" %}Added{% else %}Removed{% endif %}</td>
       <td>{{ change.name }}</td>
       <td>{{ change.actor_user.display_name|default:change.actor_user.email }}</td>
