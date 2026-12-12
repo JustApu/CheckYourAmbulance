@@ -153,13 +153,46 @@ Both insert only where the organization has no category revision at all, so neit
 nor adds beside categories inserted by hand. Only Supplies / stock lets a Supply Officer assign
 and work its deficiencies (§3.3).
 
+## Administrator category and severity configuration (issue #526)
+
+Administrators manage configuration through receipt-backed commands. Every edit appends a
+revision effective at the command receipt's `recorded_at`; no category or severity revision is
+updated or deleted. Each new revision has an audit event with its actor, roles, prior/new values
+and receipt. The history API joins those audit events to revisions; legacy seed rows have no
+administrator actor because they were created by provisioning or migration.
+
+Category revisions have an `active` flag. Report forms show only the latest active revision for
+each stable category id. At least one category remains active. A deficiency keeps the revision it
+was reported under, including the `supply_related` value used by assignment authorization; later
+category edits affect new deficiencies only. Retired categories can be restored by appending an
+active revision under the same stable id.
+
+Severity codes keep their identity across revisions and cannot be repurposed for another level.
+At least one severity stays active, and active ranks are unique. Reordering submits the complete
+active code-to-rank map and appends all changed revisions atomically at one receipt instant. A
+retired level is omitted from reporter choices and can be restored by a new active revision of
+the same code.
+
+The administrator API (wired in `cya/urls.py` after the active issue #203 route claim is
+released) is:
+
+- `GET /api/v1/deficiency-configuration`: current categories and severity levels plus full
+  revision history, including retired entries and actor/roles/operation attribution.
+- `POST /api/v1/deficiency-configuration/categories`: create or revise a category with
+  `operation_id`, optional `category_id`, `label`, `supply_related` and `active`.
+- `POST /api/v1/deficiency-configuration/severities`: create or revise a level with
+  `operation_id`, `code`, `label`, `description`, `rank` and `active`.
+- `POST /api/v1/deficiency-configuration/severities/reorder`: atomically set the full active
+  `code` to `rank` map using `operation_id`.
+
+All writes require `configure_deficiency_categories_severities` and replay safely by
+`operation_id`. The screen uses these APIs; it does not edit configuration tables directly.
+
 `GET /api/v1/deficiency-severities` returns the levels a reporter may choose now, least severe
 first, as `{code, label, description, rank}`: the screen shows the label and criteria beside the
 choice. An administrator adds, rewords, reorders or retires a level by appending a revision
-(`deficiency_severity` is a V table: no update or delete). **Not built here:** the audited
-administrator command and screen that append revisions (and the same for categories); until they
-exist, revisions are inserted by the schema owner. Severity never changes a vehicle's operational
-status (OPS-2).
+(`deficiency_severity` is a V table: no update or delete). Severity never changes a vehicle's
+operational status (OPS-2).
 
 ## Independent report
 
