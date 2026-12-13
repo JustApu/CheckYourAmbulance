@@ -374,6 +374,21 @@ def subscribe_for_test(*agency_ids, module=MODULE_VEHICLE_CHECKS):
     )
 
 
+def mark_test_routes(testcase, *names):
+    """Mark a test URLconf's routes as core for one test (SPEC TEN-7, issue #541): the module
+    middleware refuses every unmarked route. Patches the module attribute, so it also holds
+    for requests served on other threads."""
+    from types import MappingProxyType
+    from unittest import mock
+
+    from cya.routing import modules
+
+    marks = MappingProxyType({**modules.ROUTE_MODULES, **dict.fromkeys(names, modules.CORE)})
+    patcher = mock.patch.object(modules, "ROUTE_MODULES", marks)
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+
+
 class RoutingAuditCleanup:
     """Mixin for a TransactionTestCase that may write routing audit rows (for example through
     agency_maintenance): they are truncated before the flush that ends each test."""
@@ -544,7 +559,7 @@ def _agency_probe(request):
     return HttpResponse(json.dumps(body), content_type="application/json")
 
 
-urlpatterns = [path("agency-probe/", _agency_probe)]
+urlpatterns = [path("agency-probe/", _agency_probe, name="test-agency-probe")]
 
 
 def _session_cookie(values):
@@ -557,6 +572,7 @@ def _session_cookie(values):
 @override_settings(ROOT_URLCONF="cya.routing.tests", ALLOWED_HOSTS=["testserver"])
 class AsgiHttpTwoAgencyTests(OtherAgencyDatabase, TransactionTestCase):
     def setUp(self):
+        mark_test_routes(self, "test-agency-probe")
         self.register_agencies()
         Organization.objects.create(name="Agency A organization", station_zone="UTC")
         with use_agency(OTHER_AGENCY_ID):
