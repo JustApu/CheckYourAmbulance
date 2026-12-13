@@ -38,9 +38,18 @@ class Migration(migrations.Migration):
                         serialize=False,
                     ),
                 ),
-                ("file_identifier", cya.accounts.fields.IdentityIDField(db_collation="ascii_bin", max_length=36)),
-                ("photo_id", cya.accounts.fields.IdentityIDField(db_collation="ascii_bin", max_length=36)),
-                ("operation_id", cya.accounts.fields.IdentityIDField(db_collation="ascii_bin", max_length=36)),
+                (
+                    "file_identifier",
+                    cya.accounts.fields.IdentityIDField(db_collation="ascii_bin", max_length=36),
+                ),
+                (
+                    "photo_id",
+                    cya.accounts.fields.IdentityIDField(db_collation="ascii_bin", max_length=36),
+                ),
+                (
+                    "operation_id",
+                    cya.accounts.fields.IdentityIDField(db_collation="ascii_bin", max_length=36),
+                ),
                 ("reason", models.CharField(max_length=4000)),
                 ("recorded_at", models.DateTimeField()),
                 (

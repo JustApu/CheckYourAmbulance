@@ -12,10 +12,14 @@ from django.db import DatabaseError, transaction
 from django.test import override_settings
 from django.utils import timezone
 
+from cya.authorization.persistence import current_role_codes
 from cya.deficiencies.models import (
     Deficiency,
     DeficiencyPhoto,
+    DeficiencyPhotoEvent,
     DeficiencyProjection,
+    PhotoPurgeDelivery,
+    PhotoPurgeOutbox,
     StoredFile,
     StoredFileEvent,
 )
@@ -26,8 +30,12 @@ from cya.deficiencies.photo_lifecycle import (
     restore_open_server_copies,
 )
 from cya.deficiencies.photo_processing import PhotoScanUnavailable
-from cya.deficiencies.photo_store import delete_file
+from cya.deficiencies.photo_purge_spool import write_record
+from cya.deficiencies.photo_store import PhotoStoreError, delete_file
 from cya.deficiencies.tests.support import DeficiencyCase
+from cya.routing.context import use_agency
+from cya.routing.names import database_name
+from cya.routing.schema import FENCE_MANUAL
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 
@@ -66,6 +74,263 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             },
             HTTP_X_CSRFTOKEN=self.csrf,
         )
+
+    def _removed_photo_for_restore(self):
+        content = b"\xff\xd8\xffsynthetic restore photo\xff\xd9"
+        with (
+            mock.patch(
+                "cya.deficiencies.photos_api.process_upload",
+                return_value=(content, 640, 480),
+            ),
+        ):
+            uploaded = self.upload(str(uuid4()), content)
+        self.assertEqual(uploaded.status_code, 201, uploaded.content)
+        photo = DeficiencyPhoto.objects.get()
+        removed = self.client.post(
+            f"/api/v1/deficiencies/{self.deficiency_id}/photos/{photo.pk}/removals",
+            data=json.dumps({"operation_id": str(uuid4()), "reason": "Synthetic removal"}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(removed.status_code, 201, removed.content)
+        return photo
+
+    def _admin_for_restore(self):
+        client, admin = self.harness.make_administrator("photo-admin-restore")
+        client.get("/")
+        return client, admin, client.cookies["csrftoken"].value
+
+    def _request_purge(self, client, csrf, photo, operation_id, reason):
+        return client.post(
+            f"/api/v1/deficiencies/{self.deficiency_id}/photos/{photo.pk}/purges",
+            data=json.dumps({"operation_id": operation_id, "reason": reason}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+
+    def _restore_payload(self, photo, operation_id, admin, *, reason, recorded_at=None, roles=None):
+        return {
+            "organization_id": str(self.user.organization_id),
+            "source_operation_id": operation_id,
+            "stored_file_id": str(photo.stored_file_id),
+            "photo_id": str(photo.pk),
+            "reason": reason,
+            "request_actor_id": str(admin.pk),
+            "actor_roles_at_time": list(roles or current_role_codes(admin)),
+            "recorded_at": (recorded_at or timezone.now()).isoformat(),
+        }
+
+    def _write_restore_record(
+        self, spool_root, photo, operation_id, admin, *, reason, recorded_at=None, roles=None
+    ):
+        write_record(
+            spool_root,
+            "restore-purges",
+            str(self.user.organization_id),
+            operation_id,
+            self._restore_payload(
+                photo,
+                operation_id,
+                admin,
+                reason=reason,
+                recorded_at=recorded_at,
+                roles=roles,
+            ),
+        )
+
+    def _apply_restore_records(self):
+        from cya.deficiencies.photo_purge import apply_photo_purges_before_restore_release
+
+        organization_id = str(self.user.organization_id)
+        with (
+            mock.patch(
+                "cya.deficiencies.photo_purge.fence_holder",
+                return_value=(True, FENCE_MANUAL),
+            ),
+            use_agency(organization_id, database_name(organization_id)),
+        ):
+            return apply_photo_purges_before_restore_release(organization_id)
+
+    def test_restore_replay_creates_service_attributed_purge_rows(self):
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photo = self._removed_photo_for_restore()
+                admin_client, admin, _csrf = self._admin_for_restore()
+                operation_id = str(uuid4())
+                self._write_restore_record(
+                    spool_root,
+                    photo,
+                    operation_id,
+                    admin,
+                    reason="Synthetic restore purge",
+                )
+
+                self.assertEqual(self._apply_restore_records(), 1)
+
+                event = DeficiencyPhotoEvent.objects.get(
+                    photo=photo, event_type=DeficiencyPhotoEvent.PURGE
+                )
+                outbox = PhotoPurgeOutbox.objects.get(photo=photo)
+                self.assertIsNone(event.actor_user_id)
+                self.assertEqual(event.service_identity, "worker.photo_purge_restore")
+                self.assertEqual(event.job_key, outbox.command.job_key)
+                self.assertIsNone(outbox.actor_user_id)
+                self.assertEqual(outbox.service_identity, "worker.photo_purge_restore")
+                self.assertEqual(outbox.request_actor_id, admin.pk)
+                self.assertTrue(PhotoPurgeDelivery.objects.filter(outbox=outbox).exists())
+                self.assertFalse(list(Path(store_root).rglob("*.jpg")))
+                listed = admin_client.get(f"/api/v1/deficiencies/{self.deficiency_id}/photos")
+                self.assertEqual(listed.status_code, 200, listed.content)
+                purge = listed.json()["removed"][0]["purge"]
+                self.assertEqual(purge["by"]["display_name"], "Restore process")
+                self.assertEqual(purge["by"]["service_identity"], "worker.photo_purge_restore")
+                self.assertEqual(purge["requested_by"]["id"], str(admin.pk))
+
+    def test_restore_replay_existing_outbox_only_adds_delivery(self):
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photo = self._removed_photo_for_restore()
+                admin_client, admin, admin_csrf = self._admin_for_restore()
+                operation_id = str(uuid4())
+                reason = "Synthetic existing purge"
+                response = self._request_purge(
+                    admin_client, admin_csrf, photo, operation_id, reason
+                )
+                self.assertEqual(response.status_code, 202, response.content)
+                outbox = PhotoPurgeOutbox.objects.get(photo=photo)
+                event_count = DeficiencyPhotoEvent.objects.filter(photo=photo).count()
+                self._write_restore_record(
+                    spool_root,
+                    photo,
+                    operation_id,
+                    admin,
+                    reason=reason,
+                    recorded_at=outbox.recorded_at,
+                    roles=outbox.actor_roles_at_time,
+                )
+
+                self.assertEqual(self._apply_restore_records(), 1)
+
+                self.assertEqual(
+                    DeficiencyPhotoEvent.objects.filter(photo=photo).count(), event_count
+                )
+                self.assertEqual(PhotoPurgeOutbox.objects.filter(photo=photo).count(), 1)
+                self.assertTrue(PhotoPurgeDelivery.objects.filter(outbox=outbox).exists())
+
+    def test_restore_replay_conflict_is_refused(self):
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photo = self._removed_photo_for_restore()
+                admin_client, admin, admin_csrf = self._admin_for_restore()
+                operation_id = str(uuid4())
+                response = self._request_purge(
+                    admin_client,
+                    admin_csrf,
+                    photo,
+                    operation_id,
+                    "Original reason",
+                )
+                self.assertEqual(response.status_code, 202, response.content)
+                outbox = PhotoPurgeOutbox.objects.get(photo=photo)
+                self._write_restore_record(
+                    spool_root,
+                    photo,
+                    operation_id,
+                    admin,
+                    reason="Conflicting reason",
+                    recorded_at=outbox.recorded_at,
+                    roles=outbox.actor_roles_at_time,
+                )
+
+                with self.assertRaisesRegex(ValueError, "conflicts with its local outbox"):
+                    self._apply_restore_records()
+
+                self.assertFalse(PhotoPurgeDelivery.objects.filter(outbox=outbox).exists())
+
+    def test_restore_replay_requires_removed_photo(self):
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                content = b"\xff\xd8\xffsynthetic active photo\xff\xd9"
+                with mock.patch(
+                    "cya.deficiencies.photos_api.process_upload",
+                    return_value=(content, 640, 480),
+                ):
+                    response = self.upload(str(uuid4()), content)
+                self.assertEqual(response.status_code, 201, response.content)
+                photo = DeficiencyPhoto.objects.get()
+                _client, admin, _csrf = self._admin_for_restore()
+                operation_id = str(uuid4())
+                self._write_restore_record(
+                    spool_root,
+                    photo,
+                    operation_id,
+                    admin,
+                    reason="Invalid active photo purge",
+                )
+
+                with self.assertRaisesRegex(PhotoStoreError, "without a removal"):
+                    self._apply_restore_records()
+
+                self.assertFalse(
+                    DeficiencyPhotoEvent.objects.filter(
+                        photo=photo, event_type=DeficiencyPhotoEvent.PURGE
+                    ).exists()
+                )
+
+    def test_restore_replay_twice_is_idempotent(self):
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photo = self._removed_photo_for_restore()
+                _client, admin, _csrf = self._admin_for_restore()
+                operation_id = str(uuid4())
+                self._write_restore_record(
+                    spool_root,
+                    photo,
+                    operation_id,
+                    admin,
+                    reason="Synthetic idempotent restore purge",
+                )
+
+                self.assertEqual(self._apply_restore_records(), 1)
+                self.assertEqual(self._apply_restore_records(), 0)
+                self.assertEqual(
+                    DeficiencyPhotoEvent.objects.filter(
+                        photo=photo, event_type=DeficiencyPhotoEvent.PURGE
+                    ).count(),
+                    1,
+                )
+                self.assertEqual(PhotoPurgeOutbox.objects.filter(photo=photo).count(), 1)
+                self.assertEqual(PhotoPurgeDelivery.objects.filter(outbox__photo=photo).count(), 1)
 
     def test_upload_replay_keeps_one_record_and_one_private_file(self):
         jpeg = b"\xff\xd8\xffsynthetic\xff\xd9"
@@ -148,12 +413,8 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 StoredFileEvent.objects.get().event_type,
                 StoredFileEvent.ARCHIVED,
             )
-            self.assertTrue(
-                delete_file(root, self.user.organization_id, photo.stored_file_id)
-            )
-            with mock.patch(
-                "cya.deficiencies.photos_api.fetch_archive_file", return_value=jpeg
-            ):
+            self.assertTrue(delete_file(root, self.user.organization_id, photo.stored_file_id))
+            with mock.patch("cya.deficiencies.photos_api.fetch_archive_file", return_value=jpeg):
                 response = self.client.get(
                     f"/api/v1/deficiencies/{self.deficiency_id}/photos/{photo.pk}/image"
                 )
@@ -183,9 +444,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                     "cya.deficiencies.photo_lifecycle.archive_file",
                     side_effect=PhotoArchiveUnavailable("archive unavailable"),
                 ),
-                mock.patch(
-                    "cya.deficiencies.photo_lifecycle.timezone.now", return_value=future
-                ),
+                mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future),
             ):
                 report = archive_pending_photos(str(self.user.organization_id))
 
@@ -240,12 +499,8 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             self.assertEqual(closure.status_code, 201, closure.content)
 
             future = timezone.now() + timedelta(days=31)
-            with mock.patch(
-                "cya.deficiencies.photo_lifecycle.timezone.now", return_value=future
-            ):
-                report = remove_expired_server_copies(
-                    str(self.user.organization_id), now=future
-                )
+            with mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future):
+                report = remove_expired_server_copies(str(self.user.organization_id), now=future)
             self.assertEqual((report.removed, report.errors), (1, 0))
             self.assertEqual(
                 StoredFileEvent.objects.filter(

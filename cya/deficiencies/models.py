@@ -1581,9 +1581,7 @@ class StoredFile(Evidence):
                 condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
                 name="storedfile_sha256",
             ),
-            models.CheckConstraint(
-                condition=models.Q(kind="JPEG"), name="storedfile_kind"
-            ),
+            models.CheckConstraint(condition=models.Q(kind="JPEG"), name="storedfile_kind"),
             models.CheckConstraint(
                 condition=models.Q(size_bytes__gt=0, size_bytes__lte=20_000_000),
                 name="storedfile_size",
@@ -1614,9 +1612,7 @@ class DeficiencyPhoto(Evidence):
             models.UniqueConstraint(
                 fields=["organization", "operation_id"], name="defphoto_org_operation"
             ),
-            models.UniqueConstraint(
-                fields=["deficiency", "sequence"], name="defphoto_sequence"
-            ),
+            models.UniqueConstraint(fields=["deficiency", "sequence"], name="defphoto_sequence"),
             models.CheckConstraint(condition=models.Q(sequence__gte=1), name="defphoto_seq"),
         ]
 
@@ -1635,6 +1631,12 @@ class DeficiencyPhotoEvent(Evidence):
     sequence = models.PositiveBigIntegerField()
     event_type = models.CharField(max_length=10)
     reason = models.CharField(max_length=MAX_TEXT)
+    # Restore replay is a named service action; the original requester stays in its purge outbox.
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    service_identity = models.CharField(max_length=200, blank=True, default="")
+    job_key = models.CharField(max_length=200, blank=True, default="")
 
     class Meta:
         db_table = "deficiency_photo_event"
@@ -1650,10 +1652,11 @@ class DeficiencyPhotoEvent(Evidence):
             models.CheckConstraint(
                 condition=models.Q(event_type__in=PHOTO_EVENT_TYPES), name="defphotoevent_type"
             ),
-            models.CheckConstraint(
-                condition=non_blank("reason"), name="defphotoevent_reason"
-            ),
+            models.CheckConstraint(condition=non_blank("reason"), name="defphotoevent_reason"),
         ]
+
+    def __str__(self):
+        return f"DeficiencyPhotoEvent {self.event_type} {self.pk}"
 
 
 class StoredFileEvent(models.Model):
@@ -1668,7 +1671,9 @@ class StoredFileEvent(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     stored_file = models.ForeignKey(StoredFile, on_delete=models.PROTECT, related_name="+")
-    command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
     operation_id = IdentityIDField()
     sequence = models.PositiveBigIntegerField()
     event_type = models.CharField(max_length=30)
@@ -1696,11 +1701,17 @@ class StoredFileEvent(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(event_type="ARCHIVED", archive_file_id__isnull=False)
-                    | models.Q(event_type__in=(SERVER_COPY_REMOVED, SERVER_COPY_RESTORED, PURGED), archive_file_id__isnull=True)
+                    | models.Q(
+                        event_type__in=("SERVER_COPY_REMOVED", "SERVER_COPY_RESTORED", "PURGED"),
+                        archive_file_id__isnull=True,
+                    )
                 ),
                 name="storedfevent_archive_id",
             ),
         ]
+
+    def __str__(self):
+        return f"StoredFileEvent {self.event_type} {self.pk}"
 
 
 class PhotoPurgeOutbox(Evidence):
@@ -1715,6 +1726,12 @@ class PhotoPurgeOutbox(Evidence):
     request_actor_id = IdentityIDField()
     source_operation_id = IdentityIDField(null=True, blank=True, default=None)
     reason = models.CharField(max_length=MAX_TEXT)
+    # Only worker.photo_purge_restore has no human user; request_actor_id preserves the requester.
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    service_identity = models.CharField(max_length=200, blank=True, default="")
+    job_key = models.CharField(max_length=200, blank=True, default="")
 
     class Meta:
         db_table = "photo_purge_outbox"
@@ -1737,7 +1754,9 @@ class PhotoPurgeDelivery(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     outbox = models.OneToOneField(PhotoPurgeOutbox, on_delete=models.PROTECT, related_name="+")
-    command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
     recorded_at = models.DateTimeField()
     actor_user = models.ForeignKey(
         "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
@@ -1749,3 +1768,6 @@ class PhotoPurgeDelivery(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="photopurgedel_org_id"),
         ]
+
+    def __str__(self):
+        return f"PhotoPurgeDelivery {self.pk}"

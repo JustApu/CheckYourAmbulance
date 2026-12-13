@@ -6,8 +6,8 @@ UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 ROLE_CONDITION = (
     "json_type(`actor_roles_at_time`) = 'ARRAY' "
     "AND json_length(`actor_roles_at_time`) <= 4 "
-    "AND json_contains('[\"CREW\",\"EMT\",\"SUPERVISOR\","
-    "\"SUPPLY_OFFICER\",\"ADMINISTRATOR\"]', `actor_roles_at_time`)"
+    'AND json_contains(\'["CREW","EMT","SUPERVISOR",'
+    '"SUPPLY_OFFICER","ADMINISTRATOR"]\', `actor_roles_at_time`)'
 )
 UUID_COLUMNS = {
     "stored_file": ("id", "organization_id", "command_id", "actor_user_id"),
@@ -72,9 +72,7 @@ for table, columns in UUID_COLUMNS.items():
                 f"REGEXP '{UUID_PATTERN}'"
             )
         else:
-            expression = (
-                f"CAST(`{column}` AS CHAR CHARACTER SET BINARY) REGEXP '{UUID_PATTERN}'"
-            )
+            expression = f"CAST(`{column}` AS CHAR CHARACTER SET BINARY) REGEXP '{UUID_PATTERN}'"
         name = f"cya_{table}_{column}_uuid"
         FORWARD.append(
             f"ALTER TABLE {_identifier(table)} ADD CONSTRAINT {_identifier(name)} "

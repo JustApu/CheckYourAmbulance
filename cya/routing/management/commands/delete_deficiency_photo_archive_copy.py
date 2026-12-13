@@ -26,8 +26,11 @@ class Command(BaseCommand):
         try:
             purge_id = str(UUID(options["purge_id"]))
             operation_id = str(UUID(options["operation_id"]))
-            if (purge_id != options["purge_id"] or operation_id != options["operation_id"]
-                    or UUID(operation_id).version != 4):
+            if (
+                purge_id != options["purge_id"]
+                or operation_id != options["operation_id"]
+                or UUID(operation_id).version != 4
+            ):
                 raise ValueError
         except (ValueError, TypeError, AttributeError) as exc:
             raise CommandError(
@@ -39,12 +42,16 @@ class Command(BaseCommand):
 
         try:
             with transaction.atomic(using=ROUTING_ALIAS):
-                purge = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).select_for_update().get(
-                    pk=purge_id
+                purge = (
+                    RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
+                    .select_for_update()
+                    .get(pk=purge_id)
                 )
-                existing = RoutingPhotoPurgeArchiveDeletion.objects.using(ROUTING_ALIAS).filter(
-                    purge_id=purge_id
-                ).first()
+                existing = (
+                    RoutingPhotoPurgeArchiveDeletion.objects.using(ROUTING_ALIAS)
+                    .filter(purge_id=purge_id)
+                    .first()
+                )
                 if existing is not None:
                     self.stdout.write("archive_deleted=already_recorded")
                     return
@@ -75,7 +82,5 @@ class Command(BaseCommand):
         except RoutingPhotoPurge.DoesNotExist as exc:
             raise CommandError("routing photo purge marker was not found") from exc
         except PhotoArchiveDeleteUnavailable as exc:
-            raise CommandError(
-                "archive deletion failed; no deletion receipt was recorded"
-            ) from exc
+            raise CommandError("archive deletion failed; no deletion receipt was recorded") from exc
         self.stdout.write("archive_deleted=1 audit_recorded=1")

@@ -30,9 +30,9 @@ class Command(BaseCommand):
 
         try:
             with use_agency(organization_id, database_name(organization_id)):
-                known_ids = StoredFile.objects.filter(
-                    organization_id=organization_id
-                ).values_list("id", flat=True)
+                known_ids = StoredFile.objects.filter(organization_id=organization_id).values_list(
+                    "id", flat=True
+                )
                 removed = sweep_orphan_files(
                     settings.CYA_PHOTO_STORE_ROOT,
                     organization_id,

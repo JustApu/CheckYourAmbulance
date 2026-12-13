@@ -31,18 +31,18 @@ from cya.deficiencies.models import (
     StoredFile,
     StoredFileEvent,
 )
-from cya.deficiencies.transitions import (
-    ACTIVE_STATUSES,
-    CLOSED_ADMINISTRATOR,
-    CLOSED_UNVERIFIABLE,
-    CLOSED_VERIFIED,
-)
 from cya.deficiencies.photo_archive import (
     PhotoArchiveUnavailable,
     archive_file,
     fetch_archive_file,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
+from cya.deficiencies.transitions import (
+    ACTIVE_STATUSES,
+    CLOSED_ADMINISTRATOR,
+    CLOSED_UNVERIFIABLE,
+    CLOSED_VERIFIED,
+)
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -137,9 +137,7 @@ def _record_archived(organization_id, file_id, content_hash, archive_id):
                 recorded_at=recorded_at,
             )
         sequence = (
-            StoredFileEvent.objects.filter(
-                organization_id=organization_id, stored_file_id=file_id
-            )
+            StoredFileEvent.objects.filter(organization_id=organization_id, stored_file_id=file_id)
             .order_by("-sequence")
             .values_list("sequence", flat=True)
             .first()
@@ -279,9 +277,7 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
 def _record_server_copy_removed(
     organization_id, stored_file_id, deficiency_id, content_hash, close_event_id
 ):
-    job_key = json.dumps(
-        [stored_file_id, content_hash, close_event_id], separators=(",", ":")
-    )
+    job_key = json.dumps([stored_file_id, content_hash, close_event_id], separators=(",", ":"))
     operation_id = str(
         worker_operation_id(organization_id, RETENTION_SERVICE, RETENTION_COMMAND, job_key)
     )
@@ -295,9 +291,11 @@ def _record_server_copy_removed(
         return Actor(service_identity=RETENTION_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        lock = DeficiencyLock.objects.select_for_update().filter(
-            organization_id=organization_id, deficiency_id=deficiency_id
-        ).first()
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=deficiency_id)
+            .first()
+        )
         if lock is None:
             raise PhotoStoreError("deficiency lock is missing")
         projection = (
@@ -313,9 +311,11 @@ def _record_server_copy_removed(
         )
         if projection is None:
             raise PhotoStoreError("deficiency is no longer eligible for server-copy retention")
-        stored_file = StoredFile.objects.select_for_update().filter(
-            organization_id=organization_id, pk=stored_file_id
-        ).first()
+        stored_file = (
+            StoredFile.objects.select_for_update()
+            .filter(organization_id=organization_id, pk=stored_file_id)
+            .first()
+        )
         if stored_file is None or stored_file.content_hash != content_hash:
             raise PhotoStoreError("photo metadata changed during server-copy retention")
         if not StoredFileEvent.objects.filter(
@@ -536,9 +536,9 @@ def _remove_purged_server_copy(organization_id, outbox):
     job_key = json.dumps(
         [str(outbox.operation_id), str(outbox.stored_file_id)], separators=(",", ":")
     )
-    operation_id = str(worker_operation_id(
-        organization_id, PURGE_CLEANUP_SERVICE, PURGE_CLEANUP_COMMAND, job_key
-    ))
+    operation_id = str(
+        worker_operation_id(organization_id, PURGE_CLEANUP_SERVICE, PURGE_CLEANUP_COMMAND, job_key)
+    )
     previous = StoredFileEvent.objects.filter(
         organization_id=organization_id, operation_id=operation_id
     ).first()
@@ -559,57 +559,94 @@ def _remove_purged_server_copy(organization_id, outbox):
         return Actor(service_identity=PURGE_CLEANUP_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        lock = DeficiencyLock.objects.select_for_update().filter(
-            organization_id=organization_id, deficiency_id=photo.deficiency_id
-        ).first()
-        if lock is None or not PhotoPurgeDelivery.objects.filter(
-            organization_id=organization_id, outbox_id=outbox.pk
-        ).exists():
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=photo.deficiency_id)
+            .first()
+        )
+        if (
+            lock is None
+            or not PhotoPurgeDelivery.objects.filter(
+                organization_id=organization_id, outbox_id=outbox.pk
+            ).exists()
+        ):
             raise PhotoStoreError("purge has not been confirmed in routing")
-        stored_file = StoredFile.objects.select_for_update().filter(
-            organization_id=organization_id, pk=outbox.stored_file_id
-        ).first()
+        stored_file = (
+            StoredFile.objects.select_for_update()
+            .filter(organization_id=organization_id, pk=outbox.stored_file_id)
+            .first()
+        )
         if stored_file is None or stored_file.content_hash != photo.stored_file.content_hash:
             raise PhotoStoreError("purged photo metadata is inconsistent")
         if not StoredFileEvent.objects.filter(
-            organization_id=organization_id, stored_file_id=stored_file.pk,
+            organization_id=organization_id,
+            stored_file_id=stored_file.pk,
             event_type=StoredFileEvent.PURGED,
         ).exists():
             raise PhotoStoreError("agency purge event is missing")
-        sequence = (StoredFileEvent.objects.filter(
-            organization_id=organization_id, stored_file_id=stored_file.pk
-        ).order_by("-sequence").values_list("sequence", flat=True).first() or 0) + 1
+        sequence = (
+            StoredFileEvent.objects.filter(
+                organization_id=organization_id, stored_file_id=stored_file.pk
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        ) + 1
 
         def apply(receipt, actor):
             delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, str(stored_file.pk))
             StoredFileEvent.objects.create(
-                organization_id=organization_id, stored_file=stored_file, command=receipt,
-                operation_id=operation_id, sequence=sequence,
-                event_type=StoredFileEvent.SERVER_COPY_REMOVED, recorded_at=recorded_at,
-                actor_user=actor.user, actor_roles_at_time=list(actor.roles),
+                organization_id=organization_id,
+                stored_file=stored_file,
+                command=receipt,
+                operation_id=operation_id,
+                sequence=sequence,
+                event_type=StoredFileEvent.SERVER_COPY_REMOVED,
+                recorded_at=recorded_at,
+                actor_user=actor.user,
+                actor_roles_at_time=list(actor.roles),
             )
 
         return Plan(
-            response_body={"code": "PHOTO_PURGE_SERVER_COPY_REMOVED"}, apply=apply,
-            response_status=200, target_type="STORED_FILE", target_id=str(stored_file.pk),
-            new_snapshot={"schema_version": 1, "values": {
-                "stored_file_id": str(stored_file.pk), "server_copy": "REMOVED", "purged": True,
-            }}, recorded_at=recorded_at,
+            response_body={"code": "PHOTO_PURGE_SERVER_COPY_REMOVED"},
+            apply=apply,
+            response_status=200,
+            target_type="STORED_FILE",
+            target_id=str(stored_file.pk),
+            new_snapshot={
+                "schema_version": 1,
+                "values": {
+                    "stored_file_id": str(stored_file.pk),
+                    "server_copy": "REMOVED",
+                    "purged": True,
+                },
+            },
+            recorded_at=recorded_at,
         )
 
     try:
         run_command(
-            organization_id=organization_id, operation_id=operation_id,
+            organization_id=organization_id,
+            operation_id=operation_id,
             command_type=PURGE_CLEANUP_COMMAND,
             request_digest=digest(
                 {"outbox_id": str(outbox.pk), "stored_file_id": str(outbox.stored_file_id)}
             ),
-            correlation_id=correlation_id, request_attempt_id=str(uuid4()),
-            authorize=authorize, prepare=prepare,
+            correlation_id=correlation_id,
+            request_attempt_id=str(uuid4()),
+            authorize=authorize,
+            prepare=prepare,
         )
         return "removed"
-    except (AuditPersistenceFailure, DatabaseError, OperationConflict, OutcomeUnknown,
-            PhotoStoreError, RetryLater):
+    except (
+        AuditPersistenceFailure,
+        DatabaseError,
+        OperationConflict,
+        OutcomeUnknown,
+        PhotoStoreError,
+        RetryLater,
+    ):
         logger.exception("photo purge server-copy cleanup failed")
         return "error"
 
@@ -618,9 +655,11 @@ def cleanup_purged_server_copies(organization_id, *, limit=100):
     """Delete local images only after routing purge delivery is acknowledged in the agency DB."""
     if not 1 <= limit <= 1000:
         raise ValueError("photo purge cleanup page limit must be from 1 through 1000")
-    outbox_ids = PhotoPurgeDelivery.objects.filter(
-        organization_id=organization_id
-    ).order_by("recorded_at", "pk").values_list("outbox_id", flat=True)[:limit]
+    outbox_ids = (
+        PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
+        .order_by("recorded_at", "pk")
+        .values_list("outbox_id", flat=True)[:limit]
+    )
     report = PhotoPurgeCleanupReport()
     for outbox in PhotoPurgeOutbox.objects.filter(
         organization_id=organization_id, pk__in=outbox_ids
@@ -640,9 +679,7 @@ def cleanup_purged_server_copies(organization_id, *, limit=100):
 def _record_server_copy_restored(
     organization_id, stored_file_id, deficiency_id, content_hash, reopen_event_id
 ):
-    job_key = json.dumps(
-        [stored_file_id, content_hash, reopen_event_id], separators=(",", ":")
-    )
+    job_key = json.dumps([stored_file_id, content_hash, reopen_event_id], separators=(",", ":"))
     operation_id = str(
         worker_operation_id(organization_id, RESTORE_SERVICE, RESTORE_COMMAND, job_key)
     )
@@ -656,9 +693,11 @@ def _record_server_copy_restored(
         return Actor(service_identity=RESTORE_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        lock = DeficiencyLock.objects.select_for_update().filter(
-            organization_id=organization_id, deficiency_id=deficiency_id
-        ).first()
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=deficiency_id)
+            .first()
+        )
         if lock is None:
             raise PhotoStoreError("deficiency lock is missing")
         if StoredFileEvent.objects.filter(
@@ -698,9 +737,11 @@ def _record_server_copy_restored(
                 target_id=stored_file_id,
                 recorded_at=recorded_at,
             )
-        stored_file = StoredFile.objects.select_for_update().filter(
-            organization_id=organization_id, pk=stored_file_id
-        ).first()
+        stored_file = (
+            StoredFile.objects.select_for_update()
+            .filter(organization_id=organization_id, pk=stored_file_id)
+            .first()
+        )
         if stored_file is None or stored_file.content_hash != content_hash:
             raise PhotoStoreError("photo metadata changed during server-copy restoration")
         if not StoredFileEvent.objects.filter(
@@ -802,9 +843,7 @@ def _restore_one(organization_id, stored_file_id):
             content_hash = None
             replace_local = True
         if content_hash != photo.stored_file.content_hash:
-            content = fetch_archive_file(
-                archived.archive_file_id, photo.stored_file.content_hash
-            )
+            content = fetch_archive_file(archived.archive_file_id, photo.stored_file.content_hash)
             if replace_local or content_hash is not None:
                 delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
             stored_hash, _size = write_file(

@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone as datetime_timezone
+from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -21,7 +21,6 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, RoutingPhotoPurge
 from tools.command_identity import worker_operation_id
 
-
 PURGE_ALERT_AFTER = timedelta(minutes=10)
 
 
@@ -37,35 +36,48 @@ def export_agency_purges(organization_id, *, limit=100):
     """Copy agency outbox intents into the fsynced spool; touches only the selected agency DB."""
     if not 1 <= limit <= 1000:
         raise ValueError("purge export page limit must be from 1 through 1000")
-    rows = PhotoPurgeOutbox.objects.filter(organization_id=organization_id).exclude(
-        pk__in=PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
-        .values("outbox_id")
-    ).order_by("recorded_at", "pk")
+    rows = (
+        PhotoPurgeOutbox.objects.filter(organization_id=organization_id)
+        .exclude(
+            pk__in=PhotoPurgeDelivery.objects.filter(organization_id=organization_id).values(
+                "outbox_id"
+            )
+        )
+        .order_by("recorded_at", "pk")
+    )
     report = PhotoPurgeExportReport()
     for row in rows.iterator(chunk_size=100):
         if report.exported >= limit:
             break
-        write_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", organization_id,
-            str(row.operation_id), {
-                "organization_id": str(row.organization_id), "outbox_id": str(row.pk),
-                "stored_file_id": str(row.stored_file_id), "photo_id": str(row.photo_id),
-                "operation_id": str(row.operation_id), "reason": row.reason,
+        write_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            "purges",
+            organization_id,
+            str(row.operation_id),
+            {
+                "organization_id": str(row.organization_id),
+                "outbox_id": str(row.pk),
+                "stored_file_id": str(row.stored_file_id),
+                "photo_id": str(row.photo_id),
+                "operation_id": str(row.operation_id),
+                "reason": row.reason,
                 "actor_user_id": str(row.actor_user_id),
                 "actor_roles_at_time": row.actor_roles_at_time,
-                "recorded_at": row.recorded_at.astimezone(datetime_timezone.utc).isoformat(),
-            })
+                "recorded_at": row.recorded_at.astimezone(UTC).isoformat(),
+            },
+        )
         report.exported += 1
     pending = PhotoPurgeOutbox.objects.filter(organization_id=organization_id).exclude(
-        pk__in=PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
-        .values("outbox_id")
+        pk__in=PhotoPurgeDelivery.objects.filter(organization_id=organization_id).values(
+            "outbox_id"
+        )
     )
     report.pending = pending.count()
-    report.oldest_pending_at = pending.order_by("recorded_at").values_list(
-        "recorded_at", flat=True
-    ).first()
+    report.oldest_pending_at = (
+        pending.order_by("recorded_at").values_list("recorded_at", flat=True).first()
+    )
     report.overdue = bool(
-        report.oldest_pending_at
-        and report.oldest_pending_at <= timezone.now() - PURGE_ALERT_AFTER
+        report.oldest_pending_at and report.oldest_pending_at <= timezone.now() - PURGE_ALERT_AFTER
     )
     return report
 
@@ -80,8 +92,15 @@ def record_spooled_purges(*, limit=100):
             settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", agency_id, operation_id
         )
         expected = {
-            "organization_id", "outbox_id", "stored_file_id", "photo_id", "operation_id",
-            "reason", "actor_user_id", "actor_roles_at_time", "recorded_at",
+            "organization_id",
+            "outbox_id",
+            "stored_file_id",
+            "photo_id",
+            "operation_id",
+            "reason",
+            "actor_user_id",
+            "actor_roles_at_time",
+            "recorded_at",
         }
         if (
             set(payload) != expected
@@ -92,62 +111,90 @@ def record_spooled_purges(*, limit=100):
         timestamp = datetime.fromisoformat(payload["recorded_at"])
         if timezone.is_naive(timestamp):
             raise ValueError("purge spool timestamp must include a timezone")
-        timestamp = timestamp.astimezone(datetime_timezone.utc)
+        timestamp = timestamp.astimezone(UTC)
         job_key = json.dumps([operation_id, payload["stored_file_id"]], separators=(",", ":"))
-        audit_operation = str(worker_operation_id(
-            agency_id, "worker.photo_purge_record", "DEFICIENCY_PHOTO_PURGE", job_key
-        ))
+        audit_operation = str(
+            worker_operation_id(
+                agency_id, "worker.photo_purge_record", "DEFICIENCY_PHOTO_PURGE", job_key
+            )
+        )
         with transaction.atomic(using=ROUTING_ALIAS):
             agency = Agency.objects.using(ROUTING_ALIAS).get(pk=agency_id)
-            existing = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
-                agency_id=agency_id, operation_id=operation_id
-            ).first()
+            existing = (
+                RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
+                .filter(agency_id=agency_id, operation_id=operation_id)
+                .first()
+            )
             values = {
-                "file_identifier": payload["stored_file_id"], "photo_id": payload["photo_id"],
+                "file_identifier": payload["stored_file_id"],
+                "photo_id": payload["photo_id"],
                 "reason": payload["reason"],
             }
             if existing is not None:
                 if any(getattr(existing, key) != value for key, value in values.items()):
                     raise ValueError("routing purge marker conflicts with spool record")
                 event = existing.audit_event
-                if (event.operation_id != audit_operation or event.actor_kind != "AGENCY_USER"
-                        or event.actor_id != payload["actor_user_id"]
-                        or event.target_type != "stored_file"
-                        or event.target_id != payload["stored_file_id"]
-                        or event.action != "DEFICIENCY_PHOTO_PURGE"
-                        or event.agency_id != agency_id
-                        or event.recorded_at != existing.recorded_at
-                        or event.outcome != "SUCCEEDED"
-                        or event.new_snapshot != {
-                            "photo_id": payload["photo_id"], "operation_id": operation_id,
-                            "reason": payload["reason"], "actor_user_id": payload["actor_user_id"],
-                            "actor_roles_at_time": payload["actor_roles_at_time"],
-                            "requested_at": payload["recorded_at"],
-                        }):
+                if (
+                    event.operation_id != audit_operation
+                    or event.actor_kind != "AGENCY_USER"
+                    or event.actor_id != payload["actor_user_id"]
+                    or event.target_type != "stored_file"
+                    or event.target_id != payload["stored_file_id"]
+                    or event.action != "DEFICIENCY_PHOTO_PURGE"
+                    or event.agency_id != agency_id
+                    or event.recorded_at != existing.recorded_at
+                    or event.outcome != "SUCCEEDED"
+                    or event.new_snapshot
+                    != {
+                        "photo_id": payload["photo_id"],
+                        "operation_id": operation_id,
+                        "reason": payload["reason"],
+                        "actor_user_id": payload["actor_user_id"],
+                        "actor_roles_at_time": payload["actor_roles_at_time"],
+                        "requested_at": payload["recorded_at"],
+                    }
+                ):
                     raise ValueError("routing purge marker audit event is inconsistent")
             else:
-                def apply(event):
+
+                def apply(event, *, agency=agency, payload=payload, operation_id=operation_id):
                     marker = RoutingPhotoPurge(
-                        agency=agency, file_identifier=payload["stored_file_id"],
-                        photo_id=payload["photo_id"], operation_id=operation_id,
-                        reason=payload["reason"], recorded_at=event.recorded_at,
+                        agency=agency,
+                        file_identifier=payload["stored_file_id"],
+                        photo_id=payload["photo_id"],
+                        operation_id=operation_id,
+                        reason=payload["reason"],
+                        recorded_at=event.recorded_at,
                         audit_event=event,
                     )
                     marker.save(using=ROUTING_ALIAS)
+
                 result = record_change(
-                    operation_id=audit_operation, actor=RoutingActor.agency_user(
+                    operation_id=audit_operation,
+                    actor=RoutingActor.agency_user(
                         payload["actor_user_id"], "photo purge requester"
-                    ), action="DEFICIENCY_PHOTO_PURGE",
-                    target=("stored_file", payload["stored_file_id"]), prior=None,
-                    new={"photo_id": payload["photo_id"], "operation_id": operation_id,
-                         "reason": payload["reason"], "actor_user_id": payload["actor_user_id"],
-                         "actor_roles_at_time": payload["actor_roles_at_time"],
-                         "requested_at": payload["recorded_at"]}, agency=agency_id, apply=apply,
-                    recorded_at=timezone.now(), apply_event=True,
+                    ),
+                    action="DEFICIENCY_PHOTO_PURGE",
+                    target=("stored_file", payload["stored_file_id"]),
+                    prior=None,
+                    new={
+                        "photo_id": payload["photo_id"],
+                        "operation_id": operation_id,
+                        "reason": payload["reason"],
+                        "actor_user_id": payload["actor_user_id"],
+                        "actor_roles_at_time": payload["actor_roles_at_time"],
+                        "requested_at": payload["recorded_at"],
+                    },
+                    agency=agency_id,
+                    apply=apply,
+                    recorded_at=timezone.now(),
+                    apply_event=True,
                 )
-                marker = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
-                    agency_id=agency_id, operation_id=operation_id
-                ).first()
+                marker = (
+                    RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
+                    .filter(agency_id=agency_id, operation_id=operation_id)
+                    .first()
+                )
                 if marker is None or marker.audit_event_id != result.event.pk:
                     raise ValueError("routing audit was recorded without its purge marker")
             ack = {**payload, "routing_operation_id": audit_operation}
@@ -163,8 +210,15 @@ def acknowledge_agency_purges(organization_id, *, limit=100):
     for agency_id, operation_id, _path in _pending_acks(organization_id, limit):
         payload = read_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id)
         expected = {
-            "organization_id", "outbox_id", "stored_file_id", "photo_id", "operation_id",
-            "reason", "actor_user_id", "actor_roles_at_time", "recorded_at",
+            "organization_id",
+            "outbox_id",
+            "stored_file_id",
+            "photo_id",
+            "operation_id",
+            "reason",
+            "actor_user_id",
+            "actor_roles_at_time",
+            "recorded_at",
             "routing_operation_id",
         }
         if set(payload) != expected:
@@ -190,10 +244,14 @@ def acknowledge_agency_purges(organization_id, *, limit=100):
         ):
             raise ValueError("purge acknowledgment does not match the agency outbox")
         PhotoPurgeDelivery.objects.get_or_create(
-            organization_id=organization_id, outbox=outbox,
-            defaults={"command_id": outbox.command_id, "recorded_at": outbox.recorded_at,
-                      "actor_user_id": outbox.actor_user_id,
-                      "actor_roles_at_time": outbox.actor_roles_at_time},
+            organization_id=organization_id,
+            outbox=outbox,
+            defaults={
+                "command_id": outbox.command_id,
+                "recorded_at": outbox.recorded_at,
+                "actor_user_id": outbox.actor_user_id,
+                "actor_roles_at_time": outbox.actor_roles_at_time,
+            },
         )
         remove_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id)
         count += 1
@@ -300,8 +358,14 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
             source_operation_id,
         )
         expected = {
-            "organization_id", "source_operation_id", "stored_file_id", "photo_id",
-            "reason", "request_actor_id", "actor_roles_at_time", "recorded_at",
+            "organization_id",
+            "source_operation_id",
+            "stored_file_id",
+            "photo_id",
+            "reason",
+            "request_actor_id",
+            "actor_roles_at_time",
+            "recorded_at",
         }
         if (
             set(payload) != expected
@@ -390,7 +454,7 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
             ).exists():
                 raise PhotoStoreError("restore purge references a photo without a removal")
 
-            def authorize(org):
+            def authorize(org, *, job_key=job_key):
                 org = Organization.objects.select_for_update().get(pk=org.pk)
                 if org.active is not True:
                     raise PhotoStoreError("organization is inactive")
@@ -399,11 +463,24 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
                     job_key=job_key,
                 )
 
-            def prepare(actor):
-                lock = DeficiencyLock.objects.select_for_update().filter(
-                    organization_id=organization_id,
-                    deficiency_id=photo.deficiency_id,
-                ).first()
+            def prepare(
+                actor,
+                *,
+                photo=photo,
+                job_key=job_key,
+                payload=payload,
+                recorded_at=recorded_at,
+                replay_operation_id=replay_operation_id,
+                source_operation_id=source_operation_id,
+            ):
+                lock = (
+                    DeficiencyLock.objects.select_for_update()
+                    .filter(
+                        organization_id=organization_id,
+                        deficiency_id=photo.deficiency_id,
+                    )
+                    .first()
+                )
                 if lock is None:
                     raise PhotoStoreError("deficiency lock is missing")
                 if DeficiencyPhotoEvent.objects.filter(
@@ -418,20 +495,26 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
                 photo_sequence = (
                     DeficiencyPhotoEvent.objects.filter(
                         organization_id=organization_id, photo_id=photo.pk
-                    ).order_by("-sequence").values_list("sequence", flat=True).first()
+                    )
+                    .order_by("-sequence")
+                    .values_list("sequence", flat=True)
+                    .first()
                     or 0
                 ) + 1
                 file_sequence = (
                     StoredFileEvent.objects.filter(
                         organization_id=organization_id,
                         stored_file_id=stored_file.pk,
-                    ).order_by("-sequence").values_list("sequence", flat=True).first()
+                    )
+                    .order_by("-sequence")
+                    .values_list("sequence", flat=True)
+                    .first()
                     or 0
                 ) + 1
                 holder = {}
 
                 def apply(receipt, current):
-                    event = DeficiencyPhotoEvent.objects.create(
+                    DeficiencyPhotoEvent.objects.create(
                         organization_id=organization_id,
                         photo=photo,
                         operation_id=replay_operation_id,
@@ -442,6 +525,8 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
                         recorded_at=recorded_at,
                         actor_user=current.user,
                         actor_roles_at_time=list(current.roles),
+                        service_identity=current.service_identity,
+                        job_key=current.job_key,
                     )
                     StoredFileEvent.objects.create(
                         organization_id=organization_id,
@@ -466,6 +551,8 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
                         recorded_at=recorded_at,
                         actor_user=current.user,
                         actor_roles_at_time=list(current.roles),
+                        service_identity=current.service_identity,
+                        job_key=current.job_key,
                     )
                     PhotoPurgeDelivery.objects.create(
                         organization_id=organization_id,

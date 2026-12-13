@@ -12,7 +12,6 @@ from cya.deficiencies.photo_purge_spool import (
     write_record,
 )
 
-
 AGENCY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 OPERATION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 PAYLOAD = {

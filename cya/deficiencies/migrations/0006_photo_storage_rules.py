@@ -2,7 +2,6 @@
 
 from django.db import migrations
 
-
 FORWARD = [
     "ALTER TABLE `deficiency_photo` ADD CONSTRAINT `cya_photo_fk_01` FOREIGN KEY (`organization_id`,`deficiency_id`) REFERENCES `deficiency` (`organization_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT",
     "ALTER TABLE `deficiency_photo` ADD CONSTRAINT `cya_photo_fk_02` FOREIGN KEY (`organization_id`,`stored_file_id`) REFERENCES `stored_file` (`organization_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT",
@@ -26,20 +25,30 @@ FORWARD = [
        END IF; END""",
     """CREATE TRIGGER `cya_deficiency_photo_event_bi` BEFORE INSERT ON `deficiency_photo_event` FOR EACH ROW BEGIN
        IF NOT EXISTS (SELECT 1 FROM `command_receipt` r WHERE r.id=NEW.command_id
-        AND r.organization_id=NEW.organization_id AND r.actor_user_id <=> NEW.actor_user_id
-        AND r.recorded_at=NEW.recorded_at AND r.operation_id=NEW.operation_id AND
-        ((NEW.event_type='REMOVE' AND r.command_type='DEFICIENCY_PHOTO_REMOVE') OR
-         (NEW.event_type='PURGE' AND r.command_type='DEFICIENCY_PHOTO_PURGE')))
+        AND r.organization_id=NEW.organization_id
+        AND r.recorded_at=NEW.recorded_at AND r.operation_id=NEW.operation_id
+        AND ((NEW.actor_user_id IS NOT NULL AND NEW.service_identity='' AND NEW.job_key=''
+              AND r.actor_user_id=NEW.actor_user_id AND r.service_identity IS NULL AND r.job_key IS NULL
+              AND ((NEW.event_type='REMOVE' AND r.command_type='DEFICIENCY_PHOTO_REMOVE') OR
+                   (NEW.event_type='PURGE' AND r.command_type='DEFICIENCY_PHOTO_PURGE')))
+             OR (NEW.actor_user_id IS NULL AND NEW.event_type='PURGE'
+                 AND NEW.service_identity='worker.photo_purge_restore' AND NEW.job_key IS NOT NULL
+                 AND r.actor_user_id IS NULL AND r.service_identity=NEW.service_identity
+                 AND r.job_key=NEW.job_key AND r.command_type='DEFICIENCY_PHOTO_PURGE')))
        THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'photo event receipt attribution mismatch';
        END IF; END""",
     """CREATE TRIGGER `cya_photo_purge_outbox_bi` BEFORE INSERT ON `photo_purge_outbox` FOR EACH ROW BEGIN
        IF NOT EXISTS (SELECT 1 FROM `command_receipt` r WHERE r.id=NEW.command_id
-        AND r.organization_id=NEW.organization_id AND r.actor_user_id <=> NEW.actor_user_id
+        AND r.organization_id=NEW.organization_id
         AND r.recorded_at=NEW.recorded_at AND r.operation_id=NEW.operation_id
         AND r.command_type='DEFICIENCY_PHOTO_PURGE'
-        AND ((r.actor_user_id IS NOT NULL AND NEW.request_actor_id=r.actor_user_id
-              AND NEW.source_operation_id IS NULL)
-             OR (r.actor_user_id IS NULL AND r.service_identity='worker.photo_purge_restore'
+        AND ((r.actor_user_id IS NOT NULL AND NEW.actor_user_id=r.actor_user_id
+              AND r.service_identity IS NULL AND r.job_key IS NULL
+              AND NEW.service_identity='' AND NEW.job_key=''
+              AND NEW.request_actor_id=r.actor_user_id AND NEW.source_operation_id IS NULL)
+             OR (r.actor_user_id IS NULL AND NEW.actor_user_id IS NULL
+                 AND r.service_identity='worker.photo_purge_restore'
+                 AND NEW.service_identity=r.service_identity AND NEW.job_key=r.job_key
                  AND NEW.source_operation_id IS NOT NULL)))
        THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'photo purge receipt attribution mismatch';
        END IF; END""",

@@ -19,9 +19,7 @@ class Command(BaseCommand):
         try:
             if str(UUID(agency_id)) != agency_id:
                 raise ValueError
-            count = export_routing_photo_purges_for_restore(
-                agency_id, limit=options["limit"]
-            )
+            count = export_routing_photo_purges_for_restore(agency_id, limit=options["limit"])
         except (ValueError, OSError) as exc:
             raise CommandError("restore photo purge export failed safely") from exc
         self.stdout.write(f"agency={agency_id} exported={count}")

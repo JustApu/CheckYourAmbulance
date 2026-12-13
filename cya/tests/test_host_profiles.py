@@ -65,7 +65,8 @@ class RecurringJobUnitTests(SimpleTestCase):
         for path in (DEPLOY / "rocky9").glob("cya-*.service")
         # The application itself, and the provisioning job, which runs as root in the
         # schema-owner role (PrivilegedJobUnitTests), are not runtime jobs.
-        if path.name not in (
+        if path.name
+        not in (
             "cya.service",
             "cya-provisioning.service",
             "cya-photo-decode@.service",
@@ -144,10 +145,7 @@ class RecurringJobUnitTests(SimpleTestCase):
         unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-archive.service")
         self.assertEqual(
             unit["ConditionPathExists"],
-            [
-                "/srv/cya/current/cya/deficiencies/management/commands/"
-                "archive_deficiency_photos.py"
-            ],
+            ["/srv/cya/current/cya/deficiencies/management/commands/archive_deficiency_photos.py"],
         )
         [command] = unit["ExecStart"]
         self.assertTrue(

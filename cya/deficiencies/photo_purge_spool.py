@@ -110,7 +110,9 @@ def write_record(root, kind, agency_id, operation_id, payload):
             os.link(temporary, destination, follow_symlinks=False)
         except FileExistsError:
             if _read_path(destination) != content:
-                raise PhotoPurgeSpoolError("existing spool record conflicts with this operation")
+                raise PhotoPurgeSpoolError(
+                    "existing spool record conflicts with this operation"
+                ) from None
         temporary.unlink()
         _fsync_dir(directory)
     except OSError as exc:

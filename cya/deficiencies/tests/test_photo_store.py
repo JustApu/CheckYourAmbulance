@@ -14,7 +14,6 @@ from cya.deficiencies.photo_store import (
     write_file,
 )
 
-
 JPEG = b"\xff\xd8\xff\xe0synthetic-jpeg\xff\xd9"
 ORGANIZATION_ID = "c2ce85c8-7461-4d29-a37c-b3c8431cb4ab"
 FILE_ID = "00e175b8-48db-4650-b68e-96a05b8192db"

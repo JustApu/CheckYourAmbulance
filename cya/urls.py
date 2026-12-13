@@ -10,9 +10,9 @@ from cya.authorization import views as authorization
 from cya.checks import api as check_api
 from cya.conditions import api as condition_api
 from cya.deficiencies import api as deficiency_api
-from cya.deficiencies import photos_api as deficiency_photos_api
 from cya.deficiencies import configuration_api as deficiency_configuration_api
 from cya.deficiencies import configuration_views as deficiency_configuration_views
+from cya.deficiencies import photos_api as deficiency_photos_api
 from cya.inspections import api as inspection_api
 from cya.inspections import paper_views as inspection_paper_views
 from cya.inspections import search_views as inspection_search_views

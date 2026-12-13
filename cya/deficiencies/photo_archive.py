@@ -40,8 +40,10 @@ def archive_object_id(organization_id, file_identifier):
     organization = _uuid(organization_id)
     file_id = _uuid(file_identifier)
     base = settings.CYA_PHOTO_ARCHIVE_REMOTE.rstrip("/")
-    if not base or not _SAFE_REMOTE.fullmatch(base) or any(
-        part in {".", ".."} for part in base.split("/")
+    if (
+        not base
+        or not _SAFE_REMOTE.fullmatch(base)
+        or any(part in {".", ".."} for part in base.split("/"))
     ):
         raise PhotoArchiveUnavailable("photo archive is not configured safely")
     return f"{base}/{organization}/{file_id}.jpg"

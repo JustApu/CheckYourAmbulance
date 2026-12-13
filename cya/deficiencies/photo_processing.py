@@ -16,6 +16,7 @@ MAX_PIXELS = 50_000_000
 MAX_EDGE = 2048
 DECODE_TIMEOUT_SECONDS = 15
 
+
 class PhotoRejected(Exception):
     """The uploaded bytes are disallowed or cannot be safely decoded."""
 
@@ -194,8 +195,10 @@ def process_upload(source, *, scanner_socket, decoder_socket, temp_root=None, sc
     """
     from cya.deficiencies.photo_scan import (
         PhotoFlagged,
-        PhotoScanUnavailable as ScannerFailure,
         scan_upload,
+    )
+    from cya.deficiencies.photo_scan import (
+        PhotoScanUnavailable as ScannerFailure,
     )
 
     scan = scanner or scan_upload
@@ -204,8 +207,6 @@ def process_upload(source, *, scanner_socket, decoder_socket, temp_root=None, sc
         source.seek(0)
         with tempfile.TemporaryDirectory(prefix="cya-photo-", dir=temp_root) as scratch:
             source_path = Path(scratch, "upload.bin")
-            output_path = Path(scratch, "processed.jpg")
-            result_path = Path(scratch, "worker-result.json")
             with source_path.open("xb") as target:
                 os.chmod(source_path, 0o600)
                 total = 0

@@ -37,8 +37,8 @@ def identity_id(*, primary_key=False):
     return cya.accounts.fields.IdentityIDField(**field)
 
 
-def evidence_fields():
-    return [
+def evidence_fields(*, restore_service=False):
+    fields = [
         (
             "command",
             models.ForeignKey(
@@ -51,6 +51,7 @@ def evidence_fields():
         (
             "actor_user",
             models.ForeignKey(
+                null=restore_service,
                 on_delete=django.db.models.deletion.PROTECT,
                 related_name="+",
                 to="cya_accounts.user",
@@ -58,6 +59,14 @@ def evidence_fields():
         ),
         ("actor_roles_at_time", models.JSONField(default=list)),
     ]
+    if restore_service:
+        fields.extend(
+            [
+                ("service_identity", models.CharField(blank=True, default="", max_length=200)),
+                ("job_key", models.CharField(blank=True, default="", max_length=200)),
+            ]
+        )
+    return fields
 
 
 class Migration(migrations.Migration):
@@ -100,9 +109,7 @@ class Migration(migrations.Migration):
                         condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
                         name="storedfile_sha256",
                     ),
-                    models.CheckConstraint(
-                        condition=models.Q(kind="JPEG"), name="storedfile_kind"
-                    ),
+                    models.CheckConstraint(condition=models.Q(kind="JPEG"), name="storedfile_kind"),
                     models.CheckConstraint(
                         condition=models.Q(size_bytes__gt=0, size_bytes__lte=20_000_000),
                         name="storedfile_size",
@@ -153,9 +160,7 @@ class Migration(migrations.Migration):
             options={
                 "db_table": "deficiency_photo",
                 "constraints": [
-                    models.UniqueConstraint(
-                        fields=("organization", "id"), name="defphoto_org_id"
-                    ),
+                    models.UniqueConstraint(fields=("organization", "id"), name="defphoto_org_id"),
                     models.UniqueConstraint(
                         fields=("organization", "operation_id"),
                         name="defphoto_org_operation",
@@ -173,7 +178,7 @@ class Migration(migrations.Migration):
             name="DeficiencyPhotoEvent",
             fields=[
                 ("id", identity_id(primary_key=True)),
-                *evidence_fields(),
+                *evidence_fields(restore_service=True),
                 ("operation_id", identity_id()),
                 ("sequence", models.PositiveBigIntegerField()),
                 ("event_type", models.CharField(max_length=10)),
@@ -205,9 +210,7 @@ class Migration(migrations.Migration):
                         fields=("organization", "operation_id"),
                         name="defphotoevent_org_operation",
                     ),
-                    models.UniqueConstraint(
-                        fields=("photo", "sequence"), name="defphotoevent_seq"
-                    ),
+                    models.UniqueConstraint(fields=("photo", "sequence"), name="defphotoevent_seq"),
                     models.CheckConstraint(
                         condition=models.Q(sequence__gte=1),
                         name="defphotoevent_sequence",
@@ -316,7 +319,7 @@ class Migration(migrations.Migration):
             name="PhotoPurgeOutbox",
             fields=[
                 ("id", identity_id(primary_key=True)),
-                *evidence_fields(),
+                *evidence_fields(restore_service=True),
                 ("operation_id", identity_id()),
                 ("request_actor_id", identity_id()),
                 ("source_operation_id", identity_id(null=True, blank=True, default=None)),

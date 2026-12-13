@@ -336,15 +336,10 @@ CYA_PHOTO_RCLONE_BINARY = Path(env("PHOTO_RCLONE_BINARY", "/usr/bin/rclone"))
 if (
     not CYA_PHOTO_ARCHIVE_CONFIG.is_absolute()
     or not CYA_PHOTO_RCLONE_BINARY.is_absolute()
-    or (
-        CYA_PHOTO_ARCHIVE_DELETE_CONFIG
-        and not Path(CYA_PHOTO_ARCHIVE_DELETE_CONFIG).is_absolute()
-    )
+    or (CYA_PHOTO_ARCHIVE_DELETE_CONFIG and not Path(CYA_PHOTO_ARCHIVE_DELETE_CONFIG).is_absolute())
 ):
     raise ImproperlyConfigured("Photo archive config and rclone paths must be absolute.")
-CYA_PHOTO_PURGE_SPOOL_ROOT = Path(
-    env("PHOTO_PURGE_SPOOL_ROOT", "/var/lib/cya/photo-purge-spool")
-)
+CYA_PHOTO_PURGE_SPOOL_ROOT = Path(env("PHOTO_PURGE_SPOOL_ROOT", "/var/lib/cya/photo-purge-spool"))
 if not CYA_PHOTO_PURGE_SPOOL_ROOT.is_absolute():
     raise ImproperlyConfigured("CYA_PHOTO_PURGE_SPOOL_ROOT must be an absolute path.")
 # Keep multipart uploads disk-backed and bound aggregate non-file fields before parsing.

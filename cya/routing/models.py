@@ -1322,6 +1322,9 @@ class RoutingPhotoPurge(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"RoutingPhotoPurge {self.pk}"
+
 
 class RoutingPhotoPurgeArchiveDeletion(models.Model):
     """Operator-audited receipt that a purged image's off-host archive version was deleted."""
@@ -1347,3 +1350,6 @@ class RoutingPhotoPurgeArchiveDeletion(models.Model):
                 name="routing_photoarchive_deletion_ids_uuid",
             ),
         ]
+
+    def __str__(self):
+        return f"RoutingPhotoPurgeArchiveDeletion {self.pk}"

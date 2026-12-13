@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from cya.accounts.models import User
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.authorization.policy import ResourceContext, permitted
 from cya.core.audit_commands import CommandDenied, OperationConflict, OutcomeUnknown, RetryLater
@@ -24,10 +25,11 @@ from cya.deficiencies.models import (
     DeficiencyPhoto,
     DeficiencyPhotoEvent,
     DeficiencyProjection,
-    PhotoPurgeOutbox,
     PhotoPurgeDelivery,
+    PhotoPurgeOutbox,
     StoredFileEvent,
 )
+from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, fetch_archive_file
 from cya.deficiencies.photo_processing import (
     PhotoProcessingUnavailable,
     PhotoRefusedByScan,
@@ -39,7 +41,6 @@ from cya.deficiencies.photo_processing import (
     original_upload_sha256,
     process_upload,
 )
-from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, fetch_archive_file
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
 from cya.deficiencies.service import DeficiencyError, canonical
 from cya.deficiencies.transitions import ACTIVE_STATUSES
@@ -91,9 +92,11 @@ def _failure(error, correlation_id):
 def _event_rows(photos, organization_id):
     ids = [row.pk for row in photos]
     by_photo = {identifier: [] for identifier in ids}
-    for event in DeficiencyPhotoEvent.objects.filter(
-        organization_id=organization_id, photo_id__in=ids
-    ).select_related("actor_user").order_by("photo_id", "sequence"):
+    for event in (
+        DeficiencyPhotoEvent.objects.filter(organization_id=organization_id, photo_id__in=ids)
+        .select_related("actor_user")
+        .order_by("photo_id", "sequence")
+    ):
         by_photo[event.photo_id].append(event)
     return by_photo
 
@@ -111,10 +114,14 @@ def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
     )
     delivery = None
     if purge is not None:
-        delivery = PhotoPurgeDelivery.objects.filter(
-            organization_id=user.organization_id,
-            outbox__photo_id=photo.pk,
-        ).select_related("outbox").first()
+        delivery = (
+            PhotoPurgeDelivery.objects.filter(
+                organization_id=user.organization_id,
+                outbox__photo_id=photo.pk,
+            )
+            .select_related("outbox")
+            .first()
+        )
     purged = purge is not None
     removed = removal is not None
     state = "PURGED" if purged and delivery else "REMOVED" if removed else "ACTIVE"
@@ -174,20 +181,54 @@ def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
         purge_actor_id = (
             str(purge.actor_user_id)
             if purge.actor_user_id
-            else str(purge_outbox.request_actor_id) if purge_outbox is not None else ""
+            else str(purge_outbox.request_actor_id)
+            if purge_outbox is not None
+            else ""
         )
+        restored_by_service = bool(
+            purge_outbox and purge_outbox.service_identity == "worker.photo_purge_restore"
+        )
+        if restored_by_service:
+            requested_by = User.objects.filter(
+                organization_id=user.organization_id,
+                pk=purge_outbox.request_actor_id,
+            ).first()
+            purge_actor_id = purge_outbox.service_identity
+            purge_actor_name = "Restore process"
+        else:
+            requested_by = None
+            purge_actor_name = (
+                purge_actor.display_name
+                if purge_actor is not None
+                else "User not in restored snapshot"
+            )
         row["purge"] = {
             "at": purge.recorded_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             "at_display": _display_time(purge.recorded_at, zone),
             "by": {
                 "id": purge_actor_id,
-                "display_name": (
-                    purge_actor.display_name if purge_actor is not None else "User not in restored snapshot"
+                "display_name": purge_actor_name,
+                **(
+                    {
+                        "kind": "SERVICE",
+                        "service_identity": purge_outbox.service_identity,
+                    }
+                    if restored_by_service
+                    else {}
                 ),
             },
             "reason": purge.reason,
             "state": "RECORDED" if delivery else "PENDING",
         }
+        if restored_by_service:
+            row["purge"]["requested_by"] = {
+                "id": str(purge_outbox.request_actor_id),
+                "display_name": (
+                    requested_by.display_name
+                    if requested_by is not None
+                    else "User not in restored snapshot"
+                ),
+            }
     return row
 
 
@@ -232,8 +273,9 @@ def photos(request, deficiency_id):
         if removed_before is not None:
             removed_query = removed_query.filter(sequence__lt=removed_before)
         removed_page = list(
-            removed_query.select_related("actor_user", "stored_file")
-            .order_by("-sequence")[: MAX_REMOVED_PAGE + 1]
+            removed_query.select_related("actor_user", "stored_file").order_by("-sequence")[
+                : MAX_REMOVED_PAGE + 1
+            ]
         )
         removed_has_more = len(removed_page) > MAX_REMOVED_PAGE
         removed_photos = removed_page[:MAX_REMOVED_PAGE]
@@ -244,9 +286,13 @@ def photos(request, deficiency_id):
         events = _event_rows(photos, user.organization_id)
         roles = roles_for(user)
         troubleshooting = getattr(request, "cya_view_as_context", None) is not None
-        projection = DeficiencyProjection.objects.filter(
-            organization_id=user.organization_id, deficiency_id=deficiency.pk
-        ).values("status").first()
+        projection = (
+            DeficiencyProjection.objects.filter(
+                organization_id=user.organization_id, deficiency_id=deficiency.pk
+            )
+            .values("status")
+            .first()
+        )
         zone = ZoneInfo(user.organization.station_zone)
         rows = [
             _serialize_photo(user, roles, photo, events[photo.pk], zone, troubleshooting)
@@ -286,9 +332,13 @@ def photos(request, deficiency_id):
 
 
 def _add_photo(request, user, deficiency, correlation_id):
-    projection = DeficiencyProjection.objects.filter(
-        organization_id=user.organization_id, deficiency_id=deficiency.pk
-    ).values("status").first()
+    projection = (
+        DeficiencyProjection.objects.filter(
+            organization_id=user.organization_id, deficiency_id=deficiency.pk
+        )
+        .values("status")
+        .first()
+    )
     if projection is None:
         return _reply(404, "NOT_FOUND", correlation_id)
     if projection["status"] not in ACTIVE_STATUSES:
@@ -395,9 +445,19 @@ def _add_photo(request, user, deficiency, correlation_id):
         if isinstance(error, (OutcomeUnknown, AuditPersistenceFailure, DatabaseError)):
             # The agency commit may have succeeded; preserve the file for receipt reconciliation.
             stored_file_written = False
-        if isinstance(error, (DeficiencyError, CommandDenied, OperationConflict, RetryLater,
-                              OutcomeUnknown, AuditPersistenceFailure, AuthorizationUnavailable,
-                              DatabaseError)):
+        if isinstance(
+            error,
+            (
+                DeficiencyError,
+                CommandDenied,
+                OperationConflict,
+                RetryLater,
+                OutcomeUnknown,
+                AuditPersistenceFailure,
+                AuthorizationUnavailable,
+                DatabaseError,
+            ),
+        ):
             return _failure(error, correlation_id)
         logger.exception("deficiency photo upload failed")
         return _reply(503, "PHOTO_UNAVAILABLE", correlation_id)
@@ -461,9 +521,7 @@ def photo_image(request, deficiency_id, photo_id):
             )
             if archived is None or not archived.archive_file_id:
                 return _reply(503, "PHOTO_ARCHIVE_UNAVAILABLE", correlation_id)
-            content = fetch_archive_file(
-                archived.archive_file_id, photo.stored_file.content_hash
-            )
+            content = fetch_archive_file(archived.archive_file_id, photo.stored_file.content_hash)
     except (PhotoArchiveUnavailable, DatabaseError):
         logger.exception("photo archive is unavailable")
         return _reply(503, "PHOTO_ARCHIVE_UNAVAILABLE", correlation_id)
@@ -509,9 +567,7 @@ def _event_post(request, deficiency_id, photo_id, *, remove):
             "request_attempt_id": str(uuid.uuid4()),
         }
         result = (
-            photo_commands.remove_photo(**args)
-            if remove
-            else photo_commands.purge_photo(**args)
+            photo_commands.remove_photo(**args) if remove else photo_commands.purge_photo(**args)
         )
         if result.operation_reused:
             return _reply(409, "OPERATION_REUSED", correlation_id, [("operation_id", "REUSED")])

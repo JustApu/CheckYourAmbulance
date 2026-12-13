@@ -7,8 +7,8 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.authorization.policy import ResourceContext, permitted
 from cya.authorization.persistence import digest
+from cya.authorization.policy import ResourceContext, permitted
 from cya.core.audit_commands import CommandDenied, Plan, run_command
 from cya.deficiencies.commands import _authorizer
 from cya.deficiencies.models import (
@@ -81,9 +81,7 @@ def add_photo(
         raise DeficiencyError("MALFORMED_REQUEST", "invalid processed photo metadata")
 
     photo_id = new_id()
-    request_digest = digest(
-        {"deficiency_id": deficiency_id, "original_sha256": original_sha256}
-    )
+    request_digest = digest({"deficiency_id": deficiency_id, "original_sha256": original_sha256})
 
     def prepare(actor):
         lock = (
@@ -91,9 +89,9 @@ def add_photo(
             .filter(organization_id=organization_id, deficiency_id=deficiency_id)
             .first()
         )
-        deficiency = (
-            Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id).first()
-        )
+        deficiency = Deficiency.objects.filter(
+            organization_id=organization_id, pk=deficiency_id
+        ).first()
         projection = (
             DeficiencyProjection.objects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
@@ -207,9 +205,7 @@ def add_photo(
 
 def _next_event_sequence(photo_id, organization_id):
     return (
-        DeficiencyPhotoEvent.objects.filter(
-            organization_id=organization_id, photo_id=photo_id
-        )
+        DeficiencyPhotoEvent.objects.filter(organization_id=organization_id, photo_id=photo_id)
         .order_by("-sequence")
         .values_list("sequence", flat=True)
         .first()
@@ -241,9 +237,11 @@ def remove_photo(
     )
 
     def prepare(actor):
-        lock = DeficiencyLock.objects.select_for_update().filter(
-            organization_id=organization_id, deficiency_id=deficiency_id
-        ).first()
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=deficiency_id)
+            .first()
+        )
         photo = DeficiencyPhoto.objects.filter(
             organization_id=organization_id,
             deficiency_id=deficiency_id,
@@ -264,9 +262,7 @@ def remove_photo(
             ).order_by("sequence")
         )
         if any(row.event_type == DeficiencyPhotoEvent.REMOVE for row in events):
-            raise DeficiencyError(
-                "PHOTO_ALREADY_REMOVED", "photo was already removed", status=409
-            )
+            raise DeficiencyError("PHOTO_ALREADY_REMOVED", "photo was already removed", status=409)
         if any(row.event_type == DeficiencyPhotoEvent.PURGE for row in events):
             raise DeficiencyError("PHOTO_PURGED", "photo was purged", status=410)
         recorded_at = timezone.now()
@@ -332,9 +328,11 @@ def purge_photo(
     )
 
     def prepare(actor):
-        lock = DeficiencyLock.objects.select_for_update().filter(
-            organization_id=organization_id, deficiency_id=deficiency_id
-        ).first()
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=deficiency_id)
+            .first()
+        )
         photo = (
             DeficiencyPhoto.objects.select_related("stored_file")
             .filter(organization_id=organization_id, deficiency_id=deficiency_id, pk=photo_id)
@@ -352,9 +350,7 @@ def purge_photo(
                 "PHOTO_NOT_REMOVED", "remove the photo before purging it", status=409
             )
         if any(row.event_type == DeficiencyPhotoEvent.PURGE for row in events):
-            raise DeficiencyError(
-                "PHOTO_ALREADY_PURGED", "photo was already purged", status=409
-            )
+            raise DeficiencyError("PHOTO_ALREADY_PURGED", "photo was already purged", status=409)
         stored_file = StoredFile.objects.select_for_update().get(pk=photo.stored_file_id)
         recorded_at = timezone.now()
         sequence = _next_event_sequence(photo_id, organization_id)
