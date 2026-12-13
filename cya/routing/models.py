@@ -614,7 +614,9 @@ class ContactTicket(models.Model):
     # The in-app contact form (SPEC 15.7.0 TEN-16, issue #539). A website message has source
     # WEBSITE and none of the rest. For an APP message the agency, the sender's user id and roles
     # and the subject are sender details: removing content empties them (routing_contact_removed).
-    source = models.CharField(max_length=7, choices=SOURCES, default=WEBSITE)
+    # Emptied with the content: what remains after removal is only the record-keeping that
+    # TEN-16 lists, so neither the source nor the sender's suggestion survives it.
+    source = models.CharField(max_length=7, choices=SOURCES, blank=True, default=WEBSITE)
     agency_id = models.CharField(max_length=36, blank=True, default="")
     agency_name = models.CharField(max_length=200, blank=True, default="")
     sender_user_id = models.CharField(max_length=36, blank=True, default="")
@@ -665,12 +667,14 @@ class ContactTicket(models.Model):
                         sender_user_id="",
                         sender_roles="",
                         subject="",
+                        source="",
+                        suggested_category="",
                     )
                 ),
                 name="routing_contact_removed",
             ),
             models.CheckConstraint(
-                condition=models.Q(source__in=["WEBSITE", "APP"]), name="routing_contact_source"
+                condition=models.Q(source__in=["WEBSITE", "APP", ""]), name="routing_contact_source"
             ),
             models.CheckConstraint(
                 condition=models.Q(
@@ -689,7 +693,7 @@ class ContactTicket(models.Model):
                 name="routing_contact_suggestion",
             ),
             # A website message carries none of the in-app fields; an in-app one names a
-            # suggestion (its other fields may be emptied when its content is removed).
+            # suggestion; a removed ticket has no source left (routing_contact_removed).
             models.CheckConstraint(
                 condition=(
                     models.Q(
@@ -702,6 +706,7 @@ class ContactTicket(models.Model):
                         suggested_category="",
                     )
                     | (models.Q(source="APP") & ~models.Q(suggested_category=""))
+                    | models.Q(source="", content_removed_at__isnull=False)
                 ),
                 name="routing_contact_app_fields",
             ),

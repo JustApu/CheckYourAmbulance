@@ -156,6 +156,18 @@ class DeliveryTests(SimpleTestCase):
         self.assertEqual(outcome, delivery.Outcome(False, False, "", True, False))
 
 
+class RedirectTests(SimpleTestCase):
+    def test_the_intake_request_never_follows_a_redirect(self):
+        # The request carries the intake key and the message; a 3xx must not forward them.
+        handler = delivery._RefuseRedirects()
+        request = delivery.urllib.request.Request(INTAKE_URL, data=b"{}", method="POST")
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code):
+                self.assertIsNone(
+                    handler.redirect_request(request, None, code, "moved", {}, "https://x.test/")
+                )
+
+
 @override_settings(**real_collaborator_settings(), **MAIL)
 class ContactPageTests(TransactionTestCase):
     def setUp(self):
@@ -186,7 +198,7 @@ class ContactPageTests(TransactionTestCase):
 
     def deliver(self, created=True):
         answer = {"status": "accepted", "reference": "CT-XYZ", "created": created}
-        return mock.patch.object(delivery.urllib.request, "urlopen", opener(answer))
+        return mock.patch.object(delivery, "_open", opener(answer))
 
     def test_the_page_shows_the_sender_from_the_session_and_warns_about_patient_data(self):
         html, _data = self.form()
@@ -208,7 +220,7 @@ class ContactPageTests(TransactionTestCase):
             name="Someone Else", email="other@example.test", agency_id="x", roles="ADMINISTRATOR"
         )
         call = opener({"status": "accepted", "reference": "CT-XYZ", "created": True})
-        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+        with mock.patch.object(delivery, "_open", call):
             response = self.client.post(URL, data)
         self.assertEqual((response.status_code, response["Location"]), (302, URL + "?sent=1"))
         sent = json.loads(call.calls[0].data)
@@ -230,7 +242,7 @@ class ContactPageTests(TransactionTestCase):
         _html, data = self.form()
         call = opener({"status": "accepted", "reference": "CT-XYZ", "created": True})
         with (
-            mock.patch.object(delivery.urllib.request, "urlopen", call),
+            mock.patch.object(delivery, "_open", call),
             mock.patch.object(delivery, "send_received_email", return_value=False),
         ):
             self.assertEqual(self.client.post(URL, data).status_code, 302)
@@ -241,7 +253,7 @@ class ContactPageTests(TransactionTestCase):
     def test_a_repeated_message_shows_its_reference_without_new_emails(self):
         _html, data = self.form()
         call = opener({"status": "accepted", "reference": "CT-XYZ", "created": False})
-        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+        with mock.patch.object(delivery, "_open", call):
             self.assertEqual(self.client.post(URL, data).status_code, 302)
         self.assertEqual(mail.outbox, [])
         page = self.client.get(URL + "?sent=1").content.decode()
@@ -251,7 +263,7 @@ class ContactPageTests(TransactionTestCase):
     def test_a_team_email_without_a_ticket_says_no_reference_was_issued(self):
         _html, data = self.form()
         call = opener(error=urllib.error.URLError("synthetic"))
-        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+        with mock.patch.object(delivery, "_open", call):
             self.assertEqual(self.client.post(URL, data).status_code, 302)
         page = self.client.get(URL + "?sent=1").content.decode()
         self.assertIn("a reference number could not be issued", page)
@@ -266,7 +278,7 @@ class ContactPageTests(TransactionTestCase):
             "long message": {"message": "m" * 10001},
         }
         call = opener(error=AssertionError("must not be called"))
-        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+        with mock.patch.object(delivery, "_open", call):
             for name, change in cases.items():
                 with self.subTest(case=name):
                     response = self.client.post(URL, {**data, **change})
@@ -279,7 +291,7 @@ class ContactPageTests(TransactionTestCase):
     def test_a_user_is_limited_per_hour(self):
         _html, data = self.form()
         call = opener({"status": "accepted", "reference": "CT-XYZ", "created": True})
-        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+        with mock.patch.object(delivery, "_open", call):
             codes = [self.client.post(URL, data).status_code for _ in range(3)]
         self.assertEqual(codes, [302, 302, 429])
 
@@ -291,7 +303,7 @@ class ContactPageTests(TransactionTestCase):
             cursor.execute("SELECT COUNT(*) FROM audit_event")
             before = cursor.fetchone()[0]
         call = opener({"status": "accepted", "reference": "CT-XYZ", "created": True})
-        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+        with mock.patch.object(delivery, "_open", call):
             self.client.post(URL, data)
         with connection.cursor() as cursor:
             cursor.execute("SELECT COUNT(*) FROM audit_event")
@@ -306,7 +318,7 @@ class ContactPageTests(TransactionTestCase):
         _html, data = self.form()
         call = opener(error=AssertionError("must not be called"))
         with (
-            mock.patch.object(delivery.urllib.request, "urlopen", call),
+            mock.patch.object(delivery, "_open", call),
             mock.patch("cya.contact.views.current_view_as", return_value=object()),
             mock.patch("cya.contact.views.refuse") as refused,
         ):
@@ -319,7 +331,7 @@ class ContactPageTests(TransactionTestCase):
         _html, data = self.form()
         call = opener(error=urllib.error.URLError("synthetic"))
         with (
-            mock.patch.object(delivery.urllib.request, "urlopen", call),
+            mock.patch.object(delivery, "_open", call),
             override_settings(CYA_CONTACT_TEAM_INBOX=""),
         ):
             response = self.client.post(URL, data)

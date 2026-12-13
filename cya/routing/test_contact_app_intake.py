@@ -137,5 +137,5 @@ class AppIntakeTests(RoutingAuditCleanup, TransactionTestCase):
             ),
             ("", "", "", "", "", ""),
         )
-        # What remains holds no content: the source and the sender's suggestion.
-        self.assertEqual((ticket.source, ticket.suggested_category), ("APP", "BROKEN"))
+        # TEN-16 lists what remains; the source and the sender's suggestion are not on it.
+        self.assertEqual((ticket.source, ticket.suggested_category), ("", ""))

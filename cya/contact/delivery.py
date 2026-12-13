@@ -54,6 +54,17 @@ def intake_payload(message):
     }
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the request carries the intake key and the message."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # urllib then raises HTTPError for the 3xx answer
+
+
+def _open(request, timeout):
+    return urllib.request.build_opener(_RefuseRedirects).open(request, timeout=timeout)
+
+
 def post_to_intake(message, *, opener=None):
     """(stored, created, reference). Any refusal or failure is (False, False, "")."""
     url, key = settings.CYA_CONTACT_INTAKE_URL, settings.CYA_CONTACT_INTAKE_KEY
@@ -66,7 +77,7 @@ def post_to_intake(message, *, opener=None):
         method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
-    opener = opener or urllib.request.urlopen  # looked up per call, so tests can stub it
+    opener = opener or _open  # looked up per call, so tests can stub it
     try:
         with opener(request, timeout=INTAKE_TIMEOUT_SECONDS) as response:
             answer = json.loads(response.read(4096).decode("utf-8"))

@@ -568,6 +568,8 @@ def _remove_content(ticket, how, now):
     ticket.sender_user_id = ""
     ticket.sender_roles = ""
     ticket.subject = ""
+    ticket.source = ""
+    ticket.suggested_category = ""
     ticket.content_removed_at = now
     ticket.content_removed_by = how
 
