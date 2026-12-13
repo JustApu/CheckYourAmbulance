@@ -103,9 +103,18 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
         return photo
 
     def _admin_for_restore(self):
-        client, admin = self.harness.make_administrator("photo-admin-restore")
-        client.get("/")
+        # ChecklistCase already bootstraps the fixture Administrator. Signing in as that
+        # account avoids attempting a second first-Administrator bootstrap for the organization.
+        client, admin = self.harness.sign_in("admin")
         return client, admin, client.cookies["csrftoken"].value
+
+    def _run_agency_job(self, job, *, store_root, **kwargs):
+        organization_id = str(self.user.organization_id)
+        with (
+            override_settings(CYA_PHOTO_STORE_ROOT=store_root),
+            use_agency(organization_id, database_name(organization_id)),
+        ):
+            return job(organization_id, **kwargs)
 
     def _request_purge(self, client, csrf, photo, operation_id, reason):
         return client.post(
@@ -414,7 +423,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 "cya.deficiencies.photo_lifecycle.archive_file",
                 return_value="photos:bucket/prefix/archive.jpg",
             ):
-                report = archive_pending_photos(str(self.user.organization_id))
+                report = self._run_agency_job(archive_pending_photos, store_root=root)
             self.assertEqual(report.archived, 1)
             self.assertEqual(
                 StoredFileEvent.objects.get().event_type,
@@ -453,7 +462,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 ),
                 mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future),
             ):
-                report = archive_pending_photos(str(self.user.organization_id))
+                report = self._run_agency_job(archive_pending_photos, store_root=root)
 
         self.assertEqual((report.errors, report.pending), (1, 1))
         self.assertTrue(report.overdue)
@@ -481,12 +490,10 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 "cya.deficiencies.photo_lifecycle.archive_file",
                 return_value="photos:bucket/prefix/retention.jpg",
             ):
-                archive_report = archive_pending_photos(str(self.user.organization_id))
+                archive_report = self._run_agency_job(archive_pending_photos, store_root=root)
             self.assertEqual(archive_report.archived, 1)
 
-            admin_client, _admin = self.harness.make_administrator("photo-admin-retention")
-            admin_client.get("/")
-            admin_csrf = admin_client.cookies["csrftoken"].value
+            admin_client, _admin, admin_csrf = self._admin_for_restore()
             closure = admin_client.post(
                 f"/api/v1/deficiencies/{self.deficiency_id}/administrator-closures",
                 data=json.dumps(
@@ -507,7 +514,9 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
 
             future = timezone.now() + timedelta(days=31)
             with mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future):
-                report = remove_expired_server_copies(str(self.user.organization_id), now=future)
+                report = self._run_agency_job(
+                    remove_expired_server_copies, store_root=root, now=future
+                )
             self.assertEqual((report.removed, report.errors), (1, 0))
             self.assertEqual(
                 StoredFileEvent.objects.filter(
@@ -538,7 +547,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             with mock.patch(
                 "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
             ):
-                restore_report = restore_open_server_copies(str(self.user.organization_id))
+                restore_report = self._run_agency_job(restore_open_server_copies, store_root=root)
             self.assertEqual((restore_report.restored, restore_report.errors), (1, 0))
             self.assertEqual(len(list(Path(root).rglob("*.jpg"))), 1)
             self.assertEqual(
