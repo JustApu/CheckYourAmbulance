@@ -71,8 +71,12 @@ def scan_upload(fileobj, *, socket_path, timeout=15):
         except (OSError, UnboundLocalError):
             pass
 
-    if response.endswith(": OK"):
+    command, separator, result = response.partition(":")
+    if not separator or command != "stream":
+        raise PhotoScanUnavailable("scanner returned an unknown result")
+    result = result.strip()
+    if result == "OK":
         return
-    if response.endswith(": FOUND"):
+    if result.endswith(" FOUND"):
         raise PhotoFlagged("upload was flagged by the malware scanner")
     raise PhotoScanUnavailable("scanner returned an unknown result")

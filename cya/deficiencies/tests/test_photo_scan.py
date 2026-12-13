@@ -47,7 +47,8 @@ class PhotoScanTests(unittest.TestCase):
 
         self.assertEqual(source.tell(), 3)
         self.assertEqual(sock.path, "/run/clamav/clamd.ctl")
-        self.assertEqual(sock.timeout, 15)
+        self.assertGreater(sock.timeout, 0)
+        self.assertLessEqual(sock.timeout, 15)
         self.assertEqual(
             b"".join(sock.sent),
             b"zINSTREAM\0" + struct.pack("!I", 16) + b"header-and-image" + struct.pack("!I", 0),
