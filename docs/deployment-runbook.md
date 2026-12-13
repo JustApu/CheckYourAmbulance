@@ -1258,15 +1258,15 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   fails the service and triggers DEP-13 alerts; the next timer pass retries. It also alerts when
   the oldest unarchived file reaches 15 minutes, as required by FS-3. The archive operation is
   idempotent. There is no dry-run because it copies data and records a receipt; enable it only
-  after the owner resolves the photo-codec license gate, configures a photo-specific archive
-  credential, and rehearses transfer and read-back on synthetic files. This job does not implement
-  retention deletion, archive purge, or restore.
+  after verifying the owner-approved separate-decoder import boundary, configuring a photo-specific
+  archive credential, and rehearsing transfer and read-back on synthetic files.
+  This job does not implement retention deletion, archive purge, or restore.
 - **Photo decoder sandbox** (PHO-4, issue #343): uploads require the socket-activated
   `cya-photo-decode.socket` and its `cya-photo-decode@.service` template. The worker has a transient
   systemd identity, private network, no environment file, bounded memory/time/concurrency, and
-  cannot read the application secrets or private photo store. Do not enable uploads until the owner
-  resolves the codec license gate and the host rehearsal verifies the sandbox and negative access
-  probes.
+  cannot read the application secrets or private photo store. Do not enable uploads until the
+  decoder import-boundary check passes and the host rehearsal verifies the sandbox and negative
+  access probes.
 - **Photo orphan sweep** (FS-3, issue #343): run
   `manage.py for_agencies --all-agencies -- sweep_deficiency_photo_orphans
   --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-orphan-sweep`). It deletes
@@ -2728,7 +2728,7 @@ synthetic data and release `036d45c`. The installed files are in
 
    The photo archive job (`cya-photo-archive`, every 5 minutes) is not enabled until its photo
    archive remote and dedicated non-delete credential have been configured, the photo codec's
-   license gate has been resolved, and synthetic transfer/read-back has passed. Then install its
+   decoder import-boundary check passes, and synthetic transfer/read-back has passed. Then install its
    service and timer, reload systemd, run one bounded pass and check its counts and service status:
 
    ```sh
