@@ -499,30 +499,30 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
         stored_file_id=OuterRef("target_id"),
         event_type=StoredFileEvent.ARCHIVED,
     )
+    intent_is_confirmed = CommandReceipt.objects.filter(
+        organization_id=organization_id,
+        target_id=OuterRef("target_id"),
+        command_type=ARCHIVE_CLEANUP_COMMAND,
+        response_body__code="PHOTO_LATE_ARCHIVE_CLEANUP_CONFIRMED",
+    )
     upload_intents = (
         CommandReceipt.objects.filter(
             organization_id=organization_id,
             command_type=ARCHIVE_INTENT_COMMAND,
             response_body__code="PHOTO_ARCHIVE_UPLOAD_INTENDED",
         )
-        .annotate(is_purged=Exists(intent_is_purged), is_archived=Exists(intent_is_archived))
-        .filter(is_purged=True, is_archived=False, target_id__isnull=False)
+        .annotate(
+            is_purged=Exists(intent_is_purged),
+            is_archived=Exists(intent_is_archived),
+            is_confirmed=Exists(intent_is_confirmed),
+        )
+        .filter(is_purged=True, is_archived=False, is_confirmed=False, target_id__isnull=False)
         .values_list("target_id", flat=True)
     )
-    confirmed_file_ids = {
-        response.get("stored_file_id")
-        for response in CommandReceipt.objects.filter(
-            organization_id=organization_id,
-            command_type=ARCHIVE_CLEANUP_COMMAND,
-            response_body__code="PHOTO_LATE_ARCHIVE_CLEANUP_CONFIRMED",
-        ).values_list("response_body", flat=True)
-        if isinstance(response, dict) and response.get("stored_file_id")
-    }
     for intent_file_id in upload_intents.iterator(chunk_size=100):
         stored_file_id = str(intent_file_id) if intent_file_id else None
-        if not stored_file_id or stored_file_id in confirmed_file_ids:
-            if not stored_file_id:
-                report.errors += 1
+        if not stored_file_id:
+            report.errors += 1
             continue
         purge_id = (
             RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
