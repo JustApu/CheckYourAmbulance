@@ -21,6 +21,7 @@ from cya.accounts.models import Organization
 from cya.routing import context, names, provisioning, synthetic_copy
 from cya.routing.context import physical_name, use_agency
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+from cya.routing.tests import RoutingAuditCleanup, delete_agency_for_test
 
 HOST = "%"
 NAME = SYNTHETIC_NAME_PREFIX + " (shared test data)"
@@ -98,7 +99,7 @@ class CopyRequestTests(SimpleTestCase):
 
 
 @skipUnless(os.environ.get("CYA_DB_SECURITY_TESTS") == "1", "requires disposable DBA principal")
-class SyntheticCopyTests(TransactionTestCase):
+class SyntheticCopyTests(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", "routing"}
 
     def setUp(self):
@@ -165,7 +166,7 @@ class SyntheticCopyTests(TransactionTestCase):
         return self.sql("SELECT COUNT(*) FROM mysql.user WHERE User = %s", [self.user])[0][0] > 0
 
     def remove_everything(self):
-        Agency.objects.filter(pk=self.agency_id).delete()
+        delete_agency_for_test(self.agency_id)
         self.sql(f"DROP DATABASE IF EXISTS `{self.copy_physical}`")
         self.sql(f"DROP DATABASE IF EXISTS `{self.source}`")
         self.sql("DROP USER IF EXISTS %s@%s", [self.user, HOST])

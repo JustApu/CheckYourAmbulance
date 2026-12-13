@@ -49,7 +49,7 @@ from cya.routing.models import (
 )
 from cya.routing.test_domains import make_admin, make_agency
 from cya.routing.test_offboarding_jobs import DAY, JOB_SETTINGS, REASON, JobEnvironment
-from cya.routing.tests import RoutingAuditCleanup
+from cya.routing.tests import RoutingAuditCleanup, delete_agency_for_test
 from cya.view_as.offboarding import (
     ENDED_TEXT,
     OffboardingAuditMiddleware,
@@ -412,7 +412,7 @@ class ProvisioningScenarioTests(AgencyRequests, RoutingAuditCleanup, Transaction
             cursor.execute(
                 "DROP USER IF EXISTS %s@%s", [provisioning.runtime_username(agency_id), self.host]
             )
-        Agency.objects.using(ROUTING_ALIAS).filter(pk=agency_id).delete()
+        delete_agency_for_test(agency_id)
 
     def run_job(self):
         return provisioning_job.run(runtime_host=self.host, service_user=self.service_user)

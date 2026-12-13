@@ -455,6 +455,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             time_zone="America/New_York",
             admin_email="admin@agency.example",
             synthetic=True,
+            modules=["vehicle_checks"],
         )
         provisioning_job.approve(row.pk, label="Ops: test")
         provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host="localhost")

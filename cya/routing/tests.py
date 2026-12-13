@@ -354,6 +354,14 @@ def truncate_routing_audit():
             cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
 
 
+def delete_agency_for_test(agency_id):
+    """Remove an agency a test provisioned. Its setup recorded module subscriptions with routing
+    audit events (SPEC TEN-7, issue #541), which protect the row and refuse a DELETE, so the
+    append-only routing tables are emptied first, as at the end of every such test."""
+    truncate_routing_audit()
+    Agency.objects.using("routing").filter(pk=agency_id).delete()
+
+
 def subscribe_for_test(*agency_ids, module=MODULE_VEHICLE_CHECKS):
     """Give agencies made directly in a test a module, as the 16.0.0 migration does for an
     agency that already exists (SPEC TEN-7, issue #541). Without one, every route, action and
