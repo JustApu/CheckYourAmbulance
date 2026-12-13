@@ -207,9 +207,13 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                         "cya.deficiencies.photo_lifecycle.run_command",
                         side_effect=DatabaseError("synthetic restore receipt failure"),
                     ),
-                    mock.patch("cya.deficiencies.photo_lifecycle.write_file", wraps=write_file) as write,
+                    mock.patch(
+                        "cya.deficiencies.photo_lifecycle.write_file", wraps=write_file
+                    ) as write,
                 ):
-                    outcome = _restore_one(str(self.user.organization_id), str(photo.stored_file_id))
+                    outcome = _restore_one(
+                        str(self.user.organization_id), str(photo.stored_file_id)
+                    )
 
                 self.assertEqual(outcome, "error")
                 write.assert_not_called()
@@ -218,6 +222,28 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 from cya.deficiencies.management.commands.sweep_deficiency_photo_orphans import (
                     Command as SweepCommand,
                 )
+                from cya.deficiencies.photo_lifecycle import cleanup_purged_server_copies
+                from cya.deficiencies.photo_purge import (
+                    acknowledge_agency_purges,
+                    export_agency_purges,
+                    record_spooled_purges,
+                )
+                from cya.routing.context import ROUTING_ALIAS
+                from cya.routing.models import Agency
+                from cya.routing.names import database_name
+
+                Agency.objects.using(ROUTING_ALIAS).create(
+                    id=self.user.organization_id,
+                    name="Synthetic photo purge agency",
+                    database_name=database_name(str(self.user.organization_id)),
+                )
+                organization_id = str(self.user.organization_id)
+                export_agency_purges(organization_id, limit=10)
+                record_report = record_spooled_purges(limit=10)
+                self.assertEqual((record_report.recorded, record_report.errors), (1, 0))
+                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10), 1)
+                cleanup_report = cleanup_purged_server_copies(organization_id, limit=10)
+                self.assertEqual(cleanup_report.removed, 1)
 
                 write_file(
                     store_root,

@@ -8,6 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from cya.deficiencies.models import StoredFile, StoredFileEvent
+from cya.deficiencies.photo_lifecycle import PURGE_CLEANUP_COMMAND
 from cya.deficiencies.photo_store import PhotoStoreError, sweep_orphan_files
 from cya.routing.context import use_agency
 from cya.routing.names import database_name
@@ -33,17 +34,27 @@ class Command(BaseCommand):
                 known_ids = StoredFile.objects.filter(organization_id=organization_id).values_list(
                     "id", flat=True
                 )
-                purged_ids = StoredFileEvent.objects.filter(
-                    organization_id=organization_id,
-                    event_type=StoredFileEvent.PURGED,
-                ).values_list("stored_file_id", flat=True)
+                purged_ids = set(
+                    StoredFileEvent.objects.filter(
+                        organization_id=organization_id,
+                        event_type=StoredFileEvent.PURGED,
+                    ).values_list("stored_file_id", flat=True)
+                )
+                cleanup_ids = set(
+                    StoredFileEvent.objects.filter(
+                        organization_id=organization_id,
+                        event_type=StoredFileEvent.SERVER_COPY_REMOVED,
+                        command__command_type=PURGE_CLEANUP_COMMAND,
+                    ).values_list("stored_file_id", flat=True)
+                )
+                purge_cleanup_ids = purged_ids & cleanup_ids
                 report = sweep_orphan_files(
                     settings.CYA_PHOTO_STORE_ROOT,
                     organization_id,
                     known_ids,
                     older_than=timezone.now() - timedelta(hours=1),
                     limit=options["limit"],
-                    purged_file_ids=purged_ids,
+                    purge_cleanup_file_ids=purge_cleanup_ids,
                 )
         except (PhotoStoreError, ValueError) as exc:
             raise CommandError("photo orphan sweep failed safely") from exc

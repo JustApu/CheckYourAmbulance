@@ -164,14 +164,14 @@ def delete_file(root, organization_id, file_identifier):
 
 
 def sweep_orphan_files(
-    root, organization_id, known_file_ids, *, older_than, limit=100, purged_file_ids=()
+    root, organization_id, known_file_ids, *, older_than, limit=100, purge_cleanup_file_ids=()
 ):
-    """Delete bounded old orphans and any server copies whose metadata records a purge."""
+    """Delete old orphans and files with a recorded, acknowledged purge cleanup."""
     if not 1 <= limit <= 1000:
         raise ValueError("orphan sweep limit must be from 1 through 1000")
     directory = _agency_directory(root, organization_id)
     known = {_identifier(value) for value in known_file_ids}
-    purged = {_identifier(value) for value in purged_file_ids}
+    purge_cleanup = {_identifier(value) for value in purge_cleanup_file_ids}
     cutoff = older_than.timestamp() if hasattr(older_than, "timestamp") else float(older_than)
     orphaned_removed = 0
     purged_removed = 0
@@ -182,19 +182,19 @@ def sweep_orphan_files(
             if match is None:
                 continue
             file_id = match.group(1)
-            is_purged = file_id in purged
-            if file_id in known and not is_purged:
+            is_purge_cleanup = file_id in purge_cleanup
+            if file_id in known and not is_purge_cleanup:
                 continue
             info = entry.lstat()
             if not stat.S_ISREG(info.st_mode):
                 raise PhotoStoreError("photo cleanup candidate is not a regular file")
-            if not is_purged and info.st_mtime > cutoff:
+            if not is_purge_cleanup and info.st_mtime > cutoff:
                 continue
             if inspected >= limit:
                 break
             inspected += 1
             delete_file(root, organization_id, str(uuid.UUID(hex=file_id)))
-            if is_purged:
+            if is_purge_cleanup:
                 purged_removed += 1
             else:
                 orphaned_removed += 1

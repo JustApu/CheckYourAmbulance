@@ -1272,8 +1272,10 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-orphan-sweep`). It deletes
   at most 100 UUID-named files per agency per pass. Files with no stored-file record are removed
   only when their modification time is at least one hour old; the grace avoids racing the upload's
-  file-write/database-commit window. Files whose stored-file event history contains `PURGED` are
-  eligible immediately, so a restore interrupted around a purge converges to physical deletion.
+  file-write/database-commit window. Files with a `PURGED` event and a `SERVER_COPY_REMOVED` event
+  from the acknowledged purge-cleanup command are eligible immediately. This is a recovery path
+  for a file left behind after the routing delivery and physical deletion were recorded; it does
+  not remove a local copy before purge delivery is acknowledged.
   A pass reports orphan and purged-file counts separately, then exits nonzero if either count is
   nonzero so operators investigate; subsequent passes retry remaining work.
 - **Photo server-copy retention** (FS-4, issue #343): run

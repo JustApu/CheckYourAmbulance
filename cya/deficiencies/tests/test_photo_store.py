@@ -102,13 +102,17 @@ class PhotoStoreTests(unittest.TestCase):
             ORGANIZATION_ID,
             [FILE_ID],
             older_than=time.time(),
-            purged_file_ids=[FILE_ID],
+            purge_cleanup_file_ids=[FILE_ID],
         )
 
         self.assertEqual(report.orphaned_removed, 0)
         self.assertEqual(report.purged_removed, 1)
         self.assertFalse(
-            (self.root / ORGANIZATION_ID.replace("-", "") / f"{FILE_ID.replace('-', '')}.jpg").exists()
+            (
+                self.root
+                / ORGANIZATION_ID.replace("-", "")
+                / f"{FILE_ID.replace('-', '')}.jpg"
+            ).exists()
         )
 
     def test_orphan_sweep_bounds_deletion_and_validates_limit(self):
