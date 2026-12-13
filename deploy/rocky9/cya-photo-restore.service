@@ -1,0 +1,24 @@
+[Unit]
+Description=Check Your Ambulance: restore server photos for active deficiencies (runtime role)
+After=mariadb.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/srv/cya/current/cya/deficiencies/management/commands/restore_open_deficiency_photo_copies.py
+
+[Service]
+# Each agency is fenced and locked by for_agencies. The worker reads verified archive copies and
+# writes only the private photo store; archive and audit metadata stay in their respective systems.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=15min
+RuntimeMaxSec=14min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=-/var/lib/cya/photo-store
+ReadOnlyPaths=/etc/check-your-ambulance/photos/rclone.conf
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies --organization-id {agency} --limit 100

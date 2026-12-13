@@ -631,6 +631,36 @@
         "Supply Officer": "deny",
         "Administrator": "allow"
       }
+    },
+    {
+      "id": "PERM-63",
+      "action": "add_deficiency_photo",
+      "by_role": {
+        "Crew": "allow",
+        "Supervisor": "allow",
+        "Supply Officer": "allow",
+        "Administrator": "allow"
+      }
+    },
+    {
+      "id": "PERM-64",
+      "action": "remove_deficiency_photo",
+      "by_role": {
+        "Crew": "allow",
+        "Supervisor": "allow",
+        "Supply Officer": "allow",
+        "Administrator": "allow"
+      }
+    },
+    {
+      "id": "PERM-65",
+      "action": "purge_deficiency_photo",
+      "by_role": {
+        "Crew": "deny",
+        "Supervisor": "deny",
+        "Supply Officer": "deny",
+        "Administrator": "allow"
+      }
     }
   ]
 }

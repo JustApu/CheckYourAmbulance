@@ -1,0 +1,527 @@
+"""Crash-safe, single-database stages for deficiency photo purge delivery."""
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone as datetime_timezone
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from cya.deficiencies.models import PhotoPurgeDelivery, PhotoPurgeOutbox
+from cya.deficiencies.photo_purge_spool import (
+    pending_purges,
+    pending_records,
+    read_record,
+    remove_record,
+    write_record,
+)
+from cya.routing.audit import RoutingActor, record_change
+from cya.routing.context import ROUTING_ALIAS
+from cya.routing.models import Agency, RoutingPhotoPurge
+from tools.command_identity import worker_operation_id
+
+
+PURGE_ALERT_AFTER = timedelta(minutes=10)
+
+
+@dataclass
+class PhotoPurgeExportReport:
+    exported: int = 0
+    pending: int = 0
+    oldest_pending_at: datetime | None = None
+    overdue: bool = False
+
+
+def export_agency_purges(organization_id, *, limit=100):
+    """Copy agency outbox intents into the fsynced spool; touches only the selected agency DB."""
+    if not 1 <= limit <= 1000:
+        raise ValueError("purge export page limit must be from 1 through 1000")
+    rows = PhotoPurgeOutbox.objects.filter(organization_id=organization_id).exclude(
+        pk__in=PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
+        .values("outbox_id")
+    ).order_by("recorded_at", "pk")
+    report = PhotoPurgeExportReport()
+    for row in rows.iterator(chunk_size=100):
+        if report.exported >= limit:
+            break
+        write_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", organization_id,
+            str(row.operation_id), {
+                "organization_id": str(row.organization_id), "outbox_id": str(row.pk),
+                "stored_file_id": str(row.stored_file_id), "photo_id": str(row.photo_id),
+                "operation_id": str(row.operation_id), "reason": row.reason,
+                "actor_user_id": str(row.actor_user_id),
+                "actor_roles_at_time": row.actor_roles_at_time,
+                "recorded_at": row.recorded_at.astimezone(datetime_timezone.utc).isoformat(),
+            })
+        report.exported += 1
+    pending = PhotoPurgeOutbox.objects.filter(organization_id=organization_id).exclude(
+        pk__in=PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
+        .values("outbox_id")
+    )
+    report.pending = pending.count()
+    report.oldest_pending_at = pending.order_by("recorded_at").values_list(
+        "recorded_at", flat=True
+    ).first()
+    report.overdue = bool(
+        report.oldest_pending_at
+        and report.oldest_pending_at <= timezone.now() - PURGE_ALERT_AFTER
+    )
+    return report
+
+
+def record_spooled_purges(*, limit=100):
+    """Record purge markers in routing DB only; successful rows become durable ack spool files."""
+    recorded = 0
+    for agency_id, operation_id, _path in pending_purges(
+        settings.CYA_PHOTO_PURGE_SPOOL_ROOT, limit=limit
+    ):
+        payload = read_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", agency_id, operation_id
+        )
+        expected = {
+            "organization_id", "outbox_id", "stored_file_id", "photo_id", "operation_id",
+            "reason", "actor_user_id", "actor_roles_at_time", "recorded_at",
+        }
+        if (
+            set(payload) != expected
+            or payload["organization_id"] != agency_id
+            or payload["operation_id"] != operation_id
+        ):
+            raise ValueError("purge spool record has invalid fields")
+        timestamp = datetime.fromisoformat(payload["recorded_at"])
+        if timezone.is_naive(timestamp):
+            raise ValueError("purge spool timestamp must include a timezone")
+        timestamp = timestamp.astimezone(datetime_timezone.utc)
+        job_key = json.dumps([operation_id, payload["stored_file_id"]], separators=(",", ":"))
+        audit_operation = str(worker_operation_id(
+            agency_id, "worker.photo_purge_record", "DEFICIENCY_PHOTO_PURGE", job_key
+        ))
+        with transaction.atomic(using=ROUTING_ALIAS):
+            agency = Agency.objects.using(ROUTING_ALIAS).get(pk=agency_id)
+            existing = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
+                agency_id=agency_id, operation_id=operation_id
+            ).first()
+            values = {
+                "file_identifier": payload["stored_file_id"], "photo_id": payload["photo_id"],
+                "reason": payload["reason"],
+            }
+            if existing is not None:
+                if any(getattr(existing, key) != value for key, value in values.items()):
+                    raise ValueError("routing purge marker conflicts with spool record")
+                event = existing.audit_event
+                if (event.operation_id != audit_operation or event.actor_kind != "AGENCY_USER"
+                        or event.actor_id != payload["actor_user_id"]
+                        or event.target_type != "stored_file"
+                        or event.target_id != payload["stored_file_id"]
+                        or event.action != "DEFICIENCY_PHOTO_PURGE"
+                        or event.agency_id != agency_id
+                        or event.recorded_at != existing.recorded_at
+                        or event.outcome != "SUCCEEDED"
+                        or event.new_snapshot != {
+                            "photo_id": payload["photo_id"], "operation_id": operation_id,
+                            "reason": payload["reason"], "actor_user_id": payload["actor_user_id"],
+                            "actor_roles_at_time": payload["actor_roles_at_time"],
+                            "requested_at": payload["recorded_at"],
+                        }):
+                    raise ValueError("routing purge marker audit event is inconsistent")
+            else:
+                def apply(event):
+                    marker = RoutingPhotoPurge(
+                        agency=agency, file_identifier=payload["stored_file_id"],
+                        photo_id=payload["photo_id"], operation_id=operation_id,
+                        reason=payload["reason"], recorded_at=event.recorded_at,
+                        audit_event=event,
+                    )
+                    marker.save(using=ROUTING_ALIAS)
+                result = record_change(
+                    operation_id=audit_operation, actor=RoutingActor.agency_user(
+                        payload["actor_user_id"], "photo purge requester"
+                    ), action="DEFICIENCY_PHOTO_PURGE",
+                    target=("stored_file", payload["stored_file_id"]), prior=None,
+                    new={"photo_id": payload["photo_id"], "operation_id": operation_id,
+                         "reason": payload["reason"], "actor_user_id": payload["actor_user_id"],
+                         "actor_roles_at_time": payload["actor_roles_at_time"],
+                         "requested_at": payload["recorded_at"]}, agency=agency_id, apply=apply,
+                    recorded_at=timezone.now(), apply_event=True,
+                )
+                marker = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
+                    agency_id=agency_id, operation_id=operation_id
+                ).first()
+                if marker is None or marker.audit_event_id != result.event.pk:
+                    raise ValueError("routing audit was recorded without its purge marker")
+            ack = {**payload, "routing_operation_id": audit_operation}
+        write_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id, ack)
+        remove_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", agency_id, operation_id)
+        recorded += 1
+    return recorded
+
+
+def acknowledge_agency_purges(organization_id, *, limit=100):
+    """Record routing delivery in the selected agency DB, then remove the ack spool entry."""
+    count = 0
+    for agency_id, operation_id, _path in _pending_acks(organization_id, limit):
+        payload = read_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id)
+        expected = {
+            "organization_id", "outbox_id", "stored_file_id", "photo_id", "operation_id",
+            "reason", "actor_user_id", "actor_roles_at_time", "recorded_at",
+            "routing_operation_id",
+        }
+        if set(payload) != expected:
+            raise ValueError("purge acknowledgment has invalid fields")
+        try:
+            ack_recorded_at = datetime.fromisoformat(payload["recorded_at"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("purge acknowledgment has invalid recorded_at") from exc
+        if timezone.is_naive(ack_recorded_at):
+            raise ValueError("purge acknowledgment timestamp must include a timezone")
+        outbox = PhotoPurgeOutbox.objects.get(
+            organization_id=organization_id, operation_id=operation_id, pk=payload["outbox_id"]
+        )
+        if (
+            payload.get("organization_id") != str(organization_id)
+            or payload.get("operation_id") != str(outbox.operation_id)
+            or payload.get("stored_file_id") != str(outbox.stored_file_id)
+            or payload.get("photo_id") != str(outbox.photo_id)
+            or payload.get("reason") != outbox.reason
+            or payload.get("actor_user_id") != str(outbox.actor_user_id)
+            or payload.get("actor_roles_at_time") != outbox.actor_roles_at_time
+            or ack_recorded_at != outbox.recorded_at
+        ):
+            raise ValueError("purge acknowledgment does not match the agency outbox")
+        PhotoPurgeDelivery.objects.get_or_create(
+            organization_id=organization_id, outbox=outbox,
+            defaults={"command_id": outbox.command_id, "recorded_at": outbox.recorded_at,
+                      "actor_user_id": outbox.actor_user_id,
+                      "actor_roles_at_time": outbox.actor_roles_at_time},
+        )
+        remove_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id)
+        count += 1
+    return count
+
+
+def _pending_acks(organization_id, limit):
+    return pending_records(
+        settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", str(organization_id), limit=limit
+    )
+
+
+def export_routing_photo_purges_for_restore(agency_id, *, limit=10000):
+    """Export routing markers to durable spool; this command never connects to an agency DB."""
+    if not 1 <= limit <= 10000:
+        raise ValueError("restore purge export limit must be from 1 through 10000")
+    markers = (
+        RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
+        .filter(agency_id=agency_id)
+        .select_related("audit_event")
+        .order_by("recorded_at", "pk")[:limit]
+    )
+    count = 0
+    for marker in markers:
+        event = marker.audit_event
+        snapshot = event.new_snapshot
+        if not isinstance(snapshot, dict):
+            raise ValueError("routing purge audit snapshot is malformed")
+        original = {
+            "photo_id": str(marker.photo_id),
+            "operation_id": str(marker.operation_id),
+            "reason": marker.reason,
+            "actor_user_id": str(event.actor_id),
+        }
+        requested_at = snapshot.get("requested_at")
+        roles = snapshot.get("actor_roles_at_time")
+        if (
+            event.action != "DEFICIENCY_PHOTO_PURGE"
+            or event.agency_id != str(agency_id)
+            or event.actor_kind != "AGENCY_USER"
+            or event.target_type != "stored_file"
+            or event.target_id != str(marker.file_identifier)
+            or any(snapshot.get(key) != value for key, value in original.items())
+            or not isinstance(requested_at, str)
+            or not isinstance(roles, list)
+            or any(not isinstance(role, str) for role in roles)
+        ):
+            raise ValueError("routing purge marker is inconsistent with its audit event")
+        write_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            "restore-purges",
+            agency_id,
+            str(marker.operation_id),
+            {
+                "organization_id": str(agency_id),
+                "source_operation_id": str(marker.operation_id),
+                "stored_file_id": str(marker.file_identifier),
+                "photo_id": str(marker.photo_id),
+                "reason": marker.reason,
+                "request_actor_id": str(event.actor_id),
+                "actor_roles_at_time": roles,
+                "recorded_at": requested_at,
+            },
+        )
+        count += 1
+    return count
+
+
+def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
+    """Apply routing-exported purge markers in the fenced agency DB before users return."""
+    if not 1 <= limit <= 10000:
+        raise ValueError("restore purge apply limit must be from 1 through 10000")
+    from uuid import uuid4
+
+    from cya.accounts.models import Organization
+    from cya.authorization.persistence import digest
+    from cya.core.audit_commands import Actor, Plan, run_command
+    from cya.deficiencies.models import (
+        DeficiencyLock,
+        DeficiencyPhoto,
+        DeficiencyPhotoEvent,
+        StoredFile,
+        StoredFileEvent,
+    )
+    from cya.deficiencies.photo_lifecycle import _remove_purged_server_copy
+    from cya.deficiencies.photo_store import PhotoStoreError
+    from cya.routing.schema import FENCE_MANUAL, fence_holder
+
+    maintenance, holder = fence_holder(organization_id)
+    if not maintenance or holder != FENCE_MANUAL:
+        raise ValueError("agency must remain under the operator restore fence")
+    applied = 0
+    entries = pending_records(
+        settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+        "restore-purges",
+        str(organization_id),
+        limit=limit,
+    )
+    for agency_id, source_operation_id, _path in entries:
+        payload = read_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            "restore-purges",
+            agency_id,
+            source_operation_id,
+        )
+        expected = {
+            "organization_id", "source_operation_id", "stored_file_id", "photo_id",
+            "reason", "request_actor_id", "actor_roles_at_time", "recorded_at",
+        }
+        if (
+            set(payload) != expected
+            or payload["organization_id"] != str(organization_id)
+            or payload["source_operation_id"] != source_operation_id
+            or not isinstance(payload["actor_roles_at_time"], list)
+            or any(not isinstance(role, str) for role in payload["actor_roles_at_time"])
+        ):
+            raise ValueError("restore purge spool record has invalid fields")
+        try:
+            recorded_at = datetime.fromisoformat(payload["recorded_at"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("restore purge spool timestamp is invalid") from exc
+        if timezone.is_naive(recorded_at):
+            raise ValueError("restore purge spool timestamp must include a timezone")
+        job_key = json.dumps(
+            [source_operation_id, payload["photo_id"], payload["stored_file_id"]],
+            separators=(",", ":"),
+        )
+        replay_operation_id = str(
+            worker_operation_id(
+                str(organization_id),
+                "worker.photo_purge_restore",
+                "DEFICIENCY_PHOTO_PURGE",
+                job_key,
+            )
+        )
+        outbox = PhotoPurgeOutbox.objects.filter(
+            organization_id=organization_id,
+            source_operation_id=source_operation_id,
+        ).first()
+        if outbox is None:
+            outbox = PhotoPurgeOutbox.objects.filter(
+                organization_id=organization_id,
+                operation_id=source_operation_id,
+            ).first()
+        if outbox is not None:
+            if (
+                str(outbox.photo_id) != payload["photo_id"]
+                or str(outbox.stored_file_id) != payload["stored_file_id"]
+                or str(outbox.request_actor_id) != payload["request_actor_id"]
+                or outbox.reason != payload["reason"]
+                or (
+                    outbox.source_operation_id is None
+                    and outbox.actor_roles_at_time != payload["actor_roles_at_time"]
+                )
+                or (
+                    outbox.source_operation_id is not None
+                    and str(outbox.source_operation_id) != source_operation_id
+                )
+                or outbox.recorded_at != recorded_at
+            ):
+                raise ValueError("agency purge replay conflicts with its local outbox")
+            if not DeficiencyPhotoEvent.objects.filter(
+                organization_id=organization_id,
+                photo_id=outbox.photo_id,
+                event_type=DeficiencyPhotoEvent.PURGE,
+                operation_id=outbox.operation_id,
+                command_id=outbox.command_id,
+                recorded_at=outbox.recorded_at,
+                actor_user_id=outbox.actor_user_id,
+                actor_roles_at_time=outbox.actor_roles_at_time,
+            ).exists():
+                raise ValueError("agency purge outbox has no matching purge event")
+            if not PhotoPurgeDelivery.objects.filter(outbox=outbox).exists():
+                PhotoPurgeDelivery.objects.create(
+                    organization_id=organization_id,
+                    outbox=outbox,
+                    command=outbox.command,
+                    recorded_at=outbox.recorded_at,
+                    actor_user=outbox.actor_user,
+                    actor_roles_at_time=outbox.actor_roles_at_time,
+                )
+        else:
+            photo = DeficiencyPhoto.objects.filter(
+                organization_id=organization_id,
+                pk=payload["photo_id"],
+                stored_file_id=payload["stored_file_id"],
+            ).first()
+            if photo is None:
+                raise PhotoStoreError("restore purge references missing photo metadata")
+            if not DeficiencyPhotoEvent.objects.filter(
+                organization_id=organization_id,
+                photo_id=photo.pk,
+                event_type=DeficiencyPhotoEvent.REMOVE,
+            ).exists():
+                raise PhotoStoreError("restore purge references a photo without a removal")
+
+            def authorize(org):
+                org = Organization.objects.select_for_update().get(pk=org.pk)
+                if org.active is not True:
+                    raise PhotoStoreError("organization is inactive")
+                return Actor(
+                    service_identity="worker.photo_purge_restore",
+                    job_key=job_key,
+                )
+
+            def prepare(actor):
+                lock = DeficiencyLock.objects.select_for_update().filter(
+                    organization_id=organization_id,
+                    deficiency_id=photo.deficiency_id,
+                ).first()
+                if lock is None:
+                    raise PhotoStoreError("deficiency lock is missing")
+                if DeficiencyPhotoEvent.objects.filter(
+                    organization_id=organization_id,
+                    photo_id=photo.pk,
+                    event_type=DeficiencyPhotoEvent.PURGE,
+                ).exists():
+                    raise PhotoStoreError("purge event exists without its replay outbox")
+                stored_file = StoredFile.objects.select_for_update().get(
+                    organization_id=organization_id, pk=photo.stored_file_id
+                )
+                photo_sequence = (
+                    DeficiencyPhotoEvent.objects.filter(
+                        organization_id=organization_id, photo_id=photo.pk
+                    ).order_by("-sequence").values_list("sequence", flat=True).first()
+                    or 0
+                ) + 1
+                file_sequence = (
+                    StoredFileEvent.objects.filter(
+                        organization_id=organization_id,
+                        stored_file_id=stored_file.pk,
+                    ).order_by("-sequence").values_list("sequence", flat=True).first()
+                    or 0
+                ) + 1
+                holder = {}
+
+                def apply(receipt, current):
+                    event = DeficiencyPhotoEvent.objects.create(
+                        organization_id=organization_id,
+                        photo=photo,
+                        operation_id=replay_operation_id,
+                        sequence=photo_sequence,
+                        event_type=DeficiencyPhotoEvent.PURGE,
+                        reason=payload["reason"],
+                        command=receipt,
+                        recorded_at=recorded_at,
+                        actor_user=current.user,
+                        actor_roles_at_time=list(current.roles),
+                    )
+                    StoredFileEvent.objects.create(
+                        organization_id=organization_id,
+                        stored_file=stored_file,
+                        command=receipt,
+                        operation_id=replay_operation_id,
+                        sequence=file_sequence,
+                        event_type=StoredFileEvent.PURGED,
+                        recorded_at=recorded_at,
+                        actor_user=current.user,
+                        actor_roles_at_time=list(current.roles),
+                    )
+                    holder["outbox"] = PhotoPurgeOutbox.objects.create(
+                        organization_id=organization_id,
+                        photo=photo,
+                        stored_file=stored_file,
+                        operation_id=replay_operation_id,
+                        request_actor_id=payload["request_actor_id"],
+                        source_operation_id=source_operation_id,
+                        reason=payload["reason"],
+                        command=receipt,
+                        recorded_at=recorded_at,
+                        actor_user=current.user,
+                        actor_roles_at_time=list(current.roles),
+                    )
+                    PhotoPurgeDelivery.objects.create(
+                        organization_id=organization_id,
+                        outbox=holder["outbox"],
+                        command=receipt,
+                        recorded_at=recorded_at,
+                        actor_user=current.user,
+                        actor_roles_at_time=list(current.roles),
+                    )
+
+                return Plan(
+                    response_body={"code": "PHOTO_PURGE_RESTORED", "photo_id": str(photo.pk)},
+                    apply=apply,
+                    response_status=200,
+                    target_type="STORED_FILE",
+                    target_id=str(stored_file.pk),
+                    new_snapshot={
+                        "schema_version": 1,
+                        "values": {
+                            "photo_id": str(photo.pk),
+                            "source_operation_id": source_operation_id,
+                            "purge_state": "RECORDED",
+                        },
+                    },
+                    recorded_at=recorded_at,
+                )
+
+            run_command(
+                organization_id=str(organization_id),
+                operation_id=replay_operation_id,
+                command_type="DEFICIENCY_PHOTO_PURGE",
+                request_digest=digest(
+                    {
+                        "source_operation_id": source_operation_id,
+                        "photo_id": payload["photo_id"],
+                        "stored_file_id": payload["stored_file_id"],
+                        "reason": payload["reason"],
+                    }
+                ),
+                correlation_id=str(uuid4()),
+                request_attempt_id=str(uuid4()),
+                authorize=authorize,
+                prepare=prepare,
+            )
+            outbox = PhotoPurgeOutbox.objects.get(
+                organization_id=organization_id,
+                source_operation_id=source_operation_id,
+            )
+        result = _remove_purged_server_copy(organization_id, outbox)
+        if result not in {"removed", "already"}:
+            raise PhotoStoreError("restore purge local file cleanup failed")
+        remove_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            "restore-purges",
+            agency_id,
+            source_operation_id,
+        )
+        applied += 1
+    return applied

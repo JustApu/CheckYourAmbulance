@@ -1,0 +1,14 @@
+[Unit]
+Description=Check Your Ambulance isolated photo decoder socket
+
+[Socket]
+ListenStream=/run/cya-photo-decode.sock
+SocketUser=root
+SocketGroup=cya
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

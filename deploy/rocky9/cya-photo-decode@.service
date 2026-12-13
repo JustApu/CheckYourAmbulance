@@ -1,0 +1,43 @@
+[Unit]
+Description=Check Your Ambulance isolated photo decoder for connection %I
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/srv/cya/current
+ExecStart=/srv/cya/current/local/venv/bin/python -I /srv/cya/current/cya/deficiencies/photo_codec_worker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=20
+MemoryMax=768M
+MemorySwapMax=0
+TasksMax=4
+CPUQuota=100%
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug
+MemoryDenyWriteExecute=yes
+InaccessiblePaths=-/etc/check-your-ambulance -/run/cya -/run/mysqld -/run/valkey -/var/lib/cya/photo-store

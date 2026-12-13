@@ -10,6 +10,7 @@ from cya.authorization import views as authorization
 from cya.checks import api as check_api
 from cya.conditions import api as condition_api
 from cya.deficiencies import api as deficiency_api
+from cya.deficiencies import photos_api as deficiency_photos_api
 from cya.deficiencies import configuration_api as deficiency_configuration_api
 from cya.deficiencies import configuration_views as deficiency_configuration_views
 from cya.inspections import api as inspection_api
@@ -377,6 +378,26 @@ urlpatterns = [
     ),
     path("api/v1/fleet-readiness", readiness_views.api, name="api-fleet-readiness"),
     path("api/v1/deficiencies", deficiency_api.deficiencies, name="api-deficiencies"),
+    path(
+        "api/v1/deficiencies/<str:deficiency_id>/photos",
+        deficiency_photos_api.photos,
+        name="api-deficiency-photos",
+    ),
+    path(
+        "api/v1/deficiencies/<str:deficiency_id>/photos/<str:photo_id>/image",
+        deficiency_photos_api.photo_image,
+        name="api-deficiency-photo-image",
+    ),
+    path(
+        "api/v1/deficiencies/<str:deficiency_id>/photos/<str:photo_id>/removals",
+        deficiency_photos_api.photo_removals,
+        name="api-deficiency-photo-removals",
+    ),
+    path(
+        "api/v1/deficiencies/<str:deficiency_id>/photos/<str:photo_id>/purges",
+        deficiency_photos_api.photo_purges,
+        name="api-deficiency-photo-purges",
+    ),
     path(
         "api/v1/deficiency-configuration",
         deficiency_configuration_api.configuration_history,

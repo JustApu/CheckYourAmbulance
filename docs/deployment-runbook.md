@@ -1242,6 +1242,70 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   oldest row's age. Other agencies are still delivered in that run. A long fence (a restore, say)
   therefore alerts once it passes the threshold. `--dry-run` reports pending rows by agency and
   writes nothing.
+- **Deficiency photo archive** (PHO-8, issue #343): run
+  `manage.py for_agencies --all-agencies -- archive_deficiency_photos
+  --organization-id {agency} --limit 25` every 5 minutes (`cya-photo-archive`). The wrapper
+  selects one agency database at a time and observes its maintenance fence and lock; each agency
+  gets at most 25 files per pass. The service reads the private server photo store and a dedicated
+  rclone config, and writes immutable objects to the configured archive plus append-only lifecycle
+  receipts. The archive credential must not permit object deletion. A transfer or receipt failure
+  fails the service and triggers DEP-13 alerts; the next timer pass retries. It also alerts when
+  the oldest unarchived file reaches 15 minutes, as required by FS-3. The archive operation is
+  idempotent. There is no dry-run because it copies data and records a receipt; enable it only
+  after the owner resolves the photo-codec license gate, configures a photo-specific archive
+  credential, and rehearses transfer and read-back on synthetic files. This job does not implement
+  retention deletion, archive purge, or restore.
+- **Photo decoder sandbox** (PHO-4, issue #343): uploads require the socket-activated
+  `cya-photo-decode.socket` and its `cya-photo-decode@.service` template. The worker has a transient
+  systemd identity, private network, no environment file, bounded memory/time/concurrency, and
+  cannot read the application secrets or private photo store. Do not enable uploads until the owner
+  resolves the codec license gate and the host rehearsal verifies the sandbox and negative access
+  probes.
+- **Photo orphan sweep** (FS-3, issue #343): run
+  `manage.py for_agencies --all-agencies -- sweep_deficiency_photo_orphans
+  --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-orphan-sweep`). It deletes
+  at most 100 UUID-named files per agency per pass only when no stored-file record refers to them
+  and their modification time is at least one hour old. The one-hour grace avoids racing the
+  upload's file-write/database-commit window. A pass reports and removes the orphans, then exits
+  nonzero to alert operators to investigate why the database commit failed; subsequent passes
+  retry remaining work. It never removes a file that has metadata.
+- **Photo server-copy retention** (FS-4, issue #343): run
+  `manage.py for_agencies --all-agencies -- prune_closed_deficiency_photo_copies
+  --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-retention`). It removes at most 100
+  server copies per agency per pass only when the deficiency has remained closed for 30 days and
+  an archive lifecycle event confirms the off-host copy. Deletion and its `SERVER_COPY_REMOVED`
+  event are tied to an audited worker receipt while the deficiency lock is held, so a concurrent
+  reopen cannot race the removal. Missing archive confirmation or a failed unlink leaves the
+  event absent and retries on the next run. The service can write only the private photo store.
+- **Photo server-copy restoration** (FS-4, issue #343): run
+  `manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies
+  --organization-id {agency} --limit 100` every 5 minutes (`cya-photo-restore`). For active
+  deficiencies whose latest copy event is `SERVER_COPY_REMOVED`, it fetches from the archive,
+  checks the SHA-256 and JPEG envelope, writes the private file, then appends
+  `SERVER_COPY_RESTORED`. Each pass is bounded to 100 files per agency. A missing archive or
+  failed write/receipt leaves the lifecycle event unchanged and alerts; the next pass retries.
+- **Photo purge replay during restore** (PHO-7, issue #343): before a restored agency is
+  reachable, keep its routing maintenance reason at `MANUAL` for the entire replay. From the
+  routing deployment, export that agency's committed purge markers to the private shared spool;
+  this command reads routing data only:
+
+  ```sh
+  manage.py export_deficiency_photo_purges_for_restore --agency-id <agency-uuid> --limit 10000
+  ```
+
+  Then, from the agency deployment connected to that restored database, apply the spool while
+  the routing fence is still `MANUAL`:
+
+  ```sh
+  manage.py apply_deficiency_photo_purges_before_restore_release \
+    --organization-id <agency-uuid> --limit 10000
+  ```
+
+  The agency command refuses to run without the manual fence. It records any missing purge
+  receipt, confirms delivery, removes the local server copy, and consumes each spool record only
+  after cleanup succeeds. If either command fails or reports fewer records than expected, keep the
+  fence in place and investigate; do not expose the restored agency. Release the fence only after
+  checking the export/apply counts and logs. These are one-time restore steps, not timers.
 - **Overdue problem notices:** run `manage.py notify_overdue --limit 50` every
   5 minutes (`cya-notify-overdue`). Each pass covers every active organization and
   notifies each overdue deficiency once per governing deadline, so a late or
@@ -2600,6 +2664,112 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-troubleshooting.timer
    ```
 
+   The owner accepted the GPLv2 pillow-heif wheel for in-house server use on condition that only
+   the standalone decoder imports it. Do not distribute the service externally without a fresh
+   license review. The decoder socket is not enabled until the import-boundary check and the host's
+   confinement rehearsal (including `systemd-analyze security` and negative access probes) pass.
+   Then install both units and enable the socket:
+
+   ```sh
+   install -m 0644 cya-photo-decode.socket 'cya-photo-decode@.service' /etc/systemd/system/
+   systemctl daemon-reload
+   systemd-analyze security cya-photo-decode@.service
+   systemctl enable --now cya-photo-decode.socket
+   systemctl status cya-photo-decode.socket
+   ```
+
+   The photo archive job (`cya-photo-archive`, every 5 minutes) is not enabled until its photo
+   archive remote and dedicated non-delete credential have been configured, the photo codec's
+   license gate has been resolved, and synthetic transfer/read-back has passed. Then install its
+   service and timer, reload systemd, run one bounded pass and check its counts and service status:
+
+   ```sh
+   install -m 0644 cya-photo-archive.service cya-photo-archive.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-archive.service
+   journalctl -u cya-photo-archive.service -n 20 --no-pager
+   systemctl status cya-photo-archive.service
+   systemctl enable --now cya-photo-archive.timer
+   ```
+
+   Install the stale upload orphan sweep as a separate service/timer. It requires write access only
+   to the private photo-store directory; any removed files make the pass fail after cleanup so the
+   alert includes the count and the next pass continues with remaining files.
+
+   ```sh
+   install -m 0644 cya-photo-orphan-sweep.service cya-photo-orphan-sweep.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-orphan-sweep.service
+   journalctl -u cya-photo-orphan-sweep.service -n 20 --no-pager
+   systemctl status cya-photo-orphan-sweep.service
+   systemctl enable --now cya-photo-orphan-sweep.timer
+   ```
+
+   The server-copy retention job also runs per agency every 15 minutes. It requires a verified
+   archive copy and removes only the local file after the 30-day closed interval; an image read
+   after this step falls back to the archive. The restore job reinstates files for active (reopened)
+   deficiencies every 5 minutes:
+
+   ```sh
+   install -m 0644 cya-photo-retention.service cya-photo-retention.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-retention.service
+   journalctl -u cya-photo-retention.service -n 20 --no-pager
+   systemctl status cya-photo-retention.service
+   systemctl enable --now cya-photo-retention.timer
+   ```
+
+   ```sh
+   install -m 0644 cya-photo-restore.service cya-photo-restore.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-restore.service
+   journalctl -u cya-photo-restore.service -n 20 --no-pager
+   systemctl status cya-photo-restore.service
+   systemctl enable --now cya-photo-restore.timer
+   ```
+
+   Photo archive deletion is an explicit operator action. The application runtime credential has
+   no delete permission and cannot read the separate delete-only rclone config. An authorized
+   operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned, mode 0600)
+   containing only `PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`;
+   the rclone config itself is root-owned, mode 0600, and has the archive delete permission. Supply
+   a fresh operation UUID and the routing purge marker id from the operator report:
+
+   ```sh
+   sudo systemd-run --wait --collect --uid=root --working-directory=/srv/cya/current \
+     -p EnvironmentFile=/etc/check-your-ambulance/dba.env \
+     -p EnvironmentFile=/etc/check-your-ambulance/photo-archive-delete.env \
+     /srv/cya/current/local/venv/bin/python manage.py delete_deficiency_photo_archive_copy \
+     --purge-id <routing-photo-purge-id> --operation-id "$(uuidgen | tr '[:upper:]' '[:lower:]')" \
+     --operator-label "<operator identity and ticket>"
+   ```
+
+   The command deletes one deterministic archive object, verifies that it is absent, then records
+   an append-only routing audit event and deletion receipt. A replay after deletion is safe; an
+   unknown archive status or failed verification records no deletion receipt and exits nonzero.
+
+   The purge handoff uses four independent jobs: agency export, routing recording, agency
+   acknowledgment, and agency server-copy cleanup. Keep the local spool private and writable by
+   the `cya` service account. Do not enable these timers until the purge replay/migration checks
+   and the host rehearsal pass. Install the jobs, run each once in order, inspect counts and logs,
+   then enable the timers:
+
+   ```sh
+   install -m 0644 cya-photo-purge-export.service cya-photo-purge-export.timer \
+     cya-photo-purge-record.service cya-photo-purge-record.timer \
+     cya-photo-purge-ack.service cya-photo-purge-ack.timer \
+     cya-photo-purge-cleanup.service cya-photo-purge-cleanup.timer /etc/systemd/system/
+   install -d -o cya -g cya -m 0700 /var/lib/cya/photo-purge-spool
+   systemctl daemon-reload
+   systemctl start cya-photo-purge-export.service
+   systemctl start cya-photo-purge-record.service
+   systemctl start cya-photo-purge-ack.service
+   systemctl start cya-photo-purge-cleanup.service
+   journalctl -u 'cya-photo-purge-*.service' -n 30 --no-pager
+   systemctl enable --now cya-photo-purge-export.timer cya-photo-purge-record.timer \
+     cya-photo-purge-ack.timer cya-photo-purge-cleanup.timer
+   ```
+
    The contact-ticket retention job (`cya-contact-retention`, daily, `contact_ticket_retention`;
    see [Scheduled application jobs](#scheduled-application-jobs)) is installed the same way:
 
@@ -2612,7 +2782,7 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-contact-retention.timer
    ```
 
-   Check with `systemctl list-timers 'cya-*'`. Add the six services to the `jobs` in
+   Check with `systemctl list-timers 'cya-*'`. Add the services installed above to the `jobs` in
    `monitor.json` (the example lists them) so a failed run alerts. To pause one, use
    `systemctl disable --now <name>.timer`.
 

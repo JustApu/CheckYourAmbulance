@@ -1,0 +1,22 @@
+[Unit]
+Description=Check Your Ambulance: remove stale unreferenced deficiency photo files (runtime role)
+After=mariadb.service
+ConditionPathExists=/srv/cya/current/cya/deficiencies/management/commands/sweep_deficiency_photo_orphans.py
+
+[Service]
+# Each agency is fenced and locked by for_agencies. The job only removes UUID-named files that
+# lack metadata and are older than one hour. Finding any orphan makes this pass alert after cleanup.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=6min
+RuntimeMaxSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=-/var/lib/cya/photo-store
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py for_agencies --all-agencies -- sweep_deficiency_photo_orphans --organization-id {agency} --limit 100
