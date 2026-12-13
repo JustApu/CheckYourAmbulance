@@ -428,6 +428,9 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             export_agency_purges,
             record_spooled_purges,
         )
+        from cya.routing.context import ROUTING_ALIAS
+        from cya.routing.models import Agency
+        from cya.routing.names import database_name
 
         with (
             tempfile.TemporaryDirectory() as store_root,
@@ -465,6 +468,11 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                     self.assertEqual(purge.status_code, 202, purge.content)
 
                 organization_id = str(self.user.organization_id)
+                Agency.objects.using(ROUTING_ALIAS).create(
+                    id=organization_id,
+                    name="Synthetic photo purge agency",
+                    database_name=database_name(organization_id),
+                )
                 export_agency_purges(organization_id, limit=10)
                 record_report = record_spooled_purges(limit=10)
                 self.assertEqual((record_report.recorded, record_report.errors), (2, 0))
@@ -669,11 +677,29 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             self.assertEqual(closure.status_code, 201, closure.content)
 
             future = timezone.now() + timedelta(days=31)
+            closed_projection = DeficiencyProjection.objects.select_related(
+                "last_applied_event"
+            ).get(deficiency_id=self.deficiency_id)
+            self.assertEqual(closed_projection.status, "CLOSED_ADMINISTRATOR")
+            self.assertLessEqual(
+                closed_projection.last_applied_event.recorded_at,
+                future - timedelta(days=30),
+            )
+            self.assertTrue(
+                StoredFileEvent.objects.filter(
+                    stored_file_id=photo.stored_file_id,
+                    event_type=StoredFileEvent.ARCHIVED,
+                ).exists()
+            )
             with mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future):
                 report = self._run_photo_job(
                     remove_expired_server_copies, store_root=root, now=future
                 )
-            self.assertEqual((report.removed, report.errors), (1, 0))
+            self.assertEqual(
+                (report.removed, report.already, report.skipped, report.errors),
+                (1, 0, 0, 0),
+                f"retention did not remove the eligible archived file: {report!r}",
+            )
             self.assertEqual(
                 StoredFileEvent.objects.filter(
                     stored_file_id=photo.stored_file_id,

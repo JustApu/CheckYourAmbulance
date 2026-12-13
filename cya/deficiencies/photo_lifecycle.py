@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import DatabaseError
-from django.db.models import Exists, OuterRef, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from cya.accounts.models import Organization
@@ -508,7 +508,10 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
             last_copy_state=Subquery(latest_copy_state),
         )
         .filter(is_archived=True, is_purged=False)
-        .exclude(last_copy_state=StoredFileEvent.SERVER_COPY_REMOVED)
+        .filter(
+            Q(last_copy_state__isnull=True)
+            | ~Q(last_copy_state=StoredFileEvent.SERVER_COPY_REMOVED)
+        )
         .order_by("recorded_at", "pk")
         .values_list("pk", flat=True)[:limit]
     )
