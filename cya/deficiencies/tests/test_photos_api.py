@@ -765,23 +765,63 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
             )
 
     def test_completed_archive_is_not_reported_as_a_late_upload_after_purge(self):
-        with tempfile.TemporaryDirectory() as store_root:
-            photo = self._removed_photo_for_restore(store_root=store_root)
-            with mock.patch(
-                "cya.deficiencies.photo_lifecycle.archive_file",
-                return_value="photos:bucket/prefix/completed.jpg",
-            ):
-                archived = self._run_photo_job(archive_pending_photos, store_root=store_root)
-            self.assertEqual((archived.archived, archived.errors), (1, 0))
+        from cya.deficiencies.photo_purge import export_agency_purges, record_spooled_purges
+        from cya.routing.context import ROUTING_ALIAS
+        from cya.routing.management.commands.delete_deficiency_photo_archive_copy import (
+            Command as DeleteArchiveCommand,
+        )
+        from cya.routing.models import Agency, RoutingAuditEvent, RoutingPhotoPurge
+        from cya.routing.names import database_name
 
-            admin_client, _admin, admin_csrf = self._admin_for_restore()
-            response = self._request_purge(
-                admin_client, admin_csrf, photo, str(uuid4()), "Normal purge after archive"
-            )
-            self.assertEqual(response.status_code, 202, response.content)
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root):
+                photo = self._removed_photo_for_restore(store_root=store_root)
+                with mock.patch(
+                    "cya.deficiencies.photo_lifecycle.archive_file",
+                    return_value="photos:bucket/prefix/completed.jpg",
+                ):
+                    archived = self._run_photo_job(archive_pending_photos, store_root=store_root)
+                self.assertEqual((archived.archived, archived.errors), (1, 0))
 
-            report = self._run_photo_job(archive_pending_photos, store_root=store_root)
-            self.assertEqual(report.late_archive_cleanups, [])
+                admin_client, _admin, admin_csrf = self._admin_for_restore()
+                response = self._request_purge(
+                    admin_client, admin_csrf, photo, str(uuid4()), "Normal purge after archive"
+                )
+                self.assertEqual(response.status_code, 202, response.content)
+                organization_id = str(self.user.organization_id)
+                Agency.objects.using(ROUTING_ALIAS).create(
+                    id=organization_id,
+                    name="Synthetic normally archived purge agency",
+                    database_name=database_name(organization_id),
+                )
+                export_agency_purges(organization_id, limit=10)
+                self.assertEqual(record_spooled_purges(limit=10).recorded, 1)
+                purge = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).get(
+                    agency_id=organization_id,
+                    file_identifier=photo.stored_file_id,
+                )
+                with mock.patch(
+                    "cya.routing.management.commands.delete_deficiency_photo_archive_copy."
+                    "delete_archive_object",
+                    return_value="deleted",
+                ):
+                    DeleteArchiveCommand(stdout=StringIO()).handle(
+                        purge_id=str(purge.pk),
+                        operation_id=str(uuid4()),
+                        operator_label="synthetic operator",
+                    )
+
+                report = self._run_photo_job(archive_pending_photos, store_root=store_root)
+                self.assertEqual((report.errors, report.late_archive_cleanups), (0, []))
+                self.assertFalse(
+                    RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(
+                        action="DEFICIENCY_PHOTO_ARCHIVE_LATE_UPLOAD",
+                        target_id=photo.stored_file_id,
+                    ).exists()
+                )
 
     def test_archive_upload_that_loses_to_purge_is_reported_until_deleted(self):
         from cya.deficiencies import photo_lifecycle
