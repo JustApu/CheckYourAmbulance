@@ -3,9 +3,9 @@
 <p>{% if show == "open" %}Showing new and open tickets. <a href="{% url 'system-admin-tickets' %}">Show all tickets</a>{% else %}Showing all tickets. <a href="{% url 'system-admin-tickets' %}?show=open">Show only new and open tickets</a>{% endif %}</p>
 <div class="table-scroll">
 <table>
-  <caption>Messages sent through the website's contact form, newest first</caption>
+  <caption>Messages sent through the website's and the app's contact forms, newest first</caption>
   <thead>
-    <tr><th scope="col">Received</th><th scope="col">State</th><th scope="col">Classification</th><th scope="col">Message</th></tr>
+    <tr><th scope="col">Received</th><th scope="col">State</th><th scope="col">Classification</th><th scope="col">Source</th><th scope="col">Suggested by sender</th><th scope="col">Message</th></tr>
   </thead>
   <tbody>
     {% for row in rows %}
@@ -13,10 +13,12 @@
         <td><a href="{% url 'system-admin-ticket' row.id %}">{{ row.received_at }}</a></td>
         <td>{{ row.state }}</td>
         <td>{{ row.classification }}</td>
+        <td>{{ row.source }}</td>
+        <td>{{ row.suggestion|default:"—" }}</td>
         <td>{{ row.first_line }}</td>
       </tr>
     {% empty %}
-      <tr><td colspan="4">No contact messages have been received.</td></tr>
+      <tr><td colspan="6">No contact messages have been received.</td></tr>
     {% endfor %}
   </tbody>
 </table>

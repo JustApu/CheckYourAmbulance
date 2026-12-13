@@ -85,6 +85,7 @@ INSTALLED_APPS = [
     "cya.paper",
     "cya.inspections",
     "cya.shell",
+    "cya.contact",
 ]
 
 MIDDLEWARE = [
@@ -222,6 +223,20 @@ if CYA_CONTACT_INTAKE_KEY and len(CYA_CONTACT_INTAKE_KEY) < 32:
     raise ImproperlyConfigured("CYA_CONTACT_INTAKE_KEY must be at least 32 characters.")
 CYA_CONTACT_INTAKE_RATE_LIMIT = env_int("CONTACT_INTAKE_RATE_LIMIT", 20, 1, 1000)
 CYA_CONTACT_INTAKE_RATE_WINDOW_SECONDS = env_int("CONTACT_INTAKE_RATE_WINDOW_SECONDS", 60, 1, 3600)
+# The in-app contact form (SPEC 15.7.0 TEN-16, issue #539) posts to the contact intake at this
+# HTTPS address with CYA_CONTACT_INTAKE_KEY, and emails CYA_CONTACT_TEAM_INBOX.
+CYA_CONTACT_INTAKE_URL = env("CONTACT_INTAKE_URL", "").strip()
+if CYA_CONTACT_INTAKE_URL and not CYA_CONTACT_INTAKE_URL.startswith("https://"):
+    raise ImproperlyConfigured("CYA_CONTACT_INTAKE_URL must be an https:// address.")
+CYA_CONTACT_TEAM_INBOX = env("CONTACT_TEAM_INBOX", "").strip()
+if CYA_CONTACT_TEAM_INBOX:
+    try:
+        validate_email(CYA_CONTACT_TEAM_INBOX)
+    except ValidationError:
+        raise ImproperlyConfigured(
+            "CYA_CONTACT_TEAM_INBOX must be a valid email address."
+        ) from None
+CYA_CONTACT_USER_RATE_LIMIT = env_int("CONTACT_USER_RATE_LIMIT", 5, 1, 100)
 CYA_SUPPORT_SENDER = env("SUPPORT_SENDER", "").strip()
 if CYA_SUPPORT_SENDER:
     try:
