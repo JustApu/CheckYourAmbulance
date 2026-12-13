@@ -109,9 +109,7 @@ class PhotoStoreTests(unittest.TestCase):
         self.assertEqual(report.purged_removed, 1)
         self.assertFalse(
             (
-                self.root
-                / ORGANIZATION_ID.replace("-", "")
-                / f"{FILE_ID.replace('-', '')}.jpg"
+                self.root / ORGANIZATION_ID.replace("-", "") / f"{FILE_ID.replace('-', '')}.jpg"
             ).exists()
         )
 
