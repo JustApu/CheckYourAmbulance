@@ -105,7 +105,26 @@ def _display_time(value, zone):
     return value.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def _is_troubleshooting(request):
+    return getattr(request, "cya_view_as_context", None) is not None
+
+
 def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
+    if troubleshooting:
+        # PHO-6: during view-as, a photo's existence, uploader and time are the only details
+        # disclosed. In particular, do not reveal removal/purge status, reasons or actors.
+        return {
+            "id": str(photo.pk),
+            "added_at": photo.recorded_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            "added_at_display": _display_time(photo.recorded_at, zone),
+            "added_by": {
+                "id": str(photo.actor_user_id),
+                "display_name": photo.actor_user.display_name,
+            },
+            "image_url": None,
+            "can_remove": False,
+            "can_purge": False,
+        }
     removal = next(
         (event for event in events if event.event_type == DeficiencyPhotoEvent.REMOVE), None
     )
@@ -295,7 +314,7 @@ def photos(request, deficiency_id):
         photos = active_photos + removed_photos
         events = _event_rows(photos, user.organization_id)
         roles = roles_for(user)
-        troubleshooting = getattr(request, "cya_view_as_context", None) is not None
+        troubleshooting = _is_troubleshooting(request)
         projection = (
             DeficiencyProjection.objects.filter(
                 organization_id=user.organization_id, deficiency_id=deficiency.pk
@@ -308,8 +327,8 @@ def photos(request, deficiency_id):
             _serialize_photo(user, roles, photo, events[photo.pk], zone, troubleshooting)
             for photo in photos
         ]
-        active = rows[: len(active_photos)]
-        removed = rows[len(active_photos) :]
+        active = rows if troubleshooting else rows[: len(active_photos)]
+        removed = [] if troubleshooting else rows[len(active_photos) :]
         return JsonResponse(
             {
                 "status": "OK",
@@ -330,9 +349,9 @@ def photos(request, deficiency_id):
                 },
                 "photos": active,
                 "removed": removed,
-                "removed_total": removed_total,
-                "removed_next_cursor": removed_next_cursor,
-                "removed_has_more": removed_has_more,
+                "removed_total": 0 if troubleshooting else removed_total,
+                "removed_next_cursor": None if troubleshooting else removed_next_cursor,
+                "removed_has_more": False if troubleshooting else removed_has_more,
                 "images_withheld": troubleshooting,
             }
         )

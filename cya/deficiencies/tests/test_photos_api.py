@@ -14,6 +14,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from cya.authorization.persistence import current_role_codes
+from cya.deficiencies import photos_api
 from cya.deficiencies.models import (
     Deficiency,
     DeficiencyPhoto,
@@ -200,6 +201,49 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 self.assertEqual(purge["by"]["display_name"], "Restore process")
                 self.assertEqual(purge["by"]["service_identity"], "worker.photo_purge_restore")
                 self.assertEqual(purge["requested_by"]["id"], str(admin.pk))
+
+    def test_troubleshooting_photo_list_only_shows_existence_and_uploader(self):
+        photo = self._removed_photo_for_restore()
+        admin_client, _admin, admin_csrf = self._admin_for_restore()
+        purge = self._request_purge(
+            admin_client,
+            admin_csrf,
+            photo,
+            str(uuid4()),
+            "Sensitive purge reason",
+        )
+        self.assertEqual(purge.status_code, 202, purge.content)
+
+        with mock.patch.object(photos_api, "_is_troubleshooting", return_value=True):
+            response = self.client.get(f"/api/v1/deficiencies/{self.deficiency_id}/photos")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["images_withheld"], True)
+        self.assertEqual(body["removed"], [])
+        self.assertEqual(body["removed_total"], 0)
+        self.assertIsNone(body["removed_next_cursor"])
+        self.assertFalse(body["removed_has_more"])
+        self.assertEqual(len(body["photos"]), 1)
+        row = body["photos"][0]
+        self.assertEqual(
+            set(row),
+            {
+                "id",
+                "added_at",
+                "added_at_display",
+                "added_by",
+                "image_url",
+                "can_remove",
+                "can_purge",
+            },
+        )
+        self.assertEqual(row["id"], str(photo.pk))
+        self.assertEqual(row["added_by"]["display_name"], self.user.display_name)
+        self.assertIsNone(row["image_url"])
+        self.assertFalse(row["can_remove"])
+        self.assertFalse(row["can_purge"])
+        self.assertNotIn("Sensitive purge reason", response.content.decode())
 
     def test_restore_replay_existing_outbox_only_adds_delivery(self):
         with (
