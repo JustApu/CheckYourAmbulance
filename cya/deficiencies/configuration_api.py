@@ -16,8 +16,12 @@ from cya.deficiencies import configuration
 from cya.deficiencies.api import _json_body, _run
 
 ACTION = "configure_deficiency_categories_severities"
-CATEGORY_FIELDS = frozenset({"operation_id", "category_id", "label", "supply_related", "active"})
-CATEGORY_REQUIRED = frozenset({"operation_id", "label", "supply_related", "active"})
+CATEGORY_FIELDS = frozenset(
+    {"operation_id", "category_id", "label", "supply_related", "vehicle_related", "active"}
+)
+CATEGORY_REQUIRED = frozenset(
+    {"operation_id", "label", "supply_related", "vehicle_related", "active"}
+)
 SEVERITY_FIELDS = frozenset({"operation_id", "code", "label", "description", "rank", "active"})
 REORDER_FIELDS = frozenset({"operation_id", "ranks"})
 
@@ -68,6 +72,7 @@ def categories(request):
             category_id=body.get("category_id"),
             label=body["label"],
             supply_related=body["supply_related"],
+            vehicle_related=body["vehicle_related"],
             active=body["active"],
             organization_id=str(user.organization_id),
             actor_id=str(user.pk),

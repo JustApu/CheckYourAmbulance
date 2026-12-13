@@ -153,7 +153,7 @@ class DeficiencyAcknowledgementRule(Evidence):
 
 
 class DeficiencyCategory(models.Model):
-    """One effective-dated category revision; reporting and supply meaning are revision-pinned."""
+    """One effective-dated category revision; reporting, supply and vehicle meaning are pinned."""
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
@@ -162,6 +162,9 @@ class DeficiencyCategory(models.Model):
     revision = models.PositiveIntegerField()
     label = models.CharField(max_length=200)
     supply_related = models.BooleanField()
+    # SPEC 15.6.0 (issue #535): a Vehicle Officer may work deficiencies in this category. False
+    # unless an Administrator sets it, so the new role gains nothing it was not given.
+    vehicle_related = models.BooleanField(default=False)
     active = models.BooleanField(default=True)
     effective_at = models.DateTimeField()
 
@@ -176,6 +179,9 @@ class DeficiencyCategory(models.Model):
             models.CheckConstraint(condition=non_blank("label"), name="defcat_label"),
             models.CheckConstraint(
                 condition=models.Q(supply_related__in=[True, False]), name="defcat_bool"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(vehicle_related__in=[True, False]), name="defcat_vehicle_bool"
             ),
             models.CheckConstraint(
                 condition=models.Q(active__in=[True, False]), name="defcat_active_bool"

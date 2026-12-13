@@ -39,6 +39,7 @@ class PolicyTests(unittest.TestCase):
                                 "EMT": "Crew",
                                 "SUPERVISOR": "Supervisor",
                                 "SUPPLY_OFFICER": "Supply Officer",
+                                "VEHICLE_OFFICER": "Vehicle Officer",
                                 "ADMINISTRATOR": "Administrator",
                             }.get(role.value, role.value)
                         ],
@@ -53,6 +54,7 @@ class PolicyTests(unittest.TestCase):
                     author_id="actor" if name == "actor_is_author" else "other",
                     assignee_id="actor" if name == "actor_is_assignee" else "other",
                     supply_related=name == "supply_deficiency",
+                    vehicle_related=name == "vehicle_deficiency",
                     on_vehicle=name == "actor_on_vehicle",
                     intent={"status_change_request": "request", "view": "view"}.get(name, "mutate"),
                 )
@@ -67,6 +69,7 @@ class PolicyTests(unittest.TestCase):
                                     "EMT": "CREW",
                                     "Supervisor": "SUPERVISOR",
                                     "Supply Officer": "SUPPLY_OFFICER",
+                                    "Vehicle Officer": "VEHICLE_OFFICER",
                                     "Administrator": "ADMINISTRATOR",
                                 }.get(case["actor_role"], case["actor_role"])
                             ],
@@ -141,6 +144,57 @@ class PolicyTests(unittest.TestCase):
                         "request_extension", "actor", ["SUPPLY_OFFICER", "EMT"], context=context
                     )
                 )
+
+    def test_vehicle_conditions_mirror_supply_and_stay_separate(self):
+        """SPEC 15.6.0: a Vehicle Officer acts on vehicle-related deficiencies only."""
+        actions = ("assign_deficiency_deadline", "update_external_dependency", "add_progress_note")
+        for action in actions:
+            for supply in (False, True):
+                for vehicle in (False, True):
+                    with self.subTest(action=action, supply=supply, vehicle=vehicle):
+                        context = ResourceContext(supply_related=supply, vehicle_related=vehicle)
+                        self.assertEqual(
+                            permitted(action, "actor", ["VEHICLE_OFFICER"], context=context),
+                            vehicle,
+                        )
+                        self.assertEqual(
+                            permitted(action, "actor", ["SUPPLY_OFFICER"], context=context), supply
+                        )
+                        self.assertEqual(
+                            permitted(
+                                action,
+                                "actor",
+                                ["SUPPLY_OFFICER", "VEHICLE_OFFICER"],
+                                context=context,
+                            ),
+                            supply or vehicle,
+                        )
+        for value in ("false", "true", 1, None):
+            with self.subTest(value=value):
+                self.assertFalse(
+                    permitted(
+                        "assign_deficiency_deadline",
+                        "actor",
+                        ["VEHICLE_OFFICER"],
+                        context=ResourceContext(vehicle_related=value),
+                    )
+                )
+
+    def test_vehicle_officer_extension_status_and_paper(self):
+        for assignee in (None, "other", "actor"):
+            with self.subTest(assignee=assignee):
+                self.assertEqual(
+                    permitted(
+                        "request_extension",
+                        "actor",
+                        ["VEHICLE_OFFICER"],
+                        context=ResourceContext(assignee_id=assignee),
+                    ),
+                    assignee == "actor",
+                )
+        self.assertTrue(permitted("set_vehicle_status", "actor", ["VEHICLE_OFFICER"]))
+        self.assertFalse(permitted("enter_own_paper_record", "actor", ["VEHICLE_OFFICER"]))
+        self.assertTrue(permitted("enter_own_paper_record", "actor", ["VEHICLE_OFFICER", "EMT"]))
 
     def test_mixed_admin_roles_still_cannot_invalidate_own_check(self):
         for author in (None, "actor", "other"):

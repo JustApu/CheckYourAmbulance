@@ -59,6 +59,7 @@ ROLE_LABELS = {
     "CREW": "Crew",
     "SUPERVISOR": "Supervisor",
     "SUPPLY_OFFICER": "Supply Officer",
+    "VEHICLE_OFFICER": "Vehicle Officer",
     "ADMINISTRATOR": "Administrator",
 }
 

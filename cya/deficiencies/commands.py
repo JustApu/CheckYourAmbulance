@@ -53,7 +53,7 @@ CORRECT_ACTION = "record_deficiency_correction"
 CORRECT_COMMAND_TYPE = "DEFICIENCY_CORRECTION_RECORDED"
 # Roles that may be given a deficiency to work (owner decision 2026-10-27, DEF-4): an account that
 # holds only Administrator cannot be an assignee. The legacy EMT grant counts as Crew.
-ASSIGNEE_ROLES = frozenset({Role.CREW, Role.SUPERVISOR, Role.SUPPLY_OFFICER})
+ASSIGNEE_ROLES = frozenset({Role.CREW, Role.SUPERVISOR, Role.SUPPLY_OFFICER, Role.VEHICLE_OFFICER})
 
 
 def _operation_id(value):
@@ -222,7 +222,10 @@ def report_deficiency(
             organization_id, fields["severity"], now, path="severity"
         )
         if assignee_id is not None or deadline is not None:
-            context = ResourceContext(supply_related=category.supply_related)
+            context = ResourceContext(
+                supply_related=category.supply_related,
+                vehicle_related=category.vehicle_related,
+            )
             if not permitted(ASSIGN_ACTION, actor_id, actor.roles, context=context):
                 raise CommandDenied(actor)
         if deadline is not None and deadline <= now:
@@ -551,7 +554,10 @@ def _lock_for_change(actor, action, organization_id, actor_id, deficiency_id, ex
     DEFICIENCY_CHANGED.
     """
     unconditional = permitted(
-        action, actor_id, actor.roles, context=ResourceContext(supply_related=False)
+        action,
+        actor_id,
+        actor.roles,
+        context=ResourceContext(supply_related=False, vehicle_related=False),
     )
     try:
         projection = service.lock_deficiencies(organization_id, [deficiency_id])[deficiency_id]
@@ -559,11 +565,13 @@ def _lock_for_change(actor, action, organization_id, actor_id, deficiency_id, ex
         if error.code == "NOT_FOUND" and not unconditional:
             raise CommandDenied(actor) from None
         raise
-    supply_related = Deficiency.objects.values_list(
-        "category_version__supply_related", flat=True
+    supply_related, vehicle_related = Deficiency.objects.values_list(
+        "category_version__supply_related", "category_version__vehicle_related"
     ).get(organization_id=organization_id, pk=deficiency_id)
     assignee_id = None if projection.assignee_id is None else str(projection.assignee_id)
-    context = ResourceContext(supply_related=supply_related, assignee_id=assignee_id)
+    context = ResourceContext(
+        supply_related=supply_related, vehicle_related=vehicle_related, assignee_id=assignee_id
+    )
     if not permitted(action, actor_id, actor.roles, context=context):
         raise CommandDenied(actor)
     last = service.last_event(deficiency_id)
@@ -731,7 +739,7 @@ def _lifecycle(
             actor_id,
             ASSIGN_ACTION,
             assignee_id=assignee_id,
-            context=ResourceContext(supply_related=True),
+            context=ResourceContext(supply_related=True, vehicle_related=True),
         ),
         prepare=build,
     )
