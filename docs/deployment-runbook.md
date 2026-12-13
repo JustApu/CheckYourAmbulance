@@ -2701,6 +2701,17 @@ synthetic data and release `036d45c`. The installed files are in
    until the scanner and decoder rehearsals pass, a synthetic archive upload and read-back succeeds,
    and the archive timer is running; otherwise new images could remain only on the application host.
 
+   During the controlled release cutover, install the updated application unit so the upload
+   process can write its private server copy despite `ProtectSystem=strict`. Both Rocky and Ubuntu
+   use `deploy/rocky9/cya.service`:
+
+   ```sh
+   install -m 0644 /srv/cya/current/deploy/rocky9/cya.service /etc/systemd/system/cya.service
+   systemctl daemon-reload
+   systemctl restart cya
+   systemctl show cya -p ProtectSystem -p ReadWritePaths
+   ```
+
    The owner accepted the GPLv2 pillow-heif wheel for in-house server use on condition that only
    the standalone decoder imports it. Do not distribute the service externally without a fresh
    license review. The decoder socket is not enabled until the import-boundary check and the host's
