@@ -151,7 +151,12 @@ related), **Vehicle** and **Other** (`cya/deficiencies/categories.py`). Migratio
 `cya_deficiencies` 0003 gives the same four to an existing organization that has no category.
 Both insert only where the organization has no category revision at all, so neither overwrites
 nor adds beside categories inserted by hand. Only Supplies / stock lets a Supply Officer assign
-and work its deficiencies (§3.3).
+and work its deficiencies (§3.3). From SPEC 15.6.0 ([issue #535](https://github.com/JustApu/CheckYourAmbulance/issues/535)), a newly seeded **Vehicle** is also
+vehicle-related, so a Vehicle Officer assigns and works its deficiencies. Migration 0005 marks no
+existing category: category revisions are append-only and every revision names a real actor, so
+an agency that existed before 15.6.0 has its Vehicle category marked by an Administrator on the
+configuration screen, an audited revision (owner decision 2026-12-13; see the release step in
+[deployment-runbook.md](deployment-runbook.md)).
 
 ## Administrator category and severity configuration (issue #526)
 
