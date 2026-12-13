@@ -90,9 +90,26 @@ class PhotoStoreTests(unittest.TestCase):
             older_than=stale + 3600,
         )
 
-        self.assertEqual(removed, 1)
+        self.assertEqual(removed.orphaned_removed, 1)
+        self.assertEqual(removed.purged_removed, 0)
         self.assertFalse(old_orphan.exists())
         self.assertTrue((directory / f"{FILE_ID.replace('-', '')}.jpg").exists())
+
+    def test_orphan_sweep_removes_purged_file_without_metadata_grace(self):
+        write_file(self.root, ORGANIZATION_ID, FILE_ID, JPEG)
+        report = sweep_orphan_files(
+            self.root,
+            ORGANIZATION_ID,
+            [FILE_ID],
+            older_than=time.time(),
+            purged_file_ids=[FILE_ID],
+        )
+
+        self.assertEqual(report.orphaned_removed, 0)
+        self.assertEqual(report.purged_removed, 1)
+        self.assertFalse(
+            (self.root / ORGANIZATION_ID.replace("-", "") / f"{FILE_ID.replace('-', '')}.jpg").exists()
+        )
 
     def test_orphan_sweep_bounds_deletion_and_validates_limit(self):
         directory = self.root / ORGANIZATION_ID.replace("-", "")
@@ -105,7 +122,9 @@ class PhotoStoreTests(unittest.TestCase):
             os.utime(path, (stale, stale))
 
         self.assertEqual(
-            sweep_orphan_files(self.root, ORGANIZATION_ID, [], older_than=stale + 3600, limit=1),
+            sweep_orphan_files(
+                self.root, ORGANIZATION_ID, [], older_than=stale + 3600, limit=1
+            ).orphaned_removed,
             1,
         )
         with self.assertRaises(ValueError):

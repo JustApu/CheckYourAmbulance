@@ -9,6 +9,7 @@ from unittest import mock
 from uuid import UUID, uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management.base import CommandError
 from django.db import DatabaseError, transaction
 from django.test import override_settings
 from django.utils import timezone
@@ -165,6 +166,71 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
             return_value=(True, FENCE_MANUAL),
         ):
             return apply_photo_purges_before_restore_release(organization_id)
+
+    def test_restore_record_failure_after_purge_does_not_recreate_server_copy(self):
+        from cya.deficiencies.photo_lifecycle import _restore_one, archive_pending_photos
+
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photo = self._removed_photo_for_restore(store_root=store_root)
+                with mock.patch(
+                    "cya.deficiencies.photo_lifecycle.archive_file",
+                    return_value="photos:bucket/prefix/purged.jpg",
+                ):
+                    archived = self._run_photo_job(archive_pending_photos, store_root=store_root)
+                self.assertEqual((archived.archived, archived.errors), (1, 0))
+
+                admin_client, _admin, admin_csrf = self._admin_for_restore()
+                purge = self._request_purge(
+                    admin_client,
+                    admin_csrf,
+                    photo,
+                    str(uuid4()),
+                    "Synthetic race purge",
+                )
+                self.assertEqual(purge.status_code, 202, purge.content)
+                delete_file(store_root, self.user.organization_id, photo.stored_file_id)
+                self.assertFalse(list(Path(store_root).rglob("*.jpg")))
+
+                with (
+                    mock.patch(
+                        "cya.deficiencies.photo_lifecycle.fetch_archive_file",
+                        return_value=b"\xff\xd8\xffsynthetic restore photo\xff\xd9",
+                    ),
+                    mock.patch(
+                        "cya.deficiencies.photo_lifecycle.run_command",
+                        side_effect=DatabaseError("synthetic restore receipt failure"),
+                    ),
+                    mock.patch("cya.deficiencies.photo_lifecycle.write_file", wraps=write_file) as write,
+                ):
+                    outcome = _restore_one(str(self.user.organization_id), str(photo.stored_file_id))
+
+                self.assertEqual(outcome, "error")
+                write.assert_not_called()
+                self.assertFalse(list(Path(store_root).rglob("*.jpg")))
+
+                from cya.deficiencies.management.commands.sweep_deficiency_photo_orphans import (
+                    Command as SweepCommand,
+                )
+
+                write_file(
+                    store_root,
+                    self.user.organization_id,
+                    photo.stored_file_id,
+                    b"\xff\xd8\xffsynthetic restore photo\xff\xd9",
+                )
+                with self.assertRaisesRegex(CommandError, "0 orphaned and 1 purged"):
+                    SweepCommand().handle(
+                        organization_id=str(self.user.organization_id),
+                        limit=100,
+                    )
+                self.assertFalse(list(Path(store_root).rglob("*.jpg")))
 
     def test_restore_replay_creates_service_attributed_purge_rows(self):
         with (

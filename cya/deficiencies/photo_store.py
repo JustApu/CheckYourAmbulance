@@ -6,6 +6,7 @@ import re
 import secrets
 import stat
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 MAX_FILE_BYTES = 20_000_000
@@ -14,6 +15,16 @@ _HEX_UUID = re.compile(r"^[0-9a-f]{32}$")
 
 class PhotoStoreError(OSError):
     """The private file store could not safely complete an operation."""
+
+
+@dataclass(frozen=True)
+class PhotoSweepReport:
+    orphaned_removed: int = 0
+    purged_removed: int = 0
+
+    @property
+    def removed(self):
+        return self.orphaned_removed + self.purged_removed
 
 
 def _identifier(value):
@@ -152,32 +163,43 @@ def delete_file(root, organization_id, file_identifier):
         raise PhotoStoreError("private photo deletion failed") from exc
 
 
-def sweep_orphan_files(root, organization_id, known_file_ids, *, older_than, limit=100):
-    """Delete bounded, UUID-named server files with no metadata after a safety window."""
+def sweep_orphan_files(
+    root, organization_id, known_file_ids, *, older_than, limit=100, purged_file_ids=()
+):
+    """Delete bounded old orphans and any server copies whose metadata records a purge."""
     if not 1 <= limit <= 1000:
         raise ValueError("orphan sweep limit must be from 1 through 1000")
     directory = _agency_directory(root, organization_id)
     known = {_identifier(value) for value in known_file_ids}
+    purged = {_identifier(value) for value in purged_file_ids}
     cutoff = older_than.timestamp() if hasattr(older_than, "timestamp") else float(older_than)
-    removed = 0
+    orphaned_removed = 0
+    purged_removed = 0
     inspected = 0
     try:
         for entry in directory.iterdir():
             match = re.fullmatch(r"([0-9a-f]{32})\.jpg", entry.name)
-            if match is None or match.group(1) in known:
+            if match is None:
+                continue
+            file_id = match.group(1)
+            is_purged = file_id in purged
+            if file_id in known and not is_purged:
                 continue
             info = entry.lstat()
             if not stat.S_ISREG(info.st_mode):
-                raise PhotoStoreError("orphan candidate is not a regular file")
-            if info.st_mtime > cutoff:
+                raise PhotoStoreError("photo cleanup candidate is not a regular file")
+            if not is_purged and info.st_mtime > cutoff:
                 continue
             if inspected >= limit:
                 break
             inspected += 1
-            delete_file(root, organization_id, str(uuid.UUID(hex=match.group(1))))
-            removed += 1
-        if removed:
+            delete_file(root, organization_id, str(uuid.UUID(hex=file_id)))
+            if is_purged:
+                purged_removed += 1
+            else:
+                orphaned_removed += 1
+        if inspected:
             _fsync_directory(directory)
-        return removed
+        return PhotoSweepReport(orphaned_removed, purged_removed)
     except OSError as exc:
-        raise PhotoStoreError("orphan sweep failed") from exc
+        raise PhotoStoreError("photo cleanup sweep failed") from exc

@@ -102,8 +102,8 @@ def archive_file(organization_id, file_identifier, content, expected_sha256):
                 # object. Accept that case only after downloading and verifying the exact bytes.
                 try:
                     restored = fetch_archive_file(object_id, expected_sha256)
-                except PhotoArchiveUnavailable:
-                    raise transfer_error
+                except PhotoArchiveUnavailable as fetch_error:
+                    raise transfer_error from fetch_error
                 if restored != content:
                     raise PhotoArchiveUnavailable(
                         "existing archived photo did not match the uploaded bytes"

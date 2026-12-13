@@ -685,7 +685,13 @@ def cleanup_purged_server_copies(organization_id, *, limit=100):
 
 
 def _record_server_copy_restored(
-    organization_id, stored_file_id, deficiency_id, content_hash, reopen_event_id
+    organization_id,
+    stored_file_id,
+    deficiency_id,
+    content_hash,
+    reopen_event_id,
+    *,
+    restored_content,
 ):
     job_key = json.dumps([stored_file_id, content_hash, reopen_event_id], separators=(",", ":"))
     operation_id = str(
@@ -769,6 +775,25 @@ def _record_server_copy_restored(
         ) + 1
 
         def apply(receipt, actor):
+            # The deficiency lock is held across this filesystem update and receipt. A purge
+            # cannot record itself between the PURGED check above and this write.
+            try:
+                _current_content, current_hash = read_file(
+                    settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id
+                )
+            except PhotoStoreError:
+                current_hash = None
+            if current_hash != content_hash:
+                delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
+                restored_hash, _size = write_file(
+                    settings.CYA_PHOTO_STORE_ROOT,
+                    organization_id,
+                    stored_file_id,
+                    restored_content,
+                )
+                if restored_hash != content_hash:
+                    delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
+                    raise PhotoStoreError("restored photo hash does not match metadata")
             StoredFileEvent.objects.create(
                 organization_id=organization_id,
                 stored_file=stored_file,
@@ -842,29 +867,14 @@ def _restore_one(organization_id, stored_file_id):
     if archived is None or not archived.archive_file_id:
         return "skipped"
     try:
-        replace_local = False
-        try:
-            _content, content_hash = read_file(
-                settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id
-            )
-        except PhotoStoreError:
-            content_hash = None
-            replace_local = True
-        if content_hash != photo.stored_file.content_hash:
-            content = fetch_archive_file(archived.archive_file_id, photo.stored_file.content_hash)
-            if replace_local or content_hash is not None:
-                delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
-            stored_hash, _size = write_file(
-                settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id, content
-            )
-            if stored_hash != photo.stored_file.content_hash:
-                raise PhotoStoreError("restored photo hash does not match metadata")
+        content = fetch_archive_file(archived.archive_file_id, photo.stored_file.content_hash)
         result = _record_server_copy_restored(
             organization_id,
             str(stored_file_id),
             str(photo.deficiency_id),
             photo.stored_file.content_hash,
             str(projection.last_applied_event_id),
+            restored_content=content,
         )
         if result.body.get("code") == "PHOTO_SERVER_COPY_PURGED":
             delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)

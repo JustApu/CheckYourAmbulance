@@ -1270,11 +1270,12 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
 - **Photo orphan sweep** (FS-3, issue #343): run
   `manage.py for_agencies --all-agencies -- sweep_deficiency_photo_orphans
   --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-orphan-sweep`). It deletes
-  at most 100 UUID-named files per agency per pass only when no stored-file record refers to them
-  and their modification time is at least one hour old. The one-hour grace avoids racing the
-  upload's file-write/database-commit window. A pass reports and removes the orphans, then exits
-  nonzero to alert operators to investigate why the database commit failed; subsequent passes
-  retry remaining work. It never removes a file that has metadata.
+  at most 100 UUID-named files per agency per pass. Files with no stored-file record are removed
+  only when their modification time is at least one hour old; the grace avoids racing the upload's
+  file-write/database-commit window. Files whose stored-file event history contains `PURGED` are
+  eligible immediately, so a restore interrupted around a purge converges to physical deletion.
+  A pass reports orphan and purged-file counts separately, then exits nonzero if either count is
+  nonzero so operators investigate; subsequent passes retry remaining work.
 - **Photo server-copy retention** (FS-4, issue #343): run
   `manage.py for_agencies --all-agencies -- prune_closed_deficiency_photo_copies
   --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-retention`). It removes at most 100
@@ -2740,9 +2741,9 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-photo-archive.timer
    ```
 
-   Install the stale upload orphan sweep as a separate service/timer. It requires write access only
-   to the private photo-store directory; any removed files make the pass fail after cleanup so the
-   alert includes the count and the next pass continues with remaining files.
+   Install the photo cleanup sweep as a separate service/timer. It requires write access only to
+   the private photo-store directory; removed orphan and purged-file counts make the pass fail
+   after cleanup so the alert includes the counts and the next pass continues with remaining files.
 
    ```sh
    install -m 0644 cya-photo-orphan-sweep.service cya-photo-orphan-sweep.timer /etc/systemd/system/

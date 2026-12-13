@@ -1,4 +1,4 @@
-"""Remove old unreferenced server photos for one agency (SPEC FS-3, issue #343)."""
+"""Clean up orphaned and purged server photos for one agency (SPEC FS-3, issue #343)."""
 
 from datetime import timedelta
 from uuid import UUID
@@ -7,14 +7,14 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from cya.deficiencies.models import StoredFile
+from cya.deficiencies.models import StoredFile, StoredFileEvent
 from cya.deficiencies.photo_store import PhotoStoreError, sweep_orphan_files
 from cya.routing.context import use_agency
 from cya.routing.names import database_name
 
 
 class Command(BaseCommand):
-    help = "Remove old unreferenced deficiency photo files for one agency."
+    help = "Clean up orphaned and purged deficiency photo files for one agency."
 
     def add_arguments(self, parser):
         parser.add_argument("--organization-id", required=True)
@@ -33,16 +33,27 @@ class Command(BaseCommand):
                 known_ids = StoredFile.objects.filter(organization_id=organization_id).values_list(
                     "id", flat=True
                 )
-                removed = sweep_orphan_files(
+                purged_ids = StoredFileEvent.objects.filter(
+                    organization_id=organization_id,
+                    event_type=StoredFileEvent.PURGED,
+                ).values_list("stored_file_id", flat=True)
+                report = sweep_orphan_files(
                     settings.CYA_PHOTO_STORE_ROOT,
                     organization_id,
                     known_ids,
                     older_than=timezone.now() - timedelta(hours=1),
                     limit=options["limit"],
+                    purged_file_ids=purged_ids,
                 )
         except (PhotoStoreError, ValueError) as exc:
             raise CommandError("photo orphan sweep failed safely") from exc
 
-        self.stdout.write(f"{organization_id}: orphan_files_removed={removed}")
-        if removed:
-            raise CommandError(f"removed {removed} orphaned photo file(s); investigate the cause")
+        self.stdout.write(
+            f"{organization_id}: orphan_files_removed={report.orphaned_removed} "
+            f"purged_files_removed={report.purged_removed}"
+        )
+        if report.removed:
+            raise CommandError(
+                f"removed {report.orphaned_removed} orphaned and "
+                f"{report.purged_removed} purged photo file(s); investigate the cause"
+            )
