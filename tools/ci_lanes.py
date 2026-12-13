@@ -51,6 +51,8 @@ MIGRATION_IMPORTS = frozenset(
     {
         "cya/accounts/fields.py",
         "cya/checklists/models.py",
+        # The Vehicle Officer migrations widen role rules through it (issue #535).
+        "cya/core/role_widening.py",
         "cya/obligations/models.py",
     }
 )
