@@ -2,7 +2,6 @@
 
 from django.db import migrations
 
-
 AUDIT_TARGET_CHECK = (
     "`target_type` is null and `target_id` is null or `target_type` is not null and `target_id` is not null and "
     "cast(`target_type` as char charset binary) regexp '^[A-Z][A-Z0-9_]*$' and "
@@ -76,9 +75,11 @@ END IF; END"""
 
 def refuse_reverse_with_photo_audit_targets(apps, schema_editor):
     audit_event = apps.get_model("cya_core", "AuditEvent")
-    if audit_event.objects.using(schema_editor.connection.alias).filter(
-        target_type__in=("DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE")
-    ).exists():
+    if (
+        audit_event.objects.using(schema_editor.connection.alias)
+        .filter(target_type__in=("DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"))
+        .exists()
+    ):
         raise RuntimeError(
             "cannot remove photo storage audit target types while audit events refer to them"
         )
