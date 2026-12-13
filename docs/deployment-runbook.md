@@ -2679,6 +2679,23 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-troubleshooting.timer
    ```
 
+   Before accepting photo uploads, install and configure the ClamAV daemon with current signatures
+   and a local Unix socket reachable by `cya` (do not expose the scanner on a public TCP port). Set
+   `CLAMD_SOCKET` in `/etc/check-your-ambulance/runtime.env` to that socket path; it defaults to
+   empty, which refuses every upload. The application, agency jobs and routing jobs read this
+   environment file. Restart the relevant services after changing it.
+
+   Configure the photo paths and archive in the same `runtime.env`: `PHOTO_DECODE_SOCKET` defaults
+   to `/run/cya-photo-decode.sock`; `PHOTO_STORE_ROOT` defaults to `/var/lib/cya/photo-store`;
+   `PHOTO_PURGE_SPOOL_ROOT` defaults to `/var/lib/cya/photo-purge-spool`; `PHOTO_ARCHIVE_REMOTE`
+   must be the rclone remote and bucket/prefix (for example `photos:bucket/prefix`);
+   `PHOTO_ARCHIVE_CONFIG` defaults to `/etc/check-your-ambulance/photos/rclone.conf`; and
+   `PHOTO_RCLONE_BINARY` defaults to `/usr/bin/rclone`. Install rclone at the configured absolute
+   path. Create the private store and purge-spool directories for the `cya` service account with
+   mode `0700`. The archive config must be readable by the archive job and its credential must
+   support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
+   as described below; never put credential contents in `runtime.env`.
+
    The owner accepted the GPLv2 pillow-heif wheel for in-house server use on condition that only
    the standalone decoder imports it. Do not distribute the service externally without a fresh
    license review. The decoder socket is not enabled until the import-boundary check and the host's
