@@ -154,6 +154,60 @@ class ModuleChangeServiceTests(ModuleChangeCase):
                 operation_id=operation_id,
             )
 
+    def open_access(self, **kwargs):
+        from cya.routing import troubleshoot
+        from cya.routing.models import TroubleshootAccess
+
+        return troubleshoot.open_access(
+            administrator_id=str(self.admin.pk),
+            agency_id=TEST_AGENCY_ID,
+            scope_kind=TroubleshootAccess.CONFIGURATION,
+            scope_ids=[],
+            reason="Looking at a reported problem.",
+            operation_id=new_id(),
+            **kwargs,
+        )
+
+    def test_nothing_changes_while_the_administrator_has_troubleshooting_access_open(self):
+        self.open_access()
+        with ALL_AVAILABLE:
+            self.refused("troubleshooting_access_open", MODULE_INVENTORY, True)
+            self.refused("troubleshooting_access_open", MODULE_VEHICLE_CHECKS, False)
+        self.assertEqual(subscribed_modules(TEST_AGENCY_ID), {MODULE_VEHICLE_CHECKS})
+        # Another administrator, with no access open, still can.
+        with ALL_AVAILABLE:
+            self.change(
+                MODULE_INVENTORY, True, actor=RoutingActor.system_admin(str(make_admin().pk))
+            )
+        self.assertEqual(
+            subscribed_modules(TEST_AGENCY_ID), {MODULE_VEHICLE_CHECKS, MODULE_INVENTORY}
+        )
+
+    def test_an_expired_access_is_recorded_as_ended_and_does_not_refuse(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from cya.routing.models import TroubleshootEnd
+
+        expired = self.open_access(now=timezone.now() - timedelta(hours=5))
+        with ALL_AVAILABLE:
+            result = self.change(MODULE_INVENTORY, True)
+        self.assertFalse(result.replayed)
+        self.assertTrue(
+            TroubleshootEnd.objects.using(ROUTING_ALIAS).filter(access_id=expired.pk).exists()
+        )
+
+    def test_a_retry_after_a_later_change_reports_the_current_modules(self):
+        operation_id = new_id()
+        with ALL_AVAILABLE:
+            self.change(MODULE_INVENTORY, True, operation_id=operation_id)
+            self.change(MODULE_INVENTORY, False)
+            again = self.change(MODULE_INVENTORY, True, operation_id=operation_id)
+        self.assertTrue(again.replayed)
+        self.assertFalse(again.subscribed)
+        self.assertEqual(again.modules, {MODULE_VEHICLE_CHECKS})
+
     def test_the_runtime_cannot_insert_a_console_change_without_its_event(self):
         from django.db import OperationalError
 
@@ -179,7 +233,7 @@ class ModuleConsoleTests(ModuleChangeCase):
         self.assertContains(page, "<h1>", count=1)
         self.assertContains(page, "only module, so it cannot be ended")
         self.assertContains(page, "This module is not available yet.")
-        self.assertContains(page, "Kept at the 16.0.0 release")
+        self.assertContains(page, "Chosen at setup")
 
     def test_submitting_changes_the_module_and_resubmitting_changes_nothing(self):
         data = {
@@ -193,7 +247,9 @@ class ModuleConsoleTests(ModuleChangeCase):
             self.assertContains(response, "Recorded.")
             self.assertContains(response, "now has")
             before = self.writes()
-            self.assertContains(self.client.post(self.path, data), "Recorded.")
+            again = self.client.post(self.path, data)
+            self.assertContains(again, "This request was already recorded.")
+            self.assertNotContains(again, "now has")
         self.assertEqual(self.writes(), before)
         self.assertIn(MODULE_INVENTORY, subscribed_modules(TEST_AGENCY_ID))
 

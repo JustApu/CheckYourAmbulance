@@ -28,6 +28,7 @@ from cya.checklists.tests.support import ChecklistCase
 from cya.routing import context, names
 from cya.routing.checks import agency_selection
 from cya.routing.context import (
+    ROUTING_ALIAS,
     AgencyContextInAsync,
     AgencyNotSelected,
     no_agency,
@@ -35,7 +36,7 @@ from cya.routing.context import (
     use_agency,
 )
 from cya.routing.middleware import SESSION_AGENCY_KEY
-from cya.routing.models import MODULE_VEHICLE_CHECKS, Agency, AgencyModuleChange
+from cya.routing.models import MODULE_VEHICLE_CHECKS, Agency
 from cya.routing.router import AgencyRouter, UnclassifiedModel
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
 
@@ -363,23 +364,20 @@ def delete_agency_for_test(agency_id):
 
 
 def subscribe_for_test(*agency_ids, module=MODULE_VEHICLE_CHECKS):
-    """Give agencies made directly in a test a module, as the 16.0.0 migration does for an
-    agency that already exists (SPEC TEN-7, issue #541). Without one, every route, action and
-    job of the module is refused for them."""
-    from django.utils import timezone
+    """Give agencies made directly in a test a module, with its audit event, as setup does
+    (SPEC TEN-7, issue #541). Without one, every route, action and job of the module is refused
+    for them. The class must truncate the routing audit tables (RoutingAuditCleanup) unless it
+    rolls back."""
+    from django.db import transaction
 
-    now = timezone.now()
-    AgencyModuleChange.objects.bulk_create(
-        AgencyModuleChange(
-            agency_id=agency_id,
-            module=module,
-            subscribed=True,
-            source=AgencyModuleChange.MIGRATION,
-            reason="A test agency keeps Ambulance checks.",
-            recorded_at=now,
-        )
-        for agency_id in agency_ids
-    )
+    from cya.routing.audit import RoutingActor
+    from cya.routing.provisioning import subscribe_at_setup
+
+    actor = RoutingActor.operator("test setup")
+    with transaction.atomic(using=ROUTING_ALIAS):
+        for agency_id in agency_ids:
+            agency = Agency.objects.using(ROUTING_ALIAS).get(pk=agency_id)
+            subscribe_at_setup(agency, module, actor)
 
 
 def mark_test_routes(testcase, *names):

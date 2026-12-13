@@ -33,6 +33,9 @@ ERRORS = {
     "not_subscribed": "The agency does not have this module.",
     "operation_id_conflict": "The form was used for a different request. Check the details and submit again.",
     "system_admin_actor_inactive": "Your administrator account is not active.",
+    "troubleshooting_access_open": (
+        "Modules cannot be changed while you have troubleshooting access open. End it first."
+    ),
     "unavailable": "The change could not be confirmed. Submit again; it will not be made twice.",
 }
 

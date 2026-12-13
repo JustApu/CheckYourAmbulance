@@ -1,6 +1,7 @@
 """Subscribe an agency to a module or end a subscription, in the console (SPEC 16.0.0 TEN-7).
 
-Only an active system administrator changes an agency's modules, with a stated reason and a
+Only an active system administrator with no troubleshooting access open changes an agency's
+modules (TEN-7: never during troubleshooting access), with a stated reason and a
 one-time operation id. Each change records its routing audit event (copied to the agency's audit
 log) and an append-only row in routing_agency_module_change, in one routing transaction; a
 database trigger refuses a row without its event. An agency keeps at least one module, and a
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 
 from django.db import transaction
 
+from cya.routing import troubleshoot
 from cya.routing.audit import OperationConflict, RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
@@ -50,6 +52,10 @@ def _check_actor(actor):
     )
     if not active:
         raise ModuleChangeRefused("system_admin_actor_inactive")
+    # Opening troubleshooting access locks the same row first, so none opens between this
+    # check and the change. An expired access is recorded as ended and does not refuse.
+    if troubleshoot.current_access(actor.id) is not None:
+        raise ModuleChangeRefused("troubleshooting_access_open")
 
 
 def _check_request(module, subscribed, reason):
@@ -97,7 +103,8 @@ def change_module(*, agency_id, module, subscribed, reason, actor, operation_id)
         except OperationConflict:
             raise ModuleChangeRefused("operation_id_conflict") from None
         if recorded.replayed:
-            return ModuleChange(module, subscribed, current, replayed=True)
+            # Report the agency's modules now: a later change may have reversed this one.
+            return ModuleChange(module, module in current, current, replayed=True)
         AgencyModuleChange(
             agency=agency,
             module=module,

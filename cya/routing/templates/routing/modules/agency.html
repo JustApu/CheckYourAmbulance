@@ -1,8 +1,10 @@
 <p><a href="{% url 'system-admin-agency' agency.id %}">{{ agency.name }}</a></p>
 {% if result %}
   <p role="status">
-    Recorded. {{ agency.name }} {% if result.subscribed %}now has{% else %}no longer has{% endif %}
-    {{ result_label }}. The change takes effect at the agency's next request.
+    {% if result.replayed %}This request was already recorded. {{ agency.name }}
+    {% if result.subscribed %}has{% else %}does not have{% endif %} {{ result_label }}.
+    {% else %}Recorded. {{ agency.name }} {% if result.subscribed %}now has{% else %}no longer has{% endif %}
+    {{ result_label }}. The change takes effect at the agency's next request.{% endif %}
   </p>
 {% endif %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
