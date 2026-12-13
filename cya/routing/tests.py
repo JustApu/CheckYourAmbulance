@@ -426,10 +426,12 @@ class OtherAgencyDatabase(RoutingAuditCleanup):
         finally:
             super().tearDownClass()
 
-    def register_agencies(self):
+    def register_agencies(self, *, modules=True):
         """Both routing rows, with the TEN-11 record a migrate would write (issue #392).
 
         The other agency's database is a clone of the test agency's, so both have its migrations.
+        With modules, both subscribe to Ambulance checks; each subscription records its routing
+        audit event, so a test that counts routing audit events passes modules=False.
         """
         from cya.routing import schema
 
@@ -446,7 +448,8 @@ class OtherAgencyDatabase(RoutingAuditCleanup):
             database_name=self.other_name,
             applied_migrations=recorded,
         )
-        subscribe_for_test(TEST_AGENCY_ID, OTHER_AGENCY_ID)
+        if modules:
+            subscribe_for_test(TEST_AGENCY_ID, OTHER_AGENCY_ID)
 
 
 class AgencyDatabaseTests(OtherAgencyDatabase, TransactionTestCase):
