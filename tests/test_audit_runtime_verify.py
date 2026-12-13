@@ -153,8 +153,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT SELECT, INSERT ON `cya_routing`.`routing_agency_module_change` "
             "TO `cya_web`@`localhost`",
-            "GRANT SELECT, INSERT ON `cya_routing`.`routing_photo_purge` "
-            "TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_photo_purge` TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`routing_photo_purge_archive_deletion` "
             "TO `cya_web`@`localhost`",
         ]

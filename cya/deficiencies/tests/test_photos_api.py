@@ -3,6 +3,7 @@
 import json
 import tempfile
 from datetime import timedelta
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -245,7 +246,9 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 export_agency_purges(organization_id, limit=10)
                 record_report = record_spooled_purges(limit=10)
                 self.assertEqual((record_report.recorded, record_report.errors), (1, 0))
-                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10).acknowledged, 1)
+                self.assertEqual(
+                    acknowledge_agency_purges(organization_id, limit=10).acknowledged, 1
+                )
                 cleanup_report = cleanup_purged_server_copies(organization_id, limit=10)
                 self.assertEqual(cleanup_report.removed, 1)
 
@@ -507,6 +510,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 write_record(spool_root, "purges", organization_id, operation_id, {})
                 self.assertEqual(self._apply_restore_records(), 1)
                 from cya.deficiencies.photo_purge_spool import pending_records
+
                 self.assertEqual(pending_records(spool_root, "acks", organization_id), [])
                 self.assertEqual(pending_records(spool_root, "purges", organization_id), [])
                 self.assertEqual(self._apply_restore_records(), 0)
@@ -576,6 +580,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 write_record(spool_root, "purges", organization_id, str(uuid4()), {})
                 with self.assertRaisesRegex(ValueError, "purge spool must be empty"):
                     export_routing_photo_purges_for_restore(organization_id)
+
     def test_purge_cleanup_advances_past_server_copies_already_removed(self):
         from cya.deficiencies.photo_lifecycle import cleanup_purged_server_copies
         from cya.deficiencies.photo_purge import (
@@ -631,7 +636,9 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 export_agency_purges(organization_id, limit=10)
                 record_report = record_spooled_purges(limit=10)
                 self.assertEqual((record_report.recorded, record_report.errors), (2, 0))
-                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10).acknowledged, 2)
+                self.assertEqual(
+                    acknowledge_agency_purges(organization_id, limit=10).acknowledged, 2
+                )
 
                 first = cleanup_purged_server_copies(organization_id, limit=1)
                 second = cleanup_purged_server_copies(organization_id, limit=1)
@@ -745,10 +752,6 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                         photo_lifecycle, "_archive_one", side_effect=purge_then_archive
                     ),
                     mock.patch("cya.deficiencies.photo_lifecycle.archive_file") as archive,
-                    mock.patch(
-                        "cya.deficiencies.photo_lifecycle.archive_object_exists",
-                        return_value=False,
-                    ),
                 ):
                     report = self._run_photo_job(
                         archive_pending_photos, store_root=store_root
@@ -765,9 +768,18 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
 
     def test_archive_upload_that_loses_to_purge_is_reported_until_deleted(self):
         from cya.deficiencies import photo_lifecycle
-        from cya.deficiencies.photo_lifecycle import ARCHIVE_CLEANUP_COMMAND
+        from cya.deficiencies.photo_lifecycle import (
+            ARCHIVE_CLEANUP_COMMAND,
+            ARCHIVE_INTENT_COMMAND,
+        )
         from cya.deficiencies.photo_purge import export_agency_purges, record_spooled_purges
         from cya.routing.context import ROUTING_ALIAS
+        from cya.routing.management.commands.delete_deficiency_photo_archive_copy import (
+            Command as DeleteArchiveCommand,
+        )
+        from cya.routing.management.commands.list_pending_deficiency_photo_archive_deletions import (
+            Command as PendingArchiveCommand,
+        )
         from cya.routing.models import Agency, RoutingPhotoPurge
         from cya.routing.names import database_name
 
@@ -785,30 +797,40 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     database_name=database_name(organization_id),
                 )
 
-                def upload_then_purge(organization_id, stored_file_id, _content, _content_hash):
+                def crash_after_upload_then_purge(
+                    organization_id, stored_file_id, _content, _content_hash
+                ):
+                    self.assertTrue(
+                        CommandReceipt.objects.filter(
+                            command_type=ARCHIVE_INTENT_COMMAND,
+                            response_body__stored_file_id=stored_file_id,
+                            response_body__code="PHOTO_ARCHIVE_UPLOAD_INTENDED",
+                        ).exists()
+                    )
                     response = self._request_purge(
                         admin_client, admin_csrf, photo, str(uuid4()), "Race during archive upload"
                     )
                     self.assertEqual(response.status_code, 202, response.content)
                     export_agency_purges(organization_id, limit=10)
                     self.assertEqual(record_spooled_purges(limit=10).recorded, 1)
-                    return photo_lifecycle.archive_object_id(organization_id, stored_file_id)
+                    photo_lifecycle.archive_object_id(organization_id, stored_file_id)
+                    raise SystemExit("simulated archive worker termination after object write")
 
                 with (
                     mock.patch(
                         "cya.deficiencies.photo_lifecycle.archive_file",
-                        side_effect=upload_then_purge,
+                        side_effect=crash_after_upload_then_purge,
                     ) as archive,
-                    mock.patch(
-                        "cya.deficiencies.photo_lifecycle.archive_object_exists",
-                        return_value=True,
-                    ),
                 ):
+                    with self.assertRaisesRegex(
+                        SystemExit, "simulated archive worker termination"
+                    ):
+                        self._run_photo_job(archive_pending_photos, store_root=store_root)
                     report = self._run_photo_job(
                         archive_pending_photos, store_root=store_root
                     )
 
-                self.assertEqual((report.archived, report.skipped, report.errors), (0, 1, 0))
+                self.assertEqual((report.archived, report.skipped, report.errors), (0, 0, 0))
                 self.assertEqual(len(report.late_archive_cleanups), 1)
                 purge = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).get(
                     agency_id=self.organization_id,
@@ -825,14 +847,31 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                         event_type=StoredFileEvent.ARCHIVED,
                     ).exists()
                 )
+                before_delete = StringIO()
+                PendingArchiveCommand(stdout=before_delete).handle(
+                    max_age_minutes=15, limit=1000
+                )
+                self.assertIn("pending_archive_deletions=1", before_delete.getvalue())
+                self.assertIn("reason=late_archive_upload", before_delete.getvalue())
 
                 with mock.patch(
-                    "cya.deficiencies.photo_lifecycle.archive_object_exists",
-                    return_value=False,
+                    "cya.routing.management.commands.delete_deficiency_photo_archive_copy."
+                    "delete_archive_object",
+                    return_value="deleted",
                 ):
-                    resolved = self._run_photo_job(
-                        archive_pending_photos, store_root=store_root
+                    DeleteArchiveCommand(stdout=StringIO()).handle(
+                        purge_id=str(purge.pk),
+                        operation_id=str(uuid4()),
+                        operator_label="synthetic operator",
                     )
+
+                after_delete = StringIO()
+                PendingArchiveCommand(stdout=after_delete).handle(
+                    max_age_minutes=15, limit=1000
+                )
+                self.assertIn("pending_archive_deletions=0", after_delete.getvalue())
+
+                resolved = self._run_photo_job(archive_pending_photos, store_root=store_root)
                 self.assertEqual(resolved.late_archive_cleanups, [])
                 self.assertEqual(
                     CommandReceipt.objects.filter(
@@ -841,6 +880,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     ).count(),
                     1,
                 )
+
     def test_archived_image_fallback_does_not_recreate_server_copy(self):
         jpeg = b"\xff\xd8\xffsynthetic archived image\xff\xd9"
         with tempfile.TemporaryDirectory() as root:
@@ -938,7 +978,9 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     archived = self._run_photo_job(archive_pending_photos, store_root=root)
                 self.assertEqual((archived.archived, archived.errors), (2, 0))
                 for photo in photos:
-                    self.assertTrue(delete_file(root, self.user.organization_id, photo.stored_file_id))
+                    self.assertTrue(
+                        delete_file(root, self.user.organization_id, photo.stored_file_id)
+                    )
                     self.assertFalse(
                         StoredFileEvent.objects.filter(
                             stored_file_id=photo.stored_file_id,
@@ -962,6 +1004,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                         read_file(root, self.user.organization_id, photo.stored_file_id)[0],
                         jpeg,
                     )
+
     def test_30_day_retention_requires_closure_and_confirmed_archive(self):
         jpeg = b"\xff\xd8\xffsynthetic retention image\xff\xd9"
         with tempfile.TemporaryDirectory() as root:

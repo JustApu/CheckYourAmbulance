@@ -25,4 +25,6 @@ class Command(BaseCommand):
                 report = acknowledge_agency_purges(organization_id, limit=options["limit"])
         except (ValueError, RuntimeError, OSError) as exc:
             raise CommandError("photo purge acknowledgement failed safely") from exc
-        self.stdout.write(f"{organization_id}: acknowledged={report.acknowledged} skipped={report.skipped}")
+        self.stdout.write(
+            f"{organization_id}: acknowledged={report.acknowledged} skipped={report.skipped}"
+        )

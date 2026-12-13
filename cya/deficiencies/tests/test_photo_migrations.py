@@ -2,10 +2,9 @@
 
 from importlib import import_module
 from types import SimpleNamespace
-from django.test import SimpleTestCase
 
 from django.db.migrations import RunPython
-
+from django.test import SimpleTestCase
 
 MODEL_NAMES = (
     "StoredFile",
@@ -53,7 +52,9 @@ class PhotoMigrationReverseGuardTests(SimpleTestCase):
             )
             for name in MODEL_NAMES
         }
-        apps = SimpleNamespace(get_app_config=lambda _label: SimpleNamespace(get_model=models.__getitem__))
+        apps = SimpleNamespace(
+            get_app_config=lambda _label: SimpleNamespace(get_model=models.__getitem__)
+        )
         editor = SimpleNamespace(connection=SimpleNamespace(alias="default"))
         with self.assertRaisesRegex(RuntimeError, "deficiencyphoto holds rows"):
             module.refuse_reverse_with_photo_rows(apps, editor)

@@ -47,6 +47,7 @@ class PhotoPurgeAcknowledgeReport:
     acknowledged: int = 0
     skipped: int = 0
 
+
 def export_agency_purges(organization_id, *, limit=100):
     """Copy agency outbox intents into the fsynced spool; touches only the selected agency DB."""
     if not 1 <= limit <= 1000:
@@ -294,6 +295,7 @@ def acknowledge_agency_purges(organization_id, *, limit=100):
         report.acknowledged += 1
     return report
 
+
 def _pending_acks(organization_id, limit):
     return pending_records(
         settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", str(organization_id), limit=limit
@@ -367,6 +369,7 @@ def _clear_superseded_photo_purge_records(agency_id, operation_id):
             operation_id,
             missing_ok=True,
         )
+
 
 def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
     """Apply routing-exported purge markers in the fenced agency DB before users return."""

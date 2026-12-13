@@ -159,6 +159,7 @@ def replace_record(root, kind, agency_id, operation_id, payload):
             pass
     return destination
 
+
 def read_record(root, kind, agency_id, operation_id):
     operation_id = _uuid(operation_id)
     directory = _agency_dir(root, agency_id, kind)
@@ -209,6 +210,7 @@ def remove_record(root, kind, agency_id, operation_id, *, missing_ok=False):
         return False
     except OSError as exc:
         raise PhotoPurgeSpoolError("spool record could not be removed") from exc
+
 
 def pending_purges(root, *, limit=100):
     """Yield at most `limit` (agency UUID, operation UUID, path) purge spool entries."""

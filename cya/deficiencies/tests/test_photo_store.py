@@ -114,12 +114,11 @@ class PhotoStoreTests(unittest.TestCase):
         )
 
     def test_orphan_sweep_skips_agencies_without_a_photo_directory(self):
-        report = sweep_orphan_files(
-            self.root, ORGANIZATION_ID, [], older_than=time.time()
-        )
+        report = sweep_orphan_files(self.root, ORGANIZATION_ID, [], older_than=time.time())
 
         self.assertEqual(report.orphaned_removed, 0)
         self.assertEqual(report.purged_removed, 0)
+
     def test_orphan_sweep_bounds_deletion_and_validates_limit(self):
         directory = self.root / ORGANIZATION_ID.replace("-", "")
         directory.mkdir(parents=True)

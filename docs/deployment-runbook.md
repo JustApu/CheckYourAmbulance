@@ -2792,15 +2792,18 @@ synthetic data and release `036d45c`. The installed files are in
 
    Use the runtime role to obtain pending purge IDs. This command prints every pending ID and
    exits nonzero when any is older than 15 minutes; the five-minute report timer is included
-   in the monitoring job list. Resolve each reported marker using the operator command below:
+   in the monitoring job list. Before every archive write, the agency job records a durable upload
+   intent. If purge wins or the job stops before recording completion, the next run creates a
+   routing audit marker; the report lists that purge again when the marker is newer than the earlier
+   deletion receipt, until the operator rechecks and deletes the object (or verifies it absent) below:
 
    ```sh
    /usr/local/sbin/cya-manage runtime list_pending_deficiency_photo_archive_deletions --max-age-minutes 15
    ```
 
    Supply a fresh operation UUID and the routing purge marker id from the operator report. The
-   agency archive job also reports `late_archive_cleanup` when an upload finishes after a purge
-   and its object still exists. Use that `purge_id` here as well. If a deletion receipt already
+   agency archive job also reports `late_archive_cleanup` when an upload was intended before a purge
+   and its outcome is not yet confirmed. Use that `purge_id` here as well. If a deletion receipt already
    exists, the command rechecks the object; it deletes and separately audits any late reappearance.
 
    ```sh

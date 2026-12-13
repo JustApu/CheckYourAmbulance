@@ -8,8 +8,8 @@ from cya.deficiencies.photo_purge_spool import (
     pending_purges,
     pending_records,
     read_record,
-    replace_record,
     remove_record,
+    replace_record,
     write_record,
 )
 
@@ -40,15 +40,13 @@ class PhotoPurgeSpoolTests(unittest.TestCase):
                 read_record(root, "restore-cursor", AGENCY, OPERATION),
                 {"after": AGENCY},
             )
+
     def test_remove_missing_ok_handles_absent_spool_stages(self):
         with tempfile.TemporaryDirectory() as root:
-            self.assertFalse(
-                remove_record(root, "acks", AGENCY, OPERATION, missing_ok=True)
-            )
+            self.assertFalse(remove_record(root, "acks", AGENCY, OPERATION, missing_ok=True))
             write_record(root, "restore-purges", AGENCY, OPERATION, PAYLOAD)
-            self.assertFalse(
-                remove_record(root, "acks", AGENCY, OPERATION, missing_ok=True)
-            )
+            self.assertFalse(remove_record(root, "acks", AGENCY, OPERATION, missing_ok=True))
+
     def test_conflicting_replay_is_refused_without_replacing_original(self):
         with tempfile.TemporaryDirectory() as root:
             write_record(root, "purges", AGENCY, OPERATION, PAYLOAD)

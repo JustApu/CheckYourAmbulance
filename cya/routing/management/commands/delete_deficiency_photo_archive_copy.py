@@ -55,9 +55,6 @@ class Command(BaseCommand):
                 archive_result = delete_archive_object(purge.agency_id, purge.file_identifier)
 
                 if existing is not None:
-                    if archive_result == "already_absent":
-                        self.stdout.write("archive_deleted=already_recorded_and_absent")
-                        return
                     record_change(
                         operation_id=operation_id,
                         actor=RoutingActor.operator(operator_label),
@@ -72,7 +69,9 @@ class Command(BaseCommand):
                         },
                         agency=purge.agency_id,
                     )
-                    self.stdout.write("archive_deleted=1 audit_recorded=1 retry=1")
+                    self.stdout.write(
+                        f"archive_deleted={archive_result} audit_recorded=1 retry=1"
+                    )
                     return
 
                 def apply(event):

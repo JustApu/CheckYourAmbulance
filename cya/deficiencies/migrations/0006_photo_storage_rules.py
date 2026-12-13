@@ -1,6 +1,8 @@
 """Install organization-pair fences and append-only guards for photo records (#343)."""
 
 from django.db import migrations
+
+
 def refuse_reverse_with_photo_rows(apps, schema_editor):
     """Protect photo evidence before non-transactional DDL is reversed."""
     app_config = apps.get_app_config("cya_deficiencies")
@@ -17,6 +19,7 @@ def refuse_reverse_with_photo_rows(apps, schema_editor):
             raise RuntimeError(
                 f"cannot reverse photo storage while {model._meta.db_table} holds rows"
             )
+
 
 FORWARD = [
     "ALTER TABLE `deficiency_photo` ADD CONSTRAINT `cya_photo_fk_01` FOREIGN KEY (`organization_id`,`deficiency_id`) REFERENCES `deficiency` (`organization_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT",

@@ -28,7 +28,7 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                 CompletedProcess([], 0, stdout=b""),
                 CompletedProcess([], 0, stdout=b""),
                 CompletedProcess([], 4, stdout=b""),
-                CompletedProcess([], 0, stdout=b"[{\"Name\":\"other.jpg\"}]"),
+                CompletedProcess([], 0, stdout=b'[{"Name":"other.jpg"}]'),
             ),
         ) as run:
             result = delete_archive_object(
@@ -84,8 +84,8 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                     [],
                     0,
                     stdout=(
-                        b"[{\"Name\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb-"
-                        b"v2016-07-04-141003-000.jpg\"}]"
+                        b'[{"Name":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb-'
+                        b'v2016-07-04-141003-000.jpg"}]'
                     ),
                 ),
             ),
@@ -137,19 +137,17 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                 "cya.routing.management.commands.delete_deficiency_photo_archive_copy.record_change"
             ) as audit,
         ):
-            purge_model.objects.using.return_value.select_for_update.return_value.get.return_value = (
-                purge
+            purge_model.objects.using.return_value.select_for_update.return_value.get.return_value = purge
+            deletion_model.objects.using.return_value.filter.return_value.first.return_value = (
+                existing
             )
-            deletion_model.objects.using.return_value.filter.return_value.first.return_value = existing
             command.handle(
                 purge_id=purge_id,
                 operation_id=str(uuid4()),
                 operator_label="test operator",
             )
         delete.assert_called_once_with(purge.agency_id, file_identifier)
-        self.assertEqual(
-            audit.call_args.kwargs["action"], "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY"
-        )
+        self.assertEqual(audit.call_args.kwargs["action"], "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY")
         self.assertIn("retry=1", output.getvalue())
 
     def test_operator_delete_rechecks_prior_receipt_and_accepts_verified_absence(self):
@@ -181,9 +179,7 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                 "cya.routing.management.commands.delete_deficiency_photo_archive_copy.record_change"
             ) as audit,
         ):
-            purge_model.objects.using.return_value.select_for_update.return_value.get.return_value = (
-                purge
-            )
+            purge_model.objects.using.return_value.select_for_update.return_value.get.return_value = purge
             deletion_model.objects.using.return_value.filter.return_value.first.return_value = (
                 SimpleNamespace(pk="receipt")
             )
@@ -193,5 +189,10 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                 operator_label="test operator",
             )
         delete.assert_called_once_with(purge.agency_id, file_identifier)
-        audit.assert_not_called()
-        self.assertIn("already_recorded_and_absent", output.getvalue())
+        self.assertEqual(
+            audit.call_args.kwargs["action"], "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY"
+        )
+        self.assertEqual(
+            audit.call_args.kwargs["new"]["archive_object"], "already_absent"
+        )
+        self.assertIn("retry=1", output.getvalue())
