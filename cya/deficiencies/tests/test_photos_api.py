@@ -15,6 +15,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from cya.authorization.persistence import current_role_codes
+from cya.core.models import CommandReceipt
 from cya.deficiencies import photos_api
 from cya.deficiencies.models import (
     Deficiency,
@@ -34,7 +35,7 @@ from cya.deficiencies.photo_lifecycle import (
 )
 from cya.deficiencies.photo_processing import PhotoScanUnavailable
 from cya.deficiencies.photo_purge_spool import write_record
-from cya.deficiencies.photo_store import PhotoStoreError, delete_file, write_file
+from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
 from cya.deficiencies.tests.support import DeficiencyCase
 from cya.routing.schema import FENCE_MANUAL
 from cya.routing.tests import RoutingAuditCleanup
@@ -244,7 +245,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 export_agency_purges(organization_id, limit=10)
                 record_report = record_spooled_purges(limit=10)
                 self.assertEqual((record_report.recorded, record_report.errors), (1, 0))
-                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10), 1)
+                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10).acknowledged, 1)
                 cleanup_report = cleanup_purged_server_copies(organization_id, limit=10)
                 self.assertEqual(cleanup_report.removed, 1)
 
@@ -305,7 +306,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 self.assertEqual(purge["by"]["service_identity"], "worker.photo_purge_restore")
                 self.assertEqual(purge["requested_by"]["id"], str(admin.pk))
 
-    def test_troubleshooting_photo_list_only_shows_existence_and_uploader(self):
+    def test_troubleshooting_photo_list_does_not_show_removed_photos(self):
         store = tempfile.TemporaryDirectory()
         self.addCleanup(store.cleanup)
         photo = self._removed_photo_for_restore(store_root=store.name)
@@ -329,21 +330,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
         self.assertEqual(body["removed_total"], 0)
         self.assertIsNone(body["removed_next_cursor"])
         self.assertFalse(body["removed_has_more"])
-        self.assertEqual(len(body["photos"]), 1)
-        row = body["photos"][0]
-        self.assertEqual(
-            set(row),
-            {
-                "id",
-                "added_at",
-                "added_at_display",
-                "added_by",
-                "image_url",
-            },
-        )
-        self.assertEqual(row["id"], str(photo.pk))
-        self.assertEqual(row["added_by"]["display_name"], self.user.display_name)
-        self.assertIsNone(row["image_url"])
+        self.assertEqual(body["photos"], [])
         self.assertNotIn("Sensitive purge reason", response.content.decode())
 
     def test_restore_replay_existing_outbox_only_adds_delivery(self):
@@ -515,7 +502,13 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     reason="Synthetic idempotent restore purge",
                 )
 
+                organization_id = str(self.user.organization_id)
+                write_record(spool_root, "acks", organization_id, operation_id, {})
+                write_record(spool_root, "purges", organization_id, operation_id, {})
                 self.assertEqual(self._apply_restore_records(), 1)
+                from cya.deficiencies.photo_purge_spool import pending_records
+                self.assertEqual(pending_records(spool_root, "acks", organization_id), [])
+                self.assertEqual(pending_records(spool_root, "purges", organization_id), [])
                 self.assertEqual(self._apply_restore_records(), 0)
                 self.assertEqual(
                     DeficiencyPhotoEvent.objects.filter(
@@ -526,6 +519,63 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 self.assertEqual(PhotoPurgeOutbox.objects.filter(photo=photo).count(), 1)
                 self.assertEqual(PhotoPurgeDelivery.objects.filter(outbox__photo=photo).count(), 1)
 
+    def test_acknowledgment_skips_missing_outbox_and_continues(self):
+        from cya.deficiencies.photo_purge import (
+            acknowledge_agency_purges,
+            export_agency_purges,
+            record_spooled_purges,
+        )
+        from cya.deficiencies.photo_purge_spool import pending_records, read_record
+        from cya.routing.context import ROUTING_ALIAS
+        from cya.routing.models import Agency
+        from cya.routing.names import database_name
+
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photo = self._removed_photo_for_restore(store_root=store_root)
+                admin_client, _admin, admin_csrf = self._admin_for_restore()
+                purge = self._request_purge(
+                    admin_client, admin_csrf, photo, str(uuid4()), "Synthetic purge"
+                )
+                self.assertEqual(purge.status_code, 202, purge.content)
+                organization_id = str(self.user.organization_id)
+                Agency.objects.using(ROUTING_ALIAS).create(
+                    id=organization_id,
+                    name="Synthetic photo purge agency",
+                    database_name=database_name(organization_id),
+                )
+                export_agency_purges(organization_id, limit=10)
+                self.assertEqual(record_spooled_purges(limit=10).recorded, 1)
+
+                _agency, operation_id, _path = pending_records(
+                    spool_root, "acks", organization_id, limit=10
+                )[0]
+                orphan_operation_id = str(uuid4())
+                orphan = read_record(spool_root, "acks", organization_id, operation_id)
+                orphan["operation_id"] = orphan_operation_id
+                orphan["outbox_id"] = str(uuid4())
+                write_record(spool_root, "acks", organization_id, orphan_operation_id, orphan)
+
+                report = acknowledge_agency_purges(organization_id, limit=10)
+
+                self.assertEqual(report.acknowledged, 1)
+                self.assertEqual(report.skipped, 1)
+
+    def test_restore_export_refuses_unsent_purge_spool(self):
+        from cya.deficiencies.photo_purge import export_routing_photo_purges_for_restore
+
+        organization_id = str(self.user.organization_id)
+        with tempfile.TemporaryDirectory() as spool_root:
+            with override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root):
+                write_record(spool_root, "purges", organization_id, str(uuid4()), {})
+                with self.assertRaisesRegex(ValueError, "purge spool must be empty"):
+                    export_routing_photo_purges_for_restore(organization_id)
     def test_purge_cleanup_advances_past_server_copies_already_removed(self):
         from cya.deficiencies.photo_lifecycle import cleanup_purged_server_copies
         from cya.deficiencies.photo_purge import (
@@ -581,7 +631,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 export_agency_purges(organization_id, limit=10)
                 record_report = record_spooled_purges(limit=10)
                 self.assertEqual((record_report.recorded, record_report.errors), (2, 0))
-                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10), 2)
+                self.assertEqual(acknowledge_agency_purges(organization_id, limit=10).acknowledged, 2)
 
                 first = cleanup_purged_server_copies(organization_id, limit=1)
                 second = cleanup_purged_server_copies(organization_id, limit=1)
@@ -671,6 +721,126 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
             self.assertEqual(StoredFile.objects.count(), 0)
             self.assertEqual(list(Path(root).rglob("*.jpg")), [])
 
+    def test_archive_job_rechecks_purge_after_candidate_selection(self):
+        from cya.deficiencies import photo_lifecycle
+
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root):
+                photo = self._removed_photo_for_restore(store_root=store_root)
+                admin_client, _admin, admin_csrf = self._admin_for_restore()
+                original_archive_one = photo_lifecycle._archive_one
+
+                def purge_then_archive(organization_id, stored_file_id):
+                    response = self._request_purge(
+                        admin_client, admin_csrf, photo, str(uuid4()), "Race purge"
+                    )
+                    self.assertEqual(response.status_code, 202, response.content)
+                    return original_archive_one(organization_id, stored_file_id)
+
+                with (
+                    mock.patch.object(
+                        photo_lifecycle, "_archive_one", side_effect=purge_then_archive
+                    ),
+                    mock.patch("cya.deficiencies.photo_lifecycle.archive_file") as archive,
+                    mock.patch(
+                        "cya.deficiencies.photo_lifecycle.archive_object_exists",
+                        return_value=False,
+                    ),
+                ):
+                    report = self._run_photo_job(
+                        archive_pending_photos, store_root=store_root
+                    )
+
+            self.assertEqual((report.archived, report.skipped, report.errors), (0, 1, 0))
+            archive.assert_not_called()
+            self.assertFalse(
+                StoredFileEvent.objects.filter(
+                    stored_file_id=photo.stored_file_id,
+                    event_type=StoredFileEvent.ARCHIVED,
+                ).exists()
+            )
+
+    def test_archive_upload_that_loses_to_purge_is_reported_until_deleted(self):
+        from cya.deficiencies import photo_lifecycle
+        from cya.deficiencies.photo_lifecycle import ARCHIVE_CLEANUP_COMMAND
+        from cya.deficiencies.photo_purge import export_agency_purges, record_spooled_purges
+        from cya.routing.context import ROUTING_ALIAS
+        from cya.routing.models import Agency, RoutingPhotoPurge
+        from cya.routing.names import database_name
+
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root):
+                photo = self._removed_photo_for_restore(store_root=store_root)
+                admin_client, _admin, admin_csrf = self._admin_for_restore()
+                organization_id = str(self.user.organization_id)
+                Agency.objects.using(ROUTING_ALIAS).create(
+                    id=organization_id,
+                    name="Synthetic late archive purge agency",
+                    database_name=database_name(organization_id),
+                )
+
+                def upload_then_purge(organization_id, stored_file_id, _content, _content_hash):
+                    response = self._request_purge(
+                        admin_client, admin_csrf, photo, str(uuid4()), "Race during archive upload"
+                    )
+                    self.assertEqual(response.status_code, 202, response.content)
+                    export_agency_purges(organization_id, limit=10)
+                    self.assertEqual(record_spooled_purges(limit=10).recorded, 1)
+                    return photo_lifecycle.archive_object_id(organization_id, stored_file_id)
+
+                with (
+                    mock.patch(
+                        "cya.deficiencies.photo_lifecycle.archive_file",
+                        side_effect=upload_then_purge,
+                    ) as archive,
+                    mock.patch(
+                        "cya.deficiencies.photo_lifecycle.archive_object_exists",
+                        return_value=True,
+                    ),
+                ):
+                    report = self._run_photo_job(
+                        archive_pending_photos, store_root=store_root
+                    )
+
+                self.assertEqual((report.archived, report.skipped, report.errors), (0, 1, 0))
+                self.assertEqual(len(report.late_archive_cleanups), 1)
+                purge = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).get(
+                    agency_id=self.organization_id,
+                    file_identifier=photo.stored_file_id,
+                )
+                self.assertEqual(
+                    report.late_archive_cleanups,
+                    [(str(purge.pk), str(photo.stored_file_id))],
+                )
+                archive.assert_called_once()
+                self.assertFalse(
+                    StoredFileEvent.objects.filter(
+                        stored_file_id=photo.stored_file_id,
+                        event_type=StoredFileEvent.ARCHIVED,
+                    ).exists()
+                )
+
+                with mock.patch(
+                    "cya.deficiencies.photo_lifecycle.archive_object_exists",
+                    return_value=False,
+                ):
+                    resolved = self._run_photo_job(
+                        archive_pending_photos, store_root=store_root
+                    )
+                self.assertEqual(resolved.late_archive_cleanups, [])
+                self.assertEqual(
+                    CommandReceipt.objects.filter(
+                        command_type=ARCHIVE_CLEANUP_COMMAND,
+                        response_body__code="PHOTO_LATE_ARCHIVE_CLEANUP_CONFIRMED",
+                    ).count(),
+                    1,
+                )
     def test_archived_image_fallback_does_not_recreate_server_copy(self):
         jpeg = b"\xff\xd8\xffsynthetic archived image\xff\xd9"
         with tempfile.TemporaryDirectory() as root:
@@ -737,6 +907,61 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
         self.assertTrue(report.overdue)
         self.assertIsNotNone(report.oldest_pending_at)
 
+    def test_restore_job_repairs_missing_active_server_copies_across_bounded_pages(self):
+        jpeg = b"\xff\xd8\xffsynthetic cursor restore\xff\xd9"
+        with (
+            tempfile.TemporaryDirectory() as root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                photos = []
+                for _ in range(2):
+                    with mock.patch(
+                        "cya.deficiencies.photos_api.process_upload",
+                        return_value=(jpeg, 640, 480),
+                    ):
+                        upload = self.upload(str(uuid4()), jpeg)
+                    self.assertEqual(upload.status_code, 201, upload.content)
+                    photos.append(
+                        DeficiencyPhoto.objects.get(operation_id=upload.json()["operation_id"])
+                    )
+
+                with mock.patch(
+                    "cya.deficiencies.photo_lifecycle.archive_file",
+                    side_effect=lambda _org, file_id, _content, _digest: (
+                        f"photos:bucket/prefix/{file_id}.jpg"
+                    ),
+                ):
+                    archived = self._run_photo_job(archive_pending_photos, store_root=root)
+                self.assertEqual((archived.archived, archived.errors), (2, 0))
+                for photo in photos:
+                    self.assertTrue(delete_file(root, self.user.organization_id, photo.stored_file_id))
+                    self.assertFalse(
+                        StoredFileEvent.objects.filter(
+                            stored_file_id=photo.stored_file_id,
+                            event_type=StoredFileEvent.SERVER_COPY_REMOVED,
+                        ).exists()
+                    )
+
+                with mock.patch(
+                    "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
+                ):
+                    first = self._run_photo_job(
+                        restore_open_server_copies, store_root=root, limit=1
+                    )
+                    second = self._run_photo_job(
+                        restore_open_server_copies, store_root=root, limit=1
+                    )
+                self.assertEqual((first.restored, first.errors), (1, 0))
+                self.assertEqual((second.restored, second.errors), (1, 0))
+                for photo in photos:
+                    self.assertEqual(
+                        read_file(root, self.user.organization_id, photo.stored_file_id)[0],
+                        jpeg,
+                    )
     def test_30_day_retention_requires_closure_and_confirmed_archive(self):
         jpeg = b"\xff\xd8\xffsynthetic retention image\xff\xd9"
         with tempfile.TemporaryDirectory() as root:
@@ -831,10 +1056,14 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 HTTP_X_CSRFTOKEN=admin_csrf,
             )
             self.assertEqual(reopening.status_code, 201, reopening.content)
-            with mock.patch(
-                "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
-            ):
-                restore_report = self._run_photo_job(restore_open_server_copies, store_root=root)
+            with tempfile.TemporaryDirectory() as spool_root:
+                with override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root):
+                    with mock.patch(
+                        "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
+                    ):
+                        restore_report = self._run_photo_job(
+                            restore_open_server_copies, store_root=root
+                        )
             self.assertEqual((restore_report.restored, restore_report.errors), (1, 0))
             self.assertEqual(len(list(Path(root).rglob("*.jpg"))), 1)
             self.assertEqual(

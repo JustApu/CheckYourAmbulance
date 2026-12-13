@@ -1668,6 +1668,7 @@ Each step's other actions (runtime grants, timers, settings, commands such as
 the deploy that moves it. A step's rollback note (a migration that refuses to reverse) describes
 the old chain; after the reset, going back to an earlier release means restoring the databases.
 
+**Release step: private deficiency photo storage** ([issue #343](https://github.com/JustApu/CheckYourAmbulance/issues/343), SPEC 17.10). Routing migration `cya_routing 0005` adds the append-only purge marker and archive-deletion receipt. Agency migrations `cya_deficiencies 0005`–`0009` add six append-only photo tables and their organization fences. With traffic and scheduled jobs stopped, as the schema owner run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview and apply `audit_runtime_grants --routing --user <routing account> --host <account host>`; this grants `SELECT, INSERT` on `routing_photo_purge` and `SELECT` on `routing_photo_purge_archive_deletion`. For every agency, preview then apply `for_agencies --all-agencies --include-suspended -- audit_runtime_grants --user <agency account> --host <account host>`; this grants `SELECT, INSERT` on the six photo tables. Before restarting traffic, run `verify_audit_schema`, `for_agencies --all-agencies --include-suspended -- verify_audit_schema`, `verify_audit_runtime`, and `for_agencies --all-agencies -- verify_audit_runtime`. This release step applies even where photo storage is not configured: the deficiency photo-list GET still queries the agency tables. Uploads remain unavailable until the scanner, isolated decoder, private store, archive read-back and timers are configured as described below.
 **Release step: agency modules** ([issue #541](https://github.com/JustApu/CheckYourAmbulance/issues/541), SPEC 16.0.0 TEN-7, §3.3a). Routing migration `cya_routing 0004_agency_modules` adds `routing_agency_module_change`, each agency's module subscriptions, append-only; an insert trigger requires each change's routing audit event (copied to the agency's audit log), whatever its source. The migration subscribes every agency that already exists to Ambulance checks (`vehicle_checks`) before it installs that trigger, so those are the only rows without an event, and no user's pages or rights change. It also adds `modules` to `routing_provisioning_request` (a request made before it names Ambulance checks) and keeps it fixed in the request's update trigger. A route of a module the agency does not have answers 404, its actions and commands are refused, and its recurring jobs skip the agency (`for_agencies` prints `skipped, it does not have <module>`); delivery of notices already created is core and keeps running. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`. As the DBA, preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run` (it now lists only `SELECT` on `routing_agency_module_change`), then run it without `--dry-run`. Until the routing login holds that grant, every agency request fails, so install it before restarting the application. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. From this release on, `provision_agency` needs `--module vehicle_checks`, and a console request needs at least one module ticked. Reversing the migration removes the table and the column; the release before it has no module gate.
 
 **Release step: changing an agency's modules in the console** ([issue #541](https://github.com/JustApu/CheckYourAmbulance/issues/541), SPEC 16.0.0 TEN-7). An agency's console page gains **Modules**: an active system administrator subscribes the agency to a module or ends a subscription, with a reason. Each change records its routing audit event, copied to the agency's audit log, and an append-only `routing_agency_module_change` row (source `CONSOLE`); the table's insert trigger refuses a row without its event. An agency keeps at least one module, and Inventory cannot be subscribed yet. There is no migration. The routing runtime login gains `INSERT` on `routing_agency_module_change`. As the DBA, preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run` (it now lists `SELECT, INSERT` on that table), then run it without `--dry-run`, and run `verify_audit_runtime` in the runtime role. Until the grant is installed, a change on the **Modules** page fails with "could not be confirmed" and changes nothing; every other page works.
@@ -2780,11 +2781,27 @@ synthetic data and release `036d45c`. The installed files are in
    ```
 
    Photo archive deletion is an explicit operator action. The application runtime credential has
-   no delete permission and cannot read the separate delete-only rclone config. An authorized
-   operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned, mode 0600)
-   containing only `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`;
-   the rclone config itself is root-owned, mode 0600, and has the archive delete permission. Supply
-   a fresh operation UUID and the routing purge marker id from the operator report:
+   no delete permission and cannot read the separate delete-only rclone config. The `photos`
+   remote must use native B2 with `hard_delete = true` in the delete config; an S3-compatible
+   remote is not supported by this verifier. The command runs `cleanup` on the exact object path,
+   checks that the current object is absent, and lists B2 versions before recording the receipt. An
+   authorized operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned,
+   mode 0600) containing only
+   `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`; the
+   rclone config itself is root-owned, mode 0600, and has the archive delete permission.
+
+   Use the runtime role to obtain pending purge IDs. This command prints every pending ID and
+   exits nonzero when any is older than 15 minutes; the five-minute report timer is included
+   in the monitoring job list. Resolve each reported marker using the operator command below:
+
+   ```sh
+   /usr/local/sbin/cya-manage runtime list_pending_deficiency_photo_archive_deletions --max-age-minutes 15
+   ```
+
+   Supply a fresh operation UUID and the routing purge marker id from the operator report. The
+   agency archive job also reports `late_archive_cleanup` when an upload finishes after a purge
+   and its object still exists. Use that `purge_id` here as well. If a deletion receipt already
+   exists, the command rechecks the object; it deletes and separately audits any late reappearance.
 
    ```sh
    sudo systemd-run --wait --collect --uid=root --working-directory=/srv/cya/current \
@@ -2797,7 +2814,7 @@ synthetic data and release `036d45c`. The installed files are in
 
    The command deletes one deterministic archive object, verifies that it is absent, then records
    an append-only routing audit event and deletion receipt. A replay after deletion is safe; an
-   unknown archive status or failed verification records no deletion receipt and exits nonzero.
+   unknown archive status or failed verification records no new deletion receipt and exits nonzero.
 
    The purge handoff uses four independent jobs: agency export, routing recording, agency
    acknowledgment, and agency server-copy cleanup. Keep the local spool private and writable by
@@ -2810,15 +2827,18 @@ synthetic data and release `036d45c`. The installed files are in
      cya-photo-purge-record.service cya-photo-purge-record.timer \
      cya-photo-purge-ack.service cya-photo-purge-ack.timer \
      cya-photo-purge-cleanup.service cya-photo-purge-cleanup.timer /etc/systemd/system/
+   install -m 0644 cya-photo-archive-deletion-report.service cya-photo-archive-deletion-report.timer /etc/systemd/system/
    install -d -o cya -g cya -m 0700 /var/lib/cya/photo-purge-spool
    systemctl daemon-reload
    systemctl start cya-photo-purge-export.service
    systemctl start cya-photo-purge-record.service
    systemctl start cya-photo-purge-ack.service
    systemctl start cya-photo-purge-cleanup.service
+   systemctl start cya-photo-archive-deletion-report.service
    journalctl -u 'cya-photo-purge-*.service' -n 30 --no-pager
    systemctl enable --now cya-photo-purge-export.timer cya-photo-purge-record.timer \
      cya-photo-purge-ack.timer cya-photo-purge-cleanup.timer
+   systemctl enable --now cya-photo-archive-deletion-report.timer
    ```
 
    The contact-ticket retention job (`cya-contact-retention`, daily, `contact_ticket_retention`;

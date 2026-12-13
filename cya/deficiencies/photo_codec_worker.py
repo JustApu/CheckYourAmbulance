@@ -53,7 +53,7 @@ def _decode(data):
     kind = _content_kind(data[:64])
     if kind is None:
         raise ValueError("unsupported content")
-    register_heif_opener()
+    register_heif_opener(decode_threads=1)
     Image.MAX_IMAGE_PIXELS = MAX_PIXELS
     formats = ("JPEG", "PNG", "HEIF")
     expected_format = {"JPEG": "JPEG", "PNG": "PNG", "HEIC": "HEIF"}[kind]

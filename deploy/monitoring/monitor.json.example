@@ -22,6 +22,7 @@
     "cya-routing-audit.service",
     "cya-troubleshooting.service",
     "cya-photo-archive.service",
+    "cya-photo-archive-deletion-report.service",
     "cya-photo-orphan-sweep.service",
     "cya-photo-retention.service",
     "cya-photo-restore.service",

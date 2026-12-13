@@ -42,6 +42,11 @@ class PhotoPurgeRecordReport:
     errors: int = 0
 
 
+@dataclass
+class PhotoPurgeAcknowledgeReport:
+    acknowledged: int = 0
+    skipped: int = 0
+
 def export_agency_purges(organization_id, *, limit=100):
     """Copy agency outbox intents into the fsynced spool; touches only the selected agency DB."""
     if not 1 <= limit <= 1000:
@@ -228,8 +233,8 @@ def record_spooled_purges(*, limit=100):
 
 
 def acknowledge_agency_purges(organization_id, *, limit=100):
-    """Record routing delivery in the selected agency DB, then remove the ack spool entry."""
-    count = 0
+    """Record routing delivery, skipping acknowledgments whose agency outbox was lost."""
+    report = PhotoPurgeAcknowledgeReport()
     for agency_id, operation_id, _path in _pending_acks(organization_id, limit):
         payload = read_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id)
         expected = {
@@ -252,9 +257,18 @@ def acknowledge_agency_purges(organization_id, *, limit=100):
             raise ValueError("purge acknowledgment has invalid recorded_at") from exc
         if timezone.is_naive(ack_recorded_at):
             raise ValueError("purge acknowledgment timestamp must include a timezone")
-        outbox = PhotoPurgeOutbox.objects.get(
-            organization_id=organization_id, operation_id=operation_id, pk=payload["outbox_id"]
-        )
+        try:
+            outbox = PhotoPurgeOutbox.objects.get(
+                organization_id=organization_id,
+                operation_id=operation_id,
+                pk=payload["outbox_id"],
+            )
+        except PhotoPurgeOutbox.DoesNotExist:
+            logger.error(
+                "photo purge acknowledgment has no restored agency outbox; awaiting restore replay"
+            )
+            report.skipped += 1
+            continue
         if (
             payload.get("organization_id") != str(organization_id)
             or payload.get("operation_id") != str(outbox.operation_id)
@@ -277,9 +291,8 @@ def acknowledge_agency_purges(organization_id, *, limit=100):
             },
         )
         remove_record(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "acks", agency_id, operation_id)
-        count += 1
-    return count
-
+        report.acknowledged += 1
+    return report
 
 def _pending_acks(organization_id, limit):
     return pending_records(
@@ -291,6 +304,8 @@ def export_routing_photo_purges_for_restore(agency_id, *, limit=10000):
     """Export routing markers to durable spool; this command never connects to an agency DB."""
     if not 1 <= limit <= 10000:
         raise ValueError("restore purge export limit must be from 1 through 10000")
+    if pending_records(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", str(agency_id), limit=1):
+        raise ValueError("agency purge spool must be empty before restore export")
     markers = (
         RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
         .filter(agency_id=agency_id)
@@ -342,6 +357,16 @@ def export_routing_photo_purges_for_restore(agency_id, *, limit=10000):
         count += 1
     return count
 
+
+def _clear_superseded_photo_purge_records(agency_id, operation_id):
+    for kind in ("acks", "purges"):
+        remove_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            kind,
+            agency_id,
+            operation_id,
+            missing_ok=True,
+        )
 
 def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
     """Apply routing-exported purge markers in the fenced agency DB before users return."""
@@ -484,6 +509,7 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
                     organization_id,
                     payload["stored_file_id"],
                 )
+                _clear_superseded_photo_purge_records(agency_id, source_operation_id)
                 remove_record(
                     settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
                     "restore-purges",
@@ -761,6 +787,7 @@ def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
         result = _remove_purged_server_copy(organization_id, outbox)
         if result not in {"removed", "already"}:
             raise PhotoStoreError("restore purge local file cleanup failed")
+        _clear_superseded_photo_purge_records(agency_id, source_operation_id)
         remove_record(
             settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
             "restore-purges",

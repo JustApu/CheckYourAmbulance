@@ -2,9 +2,9 @@
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import DatabaseError
@@ -22,6 +22,7 @@ from cya.core.audit_commands import (
     run_command,
 )
 from cya.core.audit_transactions import AuditPersistenceFailure
+from cya.core.models import CommandReceipt
 from cya.deficiencies.models import (
     DeficiencyLock,
     DeficiencyPhoto,
@@ -34,9 +35,17 @@ from cya.deficiencies.models import (
 from cya.deficiencies.photo_archive import (
     PhotoArchiveUnavailable,
     archive_file,
+    archive_object_exists,
+    archive_object_id,
     fetch_archive_file,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
+from cya.deficiencies.photo_purge_spool import (
+    PhotoPurgeSpoolError,
+    pending_records,
+    read_record,
+    replace_record,
+)
 from cya.deficiencies.transitions import (
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,
@@ -48,6 +57,7 @@ from tools.command_identity import worker_operation_id
 logger = logging.getLogger(__name__)
 ARCHIVE_SERVICE = "worker.photo_archive"
 ARCHIVE_COMMAND = "DEFICIENCY_PHOTO_ARCHIVE"
+ARCHIVE_CLEANUP_COMMAND = "DEFICIENCY_PHOTO_ARCHIVE_LATE_PURGE_CLEANUP"
 ARCHIVE_PAGE = 100
 ARCHIVE_ALERT_AFTER = timedelta(minutes=15)
 SERVER_RETENTION = timedelta(days=30)
@@ -70,6 +80,7 @@ class PhotoArchiveReport:
     pending: int = 0
     oldest_pending_at: datetime | None = None
     overdue: bool = False
+    late_archive_cleanups: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -100,13 +111,33 @@ def _key(file_id, content_hash):
     return json.dumps([str(file_id), content_hash], separators=(",", ":"))
 
 
-def _record_archived(organization_id, file_id, content_hash, archive_id):
+def _record_archived(organization_id, file_id, content_hash, content):
+    archive_id = archive_object_id(organization_id, file_id)
     job_key = _key(file_id, content_hash)
     operation_id = str(
         worker_operation_id(organization_id, ARCHIVE_SERVICE, ARCHIVE_COMMAND, job_key)
     )
     correlation_id = str(uuid4())
     recorded_at = timezone.now()
+
+    # External I/O must stay outside run_command's durable transaction. The final prepare step
+    # takes the same deficiency lock as purge and rechecks PURGED before recording ARCHIVED.
+    # If purge wins during upload, its skip receipt is durable and the recurring archive job
+    # reports the late object until the operator deletion can verify it is gone.
+    upload_error = None
+    if not StoredFileEvent.objects.filter(
+        organization_id=organization_id,
+        stored_file_id=file_id,
+        event_type=StoredFileEvent.PURGED,
+    ).exists() and not StoredFileEvent.objects.filter(
+        organization_id=organization_id,
+        stored_file_id=file_id,
+        event_type=StoredFileEvent.ARCHIVED,
+    ).exists():
+        try:
+            archive_file(organization_id, file_id, content, content_hash)
+        except PhotoArchiveUnavailable as exc:
+            upload_error = exc
 
     def authorize(org):
         org = Organization.objects.select_for_update().get(pk=org.pk)
@@ -115,6 +146,43 @@ def _record_archived(organization_id, file_id, content_hash, archive_id):
         return Actor(service_identity=ARCHIVE_SERVICE, job_key=job_key)
 
     def prepare(_actor):
+        photo = (
+            DeficiencyPhoto.objects.filter(
+                organization_id=organization_id, stored_file_id=file_id
+            )
+            .values("deficiency_id")
+            .first()
+        )
+        if photo is None:
+            raise PhotoStoreError("photo metadata is missing during archive upload")
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=photo["deficiency_id"])
+            .first()
+        )
+        if lock is None:
+            raise PhotoStoreError("deficiency lock is missing")
+        if StoredFileEvent.objects.filter(
+            organization_id=organization_id,
+            stored_file_id=file_id,
+            event_type=StoredFileEvent.PURGED,
+        ).exists():
+            purge_id = PhotoPurgeOutbox.objects.filter(
+                organization_id=organization_id,
+                stored_file_id=file_id,
+            ).values_list("pk", flat=True).first()
+            return Plan(
+                response_body={
+                    "code": "PHOTO_ARCHIVE_SKIPPED_PURGED",
+                    "stored_file_id": file_id,
+                    "purge_id": str(purge_id) if purge_id else None,
+                },
+                apply=lambda _receipt, _actor: None,
+                response_status=200,
+                target_type="STORED_FILE",
+                target_id=file_id,
+                recorded_at=recorded_at,
+            )
         stored_file = (
             StoredFile.objects.select_for_update()
             .filter(organization_id=organization_id, pk=file_id)
@@ -122,6 +190,8 @@ def _record_archived(organization_id, file_id, content_hash, archive_id):
         )
         if stored_file is None or stored_file.content_hash != content_hash:
             raise PhotoStoreError("photo metadata changed during archive upload")
+        if upload_error is not None:
+            raise upload_error
         prior = StoredFileEvent.objects.filter(
             organization_id=organization_id,
             stored_file_id=file_id,
@@ -136,6 +206,7 @@ def _record_archived(organization_id, file_id, content_hash, archive_id):
                 target_id=file_id,
                 recorded_at=recorded_at,
             )
+
         sequence = (
             StoredFileEvent.objects.filter(organization_id=organization_id, stored_file_id=file_id)
             .order_by("-sequence")
@@ -185,6 +256,62 @@ def _record_archived(organization_id, file_id, content_hash, archive_id):
     )
 
 
+def _record_late_archive_cleanup_confirmed(organization_id, file_id):
+    """Audit that the read-only archive check confirmed a purge-raced object is absent."""
+    job_key = json.dumps([str(file_id)], separators=(",", ":"))
+    operation_id = str(
+        worker_operation_id(
+            organization_id, ARCHIVE_SERVICE, ARCHIVE_CLEANUP_COMMAND, job_key
+        )
+    )
+    correlation_id = str(uuid4())
+    recorded_at = timezone.now()
+
+    def authorize(org):
+        org = Organization.objects.select_for_update().get(pk=org.pk)
+        if org.active is not True:
+            raise PhotoArchiveUnavailable("organization is inactive")
+        return Actor(service_identity=ARCHIVE_SERVICE, job_key=job_key)
+
+    def prepare(_actor):
+        photo = DeficiencyPhoto.objects.filter(
+            organization_id=organization_id, stored_file_id=file_id
+        ).values("deficiency_id").first()
+        if photo is None:
+            raise PhotoStoreError("photo metadata is missing during late archive cleanup")
+        lock = DeficiencyLock.objects.select_for_update().filter(
+            organization_id=organization_id, deficiency_id=photo["deficiency_id"]
+        ).first()
+        if lock is None or not StoredFileEvent.objects.filter(
+            organization_id=organization_id,
+            stored_file_id=file_id,
+            event_type=StoredFileEvent.PURGED,
+        ).exists():
+            raise PhotoStoreError("late archive cleanup confirmation has no purge marker")
+        return Plan(
+            response_body={
+                "code": "PHOTO_LATE_ARCHIVE_CLEANUP_CONFIRMED",
+                "stored_file_id": str(file_id),
+            },
+            apply=lambda _receipt, _actor: None,
+            response_status=200,
+            target_type="STORED_FILE",
+            target_id=str(file_id),
+            recorded_at=recorded_at,
+        )
+
+    return run_command(
+        organization_id=organization_id,
+        operation_id=operation_id,
+        command_type=ARCHIVE_CLEANUP_COMMAND,
+        request_digest=digest({"stored_file_id": str(file_id), "archive_object_absent": True}),
+        correlation_id=correlation_id,
+        request_attempt_id=str(uuid4()),
+        authorize=authorize,
+        prepare=prepare,
+    )
+
+
 def _archive_one(organization_id, stored_file_id):
     stored_file = StoredFile.objects.filter(
         organization_id=organization_id, pk=stored_file_id
@@ -199,13 +326,13 @@ def _archive_one(organization_id, stored_file_id):
         )
         if content_hash != stored_file.content_hash:
             raise PhotoStoreError("server photo hash does not match its metadata")
-        archive_id = archive_file(
-            organization_id, stored_file_id, content, stored_file.content_hash
-        )
         result = _record_archived(
-            organization_id, stored_file_id, stored_file.content_hash, archive_id
+            organization_id, stored_file_id, stored_file.content_hash, content
         )
-        return "already" if result.body.get("code") == "PHOTO_ALREADY_ARCHIVED" else "archived"
+        code = result.body.get("code")
+        if code == "PHOTO_ARCHIVE_SKIPPED_PURGED":
+            return "skipped"
+        return "already" if code == "PHOTO_ALREADY_ARCHIVED" else "archived"
     except (
         AuditPersistenceFailure,
         DatabaseError,
@@ -217,7 +344,6 @@ def _archive_one(organization_id, stored_file_id):
     ):
         logger.exception("photo archive job failed")
         return "error"
-
 
 def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
     """Archive a bounded page of unarchived images in the selected agency database."""
@@ -251,6 +377,63 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
         elif outcome == "skipped":
             report.skipped += 1
         else:
+            report.errors += 1
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.models import RoutingPhotoPurge
+
+    skipped_purges = CommandReceipt.objects.filter(
+        organization_id=organization_id,
+        command_type=ARCHIVE_COMMAND,
+        response_body__code="PHOTO_ARCHIVE_SKIPPED_PURGED",
+    ).values_list("response_body", flat=True)
+    confirmed_file_ids = {
+        response.get("stored_file_id")
+        for response in CommandReceipt.objects.filter(
+            organization_id=organization_id,
+            command_type=ARCHIVE_CLEANUP_COMMAND,
+            response_body__code="PHOTO_LATE_ARCHIVE_CLEANUP_CONFIRMED",
+        ).values_list("response_body", flat=True)
+        if isinstance(response, dict) and response.get("stored_file_id")
+    }
+    for response in skipped_purges.iterator(chunk_size=100):
+        stored_file_id = response.get("stored_file_id") if isinstance(response, dict) else None
+        if not stored_file_id or stored_file_id in confirmed_file_ids:
+            if not stored_file_id:
+                report.errors += 1
+            continue
+        try:
+            object_exists = archive_object_exists(organization_id, stored_file_id)
+        except PhotoArchiveUnavailable:
+            logger.exception("late photo archive upload status could not be verified")
+            report.errors += 1
+            marker_id = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
+                agency_id=organization_id,
+                file_identifier=stored_file_id,
+            ).values_list("pk", flat=True).first()
+            report.late_archive_cleanups.append(
+                (str(marker_id) if marker_id else "pending-routing-marker", str(stored_file_id))
+            )
+            continue
+        if object_exists:
+            marker_id = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
+                agency_id=organization_id,
+                file_identifier=stored_file_id,
+            ).values_list("pk", flat=True).first()
+            report.late_archive_cleanups.append(
+                (str(marker_id) if marker_id else "pending-routing-marker", str(stored_file_id))
+            )
+            continue
+        try:
+            _record_late_archive_cleanup_confirmed(organization_id, stored_file_id)
+        except (
+            AuditPersistenceFailure,
+            DatabaseError,
+            OperationConflict,
+            OutcomeUnknown,
+            PhotoStoreError,
+            RetryLater,
+        ):
+            logger.exception("late photo archive cleanup confirmation could not be recorded")
             report.errors += 1
     oldest_pending_at = (
         StoredFile.objects.filter(organization_id=organization_id)
@@ -690,10 +873,14 @@ def _record_server_copy_restored(
     deficiency_id,
     content_hash,
     reopen_event_id,
+    expected_copy_event_id,
     *,
     restored_content,
 ):
-    job_key = json.dumps([stored_file_id, content_hash, reopen_event_id], separators=(",", ":"))
+    job_key = json.dumps(
+        [stored_file_id, content_hash, reopen_event_id, expected_copy_event_id],
+        separators=(",", ":"),
+    )
     operation_id = str(
         worker_operation_id(organization_id, RESTORE_SERVICE, RESTORE_COMMAND, job_key)
     )
@@ -714,6 +901,21 @@ def _record_server_copy_restored(
         )
         if lock is None:
             raise PhotoStoreError("deficiency lock is missing")
+        projection = DeficiencyProjection.objects.select_for_update().filter(
+            organization_id=organization_id,
+            deficiency_id=deficiency_id,
+            status__in=ACTIVE_STATUSES,
+            last_applied_event_id=reopen_event_id,
+        ).first()
+        if projection is None:
+            return Plan(
+                response_body={"code": "PHOTO_DEFICIENCY_NOT_ACTIVE"},
+                apply=lambda _receipt, _actor: None,
+                response_status=200,
+                target_type="STORED_FILE",
+                target_id=stored_file_id,
+                recorded_at=recorded_at,
+            )
         if StoredFileEvent.objects.filter(
             organization_id=organization_id,
             stored_file_id=stored_file_id,
@@ -721,30 +923,6 @@ def _record_server_copy_restored(
         ).exists():
             return Plan(
                 response_body={"code": "PHOTO_SERVER_COPY_PURGED"},
-                apply=lambda _receipt, _actor: None,
-                response_status=200,
-                target_type="STORED_FILE",
-                target_id=stored_file_id,
-                recorded_at=recorded_at,
-            )
-        latest_copy_state = (
-            StoredFileEvent.objects.filter(
-                organization_id=organization_id,
-                stored_file_id=stored_file_id,
-                event_type__in=(
-                    StoredFileEvent.SERVER_COPY_REMOVED,
-                    StoredFileEvent.SERVER_COPY_RESTORED,
-                ),
-            )
-            .order_by("-sequence")
-            .first()
-        )
-        if (
-            latest_copy_state is not None
-            and latest_copy_state.event_type == StoredFileEvent.SERVER_COPY_RESTORED
-        ):
-            return Plan(
-                response_body={"code": "PHOTO_SERVER_COPY_ALREADY_RESTORED"},
                 apply=lambda _receipt, _actor: None,
                 response_status=200,
                 target_type="STORED_FILE",
@@ -775,13 +953,17 @@ def _record_server_copy_restored(
         ) + 1
 
         def apply(receipt, actor):
-            # The deficiency lock is held across this filesystem update and receipt. A purge
-            # cannot record itself between the PURGED check above and this write.
+            # The deficiency lock is held across the file repair and receipt.
             try:
                 _current_content, current_hash = read_file(
                     settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id
                 )
-            except PhotoStoreError:
+            except PhotoStoreError as exc:
+                if str(exc) not in {
+                    "stored photo is unavailable",
+                    "agency photo directory does not exist",
+                }:
+                    raise
                 current_hash = None
             if current_hash != content_hash:
                 delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
@@ -828,6 +1010,7 @@ def _record_server_copy_restored(
                 "stored_file_id": stored_file_id,
                 "content_hash": content_hash,
                 "reopen_event_id": reopen_event_id,
+                "expected_copy_event_id": expected_copy_event_id,
             }
         ),
         correlation_id=correlation_id,
@@ -866,7 +1049,36 @@ def _restore_one(organization_id, stored_file_id):
     )
     if archived is None or not archived.archive_file_id:
         return "skipped"
+    latest_copy_state = (
+        StoredFileEvent.objects.filter(
+            organization_id=organization_id,
+            stored_file_id=stored_file_id,
+            event_type__in=(
+                StoredFileEvent.SERVER_COPY_REMOVED,
+                StoredFileEvent.SERVER_COPY_RESTORED,
+            ),
+        )
+        .order_by("-sequence")
+        .first()
+    )
+    expected_copy_event_id = str(latest_copy_state.pk) if latest_copy_state else None
     try:
+        try:
+            _content, current_hash = read_file(
+                settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id
+            )
+        except PhotoStoreError as exc:
+            if str(exc) not in {
+                "stored photo is unavailable",
+                "agency photo directory does not exist",
+            }:
+                raise
+            current_hash = None
+        if (
+            current_hash == photo.stored_file.content_hash
+            and (latest_copy_state is None or latest_copy_state.event_type != StoredFileEvent.SERVER_COPY_REMOVED)
+        ):
+            return "already"
         content = fetch_archive_file(archived.archive_file_id, photo.stored_file.content_hash)
         result = _record_server_copy_restored(
             organization_id,
@@ -874,16 +1086,15 @@ def _restore_one(organization_id, stored_file_id):
             str(photo.deficiency_id),
             photo.stored_file.content_hash,
             str(projection.last_applied_event_id),
+            expected_copy_event_id,
             restored_content=content,
         )
-        if result.body.get("code") == "PHOTO_SERVER_COPY_PURGED":
-            delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
+        code = result.body.get("code")
+        if code in {"PHOTO_SERVER_COPY_PURGED", "PHOTO_DEFICIENCY_NOT_ACTIVE"}:
+            if code == "PHOTO_SERVER_COPY_PURGED":
+                delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id)
             return "skipped"
-        return (
-            "already"
-            if result.body.get("code") == "PHOTO_SERVER_COPY_ALREADY_RESTORED"
-            else "restored"
-        )
+        return "restored"
     except (
         AuditPersistenceFailure,
         DatabaseError,
@@ -897,8 +1108,34 @@ def _restore_one(organization_id, stored_file_id):
         return "error"
 
 
+def _restore_cursor(organization_id):
+    cursor_id = "00000000-0000-0000-0000-000000000001"
+    entries = pending_records(
+        settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+        "restore-cursor",
+        str(organization_id),
+        limit=10000,
+    )
+    cursor = next((entry for entry in entries if entry[1] == cursor_id), None)
+    if cursor is None:
+        return cursor_id, None
+    payload = read_record(
+        settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "restore-cursor", str(organization_id), cursor_id
+    )
+    if set(payload) != {"recorded_at", "stored_file_id"}:
+        raise PhotoPurgeSpoolError("restore cursor has invalid fields")
+    try:
+        recorded_at = datetime.fromisoformat(payload["recorded_at"])
+        stored_file_id = str(UUID(payload["stored_file_id"]))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise PhotoPurgeSpoolError("restore cursor is malformed") from exc
+    if timezone.is_naive(recorded_at) or stored_file_id != payload["stored_file_id"]:
+        raise PhotoPurgeSpoolError("restore cursor is malformed")
+    return cursor_id, (recorded_at, stored_file_id)
+
+
 def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
-    """Restore a bounded page of archived local copies for active deficiencies."""
+    """Restore a rotating bounded page of archived files for active deficiencies."""
     if not 1 <= limit <= 1000:
         raise ValueError("photo restore page limit must be from 1 through 1000")
     active = DeficiencyProjection.objects.filter(
@@ -919,35 +1156,41 @@ def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
         stored_file_id=OuterRef("pk"),
         event_type=StoredFileEvent.PURGED,
     )
-    latest_copy_state = (
-        StoredFileEvent.objects.filter(
-            organization_id=organization_id,
-            stored_file_id=OuterRef("pk"),
-            event_type__in=(
-                StoredFileEvent.SERVER_COPY_REMOVED,
-                StoredFileEvent.SERVER_COPY_RESTORED,
-            ),
-        )
-        .order_by("-sequence")
-        .values("event_type")[:1]
-    )
-    candidates = list(
+    eligible = (
         StoredFile.objects.filter(organization_id=organization_id, pk__in=photo_files)
-        .annotate(
-            is_archived=Exists(archived),
-            is_purged=Exists(purged),
-            last_copy_state=Subquery(latest_copy_state),
-        )
-        .filter(
-            is_archived=True,
-            is_purged=False,
-            last_copy_state=StoredFileEvent.SERVER_COPY_REMOVED,
-        )
+        .annotate(is_archived=Exists(archived), is_purged=Exists(purged))
+        .filter(is_archived=True, is_purged=False)
         .order_by("recorded_at", "pk")
-        .values_list("pk", flat=True)[:limit]
     )
+    cursor_id, cursor = _restore_cursor(organization_id)
+    if cursor is None:
+        candidates = list(eligible.values_list("pk", "recorded_at")[:limit])
+    else:
+        cursor_at, cursor_file_id = cursor
+        after_cursor = Q(recorded_at__gt=cursor_at) | Q(
+            recorded_at=cursor_at, pk__gt=cursor_file_id
+        )
+        before_cursor = Q(recorded_at__lt=cursor_at) | Q(
+            recorded_at=cursor_at, pk__lte=cursor_file_id
+        )
+        candidates = list(
+            eligible.filter(after_cursor).values_list("pk", "recorded_at")[:limit]
+        )
+        if len(candidates) < limit:
+            candidates.extend(
+                eligible.filter(before_cursor).values_list("pk", "recorded_at")[
+                    : limit - len(candidates)
+                ]
+            )
     report = PhotoRestoreReport()
-    for file_id in candidates:
+    for file_id, recorded_at in candidates:
+        replace_record(
+            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            "restore-cursor",
+            str(organization_id),
+            cursor_id,
+            {"recorded_at": recorded_at.isoformat(), "stored_file_id": str(file_id)},
+        )
         outcome = _restore_one(organization_id, str(file_id))
         if outcome == "restored":
             report.restored += 1

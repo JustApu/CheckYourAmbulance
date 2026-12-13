@@ -34,7 +34,15 @@ class Command(BaseCommand):
         self.stdout.write(
             f"{organization_id}: archived={report.archived} already={report.already} "
             f"skipped={report.skipped} errors={report.errors} pending={report.pending} "
-            f"oldest_pending={report.oldest_pending_at or '-'} overdue={int(report.overdue)}"
+            f"oldest_pending={report.oldest_pending_at or '-'} overdue={int(report.overdue)} "
+            f"late_archive_cleanups={len(report.late_archive_cleanups)}"
         )
-        if report.errors or report.overdue:
-            raise CommandError("photo archive has failed transfers or files overdue for archiving")
+        for purge_id, file_identifier in report.late_archive_cleanups:
+            self.stdout.write(
+                f"late_archive_cleanup purge_id={purge_id} file_identifier={file_identifier} "
+                "action=delete_deficiency_photo_archive_copy"
+            )
+        if report.errors or report.overdue or report.late_archive_cleanups:
+            raise CommandError(
+                "photo archive has failed transfers, overdue files, or late objects after purge"
+            )

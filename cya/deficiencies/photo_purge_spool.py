@@ -10,7 +10,7 @@ from pathlib import Path
 
 MAX_SPOOL_BYTES = 32_768
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_KINDS = {"purges", "acks", "restore-purges"}
+_KINDS = {"purges", "acks", "restore-purges", "restore-cursor"}
 
 
 class PhotoPurgeSpoolError(OSError):
@@ -127,6 +127,38 @@ def write_record(root, kind, agency_id, operation_id, payload):
     return destination
 
 
+def replace_record(root, kind, agency_id, operation_id, payload):
+    """Atomically replace one private cursor or state record."""
+    operation_id = _uuid(operation_id)
+    directory = _agency_dir(root, agency_id, kind, create=True)
+    destination = directory / f"{operation_id}.json"
+    content = _canonical(payload)
+    temporary = directory / f".{operation_id}.{secrets.token_hex(16)}.tmp"
+    descriptor = None
+    try:
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        with os.fdopen(descriptor, "wb", closefd=True) as output:
+            descriptor = None
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, destination)
+        _fsync_dir(directory)
+    except OSError as exc:
+        raise PhotoPurgeSpoolError("spool state could not be committed") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+    return destination
+
 def read_record(root, kind, agency_id, operation_id):
     operation_id = _uuid(operation_id)
     directory = _agency_dir(root, agency_id, kind)
@@ -140,9 +172,31 @@ def read_record(root, kind, agency_id, operation_id):
     return value
 
 
-def remove_record(root, kind, agency_id, operation_id):
+def remove_record(root, kind, agency_id, operation_id, *, missing_ok=False):
     operation_id = _uuid(operation_id)
-    directory = _agency_dir(root, agency_id, kind)
+    if missing_ok:
+        root_path = Path(root)
+        try:
+            root_path.lstat()
+        except FileNotFoundError:
+            return False
+        root_path = _directory(root_path)
+        agency_path = root_path / _uuid(agency_id)
+        try:
+            agency_path.lstat()
+        except FileNotFoundError:
+            return False
+        agency_path = _directory(agency_path)
+        if kind not in _KINDS:
+            raise PhotoPurgeSpoolError("unknown spool record kind")
+        directory = agency_path / kind
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            return False
+        directory = _directory(directory)
+    else:
+        directory = _agency_dir(root, agency_id, kind)
     path = directory / f"{operation_id}.json"
     try:
         info = path.lstat()
@@ -155,7 +209,6 @@ def remove_record(root, kind, agency_id, operation_id):
         return False
     except OSError as exc:
         raise PhotoPurgeSpoolError("spool record could not be removed") from exc
-
 
 def pending_purges(root, *, limit=100):
     """Yield at most `limit` (agency UUID, operation UUID, path) purge spool entries."""

@@ -1,0 +1,19 @@
+[Unit]
+Description=Check Your Ambulance: alert on overdue deficiency photo archive deletions
+After=mariadb.service
+ConditionPathExists=/srv/cya/current/cya/routing/management/commands/list_pending_deficiency_photo_archive_deletions.py
+
+[Service]
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=2min
+RuntimeMaxSec=2min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py list_pending_deficiency_photo_archive_deletions --max-age-minutes 15 --limit 1000

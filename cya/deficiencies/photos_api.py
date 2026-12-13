@@ -325,7 +325,7 @@ def photos(request, deficiency_id):
             _serialize_photo(user, roles, photo, events[photo.pk], zone, troubleshooting)
             for photo in photos
         ]
-        active = rows if troubleshooting else rows[: len(active_photos)]
+        active = rows[: len(active_photos)]
         removed = [] if troubleshooting else rows[len(active_photos) :]
         return JsonResponse(
             {

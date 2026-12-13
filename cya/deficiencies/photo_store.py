@@ -169,7 +169,9 @@ def sweep_orphan_files(
     """Delete old orphans and files with a recorded, acknowledged purge cleanup."""
     if not 1 <= limit <= 1000:
         raise ValueError("orphan sweep limit must be from 1 through 1000")
-    directory = _agency_directory(root, organization_id)
+    directory = _agency_directory(root, organization_id, allow_missing=True)
+    if directory is None:
+        return PhotoSweepReport()
     known = {_identifier(value) for value in known_file_ids}
     purge_cleanup = {_identifier(value) for value in purge_cleanup_file_ids}
     cutoff = older_than.timestamp() if hasattr(older_than, "timestamp") else float(older_than)

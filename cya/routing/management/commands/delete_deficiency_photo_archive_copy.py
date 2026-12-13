@@ -52,12 +52,30 @@ class Command(BaseCommand):
                     .filter(purge_id=purge_id)
                     .first()
                 )
+                archive_result = delete_archive_object(purge.agency_id, purge.file_identifier)
+
                 if existing is not None:
-                    self.stdout.write("archive_deleted=already_recorded")
+                    if archive_result == "already_absent":
+                        self.stdout.write("archive_deleted=already_recorded_and_absent")
+                        return
+                    record_change(
+                        operation_id=operation_id,
+                        actor=RoutingActor.operator(operator_label),
+                        action="DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
+                        target=("stored_file", purge.file_identifier),
+                        prior={"archive_deletion_receipt": str(existing.pk)},
+                        new={
+                            "agency_id": purge.agency_id,
+                            "file_identifier": purge.file_identifier,
+                            "archive_object": archive_result,
+                            "reason": "late immutable archive upload after purge",
+                        },
+                        agency=purge.agency_id,
+                    )
+                    self.stdout.write("archive_deleted=1 audit_recorded=1 retry=1")
                     return
 
                 def apply(event):
-                    delete_archive_object(purge.agency_id, purge.file_identifier)
                     RoutingPhotoPurgeArchiveDeletion(
                         purge=purge,
                         recorded_at=event.recorded_at,
@@ -73,7 +91,7 @@ class Command(BaseCommand):
                     new={
                         "agency_id": purge.agency_id,
                         "file_identifier": purge.file_identifier,
-                        "archive_object": "deleted",
+                        "archive_object": archive_result,
                     },
                     agency=purge.agency_id,
                     apply=apply,

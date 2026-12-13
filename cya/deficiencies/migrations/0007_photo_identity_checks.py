@@ -1,6 +1,22 @@
 """Check UUID identity and role-snapshot fields on photo records (#343)."""
 
 from django.db import migrations
+def refuse_reverse_with_photo_rows(apps, schema_editor):
+    """Protect photo evidence before non-transactional DDL is reversed."""
+    app_config = apps.get_app_config("cya_deficiencies")
+    for model_name in (
+        "StoredFile",
+        "DeficiencyPhoto",
+        "DeficiencyPhotoEvent",
+        "StoredFileEvent",
+        "PhotoPurgeOutbox",
+        "PhotoPurgeDelivery",
+    ):
+        model = app_config.get_model(model_name)
+        if model.objects.using(schema_editor.connection.alias).exists():
+            raise RuntimeError(
+                f"cannot reverse photo storage while {model._meta.db_table} holds rows"
+            )
 
 UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 ROLE_CONDITION = (
@@ -98,4 +114,7 @@ for table in UUID_COLUMNS:
 class Migration(migrations.Migration):
     dependencies = [("cya_deficiencies", "0006_photo_storage_rules")]
 
-    operations = [migrations.RunSQL(sql=FORWARD, reverse_sql=REVERSE)]
+    operations = [
+        migrations.RunSQL(sql=FORWARD, reverse_sql=REVERSE),
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_photo_rows),
+    ]

@@ -49,6 +49,33 @@ def archive_object_id(organization_id, file_identifier):
     return f"{base}/{organization}/{file_id}.jpg"
 
 
+def archive_object_exists(organization_id, file_identifier):
+    """Check the deterministic object with the read-only application credential."""
+    object_id = archive_object_id(organization_id, file_identifier)
+    binary = str(settings.CYA_PHOTO_RCLONE_BINARY)
+    config = str(settings.CYA_PHOTO_ARCHIVE_CONFIG)
+    if not Path(binary).is_absolute() or not Path(config).is_absolute():
+        raise PhotoArchiveUnavailable("photo archive command is not configured safely")
+    try:
+        result = subprocess.run(
+            [binary, "--config", config, "lsjson", "--stat", object_id],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd="/",
+            env={"PATH": "/usr/bin:/bin", "HOME": "/var/lib/cya"},
+            timeout=ARCHIVE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PhotoArchiveUnavailable("photo archive status could not be verified") from exc
+    if result.returncode == 0:
+        return True
+    if result.returncode == 4:  # rclone's documented File not found result
+        return False
+    raise PhotoArchiveUnavailable("photo archive status could not be verified")
+
+
 def _run(args):
     binary = str(settings.CYA_PHOTO_RCLONE_BINARY)
     config = str(settings.CYA_PHOTO_ARCHIVE_CONFIG)

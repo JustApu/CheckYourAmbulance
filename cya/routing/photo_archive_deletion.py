@@ -1,5 +1,7 @@
 """Operator-only deletion from the photo archive, using a separate delete credential."""
 
+import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -37,7 +39,7 @@ def _run(args):
 
 
 def delete_archive_object(agency_id, file_identifier):
-    """Delete one deterministic object and verify absence; tolerate a prior successful deletion."""
+    """Permanently delete one deterministic object and verify all B2 versions are gone."""
     try:
         object_id = archive_object_id(agency_id, file_identifier)
     except PhotoArchiveUnavailable as exc:
@@ -51,11 +53,40 @@ def delete_archive_object(agency_id, file_identifier):
             raise PhotoArchiveDeleteUnavailable("archive object status could not be verified")
         return True
 
-    if not exists():
-        return "already_absent"
-    result = _run(["deletefile", object_id])
+    def versions_remain():
+        parent, filename = object_id.rsplit("/", 1)
+        stem, suffix = filename.rsplit(".", 1)
+        old_version = re.compile(
+            rf"{re.escape(stem)}-v\d{{4}}-\d{{2}}-\d{{2}}-\d{{6}}-\d{{3}}\.{re.escape(suffix)}"
+        )
+        result = _run(["--b2-versions", "lsjson", parent])
+        if result.returncode != 0:
+            raise PhotoArchiveDeleteUnavailable("archive versions could not be verified")
+        try:
+            entries = json.loads(result.stdout)
+        except (TypeError, ValueError) as exc:
+            raise PhotoArchiveDeleteUnavailable("archive versions response was invalid") from exc
+        if not isinstance(entries, list):
+            raise PhotoArchiveDeleteUnavailable("archive versions response was invalid")
+        return any(
+            isinstance(entry, dict)
+            and isinstance(entry.get("Name"), str)
+            and (entry["Name"] == filename or old_version.fullmatch(entry["Name"]))
+            for entry in entries
+        )
+
+    present = exists()
+    if present:
+        result = _run(["deletefile", object_id])
+        if result.returncode != 0:
+            raise PhotoArchiveDeleteUnavailable("archive object deletion failed")
+
+    # B2 can retain old versions behind a hide marker. Cleanup is scoped to this exact object path.
+    result = _run(["cleanup", object_id])
     if result.returncode != 0:
-        raise PhotoArchiveDeleteUnavailable("archive object deletion failed")
+        raise PhotoArchiveDeleteUnavailable("archive old versions could not be removed")
     if exists():
         raise PhotoArchiveDeleteUnavailable("archive object remains after deletion")
-    return "deleted"
+    if versions_remain():
+        raise PhotoArchiveDeleteUnavailable("archive object versions remain after deletion")
+    return "deleted" if present else "already_absent"

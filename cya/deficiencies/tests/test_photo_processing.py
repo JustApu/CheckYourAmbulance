@@ -5,10 +5,13 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
+from django.test import override_settings
 from PIL import Image
 
+from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, archive_object_exists
 from cya.deficiencies.photo_codec_worker import _content_kind, _decode
 from cya.deficiencies.photo_processing import (
     MAX_UPLOAD_BYTES,
@@ -18,6 +21,7 @@ from cya.deficiencies.photo_processing import (
     accepted_content_kind,
     process_upload,
 )
+from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, archive_object_exists
 from cya.deficiencies.photo_scan import PhotoFlagged
 
 
@@ -55,6 +59,69 @@ def response_frame(jpeg, width=640, height=480):
 
 
 class PhotoProcessingTests(unittest.TestCase):
+    def test_archive_object_status_uses_read_only_rclone_config(self):
+        with (
+            override_settings(
+                CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix",
+                CYA_PHOTO_ARCHIVE_CONFIG="/etc/cya/read-only.conf",
+                CYA_PHOTO_RCLONE_BINARY="/usr/bin/rclone",
+            ),
+            patch(
+                "cya.deficiencies.photo_archive.subprocess.run",
+                return_value=CompletedProcess([], 0),
+            ) as run,
+        ):
+            self.assertTrue(
+                archive_object_exists(
+                    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                )
+            )
+        args = run.call_args.args[0]
+        object_id = (
+            "photos:bucket/prefix/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/"
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg"
+        )
+        self.assertEqual(args[-3:], ["lsjson", "--stat", object_id])
+        self.assertEqual(args[1:3], ["--config", "/etc/cya/read-only.conf"])
+
+    def test_archive_object_status_only_treats_not_found_as_absent(self):
+        with (
+            override_settings(
+                CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix",
+                CYA_PHOTO_ARCHIVE_CONFIG="/etc/cya/read-only.conf",
+                CYA_PHOTO_RCLONE_BINARY="/usr/bin/rclone",
+            ),
+            patch(
+                "cya.deficiencies.photo_archive.subprocess.run",
+                return_value=CompletedProcess([], 4),
+            ),
+        ):
+            self.assertFalse(
+                archive_object_exists(
+                    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                )
+            )
+
+    def test_archive_object_status_fails_closed_on_unknown_result(self):
+        with (
+            override_settings(
+                CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix",
+                CYA_PHOTO_ARCHIVE_CONFIG="/etc/cya/read-only.conf",
+                CYA_PHOTO_RCLONE_BINARY="/usr/bin/rclone",
+            ),
+            patch(
+                "cya.deficiencies.photo_archive.subprocess.run",
+                return_value=CompletedProcess([], 5),
+            ),
+        ):
+            with self.assertRaises(PhotoArchiveUnavailable):
+                archive_object_exists(
+                    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                )
+
     def test_mpo_signature_is_jpeg_and_only_primary_image_is_decoded(self):
         first = Image.new("RGB", (32, 24), "red")
         second = Image.new("RGB", (16, 12), "blue")
@@ -70,6 +137,14 @@ class PhotoProcessingTests(unittest.TestCase):
         self.assertTrue(jpeg.startswith(b"\xff\xd8\xff"))
         self.assertEqual((width, height), first.size)
 
+    def test_heif_decoder_uses_one_decode_thread(self):
+        encoded = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(encoded, format="JPEG")
+
+        with patch("pillow_heif.register_heif_opener") as register:
+            _decode(encoded.getvalue())
+
+        register.assert_called_once_with(decode_threads=1)
     def test_pillow_heif_import_stays_inside_standalone_decoder(self):
         repository = Path(__file__).resolve().parents[3]
         allowed = Path("cya/deficiencies/photo_codec_worker.py")

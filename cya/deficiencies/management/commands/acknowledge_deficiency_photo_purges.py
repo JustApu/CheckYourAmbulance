@@ -22,7 +22,7 @@ class Command(BaseCommand):
             if str(UUID(organization_id)) != organization_id:
                 raise ValueError
             with use_agency(organization_id, database_name(organization_id)):
-                count = acknowledge_agency_purges(organization_id, limit=options["limit"])
+                report = acknowledge_agency_purges(organization_id, limit=options["limit"])
         except (ValueError, RuntimeError, OSError) as exc:
             raise CommandError("photo purge acknowledgement failed safely") from exc
-        self.stdout.write(f"{organization_id}: acknowledged={count}")
+        self.stdout.write(f"{organization_id}: acknowledged={report.acknowledged} skipped={report.skipped}")

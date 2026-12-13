@@ -338,6 +338,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "deficiencies-detail",
         "inspection-deficiency-report",
         "inspection-check-history",
+        "api-deficiency-photos",
+        "api-deficiency-photo-image",
         "inspection-paper-entries",
         "status",
         "status-vehicle",
