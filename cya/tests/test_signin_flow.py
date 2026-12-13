@@ -21,6 +21,7 @@ from cya.routing.models import RoutingAuditEvent
 from cya.testing.stubs import (
     AUDIT,
     ROLE_GRANTER,
+    SIGN_IN_EMAIL,
     STUB_CLIENT_ID,
     STUB_HOSTED_DOMAIN,
     STUB_REDIRECT_URI,
@@ -51,8 +52,13 @@ class SignInFlowTests(TestCase):
 
     def start(self, client=None, next_path=None):
         client = client or self.client
-        query = {} if next_path is None else {"next": next_path}
-        response = client.get("/auth/login/", query)
+        form = {"email": SIGN_IN_EMAIL}
+        if next_path is not None:
+            form["next"] = next_path
+        client.get("/auth/login/")  # the email-first page sets the CSRF cookie (AUTH-7)
+        if "csrftoken" in client.cookies:
+            form["csrfmiddlewaretoken"] = client.cookies["csrftoken"].value
+        response = client.post("/auth/login/", form)
         self.assertEqual(response.status_code, 302)
         # Read the signed cookie the way the callback does (public Django API).
         request = RequestFactory().get("/")

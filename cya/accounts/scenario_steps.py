@@ -18,6 +18,7 @@ from cya.testing.scenarios import STEPS
 from cya.testing.stubs import (
     AUDIT,
     ROLE_GRANTER,
+    SIGN_IN_EMAIL,
     activate_stub_google,
     register_stub_agency,
     stub_google_settings,
@@ -55,7 +56,7 @@ def workspace_stub_identities(ctx):
 
 def _sign_in(google, claims):
     client = Client()
-    response = client.get("/auth/login/")
+    response = client.post("/auth/login/", {"email": SIGN_IN_EMAIL})
     request = RequestFactory().get("/")
     request.COOKIES[SIGNIN_COOKIE] = response.cookies[SIGNIN_COOKIE].value
     transaction = json.loads(request.get_signed_cookie(SIGNIN_COOKIE, salt=SIGNIN_COOKIE_SALT))

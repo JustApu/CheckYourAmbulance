@@ -1345,8 +1345,8 @@ Rate-limit sign-in at the proxy and in the application. With nginx,
 it to locations; use a bounded burst and intentional rejection status. Configure
 all `/auth/` entry points, especially login and callback, without blocking
 legitimate shared-IP crew sign-ins. Tune and record rates on the rehearsal host.
-The application limit (`cya/accounts/ratelimit.py`) counts `/auth/login/` and
-`/auth/callback/` separately per client address and answers 429 with
+The application limit (`cya/accounts/ratelimit.py`) counts the sign-in page (`GET /auth/login/`),
+starting sign-in (`POST /auth/login/`) and `/auth/callback/` separately per client address and answers 429 with
 `Retry-After` before any sign-in cookie, session, audit record or call to Google.
 Behind the proxy it keys on `X-Real-IP` only when `CYA_TRUST_PROXY_SSL_HEADER=1`,
 so the proxy must overwrite that header on every request

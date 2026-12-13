@@ -169,9 +169,12 @@ BROWSER_TEST_PATHS = frozenset(
 # Documentation and repository metadata need neither lane.
 NEUTRAL_PATH = re.compile(r"^(?:docs/.*|.*\.md|\.gitignore|\.gitattributes)$")
 # Markdown read by tests, so a server input despite the extension: the contract manifest test
-# reads the contracts document; cya/tests/test_asgi_server.py parses the runbook's launch command.
+# reads the contracts document; cya/tests/test_asgi_server.py parses the runbook's launch command;
+# cya/tests/test_email_first_signin.py reads the cookie table in the privacy commitments.
 # tools/tests/test_ci_lanes.py fails if a test starts reading another document not listed here.
-SERVER_DOCUMENTS = frozenset({"docs/data-model-contracts.md", "docs/deployment-runbook.md"})
+SERVER_DOCUMENTS = frozenset(
+    {"docs/data-model-contracts.md", "docs/deployment-runbook.md", "docs/privacy-commitments.md"}
+)
 # Paths known to affect only server checks (Python, migrations, dependencies, tests, tools).
 SERVER_PATH = re.compile(
     r"^(?:cya/.+\.py|tests/.+|tools/.+|requirements/.+|manage\.py|pyproject\.toml|compose\.ya?ml)$"
@@ -225,7 +228,7 @@ def classify(paths, query_failed=False, changed_files=None):
             reasons.append(f"{path}: migration test input; {MIGRATION_TAG} tests run")
         if path in SERVER_DOCUMENTS:
             full = True
-            reasons.append(f"{path}: read by the contract manifest test")
+            reasons.append(f"{path}: read by a server test")
         elif NEUTRAL_PATH.match(path):
             continue
         elif HARNESS_PATH.match(path):

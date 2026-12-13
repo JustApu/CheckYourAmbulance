@@ -26,13 +26,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils.module_loading import import_string
 
 from cya.accounts.google import ANY_WORKSPACE_DOMAIN, GoogleIdTokenVerifier
 from cya.accounts.models import Organization, User
 from cya.integrations import IdentityRejected, IntegrationNotConfigured
-from cya.routing.domains import verified_agency_for_domain
+from cya.routing.domains import DomainChangeRefused, normalize_domain, verified_agency_for_domain
 from cya.routing.models import Agency
 
 MAX_CODE_LENGTH = 2048
@@ -139,6 +141,49 @@ def email_domain(email):
     if not separator or not local or not domain:
         return None
     return domain.lower()
+
+
+MAX_EMAIL_LENGTH = 254  # RFC 5321's limit on a forward path
+GOOGLE = "google"
+
+
+def work_email(value):
+    """The typed address in normalized form (domain lower-cased, IDNA-encoded), or None if it is
+    not a plausible email address (SPEC AUTH-7: refused on the page, no provider contacted).
+
+    This only decides where sign-in starts. Whether the person may sign in is decided after the
+    provider returns, from the verified identity alone (AUTH-3, TEN-5).
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > MAX_EMAIL_LENGTH:
+        return None
+    try:
+        validate_email(value)
+    except ValidationError:
+        return None
+    local, _, domain = value.rpartition("@")
+    try:
+        domain = normalize_domain(domain)
+    except DomainChangeRefused:
+        return None
+    if "." not in domain:
+        return None
+    return f"{local}@{domain}"
+
+
+def provider_for_domain(domain):
+    """The sign-in provider for an address on this domain (SPEC AUTH-7).
+
+    Google Workspace is every agency's provider in this version, and an address whose domain is
+    no agency's takes the same path (it is refused after the provider returns, TEN-5), so the
+    answer is the same for every domain. The routing database is therefore not read here: a
+    lookup could not change the answer, and would only add a failure and a timing difference
+    between customer and other domains, which AUTH-7 requires the page not to reveal. A second
+    provider (a separate amendment) chooses it here from the agency of the verified domain.
+    """
+    return GOOGLE
 
 
 def agency_for_identity(identity):

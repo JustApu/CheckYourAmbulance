@@ -71,4 +71,4 @@ class BackgroundRefreshTests(CrewUiCase):
                 for url in self.re_reads:
                     anonymous.get(url)
             sign_in = anonymous.get("/auth/login/")
-        self.assertEqual(sign_in.status_code, 302)  # the first real sign-in is not refused
+        self.assertEqual(sign_in.status_code, 200)  # the sign-in page itself is not refused
