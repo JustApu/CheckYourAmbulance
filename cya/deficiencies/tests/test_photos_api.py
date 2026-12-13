@@ -234,15 +234,11 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 "added_at_display",
                 "added_by",
                 "image_url",
-                "can_remove",
-                "can_purge",
             },
         )
         self.assertEqual(row["id"], str(photo.pk))
         self.assertEqual(row["added_by"]["display_name"], self.user.display_name)
         self.assertIsNone(row["image_url"])
-        self.assertFalse(row["can_remove"])
-        self.assertFalse(row["can_purge"])
         self.assertNotIn("Sensitive purge reason", response.content.decode())
 
     def test_restore_replay_existing_outbox_only_adds_delivery(self):

@@ -122,8 +122,6 @@ def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
                 "display_name": photo.actor_user.display_name,
             },
             "image_url": None,
-            "can_remove": False,
-            "can_purge": False,
         }
     removal = next(
         (event for event in events if event.event_type == DeficiencyPhotoEvent.REMOVE), None
