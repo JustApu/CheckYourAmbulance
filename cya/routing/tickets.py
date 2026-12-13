@@ -203,6 +203,9 @@ def _app_fields(payload):
     subject = _text(
         payload.get("subject"), limit=CONTACT_SUBJECT_MAX, required=True, code="invalid_subject"
     )
+    # The subject becomes an email Subject header, so it must be one line.
+    if "\r" in subject or "\n" in subject:
+        raise IntakeRefused("invalid_subject")
     suggestion = payload.get("suggested_category")
     if not isinstance(suggestion, str) or suggestion not in SUGGESTIONS:
         raise IntakeRefused("invalid_category")

@@ -71,6 +71,8 @@ def _validate(post):
         errors["category"] = "Choose the kind of message."
     if not values["subject"]:
         errors["subject"] = "Enter a subject."
+    elif "\r" in values["subject"] or "\n" in values["subject"]:
+        errors["subject"] = "Use a single line."
     elif len(values["subject"]) > SUBJECT_MAX:
         errors["subject"] = f"Use at most {SUBJECT_MAX} characters."
     if not values["message"].strip():

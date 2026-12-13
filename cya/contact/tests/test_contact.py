@@ -275,6 +275,8 @@ class ContactPageTests(TransactionTestCase):
             "subject": {"subject": "   "},
             "message": {"message": ""},
             "long subject": {"subject": "s" * 201},
+            "subject with a line break": {"subject": "Synthetic\nBcc: x@example.test"},
+            "subject with a carriage return": {"subject": "Synthetic\rsubject"},
             "long message": {"message": "m" * 10001},
         }
         call = opener(error=AssertionError("must not be called"))

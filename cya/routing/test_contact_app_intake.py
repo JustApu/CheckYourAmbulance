@@ -100,6 +100,8 @@ class AppIntakeTests(RoutingAuditCleanup, TransactionTestCase):
             "bad user id": {"user_id": "x"},
             "empty subject": {"subject": "  "},
             "long subject": {"subject": "s" * 201},
+            "subject with a line break": {"subject": "Synthetic\nsubject"},
+            "subject with a carriage return": {"subject": "Synthetic\rsubject"},
             "wrong source": {"source": "website"},
         }
         for name, change in cases.items():
