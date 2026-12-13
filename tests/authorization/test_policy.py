@@ -50,7 +50,9 @@ class PolicyTests(unittest.TestCase):
             for variant in case["tests"]:
                 name = variant["context"]
                 context = ResourceContext(
-                    author_id="actor" if name == "actor_is_author" else "other",
+                    author_id="actor"
+                    if name in {"actor_is_author", "actor_is_uploader"}
+                    else "other",
                     assignee_id="actor" if name == "actor_is_assignee" else "other",
                     supply_related=name == "supply_deficiency",
                     on_vehicle=name == "actor_on_vehicle",

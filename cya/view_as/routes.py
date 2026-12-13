@@ -285,7 +285,6 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "api-deficiency-age-rule",
         "api-vehicle-status",
         "api-vehicle-checklist",
-        "api-deficiency-photo-image",
         "api-status-requests",
         "api-notifications",
         "api-notification-preferences",

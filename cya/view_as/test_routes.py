@@ -93,6 +93,7 @@ MUST_REFUSE_GET_ROUTE_NAMES = frozenset(
         "administration-accounts",
         "administration-role-history",
         "administration-roles",
+        "api-deficiency-photo-image",
         "inspection-vehicle-print",
         "kit-library-export",
         "kit-library-template",
