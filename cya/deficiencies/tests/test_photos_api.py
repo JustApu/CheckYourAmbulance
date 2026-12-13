@@ -168,6 +168,8 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
             return apply_photo_purges_before_restore_release(organization_id)
 
     def test_restore_record_failure_after_purge_does_not_recreate_server_copy(self):
+        from contextlib import nullcontext
+
         from cya.deficiencies.photo_lifecycle import _restore_one, archive_pending_photos
 
         with (
@@ -219,6 +221,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 write.assert_not_called()
                 self.assertFalse(list(Path(store_root).rglob("*.jpg")))
 
+                from cya.deficiencies.management.commands import sweep_deficiency_photo_orphans
                 from cya.deficiencies.management.commands.sweep_deficiency_photo_orphans import (
                     Command as SweepCommand,
                 )
@@ -251,11 +254,14 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     photo.stored_file_id,
                     b"\xff\xd8\xffsynthetic restore photo\xff\xd9",
                 )
-                with self.assertRaisesRegex(CommandError, "0 orphaned and 1 purged"):
-                    SweepCommand().handle(
-                        organization_id=str(self.user.organization_id),
-                        limit=100,
-                    )
+                with mock.patch.object(
+                    sweep_deficiency_photo_orphans, "use_agency", return_value=nullcontext()
+                ):
+                    with self.assertRaisesRegex(CommandError, "0 orphaned and 1 purged"):
+                        SweepCommand().handle(
+                            organization_id=str(self.user.organization_id),
+                            limit=100,
+                        )
                 self.assertFalse(list(Path(store_root).rglob("*.jpg")))
 
     def test_restore_replay_creates_service_attributed_purge_rows(self):
