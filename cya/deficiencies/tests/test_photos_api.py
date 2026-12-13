@@ -764,6 +764,25 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 ).exists()
             )
 
+    def test_completed_archive_is_not_reported_as_a_late_upload_after_purge(self):
+        with tempfile.TemporaryDirectory() as store_root:
+            photo = self._removed_photo_for_restore(store_root=store_root)
+            with mock.patch(
+                "cya.deficiencies.photo_lifecycle.archive_file",
+                return_value="photos:bucket/prefix/completed.jpg",
+            ):
+                archived = self._run_photo_job(archive_pending_photos, store_root=store_root)
+            self.assertEqual((archived.archived, archived.errors), (1, 0))
+
+            admin_client, _admin, admin_csrf = self._admin_for_restore()
+            response = self._request_purge(
+                admin_client, admin_csrf, photo, str(uuid4()), "Normal purge after archive"
+            )
+            self.assertEqual(response.status_code, 202, response.content)
+
+            report = self._run_photo_job(archive_pending_photos, store_root=store_root)
+            self.assertEqual(report.late_archive_cleanups, [])
+
     def test_archive_upload_that_loses_to_purge_is_reported_until_deleted(self):
         from cya.deficiencies import photo_lifecycle
         from cya.deficiencies.photo_lifecycle import (

@@ -489,11 +489,26 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
     from cya.routing.context import ROUTING_ALIAS
     from cya.routing.models import RoutingAuditEvent, RoutingPhotoPurge
 
-    upload_intents = CommandReceipt.objects.filter(
+    intent_is_purged = StoredFileEvent.objects.filter(
         organization_id=organization_id,
-        command_type=ARCHIVE_INTENT_COMMAND,
-        response_body__code="PHOTO_ARCHIVE_UPLOAD_INTENDED",
-    ).values_list("response_body", flat=True)
+        stored_file_id=OuterRef("target_id"),
+        event_type=StoredFileEvent.PURGED,
+    )
+    intent_is_archived = StoredFileEvent.objects.filter(
+        organization_id=organization_id,
+        stored_file_id=OuterRef("target_id"),
+        event_type=StoredFileEvent.ARCHIVED,
+    )
+    upload_intents = (
+        CommandReceipt.objects.filter(
+            organization_id=organization_id,
+            command_type=ARCHIVE_INTENT_COMMAND,
+            response_body__code="PHOTO_ARCHIVE_UPLOAD_INTENDED",
+        )
+        .annotate(is_purged=Exists(intent_is_purged), is_archived=Exists(intent_is_archived))
+        .filter(is_purged=True, is_archived=False, target_id__isnull=False)
+        .values_list("target_id", flat=True)
+    )
     confirmed_file_ids = {
         response.get("stored_file_id")
         for response in CommandReceipt.objects.filter(
@@ -503,17 +518,11 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
         ).values_list("response_body", flat=True)
         if isinstance(response, dict) and response.get("stored_file_id")
     }
-    for response in upload_intents.iterator(chunk_size=100):
-        stored_file_id = response.get("stored_file_id") if isinstance(response, dict) else None
+    for intent_file_id in upload_intents.iterator(chunk_size=100):
+        stored_file_id = str(intent_file_id) if intent_file_id else None
         if not stored_file_id or stored_file_id in confirmed_file_ids:
             if not stored_file_id:
                 report.errors += 1
-            continue
-        if not StoredFileEvent.objects.filter(
-            organization_id=organization_id,
-            stored_file_id=stored_file_id,
-            event_type=StoredFileEvent.PURGED,
-        ).exists():
             continue
         purge_id = (
             RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
