@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime
 
 from django.conf import settings
+from django.db import DatabaseError
 from django.http import HttpResponse, HttpResponseRedirect
 from django.middleware.csrf import get_token
 from django.template.loader import render_to_string
@@ -181,8 +182,13 @@ def _start_sign_in(request):
             status=400,
         )
     # The address only chooses where sign-in starts; it is not kept anywhere and never trusted.
-    domain = signin.email_domain(email)
-    signin.provider_for_domain(domain)  # Google for every domain in this version (AUTH-7)
+    try:
+        start = signin.sign_in_start(signin.email_domain(email))
+    except DatabaseError as exc:
+        # The routing database could not be read: the same answer for every domain.
+        correlation_id = str(uuid.uuid4())
+        _log_failure("sign-in could not find the agency", exc, correlation_id)
+        return _unavailable(request, correlation_id)
     transaction = signin.start_transaction()
     stored = transaction.as_dict()
     if return_to is not None:
@@ -194,7 +200,7 @@ def _start_sign_in(request):
             nonce=transaction.nonce,
             code_challenge=transaction.code_challenge,
             login_hint=email,
-            hosted_domain=domain,
+            hosted_domain=start.hosted_domain,
         )
     )
     response.set_signed_cookie(

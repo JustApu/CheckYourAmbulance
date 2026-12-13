@@ -10,8 +10,10 @@ import json
 import re
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 from django.conf import settings
+from django.db import OperationalError
 from django.test import Client, RequestFactory, TestCase, override_settings
 
 from cya.accounts import signin
@@ -124,6 +126,30 @@ class EmailFirstSignInTests(TestCase):
         self.assertIn("cannot sign in", refused.content.decode())
         self.assertFalse(User.objects.filter(idp_subject="outsider-1").exists())
 
+    def test_the_agency_is_looked_up_for_every_domain(self):
+        real = signin.verified_agency_for_domain
+        with mock.patch.object(signin, "verified_agency_for_domain", wraps=real) as lookup:
+            self.start(f"crew@{STUB_HOSTED_DOMAIN}")
+            self.start(f"crew@{UNKNOWN_DOMAIN}")
+        self.assertEqual(
+            [c.args for c in lookup.call_args_list], [(STUB_HOSTED_DOMAIN,), (UNKNOWN_DOMAIN,)]
+        )
+        self.assertTrue(
+            all(c.kwargs == {"include_offboarding": True} for c in lookup.call_args_list)
+        )
+
+    def test_a_routing_failure_answers_the_same_for_every_domain(self):
+        failing = mock.patch.object(
+            signin, "verified_agency_for_domain", side_effect=OperationalError("routing down")
+        )
+        with failing, self.assertLogs("cya.accounts.views", "ERROR"):
+            _, known = self.start(f"crew@{STUB_HOSTED_DOMAIN}")
+            _, unknown = self.start(f"crew@{UNKNOWN_DOMAIN}")
+        self.assertEqual((known.status_code, unknown.status_code), (503, 503))
+        for response in (known, unknown):
+            self.assertNotIn(SIGNIN_COOKIE, response.cookies)
+            self.assertNotIn("routing down", response.content.decode())
+
     def test_the_returned_identity_alone_decides_who_signs_in(self):
         # Typed one address, chose another account of the agency at the provider.
         client, response = self.start(f"someone.else@{STUB_HOSTED_DOMAIN}")
@@ -215,7 +241,6 @@ class EmailFirstSignInTests(TestCase):
 class WorkEmailTests(TestCase):
     def test_normalizes_the_domain_and_refuses_what_is_not_an_address(self):
         self.assertEqual(signin.work_email("  Crew@Agency.Example "), "Crew@agency.example")
-        self.assertEqual(signin.provider_for_domain("anything.example"), signin.GOOGLE)
         for value in (None, 3, "", "x" * 250 + "@a.org", "crew@agency", "crew@@agency.example"):
             with self.subTest(value=value):
                 self.assertIsNone(signin.work_email(value))

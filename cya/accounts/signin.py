@@ -173,17 +173,30 @@ def work_email(value):
     return f"{local}@{domain}"
 
 
-def provider_for_domain(domain):
-    """The sign-in provider for an address on this domain (SPEC AUTH-7).
+@dataclass(frozen=True)
+class SignInStart:
+    """Where an agency sign-in starts (SPEC AUTH-7): the provider and its hosted-domain hint."""
 
-    Google Workspace is every agency's provider in this version, and an address whose domain is
-    no agency's takes the same path (it is refused after the provider returns, TEN-5), so the
-    answer is the same for every domain. The routing database is therefore not read here: a
-    lookup could not change the answer, and would only add a failure and a timing difference
-    between customer and other domains, which AUTH-7 requires the page not to reveal. A second
-    provider (a separate amendment) chooses it here from the agency of the verified domain.
+    provider: str
+    hosted_domain: str
+
+
+def sign_in_start(domain):
+    """Find the agency whose verified domain this is and where its sign-in starts (SPEC AUTH-7).
+
+    The server reads the routing database for the active (or offboarding, TEN-14) agency with
+    this verified domain, and starts that agency's sign-in: Google Workspace, the only provider in
+    this version, with the agency's domain as the hosted-domain hint. An address whose domain is
+    no agency's is not revealed as such: it takes the same path, with its own domain as the hint,
+    and is refused after the provider returns (TEN-5). The same single query runs for every
+    domain, and a routing failure raises for every domain alike, so the response never tells a
+    customer domain from another. A second provider (a separate amendment) is chosen here from
+    the agency.
     """
-    return GOOGLE
+    agency = verified_agency_for_domain(domain, include_offboarding=True)
+    if agency is None:
+        return SignInStart(provider=GOOGLE, hosted_domain=domain)
+    return SignInStart(provider=GOOGLE, hosted_domain=normalize_domain(domain))
 
 
 def agency_for_identity(identity):
