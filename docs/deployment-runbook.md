@@ -2694,7 +2694,9 @@ synthetic data and release `036d45c`. The installed files are in
    path. Create the private store and purge-spool directories for the `cya` service account with
    mode `0700`. The archive config must be readable by the archive job and its credential must
    support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
-   as described below; never put credential contents in `runtime.env`.
+   as described below; never put credential contents in `runtime.env`. Do not accept photo uploads
+   until the scanner and decoder rehearsals pass, a synthetic archive upload and read-back succeeds,
+   and the archive timer is running; otherwise new images could remain only on the application host.
 
    The owner accepted the GPLv2 pillow-heif wheel for in-house server use on condition that only
    the standalone decoder imports it. Do not distribute the service externally without a fresh
