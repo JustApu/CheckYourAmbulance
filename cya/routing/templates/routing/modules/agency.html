@@ -43,7 +43,7 @@
 <section class="admin-group" aria-labelledby="module-history">
   <h2 id="module-history">History</h2>
   {% if history %}
-  <table>
+  <table aria-labelledby="module-history">
     <thead><tr><th scope="col">When (UTC)</th><th scope="col">Module</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">Reason</th></tr></thead>
     <tbody>
     {% for change in history %}
