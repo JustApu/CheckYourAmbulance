@@ -20,4 +20,4 @@ def slow(request):
     return HttpResponse("done")
 
 
-urlpatterns = [path("slow/", slow)]
+urlpatterns = [path("slow/", slow, name="test-lease-slow")]

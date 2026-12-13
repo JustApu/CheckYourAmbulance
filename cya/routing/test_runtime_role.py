@@ -58,6 +58,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_agency_module_change` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding_end` "
@@ -304,6 +306,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         )
         for table in (
             "routing_agency_drop",
+            "routing_agency_module_change",
             "routing_audit_undeliverable",
             "routing_provisioning_approval",
         ):
@@ -392,6 +395,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"TO `{self.username}`@`{HOST}`",
                     f"GRANT SELECT ON `{self.database}`.`routing_provisioning_approval` "
                     f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT ON `{self.database}`.`routing_agency_module_change` "
+                    f"TO `{self.username}`@`{HOST}`",
                 ]
             ),
         )
@@ -450,6 +455,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             time_zone="America/New_York",
             admin_email="admin@agency.example",
             synthetic=True,
+            modules=["vehicle_checks"],
         )
         provisioning_job.approve(row.pk, label="Ops: test")
         provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host="localhost")

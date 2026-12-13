@@ -9,7 +9,7 @@ there is deliberately no successful fallback for a missing/failed audit sink.
 import logging
 from dataclasses import dataclass
 
-from cya.authorization.policy import POLICY, permitted
+from cya.authorization.policy import listed, permitted
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ def require_permission(principal, organization_id, action, *, context=None):
     ):
         return
     # Do not put unbounded attacker-controlled action strings in the audit log.
-    audit_action = action if isinstance(action, str) and action in POLICY else "UNLISTED_ACTION"
+    audit_action = action if listed(action) else "UNLISTED_ACTION"
     raise PermissionDenied(
         Denial(
             organization_id=organization_id,

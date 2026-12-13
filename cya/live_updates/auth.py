@@ -76,6 +76,17 @@ def socket_agency(session):
     return selection
 
 
+def _socket_module_available(agency_id):
+    """Whether the agency has the module of the live-update socket (SPEC 16.0.0 TEN-7)."""
+    from cya.routing.modules import CORE, agency_modules, route_module
+
+    module = route_module(SOCKET_ROUTE)
+    return module is not None and (module == CORE or module in agency_modules(agency_id))
+
+
+SOCKET_ROUTE = "vehicle-live-updates"
+
+
 @contextmanager
 def _agency_work(agency):
     """Hold the agency's request lease (TEN-11) around a callback's agency database work.
@@ -88,7 +99,7 @@ def _agency_work(agency):
     """
     if not agency.routed:  # only the test runner's agency: no routing row, migrated by the runner
         with use_agency(agency.agency_id, agency.database_name):
-            yield True
+            yield _socket_module_available(agency.agency_id)
         return
     with request_lease(agency.agency_id) as live:
         if live is None:
@@ -97,6 +108,10 @@ def _agency_work(agency):
         # Read under the lease: an agency that is no longer active (suspended, offboarding under
         # TEN-14 or closed) has its sockets refused at connect and closed at their next recheck.
         if not Agency.objects.filter(pk=agency.agency_id, state=Agency.ACTIVE).exists():
+            yield False
+            return
+        # SPEC 16.0.0 TEN-7 (issue #541): the socket's module, read at each recheck too.
+        if not _socket_module_available(agency.agency_id):
             yield False
             return
         maintenance, generation = live
@@ -151,6 +166,9 @@ def socket_access_still_valid(agency, user_id, organization_id, vehicle_id, auth
 def _view_as_access(context, vehicle_id):
     from cya.routing import troubleshoot
     from cya.routing import troubleshoot_read as read
+
+    if not _socket_module_available(context.agency_id):
+        return None
 
     try:
         with read.agency_reader(context.agency_id):

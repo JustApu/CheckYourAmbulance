@@ -4,7 +4,7 @@ Like cya.operations.commands, each function is the server boundary for a future 
 identifiers and intent, never client role snapshots, and runs through run_command (do not wrap it
 in a transaction). Actor, organization and roles come from the signed-in user.
 
-  set_policy      administrator only (configure_schedules_thresholds_notifications): which
+  set_policy      administrator only (configure_notifications): which
                   event/channel pairs are mandatory. Data, not code; there are no default rows.
   set_recipient_rule  administrator only (same permission): turn one recipient kind on or off
                   for one event type, overriding the documented default (recipients.py).
@@ -30,7 +30,7 @@ from cya.notifications.models import (
 )
 from cya.notifications.rules import NotificationError
 
-POLICY_ACTION = "configure_schedules_thresholds_notifications"
+POLICY_ACTION = "configure_notifications"
 
 
 def _snapshot(**values):
