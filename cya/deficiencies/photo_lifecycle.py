@@ -483,7 +483,7 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
         else:
             report.errors += 1
     from cya.routing.context import ROUTING_ALIAS
-    from cya.routing.models import RoutingPhotoPurge
+    from cya.routing.models import RoutingAuditEvent, RoutingPhotoPurge
 
     upload_intents = CommandReceipt.objects.filter(
         organization_id=organization_id,
