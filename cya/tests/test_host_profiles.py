@@ -73,6 +73,15 @@ def unit_settings(path):
     return found
 
 
+class PhotoApplicationUnitTests(SimpleTestCase):
+    def test_application_can_write_the_private_photo_store(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya.service")
+        self.assertEqual(unit["User"], ["cya"])
+        self.assertEqual(unit["Group"], ["cya"])
+        self.assertEqual(unit["ProtectSystem"], ["strict"])
+        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+
+
 class RecurringJobUnitTests(SimpleTestCase):
     JOBS = sorted(
         path

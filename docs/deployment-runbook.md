@@ -2681,18 +2681,21 @@ synthetic data and release `036d45c`. The installed files are in
 
    Before accepting photo uploads, install and configure the ClamAV daemon with current signatures
    and a local Unix socket reachable by `cya` (do not expose the scanner on a public TCP port). Set
-   `CLAMD_SOCKET` in `/etc/check-your-ambulance/runtime.env` to that socket path; it defaults to
+   `CYA_CLAMD_SOCKET` in `/etc/check-your-ambulance/runtime.env` to that socket path; it defaults to
    empty, which refuses every upload. The application, agency jobs and routing jobs read this
    environment file. Restart the relevant services after changing it.
 
-   Configure the photo paths and archive in the same `runtime.env`: `PHOTO_DECODE_SOCKET` defaults
-   to `/run/cya-photo-decode.sock`; `PHOTO_STORE_ROOT` defaults to `/var/lib/cya/photo-store`;
-   `PHOTO_PURGE_SPOOL_ROOT` defaults to `/var/lib/cya/photo-purge-spool`; `PHOTO_ARCHIVE_REMOTE`
+   Configure the photo paths and archive in the same `runtime.env`: `CYA_PHOTO_DECODE_SOCKET`
+   defaults to `/run/cya-photo-decode.sock`; `CYA_PHOTO_STORE_ROOT` defaults to
+   `/var/lib/cya/photo-store`; `CYA_PHOTO_PURGE_SPOOL_ROOT` defaults to
+   `/var/lib/cya/photo-purge-spool`; `CYA_PHOTO_ARCHIVE_REMOTE`
    must be the rclone remote and bucket/prefix (for example `photos:bucket/prefix`);
-   `PHOTO_ARCHIVE_CONFIG` defaults to `/etc/check-your-ambulance/photos/rclone.conf`; and
-   `PHOTO_RCLONE_BINARY` defaults to `/usr/bin/rclone`. Install rclone at the configured absolute
-   path. Create the private store and purge-spool directories for the `cya` service account with
-   mode `0700`. The archive config must be readable by the archive job and its credential must
+   `CYA_PHOTO_ARCHIVE_CONFIG` defaults to `/etc/check-your-ambulance/photos/rclone.conf`; and
+   `CYA_PHOTO_RCLONE_BINARY` defaults to `/usr/bin/rclone`. Install rclone at the configured path.
+   Keep these path defaults: systemd sandbox rules are pinned to them; changing a path requires
+   matching updates to the relevant application, job or socket units and renewed sandbox checks.
+   Create the private store and purge-spool directories for the `cya` service account with mode
+   `0700`. The archive config must be readable by the archive job and its credential must
    support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
    as described below; never put credential contents in `runtime.env`. Do not accept photo uploads
    until the scanner and decoder rehearsals pass, a synthetic archive upload and read-back succeeds,
@@ -2765,7 +2768,7 @@ synthetic data and release `036d45c`. The installed files are in
    Photo archive deletion is an explicit operator action. The application runtime credential has
    no delete permission and cannot read the separate delete-only rclone config. An authorized
    operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned, mode 0600)
-   containing only `PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`;
+   containing only `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`;
    the rclone config itself is root-owned, mode 0600, and has the archive delete permission. Supply
    a fresh operation UUID and the routing purge marker id from the operator report:
 
