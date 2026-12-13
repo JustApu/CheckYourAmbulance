@@ -404,6 +404,10 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"GRANT SELECT, INSERT ON `{self.database}`"
                     ".`routing_agency_module_change` "
                     f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT INSERT, SELECT ON `{self.database}`.`routing_photo_purge` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT ON `{self.database}`.`routing_photo_purge_archive_deletion` "
+                    f"TO `{self.username}`@`{HOST}`",
                 ]
             ),
         )
