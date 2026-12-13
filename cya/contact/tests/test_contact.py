@@ -267,6 +267,19 @@ class ContactPageTests(TransactionTestCase):
             )
             self.assertEqual(cursor.fetchone()[0], 0)
 
+    def test_sending_is_refused_during_view_as(self):
+        _html, data = self.form()
+        call = opener(error=AssertionError("must not be called"))
+        with (
+            mock.patch.object(delivery.urllib.request, "urlopen", call),
+            mock.patch("cya.contact.views.current_view_as", return_value=object()),
+            mock.patch("cya.contact.views.refuse") as refused,
+        ):
+            response = self.client.post(URL, data)
+        refused.assert_called_once_with("CONTACT_SEND")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual((call.calls, mail.outbox), ([], []))
+
     def test_a_failure_of_both_paths_tells_the_sender(self):
         _html, data = self.form()
         call = opener(error=urllib.error.URLError("synthetic"))

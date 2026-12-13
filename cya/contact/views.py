@@ -111,7 +111,9 @@ def contact(request):
     if request.method == "GET":
         return _render(request, user, roles, sent=request.GET.get("sent") == "1")
     if current_view_as() is not None:
-        refuse("CONTACT_SEND")
+        refuse("CONTACT_SEND")  # audits and raises inside a view-as request
+        errors = {"form": "Sending is not available while viewing as another user."}
+        return _render(request, user, roles, errors=errors, status=403)
     values, errors = _validate(request.POST)
     if errors:
         return _render(request, user, roles, values=values, errors=errors, status=400)

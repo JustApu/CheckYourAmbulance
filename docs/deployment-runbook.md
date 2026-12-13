@@ -168,6 +168,9 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_CONTACT_INTAKE_RATE_LIMIT` | Contact intake requests allowed per client address per window; default 20, allowed 1–1000 |
 | `CYA_CONTACT_INTAKE_RATE_WINDOW_SECONDS` | The intake limit's window; default 60 seconds, allowed 1–3600 |
 | `CYA_SUPPORT_SENDER` | From address of a reply to a contact ticket, sent through the app host's local sending-only MTA (DEP-13). Unset or empty, replies are refused with `REPLY_SENDER_NOT_CONFIGURED` |
+| `CYA_CONTACT_INTAKE_URL` | The in-app contact form's target (SPEC 15.7.0 TEN-16, [issue #539](https://github.com/JustApu/CheckYourAmbulance/issues/539)): this app's own `https://…/intake/contact/` address. The app's server posts each in-app message there with `CYA_CONTACT_INTAKE_KEY`, in a request of its own (TEN-4). Must start with `https://`. All in-app messages come from this one server, so they share the intake's per-address limit (`CYA_CONTACT_INTAKE_RATE_LIMIT`). Unset, in-app messages reach only the team inbox, and no ticket is created |
+| `CYA_CONTACT_TEAM_INBOX` | The team inbox that receives each in-app contact message by email, as the website's handler does (SPEC 15.7.0). It still goes when the intake fails. Unset, no team email is sent |
+| `CYA_CONTACT_USER_RATE_LIMIT` | In-app contact messages one user may send per hour (default 5, 1–100) |
 | `CYA_HSTS_SECONDS` | Start at `300`, raise only after HTTPS sign-in, callback and form posts are checked; allowed 0–63072000, default 0 (off); needs `CYA_TRUST_PROXY_SSL_HEADER=1`. Subdomains and preload stay off unless the owner approves them |
 
 Register the callback and verify managed-account behavior using the
