@@ -58,7 +58,7 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO 'cya_web'@'localhost'",
-                "GRANT SELECT ON `cya_routing`.`routing_agency_module_change` "
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_module_change` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
                 "TO 'cya_web'@'localhost'",
@@ -304,9 +304,9 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant(
             "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_provisioning_request` TO {account}"
         )
+        self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_agency_module_change` TO {account}")
         for table in (
             "routing_agency_drop",
-            "routing_agency_module_change",
             "routing_audit_undeliverable",
             "routing_provisioning_approval",
         ):
@@ -395,7 +395,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"TO `{self.username}`@`{HOST}`",
                     f"GRANT SELECT ON `{self.database}`.`routing_provisioning_approval` "
                     f"TO `{self.username}`@`{HOST}`",
-                    f"GRANT SELECT ON `{self.database}`.`routing_agency_module_change` "
+                    f"GRANT SELECT, INSERT ON `{self.database}`"
+                    ".`routing_agency_module_change` "
                     f"TO `{self.username}`@`{HOST}`",
                 ]
             ),
