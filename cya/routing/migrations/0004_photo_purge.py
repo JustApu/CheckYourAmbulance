@@ -73,12 +73,10 @@ class Migration(migrations.Migration):
                 "db_table": "routing_photo_purge",
                 "constraints": [
                     models.CheckConstraint(
-                        condition=(
-                            models.Q(id__regex=cya.accounts.fields.UUID_PATTERN)
-                            & models.Q(file_identifier__regex=cya.accounts.fields.UUID_PATTERN)
-                            & models.Q(photo_id__regex=cya.accounts.fields.UUID_PATTERN)
-                            & models.Q(operation_id__regex=cya.accounts.fields.UUID_PATTERN)
-                        ),
+                        condition=models.Q(id__regex=cya.accounts.fields.UUID_PATTERN)
+                        & models.Q(file_identifier__regex=cya.accounts.fields.UUID_PATTERN)
+                        & models.Q(photo_id__regex=cya.accounts.fields.UUID_PATTERN)
+                        & models.Q(operation_id__regex=cya.accounts.fields.UUID_PATTERN),
                         name="routing_photopurge_ids_uuid",
                     ),
                     models.UniqueConstraint(
@@ -132,9 +130,7 @@ class Migration(migrations.Migration):
                 "db_table": "routing_photo_purge_archive_deletion",
                 "constraints": [
                     models.CheckConstraint(
-                        condition=(
-                            models.Q(id__regex=cya.accounts.fields.UUID_PATTERN)
-                        ),
+                        condition=models.Q(id__regex=cya.accounts.fields.UUID_PATTERN),
                         name="routing_photoarchive_deletion_ids_uuid",
                     ),
                 ],
