@@ -35,7 +35,7 @@ from cya.routing.context import (
     use_agency,
 )
 from cya.routing.middleware import SESSION_AGENCY_KEY
-from cya.routing.models import Agency
+from cya.routing.models import MODULE_VEHICLE_CHECKS, Agency, AgencyModuleChange
 from cya.routing.router import AgencyRouter, UnclassifiedModel
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
 
@@ -354,6 +354,26 @@ def truncate_routing_audit():
             cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
 
 
+def subscribe_for_test(*agency_ids, module=MODULE_VEHICLE_CHECKS):
+    """Give agencies made directly in a test a module, as the 16.0.0 migration does for an
+    agency that already exists (SPEC TEN-7, issue #541). Without one, every route, action and
+    job of the module is refused for them."""
+    from django.utils import timezone
+
+    now = timezone.now()
+    AgencyModuleChange.objects.bulk_create(
+        AgencyModuleChange(
+            agency_id=agency_id,
+            module=module,
+            subscribed=True,
+            source=AgencyModuleChange.MIGRATION,
+            reason="A test agency keeps Ambulance checks.",
+            recorded_at=now,
+        )
+        for agency_id in agency_ids
+    )
+
+
 class RoutingAuditCleanup:
     """Mixin for a TransactionTestCase that may write routing audit rows (for example through
     agency_maintenance): they are truncated before the flush that ends each test."""
@@ -405,6 +425,7 @@ class OtherAgencyDatabase(RoutingAuditCleanup):
             database_name=self.other_name,
             applied_migrations=recorded,
         )
+        subscribe_for_test(TEST_AGENCY_ID, OTHER_AGENCY_ID)
 
 
 class AgencyDatabaseTests(OtherAgencyDatabase, TransactionTestCase):

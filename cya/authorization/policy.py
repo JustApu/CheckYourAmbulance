@@ -72,8 +72,6 @@ POLICY = MappingProxyType(
         "manage_item_alternate_names": ("deny", "deny", "deny", "allow"),
         "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "allow"),
         "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "allow"),
-        # SPEC 16.0.0 §3.3a (issue #541): the notifications part of the same §3.3 row, in the core.
-        "configure_notifications": ("deny", "deny", "deny", "allow"),
         "export_saved_filters": ("role_controlled",) * 4,
         "verify_break_reseal_kit_seal": ("allow",) * 4,
         "request_kit_audit": ("deny", "allow", "deny", "allow"),
@@ -98,6 +96,27 @@ POLICY = MappingProxyType(
         "view_vehicle_assignment_history": ("deny", "allow", "deny", "allow"),
     }
 )
+
+# SPEC 16.0.0 §3.3a (issue #541): a part of a §3.3 row that belongs to another module than the
+# rest of the row. It has the row's cells; only its module differs.
+ROW_PARTS = MappingProxyType(
+    {"configure_notifications": "configure_schedules_thresholds_notifications"}
+)
+
+# SPEC 16.0.0 §3.3a: set once by the routing application when Django starts (a callable taking
+# an action and returning whether the current agency has its module). This module stays free of
+# Django so that the policy can be checked on its own.
+_module_gate = None
+
+
+def set_module_gate(gate):
+    global _module_gate
+    _module_gate = gate
+
+
+def listed(action):
+    """Whether the action is a §3.3 row or a §3.3a part of one."""
+    return isinstance(action, str) and (action in POLICY or action in ROW_PARTS)
 
 
 @dataclass(frozen=True)
@@ -138,13 +157,11 @@ def permitted(action, actor_id, roles, *, active=True, context=None):
     """Union of current roles, deny by default including unknown/malformed input."""
     if active is not True or not isinstance(actor_id, str) or not actor_id:
         return False
-    if not isinstance(action, str) or action not in POLICY:
+    if not listed(action):
         return False
     # SPEC 16.0.0 §3.3a (issue #541): an action of a module the agency does not have is denied
     # before roles are considered.
-    from cya.routing.modules import action_module, available
-
-    if not available(action_module(action)):
+    if _module_gate is not None and not _module_gate(action):
         return False
     if context is None:
         context = ResourceContext()
@@ -161,7 +178,8 @@ def permitted(action, actor_id, roles, *, active=True, context=None):
     except (TypeError, ValueError):
         return False
     return any(
-        _allows(POLICY[action][ROLE_ORDER.index(role)], actor_id, context) for role in current
+        _allows(POLICY[ROW_PARTS.get(action, action)][ROLE_ORDER.index(role)], actor_id, context)
+        for role in current
     )
 
 

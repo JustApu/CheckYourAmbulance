@@ -19,7 +19,8 @@ from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
 from django.urls import URLPattern, URLResolver, get_resolver
 
-from cya.authorization.policy import POLICY, permitted
+from cya.authorization import policy
+from cya.authorization.policy import POLICY, ROW_PARTS, permitted
 from cya.core import audit_commands
 from cya.routing import modules, provisioning
 from cya.routing.audit import RoutingActor, record_change
@@ -100,17 +101,17 @@ class RequiredModuleMarkTests(SimpleTestCase):
             modules.VEHICLE_CHECKS_ACTIONS,
             modules.INVENTORY_ACTIONS,
         )
-        self.assertEqual(set().union(*groups), set(POLICY))
-        self.assertEqual(sum(len(group) for group in groups), len(POLICY))
+        self.assertEqual(set().union(*groups), set(POLICY) | set(ROW_PARTS))
+        self.assertEqual(sum(len(group) for group in groups), len(POLICY) + len(ROW_PARTS))
         self.assertEqual(modules.action_module("configure_notifications"), modules.CORE)
         self.assertEqual(
             modules.action_module("configure_schedules_thresholds_notifications"),
             modules.VEHICLE_CHECKS,
         )
         self.assertEqual(
-            POLICY["configure_notifications"],
-            POLICY["configure_schedules_thresholds_notifications"],
+            ROW_PARTS["configure_notifications"], "configure_schedules_thresholds_notifications"
         )
+        self.assertTrue(policy._module_gate is not None, "the module gate is not installed")
 
     def test_every_command_is_marked_by_the_application_that_runs_it(self):
         calls = list(run_command_calls())
@@ -191,32 +192,6 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         # Inventory is defined later: no agency has it, so its action is denied everywhere.
         self.assertFalse(permitted("manage_inventory_catalog_orders", ACTOR, ["ADMINISTRATOR"]))
 
-    def test_commands_are_refused_after_their_own_authorization(self):
-        actor = object()
-
-        def prepare(actor):  # pragma: no cover - never reached
-            raise AssertionError
-
-        prepare.__module__ = "cya.kits.commands"
-        with (
-            modules.test_agency_modules(NONE),
-            mock.patch.object(audit_commands, "_execute_attempt") as attempt,
-        ):
-            audit_commands.run_command(
-                organization_id=TEST_AGENCY_ID,
-                operation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02",
-                command_type="KIT_TEST",
-                request_digest="0" * 64,
-                correlation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c03",
-                request_attempt_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c04",
-                authorize=lambda organization: actor,
-                prepare=prepare,
-            )
-        command = attempt.call_args.args[0]
-        with self.assertRaises(audit_commands.CommandDenied) as denied:
-            command.authorize(None)
-        self.assertIs(denied.exception.actor, actor)
-
     def test_navigation_and_administration_links_leave_the_module_out(self):
         with modules.test_agency_modules(NONE):
             self.assertFalse(navigation.route_available("inspection"))
@@ -255,6 +230,36 @@ def make_agency(agency_id=AGENCY):
     return Agency.objects.create(
         id=agency_id, name="Module test agency", database_name=database_name(agency_id)
     )
+
+
+class CommandRefusalTests(TransactionTestCase):
+    """run_command needs an autocommit boundary, so this is a TransactionTestCase."""
+
+    def test_commands_are_refused_after_their_own_authorization(self):
+        actor = object()
+
+        def prepare(actor):  # pragma: no cover - never reached
+            raise AssertionError
+
+        prepare.__module__ = "cya.kits.commands"
+        with (
+            modules.test_agency_modules(NONE),
+            mock.patch.object(audit_commands, "_execute_attempt") as attempt,
+        ):
+            audit_commands.run_command(
+                organization_id=TEST_AGENCY_ID,
+                operation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02",
+                command_type="KIT_TEST",
+                request_digest="0" * 64,
+                correlation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c03",
+                request_attempt_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c04",
+                authorize=lambda organization: actor,
+                prepare=prepare,
+            )
+        command = attempt.call_args.args[0]
+        with self.assertRaises(audit_commands.CommandDenied) as denied:
+            command.authorize(None)
+        self.assertIs(denied.exception.actor, actor)
 
 
 class SubscriptionRecordTests(RoutingAuditCleanup, TransactionTestCase):
