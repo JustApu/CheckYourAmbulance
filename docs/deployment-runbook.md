@@ -2603,9 +2603,10 @@ synthetic data and release `036d45c`. The installed files are in
    ```
 
    Then install `nginx-cya.conf` as `/etc/nginx/conf.d/cya.conf` and
-   `cya_proxy_headers.conf` in `/etc/nginx/`, add `CYA_TRUST_PROXY_SSL_HEADER=1`,
-   `CYA_SSL_REDIRECT=1` and `CYA_HSTS_SECONDS=300` to the environment files, and restart
-   `cya`. Unknown TLS host names get no handshake (`ssl_reject_handshake`). The shared
+   `cya_proxy_headers.conf` in `/etc/nginx/`, and add `CYA_TRUST_PROXY_SSL_HEADER=1`,
+   `CYA_SSL_REDIRECT=1` and `CYA_HSTS_SECONDS=300` to the environment files. Run
+   `nginx -t` before `systemctl reload nginx`, then restart `cya`. Unknown TLS host names
+   get no handshake (`ssl_reject_handshake`). The shared
    headers are an include because a location-level `proxy_set_header` replaces every
    inherited one. `/auth/` logs errors at `crit` only, because nginx error lines carry
    the request line, including callback codes.
