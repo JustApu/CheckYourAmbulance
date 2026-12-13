@@ -172,9 +172,11 @@ def candidates(organization_id, now):
     )
 
 
-def _pages(organization_id, now):
+def _pages(organization_id, now, not_before=None):
     """Candidates oldest governing deadline first, PAGE rows per query (keyset, no offset)."""
     query = candidates(organization_id, now).order_by("governing", "deficiency_id")
+    if not_before is not None:
+        query = query.filter(governing__gte=not_before)
     after = None
     while True:
         page = query
@@ -191,19 +193,21 @@ def _pages(organization_id, now):
         after = (rows[-1][1], rows[-1][0])
 
 
-def notify_overdue(organization_id, *, now=None, limit=50):
+def notify_overdue(organization_id, *, now=None, limit=50, not_before=None):
     """One pass: notify at most `limit` newly overdue deficiencies; returns a report.
 
     Candidates are active deficiencies whose governing deadline has passed, oldest first, read in
     pages of PAGE. Those already notified for their governing deadline are recognized from their
     worker receipts with one query per page and do not count toward the limit, so neither they
     nor deficiencies extended past now can keep a later overdue deficiency from being reached.
+    With not_before (when the agency subscribed to Ambulance checks again), a deadline that
+    passed before it is not escalated: nothing for the time the module was off (TEN-7, OQ-98).
     """
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
         raise ValueError("limit must be an integer from 1 to 500")
     now = now or timezone.now()
     report = OverdueReport()
-    for rows in _pages(organization_id, now):
+    for rows in _pages(organization_id, now, not_before):
         operations = {row[0]: _operation(organization_id, _key(row[0], row[2])) for row in rows}
         done = {
             str(operation)

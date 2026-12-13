@@ -64,6 +64,7 @@ CORE_ROUTES = frozenset(
         "system-admin-domain-add",
         "system-admin-domain-verify",
         "system-admin-domain-remove",
+        "system-admin-agency-modules",
         "system-admin-agency-recover-administrator",
         "system-admin-offboarding-start",
         "system-admin-offboarding-cancel",
@@ -433,6 +434,36 @@ def current_modules():
     if _is_test_agency(selection):
         return _test_modules.get()
     return agency_modules(selection.agency_id)
+
+
+def resumed_at(agency_id, module_key):
+    """When the agency subscribed to the module again after ending it, or None when it has had
+    the module without a break, or does not have it now (SPEC TEN-7, OQ-98)."""
+    from cya.routing.models import AgencyModuleChange
+
+    since, ended = None, False
+    rows = (
+        AgencyModuleChange.objects.using(ROUTING_ALIAS)
+        .filter(agency_id=str(agency_id), module=module_key)
+        .order_by("recorded_at", "id")
+        .values_list("subscribed", "recorded_at")
+    )
+    for subscribed, recorded_at in rows:
+        if not subscribed:
+            since, ended = None, True
+        elif ended:
+            since, ended = recorded_at, False
+    return None if ended else since
+
+
+def current_resumed_at(module_key):
+    """resumed_at for the selected agency; None for the test agency or with no agency. Jobs of
+    the module create, generate and escalate nothing before this instant (OQ-98): nothing for
+    the time the module was off."""
+    selection = selected()
+    if selection is None or _is_test_agency(selection):
+        return None
+    return resumed_at(selection.agency_id, module_key)
 
 
 def module_is_subscribed(module_key):

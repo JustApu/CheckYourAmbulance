@@ -11,6 +11,7 @@ from cya.obligations.generation import (
     lookback_hours,
     run_generation,
 )
+from cya.routing.modules import VEHICLE_CHECKS, current_resumed_at
 
 
 class Command(BaseCommand):
@@ -56,6 +57,7 @@ class Command(BaseCommand):
                 horizon=options["horizon_hours"],
                 lookback=options["lookback_hours"],
                 dry_run=dry_run,
+                not_before=current_resumed_at(VEHICLE_CHECKS),
             )
         except (Organization.DoesNotExist, ValueError) as exc:
             raise CommandError(f"Invalid organization or option: {exc}") from exc

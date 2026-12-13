@@ -456,13 +456,23 @@ def _check_hours(value, maximum, name):
 
 
 def run_generation(
-    organization_id, *, vehicle_ids=None, horizon=None, lookback=None, dry_run=False
+    organization_id,
+    *,
+    vehicle_ids=None,
+    horizon=None,
+    lookback=None,
+    dry_run=False,
+    not_before=None,
 ):
     """Materialize obligations from `lookback` hours ago through `horizon` hours ahead.
 
     Idempotent and restart-safe: every unit is its own audited command, a unit that is already
     current writes nothing, and a missed run is repaired by the next one. Failures are collected
     per unit and reported, never hidden; units that did succeed stay committed.
+
+    not_before, when given, is when the agency subscribed to Ambulance checks again: the repair
+    window starts no earlier, so nothing is generated for the time the module was off (SPEC
+    TEN-7, OQ-98).
     """
     horizon = _check_hours(
         horizon_hours() if horizon is None else horizon, MAX_HORIZON_HOURS, "horizon"
@@ -471,10 +481,13 @@ def run_generation(
         lookback_hours() if lookback is None else lookback, MAX_LOOKBACK_HOURS, "lookback"
     )
     now = timezone.now()
+    start = now - timedelta(hours=lookback)
+    if not_before is not None:
+        start = max(start, not_before)
     return _reconcile_vehicles(
         str(organization_id),
         _active_vehicle_ids(organization_id, vehicle_ids),
-        now - timedelta(hours=lookback),
+        start,
         now + timedelta(hours=horizon),
         now,
         trigger="GENERATION",
