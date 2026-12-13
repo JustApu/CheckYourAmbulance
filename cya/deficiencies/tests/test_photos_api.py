@@ -891,7 +891,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 self.assertEqual((report.archived, report.skipped, report.errors), (0, 0, 0))
                 self.assertEqual(len(report.late_archive_cleanups), 1)
                 purge = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).get(
-                    agency_id=self.organization_id,
+                    agency_id=organization_id,
                     file_identifier=photo.stored_file_id,
                 )
                 self.assertEqual(

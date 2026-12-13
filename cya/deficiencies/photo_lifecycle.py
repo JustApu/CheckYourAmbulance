@@ -1206,7 +1206,9 @@ def _restore_one(organization_id, stored_file_id):
         .order_by("-sequence")
         .first()
     )
-    expected_copy_event_id = str(latest_copy_state.pk) if latest_copy_state else None
+    expected_copy_event_id = (
+        str(latest_copy_state.pk) if latest_copy_state else "NO_PRIOR_SERVER_COPY_EVENT"
+    )
     try:
         try:
             _content, current_hash = read_file(
