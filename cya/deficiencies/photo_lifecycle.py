@@ -275,14 +275,14 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
 
 
 def _record_server_copy_removed(
-    organization_id, stored_file_id, deficiency_id, content_hash, close_event_id
+    organization_id, stored_file_id, deficiency_id, content_hash, close_event_id, *, now=None
 ):
     job_key = json.dumps([stored_file_id, content_hash, close_event_id], separators=(",", ":"))
     operation_id = str(
         worker_operation_id(organization_id, RETENTION_SERVICE, RETENTION_COMMAND, job_key)
     )
     correlation_id = str(uuid4())
-    recorded_at = timezone.now()
+    recorded_at = now or timezone.now()
 
     def authorize(org):
         org = Organization.objects.select_for_update().get(pk=org.pk)
@@ -304,7 +304,7 @@ def _record_server_copy_removed(
                 organization_id=organization_id,
                 deficiency_id=deficiency_id,
                 status__in=(CLOSED_VERIFIED, CLOSED_ADMINISTRATOR, CLOSED_UNVERIFIABLE),
-                last_applied_event__recorded_at__lte=timezone.now() - SERVER_RETENTION,
+                last_applied_event__recorded_at__lte=recorded_at - SERVER_RETENTION,
                 last_applied_event_id=close_event_id,
             )
             .first()
@@ -411,7 +411,8 @@ def _record_server_copy_removed(
     )
 
 
-def _remove_expired_one(organization_id, stored_file_id):
+def _remove_expired_one(organization_id, stored_file_id, *, now=None):
+    now = now or timezone.now()
     photo = (
         DeficiencyPhoto.objects.filter(
             organization_id=organization_id,
@@ -431,10 +432,7 @@ def _remove_expired_one(organization_id, stored_file_id):
         .values("last_applied_event_id", "last_applied_event__recorded_at")
         .first()
     )
-    if (
-        projection is None
-        or projection["last_applied_event__recorded_at"] > timezone.now() - SERVER_RETENTION
-    ):
+    if projection is None or projection["last_applied_event__recorded_at"] > now - SERVER_RETENTION:
         return "skipped"
     try:
         result = _record_server_copy_removed(
@@ -443,6 +441,7 @@ def _remove_expired_one(organization_id, stored_file_id):
             str(photo.deficiency_id),
             photo.stored_file.content_hash,
             str(projection["last_applied_event_id"]),
+            now=now,
         )
         return (
             "already"
@@ -515,7 +514,7 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
     )
     report = PhotoRetentionReport()
     for file_id in candidates:
-        outcome = _remove_expired_one(organization_id, str(file_id))
+        outcome = _remove_expired_one(organization_id, str(file_id), now=now)
         if outcome == "removed":
             report.removed += 1
         elif outcome == "already":
@@ -655,8 +654,14 @@ def cleanup_purged_server_copies(organization_id, *, limit=100):
     """Delete local images only after routing purge delivery is acknowledged in the agency DB."""
     if not 1 <= limit <= 1000:
         raise ValueError("photo purge cleanup page limit must be from 1 through 1000")
+    cleaned_files = StoredFileEvent.objects.filter(
+        organization_id=organization_id,
+        event_type=StoredFileEvent.SERVER_COPY_REMOVED,
+        command__command_type=PURGE_CLEANUP_COMMAND,
+    ).values("stored_file_id")
     outbox_ids = (
         PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
+        .exclude(outbox__stored_file_id__in=cleaned_files)
         .order_by("recorded_at", "pk")
         .values_list("outbox_id", flat=True)[:limit]
     )

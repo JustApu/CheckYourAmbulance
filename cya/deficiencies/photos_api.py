@@ -160,13 +160,23 @@ def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
         "purge": None,
     }
     if removal is not None:
+        removal_by = (
+            {
+                "id": str(removal.actor_user_id),
+                "display_name": removal.actor_user.display_name,
+            }
+            if removal.actor_user_id
+            else {
+                "id": removal.service_identity,
+                "display_name": "Restore process",
+                "kind": "SERVICE",
+                "service_identity": removal.service_identity,
+            }
+        )
         row["removal"] = {
             "at": removal.recorded_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             "at_display": _display_time(removal.recorded_at, zone),
-            "by": {
-                "id": str(removal.actor_user_id),
-                "display_name": removal.actor_user.display_name,
-            },
+            "by": removal_by,
             "reason": removal.reason,
         }
     if purge is not None:
@@ -408,7 +418,11 @@ def _add_photo(request, user, deficiency, correlation_id):
             request_attempt_id=str(uuid.uuid4()),
         )
         if result.replayed:
-            delete_file(settings.CYA_PHOTO_STORE_ROOT, user.organization_id, stored_file_id)
+            try:
+                delete_file(settings.CYA_PHOTO_STORE_ROOT, user.organization_id, stored_file_id)
+            except PhotoStoreError:
+                # The command already committed. The periodic orphan sweep owns this leftover.
+                logger.exception("replayed photo upload left an orphaned private file")
             stored_file_written = False
         else:
             # A confirmed command owns the file, even if its response has to be retried.
@@ -482,6 +496,11 @@ def photo_image(request, deficiency_id, photo_id):
         return _reply(400, "MALFORMED_REQUEST", correlation_id)
     if request.GET.get("download") not in (None, "1"):
         return _reply(400, "MALFORMED_REQUEST", correlation_id)
+    try:
+        deficiency_id = canonical(deficiency_id, "deficiency_id")
+        photo_id = canonical(photo_id, "photo_id")
+    except DeficiencyError:
+        return _reply(404, "NOT_FOUND", correlation_id)
     photo = (
         DeficiencyPhoto.objects.filter(
             organization_id=user.organization_id,

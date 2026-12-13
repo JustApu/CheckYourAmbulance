@@ -197,8 +197,8 @@ def pending_purges(root, *, limit=100):
 
 def pending_records(root, kind, agency_id, *, limit=100):
     """List a bounded page of safe records for one agency and handoff stage."""
-    if not 1 <= limit <= 1000:
-        raise ValueError("spool page limit must be from 1 through 1000")
+    if not 1 <= limit <= 10000:
+        raise ValueError("spool page limit must be from 1 through 10000")
     if kind not in _KINDS:
         raise PhotoPurgeSpoolError("unknown spool record kind")
     agency_id = _uuid(agency_id)

@@ -86,17 +86,20 @@ def archive_file(organization_id, file_identifier, content, expected_sha256):
     object_id = archive_object_id(organization_id, file_identifier)
     if hashlib.sha256(content).hexdigest() != expected_sha256:
         raise PhotoStoreError("server photo hash does not match its metadata")
-    with _temporary_photo(content) as temporary:
-        path = Path(temporary, "photo.jpg")
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as target:
-            target.write(content)
-            target.flush()
-            os.fsync(target.fileno())
-        _run(["copyto", "--immutable", str(path), object_id])
-        restored = fetch_archive_file(object_id, expected_sha256)
-        if restored != content:
-            raise PhotoArchiveUnavailable("archived photo did not match the uploaded bytes")
+    try:
+        with _temporary_photo(content) as temporary:
+            path = Path(temporary, "photo.jpg")
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as target:
+                target.write(content)
+                target.flush()
+                os.fsync(target.fileno())
+            _run(["copyto", "--immutable", str(path), object_id])
+            restored = fetch_archive_file(object_id, expected_sha256)
+            if restored != content:
+                raise PhotoArchiveUnavailable("archived photo did not match the uploaded bytes")
+    except OSError as exc:
+        raise PhotoArchiveUnavailable("photo archive temporary storage is unavailable") from exc
     return object_id
 
 
@@ -108,17 +111,24 @@ def fetch_archive_file(object_id, expected_sha256):
         raise PhotoArchiveUnavailable("invalid archive object id")
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise PhotoArchiveUnavailable("invalid archive digest")
-    with _temporary_photo() as temporary:
-        path = Path(temporary, "photo.jpg")
-        _run(["copyto", "--immutable", object_id, str(path)])
-        try:
-            info = path.lstat()
-            if not path.is_file() or path.is_symlink() or not 0 < info.st_size <= MAX_FILE_BYTES:
-                raise PhotoArchiveUnavailable("archive returned an invalid image")
-            with path.open("rb") as source:
-                content = source.read(MAX_FILE_BYTES + 1)
-        except OSError as exc:
-            raise PhotoArchiveUnavailable("archive download is incomplete") from exc
+    try:
+        with _temporary_photo() as temporary:
+            path = Path(temporary, "photo.jpg")
+            _run(["copyto", "--immutable", object_id, str(path)])
+            try:
+                info = path.lstat()
+                if (
+                    not path.is_file()
+                    or path.is_symlink()
+                    or not 0 < info.st_size <= MAX_FILE_BYTES
+                ):
+                    raise PhotoArchiveUnavailable("archive returned an invalid image")
+                with path.open("rb") as source:
+                    content = source.read(MAX_FILE_BYTES + 1)
+            except OSError as exc:
+                raise PhotoArchiveUnavailable("archive download is incomplete") from exc
+    except OSError as exc:
+        raise PhotoArchiveUnavailable("photo archive temporary storage is unavailable") from exc
     if (
         len(content) != info.st_size
         or not content.startswith(b"\xff\xd8\xff")

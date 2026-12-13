@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cya.deficiencies.photo_store import (
     PhotoStoreError,
@@ -55,6 +56,13 @@ class PhotoStoreTests(unittest.TestCase):
 
         with self.assertRaises(PhotoStoreError):
             write_file(self.root, ORGANIZATION_ID, FILE_ID, JPEG)
+
+    def test_directory_permission_errors_are_wrapped(self):
+        from cya.deficiencies.photo_store import _agency_directory
+
+        with patch.object(Path, "lstat", side_effect=PermissionError("denied")):
+            with self.assertRaises(PhotoStoreError):
+                _agency_directory(self.root, ORGANIZATION_ID)
 
     def test_bad_content_is_not_saved_and_delete_is_idempotent(self):
         self.assertFalse(delete_file(self.root, ORGANIZATION_ID, FILE_ID))

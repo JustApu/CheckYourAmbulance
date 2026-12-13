@@ -13,7 +13,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         try:
-            count = record_spooled_purges(limit=options["limit"])
+            report = record_spooled_purges(limit=options["limit"])
         except (ValueError, OSError) as exc:
             raise CommandError("routing photo purge recording failed safely") from exc
-        self.stdout.write(f"recorded={count}")
+        self.stdout.write(f"recorded={report.recorded} errors={report.errors}")
+        if report.errors:
+            raise CommandError(f"{report.errors} photo purge spool record(s) need attention")

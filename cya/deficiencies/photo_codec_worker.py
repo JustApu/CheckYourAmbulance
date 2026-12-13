@@ -61,9 +61,13 @@ def _decode(data):
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data), formats=formats) as image:
-                if image.format != expected_format:
+                jpeg_mpo = kind == "JPEG" and image.format == "MPO"
+                if image.format != expected_format and not jpeg_mpo:
                     raise UnsupportedPhoto
-                if getattr(image, "n_frames", 1) != 1 or getattr(image, "is_animated", False):
+                if jpeg_mpo:
+                    # MPF JPEGs may contain previews/depth maps; only the primary JPEG is a photo.
+                    image.seek(0)
+                elif getattr(image, "n_frames", 1) != 1 or getattr(image, "is_animated", False):
                     raise UnsupportedPhoto
                 width, height = image.size
                 if width < 1 or height < 1 or width * height > MAX_PIXELS:

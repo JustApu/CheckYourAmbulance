@@ -68,6 +68,28 @@ class PhotoArchiveTests(unittest.TestCase):
         with self.assertRaises(PhotoArchiveUnavailable):
             fetch_archive_file("photos:bucket/prefix/../secret.jpg", "0" * 64)
 
+    @override_settings(CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix")
+    def test_temporary_filesystem_errors_are_wrapped(self):
+        content = b"\xff\xd8\xffsynthetic archive image\xff\xd9"
+        digest = hashlib.sha256(content).hexdigest()
+        with patch(
+            "cya.deficiencies.photo_archive.tempfile.TemporaryDirectory",
+            side_effect=PermissionError("denied"),
+        ):
+            with self.assertRaises(PhotoArchiveUnavailable):
+                archive_file(
+                    "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+                    "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+                    content,
+                    digest,
+                )
+            with self.assertRaises(PhotoArchiveUnavailable):
+                fetch_archive_file(
+                    "photos:bucket/prefix/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b/"
+                    "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c.jpg",
+                    digest,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

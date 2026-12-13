@@ -49,12 +49,16 @@ def _agency_directory(root, organization_id, *, create=False, allow_missing=Fals
         if info.st_mode & 0o077:
             directory.chmod(0o700)
         return directory
+    except PhotoStoreError:
+        raise
     except FileNotFoundError:
         if create:
-            raise
+            raise PhotoStoreError("agency photo directory could not be created") from None
         if allow_missing:
             return None
         raise PhotoStoreError("agency photo directory does not exist") from None
+    except OSError as exc:
+        raise PhotoStoreError("private photo directory is unavailable") from exc
 
 
 def _fsync_directory(path):

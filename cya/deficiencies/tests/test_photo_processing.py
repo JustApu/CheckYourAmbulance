@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
+from cya.deficiencies.photo_codec_worker import _content_kind, _decode
 from cya.deficiencies.photo_processing import (
     MAX_UPLOAD_BYTES,
     PhotoProcessingUnavailable,
@@ -52,6 +55,21 @@ def response_frame(jpeg, width=640, height=480):
 
 
 class PhotoProcessingTests(unittest.TestCase):
+    def test_mpo_signature_is_jpeg_and_only_primary_image_is_decoded(self):
+        first = Image.new("RGB", (32, 24), "red")
+        second = Image.new("RGB", (16, 12), "blue")
+        encoded = io.BytesIO()
+        first.save(encoded, format="MPO", save_all=True, append_images=[second])
+        mpo = encoded.getvalue()
+
+        self.assertEqual(_content_kind(mpo[:64]), "JPEG")
+        with Image.open(io.BytesIO(mpo)) as image:
+            self.assertEqual(image.format, "MPO")
+            self.assertEqual(image.n_frames, 2)
+        jpeg, width, height = _decode(mpo)
+        self.assertTrue(jpeg.startswith(b"\xff\xd8\xff"))
+        self.assertEqual((width, height), first.size)
+
     def test_pillow_heif_import_stays_inside_standalone_decoder(self):
         repository = Path(__file__).resolve().parents[3]
         allowed = Path("cya/deficiencies/photo_codec_worker.py")
@@ -105,6 +123,17 @@ class PhotoProcessingTests(unittest.TestCase):
                     scanner=lambda *_args, **_kwargs: self.fail("oversize file was scanned"),
                 )
             self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def test_staging_filesystem_errors_are_retryable(self):
+        source = io.BytesIO(b"\xff\xd8\xffsynthetic")
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(PhotoProcessingUnavailable):
+                process_upload(
+                    source,
+                    scanner_socket="clamd",
+                    decoder_socket="decoder",
+                    temp_root=Path(temp, "missing"),
+                )
 
     def test_bad_signature_is_rejected_before_scanning_or_decoding(self):
         source = io.BytesIO(b"MZ executable")

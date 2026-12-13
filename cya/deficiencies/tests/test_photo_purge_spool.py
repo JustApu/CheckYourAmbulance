@@ -46,6 +46,9 @@ class PhotoPurgeSpoolTests(unittest.TestCase):
                 pending_records(root, "acks", AGENCY),
                 [(AGENCY, OPERATION, Path(root) / AGENCY / "acks" / f"{OPERATION}.json")],
             )
+            self.assertEqual(pending_records(root, "restore-purges", AGENCY, limit=10000), [])
+            with self.assertRaises(ValueError):
+                pending_records(root, "restore-purges", AGENCY, limit=10001)
 
     def test_malformed_record_is_not_returned(self):
         with tempfile.TemporaryDirectory() as root:

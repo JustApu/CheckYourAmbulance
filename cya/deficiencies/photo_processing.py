@@ -231,7 +231,9 @@ def process_upload(source, *, scanner_socket, decoder_socket, temp_root=None, sc
         raise
     except PhotoRejected:
         raise
-    except (OSError, ValueError, TypeError) as exc:
+    except OSError as exc:
+        raise PhotoProcessingUnavailable("photo staging is unavailable") from exc
+    except (ValueError, TypeError) as exc:
         raise PhotoRejected("photo upload could not be processed") from exc
     finally:
         try:
