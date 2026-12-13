@@ -205,7 +205,23 @@ def append_audit(
     if target_type is not None:
         _code(target_type)
         _uuid(target_id)
-        targets = {"USER": User, "ORGANIZATION": Organization, "COMMAND_RECEIPT": CommandReceipt}
+        targets = {
+            "USER": User,
+            "ORGANIZATION": Organization,
+            "COMMAND_RECEIPT": CommandReceipt,
+        }
+        if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
+            # Import these models only for their target types so core's audit writer stays
+            # independent of the deficiencies app for all existing audit events.
+            from cya.deficiencies.models import Deficiency, DeficiencyPhoto, StoredFile
+
+            targets.update(
+                {
+                    "DEFICIENCY": Deficiency,
+                    "DEFICIENCY_PHOTO": DeficiencyPhoto,
+                    "STORED_FILE": StoredFile,
+                }
+            )
         if target_type not in targets:
             raise ValidationError("unregistered audit target type")
         if target_type == "ORGANIZATION":

@@ -337,6 +337,31 @@ CYA_BACKUP_STATE = env("BACKUP_STATE", "/var/lib/cya-backup")
 # rehearsal one, say) is refused; with either unset, every receipt is refused.
 CYA_BACKUP_BUCKET_ID = env("BACKUP_BUCKET_ID", "")
 CYA_BACKUP_STORE_PREFIX = env("BACKUP_STORE_PREFIX", "")
+# Photo uploads fail closed until the local ClamAV daemon socket is configured (SPEC PHO-3).
+CYA_CLAMD_SOCKET = env("CLAMD_SOCKET", "")
+# The decoder is a separate systemd-confined process; a missing socket refuses uploads (PHO-1–4).
+CYA_PHOTO_DECODE_SOCKET = env("PHOTO_DECODE_SOCKET", "/run/cya-photo-decode.sock")
+CYA_PHOTO_STORE_ROOT = Path(env("PHOTO_STORE_ROOT", "/var/lib/cya/photo-store"))
+if not CYA_PHOTO_STORE_ROOT.is_absolute():
+    raise ImproperlyConfigured("CYA_PHOTO_STORE_ROOT must be an absolute path.")
+CYA_PHOTO_ARCHIVE_REMOTE = env("PHOTO_ARCHIVE_REMOTE", "")
+CYA_PHOTO_ARCHIVE_CONFIG = Path(
+    env("PHOTO_ARCHIVE_CONFIG", "/etc/check-your-ambulance/photos/rclone.conf")
+)
+CYA_PHOTO_ARCHIVE_DELETE_CONFIG = env("PHOTO_ARCHIVE_DELETE_CONFIG", "")
+CYA_PHOTO_RCLONE_BINARY = Path(env("PHOTO_RCLONE_BINARY", "/usr/bin/rclone"))
+if (
+    not CYA_PHOTO_ARCHIVE_CONFIG.is_absolute()
+    or not CYA_PHOTO_RCLONE_BINARY.is_absolute()
+    or (CYA_PHOTO_ARCHIVE_DELETE_CONFIG and not Path(CYA_PHOTO_ARCHIVE_DELETE_CONFIG).is_absolute())
+):
+    raise ImproperlyConfigured("Photo archive config and rclone paths must be absolute.")
+CYA_PHOTO_PURGE_SPOOL_ROOT = Path(env("PHOTO_PURGE_SPOOL_ROOT", "/var/lib/cya/photo-purge-spool"))
+if not CYA_PHOTO_PURGE_SPOOL_ROOT.is_absolute():
+    raise ImproperlyConfigured("CYA_PHOTO_PURGE_SPOOL_ROOT must be an absolute path.")
+# Keep multipart uploads disk-backed and bound aggregate non-file fields before parsing.
+FILE_UPLOAD_MAX_MEMORY_SIZE = 1_000_000
+DATA_UPLOAD_MAX_MEMORY_SIZE = 20_064_000
 # TEN-11: seconds for_agencies waits after fencing an agency before migrating it, so requests that
 # passed the fence check first can finish. The default covers the proxy's 60 s read timeout.
 CYA_MIGRATION_DRAIN_SECONDS = env_int("MIGRATION_DRAIN_SECONDS", 65, 0, 600)
