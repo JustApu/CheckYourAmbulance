@@ -13,7 +13,7 @@ def empty_source_of_removed_tickets(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("cya_routing", "0003_provisioning_change_actor"),
+        ("cya_routing", "0004_agency_modules"),
     ]
 
     operations = [

@@ -13,6 +13,18 @@ from cya.accounts.fields import UUID_PATTERN, IdentityIDField, new_id, new_order
 # name says so. It does not count as a production agency for the launch gate (#372).
 SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
 
+# The optional modules an agency subscribes to (SPEC 16.0.0 TEN-7, issue #541). Everything else is
+# the core, which every agency has. cya.routing.modules reads them.
+MODULE_VEHICLE_CHECKS = "vehicle_checks"
+MODULE_INVENTORY = "inventory"
+MODULES = ((MODULE_VEHICLE_CHECKS, "Ambulance checks"), (MODULE_INVENTORY, "Inventory"))
+MODULE_KEYS = tuple(key for key, _label in MODULES)
+# A provisioning request's modules: one or more keys, sorted, comma-joined, none repeated (the
+# service sorts and checks them; the pattern keeps the column to known keys).
+MODULES_FIELD_MAX = 64
+MODULES_FIELD_PATTERN = r"^(inventory|vehicle_checks)(,(inventory|vehicle_checks))?$"
+MODULE_REASON_MAX = 500
+
 
 class Agency(models.Model):
     """One agency in the routing register (TEN-2).
@@ -1238,6 +1250,9 @@ class ProvisioningRequest(models.Model):
     time_zone = models.CharField(max_length=64)
     admin_email = models.EmailField(max_length=254)
     synthetic = models.BooleanField()
+    # The agency's modules (SPEC 16.0.0 TEN-7, issue #541): their keys, sorted and comma-joined.
+    # The system administrator chooses at least one; there is no default.
+    modules = models.CharField(max_length=MODULES_FIELD_MAX)
     requested_by = models.ForeignKey(
         SystemAdministrator, on_delete=models.PROTECT, related_name="+"
     )
@@ -1283,6 +1298,10 @@ class ProvisioningRequest(models.Model):
             models.CheckConstraint(
                 condition=~models.Q(state="RUNNING") | ~models.Q(runtime_host=""),
                 name="routing_prov_running_host",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(modules__regex=MODULES_FIELD_PATTERN),
+                name="routing_prov_modules",
             ),
         ]
 
@@ -1352,3 +1371,65 @@ class ProvisioningJobChange(models.Model):
 
     def __str__(self):
         return f"ProvisioningJobChange {self.pk}"
+
+
+class AgencyModuleChange(AppendOnlyRow):
+    """An agency subscribing to a module, or ending a subscription (SPEC 16.0.0 TEN-7; #541).
+
+    Append-only: the agency's current modules are those whose latest change subscribes. Every
+    change has its routing audit event, copied to the agency's audit log (TEN-9), except the rows
+    migration cya_routing 0004 wrote for the agencies that existed before the amendment, which
+    subscribe each of them to Ambulance checks. An insert trigger checks the event (migration
+    cya_routing 0004).
+    """
+
+    MIGRATION, PROVISIONING, CONSOLE = "MIGRATION", "PROVISIONING", "CONSOLE"
+    SOURCES = [
+        (MIGRATION, "Existing agency (SPEC 16.0.0)"),
+        (PROVISIONING, "Chosen at setup"),
+        (CONSOLE, "Changed in the console"),
+    ]
+    SUBSCRIBE, END = "AGENCY_MODULE_SUBSCRIBE", "AGENCY_MODULE_END"
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
+    module = models.CharField(max_length=20, choices=MODULES)
+    subscribed = models.BooleanField()
+    source = models.CharField(max_length=12, choices=SOURCES)
+    reason = models.CharField(max_length=MODULE_REASON_MAX)
+    recorded_at = models.DateTimeField()
+    audit_event = models.OneToOneField(
+        RoutingAuditEvent, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        db_table = "routing_agency_module_change"
+        indexes = [
+            models.Index(
+                fields=["agency", "module", "recorded_at"], name="routing_module_change_agency"
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(module__in=list(MODULE_KEYS)),
+                name="routing_module_change_module",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source__in=["MIGRATION", "PROVISIONING", "CONSOLE"]),
+                name="routing_module_change_source",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(reason=""), name="routing_module_change_reason"
+            ),
+            # Only the migration's rows for existing agencies have no event of their own.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(source="MIGRATION", audit_event__isnull=True, subscribed=True)
+                    | (~models.Q(source="MIGRATION") & models.Q(audit_event__isnull=False))
+                ),
+                name="routing_module_change_event",
+            ),
+        ]
+
+    def __str__(self):
+        return f"AgencyModuleChange {self.pk}"

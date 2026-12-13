@@ -105,6 +105,8 @@ MIDDLEWARE = [
     # Selects the request's agency database (from the session) before anything reads agency
     # data (#363). Synchronous only; must follow the session middleware.
     "cya.routing.middleware.AgencyMiddleware",
+    # A route of a module the agency does not have answers 404 (SPEC 16.0.0 TEN-7, issue #541).
+    "cya.routing.modules.ModuleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "cya.accounts.middleware.CurrentUserMiddleware",

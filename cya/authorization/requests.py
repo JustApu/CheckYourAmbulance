@@ -22,7 +22,7 @@ from cya.authorization.guard import (
     require_permission,
 )
 from cya.authorization.locking import locked_identities
-from cya.authorization.policy import POLICY, Role
+from cya.authorization.policy import Role, listed
 
 
 @contextmanager
@@ -67,7 +67,7 @@ def authorized_request(request, organization_id, action, *, context_loader=None)
                     frozenset(Role.CREW if r == Role.EMT else r for r in state.grants),
                     user.active is True and org.active is True,
                 )
-                if not isinstance(action, str) or action not in POLICY:
+                if not listed(action):
                     require_permission(principal, organization_id, action)
                 context = context_loader(request, user) if context_loader else None
                 require_permission(principal, organization_id, action, context=context)

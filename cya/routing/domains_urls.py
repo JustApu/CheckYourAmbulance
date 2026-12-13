@@ -5,7 +5,13 @@ Everything done for one agency is under its id: <agency_id>/...
 
 from django.urls import path
 
-from cya.routing import domains_views, offboarding_views, provisioning_views, recovery_views
+from cya.routing import (
+    domains_views,
+    module_views,
+    offboarding_views,
+    provisioning_views,
+    recovery_views,
+)
 
 urlpatterns = [
     path("", domains_views.home, name="system-admin-agencies"),
@@ -25,6 +31,11 @@ urlpatterns = [
     ),
     path("<str:agency_id>/", domains_views.agency, name="system-admin-agency"),
     path("<str:agency_id>/domains/", domains_views.add, name="system-admin-domain-add"),
+    path(
+        "<str:agency_id>/modules/",
+        module_views.agency_modules,
+        name="system-admin-agency-modules",
+    ),
     path(
         "<str:agency_id>/recover-administrator/",
         recovery_views.recover,

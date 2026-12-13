@@ -86,6 +86,7 @@ def _snapshot(row):
         "name": row.name,
         "time_zone": row.time_zone,
         "synthetic": row.synthetic,
+        "modules": row.modules.split(","),
         "state": row.state,
     }
 
@@ -97,10 +98,13 @@ def _replayed(operation_id):
     )
 
 
-def submit(*, actor_id, operation_id, name, time_zone, admin_email, synthetic, now=None):
-    """Check and queue a request. Returns the ProvisioningRequest; raises RequestRefused."""
+def submit(*, actor_id, operation_id, name, time_zone, admin_email, synthetic, modules, now=None):
+    """Check and queue a request. Returns the ProvisioningRequest; raises RequestRefused.
+
+    modules: the agency's modules (SPEC 16.0.0 TEN-7), at least one; there is no default."""
     actor_id, operation_id = _ids(actor_id, operation_id)
     synthetic = bool(synthetic)
+    chosen = ()
     now = now or timezone.now()
     actor = RoutingActor.system_admin(actor_id)
     refusal = None
@@ -113,8 +117,13 @@ def submit(*, actor_id, operation_id, name, time_zone, admin_email, synthetic, n
             return earlier
         try:
             name = provisioning.check_fields(
-                name=name, time_zone=time_zone, admin_email=admin_email, synthetic=synthetic
+                name=name,
+                time_zone=time_zone,
+                admin_email=admin_email,
+                synthetic=synthetic,
+                modules=modules,
             )
+            chosen = provisioning.check_modules(modules)
             provisioning.check_limits(synthetic=synthetic)
         except provisioning.ProvisioningRefused as error:
             refusal = error.code
@@ -142,6 +151,7 @@ def submit(*, actor_id, operation_id, name, time_zone, admin_email, synthetic, n
                 time_zone=time_zone,
                 admin_email=admin_email.strip(),
                 synthetic=synthetic,
+                modules=",".join(chosen),
                 requested_by_id=actor_id,
                 requested_at=now,
                 state=ProvisioningRequest.QUEUED,
