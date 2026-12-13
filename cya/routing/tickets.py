@@ -204,7 +204,7 @@ def _app_fields(payload):
         payload.get("subject"), limit=CONTACT_SUBJECT_MAX, required=True, code="invalid_subject"
     )
     suggestion = payload.get("suggested_category")
-    if suggestion not in SUGGESTIONS:
+    if not isinstance(suggestion, str) or suggestion not in SUGGESTIONS:
         raise IntakeRefused("invalid_category")
     return {
         "source": ContactTicket.APP,
