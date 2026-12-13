@@ -309,6 +309,8 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_provisioning_request` TO {account}"
         )
         self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_agency_module_change` TO {account}")
+        self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_photo_purge` TO {account}")
+        self.grant("GRANT SELECT ON `{db}`.`routing_photo_purge_archive_deletion` TO {account}")
         for table in (
             "routing_agency_drop",
             "routing_audit_undeliverable",
