@@ -1,33 +1,355 @@
-"""TEN-7 module visibility and server refusal (issue #367)."""
+"""Agency modules (SPEC 16.0.0 TEN-7, §3.3a; issue #541; first gate issue #367).
 
+The required test: every URL route, WebSocket route, §3.3 action, command and recurring per-agency
+job has a module mark, and an agency without a module is refused at each layer.
+"""
+
+import ast
+import io
+import re
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from django.conf import settings
+from django.core.management import call_command
+from django.db import DatabaseError, transaction
 from django.http import HttpResponse
-from django.test import RequestFactory, SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
+from django.urls import URLPattern, URLResolver, get_resolver
 
-from cya.routing.context import no_agency, use_agency
-from cya.routing.modules import VEHICLE_CHECKLIST, module_is_subscribed, require_module
+from cya.authorization.policy import POLICY, permitted
+from cya.core import audit_commands
+from cya.routing import modules, provisioning
+from cya.routing.audit import RoutingActor, record_change
+from cya.routing.context import ROUTING_ALIAS, no_agency, use_agency
+from cya.routing.models import Agency, AgencyModuleChange, RoutingAuditOutbox
+from cya.routing.names import database_name
+from cya.routing.tests import RoutingAuditCleanup
+from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from cya.view_as.routes import WEBSOCKET_ROUTE_NAMES
+
+REPO = Path(settings.BASE_DIR)
+ACTOR = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c01"
+AGENCY = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c41"
+NONE = ()
 
 
-class ModuleAvailabilityTests(SimpleTestCase):
-    def test_the_vehicle_checklist_is_always_subscribed_for_the_selected_agency(self):
+def url_names(patterns=None):
+    names = set()
+    for pattern in get_resolver().url_patterns if patterns is None else patterns:
+        if isinstance(pattern, URLResolver):
+            names |= url_names(pattern.url_patterns)
+        elif isinstance(pattern, URLPattern) and pattern.name:
+            names.add(pattern.name)
+    return names
+
+
+def application_files():
+    for path in sorted((REPO / "cya").rglob("*.py")):
+        relative = path.relative_to(REPO).as_posix()
+        if "/migrations/" in relative or "/tests/" in relative or path.name.startswith("test"):
+            continue
+        yield relative, path
+
+
+def run_command_calls():
+    """(file, line, command type or None) for every run_command call in the application."""
+    for relative, path in application_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if name != "run_command":
+                continue
+            kind = next(
+                (
+                    keyword.value.value
+                    for keyword in node.keywords
+                    if keyword.arg == "command_type" and isinstance(keyword.value, ast.Constant)
+                ),
+                None,
+            )
+            yield relative, node.lineno, kind
+
+
+def recurring_jobs():
+    """The command each recurring per-agency job runs, from every deployment's service units."""
+    jobs = {}
+    for unit in sorted((REPO / "deploy").glob("*/*.service")):
+        for match in re.finditer(r"for_agencies [^\n]*?-- ([a-z_]+)", unit.read_text()):
+            jobs.setdefault(match.group(1), []).append(unit.relative_to(REPO).as_posix())
+    return jobs
+
+
+class RequiredModuleMarkTests(SimpleTestCase):
+    """SPEC 16.0.0 TEN-7, Required test: no route, action, command or job is left unmarked."""
+
+    def test_every_url_and_websocket_route_has_exactly_one_module_mark(self):
+        routes = url_names() | WEBSOCKET_ROUTE_NAMES
+        self.assertEqual(set(modules.ROUTE_MODULES), routes)
+        self.assertLessEqual(set(modules.ROUTE_MODULES.values()), modules.MARKS)
+        self.assertEqual(modules.route_module("vehicle-live-updates"), modules.VEHICLE_CHECKS)
+
+    def test_every_permission_action_has_exactly_one_module_mark(self):
+        groups = (
+            modules.CORE_ACTIONS,
+            modules.VEHICLE_CHECKS_ACTIONS,
+            modules.INVENTORY_ACTIONS,
+        )
+        self.assertEqual(set().union(*groups), set(POLICY))
+        self.assertEqual(sum(len(group) for group in groups), len(POLICY))
+        self.assertEqual(modules.action_module("configure_notifications"), modules.CORE)
+        self.assertEqual(
+            modules.action_module("configure_schedules_thresholds_notifications"),
+            modules.VEHICLE_CHECKS,
+        )
+        self.assertEqual(
+            POLICY["configure_notifications"],
+            POLICY["configure_schedules_thresholds_notifications"],
+        )
+
+    def test_every_command_is_marked_by_the_application_that_runs_it(self):
+        calls = list(run_command_calls())
+        self.assertTrue(calls)
+        for relative, line, kind in calls:
+            app = ".".join(relative.removesuffix(".py").split("/")[:2])
+            with self.subTest(file=relative, line=line, command_type=kind):
+                self.assertIn(app, modules.COMMAND_APPS)
+        self.assertLessEqual(set(modules.COMMAND_APPS.values()), modules.MARKS)
+        self.assertEqual(
+            modules.command_module(SimpleNamespace(__module__="cya.kits.commands")),
+            modules.VEHICLE_CHECKS,
+        )
+        self.assertIsNone(modules.command_module(SimpleNamespace(__module__="elsewhere")))
+
+    def test_every_recurring_agency_job_has_a_module_mark(self):
+        jobs = recurring_jobs()
+        self.assertTrue(jobs)
+        self.assertEqual(set(jobs), set(modules.JOB_MODULES))
+        self.assertLessEqual(set(modules.JOB_MODULES.values()), modules.MARKS)
+        # Core delivery keeps delivering notices already created, whatever the modules.
+        self.assertEqual(modules.JOB_MODULES["deliver_notifications"], modules.CORE)
+
+
+class SelectedAgencyModuleTests(SimpleTestCase):
+    def test_the_test_agency_has_ambulance_checks_by_default(self):
         with use_agency(TEST_AGENCY_ID, TEST_SELECTION.database_name):
-            self.assertTrue(module_is_subscribed(VEHICLE_CHECKLIST))
-
-    def test_an_unavailable_module_is_hidden_by_the_server(self):
-        @require_module("inventory")
-        def inventory_view(request):
-            return HttpResponse("inventory")
-
-        with use_agency(TEST_AGENCY_ID, TEST_SELECTION.database_name):
-            response = inventory_view(RequestFactory().get("/inventory/"))
-
-        self.assertEqual(response.status_code, 404)
+            self.assertTrue(modules.module_is_subscribed(modules.VEHICLE_CHECKS))
+            self.assertFalse(modules.module_is_subscribed(modules.INVENTORY))
+            self.assertFalse(modules.module_is_subscribed("parking"))
 
     def test_a_module_route_fails_closed_without_an_agency(self):
-        @require_module(VEHICLE_CHECKLIST)
+        @modules.require_module(modules.VEHICLE_CHECKS)
         def checklist_view(request):
             return HttpResponse("checklist")
 
         with no_agency():
             response = checklist_view(RequestFactory().get("/checklist/"))
         self.assertEqual(response.status_code, 404)
+
+    def test_an_unavailable_module_is_hidden_by_the_server(self):
+        @modules.require_module(modules.INVENTORY)
+        def inventory_view(request):
+            return HttpResponse("inventory")
+
+        response = inventory_view(RequestFactory().get("/inventory/"))
+        self.assertEqual(response.status_code, 404)
+
+
+class RefusalAtEveryLayerTests(SimpleTestCase):
+    """An agency without Ambulance checks, whatever the user's roles (TEN-7)."""
+
+    def view(self, name):
+        request = RequestFactory().get("/x/")
+        request.resolver_match = SimpleNamespace(url_name=name)
+        return modules.ModuleMiddleware(lambda r: HttpResponse()).process_view(
+            request, None, (), {}
+        )
+
+    def test_routes_answer_404_like_an_unknown_page(self):
+        with modules.test_agency_modules(NONE):
+            for name in ("inspection", "deficiencies", "status", "api-checks"):
+                with self.subTest(name=name):
+                    self.assertEqual(self.view(name).status_code, 404)
+            for name in ("home", "administration-roles", "api-notifications", "sign-out"):
+                with self.subTest(name=name):
+                    self.assertIsNone(self.view(name))
+        self.assertIsNone(self.view("inspection"))
+        self.assertEqual(self.view("not-a-marked-route").status_code, 404)
+
+    def test_actions_are_denied_before_roles(self):
+        self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))
+        with modules.test_agency_modules(NONE):
+            self.assertFalse(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))
+            self.assertFalse(permitted("manage_vehicles", ACTOR, ["ADMINISTRATOR"]))
+            self.assertTrue(permitted("manage_users_roles", ACTOR, ["ADMINISTRATOR"]))
+            self.assertTrue(permitted("configure_notifications", ACTOR, ["ADMINISTRATOR"]))
+        # Inventory is defined later: no agency has it, so its action is denied everywhere.
+        self.assertFalse(permitted("manage_inventory_catalog_orders", ACTOR, ["ADMINISTRATOR"]))
+
+    def test_commands_are_refused_after_their_own_authorization(self):
+        actor = object()
+
+        def prepare(actor):  # pragma: no cover - never reached
+            raise AssertionError
+
+        prepare.__module__ = "cya.kits.commands"
+        with (
+            modules.test_agency_modules(NONE),
+            mock.patch.object(audit_commands, "_execute_attempt") as attempt,
+        ):
+            audit_commands.run_command(
+                organization_id=TEST_AGENCY_ID,
+                operation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02",
+                command_type="KIT_TEST",
+                request_digest="0" * 64,
+                correlation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c03",
+                request_attempt_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c04",
+                authorize=lambda organization: actor,
+                prepare=prepare,
+            )
+        command = attempt.call_args.args[0]
+        with self.assertRaises(audit_commands.CommandDenied) as denied:
+            command.authorize(None)
+        self.assertIs(denied.exception.actor, actor)
+
+    def test_navigation_and_administration_links_leave_the_module_out(self):
+        with modules.test_agency_modules(NONE):
+            self.assertFalse(navigation.route_available("inspection"))
+            self.assertFalse(navigation.route_available("vehicle-admin-list"))
+            self.assertTrue(navigation.route_available("home"))
+            self.assertTrue(navigation.route_available("administration-accounts"))
+        self.assertTrue(navigation.route_available("inspection"))
+
+    def run_job(self, name, *, have=NONE):
+        row = SimpleNamespace(pk=TEST_AGENCY_ID, database_name=TEST_SELECTION.database_name)
+        command = "cya.routing.management.commands.for_agencies"
+        out = io.StringIO()
+        with (
+            modules.test_agency_modules(have),
+            mock.patch(f"{command}.selected_agencies", return_value=[row]),
+            mock.patch(f"{command}.agency_lock", return_value=nullcontext()),
+            mock.patch(f"{command}.drop_begun", return_value=False),
+            mock.patch(f"{command}.fence_of", return_value=(False, 0)),
+            mock.patch(f"{command}.require_current_schema"),
+            mock.patch(f"{command}.call_command") as run,
+        ):
+            call_command("for_agencies", "--agency", TEST_AGENCY_ID, "--", name, stdout=out)
+        return run, out.getvalue()
+
+    def test_recurring_jobs_skip_an_agency_without_their_module(self):
+        run, out = self.run_job("notify_overdue")
+        run.assert_not_called()
+        self.assertIn("skipped, it does not have vehicle_checks", out)
+        run, _out = self.run_job("notify_overdue", have=(modules.VEHICLE_CHECKS,))
+        run.assert_called_once()
+        run, _out = self.run_job("deliver_notifications")
+        run.assert_called_once()
+
+
+def make_agency(agency_id=AGENCY):
+    return Agency.objects.create(
+        id=agency_id, name="Module test agency", database_name=database_name(agency_id)
+    )
+
+
+class SubscriptionRecordTests(RoutingAuditCleanup, TransactionTestCase):
+    databases = {"default", "routing"}
+
+    def test_setup_subscribes_with_an_audit_event_copied_to_the_agency(self):
+        agency = make_agency()
+        with transaction.atomic(using=ROUTING_ALIAS):
+            provisioning.subscribe_at_setup(
+                agency, modules.VEHICLE_CHECKS, RoutingActor.system_admin(ACTOR, "agency setup")
+            )
+        [change] = AgencyModuleChange.objects.all()
+        self.assertEqual(
+            (change.module, change.subscribed, change.source),
+            (modules.VEHICLE_CHECKS, True, AgencyModuleChange.PROVISIONING),
+        )
+        event = change.audit_event
+        self.assertEqual(
+            (event.action, event.agency_id, event.actor_kind, event.actor_id),
+            (AgencyModuleChange.SUBSCRIBE, AGENCY, "SYSTEM_ADMIN", ACTOR),
+        )
+        self.assertTrue(RoutingAuditOutbox.objects.filter(event=event).exists())
+        self.assertEqual(modules.subscribed_modules(AGENCY), {modules.VEHICLE_CHECKS})
+        self.assertEqual(modules.agency_modules(AGENCY), {modules.VEHICLE_CHECKS})
+
+    def test_the_latest_change_decides_and_the_records_are_append_only(self):
+        agency = make_agency()
+        AgencyModuleChange.objects.create(
+            agency=agency,
+            module=modules.VEHICLE_CHECKS,
+            subscribed=True,
+            source=AgencyModuleChange.MIGRATION,
+            reason="Existing agency.",
+            recorded_at=agency_time(),
+        )
+        self.assertEqual(modules.subscribed_modules(AGENCY), {modules.VEHICLE_CHECKS})
+        with transaction.atomic(using=ROUTING_ALIAS):
+            recorded = record_change(
+                operation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c05",
+                actor=RoutingActor.system_admin(ACTOR),
+                action=AgencyModuleChange.END,
+                target=("agency", AGENCY),
+                prior=None,
+                new={"module": modules.VEHICLE_CHECKS, "subscribed": False},
+                agency=AGENCY,
+            )
+            AgencyModuleChange.objects.create(
+                agency=agency,
+                module=modules.VEHICLE_CHECKS,
+                subscribed=False,
+                source=AgencyModuleChange.CONSOLE,
+                reason="Test.",
+                recorded_at=recorded.event.recorded_at,
+                audit_event=recorded.event,
+            )
+        self.assertEqual(modules.subscribed_modules(AGENCY), frozenset())
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            with connection_cursor() as cursor:
+                cursor.execute("UPDATE routing_agency_module_change SET reason = 'x'")
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            with connection_cursor() as cursor:
+                cursor.execute("DELETE FROM routing_agency_module_change")
+
+    def test_a_change_without_its_audit_event_is_refused(self):
+        agency = make_agency()
+        with transaction.atomic(using=ROUTING_ALIAS):
+            recorded = record_change(
+                operation_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c06",
+                actor=RoutingActor.system_admin(ACTOR),
+                action="SOMETHING_ELSE",
+                target=("agency", AGENCY),
+                prior=None,
+                new={},
+                agency=AGENCY,
+            )
+        with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
+            AgencyModuleChange.objects.create(
+                agency=agency,
+                module=modules.VEHICLE_CHECKS,
+                subscribed=True,
+                source=AgencyModuleChange.CONSOLE,
+                reason="Test.",
+                recorded_at=recorded.event.recorded_at,
+                audit_event=recorded.event,
+            )
+        self.assertFalse(AgencyModuleChange.objects.exists())
+
+
+def agency_time():
+    from django.utils import timezone
+
+    return timezone.now()
+
+
+def connection_cursor():
+    from django.db import connections
+
+    return connections[ROUTING_ALIAS].cursor()

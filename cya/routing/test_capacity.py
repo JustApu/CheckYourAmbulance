@@ -91,6 +91,7 @@ class CapacityTests(TransactionTestCase):
             runtime_host="localhost",
             admin_email="admin@agency.example",
             service_user=self.service_user,
+            modules=("vehicle_checks",),
         )
         values.update(changes)
         return provisioning.Request(**values)
@@ -104,6 +105,7 @@ class CapacityTests(TransactionTestCase):
             time_zone="UTC",
             runtime_host="localhost",
             admin_email="admin@agency.example",
+            modules=["vehicle_checks"],
             dry_run=True,
             stdout=out,
             **options,

@@ -94,6 +94,7 @@ class JobCase(RoutingAuditCleanup, TransactionTestCase):
             time_zone="America/New_York",
             admin_email="admin@agency.example",
             synthetic=False,
+            modules=("vehicle_checks",),
         )
         if approve:
             provisioning_job.approve(row.pk, label="Ops: test")

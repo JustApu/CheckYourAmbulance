@@ -324,8 +324,12 @@ remove those by hand before retrying. Errors are reported by type only, never wi
 ```sh
 local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-zone <IANA zone> \
     --runtime-host <host the application connects from> --admin-email <administrator email> \
-    --service-user <service user> --dry-run
+    --module vehicle_checks --service-user <service user> --dry-run
 ```
+
+Name each of the agency's modules with `--module` (SPEC 16.0.0 TEN-7): `vehicle_checks` is
+Ambulance checks. At least one is required, and there is no default. Inventory cannot be chosen
+yet.
 
 Then run the same command without `--dry-run`. It prints the agency id, database and runtime
 account. A synthetic test agency takes `--synthetic`, and its name must start with
@@ -1021,7 +1025,8 @@ append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
 (TEN-16), `SELECT`, `INSERT`, `UPDATE` on `routing_contact_ticket`, `SELECT`, `INSERT`, `DELETE`
 on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention`, and,
 for provisioning requests (TEN-10, issue #478), `SELECT`, `INSERT`, `UPDATE` on
-`routing_provisioning_request` and only `SELECT` on `routing_provisioning_approval` (see
+`routing_provisioning_request` and only `SELECT` on `routing_provisioning_approval`, and, for
+agency modules (SPEC 16.0.0 TEN-7, issue #541), only `SELECT` on `routing_agency_module_change` (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
@@ -1594,6 +1599,8 @@ Each step's other actions (runtime grants, timers, settings, commands such as
 `record_agency_zone`) still apply to a host that had not had that release: carry them out at
 the deploy that moves it. A step's rollback note (a migration that refuses to reverse) describes
 the old chain; after the reset, going back to an earlier release means restoring the databases.
+
+**Release step: agency modules** ([issue #541](https://github.com/JustApu/CheckYourAmbulance/issues/541), SPEC 16.0.0 TEN-7, §3.3a). Routing migration `cya_routing 0004_agency_modules` adds `routing_agency_module_change`, each agency's module subscriptions, append-only; an insert trigger requires each change's routing audit event (copied to the agency's audit log). The migration subscribes every agency that already exists to Ambulance checks (`vehicle_checks`), so no user's pages or rights change. It also adds `modules` to `routing_provisioning_request` (a request made before it names Ambulance checks) and keeps it fixed in the request's update trigger. A route of a module the agency does not have answers 404, its actions and commands are refused, and its recurring jobs skip the agency (`for_agencies` prints `skipped, it does not have <module>`); delivery of notices already created is core and keeps running. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`. As the DBA, preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run` (it now lists only `SELECT` on `routing_agency_module_change`), then run it without `--dry-run`. Until the routing login holds that grant, every agency request fails, so install it before restarting the application. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. From this release on, `provision_agency` needs `--module vehicle_checks`, and a console request needs at least one module ticked. Reversing the migration removes the table and the column; the release before it has no module gate.
 
 **Release step: vehicle activity baseline** ([issue #130](https://github.com/JustApu/CheckYourAmbulance/issues/130) part 2). The release that adds `vehicle_activity_event` needs one extra step, run before traffic reopens:
 1. Apply the migration plan and install the runtime grants as usual (each agency's through `for_agencies`, see [Database setup and migrations](#database-setup-and-migrations)).

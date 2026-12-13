@@ -3,7 +3,7 @@
 The agency's own relay, for its notification email only. It has no alert recipients: host alerts
 use the server relay set in the system-administration console (SPEC 13.0.0).
 
-Administrators only (configure_schedules_thresholds_notifications); anyone else gets 403 and an
+Administrators only (configure_notifications); anyone else gets 403 and an
 audited denial, and the command refuses a direct post the same way. The password is write-only:
 the form never contains it, and leaving the field blank keeps the stored one. "Send test email"
 records an audited request, then sends through the saved relay to the Administrator who asked,

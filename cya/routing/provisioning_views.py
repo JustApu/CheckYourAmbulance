@@ -19,9 +19,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from cya.accounts.fields import new_id
-from cya.routing import provisioning_requests, troubleshoot
+from cya.routing import provisioning, provisioning_requests, troubleshoot
 from cya.routing.admin_views import _canonical_uuid, _log_failure, _page, _unavailable
-from cya.routing.models import SYNTHETIC_NAME_PREFIX, ProvisioningRequest
+from cya.routing.models import MODULES, SYNTHETIC_NAME_PREFIX, ProvisioningRequest
 from cya.view_as.context import current as current_view_as
 from cya.view_as.context import refuse
 
@@ -40,6 +40,9 @@ ERRORS = {
     ),
     "invalid_time_zone": "Choose an IANA time zone, for example America/New_York.",
     "invalid_admin_email": "Enter the first administrator's email address.",
+    "no_modules": "Choose at least one module for the agency.",
+    "invalid_modules": "Choose modules from the list.",
+    "module_not_available": "That module is not available yet.",
     "launch_gate_closed": (
         "A production agency already exists. A second one stays disabled until the multi-agency "
         "launch gate has passed."
@@ -102,6 +105,8 @@ def _render(request, *, error="", form=None, status=200):
     for row in rows:
         row.pill = PILLS.get(row.state, "pill-neutral")
         row.action_operation_id = new_id()
+        labels = dict(MODULES)
+        row.module_labels = ", ".join(labels.get(key, key) for key in row.modules.split(","))
     body = render_to_string(
         "routing/provisioning/home.html",
         {
@@ -110,6 +115,16 @@ def _render(request, *, error="", form=None, status=200):
             "operation_id": new_id(),
             "zones": sorted(zoneinfo.available_timezones()),
             "synthetic_prefix": SYNTHETIC_NAME_PREFIX,
+            # SPEC 16.0.0 TEN-7: every module, none chosen in advance; Inventory is not yet
+            # available.
+            "module_choices": [
+                {
+                    "key": key,
+                    "label": label,
+                    "available": key in provisioning.SUBSCRIBABLE_MODULES,
+                }
+                for key, label in MODULES
+            ],
             "error": ERRORS.get(error, ""),
             "saved": "" if error else SAVED.get(request.GET.get("saved", ""), ""),
         },
@@ -144,6 +159,7 @@ def submit(request):
         "time_zone": request.POST.get("time_zone", ""),
         "admin_email": request.POST.get("admin_email", ""),
         "synthetic": request.POST.get("synthetic") == "on",
+        "modules": request.POST.getlist("modules"),
     }
     try:
         provisioning_requests.submit(

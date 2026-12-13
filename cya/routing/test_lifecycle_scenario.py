@@ -425,6 +425,7 @@ class ProvisioningScenarioTests(AgencyRequests, RoutingAuditCleanup, Transaction
             time_zone="America/New_York",
             admin_email="admin@agency.example",
             synthetic=False,
+            modules=("vehicle_checks",),
         )
         provisioning_job.approve(row.pk, label="Ops: scenario")
         agency_id = str(row.agency_id)

@@ -72,6 +72,8 @@ POLICY = MappingProxyType(
         "manage_item_alternate_names": ("deny", "deny", "deny", "allow"),
         "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "allow"),
         "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "allow"),
+        # SPEC 16.0.0 §3.3a (issue #541): the notifications part of the same §3.3 row, in the core.
+        "configure_notifications": ("deny", "deny", "deny", "allow"),
         "export_saved_filters": ("role_controlled",) * 4,
         "verify_break_reseal_kit_seal": ("allow",) * 4,
         "request_kit_audit": ("deny", "allow", "deny", "allow"),
@@ -137,6 +139,12 @@ def permitted(action, actor_id, roles, *, active=True, context=None):
     if active is not True or not isinstance(actor_id, str) or not actor_id:
         return False
     if not isinstance(action, str) or action not in POLICY:
+        return False
+    # SPEC 16.0.0 §3.3a (issue #541): an action of a module the agency does not have is denied
+    # before roles are considered.
+    from cya.routing.modules import action_module, available
+
+    if not available(action_module(action)):
         return False
     if context is None:
         context = ResourceContext()

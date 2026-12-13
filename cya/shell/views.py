@@ -74,7 +74,7 @@ ADMINISTRATION_LINKS = (
         "mail-relay",
         "Outgoing mail",
         "set the relay for operations alerts and email, and send a test message.",
-        "configure_schedules_thresholds_notifications",
+        "configure_notifications",
     ),
     (
         "crew-assignment-settings",
@@ -198,7 +198,9 @@ def administration_link_names(user, roles):
     return {
         name
         for name, _label, _description, action in ADMINISTRATION_LINKS
-        if (
+        # SPEC 16.0.0 TEN-7 (issue #541): no link to a module the agency does not have.
+        if navigation.route_available(name)
+        and (
             navigation.ADMINISTRATOR in roles
             if action is None
             else permitted(action, str(user.pk), roles)

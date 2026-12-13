@@ -58,6 +58,7 @@ class RequestTests(SimpleTestCase):
             time_zone="America/New_York",
             runtime_host="localhost",
             admin_email="admin@agency.example",
+            modules=("vehicle_checks",),
         )
         values.update(changes)
         return provisioning.Request(**values)
@@ -178,6 +179,7 @@ class ProvisioningTests(TransactionTestCase):
             runtime_host=HOST,
             admin_email="admin@agency.example",
             service_user=service_user,
+            modules=("vehicle_checks",),
         )
         values.update(changes)
         return provisioning.Request(**values)
@@ -680,6 +682,7 @@ class ProvisioningTests(TransactionTestCase):
             time_zone="UTC",
             runtime_host=HOST,
             admin_email="admin@agency.example",
+            modules=["vehicle_checks"],
             dry_run=True,
             stdout=out,
             **options,
@@ -701,6 +704,7 @@ class ProvisioningTests(TransactionTestCase):
                 time_zone="UTC",
                 runtime_host=HOST,
                 admin_email="admin@agency.example",
+                modules=["vehicle_checks"],
                 stdout=io.StringIO(),
                 **options,
             )

@@ -18,6 +18,15 @@
     <p><input id="provisioning-synthetic" type="checkbox" name="synthetic"{% if form.synthetic %} checked{% endif %} aria-describedby="provisioning-synthetic-hint">
     <label for="provisioning-synthetic">Synthetic test agency</label><br>
     <span id="provisioning-synthetic-hint" class="muted">Its name must start with "{{ synthetic_prefix }}"; a production agency's name must not.</span></p>
+    <fieldset aria-describedby="provisioning-modules-hint">
+      <legend>Modules</legend>
+      <span id="provisioning-modules-hint" class="muted">Choose at least one. The agency sees only the modules it has.</span>
+      {% for module in module_choices %}
+      <p><input id="provisioning-module-{{ module.key }}" type="checkbox" name="modules" value="{{ module.key }}"{% if module.key in form.modules %} checked{% endif %}{% if not module.available %} disabled aria-describedby="provisioning-module-{{ module.key }}-hint"{% endif %}>
+      <label for="provisioning-module-{{ module.key }}">{{ module.label }}</label>{% if not module.available %}<br>
+      <span id="provisioning-module-{{ module.key }}-hint" class="muted">Not available yet.</span>{% endif %}</p>
+      {% endfor %}
+    </fieldset>
     <p><button type="submit" class="button primary">Request agency</button></p>
   </form>
 </section>
@@ -31,7 +40,7 @@
       <tbody>
       {% for row in requests %}
         <tr>
-          <td>{% if row.state == "DONE" %}<a href="{% url 'system-admin-agency' row.agency_id %}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}<br><span class="muted">{{ row.time_zone }}{% if row.synthetic %}, synthetic{% endif %}</span></td>
+          <td>{% if row.state == "DONE" %}<a href="{% url 'system-admin-agency' row.agency_id %}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}<br><span class="muted">{{ row.time_zone }}{% if row.synthetic %}, synthetic{% endif %}</span><br><span class="muted">{{ row.module_labels }}</span></td>
           <td>{{ row.requested_at }}</td>
           <td><span class="pill {{ row.pill }}">{{ row.get_state_display }}</span>{% if row.state == "QUEUED" %}<br><span class="muted">{% if row.approved %}Approved{% else %}Awaiting an operator's approval{% endif %}</span>{% endif %}{% if row.reason %}<br><span class="muted">{{ row.reason }}</span>{% endif %}</td>
           <td>
