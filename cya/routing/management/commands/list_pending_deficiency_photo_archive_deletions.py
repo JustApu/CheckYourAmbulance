@@ -37,9 +37,7 @@ class Command(BaseCommand):
 
         now = timezone.now()
         cutoff = now - timedelta(minutes=max_age_minutes)
-        deletions = RoutingPhotoPurgeArchiveDeletion.objects.using(ROUTING_ALIAS).values(
-            "purge_id"
-        )
+        deletions = RoutingPhotoPurgeArchiveDeletion.objects.using(ROUTING_ALIAS).values("purge_id")
         pending = {}
         for purge_id, agency_id, file_identifier, recorded_at in (
             RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
@@ -91,9 +89,7 @@ class Command(BaseCommand):
                 row["pending_at"] = max(row["pending_at"], recorded_at)
                 row["reason"] = "late_archive_upload"
 
-        rows = sorted(
-            pending.items(), key=lambda item: (item[1]["pending_at"], item[0])
-        )
+        rows = sorted(pending.items(), key=lambda item: (item[1]["pending_at"], item[0]))
         has_more = len(rows) > limit
         rows = rows[:limit]
         overdue = 0

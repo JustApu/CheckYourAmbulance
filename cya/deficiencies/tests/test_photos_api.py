@@ -753,9 +753,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     ),
                     mock.patch("cya.deficiencies.photo_lifecycle.archive_file") as archive,
                 ):
-                    report = self._run_photo_job(
-                        archive_pending_photos, store_root=store_root
-                    )
+                    report = self._run_photo_job(archive_pending_photos, store_root=store_root)
 
             self.assertEqual((report.archived, report.skipped, report.errors), (0, 1, 0))
             archive.assert_not_called()
@@ -822,13 +820,9 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                         side_effect=crash_after_upload_then_purge,
                     ) as archive,
                 ):
-                    with self.assertRaisesRegex(
-                        SystemExit, "simulated archive worker termination"
-                    ):
+                    with self.assertRaisesRegex(SystemExit, "simulated archive worker termination"):
                         self._run_photo_job(archive_pending_photos, store_root=store_root)
-                    report = self._run_photo_job(
-                        archive_pending_photos, store_root=store_root
-                    )
+                    report = self._run_photo_job(archive_pending_photos, store_root=store_root)
 
                 self.assertEqual((report.archived, report.skipped, report.errors), (0, 0, 0))
                 self.assertEqual(len(report.late_archive_cleanups), 1)
@@ -848,9 +842,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     ).exists()
                 )
                 before_delete = StringIO()
-                PendingArchiveCommand(stdout=before_delete).handle(
-                    max_age_minutes=15, limit=1000
-                )
+                PendingArchiveCommand(stdout=before_delete).handle(max_age_minutes=15, limit=1000)
                 self.assertIn("pending_archive_deletions=1", before_delete.getvalue())
                 self.assertIn("reason=late_archive_upload", before_delete.getvalue())
 
@@ -866,9 +858,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     )
 
                 after_delete = StringIO()
-                PendingArchiveCommand(stdout=after_delete).handle(
-                    max_age_minutes=15, limit=1000
-                )
+                PendingArchiveCommand(stdout=after_delete).handle(max_age_minutes=15, limit=1000)
                 self.assertIn("pending_archive_deletions=0", after_delete.getvalue())
 
                 resolved = self._run_photo_job(archive_pending_photos, store_root=store_root)

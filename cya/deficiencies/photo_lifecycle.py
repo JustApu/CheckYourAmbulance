@@ -264,19 +264,25 @@ def _record_archive_upload_intent(organization_id, file_id, content_hash):
         return Actor(service_identity=ARCHIVE_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        photo = DeficiencyPhoto.objects.filter(
-            organization_id=organization_id, stored_file_id=file_id
-        ).values("deficiency_id").first()
+        photo = (
+            DeficiencyPhoto.objects.filter(organization_id=organization_id, stored_file_id=file_id)
+            .values("deficiency_id")
+            .first()
+        )
         if photo is None:
             raise PhotoStoreError("photo metadata is missing before archive upload")
-        lock = DeficiencyLock.objects.select_for_update().filter(
-            organization_id=organization_id, deficiency_id=photo["deficiency_id"]
-        ).first()
+        lock = (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=photo["deficiency_id"])
+            .first()
+        )
         if lock is None:
             raise PhotoStoreError("deficiency lock is missing")
-        stored_file = StoredFile.objects.select_for_update().filter(
-            organization_id=organization_id, pk=file_id
-        ).first()
+        stored_file = (
+            StoredFile.objects.select_for_update()
+            .filter(organization_id=organization_id, pk=file_id)
+            .first()
+        )
         if stored_file is None or stored_file.content_hash != content_hash:
             raise PhotoStoreError("photo metadata changed before archive upload")
         if StoredFileEvent.objects.filter(
@@ -351,9 +357,7 @@ def _record_late_archive_cleanup_confirmed(organization_id, file_id):
     """Audit that an operator's later routing event verified the late archive cleanup."""
     job_key = json.dumps([str(file_id)], separators=(",", ":"))
     operation_id = str(
-        worker_operation_id(
-            organization_id, ARCHIVE_SERVICE, ARCHIVE_CLEANUP_COMMAND, job_key
-        )
+        worker_operation_id(organization_id, ARCHIVE_SERVICE, ARCHIVE_CLEANUP_COMMAND, job_key)
     )
     correlation_id = str(uuid4())
     recorded_at = timezone.now()
@@ -511,10 +515,15 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
             event_type=StoredFileEvent.PURGED,
         ).exists():
             continue
-        purge_id = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).filter(
-            agency_id=organization_id,
-            file_identifier=stored_file_id,
-        ).values_list("pk", flat=True).first()
+        purge_id = (
+            RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
+            .filter(
+                agency_id=organization_id,
+                file_identifier=stored_file_id,
+            )
+            .values_list("pk", flat=True)
+            .first()
+        )
         if purge_id is None:
             report.errors += 1
             report.late_archive_cleanups.append(("pending-routing-marker", str(stored_file_id)))
@@ -523,16 +532,20 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
             late_event = _record_late_archive_upload_marker(
                 organization_id, stored_file_id, str(purge_id)
             )
-            retry_recorded = RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(
-                agency_id=organization_id,
-                action__in=(
-                    "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
-                    "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
-                ),
-                target_type="stored_file",
-                target_id=stored_file_id,
-                recorded_at__gt=late_event.recorded_at,
-            ).exists()
+            retry_recorded = (
+                RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+                .filter(
+                    agency_id=organization_id,
+                    action__in=(
+                        "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
+                        "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
+                    ),
+                    target_type="stored_file",
+                    target_id=stored_file_id,
+                    recorded_at__gt=late_event.recorded_at,
+                )
+                .exists()
+            )
             if retry_recorded:
                 _record_late_archive_cleanup_confirmed(organization_id, stored_file_id)
                 continue

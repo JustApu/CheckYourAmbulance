@@ -69,9 +69,7 @@ class Command(BaseCommand):
                         },
                         agency=purge.agency_id,
                     )
-                    self.stdout.write(
-                        f"archive_deleted={archive_result} audit_recorded=1 retry=1"
-                    )
+                    self.stdout.write(f"archive_deleted={archive_result} audit_recorded=1 retry=1")
                     return
 
                 def apply(event):

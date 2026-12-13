@@ -189,10 +189,6 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                 operator_label="test operator",
             )
         delete.assert_called_once_with(purge.agency_id, file_identifier)
-        self.assertEqual(
-            audit.call_args.kwargs["action"], "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY"
-        )
-        self.assertEqual(
-            audit.call_args.kwargs["new"]["archive_object"], "already_absent"
-        )
+        self.assertEqual(audit.call_args.kwargs["action"], "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY")
+        self.assertEqual(audit.call_args.kwargs["new"]["archive_object"], "already_absent")
         self.assertIn("retry=1", output.getvalue())
