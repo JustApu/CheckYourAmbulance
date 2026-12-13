@@ -318,7 +318,7 @@ def _record_late_archive_upload_marker(organization_id, file_id, purge_id):
     """Record a routing audit marker so the operator report reopens a previously deleted purge."""
     from cya.routing.audit import RoutingActor, record_change
     from cya.routing.context import ROUTING_ALIAS
-    from cya.routing.models import RoutingAuditEvent, RoutingPhotoPurge
+    from cya.routing.models import RoutingPhotoPurge
 
     job_key = json.dumps([str(purge_id), str(file_id)], separators=(",", ":"))
     operation_id = str(
