@@ -20,7 +20,7 @@ def refuse_reverse_with_routing_photo_rows(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_core", "0002_database_rules"),
-        ("cya_routing", "0003_provisioning_change_actor"),
+        ("cya_routing", "0004_agency_modules"),
     ]
 
     operations = [

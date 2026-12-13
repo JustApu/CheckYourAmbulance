@@ -26,6 +26,7 @@ from cya.routing import context, launch_gate, names, provisioning, schema, synth
 from cya.routing.context import ROUTING_ALIAS, Selection, physical_name, use_agency
 from cya.routing.middleware import SESSION_AGENCY_KEY, AgencyMiddleware
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+from cya.routing.tests import RoutingAuditCleanup, delete_agency_for_test
 
 HOST = "%"
 # The class below replaces migrate with a schema clone; one test runs the real one.
@@ -58,6 +59,7 @@ class RequestTests(SimpleTestCase):
             time_zone="America/New_York",
             runtime_host="localhost",
             admin_email="admin@agency.example",
+            modules=("vehicle_checks",),
         )
         values.update(changes)
         return provisioning.Request(**values)
@@ -137,7 +139,7 @@ class UndoTests(SimpleTestCase):
 
 
 @skipUnless(os.environ.get("CYA_DB_SECURITY_TESTS") == "1", "requires disposable DBA principal")
-class ProvisioningTests(TransactionTestCase):
+class ProvisioningTests(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", "routing"}
 
     def setUp(self):
@@ -178,6 +180,7 @@ class ProvisioningTests(TransactionTestCase):
             runtime_host=HOST,
             admin_email="admin@agency.example",
             service_user=service_user,
+            modules=("vehicle_checks",),
         )
         values.update(changes)
         return provisioning.Request(**values)
@@ -202,7 +205,7 @@ class ProvisioningTests(TransactionTestCase):
     def remove_everything(self):
         self.sql(f"DROP DATABASE IF EXISTS `{self.physical}`")
         self.sql("DROP USER IF EXISTS %s@%s", [self.user, HOST])
-        Agency.objects.filter(pk=self.agency_id).delete()
+        delete_agency_for_test(self.agency_id)
 
     def leftovers(self):
         """What a failed run left behind, by name."""
@@ -220,7 +223,7 @@ class ProvisioningTests(TransactionTestCase):
         path = os.path.join(self.directory, self.name + ".env")
         if os.path.lexists(path):
             os.unlink(path)
-        Agency.objects.filter(pk=self.agency_id).delete()
+        delete_agency_for_test(self.agency_id)
 
     def assert_nothing_left(self):
         self.assertFalse(self.database_exists(self.physical))
@@ -680,6 +683,7 @@ class ProvisioningTests(TransactionTestCase):
             time_zone="UTC",
             runtime_host=HOST,
             admin_email="admin@agency.example",
+            modules=["vehicle_checks"],
             dry_run=True,
             stdout=out,
             **options,
@@ -701,6 +705,7 @@ class ProvisioningTests(TransactionTestCase):
                 time_zone="UTC",
                 runtime_host=HOST,
                 admin_email="admin@agency.example",
+                modules=["vehicle_checks"],
                 stdout=io.StringIO(),
                 **options,
             )
