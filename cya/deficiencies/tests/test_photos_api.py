@@ -40,6 +40,7 @@ from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 
 @override_settings(**real_collaborator_settings())
+@override_settings(CYA_CLAMD_SOCKET="clamd", CYA_PHOTO_DECODE_SOCKET="decoder")
 class DeficiencyPhotoApiTests(DeficiencyCase):
     def make_org(self):
         self.harness = RoleHttpHarness()
@@ -47,6 +48,12 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
 
     def setUp(self):
         super().setUp()
+        processor = mock.patch(
+            "cya.deficiencies.photos_api.process_upload",
+            return_value=(b"\xff\xd8\xffsynthetic JPEG\xff\xd9", 640, 480),
+        )
+        processor.start()
+        self.addCleanup(processor.stop)
         self.client, self.user = self.harness.sign_in("photo-crew-http")
         self.client.get("/")
         self.csrf = self.client.cookies["csrftoken"].value

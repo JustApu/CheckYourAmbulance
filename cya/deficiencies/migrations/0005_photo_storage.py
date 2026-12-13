@@ -27,12 +27,12 @@ def refuse_reverse_with_photo_rows(apps, schema_editor):
 def identity_id(*, primary_key=False, **kwargs):
     field = {
         "db_collation": "ascii_bin",
-        "editable": False,
         "max_length": 36,
         "primary_key": primary_key,
     }
     if primary_key:
         field["default"] = cya.accounts.fields.new_id
+        field["editable"] = False
         field["serialize"] = False
     field.update(kwargs)
     return cya.accounts.fields.IdentityIDField(**field)

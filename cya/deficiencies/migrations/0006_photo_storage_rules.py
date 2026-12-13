@@ -33,8 +33,8 @@ FORWARD = [
                    (NEW.event_type='PURGE' AND r.command_type='DEFICIENCY_PHOTO_PURGE')))
              OR (NEW.actor_user_id IS NULL AND NEW.event_type='PURGE'
                  AND NEW.service_identity='worker.photo_purge_restore' AND NEW.job_key IS NOT NULL
-                 AND r.actor_user_id IS NULL AND r.service_identity=NEW.service_identity
-                 AND r.job_key=NEW.job_key AND r.command_type='DEFICIENCY_PHOTO_PURGE')))
+                 AND r.actor_user_id IS NULL AND r.service_identity <=> NEW.service_identity
+                 AND r.job_key <=> NEW.job_key AND r.command_type='DEFICIENCY_PHOTO_PURGE')))
        THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'photo event receipt attribution mismatch';
        END IF; END""",
     """CREATE TRIGGER `cya_photo_purge_outbox_bi` BEFORE INSERT ON `photo_purge_outbox` FOR EACH ROW BEGIN
@@ -48,7 +48,8 @@ FORWARD = [
               AND NEW.request_actor_id=r.actor_user_id AND NEW.source_operation_id IS NULL)
              OR (r.actor_user_id IS NULL AND NEW.actor_user_id IS NULL
                  AND r.service_identity='worker.photo_purge_restore'
-                 AND NEW.service_identity=r.service_identity AND NEW.job_key=r.job_key
+                 AND r.service_identity <=> NEW.service_identity
+                 AND r.job_key <=> NEW.job_key
                  AND NEW.source_operation_id IS NOT NULL)))
        THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'photo purge receipt attribution mismatch';
        END IF; END""",
@@ -62,7 +63,7 @@ FORWARD = [
     """CREATE TRIGGER `cya_photo_purge_delivery_bi` BEFORE INSERT ON `photo_purge_delivery` FOR EACH ROW BEGIN
        IF NOT EXISTS (SELECT 1 FROM `command_receipt` r WHERE r.id=NEW.command_id
         AND r.organization_id=NEW.organization_id AND r.actor_user_id <=> NEW.actor_user_id
-        AND r.recorded_at=NEW.recorded_at)
+        AND r.recorded_at=NEW.recorded_at AND r.command_type='DEFICIENCY_PHOTO_PURGE')
        THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'photo purge delivery receipt attribution mismatch';
        END IF; END""",
     "CREATE TRIGGER `cya_stored_file_bu` BEFORE UPDATE ON `stored_file` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",

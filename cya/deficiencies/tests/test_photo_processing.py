@@ -100,6 +100,7 @@ class PhotoProcessingTests(unittest.TestCase):
                 process_upload(
                     source,
                     scanner_socket="clamd",
+                    decoder_socket="decoder",
                     temp_root=temp,
                     scanner=lambda *_args, **_kwargs: self.fail("oversize file was scanned"),
                 )
@@ -113,6 +114,7 @@ class PhotoProcessingTests(unittest.TestCase):
                     process_upload(
                         source,
                         scanner_socket="clamd",
+                        decoder_socket="decoder",
                         temp_root=temp,
                         scanner=lambda *_args, **_kwargs: self.fail("bad file was scanned"),
                     )
