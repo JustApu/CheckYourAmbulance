@@ -302,14 +302,10 @@ class SubscriptionRecordTests(RoutingAuditCleanup, TransactionTestCase):
 
     def test_the_latest_change_decides_and_the_records_are_append_only(self):
         agency = make_agency()
-        AgencyModuleChange.objects.create(
-            agency=agency,
-            module=modules.VEHICLE_CHECKS,
-            subscribed=True,
-            source=AgencyModuleChange.MIGRATION,
-            reason="Existing agency.",
-            recorded_at=agency_time(),
-        )
+        with transaction.atomic(using=ROUTING_ALIAS):
+            provisioning.subscribe_at_setup(
+                agency, modules.VEHICLE_CHECKS, RoutingActor.operator("test setup")
+            )
         self.assertEqual(modules.subscribed_modules(AGENCY), {modules.VEHICLE_CHECKS})
         with transaction.atomic(using=ROUTING_ALIAS):
             recorded = record_change(
@@ -337,6 +333,32 @@ class SubscriptionRecordTests(RoutingAuditCleanup, TransactionTestCase):
         with self.assertRaises(DatabaseError), transaction.atomic(using=ROUTING_ALIAS):
             with connection_cursor() as cursor:
                 cursor.execute("DELETE FROM routing_agency_module_change")
+
+    def test_no_source_writes_a_row_without_its_event(self):
+        # Only the 16.0.0 migration wrote rows without an event, before it installed the
+        # trigger; a MIGRATION row now needs its event like any other (Codex, PR #544).
+        agency = make_agency()
+        for source in (
+            AgencyModuleChange.MIGRATION,
+            AgencyModuleChange.PROVISIONING,
+            AgencyModuleChange.CONSOLE,
+        ):
+            with self.subTest(source=source):
+                with (
+                    self.assertRaisesMessage(
+                        DatabaseError, "a module change needs its audit event"
+                    ),
+                    transaction.atomic(using=ROUTING_ALIAS),
+                ):
+                    AgencyModuleChange.objects.create(
+                        agency=agency,
+                        module=modules.INVENTORY,
+                        subscribed=True,
+                        source=source,
+                        reason="Forged.",
+                        recorded_at=agency_time(),
+                    )
+        self.assertEqual(modules.subscribed_modules(AGENCY), frozenset())
 
     def test_a_change_without_its_audit_event_is_refused(self):
         agency = make_agency()

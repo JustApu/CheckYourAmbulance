@@ -1,8 +1,10 @@
 """Agency modules (SPEC 16.0.0 TEN-7, issue #541).
 
 - routing_agency_module_change: each agency's module subscriptions, append-only. Its insert
-  trigger requires the change's routing audit event, of the agency and the matching action, except
-  for the rows this migration writes for the agencies that already exist.
+  trigger requires the change's routing audit event, of the agency and the matching action, for
+  every row. The rows this migration writes for the agencies that already exist (source MIGRATION,
+  no event) are written before the triggers are installed, so no later insert, by any login, can
+  write a row without its event (Codex, PR #544).
 - Every agency that exists now subscribes to Ambulance checks ("An agency that existed before this
   amendment subscribes to Ambulance checks").
 - routing_provisioning_request.modules: the modules a request names. A request made before this
@@ -41,7 +43,7 @@ APPEND_ONLY = [
 MODULE_CHANGE_BI = r"""CREATE TRIGGER `cya_routing_agency_module_change_bi` BEFORE INSERT ON `routing_agency_module_change`
 FOR EACH ROW
 BEGIN
-  IF NEW.source <> 'MIGRATION' AND NOT EXISTS (
+  IF NOT EXISTS (
       SELECT 1 FROM `routing_audit_event` e
       WHERE e.id = NEW.audit_event_id
         AND e.agency_id = NEW.agency_id
@@ -203,6 +205,8 @@ class Migration(migrations.Migration):
                 name="routing_module_change_event",
             ),
         ),
+        # Before the triggers: these are the only rows written without an event.
+        migrations.RunPython(subscribe_existing, migrations.RunPython.noop),
         migrations.RunSQL(
             sql=[*APPEND_ONLY, MODULE_CHANGE_BI],
             reverse_sql=[
@@ -215,5 +219,4 @@ class Migration(migrations.Migration):
             sql=[f"DROP TRIGGER `{REQUEST_BU}`", REQUEST_BU_AFTER],
             reverse_sql=[f"DROP TRIGGER `{REQUEST_BU}`", PREVIOUS.AFTER],
         ),
-        migrations.RunPython(subscribe_existing, migrations.RunPython.noop),
     ]

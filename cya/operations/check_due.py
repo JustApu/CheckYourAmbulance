@@ -63,7 +63,7 @@ def _operation(organization_id, key):
     return str(worker_operation_id(str(organization_id), SERVICE, COMMAND, key))
 
 
-def groups(organization_id, now, after=None):
+def groups(organization_id, now, after=None, *, not_before=None):
     """One page of [(vehicle id, due instant, number of checks)] whose window opened within
     LOOKBACK, ordered by (due instant, vehicle id) and starting after the `after` group."""
     selected = ObligationProjection.objects.filter(
@@ -75,6 +75,7 @@ def groups(organization_id, now, after=None):
             routine=True,
             early_at__lte=now,
             early_at__gt=now - LOOKBACK,
+            **({"early_at__gte": not_before} if not_before is not None else {}),
             grace_at__gt=now,
             vehicle__active=True,
             pk__in=selected,
@@ -135,19 +136,21 @@ def _notify_one(organization_id, vehicle_id, due_at, checks):
     )
 
 
-def notify_check_due(organization_id, *, now=None, limit=50):
+def notify_check_due(organization_id, *, now=None, limit=50, not_before=None):
     """One pass: at most `limit` new notices, oldest due instant first; returns a report.
 
     Groups already notified, out of service or failing do not use up the pass: it reads further
     pages (keyset on due instant and vehicle) until `limit` notices are written or none remain,
-    so a backlog beyond one page is still reached before its window ages out."""
+    so a backlog beyond one page is still reached before its window ages out. With not_before
+    (when the agency subscribed to Ambulance checks again), a window that opened before it gets
+    no notice: nothing for the time the module was off (TEN-7, OQ-98)."""
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
         raise ValueError("limit must be an integer from 1 to 500")
     now = now or timezone.now()
     report = CheckDueReport()
     after = None
     while report.notified < limit:
-        found = groups(organization_id, now, after)
+        found = groups(organization_id, now, after, not_before=not_before)
         if not found:
             break
         after = found[-1][:2]

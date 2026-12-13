@@ -92,6 +92,12 @@
 </section>
 
 {% if not closed %}
+<section class="admin-group" aria-labelledby="agency-modules">
+  <h2 id="agency-modules">Modules</h2>
+  <p class="muted">What the agency's users see and use besides the core. An agency keeps at least one module.</p>
+  <p><a href="{% url 'system-admin-agency-modules' agency.id %}">Modules</a></p>
+</section>
+
 <section class="admin-group" aria-labelledby="agency-administrators">
   <h2 id="agency-administrators">Administrators</h2>
   <p class="muted">The agency's own Administrators manage its users and roles. Use recovery only when none of them can add an Administrator.</p>

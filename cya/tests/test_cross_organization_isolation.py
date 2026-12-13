@@ -111,6 +111,7 @@ NON_AGENCY_ID_VIEWS = {
     "system-admin-domain-verify",
     # Its agency id names a routing agency, chosen by a system administrator (issue #453); an
     # unknown or inactive one is 404 (cya.routing.test_agency_admin_recovery).
+    "system-admin-agency-modules",
     "system-admin-agency-recover-administrator",
     # The agency's console page and its add-domain form (issue #468): the id names a routing
     # agency chosen by a system administrator; an unknown one is 404 (cya.routing.test_domains).

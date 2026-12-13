@@ -151,7 +151,8 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
             "TO `cya_web`@`localhost`",
             "GRANT SELECT ON `cya_routing`.`routing_provisioning_approval` "
             "TO `cya_web`@`localhost`",
-            "GRANT SELECT ON `cya_routing`.`routing_agency_module_change` TO `cya_web`@`localhost`",
+            "GRANT SELECT, INSERT ON `cya_routing`.`routing_agency_module_change` "
+            "TO `cya_web`@`localhost`",
         ]
 
     def test_the_listed_privileges_are_accepted(self):
@@ -227,7 +228,7 @@ class RoutingRuntimeGrantTests(unittest.TestCase):
                 "routing_contact_retention": {"SELECT", "UPDATE"},
                 "routing_provisioning_request": {"SELECT", "INSERT", "UPDATE"},
                 "routing_provisioning_approval": {"SELECT"},
-                "routing_agency_module_change": {"SELECT"},
+                "routing_agency_module_change": {"SELECT", "INSERT"},
             },
         )
 
