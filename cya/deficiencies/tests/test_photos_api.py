@@ -817,10 +817,12 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 report = self._run_photo_job(archive_pending_photos, store_root=store_root)
                 self.assertEqual((report.errors, report.late_archive_cleanups), (0, []))
                 self.assertFalse(
-                    RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(
+                    RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+                    .filter(
                         action="DEFICIENCY_PHOTO_ARCHIVE_LATE_UPLOAD",
                         target_id=photo.stored_file_id,
-                    ).exists()
+                    )
+                    .exists()
                 )
 
     def test_archive_upload_that_loses_to_purge_is_reported_until_deleted(self):
