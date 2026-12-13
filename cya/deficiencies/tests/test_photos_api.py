@@ -33,8 +33,6 @@ from cya.deficiencies.photo_processing import PhotoScanUnavailable
 from cya.deficiencies.photo_purge_spool import write_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file
 from cya.deficiencies.tests.support import DeficiencyCase
-from cya.routing.context import use_agency
-from cya.routing.names import database_name
 from cya.routing.schema import FENCE_MANUAL
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -108,12 +106,9 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
         client, admin = self.harness.sign_in("admin")
         return client, admin, client.cookies["csrftoken"].value
 
-    def _run_agency_job(self, job, *, store_root, **kwargs):
+    def _run_photo_job(self, job, *, store_root, **kwargs):
         organization_id = str(self.user.organization_id)
-        with (
-            override_settings(CYA_PHOTO_STORE_ROOT=store_root),
-            use_agency(organization_id, database_name(organization_id)),
-        ):
+        with override_settings(CYA_PHOTO_STORE_ROOT=store_root):
             return job(organization_id, **kwargs)
 
     def _request_purge(self, client, csrf, photo, operation_id, reason):
@@ -158,12 +153,9 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
         from cya.deficiencies.photo_purge import apply_photo_purges_before_restore_release
 
         organization_id = str(self.user.organization_id)
-        with (
-            mock.patch(
-                "cya.deficiencies.photo_purge.fence_holder",
-                return_value=(True, FENCE_MANUAL),
-            ),
-            use_agency(organization_id, database_name(organization_id)),
+        with mock.patch(
+            "cya.routing.schema.fence_holder",
+            return_value=(True, FENCE_MANUAL),
         ):
             return apply_photo_purges_before_restore_release(organization_id)
 
@@ -370,7 +362,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             self.assertEqual(first.json()["result"], replay.json()["result"])
             self.assertEqual(DeficiencyPhoto.objects.count(), 1)
             self.assertEqual(StoredFile.objects.count(), 1)
-            self.assertTrue(Path(root, str(self.user.organization_id)).is_dir())
+            self.assertTrue(Path(root, self.user.organization_id.hex).is_dir())
             files = list(Path(root).rglob("*.jpg"))
             self.assertEqual(len(files), 1)
             self.assertEqual(Deficiency.objects.count(), 1)
@@ -423,7 +415,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 "cya.deficiencies.photo_lifecycle.archive_file",
                 return_value="photos:bucket/prefix/archive.jpg",
             ):
-                report = self._run_agency_job(archive_pending_photos, store_root=root)
+                report = self._run_photo_job(archive_pending_photos, store_root=root)
             self.assertEqual(report.archived, 1)
             self.assertEqual(
                 StoredFileEvent.objects.get().event_type,
@@ -462,7 +454,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 ),
                 mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future),
             ):
-                report = self._run_agency_job(archive_pending_photos, store_root=root)
+                report = self._run_photo_job(archive_pending_photos, store_root=root)
 
         self.assertEqual((report.errors, report.pending), (1, 1))
         self.assertTrue(report.overdue)
@@ -490,7 +482,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 "cya.deficiencies.photo_lifecycle.archive_file",
                 return_value="photos:bucket/prefix/retention.jpg",
             ):
-                archive_report = self._run_agency_job(archive_pending_photos, store_root=root)
+                archive_report = self._run_photo_job(archive_pending_photos, store_root=root)
             self.assertEqual(archive_report.archived, 1)
 
             admin_client, _admin, admin_csrf = self._admin_for_restore()
@@ -514,7 +506,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
 
             future = timezone.now() + timedelta(days=31)
             with mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future):
-                report = self._run_agency_job(
+                report = self._run_photo_job(
                     remove_expired_server_copies, store_root=root, now=future
                 )
             self.assertEqual((report.removed, report.errors), (1, 0))
@@ -547,7 +539,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             with mock.patch(
                 "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
             ):
-                restore_report = self._run_agency_job(restore_open_server_copies, store_root=root)
+                restore_report = self._run_photo_job(restore_open_server_copies, store_root=root)
             self.assertEqual((restore_report.restored, restore_report.errors), (1, 0))
             self.assertEqual(len(list(Path(root).rglob("*.jpg"))), 1)
             self.assertEqual(
