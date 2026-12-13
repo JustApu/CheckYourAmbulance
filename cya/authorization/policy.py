@@ -42,6 +42,11 @@ POLICY = MappingProxyType(
         "invalidate_paper_entry_batch": ("deny", "other_only", "deny", "other_only"),
         "invalidate_mistaken_normal_paper_check": ("deny", "other_only", "deny", "other_only"),
         "create_deficiency": ("allow", "allow", "allow", "allow"),
+        # SPEC 15.4.0 PHO-5/7: any role may add while the deficiency is open;
+        # Crew and Supply Officer may remove only their own photo.
+        "add_deficiency_photo": ("allow", "allow", "allow", "allow"),
+        "remove_deficiency_photo": ("own_only", "allow", "own_only", "allow"),
+        "purge_deficiency_photo": ("deny", "deny", "deny", "allow"),
         "link_unlink_deficiencies": ("allow", "allow", "allow", "allow"),
         "assign_deficiency_deadline": ("deny", "allow", "supply_only", "allow"),
         "update_external_dependency": ("allow", "allow", "supply_only", "allow"),

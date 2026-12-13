@@ -1,0 +1,10 @@
+[Unit]
+Description=Record deficiency photo purge markers every minute
+
+[Timer]
+OnCalendar=*:0/1
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

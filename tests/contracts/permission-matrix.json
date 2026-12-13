@@ -11,7 +11,7 @@
   "semantics": {
     "allow": "authorized for this action",
     "deny": "server denies, logs denial, no mutation",
-    "own_only": "allow iff check author is acting user; for a vehicle assignment, iff the assigned person is the acting user",
+    "own_only": "allow iff the action applies to the acting user's own item (check author or photo uploader); for a vehicle assignment, iff the assigned person is the acting user",
     "author_only": "allow iff check author is acting user and COR-4 conditions hold",
     "supply_only": "allow iff deficiency classified supply-related",
     "assigned_only": "allow iff acting user is current assignee",
@@ -625,6 +625,36 @@
     {
       "id": "PERM-62",
       "action": "manage_item_alternate_names",
+      "by_role": {
+        "Crew": "deny",
+        "Supervisor": "deny",
+        "Supply Officer": "deny",
+        "Administrator": "allow"
+      }
+    },
+    {
+      "id": "PERM-63",
+      "action": "add_deficiency_photo",
+      "by_role": {
+        "Crew": "allow",
+        "Supervisor": "allow",
+        "Supply Officer": "allow",
+        "Administrator": "allow"
+      }
+    },
+    {
+      "id": "PERM-64",
+      "action": "remove_deficiency_photo",
+      "by_role": {
+        "Crew": "own_only",
+        "Supervisor": "allow",
+        "Supply Officer": "own_only",
+        "Administrator": "allow"
+      }
+    },
+    {
+      "id": "PERM-65",
+      "action": "purge_deficiency_photo",
       "by_role": {
         "Crew": "deny",
         "Supervisor": "deny",

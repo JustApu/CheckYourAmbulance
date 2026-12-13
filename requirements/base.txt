@@ -22,6 +22,18 @@ Django==6.1.2 \
     --hash=sha256:141efee6ec64d1db6db90683bf734c550102450f444fb099063b0be1bd27d991 \
     --hash=sha256:a1e92451ccb8b514e91bbb3b6d186d20b4030558f116b5d9de6535455ff210b7
     # web framework (SPEC 17.5)
+Pillow==13.0.0 \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca \
+    --hash=sha256:5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582 \
+    --hash=sha256:e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d \
+    --hash=sha256:cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510
+    # JPEG/PNG processing in the isolated photo decoder (SPEC PHO-4); cp312–cp314 manylinux x86_64 plus sdist
+pillow-heif==1.9.0 \
+    --hash=sha256:248e6b492e9e31489739d0d63a4ff4fa4361c1346ff9db4034db12e8f6085052 \
+    --hash=sha256:953de30caa85482ed0d76cc94f9ccb41a4b0c0dddffb0426540462613b054060 \
+    --hash=sha256:1ffd5b00570bdd686b9a120b0859b97504065eb2a364f71c292d1a5a6b9705a1 \
+    --hash=sha256:8a13d15106c9dbbd66a65966edee2ee0de3950c18dc3ea42912442cda803ea4c
+    # Owner accepted GPLv2 wheel for in-house server use, conditional on isolated decoder; bundles libheif 1.23.7 (LGPLv3), libde265 1.1.3 (LGPLv3), and x265 4.3 (GPLv2). HEVC is patent-encumbered; re-review before external distribution.
 dnspython==2.9.2 \
     --hash=sha256:8d4d39a513e649d634004ce4d39ade2352efcea472a0247535a5c2d18a9d7ba9 \
     --hash=sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8

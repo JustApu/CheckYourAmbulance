@@ -314,6 +314,13 @@ class AuditIntegrityTests(TestCase):
             # issue 151 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/151): administrator-set acknowledgement maximum
             "deficiency_acknowledgement_rule",
             "deficiency_scope_expansion",  # issue 156 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/156): supervisor-added verification items
+            # Issue #343: immutable photo records and purge evidence.
+            "deficiency_photo",
+            "stored_file",
+            "deficiency_photo_event",
+            "stored_file_event",
+            "photo_purge_outbox",
+            "photo_purge_delivery",
         },
         # issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147): administrator-set mandatory event/channel pairs
         # issue 14 (https://github.com/JustApu/CheckYourAmbulance/issues/14): administrator overrides of the default recipients
@@ -408,6 +415,12 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "deficiency_event",
                         "deficiency_evidence",
                         "deficiency_link",
+                        "deficiency_photo",
+                        "stored_file",
+                        "deficiency_photo_event",
+                        "stored_file_event",
+                        "photo_purge_outbox",
+                        "photo_purge_delivery",
                         "deficiency_age_rule",
                         "deficiency_acknowledgement_rule",
                         "verification_scope_row",
@@ -528,6 +541,12 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "deficiency_event",
                     "deficiency_evidence",
                     "deficiency_link",
+                    "deficiency_photo",
+                    "stored_file",
+                    "deficiency_photo_event",
+                    "stored_file_event",
+                    "photo_purge_outbox",
+                    "photo_purge_delivery",
                     "deficiency_age_rule",
                     "deficiency_acknowledgement_rule",
                     "verification_scope_row",
