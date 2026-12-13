@@ -82,7 +82,7 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
             HTTP_X_CSRFTOKEN=self.csrf,
         )
 
-    def _removed_photo_for_restore(self):
+    def _removed_photo_for_restore(self, *, store_root=None):
         content = b"\xff\xd8\xffsynthetic restore photo\xff\xd9"
         with (
             mock.patch(
@@ -90,7 +90,11 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 return_value=(content, 640, 480),
             ),
         ):
-            uploaded = self.upload(str(uuid4()), content)
+            if store_root is None:
+                uploaded = self.upload(str(uuid4()), content)
+            else:
+                with override_settings(CYA_PHOTO_STORE_ROOT=store_root):
+                    uploaded = self.upload(str(uuid4()), content)
         self.assertEqual(uploaded.status_code, 201, uploaded.content)
         photo = DeficiencyPhoto.objects.get()
         removed = self.client.post(
@@ -203,7 +207,9 @@ class DeficiencyPhotoApiTests(DeficiencyCase):
                 self.assertEqual(purge["requested_by"]["id"], str(admin.pk))
 
     def test_troubleshooting_photo_list_only_shows_existence_and_uploader(self):
-        photo = self._removed_photo_for_restore()
+        store = tempfile.TemporaryDirectory()
+        self.addCleanup(store.cleanup)
+        photo = self._removed_photo_for_restore(store_root=store.name)
         admin_client, _admin, admin_csrf = self._admin_for_restore()
         purge = self._request_purge(
             admin_client,
