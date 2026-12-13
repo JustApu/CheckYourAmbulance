@@ -196,7 +196,7 @@ All values are environment variables (nothing is committed; SPEC §17.6). If any
 | Variable | Meaning |
 |---|---|
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET` | OAuth client of type "Web application", owned by the organization |
-| `CYA_GOOGLE_HOSTED_DOMAIN` | Optional. Only a hint for Google's account chooser (the `hd` parameter); it decides nothing. Which domains may sign in is the routing database's verified agency domains ([issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)) |
+| `CYA_GOOGLE_HOSTED_DOMAIN` | Optional. Only a hint for Google's account chooser (the `hd` parameter); it decides nothing. Since email-first sign-in ([issue #549](https://github.com/JustApu/CheckYourAmbulance/issues/549)) agency sign-in sends the typed address's domain as `hd` instead, so this setting no longer affects it. Which domains may sign in is the routing database's verified agency domains ([issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)) |
 | `CYA_GOOGLE_REDIRECT_URI` | Exactly `https://<host>/auth/callback/`, registered on the OAuth client (`http://localhost:<port>/…` is allowed for development) |
 | `CYA_SESSION_MAX_AGE` | Session lifetime in seconds, i.e. the Workspace-revocation bound (default 28 800) |
 | `CYA_SYSTEM_ADMIN_DOMAIN` | The configured Workspace domain for system-administrator accounts |
