@@ -118,7 +118,10 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
 
     def _run_photo_job(self, job, *, store_root, **kwargs):
         organization_id = str(self.user.organization_id)
-        with override_settings(CYA_PHOTO_STORE_ROOT=store_root):
+        with override_settings(
+            CYA_PHOTO_STORE_ROOT=store_root,
+            CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix",
+        ):
             return job(organization_id, **kwargs)
 
     def _request_purge(self, client, csrf, photo, operation_id, reason):

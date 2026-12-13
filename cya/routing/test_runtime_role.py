@@ -78,6 +78,10 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT ON `cya_routing`.`routing_contact_ticket_entry` "
                 "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_photo_purge` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_photo_purge_archive_deletion` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT SELECT ON `cya_routing`.`routing_provisioning_approval` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_provisioning_request` "

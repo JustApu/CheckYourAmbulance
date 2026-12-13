@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models.fields.json import KT
 from django.utils import timezone
 
 from cya.accounts.models import Organization
@@ -489,21 +490,22 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
     from cya.routing.context import ROUTING_ALIAS
     from cya.routing.models import RoutingAuditEvent, RoutingPhotoPurge
 
+    intent_file = KT("response_body__stored_file_id")
     intent_is_purged = StoredFileEvent.objects.filter(
         organization_id=organization_id,
-        stored_file_id=OuterRef("target_id"),
+        stored_file_id=OuterRef("intent_file"),
         event_type=StoredFileEvent.PURGED,
     )
     intent_is_archived = StoredFileEvent.objects.filter(
         organization_id=organization_id,
-        stored_file_id=OuterRef("target_id"),
+        stored_file_id=OuterRef("intent_file"),
         event_type=StoredFileEvent.ARCHIVED,
     )
     intent_is_confirmed = CommandReceipt.objects.filter(
         organization_id=organization_id,
-        target_id=OuterRef("target_id"),
         command_type=ARCHIVE_CLEANUP_COMMAND,
         response_body__code="PHOTO_LATE_ARCHIVE_CLEANUP_CONFIRMED",
+        response_body__stored_file_id=OuterRef("intent_file"),
     )
     upload_intents = (
         CommandReceipt.objects.filter(
@@ -511,13 +513,14 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
             command_type=ARCHIVE_INTENT_COMMAND,
             response_body__code="PHOTO_ARCHIVE_UPLOAD_INTENDED",
         )
+        .annotate(intent_file=intent_file)
         .annotate(
             is_purged=Exists(intent_is_purged),
             is_archived=Exists(intent_is_archived),
             is_confirmed=Exists(intent_is_confirmed),
         )
-        .filter(is_purged=True, is_archived=False, is_confirmed=False, target_id__isnull=False)
-        .values_list("target_id", flat=True)
+        .filter(is_purged=True, is_archived=False, is_confirmed=False, intent_file__isnull=False)
+        .values_list("intent_file", flat=True)
     )
     for intent_file_id in upload_intents.iterator(chunk_size=100):
         stored_file_id = str(intent_file_id) if intent_file_id else None

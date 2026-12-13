@@ -64,6 +64,7 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
             side_effect=(
                 CompletedProcess([], 4, stdout=b""),
                 CompletedProcess([], 0, stdout=b""),
+                CompletedProcess([], 4, stdout=b""),
                 CompletedProcess([], 0, stdout=b"[]"),
             ),
         ) as run:
@@ -72,7 +73,7 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
                 "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
             )
         self.assertEqual(result, "already_absent")
-        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_count, 4)
 
     def test_old_b2_version_remaining_fails_closed(self):
         with mock.patch(
