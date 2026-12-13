@@ -16,6 +16,24 @@ Check Your Ambulance is an early implementation of a responsive web application 
 6. **No network in automated tests.** Use synthetic local fixtures and injected stubs for external services, including Google Workspace and Humanity. The fixture directory is `tests/fixtures/`; stubs and the network-blocking test runner are in `cya/testing/`; test commands are in [CONTRIBUTING.md](CONTRIBUTING.md#python-and-django).
 7. **Don't touch runtime data.** Never read, modify, or commit anything under `data/` (database, real config, secrets, backups, logs).
 
+## Carrying authorized work to completion
+
+Once the owner has authorized a task, an issue, a plan or a milestone, carry it through to completion without waiting to be told to continue.
+
+- **Keep going.** Work through every authorized phase and subtask, then go straight to the next outstanding item. A progress report, a passing check or a reached milestone is not a stopping point, and an instruction to continue is followed by doing the work, not by acknowledging it.
+- **The loop.** For each outstanding item: find the next actionable step, make the change, validate it, investigate and fix any failure, update the issue, PR and documentation status, then move on.
+- **Solve routine problems yourself.** Make reasonable, reversible decisions inside the approved scope and record material assumptions ("How to work" step 5). Do not ask again for work that is already authorized.
+- **When blocked, switch.** If one item waits on a review, a dependency or another agent, do the independent authorized work that remains, and keep the coordination cadence while waiting. Waiting on another agent is not finishing.
+- **Stop only when:**
+  - all authorized work is complete and verified;
+  - the owner asks you to pause or stop;
+  - a material decision needs the owner and cannot safely wait;
+  - the next step needs approval you do not have: a deployment or install, a SPEC change, a new issue, a merge the [merge rules](docs/review.md#review-status-and-merge-readiness) do not allow, work whose `Depends on` is still open, or anything else this file or a linked procedure reserves for the owner;
+  - an external dependency or technical limit prevents further useful progress, or a hard execution or resource limit is reached.
+- **Before ending a turn or session,** check for authorized tasks that are incomplete, acceptance criteria not yet met, failing validation or unresolved defects, and other actionable work in scope. If any remain and no stopping condition applies, continue. Never end on a statement of work you are authorized and able to do ("next I will…", "the remaining work is…"): do it. When you do stop, say which stopping condition applies and what is left.
+
+This section does not widen authorization: every approval, review and merge rule elsewhere in this file and its linked procedures still applies.
+
 ## Linked documents: authority and re-reading
 
 The normative rules in [coordination procedures](docs/coordination.md), [review procedures](docs/review.md), and [engineering standards](docs/engineering-standards.md) have the same authority as this file. Each rule has one normative home; summaries and examples do not override it. The approved `SPEC.md` is authoritative for product behavior; the discovery baseline and open questions are the historical record. Issues define implementation scope. Correct contradictions rather than carrying them forward.
