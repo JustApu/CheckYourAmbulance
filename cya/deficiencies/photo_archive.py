@@ -94,7 +94,21 @@ def archive_file(organization_id, file_identifier, content, expected_sha256):
                 target.write(content)
                 target.flush()
                 os.fsync(target.fileno())
-            _run(["copyto", "--immutable", str(path), object_id])
+            try:
+                _run(["copyto", "--immutable", str(path), object_id])
+            except PhotoArchiveUnavailable as transfer_error:
+                # A prior upload may have succeeded even if its agency receipt did not. The retry
+                # uses a new temp file (and mtime), so rclone --immutable can reject the existing
+                # object. Accept that case only after downloading and verifying the exact bytes.
+                try:
+                    restored = fetch_archive_file(object_id, expected_sha256)
+                except PhotoArchiveUnavailable:
+                    raise transfer_error
+                if restored != content:
+                    raise PhotoArchiveUnavailable(
+                        "existing archived photo did not match the uploaded bytes"
+                    ) from transfer_error
+                return object_id
             restored = fetch_archive_file(object_id, expected_sha256)
             if restored != content:
                 raise PhotoArchiveUnavailable("archived photo did not match the uploaded bytes")
