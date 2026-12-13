@@ -219,7 +219,42 @@ class ContactPageTests(TransactionTestCase):
         self.assertEqual(sent["suggested_category"], "FEATURE")
         self.assertEqual(sent["message_id"], data["message_id"])
         self.assertEqual(len(mail.outbox), 2)
-        self.assertIn("Your message was sent", self.client.get(URL + "?sent=1").content.decode())
+        page = self.client.get(URL + "?sent=1").content.decode()
+        self.assertIn("Your message was sent", page)
+        self.assertIn("CT-XYZ", page)
+        self.assertIn("A confirmation email is on its way", page)
+        # The outcome is shown once; a reload does not repeat it.
+        self.assertNotIn("CT-XYZ", self.client.get(URL + "?sent=1").content.decode())
+
+    def test_a_failed_confirmation_email_is_shown_with_the_reference(self):
+        _html, data = self.form()
+        call = opener({"status": "accepted", "reference": "CT-XYZ", "created": True})
+        with (
+            mock.patch.object(delivery.urllib.request, "urlopen", call),
+            mock.patch.object(delivery, "send_received_email", return_value=False),
+        ):
+            self.assertEqual(self.client.post(URL, data).status_code, 302)
+        page = self.client.get(URL + "?sent=1").content.decode()
+        self.assertIn("CT-XYZ", page)
+        self.assertIn("could not send the confirmation email", page)
+
+    def test_a_repeated_message_shows_its_reference_without_new_emails(self):
+        _html, data = self.form()
+        call = opener({"status": "accepted", "reference": "CT-XYZ", "created": False})
+        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+            self.assertEqual(self.client.post(URL, data).status_code, 302)
+        self.assertEqual(mail.outbox, [])
+        page = self.client.get(URL + "?sent=1").content.decode()
+        self.assertIn("CT-XYZ", page)
+        self.assertNotIn("confirmation email", page)
+
+    def test_a_team_email_without_a_ticket_says_no_reference_was_issued(self):
+        _html, data = self.form()
+        call = opener(error=urllib.error.URLError("synthetic"))
+        with mock.patch.object(delivery.urllib.request, "urlopen", call):
+            self.assertEqual(self.client.post(URL, data).status_code, 302)
+        page = self.client.get(URL + "?sent=1").content.decode()
+        self.assertIn("a reference number could not be issued", page)
 
     def test_invalid_fields_are_refused_without_sending(self):
         _html, data = self.form()

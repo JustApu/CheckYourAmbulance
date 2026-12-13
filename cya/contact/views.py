@@ -25,6 +25,7 @@ from cya.view_as.context import current as current_view_as
 from cya.view_as.context import refuse
 
 SUBJECT_MAX = 200
+SENT_SESSION_KEY = "cya_contact_sent"
 RATE_WINDOW_SECONDS = 3600
 
 
@@ -109,7 +110,10 @@ def contact(request):
         return sign_in_redirect(request)
     roles = navigation.roles_for(user)
     if request.method == "GET":
-        return _render(request, user, roles, sent=request.GET.get("sent") == "1")
+        sent = (
+            request.session.pop(SENT_SESSION_KEY, None) if request.GET.get("sent") == "1" else None
+        )
+        return _render(request, user, roles, sent=sent)
     if current_view_as() is not None:
         refuse("CONTACT_SEND")  # audits and raises inside a view-as request
         errors = {"form": "Sending is not available while viewing as another user."}
@@ -144,4 +148,15 @@ def contact(request):
     if not (outcome.stored or outcome.team_email_sent):
         errors = {"form": "Your message could not be sent. Please try again in a few minutes."}
         return _render(request, user, roles, values=values, errors=errors, status=503)
+    # What the sender sees next comes from what actually happened: the reference when the ticket
+    # was stored, and whether the one confirmation email went. A repeated message (same id) is
+    # not stored or emailed again, but still shows its reference.
+    request.session[SENT_SESSION_KEY] = {
+        "reference": outcome.reference if outcome.stored else "",
+        "received_email": "SENT"
+        if outcome.received_email_sent
+        else "FAILED"
+        if outcome.created
+        else "NOT_SENT",
+    }
     return HttpResponseRedirect(reverse("contact") + "?sent=1")

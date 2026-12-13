@@ -1,6 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
-{% if sent %}<p class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">Your message was sent. We will reply to {{ sender.email }}.</span></p>{% endif %}
+{% if sent %}<div class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">Your message was sent. We will reply to {{ sender.email }}.{% if sent.reference %} Your reference is <strong>{{ sent.reference }}</strong>.{% endif %}{% if sent.received_email == "SENT" %} A confirmation email is on its way.{% elif sent.received_email == "FAILED" %} We could not send the confirmation email, so please keep this reference.{% elif not sent.reference %} Our team received it by email; a reference number could not be issued right now.{% endif %}</span></div>{% endif %}
 {% if errors.form %}<p class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span> {{ errors.form }}</p>
 {% elif errors %}<p class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span> Check the fields marked below.</p>{% endif %}
 <p>Send a message to the CheckYour team. It goes to CheckYour, not to your agency. <strong>Do not include patient information.</strong></p>
