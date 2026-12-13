@@ -1,4 +1,4 @@
-"""Allow scoped deficiency and photo targets in the agency audit log (#343)."""
+"""Allow scoped deficiency and photo storage targets in the agency audit log (#343)."""
 
 from django.db import migrations
 
@@ -8,7 +8,7 @@ AUDIT_TARGET_CHECK = (
     "cast(`target_type` as char charset binary) regexp '^[A-Z][A-Z0-9_]*$' and "
     "!(cast(`target_type` as char charset binary) regexp '[^A-Z0-9_]') and "
     "cast(`target_type` as char charset binary) in "
-    "('USER','ORGANIZATION','COMMAND_RECEIPT','DEFICIENCY','DEFICIENCY_PHOTO') and "
+    "('USER','ORGANIZATION','COMMAND_RECEIPT','DEFICIENCY','DEFICIENCY_PHOTO','STORED_FILE') and "
     "cast(`target_id` as char charset binary) regexp "
     "'^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
 )
@@ -40,7 +40,9 @@ IF (NEW.target_type = 'USER' AND NOT EXISTS (
  OR (NEW.target_type = 'DEFICIENCY' AND NOT EXISTS (
  SELECT 1 FROM deficiency d WHERE d.id=NEW.target_id AND d.organization_id=NEW.organization_id))
  OR (NEW.target_type = 'DEFICIENCY_PHOTO' AND NOT EXISTS (
- SELECT 1 FROM deficiency_photo p WHERE p.id=NEW.target_id AND p.organization_id=NEW.organization_id)) THEN
+ SELECT 1 FROM deficiency_photo p WHERE p.id=NEW.target_id AND p.organization_id=NEW.organization_id))
+ OR (NEW.target_type = 'STORED_FILE' AND NOT EXISTS (
+ SELECT 1 FROM stored_file s WHERE s.id=NEW.target_id AND s.organization_id=NEW.organization_id)) THEN
  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit target scope mismatch';
 END IF; END"""
 
@@ -75,10 +77,10 @@ END IF; END"""
 def refuse_reverse_with_photo_audit_targets(apps, schema_editor):
     audit_event = apps.get_model("cya_core", "AuditEvent")
     if audit_event.objects.using(schema_editor.connection.alias).filter(
-        target_type__in=("DEFICIENCY", "DEFICIENCY_PHOTO")
+        target_type__in=("DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE")
     ).exists():
         raise RuntimeError(
-            "cannot remove deficiency audit target types while audit events refer to them"
+            "cannot remove photo storage audit target types while audit events refer to them"
         )
 
 
