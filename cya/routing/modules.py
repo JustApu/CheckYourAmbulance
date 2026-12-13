@@ -176,6 +176,10 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "api-deficiency-suggestions",
         "api-deficiency-links",
         "api-deficiency-link-removals",
+        "api-deficiency-photos",
+        "api-deficiency-photo-image",
+        "api-deficiency-photo-removals",
+        "api-deficiency-photo-purges",
         "api-deficiency-severity-changes",
         "api-deficiency-severity",
         "api-deficiency-assignments",
@@ -246,6 +250,9 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
         "invalidate_paper_entry_batch",
         "invalidate_mistaken_normal_paper_check",
         "create_deficiency",
+        "add_deficiency_photo",
+        "remove_deficiency_photo",
+        "purge_deficiency_photo",
         "link_unlink_deficiencies",
         "assign_deficiency_deadline",
         "update_external_dependency",
@@ -325,10 +332,20 @@ COMMAND_APPS = MappingProxyType(
 JOB_MODULES = MappingProxyType(
     {
         "deliver_notifications": CORE,
+        # Photo retention, purge propagation, restoration and orphan cleanup must continue
+        # even after an agency ends Ambulance checks; these jobs enforce lifecycle obligations
+        # on data the agency retains while the module is off (SPEC 16.5 PHO-7/8).
+        "acknowledge_deficiency_photo_purges": CORE,
+        "archive_deficiency_photos": CORE,
+        "cleanup_purged_deficiency_photo_copies": CORE,
+        "export_deficiency_photo_purges": CORE,
         "generate_obligations": VEHICLE_CHECKS,
         "close_inactive_sessions": VEHICLE_CHECKS,
         "notify_check_due": VEHICLE_CHECKS,
         "notify_overdue": VEHICLE_CHECKS,
+        "prune_closed_deficiency_photo_copies": CORE,
+        "restore_open_deficiency_photo_copies": CORE,
+        "sweep_deficiency_photo_orphans": CORE,
     }
 )
 # Any other command for_agencies runs is an operator's deliberate command (migrations, audit and
