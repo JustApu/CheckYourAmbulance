@@ -55,6 +55,11 @@ POLICY = MappingProxyType(
             "other_only",
         ),
         "create_deficiency": ("allow",) * 5,
+        # SPEC 15.4.0 PHO-5/7 and 15.6.0 §3.3: any role may add while the deficiency is open;
+        # Crew, Supply Officer and Vehicle Officer may remove only their own photo.
+        "add_deficiency_photo": ("allow",) * 5,
+        "remove_deficiency_photo": ("own_only", "allow", "own_only", "own_only", "allow"),
+        "purge_deficiency_photo": ("deny", "deny", "deny", "deny", "allow"),
         "link_unlink_deficiencies": ("allow",) * 5,
         "assign_deficiency_deadline": ("deny", "allow", "supply_only", "vehicle_only", "allow"),
         "update_external_dependency": ("allow", "allow", "supply_only", "vehicle_only", "allow"),

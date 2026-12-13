@@ -2,7 +2,8 @@
 
 - deficiency_category gains vehicle_related, false on every existing revision: an Administrator
   marks a category through the audited configuration command, so no right appears unasked.
-- The role CHECKs from 0002 admit VEHICLE_OFFICER (cya.core.role_widening).
+- The role CHECKs from 0002, and the photo-record role CHECKs from 0007 (issue #343), admit
+  VEHICLE_OFFICER (cya.core.role_widening).
 - cya_deficiency_event_bi, which repeats SPEC 3.3 for deficiency events, lets a Vehicle Officer
   assign, set deadlines and start work, and update the dependency or add notes, on a deficiency
   whose pinned category is vehicle-related; request an extension on one assigned to them; and be
@@ -18,6 +19,10 @@ from django.db import migrations, models
 from cya.core.role_widening import replace_trigger, widen_checks
 
 _RULES = importlib.import_module("cya.deficiencies.migrations.0002_database_rules")
+_PHOTO = importlib.import_module("cya.deficiencies.migrations.0007_photo_identity_checks")
+PHOTO_ROLE_CHECKS = [
+    (table, f"cya_{table}_roles", _PHOTO.ROLE_CONDITION) for table in _PHOTO.UUID_COLUMNS
+]
 TRIGGER = "cya_deficiency_event_bi"
 OLD = _RULES.TRIGGERS[TRIGGER]
 
@@ -89,7 +94,7 @@ def refuse_reverse_with_vehicle_categories(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
-        ("cya_deficiencies", "0004_category_active"),
+        ("cya_deficiencies", "0009_restore_implied_photo_removal"),
     ]
 
     operations = [
@@ -106,6 +111,7 @@ class Migration(migrations.Migration):
             ),
         ),
         widen_checks(_RULES.CHECKS),
+        widen_checks(PHOTO_ROLE_CHECKS),
         replace_trigger(TRIGGER, OLD, NEW),
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_vehicle_categories),
     ]

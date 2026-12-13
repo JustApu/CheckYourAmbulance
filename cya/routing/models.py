@@ -1302,6 +1302,70 @@ class ProvisioningJobChange(models.Model):
         return f"ProvisioningJobChange {self.pk}"
 
 
+class RoutingPhotoPurge(models.Model):
+    """Durable routing-database marker that a photo image must never be served again."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
+    file_identifier = IdentityIDField()
+    photo_id = IdentityIDField()
+    operation_id = IdentityIDField()
+    reason = models.CharField(max_length=4000)
+    recorded_at = models.DateTimeField()
+    audit_event = models.OneToOneField(
+        RoutingAuditEvent, on_delete=models.PROTECT, related_name="photo_purge"
+    )
+
+    class Meta:
+        db_table = "routing_photo_purge"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN)
+                & models.Q(file_identifier__regex=UUID_PATTERN)
+                & models.Q(photo_id__regex=UUID_PATTERN)
+                & models.Q(operation_id__regex=UUID_PATTERN),
+                name="routing_photopurge_ids_uuid",
+            ),
+            models.UniqueConstraint(
+                fields=["agency", "operation_id"], name="routing_photopurge_operation"
+            ),
+            models.UniqueConstraint(
+                fields=["agency", "file_identifier"], name="routing_photopurge_file"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="routing_photopurge_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"RoutingPhotoPurge {self.pk}"
+
+
+class RoutingPhotoPurgeArchiveDeletion(models.Model):
+    """Operator-audited receipt that a purged image's off-host archive version was deleted."""
+
+    id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
+    purge = models.OneToOneField(
+        RoutingPhotoPurge, on_delete=models.PROTECT, related_name="archive_deletion"
+    )
+    recorded_at = models.DateTimeField()
+    audit_event = models.OneToOneField(
+        RoutingAuditEvent, on_delete=models.PROTECT, related_name="photo_archive_deletion"
+    )
+
+    class Meta:
+        db_table = "routing_photo_purge_archive_deletion"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id__regex=UUID_PATTERN),
+                name="routing_photoarchive_deletion_ids_uuid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"RoutingPhotoPurgeArchiveDeletion {self.pk}"
+
+
 class AgencyModuleChange(AppendOnlyRow):
     """An agency subscribing to a module, or ending a subscription (SPEC 16.0.0 TEN-7; #541).
 

@@ -134,6 +134,21 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertLessEqual(set(modules.JOB_MODULES.values()), modules.MARKS)
         # Core delivery keeps delivering notices already created, whatever the modules.
         self.assertEqual(modules.JOB_MODULES["deliver_notifications"], modules.CORE)
+        # Photo retention, purge propagation and recovery must continue for retained data
+        # after an agency ends Ambulance checks.
+        photo_lifecycle_jobs = {
+            "acknowledge_deficiency_photo_purges",
+            "archive_deficiency_photos",
+            "cleanup_purged_deficiency_photo_copies",
+            "export_deficiency_photo_purges",
+            "prune_closed_deficiency_photo_copies",
+            "restore_open_deficiency_photo_copies",
+            "sweep_deficiency_photo_orphans",
+        }
+        self.assertEqual(
+            {name: modules.CORE for name in photo_lifecycle_jobs},
+            {name: modules.JOB_MODULES[name] for name in photo_lifecycle_jobs},
+        )
 
 
 class SelectedAgencyModuleTests(SimpleTestCase):

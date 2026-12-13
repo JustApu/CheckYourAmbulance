@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for overdue deficiency photo archive deletions every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

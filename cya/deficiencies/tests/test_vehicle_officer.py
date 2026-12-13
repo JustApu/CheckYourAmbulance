@@ -145,3 +145,31 @@ class VehicleOfficerGuardTests(VehicleOfficerCase):
         with self.assertRaises(DatabaseError), transaction.atomic():
             self.event(self.vehicle_id, ["VEHICLE_OFFICER", "FLEET_MANAGER"])
         self.event(self.vehicle_id, every)
+
+
+class VehicleOfficerPhotoRoleCheckTests(VehicleOfficerCase):
+    """The photo records (issue #343) take a Vehicle Officer snapshot of up to five roles."""
+
+    def test_each_photo_role_check_admits_the_vehicle_officer(self):
+        from django.db import connection
+
+        tables = (
+            "stored_file",
+            "deficiency_photo",
+            "deficiency_photo_event",
+            "stored_file_event",
+            "photo_purge_outbox",
+            "photo_purge_delivery",
+        )
+        with connection.cursor() as cursor:
+            for table in tables:
+                with self.subTest(table=table):
+                    cursor.execute(
+                        "SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS "
+                        "WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME=%s "
+                        "AND CONSTRAINT_NAME=%s",
+                        [table, f"cya_{table}_roles"],
+                    )
+                    (clause,) = cursor.fetchone()
+                    self.assertIn("VEHICLE_OFFICER", clause)
+                    self.assertIn("<= 5", clause)

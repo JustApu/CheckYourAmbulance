@@ -51,7 +51,9 @@ class PolicyTests(unittest.TestCase):
             for variant in case["tests"]:
                 name = variant["context"]
                 context = ResourceContext(
-                    author_id="actor" if name == "actor_is_author" else "other",
+                    author_id="actor"
+                    if name in {"actor_is_author", "actor_is_uploader"}
+                    else "other",
                     assignee_id="actor" if name == "actor_is_assignee" else "other",
                     supply_related=name == "supply_deficiency",
                     vehicle_related=name == "vehicle_deficiency",
@@ -82,6 +84,47 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(permitted("manage_users_roles", "actor", ["EMT", "ADMINISTRATOR"]))
         self.assertTrue(permitted("assign_deficiency_deadline", "actor", ["EMT", "SUPERVISOR"]))
         self.assertTrue(permitted("update_external_dependency", "actor", ["SUPPLY_OFFICER", "EMT"]))
+
+    def test_photo_actions_match_the_approved_role_and_ownership_rules(self):
+        for role in ("CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"):
+            with self.subTest(action="add", role=role):
+                self.assertTrue(permitted("add_deficiency_photo", "actor", [role]))
+
+        for role in ("CREW", "SUPPLY_OFFICER"):
+            with self.subTest(action="remove-own", role=role):
+                self.assertTrue(
+                    permitted(
+                        "remove_deficiency_photo",
+                        "actor",
+                        [role],
+                        context=ResourceContext(author_id="actor"),
+                    )
+                )
+            with self.subTest(action="remove-other", role=role):
+                self.assertFalse(
+                    permitted(
+                        "remove_deficiency_photo",
+                        "actor",
+                        [role],
+                        context=ResourceContext(author_id="other"),
+                    )
+                )
+
+        for role in ("SUPERVISOR", "ADMINISTRATOR"):
+            with self.subTest(action="remove-other-supervisor", role=role):
+                self.assertTrue(
+                    permitted(
+                        "remove_deficiency_photo",
+                        "actor",
+                        [role],
+                        context=ResourceContext(author_id="other"),
+                    )
+                )
+
+        self.assertTrue(permitted("purge_deficiency_photo", "actor", ["ADMINISTRATOR"]))
+        for role in ("CREW", "SUPERVISOR", "SUPPLY_OFFICER"):
+            with self.subTest(action="purge", role=role):
+                self.assertFalse(permitted("purge_deficiency_photo", "actor", [role]))
 
     def test_unknown_missing_inactive_and_malformed_facts_fail_closed(self):
         for roles in ([], "ADMINISTRATOR", ["unknown"], ["ADMINISTRATOR", "unknown"], [None]):
