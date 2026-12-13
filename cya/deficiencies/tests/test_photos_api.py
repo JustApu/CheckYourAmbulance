@@ -36,12 +36,13 @@ from cya.deficiencies.photo_purge_spool import write_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, write_file
 from cya.deficiencies.tests.support import DeficiencyCase
 from cya.routing.schema import FENCE_MANUAL
+from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 
 @override_settings(**real_collaborator_settings())
 @override_settings(CYA_CLAMD_SOCKET="clamd", CYA_PHOTO_DECODE_SOCKET="decoder")
-class DeficiencyPhotoApiTests(DeficiencyCase):
+class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
     def make_org(self):
         self.harness = RoleHttpHarness()
         return self.harness.org

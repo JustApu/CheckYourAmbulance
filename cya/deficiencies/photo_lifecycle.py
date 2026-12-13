@@ -662,7 +662,7 @@ def cleanup_purged_server_copies(organization_id, *, limit=100):
         event_type=StoredFileEvent.SERVER_COPY_REMOVED,
         command__command_type=PURGE_CLEANUP_COMMAND,
     ).values("stored_file_id")
-    outbox_ids = (
+    outbox_ids = list(
         PhotoPurgeDelivery.objects.filter(organization_id=organization_id)
         .exclude(outbox__stored_file_id__in=cleaned_files)
         .order_by("recorded_at", "pk")
