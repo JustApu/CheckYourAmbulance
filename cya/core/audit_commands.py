@@ -313,6 +313,17 @@ def run_command(
     _code(command_type)
     if not isinstance(request_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", request_digest):
         raise ValueError("invalid command digest")
+    # SPEC 16.0.0 TEN-7 (issue #541): a command of a module the agency does not have, or of an
+    # unmarked application, is refused after its own authorization, as a denied command.
+    from cya.routing.modules import available, command_module
+
+    module = command_module(prepare)
+    if module is None or not available(module):
+        checked = authorize
+
+        def authorize(organization, _checked=checked):
+            raise CommandDenied(_checked(organization))
+
     command = _Invocation(
         organization_id,
         operation_id,

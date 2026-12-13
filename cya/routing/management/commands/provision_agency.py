@@ -42,6 +42,16 @@ class Command(BaseCommand):
             f"{provisioning.SYNTHETIC_NAME_PREFIX!r}.",
         )
         parser.add_argument(
+            "--module",
+            dest="modules",
+            action="append",
+            default=[],
+            help=(
+                "A module the agency subscribes to (SPEC 16.0.0 TEN-7): vehicle_checks. "
+                "Give at least one; there is no default."
+            ),
+        )
+        parser.add_argument(
             "--dry-run", action="store_true", help="Check and report; write nothing."
         )
 
@@ -55,6 +65,7 @@ class Command(BaseCommand):
         service_user,
         synthetic,
         dry_run,
+        modules,
         **options,
     ):
         request = provisioning.Request(
@@ -64,6 +75,7 @@ class Command(BaseCommand):
             admin_email=admin_email,
             synthetic=synthetic,
             service_user=service_user,
+            modules=tuple(modules),
         )
         try:
             if dry_run:

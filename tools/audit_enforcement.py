@@ -51,6 +51,8 @@ ROUTING_APPEND_ONLY = frozenset(
         "routing_agency_zone_change",
         "routing_agency_zone_change_end",
         "routing_agency_zone_change_notice",
+        # SPEC 16.0.0 TEN-7 (issue #541): module subscriptions.
+        "routing_agency_module_change",
         "routing_provisioning_approval",
         "routing_provisioning_job_change",
     }

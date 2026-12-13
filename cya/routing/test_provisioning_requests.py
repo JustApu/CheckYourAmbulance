@@ -16,6 +16,7 @@ FIELDS = {
     "time_zone": "America/Chicago",
     "admin_email": "first.admin@agency.example",
     "synthetic": False,
+    "modules": ("vehicle_checks",),
 }
 
 
@@ -88,6 +89,10 @@ class SubmitTests(RequestCase):
             ("invalid_synthetic_name", {"name": "Synthetic test agency 2"}),
             ("invalid_time_zone", {"time_zone": "Central Time"}),
             ("invalid_admin_email", {"admin_email": "not-an-address"}),
+            # SPEC 16.0.0 TEN-7 (issue #541): at least one module, no default; Inventory later.
+            ("no_modules", {"modules": ()}),
+            ("invalid_modules", {"modules": ("parking",)}),
+            ("module_not_available", {"modules": ("inventory",)}),
         ]
         for code, fields in cases:
             with self.subTest(code=code, fields=fields):

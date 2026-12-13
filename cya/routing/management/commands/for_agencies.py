@@ -31,6 +31,7 @@ from django.core.management.base import BaseCommand, CommandError
 from cya.routing import names
 from cya.routing.context import use_agency
 from cya.routing.models import Agency, AgencyDrop
+from cya.routing.modules import CORE, bind_agency_modules, job_module
 from cya.routing.schema import (
     agency_lock,
     begin_migration,
@@ -88,6 +89,9 @@ class Command(BaseCommand):
         name, rest = command_args[0], command_args[1:]
         if name in {"for_agencies", "migrate_agencies"}:
             raise CommandError("for_agencies cannot run itself")
+        # SPEC 16.0.0 TEN-7 (issue #541): a recurring job of a module skips each agency without
+        # it. The required test checks that every recurring job is marked.
+        module = job_module(name)
         failures = []
         for row in selected_agencies(agency, all_agencies, include_suspended):
             agency_id = str(row.pk)
@@ -140,9 +144,15 @@ class Command(BaseCommand):
                             continue
                         # Re-read under the lock: a migration may have raised the fence meanwhile.
                         maintenance, generation = fence_of(agency_id)
-                        with use_agency(agency_id, row.database_name):
-                            require_current_schema(agency_id, maintenance, generation)
-                            call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
+                        with bind_agency_modules(agency_id) as modules:
+                            if module != CORE and module not in modules:
+                                self.stdout.write(
+                                    f"agency {agency_id}: skipped, it does not have {module}"
+                                )
+                                continue
+                            with use_agency(agency_id, row.database_name):
+                                require_current_schema(agency_id, maintenance, generation)
+                                call_command(name, *argv, stdout=self.stdout, stderr=self.stderr)
             except Exception as error:  # reported below; the other agencies still run
                 failures.append((agency_id, type(error).__name__))
                 self.stderr.write(f"agency {agency_id}: {name} failed ({type(error).__name__})")
