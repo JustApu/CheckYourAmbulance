@@ -2610,6 +2610,10 @@ synthetic data and release `036d45c`. The installed files are in
    inherited one. `/auth/` logs errors at `crit` only, because nginx error lines carry
    the request line, including callback codes.
 
+   The site configuration keeps the request limit at 1m except for the exact photo-upload
+   route, where 20m allows a 20,000,000-byte image plus multipart framing. The application
+   enforces its 20,064,000-byte request and 20,000,000-byte file limits.
+
 9. **Recurring jobs.** Install the `cya-obligations` and `cya-sessions` service and timer
    units (the obligations unit names the organization) and `systemctl enable --now` both
    timers. A oneshot service never runs twice at once, so a late timer does not overlap.

@@ -49,6 +49,20 @@ class UbuntuNginxProfileTests(SimpleTestCase):
                 self.assertNotIn(old, ubuntu)
 
 
+class PhotoUploadNginxBodyLimitTests(SimpleTestCase):
+    def test_larger_body_limit_is_scoped_to_the_photo_upload_route(self):
+        config = (DEPLOY / "rocky9" / "nginx-cya.conf").read_text()
+        location = (
+            "location ~ ^/api/v1/deficiencies/"
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+            "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$ {\n"
+            "        client_max_body_size 20m;"
+        )
+        self.assertIn(location, config)
+        self.assertIn("    client_max_body_size 1m;", config)
+        self.assertEqual(config.count("client_max_body_size 20m;"), 1)
+
+
 def unit_settings(path):
     """Each `Key=value` line of a systemd unit, as {key: [values]} (a key may repeat)."""
     found = {}
