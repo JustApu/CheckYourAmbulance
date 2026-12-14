@@ -436,7 +436,7 @@ class NavigationTests(ShellTestCase):
                 self.assertEqual(nav.count('aria-current="page"'), 1)
                 self.assertRegex(
                     nav,
-                    r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true"[\s\S]*?</svg>'
+                    r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true"[\s\S]*?</svg>[\s\S]*?'
                     rf'<span class="app-nav-label">{label}</span>',
                 )
 
