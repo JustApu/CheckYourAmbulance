@@ -1,0 +1,10 @@
+[Unit]
+Description=Clean up routing-confirmed photo purges every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

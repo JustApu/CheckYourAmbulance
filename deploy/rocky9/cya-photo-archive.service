@@ -1,0 +1,27 @@
+[Unit]
+Description=Check Your Ambulance: archive deficiency photos per agency (runtime role)
+After=mariadb.service network-online.target
+Wants=network-online.target
+# Skipped on a release without photo archive support.
+ConditionPathExists=/srv/cya/current/cya/deficiencies/management/commands/archive_deficiency_photos.py
+
+[Service]
+# for_agencies holds the per-agency maintenance lock and fence checks. Each agency gets a bounded
+# page; failures are reported without preventing later agencies from being attempted. A non-zero
+# result is journaled and DEP-13 alerts. The worker needs read-only photo-store access and its
+# dedicated rclone config; it has no archive deletion capability.
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=15min
+RuntimeMaxSec=14min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths=-/var/lib/cya/photo-store
+ReadOnlyPaths=/etc/check-your-ambulance/photos/rclone.conf
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py for_agencies --all-agencies -- archive_deficiency_photos --organization-id {agency} --limit 25

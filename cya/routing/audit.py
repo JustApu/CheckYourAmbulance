@@ -212,6 +212,8 @@ def record_change(
     outcome="SUCCEEDED",
     reason_code=None,
     correlation_id=None,
+    recorded_at=None,
+    apply_event=False,
 ):
     """Record the event, then apply the change, in the caller's routing transaction.
 
@@ -222,6 +224,8 @@ def record_change(
     """
     if not connections[ROUTING_ALIAS].in_atomic_block:
         raise RuntimeError("record_change runs inside the caller's routing transaction")
+    if recorded_at is not None and timezone.is_naive(recorded_at):
+        raise ValueError("recorded_at must be timezone-aware")
     if agency is not None:
         agency = _uuid(agency)
     operation_id = _uuid(operation_id)
@@ -251,7 +255,7 @@ def record_change(
     event = RoutingAuditEvent(
         operation_id=operation_id,
         request_digest=digest,
-        recorded_at=timezone.now(),
+        recorded_at=recorded_at or timezone.now(),
         correlation_id=correlation_id,
         actor_kind=actor.kind,
         actor_id=actor.id,
@@ -287,5 +291,5 @@ def record_change(
             using=ROUTING_ALIAS
         )
     if apply is not None:
-        apply()
+        apply(event) if apply_event else apply()
     return Recorded(event, replayed=False)

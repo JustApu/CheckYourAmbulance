@@ -1,0 +1,21 @@
+[Unit]
+Description=Check Your Ambulance: remove routing-confirmed purged photo copies
+After=mariadb.service
+ConditionPathExists=/srv/cya/current/cya/deficiencies/management/commands/cleanup_purged_deficiency_photo_copies.py
+
+[Service]
+Type=oneshot
+User=cya
+Group=cya
+WorkingDirectory=/srv/cya/current
+EnvironmentFile=/etc/check-your-ambulance/runtime.env
+TimeoutStartSec=15min
+RuntimeMaxSec=14min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=-/var/lib/cya/photo-store
+ReadOnlyPaths=-/var/lib/cya/photo-purge-spool
+ExecStart=/srv/cya/current/local/venv/bin/python manage.py for_agencies --all-agencies -- cleanup_purged_deficiency_photo_copies --organization-id {agency} --limit 100

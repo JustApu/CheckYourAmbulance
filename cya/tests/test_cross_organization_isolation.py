@@ -1,10 +1,10 @@
 """Another agency can neither read nor change an organization's data through any route (issue #333).
 
 Agency A is the shared crew-UI fixture: vehicles, a published checklist, kits, an inspection session,
-checks and a deficiency, created through the real commands. Agency B is a second organization whose
-one user holds every role. B's client calls every agency route that takes an object id in its path,
-using A's ids, and every write that takes A's ids in its body. Each must answer 404 ("not found", the
-same as an id that does not exist) and leave every one of A's rows unchanged.
+checks, a deficiency and one photo. Agency B is a second organization whose one user holds every
+role. B's client calls every agency route that takes an object id in its path, using A's ids, and
+every write that takes A's ids in its body. Each must answer 404 ("not found", the same as an id that
+does not exist) and leave every one of A's rows unchanged.
 
 The agency route list comes from the URL resolver, so a new agency route with an id parameter is
 covered automatically; a route whose parameter this test cannot fill with a real object of A fails
@@ -19,11 +19,13 @@ import tempfile
 import time
 from datetime import timedelta
 from io import StringIO
+from unittest import mock
 from uuid import uuid4
 
 from django.apps import apps
 from django.conf import settings
 from django.contrib.sessions.backends.signed_cookies import SessionStore
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.db import transaction
 from django.test import Client, override_settings
@@ -315,6 +317,10 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         self.assertEqual(session.status_code, 200, session.content)
         check = self.record()
         failed = self.failed(item=self.siren)
+        deficiency_id = (
+            failed.body["deficiency_ids"][0] if failed.body.get("deficiency_ids") else None
+        )
+        photo_id = self.agency_a_photo(deficiency_id) if deficiency_id else None
         definition = create_kit_definition(
             key="isolation-kit", label="Synthetic isolation kit", **self.context()
         ).body["definition_id"]
@@ -328,9 +334,8 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "definition_id": definition,
             "session_id": session.json()["result"]["session_id"],
             "check_id": check.body["check_id"],
-            "deficiency_id": failed.body["deficiency_ids"][0]
-            if failed.body.get("deficiency_ids")
-            else None,
+            "deficiency_id": deficiency_id,
+            "photo_id": photo_id,
             "target_id": self.crew.pk,
             "subject_id": self.reference,
             "obligation_id": obligation.pk if obligation else None,
@@ -338,6 +343,28 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             **more,
         }
         return {name: str(value) for name, value in found.items() if value is not None}
+
+    def agency_a_photo(self, deficiency_id):
+        """Create a real agency-A photo id for the foreign-organization route sweep."""
+        jpeg = b"\xff\xd8\xffsynthetic isolation photo\xff\xd9"
+        with tempfile.TemporaryDirectory() as store_root:
+            with (
+                override_settings(CYA_PHOTO_STORE_ROOT=store_root),
+                mock.patch(
+                    "cya.deficiencies.photos_api.process_upload",
+                    return_value=(jpeg, 640, 480),
+                ),
+            ):
+                response = self.client.post(
+                    f"/api/v1/deficiencies/{deficiency_id}/photos",
+                    data={
+                        "operation_id": str(uuid4()),
+                        "photo": SimpleUploadedFile("photo.jpg", b"synthetic source"),
+                    },
+                    HTTP_X_CSRFTOKEN=self.token,
+                )
+        self.assertEqual(response.status_code, 201, response.content)
+        return response.json()["result"]["photo_id"]
 
     def more_objects_of_a(self):
         """An Unable determination, an odometer reading and a status request."""

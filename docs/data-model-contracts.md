@@ -278,6 +278,12 @@ and auto-close compare under the same lock so a delayed job cannot erase work.
 | `deficiency_event` | A | deficiency_id ref, predecessor_event_id? ref, type, from_status?, to_status?, explanation?, assignee_id? ref, deadline?, proposed_deadline?, follow_up_at?, decision? (`APPROVED`, `DENIED`, `DIFFERENT_DATE`), request_event_id? ref (one decision per request), acknowledgement_until?, action_plan? (required with explanation for ESCALATION_ACKNOWLEDGED; [issue #151](https://github.com/JustApu/CheckYourAmbulance-archive/issues/151)), `suspensions_ended` (the `check_suspension` START ids a closing event ended, [issue #13](https://github.com/JustApu/CheckYourAmbulance/issues/13), or the one id an early `SUSPENSION_ENDED` ended, [issue #32](https://github.com/JustApu/CheckYourAmbulance/issues/32); empty on every other event), correction_ref?, previous_severity_version_id? ref, severity_version_id? ref (re-grade only), verification_check_id? ref (only `VERIFICATION_CLOSED` and `VERIFICATION_FAILED`, written by the verification check's own command, [issue #154](https://github.com/JustApu/CheckYourAmbulance-archive/issues/154); and `VERIFICATION_REOPENED`, naming the verification chain whose invalidation or non-Pass correction left the closing scope revision unsatisfied, [issue #155](https://github.com/JustApu/CheckYourAmbulance-archive/issues/155)); administrator close/reopen events require an explanation and have distinct event types ([issue #152](https://github.com/JustApu/CheckYourAmbulance-archive/issues/152)); `EMPTY_SCOPE_CLOSED` requires an explanation, its own receipt and Supervisor/Administrator actor ([issue #153](https://github.com/JustApu/CheckYourAmbulance-archive/issues/153)); the assignment events `ASSIGNED` (assignee only), `DEADLINE_SET` (deadline only) and `WORK_STARTED` (neither) are written by their own command types ([issue #146](https://github.com/JustApu/CheckYourAmbulance-archive/issues/146)), and `DEPENDENCY_ENTERED`, `DEPENDENCY_REVISED` (explanation and optional follow_up_at), `DEPENDENCY_ENDED` (neither) and `PROGRESS_NOTE` (the note in explanation) likewise ([issue #149](https://github.com/JustApu/CheckYourAmbulance-archive/issues/149)); unique deficiency/sequence and predecessor successor |
 | `deficiency_age_rule` | A | revision, age_thresholds_days (up to five ascending), long_running_age_days?, long_running_extensions?, operation_id; administrator-set age-highlighting revisions, newest recorded by an instant applies, no defaults (SPEC DEF-6, AUD-4) |
 | `deficiency_acknowledgement_rule` | A | revision, maximum_days (1–30 days, [issue #20](https://github.com/JustApu/CheckYourAmbulance/issues/20)), operation_id; administrator-set bound for acknowledgement periods; no default (SPEC DEF-7, [issue #151](https://github.com/JustApu/CheckYourAmbulance-archive/issues/151)) |
+| `stored_file` | A | One immutable, non-shared processed image record: random id, content_hash, kind, size_bytes, width, height; never stores image bytes, client file names or filesystem paths (SPEC FS-2) |
+| `deficiency_photo` | A | deficiency_id ref, stored_file_id ref unique, operation_id, sequence; one record per upload, including identical image bytes; immutable |
+| `deficiency_photo_event` | A | photo_id ref, operation_id, sequence, type (`REMOVE`, `PURGE`), required reason; removal and purge history is retained |
+| `stored_file_event` | A | stored_file_id ref, operation_id, sequence, type (`ARCHIVED`, `SERVER_COPY_REMOVED`, `SERVER_COPY_RESTORED`, `PURGED`), archive_file_id?; copy lifecycle only, no image bytes or local path |
+| `photo_purge_outbox` | A | photo_id ref unique, stored_file_id ref unique, operation_id, reason; agency-only durable purge intent |
+| `photo_purge_delivery` | A | outbox_id ref unique, command and time; agency-side append-only confirmation of the routing purge marker |
 | `deficiency_evidence` | A | deficiency_id ref, check_id? ref, seal_inspection_item_id? ref, seal_kit_count_id? ref, note?; exactly one evidence source; evidence never removed on invalidation |
 | `deficiency_link` | A | two deficiency FKs in canonical ID order, type (`ADD`, `REMOVE`), prior_link_event_id? ref; no self-link; no transferred responsibility |
 | `verification_scope_row` | A | deficiency_id, correction_event_id, item_id, nullable definition_id/kit_definition_item_id/kit_requirement_id, nullable kit_instance_id, non-null instance_key (physical kit UUID or all-zero UUID for no-kit), required_after, scope_revision; unique deficiency/scope_revision/item/instance_key; a physical presence row uses only kit_instance_id; legacy kit-list presence rows use kit_requirement_id. |
@@ -403,6 +409,20 @@ cannot fulfill the audit. Event-tip conflicts fail without writing.
 | `item_lock`, `vehicle_lock`, `deficiency_lock` | M | organization_id and target FK unique; no business state; prepared at publication/entity creation |
 | `session_projection`, `deficiency_projection` | M | session_id/deficiency_id ref unique, cached state/activity/end instant (`ends_at`) or status/assignee/deadline/severity_version_id, last applied event ref; disposable, rebuildable, never historical authority |
 | `obligation_projection` | M | obligation_id ref primary key, organization_id ref, vehicle_id denormalized UUID (no mutable-vehicle FK), due_at, routine, selected, effective evidence JSON, refreshed_at; disposable current-read acceleration, indexed by organization/vehicle/due; historical authority remains the event rows |
+
+#### Cross-database photo purge markers (routing database)
+
+These rows are in the routing database, separate from agency photo and file metadata. They contain
+identifiers and reasons only, never image bytes. `routing_photo_purge` is append-only and unique
+per agency/operation and agency/file identifier; it records the agency's purge for replay after an
+agency restore. `routing_photo_purge_archive_deletion` is append-only and unique per purge; it
+records the operator's audited deletion from the off-host archive. Both require their routing audit
+event and reject updates and deletes.
+
+| Table | Kind | Columns and keys |
+|---|---|---|
+| `routing_photo_purge` | Routing A | agency ref, file identifier, photo id, operation id, reason, recorded_at, routing audit event ref; unique agency/operation and agency/file identifier |
+| `routing_photo_purge_archive_deletion` | Routing A | purge ref unique, routing audit event ref, recorded_at |
 
 The receipt reserves a client operation across **all** command kinds. A check,
 reading, deficiency creation or seal command also carries the same operation_id
