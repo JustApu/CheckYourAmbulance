@@ -223,7 +223,44 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "vehicle-live-updates",
     }
 )
-INVENTORY_ROUTES = frozenset()
+INVENTORY_ROUTES = frozenset({"inventory-home"})
+
+# Shared notification endpoints are core, but each event is owned by the module that produces it.
+# Unknown event types fail closed so adding a producer requires an explicit module decision.
+NOTIFICATION_MODULES = MappingProxyType(
+    {
+        "deficiency.assigned": VEHICLE_CHECKS,
+        "deficiency.reopened_verification_added": VEHICLE_CHECKS,
+        "deficiency.reopened_verification_invalidated": VEHICLE_CHECKS,
+        "deficiency.reopened_by_administrator": VEHICLE_CHECKS,
+        "deficiency.reopened_reported_in_error": VEHICLE_CHECKS,
+        "deficiency.correction_notice": VEHICLE_CHECKS,
+        "deficiency.extension_requested": VEHICLE_CHECKS,
+        "deficiency.extension_decided": VEHICLE_CHECKS,
+        "deficiency.deadline_overdue": VEHICLE_CHECKS,
+        "deficiency.administrator_closed": VEHICLE_CHECKS,
+        "check.supervisor_completion_voided": VEHICLE_CHECKS,
+        "vehicle.status_changed": VEHICLE_CHECKS,
+        "vehicle.status_change_requested": VEHICLE_CHECKS,
+        "vehicle.status_request_decided": VEHICLE_CHECKS,
+        "session.reopened": VEHICLE_CHECKS,
+        "deficiency.reported": VEHICLE_CHECKS,
+        "vehicle.check_due": VEHICLE_CHECKS,
+        "vehicle_assignment.changed": VEHICLE_CHECKS,
+        "vehicle_assignment.moved_off": VEHICLE_CHECKS,
+    }
+)
+
+
+def notification_events(agency_id):
+    """Visible event types for an agency; unknown event types are always hidden."""
+    modules = agency_modules(agency_id)
+    return frozenset(event for event, module in NOTIFICATION_MODULES.items() if module in modules)
+
+
+def current_notification_events():
+    selection = selected()
+    return notification_events(selection.agency_id) if selection is not None else frozenset()
 
 # §3.3a: each permission action (cya.authorization.policy.POLICY). Notification settings are core
 # (configure_notifications); the schedules, windows and thresholds part of the same §3.3 row is
@@ -330,7 +367,7 @@ COMMAND_APPS = MappingProxyType(
 )
 
 # Recurring per-agency jobs (the commands for_agencies runs), by the work they produce. Delivery
-# of notices already created is core: it keeps delivering them whatever the modules.
+# is a core job; its event-level filter pauses notices owned by an inactive module.
 JOB_MODULES = MappingProxyType(
     {
         "deliver_notifications": CORE,

@@ -65,6 +65,11 @@ class RequestCase(RoutingAuditCleanup, TransactionTestCase):
 
 
 class SubmitTests(RequestCase):
+    def test_inventory_only_agency_can_be_queued(self):
+        row = self.submit(modules=("inventory",))
+        self.assertEqual(row.modules, ("inventory",))
+        self.assertEqual(row.state, ProvisioningRequest.QUEUED)
+
     def test_an_accepted_request_is_queued_with_a_fixed_agency_id_and_audited(self):
         operation_id = new_id()
         row = self.submit(operation_id)
@@ -89,10 +94,9 @@ class SubmitTests(RequestCase):
             ("invalid_synthetic_name", {"name": "Synthetic test agency 2"}),
             ("invalid_time_zone", {"time_zone": "Central Time"}),
             ("invalid_admin_email", {"admin_email": "not-an-address"}),
-            # SPEC 16.0.0 TEN-7 (issue #541): at least one module, no default; Inventory later.
+            # SPEC 16.0.0 TEN-7: at least one module, no default.
             ("no_modules", {"modules": ()}),
             ("invalid_modules", {"modules": ("parking",)}),
-            ("module_not_available", {"modules": ("inventory",)}),
         ]
         for code, fields in cases:
             with self.subTest(code=code, fields=fields):

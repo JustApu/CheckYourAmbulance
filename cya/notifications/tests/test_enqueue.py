@@ -88,7 +88,7 @@ class EnqueueTests(NotificationCase):
                 None,
                 source_event_type="TEST_EVENT",
                 source_event_id=str(uuid4()),
-                event_type="status.changed",
+                event_type="vehicle.status_changed",
                 template_key="test.template",
                 payload={},
                 deep_link="/x",
@@ -111,12 +111,12 @@ class EnqueueTests(NotificationCase):
 
 
 class PreferenceTests(NotificationCase):
-    def pref(self, actor, enabled, channel="EMAIL", event="status.changed"):
+    def pref(self, actor, enabled, channel="EMAIL", event="vehicle.status_changed"):
         return commands.set_preference(
             event_type=event, channel=channel, enabled=enabled, **self.context(actor)
         )
 
-    def policy(self, mandatory, channel="EMAIL", event="status.changed", actor=None):
+    def policy(self, mandatory, channel="EMAIL", event="vehicle.status_changed", actor=None):
         return commands.set_policy(
             event_type=event,
             channel=channel,
@@ -140,7 +140,7 @@ class PreferenceTests(NotificationCase):
 
         self.assertEqual(NotificationPref.objects.filter(user=self.supervisor).count(), 1)
         self.assertEqual(NotificationPref.objects.filter(user=self.crew, enabled=False).count(), 1)
-        _, rows = self.emit(user_ids=[str(self.crew.pk)], event_type="other.event")
+        _, rows = self.emit(user_ids=[str(self.crew.pk)], event_type="deficiency.reported")
         self.assertIn("EMAIL", {r.channel for r in rows})
 
     def test_mandatory_policy_cannot_be_overridden_by_a_preference(self):
@@ -213,7 +213,7 @@ class DatabaseGuardTests(NotificationCase):
             recorded_at=row.recorded_at.replace(year=2000),
             source_event_type="TEST_EVENT",
             source_event_id=str(uuid4()),
-            event_type="status.changed",
+            event_type="vehicle.status_changed",
             channel="IN_APP",
             recipient_user=self.crew,
             template_key="test.template",

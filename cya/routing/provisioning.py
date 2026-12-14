@@ -279,9 +279,8 @@ def _file_owner(service_user):
     return me.pw_uid, me.pw_gid
 
 
-# Modules a new agency may subscribe to now. Inventory is defined by its own amendment; until
-# that is approved, no agency can subscribe to it (SPEC 16.0.0 TEN-7).
-SUBSCRIBABLE_MODULES = frozenset({MODULE_VEHICLE_CHECKS})
+# Modules available for new subscriptions (SPEC 16.0.0 TEN-7, SPEC 18.0.0 INVM-1).
+SUBSCRIBABLE_MODULES = frozenset(MODULE_KEYS)
 SETUP_REASON = "Chosen at setup."
 
 

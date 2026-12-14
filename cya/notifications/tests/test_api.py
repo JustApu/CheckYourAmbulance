@@ -9,6 +9,7 @@ from cya.core.models import AuditEvent
 from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
+from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.testing.notifications import StubSender, transient
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -131,7 +132,7 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
             "/api/v1/notification-preferences",
             {
                 "operation_id": str(uuid4()),
-                "event_type": "status.changed",
+                "event_type": "vehicle.status_changed",
                 "channel": channel,
                 "enabled": enabled,
             },
@@ -144,7 +145,7 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
             "/api/v1/notification-policy",
             {
                 "operation_id": str(uuid4()),
-                "event_type": "status.changed",
+                "event_type": "vehicle.status_changed",
                 "channel": "EMAIL",
                 "mandatory": mandatory,
             },
@@ -172,7 +173,8 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
         self.assertEqual(self.policy(True, admin, admin_token).status_code, 200)
         listed = admin.get("/api/v1/notification-policy").json()["policy"]
         self.assertEqual(
-            listed, [{"event_type": "status.changed", "channel": "EMAIL", "mandatory": True}]
+            listed,
+            [{"event_type": "vehicle.status_changed", "channel": "EMAIL", "mandatory": True}],
         )
         self.assertEqual(NotificationPolicy.objects.count(), 1)
 
@@ -184,13 +186,26 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
         self.assertEqual(self.pref(True).status_code, 200)
         self.assertEqual(self.pref(False, channel="IN_APP").status_code, 200)
 
+    def test_disabled_module_settings_are_hidden_and_writes_are_refused(self):
+        self.assertEqual(self.pref(False).status_code, 200)
+        admin, _, admin_token = self.as_role("ADMINISTRATOR", "notify-admin")
+        self.assertEqual(self.policy(True, admin, admin_token).status_code, 200)
+        with test_agency_modules({INVENTORY}):
+            self.assertEqual(self.client.get("/api/v1/notification-preferences").json()["preferences"], [])
+            self.assertEqual(admin.get("/api/v1/notification-policy").json()["policy"], [])
+            self.assertEqual(admin.get("/api/v1/notification-recipients").json()["events"], [])
+            self.assertEqual(self.pref(True).status_code, 404)
+            self.assertEqual(self.policy(False, admin, admin_token).status_code, 404)
+        self.assertEqual(NotificationPref.objects.count(), 1)
+        self.assertEqual(NotificationPolicy.objects.count(), 1)
+
     def test_malformed_input_is_refused(self):
         admin, _, admin_token = self.as_role("ADMINISTRATOR", "notify-admin")
         for body in (
             {"event_type": "Bad Event", "channel": "EMAIL", "mandatory": True},
-            {"event_type": "status.changed", "channel": "SMS", "mandatory": True},
-            {"event_type": "status.changed", "channel": "EMAIL", "mandatory": "yes"},
-            {"event_type": "status.changed", "channel": "EMAIL"},
+            {"event_type": "vehicle.status_changed", "channel": "SMS", "mandatory": True},
+            {"event_type": "vehicle.status_changed", "channel": "EMAIL", "mandatory": "yes"},
+            {"event_type": "vehicle.status_changed", "channel": "EMAIL"},
         ):
             with self.subTest(body=body):
                 response = self.post(

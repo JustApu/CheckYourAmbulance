@@ -9,6 +9,7 @@ from cya.notifications import commands, inbox
 from cya.notifications.models import NotificationRead
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
 
 class InboxTests(NotificationCase):
@@ -71,3 +72,15 @@ class InboxTests(NotificationCase):
         self.mark(self.crew, inbox.inbox(self.crew)["items"][0]["id"])
         with self.assertRaises(DatabaseError), transaction.atomic():
             NotificationRead.objects.all().delete()
+
+    def test_module_off_hides_existing_items_and_restores_them_when_resubscribed(self):
+        self.emit(user_ids=[str(self.crew.pk)])
+        item = inbox.inbox(self.crew)["items"][0]
+        with test_agency_modules({INVENTORY}):
+            self.assertEqual(inbox.inbox(self.crew)["items"], [])
+            self.assertEqual(inbox.unread_count(self.crew), 0)
+            with self.assertRaises(NotificationError) as caught:
+                self.mark(self.crew, item["id"])
+            self.assertEqual(caught.exception.status, 404)
+        with test_agency_modules({VEHICLE_CHECKS, INVENTORY}):
+            self.assertEqual(inbox.inbox(self.crew)["items"][0]["id"], item["id"])

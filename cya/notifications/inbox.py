@@ -18,9 +18,12 @@ MAX_LIMIT = 200
 
 
 def _own(user):
+    from cya.routing.modules import notification_events
+
+    events = notification_events(user.organization_id)
     return NotificationOutbox.objects.filter(
         organization_id=user.organization_id, recipient_user_id=user.pk, channel="IN_APP"
-    )
+    ).filter(event_type__in=events)
 
 
 def inbox(user, *, limit=DEFAULT_LIMIT, unread_only=False):
@@ -58,8 +61,12 @@ def unread_count(user):
 
 def preferences(user):
     """The caller's own optional switches; nothing about anyone else's."""
+    from cya.routing.modules import notification_events
+
     rows = NotificationPref.objects.filter(
-        organization_id=user.organization_id, user_id=user.pk
+        organization_id=user.organization_id,
+        user_id=user.pk,
+        event_type__in=notification_events(user.organization_id),
     ).order_by("event_type", "channel")[: MAX_LIMIT + 1]
     return [
         {"event_type": row.event_type, "channel": row.channel, "enabled": row.enabled}
@@ -69,9 +76,15 @@ def preferences(user):
 
 def policies(organization_id):
     """Mandatory event/channel policy for the organization (administrator view)."""
-    rows = NotificationPolicy.objects.filter(organization_id=organization_id).order_by(
-        "event_type", "channel"
-    )[:MAX_LIMIT]
+    from cya.routing.modules import notification_events
+
+    rows = (
+        NotificationPolicy.objects.filter(
+            organization_id=organization_id,
+            event_type__in=notification_events(organization_id),
+        )
+        .order_by("event_type", "channel")[:MAX_LIMIT]
+    )
     return [
         {"event_type": row.event_type, "channel": row.channel, "mandatory": row.mandatory}
         for row in rows

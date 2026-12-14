@@ -139,7 +139,7 @@ class DeliveryAcrossAgenciesTests(TwoAgencies, NotificationCase):
                     receipt,
                     source_event_type="TEST_EVENT",
                     source_event_id=str(uuid4()),
-                    event_type="status.changed",
+                    event_type="vehicle.status_changed",
                     template_key="test.template",
                     payload={"title": "Synthetic update", "vehicle": "Synthetic 2"},
                     deep_link="/status/vehicles/synthetic/",

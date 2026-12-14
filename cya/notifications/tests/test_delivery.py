@@ -13,6 +13,7 @@ from cya.notifications import delivery, senders
 from cya.notifications.models import NotificationDeliveryEvent
 from cya.notifications.senders import SenderError
 from cya.notifications.tests.support import NotificationCase
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.notifications import StubSender, transient
 
 LATER = timedelta(hours=2)
@@ -42,6 +43,17 @@ class DeliveryTests(NotificationCase):
         )
         self.assertEqual(self.run_job(sender, hours=3).sent, 0)
         self.assertEqual(len(sender.sent), 1)
+
+    def test_module_off_pauses_existing_email_until_resubscription(self):
+        sender = StubSender()
+        with test_agency_modules({INVENTORY}):
+            report = self.run_job(sender)
+            self.assertEqual((report.sent, report.outbox_ids), (0, []))
+            self.assertEqual(sender.calls, 0)
+            self.assertEqual(delivery.pending_summary(self.org_id)[0], 0)
+        with test_agency_modules({VEHICLE_CHECKS, INVENTORY}):
+            self.assertEqual(self.run_job(sender).sent, 1)
+        self.assertEqual(sender.calls, 1)
 
     def test_in_app_rows_are_never_emailed(self):
         sender = StubSender()

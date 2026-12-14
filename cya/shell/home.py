@@ -250,11 +250,12 @@ def build(user, now=None):
     if not roles:
         return None
     now = now or timezone.now()
-    from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
+    from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
+    inventory = module_is_subscribed(INVENTORY)
 
-    # SPEC 16.0.0 TEN-7 (issue #541): every Home section is Ambulance checks.
+    # Vehicle-check data stays out of the home context for Inventory-only agencies (TEN-7).
     if not module_is_subscribed(VEHICLE_CHECKS):
-        return {"greeting": greeting(user, now), "vehicle_checks": False}
+        return {"greeting": greeting(user, now), "vehicle_checks": False, "inventory": inventory}
     picture = _guarded("readiness", lambda: _readiness(user, now))
     context = {
         "greeting": greeting(user, now),
@@ -264,6 +265,7 @@ def build(user, now=None):
         "last_check": _guarded("last check", lambda: last_check(user)),
         "supervisor": None,
         "vehicle_checks": True,
+        "inventory": inventory,
     }
     if roles & SUPERVISING:
         context["supervisor"] = (

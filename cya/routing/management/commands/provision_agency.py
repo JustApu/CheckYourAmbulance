@@ -47,7 +47,7 @@ class Command(BaseCommand):
             action="append",
             default=[],
             help=(
-                "A module the agency subscribes to (SPEC 16.0.0 TEN-7): vehicle_checks. "
+                "A subscribed module (SPEC 16.0.0 TEN-7): vehicle_checks or inventory. "
                 "Give at least one; there is no default."
             ),
         )
