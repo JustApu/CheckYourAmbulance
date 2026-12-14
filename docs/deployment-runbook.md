@@ -2736,8 +2736,9 @@ synthetic data and release `036d45c`. The installed files are in
    find /etc/check-your-ambulance -maxdepth 1 -type f ! -perm 0600   # review any file listed
    setpriv --reuid=cya --regid=cya --init-groups -- \
      test -r /etc/check-your-ambulance/photos/rclone.conf && echo "cya can read the archive config"
-   setpriv --reuid=cya --regid=cya --init-groups -- \
-     test -r /etc/check-your-ambulance/runtime.env || echo "runtime.env stays root-only"
+   test -f /etc/check-your-ambulance/runtime.env &&   # as root: the file exists, so a refusal below means something
+     ! setpriv --reuid=cya --regid=cya --init-groups -- \
+       test -r /etc/check-your-ambulance/runtime.env && echo "runtime.env stays root-only"
    ``` Do not accept photo uploads
    until the scanner and decoder rehearsals pass, a synthetic archive upload and read-back succeeds,
    and the archive timer is running; otherwise new images could remain only on the application host.
