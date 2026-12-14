@@ -76,11 +76,11 @@ class InboxTests(NotificationCase):
     def test_module_off_hides_existing_items_and_restores_them_when_resubscribed(self):
         self.emit(user_ids=[str(self.crew.pk)])
         item = inbox.inbox(self.crew)["items"][0]
-        with test_agency_modules({INVENTORY}):
+        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
             self.assertEqual(inbox.inbox(self.crew)["items"], [])
             self.assertEqual(inbox.unread_count(self.crew), 0)
             with self.assertRaises(NotificationError) as caught:
                 self.mark(self.crew, item["id"])
             self.assertEqual(caught.exception.status, 404)
-        with test_agency_modules({VEHICLE_CHECKS, INVENTORY}):
+        with test_agency_modules({VEHICLE_CHECKS, INVENTORY}, agency_id=str(self.org.pk)):
             self.assertEqual(inbox.inbox(self.crew)["items"][0]["id"], item["id"])

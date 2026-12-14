@@ -190,7 +190,7 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
         self.assertEqual(self.pref(False).status_code, 200)
         admin, _, admin_token = self.as_role("ADMINISTRATOR", "notify-admin")
         self.assertEqual(self.policy(True, admin, admin_token).status_code, 200)
-        with test_agency_modules({INVENTORY}):
+        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
             preferences = self.client.get("/api/v1/notification-preferences").json()["preferences"]
             self.assertEqual(preferences, [])
             self.assertEqual(admin.get("/api/v1/notification-policy").json()["policy"], [])

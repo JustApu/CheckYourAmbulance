@@ -550,13 +550,19 @@ def bind_agency_modules(agency_id):
 
 
 @contextmanager
-def test_agency_modules(modules):
-    """Tests only: give the test runner's agency these modules for the block."""
-    token = _test_modules.set(frozenset(modules))
+def test_agency_modules(modules, *, agency_id=None):
+    """Tests only: override modules for the runner agency or one specific organization."""
+    selected_modules = frozenset(modules)
+    if agency_id is None:
+        token = _test_modules.set(selected_modules)
+        reset = _test_modules.reset
+    else:
+        token = _bound.set((str(agency_id), selected_modules))
+        reset = _bound.reset
     try:
         yield
     finally:
-        _test_modules.reset(token)
+        reset(token)
 
 
 # Gates ------------------------------------------------------------------------------------------
