@@ -37,9 +37,38 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             category_id=category_id,
             label=values.get("label", "New category"),
             supply_related=values.get("supply_related", False),
+            vehicle_related=values.get("vehicle_related", False),
             active=values.get("active", True),
             **self.context(actor or self.admin),
         )
+
+    def test_marking_a_category_vehicle_related_is_an_audited_revision(self):
+        """SPEC 15.6.0 DEF-9: the flag changes only by an Administrator's audited revision."""
+        result = self.category_change(
+            category_id=self.plain.stable_category_id,
+            label=self.plain.label,
+            vehicle_related=True,
+        )
+        revised = DeficiencyCategory.objects.get(
+            stable_category_id=self.plain.stable_category_id, revision=2
+        )
+        self.assertTrue(revised.vehicle_related)
+        self.assertFalse(DeficiencyCategory.objects.get(pk=self.plain.pk).vehicle_related)
+        audit = next(
+            event
+            for event in AuditEvent.objects.filter(action=configuration.CATEGORY_COMMAND)
+            if event.new_snapshot["values"]["revision_id"] == str(revised.pk)
+        )
+        self.assertFalse(audit.prior_snapshot["values"]["vehicle_related"])
+        self.assertTrue(audit.new_snapshot["values"]["vehicle_related"])
+        self.assertEqual(result.body["revision"], 2)
+        with self.assertRaises(CommandDenied):
+            self.category_change(
+                category_id=self.plain.stable_category_id,
+                label=self.plain.label,
+                vehicle_related=False,
+                actor=self.supervisor,
+            )
 
     def severity_change(self, *, actor=None, **values):
         return configuration.configure_severity(
@@ -67,6 +96,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             category_id=self.stock.stable_category_id,
             label="Other supplies",
             supply_related=False,
+            vehicle_related=False,
         )
         revised = DeficiencyCategory.objects.get(
             stable_category_id=self.stock.stable_category_id, revision=2
@@ -109,6 +139,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
                     category_id=row.stable_category_id,
                     label=row.label,
                     supply_related=row.supply_related,
+                    vehicle_related=row.vehicle_related,
                     active=False,
                 )
         with self.assertRaises(DeficiencyError) as caught:
@@ -116,6 +147,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
                 category_id=self.stock.stable_category_id,
                 label=self.stock.label,
                 supply_related=self.stock.supply_related,
+                vehicle_related=self.stock.vehicle_related,
                 active=False,
             )
         self.assertEqual(caught.exception.code, "LAST_ACTIVE_CATEGORY")
@@ -124,12 +156,14 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             category_id=self.stock.stable_category_id,
             label=self.stock.label,
             supply_related=self.stock.supply_related,
+            vehicle_related=self.stock.vehicle_related,
             active=False,
         )
         self.category_change(
             category_id=self.stock.stable_category_id,
             label=self.stock.label,
             supply_related=self.stock.supply_related,
+            vehicle_related=self.stock.vehicle_related,
             active=True,
         )
         revisions = list(
@@ -147,6 +181,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             category_id=self.plain.stable_category_id,
             label=self.plain.label,
             supply_related=self.plain.supply_related,
+            vehicle_related=self.plain.vehicle_related,
             active=False,
         )
         editor = SimpleNamespace(connection=connection)
@@ -215,6 +250,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             category_id=created.body["stable_category_id"],
             label="New category",
             supply_related=False,
+            vehicle_related=False,
             active=False,
         )
         view = configuration.configuration_history(str(self.org.pk))
@@ -238,6 +274,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             category_id=self.plain.stable_category_id,
             label=self.plain.label,
             supply_related=False,
+            vehicle_related=False,
             active=False,
         )
         options = report_options(str(self.org.pk), timezone.now())
@@ -264,6 +301,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
                 category_id=self.plain.stable_category_id,
                 label=self.plain.label,
                 supply_related=self.plain.supply_related,
+                vehicle_related=self.plain.vehicle_related,
                 active=False,
             ),
         ]
@@ -361,6 +399,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
                     category_id=category.stable_category_id,
                     label=category.label,
                     supply_related=category.supply_related,
+                    vehicle_related=category.vehicle_related,
                     active=False,
                 )
             except Exception as error:
@@ -385,6 +424,7 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             "category_id": None,
             "label": "Replay category",
             "supply_related": False,
+            "vehicle_related": False,
             "active": True,
             **context,
         }
@@ -428,6 +468,7 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
             category_id=None,
             label="API category",
             supply_related=False,
+            vehicle_related=False,
             active=True,
             **self.context(self.admin),
         )
@@ -435,6 +476,7 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
             category_id=created.body["stable_category_id"],
             label="API category",
             supply_related=False,
+            vehicle_related=False,
             active=False,
             **self.context(self.admin),
         )
@@ -484,6 +526,7 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
             "operation_id": str(uuid4()),
             "label": "API category",
             "supply_related": False,
+            "vehicle_related": False,
             "active": True,
         }
         first = self.request(
@@ -557,6 +600,7 @@ class DeficiencyConfigurationApiTests(DeficiencyCase):
                 "operation_id": str(uuid4()),
                 "label": "API category",
                 "supply_related": False,
+                "vehicle_related": False,
                 "active": True,
                 "unexpected": True,
             },

@@ -377,6 +377,7 @@ class NavigationTests(ShellTestCase):
             "CREW": ["Contact CheckYour"],
             "SUPERVISOR": ["Administration", "Contact CheckYour"],
             "SUPPLY_OFFICER": ["Administration", "Contact CheckYour"],
+            "VEHICLE_OFFICER": ["Contact CheckYour"],
             "ADMINISTRATOR": ["Administration", "Contact CheckYour"],
         }
         for index, (role, more) in enumerate(cases.items()):

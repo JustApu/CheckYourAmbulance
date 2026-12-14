@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source": "SPEC.md §3.3 (version 1.2.0); session permission rows PERM-29 to PERM-31 added by amendment 1.9.0; kit-assignment row PERM-32 added by amendment 1.10.0; PERM-35 is issue 82 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/82) Part A policy; PERM-36 added by amendment 1.17.0 (issue 149 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/149)); PERM-37 proposed by amendment 1.18.0 (issue 153 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/153)); PERM-39 SPEC 1.21.0 (issue 158 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/158)); PERM-40 SPEC 1.32.0 and 1.33.0 (issue #131 (https://github.com/JustApu/CheckYourAmbulance/issues/131)); PERM-41 SPEC 1.34.0 (issue #129 (https://github.com/JustApu/CheckYourAmbulance/issues/129)); PERM-42 and PERM-43 SPEC 1.34.0 (issue #129 (https://github.com/JustApu/CheckYourAmbulance/issues/129)); PERM-56 to PERM-59 SPEC 8.0.0 (issue #9 (https://github.com/JustApu/CheckYourAmbulance/issues/9)); PERM-62 SPEC 15.4.0 (issue #203 (https://github.com/JustApu/CheckYourAmbulance/issues/203))",
+  "source": "SPEC.md §3.3 (version 1.2.0); session permission rows PERM-29 to PERM-31 added by amendment 1.9.0; kit-assignment row PERM-32 added by amendment 1.10.0; PERM-35 is issue 82 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/82) Part A policy; PERM-36 added by amendment 1.17.0 (issue 149 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/149)); PERM-37 proposed by amendment 1.18.0 (issue 153 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/153)); PERM-39 SPEC 1.21.0 (issue 158 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/158)); PERM-40 SPEC 1.32.0 and 1.33.0 (issue #131 (https://github.com/JustApu/CheckYourAmbulance/issues/131)); PERM-41 SPEC 1.34.0 (issue #129 (https://github.com/JustApu/CheckYourAmbulance/issues/129)); PERM-42 and PERM-43 SPEC 1.34.0 (issue #129 (https://github.com/JustApu/CheckYourAmbulance/issues/129)); PERM-56 to PERM-59 SPEC 8.0.0 (issue #9 (https://github.com/JustApu/CheckYourAmbulance/issues/9)); PERM-62 SPEC 15.4.0 (issue #203 (https://github.com/JustApu/CheckYourAmbulance/issues/203)); the Vehicle Officer cases added by SPEC 15.6.0 (issue #535 (https://github.com/JustApu/CheckYourAmbulance/issues/535))",
   "synthetic": true,
   "tests": [
     {
@@ -40,6 +40,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-01",
       "actor_role": "Supply Officer",
+      "action": "record_check",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-01-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-01",
+      "actor_role": "Vehicle Officer",
       "action": "record_check",
       "mode": "allow",
       "tests": [
@@ -134,6 +150,28 @@
       ]
     },
     {
+      "id": "AUTH-PERM-02-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-02",
+      "actor_role": "Vehicle Officer",
+      "action": "correct_check",
+      "mode": "own_only",
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow_if_other_preconditions_met",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-02-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-02",
@@ -192,6 +230,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-03",
       "actor_role": "Supply Officer",
+      "action": "record_independent_check",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-03-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-03",
+      "actor_role": "Vehicle Officer",
       "action": "record_independent_check",
       "mode": "allow",
       "tests": [
@@ -268,6 +322,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-04-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-04",
+      "actor_role": "Vehicle Officer",
+      "action": "invalidate_others_check",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-04-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-04",
@@ -332,6 +402,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-05-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-05",
+      "actor_role": "Vehicle Officer",
+      "action": "create_deficiency",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-05-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-05",
@@ -384,6 +470,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-06",
       "actor_role": "Supply Officer",
+      "action": "link_unlink_deficiencies",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-06-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-06",
+      "actor_role": "Vehicle Officer",
       "action": "link_unlink_deficiencies",
       "mode": "allow",
       "tests": [
@@ -466,6 +568,28 @@
       ]
     },
     {
+      "id": "AUTH-PERM-07-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-07",
+      "actor_role": "Vehicle Officer",
+      "action": "assign_deficiency_deadline",
+      "mode": "vehicle_only",
+      "tests": [
+        {
+          "context": "vehicle_deficiency",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "non_vehicle_deficiency",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-07-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-07",
@@ -536,6 +660,28 @@
       ]
     },
     {
+      "id": "AUTH-PERM-08-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-08",
+      "actor_role": "Vehicle Officer",
+      "action": "update_external_dependency",
+      "mode": "vehicle_only",
+      "tests": [
+        {
+          "context": "vehicle_deficiency",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "non_vehicle_deficiency",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-08-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-08",
@@ -588,6 +734,28 @@
       "criterion": "AC-24",
       "permission_row": "PERM-09",
       "actor_role": "Supply Officer",
+      "action": "request_extension",
+      "mode": "assigned_only",
+      "tests": [
+        {
+          "context": "actor_is_assignee",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_assignee",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-09-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-09",
+      "actor_role": "Vehicle Officer",
       "action": "request_extension",
       "mode": "assigned_only",
       "tests": [
@@ -670,6 +838,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-10-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-10",
+      "actor_role": "Vehicle Officer",
+      "action": "decide_extension",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-10-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-10",
@@ -722,6 +906,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-11",
       "actor_role": "Supply Officer",
+      "action": "expand_verification",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-11-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-11",
+      "actor_role": "Vehicle Officer",
       "action": "expand_verification",
       "mode": "deny",
       "tests": [
@@ -798,6 +998,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-12-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-12",
+      "actor_role": "Vehicle Officer",
+      "action": "acknowledge_escalation",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-12-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-12",
@@ -862,6 +1078,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-13-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-13",
+      "actor_role": "Vehicle Officer",
+      "action": "complete_unable_inspect",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-13-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-13",
@@ -914,6 +1146,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-14",
       "actor_role": "Supply Officer",
+      "action": "suspend_routine_checks",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-14-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-14",
+      "actor_role": "Vehicle Officer",
       "action": "suspend_routine_checks",
       "mode": "deny",
       "tests": [
@@ -1008,6 +1256,28 @@
       ]
     },
     {
+      "id": "AUTH-PERM-15-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-15",
+      "actor_role": "Vehicle Officer",
+      "action": "close_deficiency_by_verification",
+      "mode": "automatic",
+      "tests": [
+        {
+          "context": "manual_close_request",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        },
+        {
+          "context": "verified_all_required",
+          "expected": "system_only",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-15-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-15",
@@ -1066,6 +1336,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-16",
       "actor_role": "Supply Officer",
+      "action": "explicit_deficiency_close",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-16-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-16",
+      "actor_role": "Vehicle Officer",
       "action": "explicit_deficiency_close",
       "mode": "deny",
       "tests": [
@@ -1160,6 +1446,28 @@
       ]
     },
     {
+      "id": "AUTH-PERM-17-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-17",
+      "actor_role": "Vehicle Officer",
+      "action": "reported_in_error_by_correction",
+      "mode": "author_only",
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow_if_other_preconditions_met",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-17-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-17",
@@ -1236,6 +1544,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-18-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-18",
+      "actor_role": "Vehicle Officer",
+      "action": "set_vehicle_status",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-18-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-18",
@@ -1288,6 +1612,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-19",
       "actor_role": "Supply Officer",
+      "action": "draft_edit_template",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-19-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-19",
+      "actor_role": "Vehicle Officer",
       "action": "draft_edit_template",
       "mode": "deny",
       "tests": [
@@ -1364,6 +1704,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-20-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-20",
+      "actor_role": "Vehicle Officer",
+      "action": "publish_template",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-20-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-20",
@@ -1416,6 +1772,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-21",
       "actor_role": "Supply Officer",
+      "action": "approve_stock_deviation",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-21-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-21",
+      "actor_role": "Vehicle Officer",
       "action": "approve_stock_deviation",
       "mode": "deny",
       "tests": [
@@ -1492,6 +1864,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-22-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-22",
+      "actor_role": "Vehicle Officer",
+      "action": "approve_early_deviation_termination",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-22-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-22",
@@ -1544,6 +1932,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-23",
       "actor_role": "Supply Officer",
+      "action": "manage_users_roles",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-23-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-23",
+      "actor_role": "Vehicle Officer",
       "action": "manage_users_roles",
       "mode": "deny",
       "tests": [
@@ -1626,6 +2030,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-24-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-24",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_inventory_catalog_orders",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-24-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-24",
@@ -1690,6 +2110,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-25-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-25",
+      "actor_role": "Vehicle Officer",
+      "action": "configure_schedules_thresholds_notifications",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-25-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-25",
@@ -1742,6 +2178,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-26",
       "actor_role": "Supply Officer",
+      "action": "export_saved_filters",
+      "mode": "role_controlled",
+      "tests": [
+        {
+          "context": "policy_scoped",
+          "expected": "evaluate_explicit_policy_or_deny",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-26-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-26",
+      "actor_role": "Vehicle Officer",
       "action": "export_saved_filters",
       "mode": "role_controlled",
       "tests": [
@@ -1854,6 +2306,34 @@
       ]
     },
     {
+      "id": "AUTH-PERM-27-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-27",
+      "actor_role": "Vehicle Officer",
+      "action": "verify_break_reseal_kit_seal",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "verify_intact_seal",
+          "expected": "allow_if_other_preconditions_met",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "break_with_reason",
+          "expected": "allow_if_other_preconditions_met",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "reseal_after_full_inspection",
+          "expected": "allow_if_other_preconditions_met",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-27-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-27",
@@ -1930,6 +2410,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-28-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-28",
+      "actor_role": "Vehicle Officer",
+      "action": "request_kit_audit",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-28-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-28",
@@ -1982,6 +2478,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-29",
       "actor_role": "Supply Officer",
+      "action": "open_join_inspection_session",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-29-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-29",
+      "actor_role": "Vehicle Officer",
       "action": "open_join_inspection_session",
       "mode": "allow",
       "tests": [
@@ -2058,6 +2570,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-30-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-30",
+      "actor_role": "Vehicle Officer",
+      "action": "rejoin_inspection_session",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-30-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-30",
@@ -2110,6 +2638,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-31",
       "actor_role": "Supply Officer",
+      "action": "end_inspection_session",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-31-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-31",
+      "actor_role": "Vehicle Officer",
       "action": "end_inspection_session",
       "mode": "allow",
       "tests": [
@@ -2186,6 +2730,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-32-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-32",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_kit_assignment",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-32-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-32",
@@ -2238,6 +2798,22 @@
       "criterion": "AC-24",
       "permission_row": "PERM-33",
       "actor_role": "Supply Officer",
+      "action": "configure_deficiency_categories_severities",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-33-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-33",
+      "actor_role": "Vehicle Officer",
       "action": "configure_deficiency_categories_severities",
       "mode": "deny",
       "tests": [
@@ -2314,6 +2890,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-34-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-34",
+      "actor_role": "Vehicle Officer",
+      "action": "regrade_deficiency_severity",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-34-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-34",
@@ -2336,7 +2928,14 @@
       "actor_role": "Crew",
       "action": "invalidate_unable_completion",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-35-SUPERVISOR",
@@ -2345,7 +2944,14 @@
       "actor_role": "Supervisor",
       "action": "invalidate_unable_completion",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-35-SUPPLY_OFFICER",
@@ -2354,7 +2960,30 @@
       "actor_role": "Supply Officer",
       "action": "invalidate_unable_completion",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-35-VEHICLE_OFFICER",
+      "criterion": "AC-29",
+      "permission_row": "PERM-35",
+      "actor_role": "Vehicle Officer",
+      "action": "invalidate_unable_completion",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-35-ADMINISTRATOR",
@@ -2363,7 +2992,14 @@
       "actor_role": "Administrator",
       "action": "invalidate_unable_completion",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-36-CREW",
@@ -2420,6 +3056,28 @@
       ]
     },
     {
+      "id": "AUTH-PERM-36-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-36",
+      "actor_role": "Vehicle Officer",
+      "action": "add_progress_note",
+      "mode": "vehicle_only",
+      "tests": [
+        {
+          "context": "vehicle_deficiency",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "non_vehicle_deficiency",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-36-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-36",
@@ -2442,7 +3100,14 @@
       "actor_role": "Crew",
       "action": "record_deficiency_correction",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-37-SUPERVISOR",
@@ -2451,7 +3116,14 @@
       "actor_role": "Supervisor",
       "action": "record_deficiency_correction",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-37-SUPPLY_OFFICER",
@@ -2460,7 +3132,30 @@
       "actor_role": "Supply Officer",
       "action": "record_deficiency_correction",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-37-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-37",
+      "actor_role": "Vehicle Officer",
+      "action": "record_deficiency_correction",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-37-ADMINISTRATOR",
@@ -2469,7 +3164,14 @@
       "actor_role": "Administrator",
       "action": "record_deficiency_correction",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-38-CREW",
@@ -2478,7 +3180,14 @@
       "actor_role": "Crew",
       "action": "close_empty_scope_deficiency",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-38-SUPERVISOR",
@@ -2487,7 +3196,14 @@
       "actor_role": "Supervisor",
       "action": "close_empty_scope_deficiency",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-38-SUPPLY_OFFICER",
@@ -2496,7 +3212,30 @@
       "actor_role": "Supply Officer",
       "action": "close_empty_scope_deficiency",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-38-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-38",
+      "actor_role": "Vehicle Officer",
+      "action": "close_empty_scope_deficiency",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-38-ADMINISTRATOR",
@@ -2505,7 +3244,14 @@
       "actor_role": "Administrator",
       "action": "close_empty_scope_deficiency",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-39-CREW",
@@ -2556,6 +3302,22 @@
       ]
     },
     {
+      "id": "AUTH-PERM-39-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-39",
+      "actor_role": "Vehicle Officer",
+      "action": "request_ad_hoc_inspection",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
       "id": "AUTH-PERM-39-ADMINISTRATOR",
       "criterion": "AC-24",
       "permission_row": "PERM-39",
@@ -2578,7 +3340,14 @@
       "actor_role": "Crew",
       "action": "designate_sealable",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-40-SUPERVISOR",
@@ -2587,7 +3356,14 @@
       "actor_role": "Supervisor",
       "action": "designate_sealable",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-40-SUPPLY_OFFICER",
@@ -2596,7 +3372,30 @@
       "actor_role": "Supply Officer",
       "action": "designate_sealable",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-40-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-40",
+      "actor_role": "Vehicle Officer",
+      "action": "designate_sealable",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-40-ADMINISTRATOR",
@@ -2605,7 +3404,14 @@
       "actor_role": "Administrator",
       "action": "designate_sealable",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-41-CREW",
@@ -2614,7 +3420,14 @@
       "actor_role": "Crew",
       "action": "manage_kit_definitions",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-41-SUPERVISOR",
@@ -2623,7 +3436,14 @@
       "actor_role": "Supervisor",
       "action": "manage_kit_definitions",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-41-SUPPLY_OFFICER",
@@ -2632,7 +3452,30 @@
       "actor_role": "Supply Officer",
       "action": "manage_kit_definitions",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-41-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-41",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_kit_definitions",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-41-ADMINISTRATOR",
@@ -2641,7 +3484,14 @@
       "actor_role": "Administrator",
       "action": "manage_kit_definitions",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-42-CREW",
@@ -2650,7 +3500,14 @@
       "actor_role": "Crew",
       "action": "import_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-42-SUPERVISOR",
@@ -2659,7 +3516,14 @@
       "actor_role": "Supervisor",
       "action": "import_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-42-SUPPLY_OFFICER",
@@ -2668,7 +3532,30 @@
       "actor_role": "Supply Officer",
       "action": "import_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-42-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-42",
+      "actor_role": "Vehicle Officer",
+      "action": "import_configuration",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-42-ADMINISTRATOR",
@@ -2677,7 +3564,14 @@
       "actor_role": "Administrator",
       "action": "import_configuration",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-43-CREW",
@@ -2686,7 +3580,14 @@
       "actor_role": "Crew",
       "action": "export_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-43-SUPERVISOR",
@@ -2695,7 +3596,14 @@
       "actor_role": "Supervisor",
       "action": "export_configuration",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-43-SUPPLY_OFFICER",
@@ -2704,7 +3612,30 @@
       "actor_role": "Supply Officer",
       "action": "export_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-43-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-43",
+      "actor_role": "Vehicle Officer",
+      "action": "export_configuration",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-43-ADMINISTRATOR",
@@ -2713,7 +3644,14 @@
       "actor_role": "Administrator",
       "action": "export_configuration",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-45-CREW",
@@ -2722,7 +3660,14 @@
       "actor_role": "Crew",
       "action": "set_configuration_keys",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-45-SUPERVISOR",
@@ -2731,7 +3676,14 @@
       "actor_role": "Supervisor",
       "action": "set_configuration_keys",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-45-SUPPLY_OFFICER",
@@ -2740,7 +3692,30 @@
       "actor_role": "Supply Officer",
       "action": "set_configuration_keys",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-45-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-45",
+      "actor_role": "Vehicle Officer",
+      "action": "set_configuration_keys",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-45-ADMINISTRATOR",
@@ -2749,7 +3724,14 @@
       "actor_role": "Administrator",
       "action": "set_configuration_keys",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-46-CREW",
@@ -2758,7 +3740,14 @@
       "actor_role": "Crew",
       "action": "manage_vehicle_positions",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-46-SUPERVISOR",
@@ -2767,7 +3756,14 @@
       "actor_role": "Supervisor",
       "action": "manage_vehicle_positions",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-46-SUPPLY_OFFICER",
@@ -2776,7 +3772,30 @@
       "actor_role": "Supply Officer",
       "action": "manage_vehicle_positions",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-46-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-46",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_vehicle_positions",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-46-ADMINISTRATOR",
@@ -2785,7 +3804,14 @@
       "actor_role": "Administrator",
       "action": "manage_vehicle_positions",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-47-CREW",
@@ -2794,7 +3820,14 @@
       "actor_role": "Crew",
       "action": "manage_vehicles",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-47-SUPERVISOR",
@@ -2803,7 +3836,14 @@
       "actor_role": "Supervisor",
       "action": "manage_vehicles",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-47-SUPPLY_OFFICER",
@@ -2812,7 +3852,30 @@
       "actor_role": "Supply Officer",
       "action": "manage_vehicles",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-47-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-47",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_vehicles",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-47-ADMINISTRATOR",
@@ -2821,7 +3884,14 @@
       "actor_role": "Administrator",
       "action": "manage_vehicles",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-48-CREW",
@@ -2830,7 +3900,14 @@
       "actor_role": "Crew",
       "action": "duplicate_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-48-SUPERVISOR",
@@ -2839,7 +3916,14 @@
       "actor_role": "Supervisor",
       "action": "duplicate_configuration",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-48-SUPPLY_OFFICER",
@@ -2848,7 +3932,30 @@
       "actor_role": "Supply Officer",
       "action": "duplicate_configuration",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-48-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-48",
+      "actor_role": "Vehicle Officer",
+      "action": "duplicate_configuration",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-48-ADMINISTRATOR",
@@ -2857,7 +3964,14 @@
       "actor_role": "Administrator",
       "action": "duplicate_configuration",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-49-CREW",
@@ -2866,7 +3980,14 @@
       "actor_role": "Crew",
       "action": "bind_unbind_template",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-49-SUPERVISOR",
@@ -2875,7 +3996,14 @@
       "actor_role": "Supervisor",
       "action": "bind_unbind_template",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-49-SUPPLY_OFFICER",
@@ -2884,7 +4012,30 @@
       "actor_role": "Supply Officer",
       "action": "bind_unbind_template",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-49-VEHICLE_OFFICER",
+      "criterion": "AC-37",
+      "permission_row": "PERM-49",
+      "actor_role": "Vehicle Officer",
+      "action": "bind_unbind_template",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-49-ADMINISTRATOR",
@@ -2893,7 +4044,14 @@
       "actor_role": "Administrator",
       "action": "bind_unbind_template",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-50-CREW",
@@ -2902,7 +4060,20 @@
       "actor_role": "Crew",
       "action": "assign_own_vehicle",
       "mode": "own_only",
-      "tests": [{"context": "actor_is_author", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_not_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-50-SUPERVISOR",
@@ -2911,7 +4082,20 @@
       "actor_role": "Supervisor",
       "action": "assign_own_vehicle",
       "mode": "own_only",
-      "tests": [{"context": "actor_is_author", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_not_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-50-SUPPLY_OFFICER",
@@ -2920,7 +4104,42 @@
       "actor_role": "Supply Officer",
       "action": "assign_own_vehicle",
       "mode": "own_only",
-      "tests": [{"context": "actor_is_author", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_not_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-50-VEHICLE_OFFICER",
+      "criterion": "AC-39",
+      "permission_row": "PERM-50",
+      "actor_role": "Vehicle Officer",
+      "action": "assign_own_vehicle",
+      "mode": "own_only",
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-50-ADMINISTRATOR",
@@ -2929,7 +4148,20 @@
       "actor_role": "Administrator",
       "action": "assign_own_vehicle",
       "mode": "own_only",
-      "tests": [{"context": "actor_is_author", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_not_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_is_author",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-51-CREW",
@@ -2938,7 +4170,20 @@
       "actor_role": "Crew",
       "action": "correct_vehicle_crew",
       "mode": "on_vehicle_only",
-      "tests": [{"context": "actor_on_vehicle", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_not_on_vehicle", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_on_vehicle",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_not_on_vehicle",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-51-SUPERVISOR",
@@ -2947,7 +4192,20 @@
       "actor_role": "Supervisor",
       "action": "correct_vehicle_crew",
       "mode": "on_vehicle_only",
-      "tests": [{"context": "actor_on_vehicle", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_not_on_vehicle", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_on_vehicle",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_not_on_vehicle",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-51-SUPPLY_OFFICER",
@@ -2956,7 +4214,42 @@
       "actor_role": "Supply Officer",
       "action": "correct_vehicle_crew",
       "mode": "on_vehicle_only",
-      "tests": [{"context": "actor_on_vehicle", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_not_on_vehicle", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_on_vehicle",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_not_on_vehicle",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-51-VEHICLE_OFFICER",
+      "criterion": "AC-39",
+      "permission_row": "PERM-51",
+      "actor_role": "Vehicle Officer",
+      "action": "correct_vehicle_crew",
+      "mode": "on_vehicle_only",
+      "tests": [
+        {
+          "context": "actor_on_vehicle",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_not_on_vehicle",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-51-ADMINISTRATOR",
@@ -2965,7 +4258,20 @@
       "actor_role": "Administrator",
       "action": "correct_vehicle_crew",
       "mode": "on_vehicle_only",
-      "tests": [{"context": "actor_on_vehicle", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_not_on_vehicle", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_on_vehicle",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_not_on_vehicle",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-52-CREW",
@@ -2974,7 +4280,14 @@
       "actor_role": "Crew",
       "action": "manage_vehicle_assignments",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-52-SUPERVISOR",
@@ -2983,7 +4296,14 @@
       "actor_role": "Supervisor",
       "action": "manage_vehicle_assignments",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-52-SUPPLY_OFFICER",
@@ -2992,7 +4312,30 @@
       "actor_role": "Supply Officer",
       "action": "manage_vehicle_assignments",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-52-VEHICLE_OFFICER",
+      "criterion": "AC-39",
+      "permission_row": "PERM-52",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_vehicle_assignments",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-52-ADMINISTRATOR",
@@ -3001,7 +4344,14 @@
       "actor_role": "Administrator",
       "action": "manage_vehicle_assignments",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-53-CREW",
@@ -3010,7 +4360,14 @@
       "actor_role": "Crew",
       "action": "view_vehicle_assignment_history",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-53-SUPERVISOR",
@@ -3019,7 +4376,14 @@
       "actor_role": "Supervisor",
       "action": "view_vehicle_assignment_history",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-53-SUPPLY_OFFICER",
@@ -3028,7 +4392,30 @@
       "actor_role": "Supply Officer",
       "action": "view_vehicle_assignment_history",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-53-VEHICLE_OFFICER",
+      "criterion": "AC-39",
+      "permission_row": "PERM-53",
+      "actor_role": "Vehicle Officer",
+      "action": "view_vehicle_assignment_history",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-53-ADMINISTRATOR",
@@ -3037,7 +4424,14 @@
       "actor_role": "Administrator",
       "action": "view_vehicle_assignment_history",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-54-CREW",
@@ -3046,7 +4440,14 @@
       "actor_role": "Crew",
       "action": "view_current_crew",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-54-SUPERVISOR",
@@ -3055,7 +4456,14 @@
       "actor_role": "Supervisor",
       "action": "view_current_crew",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-54-SUPPLY_OFFICER",
@@ -3064,7 +4472,30 @@
       "actor_role": "Supply Officer",
       "action": "view_current_crew",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-54-VEHICLE_OFFICER",
+      "criterion": "AC-39",
+      "permission_row": "PERM-54",
+      "actor_role": "Vehicle Officer",
+      "action": "view_current_crew",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-54-ADMINISTRATOR",
@@ -3073,7 +4504,14 @@
       "actor_role": "Administrator",
       "action": "view_current_crew",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-55-CREW",
@@ -3082,7 +4520,14 @@
       "actor_role": "Crew",
       "action": "set_inspection_resume_limit",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-55-SUPERVISOR",
@@ -3091,7 +4536,14 @@
       "actor_role": "Supervisor",
       "action": "set_inspection_resume_limit",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-55-SUPPLY_OFFICER",
@@ -3100,7 +4552,30 @@
       "actor_role": "Supply Officer",
       "action": "set_inspection_resume_limit",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-55-VEHICLE_OFFICER",
+      "criterion": "AC-41",
+      "permission_row": "PERM-55",
+      "actor_role": "Vehicle Officer",
+      "action": "set_inspection_resume_limit",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-55-ADMINISTRATOR",
@@ -3109,7 +4584,14 @@
       "actor_role": "Administrator",
       "action": "set_inspection_resume_limit",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-56-CREW",
@@ -3118,7 +4600,14 @@
       "actor_role": "Crew",
       "action": "enter_own_paper_record",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-56-SUPERVISOR",
@@ -3127,7 +4616,14 @@
       "actor_role": "Supervisor",
       "action": "enter_own_paper_record",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-56-SUPPLY_OFFICER",
@@ -3136,7 +4632,30 @@
       "actor_role": "Supply Officer",
       "action": "enter_own_paper_record",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-56-VEHICLE_OFFICER",
+      "criterion": "AC-43",
+      "permission_row": "PERM-56",
+      "actor_role": "Vehicle Officer",
+      "action": "enter_own_paper_record",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-56-ADMINISTRATOR",
@@ -3145,7 +4664,14 @@
       "actor_role": "Administrator",
       "action": "enter_own_paper_record",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-57-CREW",
@@ -3154,7 +4680,14 @@
       "actor_role": "Crew",
       "action": "enter_paper_record_for_others",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-57-SUPERVISOR",
@@ -3163,7 +4696,14 @@
       "actor_role": "Supervisor",
       "action": "enter_paper_record_for_others",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-57-SUPPLY_OFFICER",
@@ -3172,7 +4712,30 @@
       "actor_role": "Supply Officer",
       "action": "enter_paper_record_for_others",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-57-VEHICLE_OFFICER",
+      "criterion": "AC-43",
+      "permission_row": "PERM-57",
+      "actor_role": "Vehicle Officer",
+      "action": "enter_paper_record_for_others",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-57-ADMINISTRATOR",
@@ -3181,7 +4744,14 @@
       "actor_role": "Administrator",
       "action": "enter_paper_record_for_others",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-58-CREW",
@@ -3190,7 +4760,14 @@
       "actor_role": "Crew",
       "action": "invalidate_paper_entry_batch",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-58-SUPERVISOR",
@@ -3199,7 +4776,20 @@
       "actor_role": "Supervisor",
       "action": "invalidate_paper_entry_batch",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-58-SUPPLY_OFFICER",
@@ -3208,7 +4798,30 @@
       "actor_role": "Supply Officer",
       "action": "invalidate_paper_entry_batch",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-58-VEHICLE_OFFICER",
+      "criterion": "AC-43",
+      "permission_row": "PERM-58",
+      "actor_role": "Vehicle Officer",
+      "action": "invalidate_paper_entry_batch",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-58-ADMINISTRATOR",
@@ -3217,7 +4830,20 @@
       "actor_role": "Administrator",
       "action": "invalidate_paper_entry_batch",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-59-CREW",
@@ -3226,7 +4852,14 @@
       "actor_role": "Crew",
       "action": "invalidate_mistaken_normal_paper_check",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-59-SUPERVISOR",
@@ -3235,7 +4868,20 @@
       "actor_role": "Supervisor",
       "action": "invalidate_mistaken_normal_paper_check",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-59-SUPPLY_OFFICER",
@@ -3244,7 +4890,30 @@
       "actor_role": "Supply Officer",
       "action": "invalidate_mistaken_normal_paper_check",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-59-VEHICLE_OFFICER",
+      "criterion": "AC-43",
+      "permission_row": "PERM-59",
+      "actor_role": "Vehicle Officer",
+      "action": "invalidate_mistaken_normal_paper_check",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-59-ADMINISTRATOR",
@@ -3253,7 +4922,20 @@
       "actor_role": "Administrator",
       "action": "invalidate_mistaken_normal_paper_check",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_author", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_author",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-60-CREW",
@@ -3262,7 +4944,14 @@
       "actor_role": "Crew",
       "action": "create_import_user_accounts",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-60-SUPERVISOR",
@@ -3271,7 +4960,14 @@
       "actor_role": "Supervisor",
       "action": "create_import_user_accounts",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-60-SUPPLY_OFFICER",
@@ -3280,7 +4976,30 @@
       "actor_role": "Supply Officer",
       "action": "create_import_user_accounts",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-60-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-60",
+      "actor_role": "Vehicle Officer",
+      "action": "create_import_user_accounts",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-60-ADMINISTRATOR",
@@ -3289,7 +5008,14 @@
       "actor_role": "Administrator",
       "action": "create_import_user_accounts",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-61-CREW",
@@ -3298,7 +5024,14 @@
       "actor_role": "Crew",
       "action": "set_auto_enrollment",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-61-SUPERVISOR",
@@ -3307,7 +5040,14 @@
       "actor_role": "Supervisor",
       "action": "set_auto_enrollment",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-61-SUPPLY_OFFICER",
@@ -3316,7 +5056,30 @@
       "actor_role": "Supply Officer",
       "action": "set_auto_enrollment",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-61-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-61",
+      "actor_role": "Vehicle Officer",
+      "action": "set_auto_enrollment",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-61-ADMINISTRATOR",
@@ -3325,7 +5088,14 @@
       "actor_role": "Administrator",
       "action": "set_auto_enrollment",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-62-CREW",
@@ -3334,7 +5104,14 @@
       "actor_role": "Crew",
       "action": "manage_item_alternate_names",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-62-SUPERVISOR",
@@ -3343,7 +5120,14 @@
       "actor_role": "Supervisor",
       "action": "manage_item_alternate_names",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-62-SUPPLY_OFFICER",
@@ -3352,7 +5136,30 @@
       "actor_role": "Supply Officer",
       "action": "manage_item_alternate_names",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-62-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-62",
+      "actor_role": "Vehicle Officer",
+      "action": "manage_item_alternate_names",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-62-ADMINISTRATOR",
@@ -3361,7 +5168,14 @@
       "actor_role": "Administrator",
       "action": "manage_item_alternate_names",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-63-CREW",
@@ -3370,7 +5184,14 @@
       "actor_role": "Crew",
       "action": "add_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-63-SUPERVISOR",
@@ -3379,7 +5200,14 @@
       "actor_role": "Supervisor",
       "action": "add_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-63-SUPPLY_OFFICER",
@@ -3388,7 +5216,30 @@
       "actor_role": "Supply Officer",
       "action": "add_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-63-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-63",
+      "actor_role": "Vehicle Officer",
+      "action": "add_deficiency_photo",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-63-ADMINISTRATOR",
@@ -3397,7 +5248,14 @@
       "actor_role": "Administrator",
       "action": "add_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-64-CREW",
@@ -3406,7 +5264,20 @@
       "actor_role": "Crew",
       "action": "remove_deficiency_photo",
       "mode": "own_only",
-      "tests": [{"context": "actor_is_uploader", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_not_uploader", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_is_uploader",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_uploader",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-64-SUPERVISOR",
@@ -3415,7 +5286,14 @@
       "actor_role": "Supervisor",
       "action": "remove_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-64-SUPPLY_OFFICER",
@@ -3424,7 +5302,42 @@
       "actor_role": "Supply Officer",
       "action": "remove_deficiency_photo",
       "mode": "own_only",
-      "tests": [{"context": "actor_is_uploader", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}, {"context": "actor_is_not_uploader", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "actor_is_uploader",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_uploader",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-64-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-64",
+      "actor_role": "Vehicle Officer",
+      "action": "remove_deficiency_photo",
+      "mode": "own_only",
+      "tests": [
+        {
+          "context": "actor_is_uploader",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        },
+        {
+          "context": "actor_is_not_uploader",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-64-ADMINISTRATOR",
@@ -3433,7 +5346,14 @@
       "actor_role": "Administrator",
       "action": "remove_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-65-CREW",
@@ -3442,7 +5362,14 @@
       "actor_role": "Crew",
       "action": "purge_deficiency_photo",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-65-SUPERVISOR",
@@ -3451,7 +5378,14 @@
       "actor_role": "Supervisor",
       "action": "purge_deficiency_photo",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-65-SUPPLY_OFFICER",
@@ -3460,7 +5394,30 @@
       "actor_role": "Supply Officer",
       "action": "purge_deficiency_photo",
       "mode": "deny",
-      "tests": [{"context": "default", "expected": "deny", "denied_action_audited": true, "business_mutation": "none"}]
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-65-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-65",
+      "actor_role": "Vehicle Officer",
+      "action": "purge_deficiency_photo",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
     },
     {
       "id": "AUTH-PERM-65-ADMINISTRATOR",
@@ -3469,7 +5426,14 @@
       "actor_role": "Administrator",
       "action": "purge_deficiency_photo",
       "mode": "allow",
-      "tests": [{"context": "authorized", "expected": "allow", "denied_action_audited": false, "business_mutation": "conditional"}]
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     }
   ]
 }

@@ -14,91 +14,104 @@ class Role(StrEnum):
     CREW = "CREW"
     SUPERVISOR = "SUPERVISOR"
     SUPPLY_OFFICER = "SUPPLY_OFFICER"
+    VEHICLE_OFFICER = "VEHICLE_OFFICER"
     ADMINISTRATOR = "ADMINISTRATOR"
     # Legacy compatibility alias; retained for historical evidence and reading existing grants.
     EMT = "EMT"
 
 
-ROLE_ORDER = (Role.CREW, Role.SUPERVISOR, Role.SUPPLY_OFFICER, Role.ADMINISTRATOR)
+ROLE_ORDER = (
+    Role.CREW,
+    Role.SUPERVISOR,
+    Role.SUPPLY_OFFICER,
+    Role.VEHICLE_OFFICER,
+    Role.ADMINISTRATOR,
+)
 
 # Column order is ROLE_ORDER; these are production policy, not test fixtures.
 # The fixture comparison test detects drift from every approved matrix cell.
 POLICY = MappingProxyType(
     {
-        "record_check": ("allow", "allow", "allow", "allow"),
-        "open_join_inspection_session": ("allow", "allow", "allow", "allow"),
-        "rejoin_inspection_session": ("allow", "allow", "allow", "allow"),
-        "end_inspection_session": ("allow", "allow", "allow", "allow"),
+        "record_check": ("allow",) * 5,
+        "open_join_inspection_session": ("allow",) * 5,
+        "rejoin_inspection_session": ("allow",) * 5,
+        "end_inspection_session": ("allow",) * 5,
         # SPEC 6.3 SES-8 (amendment 6.0.0): the organization's inspection resume limit.
-        "set_inspection_resume_limit": ("deny", "deny", "deny", "allow"),
-        "correct_check": ("own_only", "own_only", "own_only", "own_only"),
-        "record_independent_check": ("allow", "allow", "allow", "allow"),
-        "invalidate_others_check": ("deny", "deny", "deny", "other_only"),
+        "set_inspection_resume_limit": ("deny", "deny", "deny", "deny", "allow"),
+        "correct_check": ("own_only",) * 5,
+        "record_independent_check": ("allow",) * 5,
+        "invalidate_others_check": ("deny", "deny", "deny", "deny", "other_only"),
         # SPEC 8.0.0 3.3, LATE-3 (issue #9): paper entry. A Crew member enters their own paper
         # records; a Supervisor or Administrator may attribute them to any user, themself included.
-        "enter_own_paper_record": ("allow", "deny", "deny", "deny"),
-        "enter_paper_record_for_others": ("deny", "allow", "deny", "allow"),
+        "enter_own_paper_record": ("allow", "deny", "deny", "deny", "deny"),
+        "enter_paper_record_for_others": ("deny", "allow", "deny", "deny", "allow"),
         # SPEC 8.0.0 INV-8, LATE-6: never a batch or record the actor entered (other_only).
-        "invalidate_paper_entry_batch": ("deny", "other_only", "deny", "other_only"),
-        "invalidate_mistaken_normal_paper_check": ("deny", "other_only", "deny", "other_only"),
-        "create_deficiency": ("allow", "allow", "allow", "allow"),
-        # SPEC 15.4.0 PHO-5/7: any role may add while the deficiency is open;
-        # Crew and Supply Officer may remove only their own photo.
-        "add_deficiency_photo": ("allow", "allow", "allow", "allow"),
-        "remove_deficiency_photo": ("own_only", "allow", "own_only", "allow"),
-        "purge_deficiency_photo": ("deny", "deny", "deny", "allow"),
-        "link_unlink_deficiencies": ("allow", "allow", "allow", "allow"),
-        "assign_deficiency_deadline": ("deny", "allow", "supply_only", "allow"),
-        "update_external_dependency": ("allow", "allow", "supply_only", "allow"),
-        "add_progress_note": ("allow", "allow", "supply_only", "allow"),
-        "request_extension": ("allow", "allow", "assigned_only", "allow"),
-        "decide_extension": ("deny", "allow", "deny", "allow"),
-        "expand_verification": ("deny", "allow", "deny", "allow"),
-        "acknowledge_escalation": ("deny", "allow", "deny", "allow"),
-        "complete_unable_inspect": ("deny", "allow", "deny", "allow"),
-        "invalidate_unable_completion": ("deny", "deny", "deny", "allow"),
-        "suspend_routine_checks": ("deny", "allow", "deny", "allow"),
-        "close_deficiency_by_verification": ("automatic",) * 4,
-        "explicit_deficiency_close": ("deny", "deny", "deny", "allow"),
-        "close_empty_scope_deficiency": ("deny", "allow", "deny", "allow"),
-        "reported_in_error_by_correction": ("author_only",) * 4,
-        "request_ad_hoc_inspection": ("deny", "allow", "deny", "allow"),
-        "set_vehicle_status": ("request_only", "allow", "deny", "allow"),
-        "draft_edit_template": ("deny", "allow", "deny", "allow"),
-        "publish_template": ("deny", "allow", "deny", "allow"),
-        "approve_stock_deviation": ("deny", "allow", "deny", "allow"),
-        "approve_early_deviation_termination": ("deny", "allow", "deny", "allow"),
-        "manage_users_roles": ("deny", "deny", "deny", "allow"),
+        "invalidate_paper_entry_batch": ("deny", "other_only", "deny", "deny", "other_only"),
+        "invalidate_mistaken_normal_paper_check": (
+            "deny",
+            "other_only",
+            "deny",
+            "deny",
+            "other_only",
+        ),
+        "create_deficiency": ("allow",) * 5,
+        # SPEC 15.4.0 PHO-5/7 and 15.6.0 §3.3: any role may add while the deficiency is open;
+        # Crew, Supply Officer and Vehicle Officer may remove only their own photo.
+        "add_deficiency_photo": ("allow",) * 5,
+        "remove_deficiency_photo": ("own_only", "allow", "own_only", "own_only", "allow"),
+        "purge_deficiency_photo": ("deny", "deny", "deny", "deny", "allow"),
+        "link_unlink_deficiencies": ("allow",) * 5,
+        "assign_deficiency_deadline": ("deny", "allow", "supply_only", "vehicle_only", "allow"),
+        "update_external_dependency": ("allow", "allow", "supply_only", "vehicle_only", "allow"),
+        "add_progress_note": ("allow", "allow", "supply_only", "vehicle_only", "allow"),
+        "request_extension": ("allow", "allow", "assigned_only", "assigned_only", "allow"),
+        "decide_extension": ("deny", "allow", "deny", "deny", "allow"),
+        "expand_verification": ("deny", "allow", "deny", "deny", "allow"),
+        "acknowledge_escalation": ("deny", "allow", "deny", "deny", "allow"),
+        "complete_unable_inspect": ("deny", "allow", "deny", "deny", "allow"),
+        "invalidate_unable_completion": ("deny", "deny", "deny", "deny", "allow"),
+        "suspend_routine_checks": ("deny", "allow", "deny", "deny", "allow"),
+        "close_deficiency_by_verification": ("automatic",) * 5,
+        "explicit_deficiency_close": ("deny", "deny", "deny", "deny", "allow"),
+        "close_empty_scope_deficiency": ("deny", "allow", "deny", "deny", "allow"),
+        "reported_in_error_by_correction": ("author_only",) * 5,
+        "request_ad_hoc_inspection": ("deny", "allow", "deny", "deny", "allow"),
+        "set_vehicle_status": ("request_only", "allow", "deny", "allow", "allow"),
+        "draft_edit_template": ("deny", "allow", "deny", "deny", "allow"),
+        "publish_template": ("deny", "allow", "deny", "deny", "allow"),
+        "approve_stock_deviation": ("deny", "allow", "deny", "deny", "allow"),
+        "approve_early_deviation_termination": ("deny", "allow", "deny", "deny", "allow"),
+        "manage_users_roles": ("deny", "deny", "deny", "deny", "allow"),
         # SPEC 9.0.0 3.3, TEN-6 (issue #365): accounts on the agency's verified domains, and the
         # agency's auto-enrollment setting.
-        "create_import_user_accounts": ("deny", "deny", "deny", "allow"),
-        "set_auto_enrollment": ("deny", "deny", "deny", "allow"),
+        "create_import_user_accounts": ("deny", "deny", "deny", "deny", "allow"),
+        "set_auto_enrollment": ("deny", "deny", "deny", "deny", "allow"),
         # SPEC 15.4.0 §3.3, §4.9 LOC-3 (issue #203): an item's alternate names.
-        "manage_item_alternate_names": ("deny", "deny", "deny", "allow"),
-        "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "allow"),
-        "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "allow"),
-        "export_saved_filters": ("role_controlled",) * 4,
-        "verify_break_reseal_kit_seal": ("allow",) * 4,
-        "request_kit_audit": ("deny", "allow", "deny", "allow"),
-        "manage_kit_assignment": ("deny", "allow", "allow", "allow"),
-        "designate_sealable": ("deny", "allow", "deny", "allow"),
-        "manage_kit_definitions": ("deny", "allow", "deny", "allow"),
-        "import_configuration": ("deny", "deny", "deny", "allow"),
-        "export_configuration": ("deny", "allow", "deny", "allow"),
-        "set_configuration_keys": ("deny", "deny", "deny", "allow"),
-        "manage_vehicle_positions": ("deny", "allow", "deny", "allow"),
-        "manage_vehicles": ("deny", "allow", "deny", "allow"),
-        "bind_unbind_template": ("deny", "allow", "deny", "allow"),
-        "duplicate_configuration": ("deny", "allow", "deny", "allow"),
-        "configure_deficiency_categories_severities": ("deny", "deny", "deny", "allow"),
-        "regrade_deficiency_severity": ("deny", "allow", "deny", "allow"),
-        "record_deficiency_correction": ("allow", "allow", "allow", "allow"),
+        "manage_item_alternate_names": ("deny", "deny", "deny", "deny", "allow"),
+        "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "deny", "allow"),
+        "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "deny", "allow"),
+        "export_saved_filters": ("role_controlled",) * 5,
+        "verify_break_reseal_kit_seal": ("allow",) * 5,
+        "request_kit_audit": ("deny", "allow", "deny", "deny", "allow"),
+        "manage_kit_assignment": ("deny", "allow", "allow", "deny", "allow"),
+        "designate_sealable": ("deny", "allow", "deny", "deny", "allow"),
+        "manage_kit_definitions": ("deny", "allow", "deny", "deny", "allow"),
+        "import_configuration": ("deny", "deny", "deny", "deny", "allow"),
+        "export_configuration": ("deny", "allow", "deny", "deny", "allow"),
+        "set_configuration_keys": ("deny", "deny", "deny", "deny", "allow"),
+        "manage_vehicle_positions": ("deny", "allow", "deny", "deny", "allow"),
+        "manage_vehicles": ("deny", "allow", "deny", "deny", "allow"),
+        "bind_unbind_template": ("deny", "allow", "deny", "deny", "allow"),
+        "duplicate_configuration": ("deny", "allow", "deny", "deny", "allow"),
+        "configure_deficiency_categories_severities": ("deny", "deny", "deny", "deny", "allow"),
+        "regrade_deficiency_severity": ("deny", "allow", "deny", "deny", "allow"),
+        "record_deficiency_correction": ("allow",) * 5,
         # SPEC 15.4 ASG-2 (issue #202): yourself; the crew on a vehicle; anyone, by supervisors.
-        "assign_own_vehicle": ("own_only",) * 4,
-        "correct_vehicle_crew": ("on_vehicle_only",) * 4,
-        "manage_vehicle_assignments": ("deny", "allow", "deny", "allow"),
-        "view_current_crew": ("allow",) * 4,
-        "view_vehicle_assignment_history": ("deny", "allow", "deny", "allow"),
+        "assign_own_vehicle": ("own_only",) * 5,
+        "correct_vehicle_crew": ("on_vehicle_only",) * 5,
+        "manage_vehicle_assignments": ("deny", "allow", "deny", "deny", "allow"),
+        "view_current_crew": ("allow",) * 5,
+        "view_vehicle_assignment_history": ("deny", "allow", "deny", "deny", "allow"),
     }
 )
 
@@ -131,6 +144,8 @@ class ResourceContext:
     author_id: str | None = None
     assignee_id: str | None = None
     supply_related: bool = False
+    # SPEC 15.6.0 (issue #535): the deficiency's pinned category is vehicle-related.
+    vehicle_related: bool = False
     intent: str = "mutate"
     # True when the acting user is currently assigned to the target vehicle (ASG-2(b)).
     on_vehicle: bool = False
@@ -148,6 +163,8 @@ def _allows(mode, actor_id, context):
         return context.assignee_id is not None and context.assignee_id == actor_id
     if mode == "supply_only":
         return context.supply_related is True
+    if mode == "vehicle_only":
+        return context.vehicle_related is True
     if mode == "on_vehicle_only":
         return context.on_vehicle is True
     if mode == "request_only":

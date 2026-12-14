@@ -87,8 +87,8 @@ function run() {
   };
   const history = {
     history_truncated: false,
-    categories: [{category_id: "cat-1", label: "Equipment", supply_related: false, active: true, revision: 1}],
-    category_history: [{category_id: "cat-1", label: "Equipment", supply_related: false, active: true,
+    categories: [{category_id: "cat-1", label: "Equipment", supply_related: false, vehicle_related: false, active: true, revision: 1}],
+    category_history: [{category_id: "cat-1", label: "Equipment", supply_related: false, vehicle_related: false, active: true,
       revision: 1, effective_at: "2026-12-12T12:00:00+00:00", actor_display_name: "Synthetic Admin",
       actor_roles_at_time: ["ADMINISTRATOR"], operation_id: "operation-1"}],
     severities: [{code: "HIGH", label: "High", description: "Impairs a call", rank: 3, active: true, revision: 1}],
@@ -133,13 +133,16 @@ function run() {
 
   const create = page.nodes["configuration-category-create"];
   create.fields = {label: "Synthetic category"};
-  create.querySelector = (selector) => selector.includes("supply_related")
+  create.querySelector = (selector) => selector.includes("supply_related") || selector.includes("vehicle_related")
     ? {checked: true}
     : (selector.includes("active") ? {checked: true} : null);
   await create.listeners.submit({preventDefault() {}, currentTarget: create});
   const saved = JSON.parse(page.calls[1].options.body);
   assert.equal(page.calls[1].url, "/api/v1/deficiency-configuration/categories");
-  assert.deepEqual([saved.label, saved.supply_related, saved.active], ["Synthetic category", true, true]);
+  assert.deepEqual(
+    [saved.label, saved.supply_related, saved.vehicle_related, saved.active],
+    ["Synthetic category", true, true, true],
+  );
   assert.match(saved.operation_id, /^[0-9a-f-]{36}$/);
   assert.equal(page.calls[1].options.headers["X-CSRFToken"], "synthetic-csrf");
   await new Promise((resolve) => setImmediate(resolve));
@@ -182,10 +185,10 @@ function run() {
   // A row edit that retires a category: announced as "Retired", focus on the status, and a second
   // activation during the save sends nothing.
   const row = page.nodes["configuration-categories"].children[0].children[0];
-  const rowForm = row.children[3].children[0];
+  const rowForm = row.children[4].children[0];
   assert.equal(rowForm.dataset.active, "true");
   rowForm.fields = {label: "Equipment"};
-  rowForm.querySelector = (selector) => selector.includes("supply_related") ? {checked: false}
+  rowForm.querySelector = (selector) => selector.includes("supply_related") || selector.includes("vehicle_related") ? {checked: false}
     : (selector.includes("active") ? {checked: false} : null);
   rowForm.querySelectorAll = () => [];
   const retiredHistory = JSON.parse(JSON.stringify(page.history));

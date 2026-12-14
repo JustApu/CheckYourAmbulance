@@ -18,7 +18,9 @@ from cya.accounts.models import Organization, User
 from cya.core.models import AuditEvent, CommandReceipt
 from tools.command_identity import canonical_uuid, receipt_identity, worker_operation_id
 
-CANONICAL_ROLES = frozenset({"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"})
+CANONICAL_ROLES = frozenset(
+    {"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR"}
+)
 LEGACY_ROLES = frozenset({"EMT"})
 ROLES = CANONICAL_ROLES | LEGACY_ROLES
 OUTCOMES = frozenset({"SUCCEEDED", "DENIED", "FAILED", "OUTCOME_UNKNOWN"})

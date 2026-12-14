@@ -39,12 +39,12 @@ original result), and a success/failure audit. They take IDs and intent, never c
 
 | Function | Who | Effect |
 |---|---|---|
-| `set_vehicle_status` | Supervisor, Administrator | Appends an event; explanation required; refuses a no-op |
-| `request_status_change` | Any role the policy lets request (Crew, Supervisor, Administrator) | Appends a `REQUEST`; changes nothing else |
-| `decide_status_request` | Supervisor, Administrator | `APPROVE` appends the requested status as an event (restrictions for limited service), `DENY` needs an explanation |
+| `set_vehicle_status` | Supervisor, Vehicle Officer, Administrator | Appends an event; explanation required; refuses a no-op |
+| `request_status_change` | Any role the policy lets request (Crew, Supervisor, Vehicle Officer, Administrator) | Appends a `REQUEST`; changes nothing else |
+| `decide_status_request` | Supervisor, Vehicle Officer, Administrator | `APPROVE` appends the requested status as an event (restrictions for limited service), `DENY` needs an explanation |
 
 Authorization is the `set_vehicle_status` policy row: crew are `request_only`, supply officers
-denied. The vehicle row is locked `FOR UPDATE`, then the newest event is read with a locking
+denied, and Vehicle Officers may set status and decide requests (OPS-1, OPS-3; SPEC 15.6.0). The vehicle row is locked `FOR UPDATE`, then the newest event is read with a locking
 read, so concurrent writers on one vehicle get consecutive sequence numbers. Nothing reacts to
 deficiencies, checks or certifications (OPS-2, AC-19).
 
@@ -85,9 +85,9 @@ test records one and asserts exactly that.
 
 | Method and path | Who | Effect |
 |---|---|---|
-| `POST /api/v1/vehicles/{id}/status-changes` | Supervisor, Administrator | `set_vehicle_status`. Body: `operation_id`, `status`, `explanation`, optional `restrictions` (required for `LIMITED_SERVICE`, refused otherwise). |
-| `POST /api/v1/vehicles/{id}/status-requests` | Crew, Supervisor, Administrator | `request_status_change`. Body: `operation_id`, `requested_status`, `reason`. |
-| `POST /api/v1/status-requests/{id}/decisions` | Supervisor, Administrator | `decide_status_request`. Body: `operation_id`, `decision` (`APPROVE` or `DENY`), `explanation` (always required), optional `restrictions` when approving a Limited Service request. |
+| `POST /api/v1/vehicles/{id}/status-changes` | Supervisor, Vehicle Officer, Administrator | `set_vehicle_status`. Body: `operation_id`, `status`, `explanation`, optional `restrictions` (required for `LIMITED_SERVICE`, refused otherwise). |
+| `POST /api/v1/vehicles/{id}/status-requests` | Crew, Supervisor, Vehicle Officer, Administrator | `request_status_change`. Body: `operation_id`, `requested_status`, `reason`. |
+| `POST /api/v1/status-requests/{id}/decisions` | Supervisor, Vehicle Officer, Administrator | `decide_status_request`. Body: `operation_id`, `decision` (`APPROVE` or `DENY`), `explanation` (always required), optional `restrictions` when approving a Limited Service request. |
 | `GET /api/v1/vehicles/{id}/status` | any built-in role | `current` event (or `null`), `history` (newest 100, newest first, `history_truncated`) and the vehicle's `pending_requests`. |
 | `GET /api/v1/status-requests` | any built-in role | Undecided requests, oldest first (at most 200), optionally narrowed by `?vehicle_id=`. |
 
@@ -108,7 +108,7 @@ result and publishes nothing again.
 
 - `/status/` lists active vehicles with their status and how many requests are waiting.
 - `/status/vehicles/{id}/` shows the current status with who set it and when, restrictions and the
-  explanation, history, and pending requests. Crew see a request form. Supervisors and Administrators see the
+  explanation, history, and pending requests. Crew see a request form. Supervisors, Vehicle Officers and Administrators see the
   set-status form and, per pending request, an Approve form (with a restrictions field for a Limited Service
   request) and a Deny form; each needs an explanation. An Out of Service vehicle says routine inspections are
   **Exempt**, never Passed (AC-20); the checklist screens keep deciding that per obligation from
@@ -145,8 +145,8 @@ silent on rollback, refusal and replay) and, through Node when it is installed, 
 Returning to In Service or Limited Service creates **no** inspection obligation
 (OQ-31). The status panel offers Supervisors and Administrators an explicit
 **Require an ad hoc inspection** form, with individual item/physical-kit choices,
-a due time labelled UTC and a required explanation. Crew and Supply Officer roles
-alone cannot order one; permissions combine when someone also holds Supervisor.
+a due time labelled UTC and a required explanation. Crew, Supply Officer and Vehicle Officer
+roles alone cannot order one; permissions combine when someone also holds Supervisor.
 
 `POST /api/v1/vehicles/{id}/ad-hoc-inspections` accepts:
 

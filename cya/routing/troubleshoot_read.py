@@ -171,6 +171,7 @@ def configuration(organization_id):
             "revision",
             "label",
             "supply_related",
+            "vehicle_related",
             "effective_at",
             limit=CONFIG_LIMIT,
         ),

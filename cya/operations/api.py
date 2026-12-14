@@ -1,10 +1,10 @@
 """Operational-status HTTP endpoints over authenticated same-origin JSON (SPEC section 9).
 
-POST /api/v1/vehicles/{id}/status-changes sets the status (supervisor, administrator),
-POST /api/v1/vehicles/{id}/status-requests asks for a change (crew and above) and
-POST /api/v1/status-requests/{id}/decisions approves or denies a request (supervisor,
-administrator). GET /api/v1/vehicles/{id}/status returns the current status, its history and the
-vehicle's pending requests; GET /api/v1/status-requests lists pending requests, optionally for
+POST /api/v1/vehicles/{id}/status-changes sets the status (supervisor, Vehicle Officer,
+administrator), POST /api/v1/vehicles/{id}/status-requests asks for a change (crew and above)
+and POST /api/v1/status-requests/{id}/decisions approves or denies a request (supervisor,
+Vehicle Officer, administrator). GET /api/v1/vehicles/{id}/status returns the current status,
+its history and the vehicle's pending requests; GET /api/v1/status-requests lists pending requests, optionally for
 one vehicle. Status changes only through these explicit human acts (OPS-1, OPS-2, AC-19).
 
 Actor, organization and roles come from the signed-in user, never the body (SPEC 3.2); the

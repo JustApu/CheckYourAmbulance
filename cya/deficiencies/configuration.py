@@ -91,6 +91,7 @@ def configure_category(
     category_id,
     label,
     supply_related,
+    vehicle_related,
     active,
     organization_id,
     actor_id,
@@ -102,6 +103,7 @@ def configure_category(
     _validate_identity(organization_id, actor_id, operation_id)
     label = _text(label, "label", 200)
     supply_related = _bool(supply_related, "supply_related")
+    vehicle_related = _bool(vehicle_related, "vehicle_related")
     active = _bool(active, "active")
     if category_id is not None:
         try:
@@ -118,9 +120,10 @@ def configure_category(
         prior = current.get(category_id) if category_id else None
         if category_id and prior is None:
             _refused("CATEGORY_NOT_FOUND", "the category was not found", "category_id")
-        if prior and (prior.label, prior.supply_related, prior.active) == (
+        if prior and (prior.label, prior.supply_related, prior.vehicle_related, prior.active) == (
             label,
             supply_related,
+            vehicle_related,
             active,
         ):
             _refused("CONFIGURATION_UNCHANGED", "the category already has these values", "label")
@@ -139,6 +142,7 @@ def configure_category(
             "revision": revision,
             "label": label,
             "supply_related": supply_related,
+            "vehicle_related": vehicle_related,
             "active": active,
         }
         audit_values = {"revision_id": row_id, **values}
@@ -171,6 +175,7 @@ def configure_category(
                 "category_id": category_id,
                 "label": label,
                 "supply_related": supply_related,
+                "vehicle_related": vehicle_related,
                 "active": active,
             }
         ),
@@ -468,7 +473,11 @@ def configuration_history(organization_id, as_of=None):
         }
         if isinstance(row, DeficiencyCategory):
             values.update(
-                {"category_id": row.stable_category_id, "supply_related": row.supply_related}
+                {
+                    "category_id": row.stable_category_id,
+                    "supply_related": row.supply_related,
+                    "vehicle_related": row.vehicle_related,
+                }
             )
         else:
             values.update({"code": row.code, "description": row.description, "rank": row.rank})

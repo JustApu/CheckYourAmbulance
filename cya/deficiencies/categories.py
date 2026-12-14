@@ -3,7 +3,8 @@
 Categories are data (deficiency_category, a V table), and reporting a deficiency needs one, so an
 organization without any could not record a Failed or Unable check (DEFICIENCY_REQUIRED). The
 owner chose the starting set on 2026-12-11. `supply_related` is the flag SPEC §3.3 reads for a
-Supply Officer's right to assign and work a deficiency (PERM-07). Administrator configuration of
+Supply Officer's right to assign and work a deficiency (PERM-07); `vehicle_related` is the same
+for a Vehicle Officer (SPEC 15.6.0, issue #535), and the owner marked "Vehicle" on 2026-12-13. Administrator configuration of
 categories is issue #11; this module only seeds the defaults.
 """
 
@@ -13,12 +14,12 @@ from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.deficiencies.models import DeficiencyCategory
 
-# (label, supply_related). A reporter is offered categories sorted by label (report_options).
+# (label, supply_related, vehicle_related). A reporter is offered categories sorted by label (report_options).
 DEFAULT_CATEGORIES = (
-    ("Equipment", False),
-    ("Supplies / stock", True),
-    ("Vehicle", False),
-    ("Other", False),
+    ("Equipment", False, False),
+    ("Supplies / stock", True, False),
+    ("Vehicle", False, True),
+    ("Other", False, False),
 )
 
 
@@ -31,9 +32,10 @@ def default_category_rows(organization_id, effective_at):
             revision=1,
             label=label,
             supply_related=supply_related,
+            vehicle_related=vehicle_related,
             effective_at=effective_at,
         )
-        for label, supply_related in DEFAULT_CATEGORIES
+        for label, supply_related, vehicle_related in DEFAULT_CATEGORIES
     ]
 
 

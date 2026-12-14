@@ -445,6 +445,7 @@ def _configuration_sections(agency_id):
                 ("label", "Label"),
                 ("revision", "Revision"),
                 ("supply_related", "Supply related"),
+                ("vehicle_related", "Vehicle related"),
                 ("effective_at", "Effective"),
                 ("stable_category_id", "Category id"),
             ],

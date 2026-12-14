@@ -55,7 +55,9 @@ END_NAMESPACE = uuid.UUID("5f0c1a52-6b1e-4f0e-9a52-3690c0de0369")
 
 
 # The role codes a view-as target may hold (current_role_codes canonicalises EMT to CREW).
-VIEW_AS_ROLES = frozenset({"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"})
+VIEW_AS_ROLES = frozenset(
+    {"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR"}
+)
 # What record_request accepts: shapes only, so no name, email or free text fits.
 ROUTE_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 PATH_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
