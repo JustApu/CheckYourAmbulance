@@ -353,7 +353,7 @@ class RoleAdministrationHttpTests(TransactionTestCase):
         html = page.content.decode()
         self.assertRegex(
             html,
-            r'<a href="/administration/" aria-current="page"[^>]*>.*?<span>Administration</span>',
+            r'<a href="/administration/" aria-current="page"[^>]*>[\s\S]*?<span>Administration</span>',
         )
         self.assertRegex(html, r'<button id="app-nav-more"[^>]*aria-current="true"')
         self.assertContains(page, "Organization users")
