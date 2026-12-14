@@ -52,7 +52,6 @@ from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import (
     MODULE_KEYS,
-    MODULE_VEHICLE_CHECKS,
     SYNTHETIC_NAME_PREFIX,
     Agency,
     AgencyModuleChange,
