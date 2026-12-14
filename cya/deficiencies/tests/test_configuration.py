@@ -219,6 +219,26 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             )
         self.assertEqual(last.exception.code, "LAST_ACTIVE_SEVERITY")
 
+    def test_a_retired_severity_whose_rank_was_reused_is_restored_at_a_free_rank(self):
+        # Issue #553: retire MEDIUM (rank 2), give rank 2 to a new level, then restore MEDIUM. Its
+        # old rank is refused; the free rank the configuration screen offers is accepted.
+        medium = dict(code="MEDIUM", label="Medium", description="Synthetic medium criteria.")
+        self.severity_change(**medium, rank=2, active=False)
+        self.severity_change(code="CUSTOM", rank=2)
+        with self.assertRaises(DeficiencyError) as reused:
+            self.severity_change(**medium, rank=2, active=True)
+        self.assertEqual(reused.exception.code, "DUPLICATE_ACTIVE_RANK")
+        self.severity_change(**medium, rank=5, active=True)
+        active = {
+            code: rank
+            for code, rank, is_active in (
+                (row.code, row.rank, row.active)
+                for row in configuration._current_severities(self.org.pk).values()
+            )
+            if is_active
+        }
+        self.assertEqual(active, {"LOW": 1, "CUSTOM": 2, "HIGH": 3, "CRITICAL": 4, "MEDIUM": 5})
+
     def test_reordering_appends_all_changed_revisions_in_one_receipt(self):
         result = configuration.reorder_severities(
             ranks={"LOW": 2, "MEDIUM": 1, "HIGH": 3, "CRITICAL": 4},

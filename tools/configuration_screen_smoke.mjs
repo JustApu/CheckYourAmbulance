@@ -115,6 +115,28 @@ try {
       assert.equal(await supply.isChecked(), true);
       assert.equal(await supply.evaluate((input) => input.parentElement.classList.contains("is-assigned")), true);
 
+      // Issue #553: Chrome's own accessibility tree (what NVDA reads) keeps the space before a
+      // visually hidden name part. Playwright's role queries compute names themselves and matched
+      // "Move up Medium" even while NVDA heard "Move upMedium".
+      const cdp = await page.context().newCDPSession(page);
+      const { nodes: axNodes } = await cdp.send("Accessibility.getFullAXTree");
+      const axNames = axNodes.filter((node) => ["button", "DisclosureTriangle"].includes(node.role?.value))
+        .map((node) => node.name?.value || "");
+      for (const expected of ["Move up Medium", "Move down Medium", "Save Equipment", "History of Equipment"]) {
+        assert.ok(axNames.includes(expected), `${viewport.name}: no accessible name "${expected}" in ${JSON.stringify(axNames)}`);
+      }
+      assert.deepEqual(axNames.filter((name) => /[a-z][A-Z]|Historyof|Saveof/.test(name)), [], `${viewport.name}: run-together names`);
+      await cdp.detach();
+
+      // Issue #553: pressing the drag handle without dragging leaves the row usable: not draggable,
+      // and its fields still take a text selection.
+      const mediumRow = page.locator('#configuration-severities > li[data-code="MEDIUM"]');
+      await mediumRow.locator(".config-handle").click();
+      assert.equal(await mediumRow.evaluate((row) => row.draggable), false, `${viewport.name}: row left draggable`);
+      const mediumLabel = mediumRow.getByLabel("Label for MEDIUM");
+      await mediumLabel.selectText();
+      assert.deepEqual(await mediumLabel.evaluate((input) => [input.selectionStart, input.selectionEnd]), [0, "Medium".length]);
+
       // Move Medium up with the button: announced, focus kept on the level, order not yet saved.
       const order = () => page.locator("#configuration-severities > li").evaluateAll((rows) => rows.map((row) => row.dataset.code));
       assert.deepEqual(await order(), ["LOW", "MEDIUM", "HIGH"]);

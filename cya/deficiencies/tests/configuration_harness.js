@@ -70,6 +70,7 @@ class Element {
     });
   }
   descendants() { return this.children.flatMap((child) => [child, ...child.descendants()]); }
+  contains(node) { return node === this || this.descendants().includes(node); }
   matches(selector) {
     return selector.split(",").map((part) => part.trim()).some((part) => {
       const name = part.match(/^\[name="?([a-z_]+)"?\]$/);
@@ -229,6 +230,46 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(moves("MEDIUM").up.textContent, "Move up Medium");
   assert.equal(nodes["new-severity-rank"].value, "4");
   assert.equal(nodes["configuration-order-state"].hidden, true);
+
+  // Issue #553: the space before a visually hidden name part is its own text node. Inside the
+  // white-space: nowrap span a leading space is dropped, and NVDA read "Move upMedium".
+  {
+    const named = [...severities.descendants(), ...categoryForm.descendants(), ...nodes["configuration-categories"].descendants()]
+      .filter((node) => node.tagName === "BUTTON" || node.tagName === "SUMMARY");
+    const hiddenParts = named.flatMap((node) => node.children.filter((child) => child.className === "visually-hidden")
+      .map((child) => [node, child]));
+    assert.ok(hiddenParts.length >= 6, "expected hidden name parts on Save, Move and History");
+    hiddenParts.forEach(([node, span]) => {
+      assert.doesNotMatch(span.textContent, /^\s/, "hidden part starts with a space: " + node.textContent);
+      const before = node.children[node.children.indexOf(span) - 1];
+      assert.ok(before && before.tagName === "#TEXT" && before.textContent === " ", "no separate space before: " + node.textContent);
+    });
+  }
+
+  // Issue #553: a press on the drag handle that never becomes a drag leaves the row not draggable.
+  {
+    const row = severities.children.find((li) => li.dataset.code === "MEDIUM");
+    const handle = row.descendants().find((node) => node.className === "config-handle");
+    await handle.dispatch("pointerdown");
+    assert.equal(row.draggable, true);
+    await handle.dispatch("pointerup");
+    assert.equal(row.draggable, false);
+    // Released elsewhere: the next press inside the row (not on the handle) resets it.
+    await handle.dispatch("pointerdown");
+    const label = row.querySelector('[name="label"]');
+    await row.dispatch("pointerdown", {target: label});
+    assert.equal(row.draggable, false);
+    // A press on the handle itself does not undo itself, and a started drag is left to dragend.
+    await handle.dispatch("pointerdown");
+    await row.dispatch("pointerdown", {target: handle});
+    assert.equal(row.draggable, true);
+    await row.dispatch("dragstart");
+    await handle.dispatch("pointerup");
+    assert.equal(row.draggable, true);
+    await row.dispatch("dragend");
+    assert.equal(row.draggable, false);
+  }
+
 
   // Save order with nothing moved sends nothing.
   await nodes["configuration-save-order"].dispatch("click");
@@ -403,6 +444,40 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     await first.dispatch("submit"); await settle();
     assert.equal(calls.length, before + 3);
     assert.equal(calls[before + 1].body, calls[before].body);
+  }
+  // Issue #553: a retired level whose old rank an active level now uses can be restored at a free
+  // rank. Only retired rows offer the rank; active rows keep their rank through Save order.
+  {
+    const fresh = run(history);
+    const {nodes, calls, queue} = fresh;
+    await settle();
+    const severities = nodes["configuration-severities"];
+    const order = () => severities.children.map((li) => li.dataset.code);
+    const oldRow = nodes["configuration-retired-severities"].children[0];
+    const rank = oldRow.querySelector('[name="rank"]');
+    assert.ok(rank, "retired row offers a rank");
+    assert.equal(rank.value, "2");
+    assert.equal(rank.type, "number");
+    const hint = oldRow.descendants().find((node) => node.id === rank.getAttribute("aria-describedby"));
+    assert.equal(hint.textContent, "An active level uses rank 2. To restore this level, choose a free rank, such as 4.");
+    assert.equal(severities.children.find((li) => li.dataset.code === "MEDIUM").querySelector('[name="rank"]'), null);
+    const form = byKind(oldRow, "severity-edit");
+    form.querySelector('[name="active"]').checked = true;
+    const before = calls.length;
+    queue.push({ok: false, status: 400, body: {code: "DUPLICATE_ACTIVE_RANK"}});
+    await form.dispatch("submit"); await settle();
+    assert.equal(JSON.parse(calls[before].options.body).rank, 2);
+    assert.equal(nodes["configuration-error"].textContent,
+      "That rank is already used by an active severity. Choose a rank no active level uses, then save again.");
+    const restored = JSON.parse(JSON.stringify(history));
+    restored.severities = restored.severities.map((item) => item.code === "OLD" ? {...item, active: true, rank: 4, revision: 4} : item);
+    queue.push({ok: true, status: 201, body: {status: "COMMITTED"}}, {ok: true, body: restored});
+    rank.value = "4";
+    await form.dispatch("submit"); await settle();
+    const sent = JSON.parse(calls[before + 1].options.body);
+    assert.deepEqual([sent.code, sent.active, sent.rank], ["OLD", true, 4]);
+    assert.deepEqual(order(), ["LOW", "MEDIUM", "HIGH", "OLD"]);
+    assert.equal(nodes["configuration-retired-severities-section"].hidden, true);
   }
   console.log("deficiency configuration page harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
