@@ -37,6 +37,7 @@
   // True while a batch is uploading: a second Add (a double press, Enter twice) is ignored, so it
   // cannot start another batch with new operation ids for the same chosen files.
   let adding = false;
+  let batches = 0;
   // Removed records come 50 a page, newest first (removed_next_cursor). Older pages load on request.
   let removedCursor = null;
   let removedShown = 0;
@@ -331,9 +332,9 @@
     });
   }
 
-  function uploadRow(file, number, total) {
+  function uploadRow(file, number, total, batch) {
     const item = el("li", null, "photo-upload");
-    const name = "Photo " + number + " of " + total;
+    const name = "Photo " + number + " of " + total + (batch ? ", batch " + batch : "");
     const text = el("p", name + ": waiting");
     text.setAttribute("role", "status");
     const progress = el("progress");
@@ -414,9 +415,14 @@
     Array.prototype.slice.call(uploads.children).forEach((child) => {
       if (child.dataset.unresolved !== "1") { uploads.removeChild(child); }
     });
+    // While earlier rows wait on Retry, new rows carry their batch number, so two rows (and their
+    // Retry buttons) never share a name (Codex, #533 comment 7685439392). Only rows of the latest
+    // batch started with nothing kept go without one, so the names stay unique.
+    batches += 1;
+    const batch = uploads.children.length ? batches : 0;
     let added = 0, refused = 0, unconfirmed = 0;
     for (let index = 0; index < files.length; index += 1) {
-      const row = uploadRow(files[index], index + 1, files.length);
+      const row = uploadRow(files[index], index + 1, files.length, batch);
       if (limits && files[index].size > limits.max_bytes) {
         row.text.textContent = row.name + ": not added. " + message("PHOTO_TOO_LARGE") + " The limit is " + megabytes(limits.max_bytes) + ".";
         row.progress.hidden = true;

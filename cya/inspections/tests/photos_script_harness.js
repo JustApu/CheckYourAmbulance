@@ -392,7 +392,7 @@ const listing = (photos, removed = [], extra = {}) => ({status: 200, body: {stat
     const rows = p.nodes["photos-uploads"].children;
     assert.equal(rows.length, 2); // the added row from batch 1 is gone; the unconfirmed one stays
     assert.match(rows[0].children[0].textContent, /^Photo 2 of 2: not confirmed\./);
-    assert.equal(rows[1].children[0].textContent, "Photo 1 of 1: added.");
+    assert.equal(rows[1].children[0].textContent, "Photo 1 of 1, batch 2: added.");
     const retry = rows[0].find((n) => n.tagName === "BUTTON");
     assert.equal(retry.textContent, "Retry photo 2 of 2");
     p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(2)}});
@@ -406,6 +406,26 @@ const listing = (photos, removed = [], extra = {}) => ({status: 200, body: {stat
     p.fetchQueue.push(listing([photo(1), photo(2), photo(3), photo(4)]));
     await p.nodes["photos-form"].fire("submit"); await settle();
     assert.equal(p.nodes["photos-uploads"].children.length, 1);
+    assert.equal(p.nodes["photos-uploads"].children[0].children[0].textContent, "Photo 1 of 1: added.");
+  }
+
+  // 12. Two batches that each leave their second photo unconfirmed: both rows and both Retry
+  //     buttons have distinct names (Codex, #533 comment 7685439392).
+  {
+    const p = page();
+    p.fetchQueue.push(listing([]));
+    start(p); await settle();
+    for (const names of [["a.jpg", "b.jpg"], ["c.jpg", "d.jpg"]]) {
+      p.nodes["photos-file"].files = names.map((name) => ({name, size: 1000}));
+      p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(1)}});
+      p.xhrQueue.push({status: 0});
+      p.fetchQueue.push(listing([photo(1)]));
+      await p.nodes["photos-form"].fire("submit"); await settle();
+    }
+    const buttons = p.nodes["photos-uploads"].findAll((n) => n.tagName === "BUTTON").map((b) => b.textContent);
+    assert.deepEqual(buttons, ["Retry photo 2 of 2", "Retry photo 2 of 2, batch 2"]);
+    const texts = p.nodes["photos-uploads"].children.map((row) => row.children[0].textContent.split(":")[0]);
+    assert.equal(new Set(texts).size, texts.length);
   }
   console.log("deficiency photos panel harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
