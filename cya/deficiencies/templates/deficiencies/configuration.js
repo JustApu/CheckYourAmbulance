@@ -1,20 +1,28 @@
 (() => {
   "use strict";
 
+  // Issue #538: one row per category or severity level. The name is the edit field, the flags are
+  // toggle pills, each row has its own History, and active severity levels are ordered with Move up /
+  // Move down (or by dragging) and saved with one Save order. The API and its rules are unchanged.
   const config = JSON.parse(document.getElementById("deficiency-configuration-config").textContent);
   const csrf = document.querySelector("#configuration-csrf [name=csrfmiddlewaretoken]").value;
   const status = document.getElementById("configuration-status");
   const error = document.getElementById("configuration-error");
-  const categoryRows = document.querySelector("#configuration-categories tbody");
-  const severityRows = document.querySelector("#configuration-severities tbody");
-  const categoryHistory = document.querySelector("#configuration-category-history tbody");
-  const severityHistory = document.querySelector("#configuration-severity-history tbody");
-  const ranks = document.getElementById("configuration-ranks");
+  const categoryList = document.getElementById("configuration-categories");
+  const severityList = document.getElementById("configuration-severities");
+  const retiredList = document.getElementById("configuration-retired-severities");
+  const retiredSection = document.getElementById("configuration-retired-severities-section");
+  const saveOrder = document.getElementById("configuration-save-order");
+  const orderState = document.getElementById("configuration-order-state");
+  const newRank = document.getElementById("new-severity-rank");
   const forms = [
     document.getElementById("configuration-category-create"),
     document.getElementById("configuration-severity-create"),
-    document.getElementById("configuration-severity-reorder"),
   ];
+
+  // The active levels in their on-screen order, the order the server last confirmed, and the
+  // server's active ranks (a reorder hands the same ranks out again in the new order).
+  const order = {codes: [], saved: [], ranks: [], rows: {}, labels: {}};
 
   function newOperationId() {
     if (!window.crypto || !window.crypto.randomUUID) {
@@ -32,15 +40,13 @@
     error.hidden = false;
   }
 
-  // Issue #532: a stale refusal is cleared when a new operation starts, so the alert region never
-  // holds text from an earlier save.
+  // Issue #532: a stale refusal is cleared when a new operation starts.
   function hideError() {
     error.textContent = "";
     error.hidden = true;
   }
 
-  // Issue #532 (NVDA finding B): after a successful save the tables are rebuilt, so focus moves to
-  // the result in the status region, never to <body>.
+  // Issue #532 (NVDA finding B): after a save the lists are rebuilt, so focus moves to the result.
   function focusStatus() {
     status.setAttribute("tabindex", "-1");
     status.focus();
@@ -68,146 +74,294 @@
     while (node.firstChild) { node.removeChild(node.firstChild); }
   }
 
-  function cell(row, value) {
-    const td = document.createElement("td");
-    td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
-    row.appendChild(td);
-    return td;
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined) { node.textContent = text; }
+    return node;
   }
 
+  function hiddenText(text) {
+    return element("span", "visually-hidden", text);
+  }
+
+  function uniqueId(name) {
+    return "configuration-" + name + "-" + Math.random().toString(36).slice(2);
+  }
+
+  // A field whose label is read by assistive technology; `visible` keeps the label on screen.
   function textField(labelText, name, value, options = {}) {
-    const wrapper = document.createElement("p");
-    const label = document.createElement("label");
-    const id = "configuration-" + name + "-" + Math.random().toString(36).slice(2);
+    const wrapper = element("p", options.className || "");
+    const label = element("label", options.visible ? "" : "visually-hidden", labelText);
+    const id = uniqueId(name);
     label.htmlFor = id;
-    label.textContent = labelText;
     wrapper.appendChild(label);
-    wrapper.appendChild(document.createElement("br"));
-    const input = options.multiline ? document.createElement("textarea") : document.createElement("input");
+    if (options.visible) { wrapper.appendChild(document.createElement("br")); }
+    const input = document.createElement(options.multiline ? "textarea" : "input");
     input.id = id;
     input.name = name;
     input.value = value === undefined || value === null ? "" : String(value);
     input.required = true;
     if (options.maxlength) { input.maxLength = options.maxlength; }
-    if (options.pattern) { input.pattern = options.pattern; }
-    if (options.number) {
-      input.type = "number";
-      input.min = "1";
-      input.max = "65535";
-      input.step = "1";
-    }
     wrapper.appendChild(input);
     return wrapper;
   }
 
-  function checkbox(labelText, name, checked) {
-    const wrapper = document.createElement("p");
-    const label = document.createElement("label");
-    label.className = "check";
+  // A checkbox shown as a toggle pill, as on the role administration page.
+  function syncPill(input) {
+    const label = input.parentNode;
+    if (label && label.classList) { label.classList.toggle("is-assigned", Boolean(input.checked)); }
+  }
+
+  function pill(labelText, name, checked) {
+    const label = element("label", "role-option" + (checked ? " is-assigned" : ""));
     const input = document.createElement("input");
     input.type = "checkbox";
     input.name = name;
     input.checked = Boolean(checked);
+    input.addEventListener("change", () => syncPill(input));
     label.appendChild(input);
-    label.appendChild(document.createTextNode(" " + labelText));
-    wrapper.appendChild(label);
-    return wrapper;
+    label.appendChild(element("span", "", labelText));
+    return label;
   }
 
-  function button(label) {
-    const result = document.createElement("button");
-    result.className = "button";
-    result.type = "submit";
-    result.textContent = label;
+  function pills(name, entries) {
+    const fieldset = element("fieldset", "role-options config-pills");
+    fieldset.appendChild(element("legend", "visually-hidden", "Settings for " + name));
+    entries.forEach(([text, field, checked]) => fieldset.appendChild(pill(text, field, checked)));
+    return fieldset;
+  }
+
+  function actionButton(text, hidden, type = "button") {
+    const result = element("button", "button", "");
+    result.type = type;
+    result.appendChild(document.createTextNode(text));
+    if (hidden) { result.appendChild(hiddenText(" " + hidden)); }
     return result;
   }
 
-  function form(kind, endpoint, label) {
-    const result = document.createElement("form");
-    result.className = "admin-form configuration-row-form";
+  function rowForm(kind, endpoint, submitText, name) {
+    const result = element("form", "admin-form configuration-row-form config-row-form");
     result.dataset.kind = kind;
     result.dataset.endpoint = endpoint;
     result.dataset.operationId = newOperationId();
-    result.dataset.submitLabel = label;
-    result.appendChild(button(label));
+    result.dataset.submitLabel = submitText;
+    result.dataset.submitName = name;
+    result.noValidate = false;
     result.addEventListener("submit", submit);
     return result;
   }
 
-  function categoryForm(item) {
-    const editor = form("category-edit", config.categories_url, "Save category");
-    editor.dataset.categoryId = item.category_id;
-    editor.dataset.active = String(Boolean(item.active));
-    editor.insertBefore(textField("Label", "label", item.label, {maxlength: 200}), editor.firstChild);
-    editor.insertBefore(checkbox("Supply-related", "supply_related", item.supply_related), editor.lastChild);
-    editor.insertBefore(checkbox("Vehicle-related", "vehicle_related", item.vehicle_related), editor.lastChild);
-    editor.insertBefore(checkbox("Active", "active", item.active), editor.lastChild);
-    return editor;
+  function actions(form, name, extra = []) {
+    const wrapper = element("p", "config-actions");
+    extra.forEach((node) => wrapper.appendChild(node));
+    wrapper.appendChild(actionButton(form.dataset.submitLabel, name, "submit"));
+    form.appendChild(wrapper);
+    return wrapper;
   }
 
-  function severityForm(item) {
-    const editor = form("severity-edit", config.severities_url, "Save severity");
-    editor.dataset.code = item.code;
-    editor.dataset.rank = item.rank;
-    editor.dataset.active = String(Boolean(item.active));
-    const code = document.createElement("p");
-    code.textContent = item.code;
-    editor.insertBefore(code, editor.firstChild);
-    editor.insertBefore(textField("Label", "label", item.label, {maxlength: 40}), editor.lastChild);
-    editor.insertBefore(textField("Criteria", "description", item.description, {maxlength: 300, multiline: true}), editor.lastChild);
-    editor.insertBefore(checkbox("Active", "active", item.active), editor.lastChild);
-    return editor;
+  function settingsText(item, severity) {
+    const parts = [item.active ? "Active" : "Retired"];
+    if (!severity && item.supply_related) { parts.push("Supply-related"); }
+    if (!severity && item.vehicle_related) { parts.push("Vehicle-related"); }
+    return parts.join(", ");
+  }
+
+  // Each row's own revisions: what changed, who changed it, with which roles, when and under which
+  // operation (DEF-8, DEF-9).
+  function historyDisclosure(name, revisions, severity) {
+    const details = element("details", "config-history");
+    const summary = element("summary", "", "History");
+    summary.appendChild(hiddenText(" of " + name));
+    details.appendChild(summary);
+    const scroll = element("div", "table-scroll");
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("tabindex", "0");
+    scroll.setAttribute("aria-label", "History of " + name);
+    const table = element("table", "config-history-table");
+    table.appendChild(element("caption", "visually-hidden", "Revisions of " + name + ", newest first"));
+    const head = element("thead");
+    const headRow = element("tr");
+    const columns = ["Revision", severity ? "Label and criteria" : "Name", "Settings"];
+    if (severity) { columns.push("Rank"); }
+    columns.push("Effective", "Changed by", "Roles", "Operation");
+    columns.forEach((text) => {
+      const th = element("th", "", text);
+      th.setAttribute("scope", "col");
+      headRow.appendChild(th);
+    });
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const body = element("tbody");
+    revisions.slice().reverse().forEach((item) => {
+      const tr = element("tr");
+      const values = [
+        item.revision,
+        severity ? item.label + ": " + item.description : item.label,
+        settingsText(item, severity),
+      ];
+      if (severity) { values.push(item.rank); }
+      values.push(
+        item.effective_at_display || item.effective_at,
+        item.actor_display_name || item.actor_user_id || "Provisioning or migration",
+        (item.actor_roles_at_time || []).join(", "),
+        item.operation_id,
+      );
+      values.forEach((value) => {
+        tr.appendChild(element("td", "", value === null || value === undefined || value === "" ? "—" : String(value)));
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    scroll.appendChild(table);
+    details.appendChild(scroll);
+    return details;
+  }
+
+  function categoryRow(item, revisions) {
+    const li = element("li", "config-row" + (item.active ? "" : " is-retired"));
+    const form = rowForm("category-edit", config.categories_url, "Save", item.label);
+    form.dataset.categoryId = item.category_id;
+    form.dataset.active = String(Boolean(item.active));
+    const nameField = textField("Category name", "label", item.label, {maxlength: 200, className: "config-name"});
+    if (!item.active) { nameField.appendChild(element("span", "config-state", " Retired")); }
+    form.appendChild(nameField);
+    form.appendChild(pills(item.label, [
+      ["Active", "active", item.active],
+      ["Supply-related", "supply_related", item.supply_related],
+      ["Vehicle-related", "vehicle_related", item.vehicle_related],
+    ]));
+    actions(form, item.label);
+    li.appendChild(form);
+    li.appendChild(historyDisclosure(item.label, revisions, false));
+    return li;
+  }
+
+  function severityRow(item, revisions) {
+    const li = element("li", "config-row" + (item.active ? "" : " is-retired"));
+    li.dataset.code = item.code;
+    const name = item.code + " (" + item.label + ")";
+    const form = rowForm("severity-edit", config.severities_url, "Save", name);
+    form.dataset.code = item.code;
+    form.dataset.rank = item.rank;
+    form.dataset.active = String(Boolean(item.active));
+    const code = element("p", "config-code");
+    if (item.active) {
+      const handle = element("span", "config-handle", "⠿");
+      handle.setAttribute("aria-hidden", "true");
+      handle.title = "Drag to reorder";
+      handle.addEventListener("pointerdown", () => { li.draggable = true; });
+      code.appendChild(handle);
+    }
+    code.appendChild(element("strong", "", item.code));
+    if (!item.active) { code.appendChild(element("span", "config-state", " Retired")); }
+    form.appendChild(code);
+    form.appendChild(textField("Label for " + item.code, "label", item.label, {maxlength: 40, className: "config-name"}));
+    form.appendChild(textField("Criteria for " + item.code, "description", item.description,
+      {maxlength: 300, multiline: true, className: "config-criteria"}));
+    form.appendChild(pills(name, [["Active", "active", item.active]]));
+    const extra = [];
+    if (item.active) {
+      const up = actionButton("Move up", item.label);
+      const down = actionButton("Move down", item.label);
+      up.dataset.move = "-1";
+      down.dataset.move = "1";
+      up.addEventListener("click", () => move(item.code, -1, up));
+      down.addEventListener("click", () => move(item.code, 1, down));
+      extra.push(up, down);
+      li.moveButtons = {up, down};
+      dragTarget(li, item.code);
+    }
+    actions(form, name, extra);
+    li.appendChild(form);
+    li.appendChild(historyDisclosure(name, revisions, true));
+    return li;
+  }
+
+  // Pointer users may drag a level by its handle; the Move buttons are the equivalent that works by
+  // keyboard and screen reader (WCAG 2.5.7).
+  function dragTarget(li, code) {
+    li.addEventListener("dragstart", (event) => {
+      if (event.dataTransfer) { event.dataTransfer.setData("text/plain", code); }
+      li.classList.add("is-dragging");
+    });
+    li.addEventListener("dragend", () => {
+      li.draggable = false;
+      li.classList.remove("is-dragging");
+    });
+    li.addEventListener("dragover", (event) => { event.preventDefault(); });
+    li.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const from = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
+      if (!from || from === code || !order.rows[from]) { return; }
+      placeAt(from, order.codes.indexOf(code));
+    });
+  }
+
+  function orderChanged() {
+    return order.codes.join("\n") !== order.saved.join("\n");
+  }
+
+  function layoutOrder() {
+    order.codes.forEach((code, index) => {
+      const li = order.rows[code];
+      severityList.appendChild(li);
+      li.moveButtons.up.disabled = index === 0;
+      li.moveButtons.down.disabled = index === order.codes.length - 1;
+    });
+    orderState.hidden = !orderChanged();
+  }
+
+  function placeAt(code, index) {
+    const from = order.codes.indexOf(code);
+    if (from < 0 || index < 0 || index >= order.codes.length || from === index) { return false; }
+    order.codes.splice(from, 1);
+    order.codes.splice(index, 0, code);
+    layoutOrder();
+    hideError();
+    setStatus(order.labels[code] + " moved to position " + (index + 1) + " of " + order.codes.length + "."
+      + (orderChanged() ? " Select Save order to keep it." : " This is the saved order."));
+    return true;
+  }
+
+  function move(code, delta, buttonUsed) {
+    if (!placeAt(code, order.codes.indexOf(code) + delta)) { return; }
+    // Keep focus on the level that moved; at the top or bottom the pressed button is disabled, so
+    // focus moves to the other one.
+    const buttons = order.rows[code].moveButtons;
+    const target = buttonUsed.disabled ? (delta < 0 ? buttons.down : buttons.up) : buttonUsed;
+    target.focus();
   }
 
   function renderCurrent(data) {
-    clear(categoryRows);
+    clear(categoryList);
     data.categories.forEach((item) => {
-      const tr = document.createElement("tr");
-      cell(tr, item.label + " (revision " + item.revision + ")");
-      cell(tr, item.supply_related ? "Yes" : "No");
-      cell(tr, item.vehicle_related ? "Yes" : "No");
-      cell(tr, item.active ? "Active" : "Retired");
-      const td = document.createElement("td");
-      td.appendChild(categoryForm(item));
-      tr.appendChild(td);
-      categoryRows.appendChild(tr);
+      const revisions = (data.category_history || []).filter((row) => row.category_id === item.category_id);
+      categoryList.appendChild(categoryRow(item, revisions));
     });
 
-    clear(severityRows);
-    data.severities.forEach((item) => {
-      const tr = document.createElement("tr");
-      cell(tr, item.code + " (revision " + item.revision + ")");
-      cell(tr, item.label + ": " + item.description);
-      cell(tr, item.rank);
-      cell(tr, item.active ? "Active" : "Retired");
-      const td = document.createElement("td");
-      td.appendChild(severityForm(item));
-      tr.appendChild(td);
-      severityRows.appendChild(tr);
+    clear(severityList);
+    clear(retiredList);
+    order.codes = [];
+    order.rows = {};
+    order.labels = {};
+    const historyFor = (code) => (data.severity_history || []).filter((row) => row.code === code);
+    const active = data.severities.filter((item) => item.active).sort((a, b) => a.rank - b.rank);
+    active.forEach((item) => {
+      const li = severityRow(item, historyFor(item.code));
+      order.codes.push(item.code);
+      order.rows[item.code] = li;
+      order.labels[item.code] = item.label;
     });
-
-    clear(ranks);
-    data.severities.filter((item) => item.active).forEach((item) => {
-      const field = textField(item.label + " rank", "rank", item.rank, {number: true});
-      field.dataset.rankCode = item.code;
-      ranks.appendChild(field);
-    });
-  }
-
-  function renderHistory(body, key, target, severity) {
-    clear(target);
-    body[key].forEach((item) => {
-      const tr = document.createElement("tr");
-      cell(tr, severity ? item.code + " — " + item.label : item.label);
-      cell(tr, item.revision);
-      if (severity) { cell(tr, item.rank); }
-      cell(tr, item.active ? "Active" : "Retired");
-      cell(tr, item.effective_at_display || item.effective_at);
-      cell(tr, item.actor_display_name || item.actor_user_id || "Provisioning or migration");
-      cell(tr, (item.actor_roles_at_time || []).join(", "));
-      cell(tr, item.operation_id);
-      target.appendChild(tr);
-    });
+    order.saved = order.codes.slice();
+    order.ranks = active.map((item) => item.rank);
+    layoutOrder();
+    const retired = data.severities.filter((item) => !item.active);
+    retired.forEach((item) => retiredList.appendChild(severityRow(item, historyFor(item.code))));
+    retiredSection.hidden = retired.length === 0;
+    if (newRank && !newRank.value) {
+      newRank.value = String(Math.max(0, ...data.severities.map((item) => Number(item.rank) || 0)) + 1);
+    }
   }
 
   // After a save, `done` names what was saved; it replaces "Configuration loaded." so the result is
@@ -222,11 +376,10 @@
       });
       const body = await response.json();
       if (!response.ok) { throw new Error(body.code || "CONFIGURATION_UNAVAILABLE"); }
+      const discarded = Boolean(done) && orderChanged();
       renderCurrent(body);
-      renderHistory(body, "category_history", categoryHistory, false);
-      renderHistory(body, "severity_history", severityHistory, true);
       document.getElementById("configuration-history-truncated").hidden = !body.history_truncated;
-      setStatus(done || "Configuration loaded.");
+      setStatus(done ? done + (discarded ? " The unsaved severity order was discarded." : "") : "Configuration loaded.");
     } catch (failure) {
       showError("Configuration could not be loaded. Reload this page or contact an administrator. (" + failure.message + ")");
       setStatus(done ? done + " The page could not refresh; reload it to see the change." : "Configuration unavailable.");
@@ -234,6 +387,11 @@
   }
 
   function payloadFor(editor) {
+    if (editor.dataset.kind === "severity-reorder") {
+      const ranks = {};
+      order.codes.forEach((code, index) => { ranks[code] = order.ranks[index]; });
+      return {url: config.reorder_url, body: {operation_id: editor.dataset.operationId, ranks}};
+    }
     const fields = new FormData(editor);
     const values = Object.fromEntries(fields.entries());
     const active = editor.querySelector('[name="active"]');
@@ -241,11 +399,8 @@
     values.operation_id = editor.dataset.operationId;
     switch (editor.dataset.kind) {
       case "category-create":
-        values.supply_related = editor.querySelector('[name="supply_related"]').checked;
-        values.vehicle_related = editor.querySelector('[name="vehicle_related"]').checked;
-        return {url: config.categories_url, body: values};
       case "category-edit":
-        values.category_id = editor.dataset.categoryId;
+        if (editor.dataset.kind === "category-edit") { values.category_id = editor.dataset.categoryId; }
         values.supply_related = editor.querySelector('[name="supply_related"]').checked;
         values.vehicle_related = editor.querySelector('[name="vehicle_related"]').checked;
         return {url: config.categories_url, body: values};
@@ -254,16 +409,22 @@
         values.rank = Number(values.rank || editor.dataset.rank);
         if (editor.dataset.kind === "severity-edit") { values.code = editor.dataset.code; }
         return {url: config.severities_url, body: values};
-      case "severity-reorder": {
-        const reordered = {};
-        editor.querySelectorAll("[data-rank-code]").forEach((field) => {
-          const input = field.querySelector('[name="rank"]');
-          reordered[field.dataset.rankCode] = Number(input.value);
-        });
-        return {url: config.reorder_url, body: {operation_id: editor.dataset.operationId, ranks: reordered}};
-      }
       default:
         throw new Error("UNKNOWN_FORM");
+    }
+  }
+
+  function submitButtonOf(editor) {
+    return editor.tagName === "BUTTON" ? editor : editor.querySelector('button[type="submit"]');
+  }
+
+  function setButtonText(editor, text) {
+    const target = submitButtonOf(editor);
+    if (!target) { return; }
+    if (target.firstChild && target.firstChild.nodeType === 3) {
+      target.firstChild.textContent = text;
+    } else {
+      target.textContent = text;
     }
   }
 
@@ -272,6 +433,11 @@
     const editor = event.currentTarget;
     // Issue #532 (finding C): a second activation while a save is in flight sends nothing.
     if (editor.dataset.busy === "1") { return; }
+    if (editor.dataset.kind === "severity-reorder" && !editor.dataset.pendingBody && !orderChanged()) {
+      hideError();
+      setStatus("The severity order has not changed.");
+      return;
+    }
     editor.dataset.busy = "1";
     let request = null;
     let confirmed = false;
@@ -298,7 +464,7 @@
         clearPending(editor);
         editor.dataset.operationId = newOperationId();
         if (body.code === "DUPLICATE_ACTIVE_RANK" && editor.dataset.kind.startsWith("severity-")) {
-          showError("That rank is already used by an active severity. Reorder active levels to free the rank, then save again.");
+          showError("That rank is already used by an active severity. Choose another rank, or move the active levels to free it, then save again.");
         } else {
           showError("Nothing was changed. Check the values and try again. (" + (body.code || "SAVE_REFUSED") + ")");
         }
@@ -310,10 +476,11 @@
       clearPending(editor);
       editor.dataset.operationId = newOperationId();
       const done = successText(editor, request.body);
-      // Issue #532 (finding C): an add form is cleared once the server confirms, so pressing its
-      // button again cannot send the same values; its required fields then stop an empty submit.
+      if (editor.dataset.kind === "severity-reorder") { order.saved = order.codes.slice(); }
+      // Issue #532 (finding C): an add form is cleared once the server confirms.
       if (editor.dataset.kind === "category-create" || editor.dataset.kind === "severity-create") {
         editor.reset();
+        editor.querySelectorAll('input[type="checkbox"]').forEach(syncPill);
       }
       await load(done);
       focusStatus();
@@ -336,25 +503,29 @@
   function markUnconfirmed(editor, request) {
     editor.dataset.pendingBody = JSON.stringify(request.body);
     editor.querySelectorAll("input, select, textarea").forEach((control) => { control.disabled = true; });
-    const submitButton = editor.querySelector('button[type="submit"]');
-    if (submitButton) { submitButton.textContent = "Retry same save"; }
+    setButtonText(editor, "Retry same save");
   }
 
   function clearPending(editor) {
     delete editor.dataset.pendingBody;
     editor.querySelectorAll("input, select, textarea").forEach((control) => { control.disabled = false; });
-    const submitButton = editor.querySelector('button[type="submit"]');
-    if (submitButton) { submitButton.textContent = editor.dataset.submitLabel || "Save"; }
+    setButtonText(editor, editor.dataset.submitLabel || "Save");
   }
 
   forms.forEach((editor) => {
-    editor.dataset.endpoint = editor.dataset.kind === "category-create"
-      ? config.categories_url
-      : (editor.dataset.kind === "severity-create" ? config.severities_url : config.reorder_url);
+    editor.dataset.endpoint = editor.dataset.kind === "category-create" ? config.categories_url : config.severities_url;
     editor.dataset.operationId = newOperationId();
     const submitButton = editor.querySelector('button[type="submit"]');
     if (submitButton) { editor.dataset.submitLabel = submitButton.textContent; }
+    editor.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+      input.addEventListener("change", () => syncPill(input));
+    });
     editor.addEventListener("submit", submit);
   });
+  saveOrder.dataset.kind = "severity-reorder";
+  saveOrder.dataset.endpoint = config.reorder_url;
+  saveOrder.dataset.operationId = newOperationId();
+  saveOrder.dataset.submitLabel = saveOrder.textContent;
+  saveOrder.addEventListener("click", submit);
   load();
 })();

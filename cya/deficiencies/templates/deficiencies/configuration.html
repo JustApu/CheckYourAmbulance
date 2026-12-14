@@ -7,54 +7,45 @@
 {{ config|json_script:"deficiency-configuration-config" }}
 <p id="configuration-status" role="status" aria-live="polite" tabindex="-1">Loading configuration…</p>
 <div id="configuration-error" class="banner banner-error" role="alert" hidden></div>
+<p id="configuration-history-truncated" role="status" hidden>Only the 500 most recent revisions of each type are shown in the history.</p>
 
 <section aria-labelledby="categories-heading">
   <h2 id="categories-heading">Deficiency categories</h2>
-  <p>At least one category must remain active. Retired categories stay in history and can be restored.</p>
-  <div class="table-scroll" role="region" aria-labelledby="categories-heading" tabindex="0">
-    <table id="configuration-categories"><caption>Current category revisions</caption><thead><tr><th scope="col">Category</th><th scope="col">Supply-related</th><th scope="col">Vehicle-related</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
-  </div>
-  <h3>Add a category</h3>
-  <form id="configuration-category-create" class="admin-form" data-kind="category-create">
-    <p><label for="new-category-label">Label</label><br><input id="new-category-label" name="label" maxlength="200" required></p>
-    <p><label class="check"><input type="checkbox" name="supply_related"> Supply-related</label></p>
-    <p><label class="check"><input type="checkbox" name="vehicle_related"> Vehicle-related</label></p>
-    <p><label class="check"><input type="checkbox" name="active" checked> Active</label></p>
-    <button class="button primary" type="submit">Add category</button>
+  <p>Edit a name or switch a setting, then select Save on that row. At least one category must remain active. Retired categories stay in history and can be restored by switching Active back on.</p>
+  <ul id="configuration-categories" class="config-list" aria-labelledby="categories-heading"></ul>
+  <h3 id="new-category-heading">Add a category</h3>
+  <form id="configuration-category-create" class="admin-form config-row config-add" data-kind="category-create" aria-labelledby="new-category-heading">
+    <p class="config-name"><label for="new-category-label">Name</label><br><input id="new-category-label" name="label" maxlength="200" required></p>
+    <fieldset class="role-options config-pills"><legend class="visually-hidden">Settings for the new category</legend>
+      <label class="role-option is-assigned"><input type="checkbox" name="active" checked> <span>Active</span></label>
+      <label class="role-option"><input type="checkbox" name="supply_related"> <span>Supply-related</span></label>
+      <label class="role-option"><input type="checkbox" name="vehicle_related"> <span>Vehicle-related</span></label>
+    </fieldset>
+    <p class="config-actions"><button class="button primary" type="submit">Add category</button></p>
   </form>
 </section>
 
 <section aria-labelledby="severities-heading">
   <h2 id="severities-heading">Severity levels</h2>
-  <p>At least one severity must remain active. Active ranks are unique. Use the reorder form to change the order of several levels together.</p>
-  <div class="table-scroll" role="region" aria-labelledby="severities-heading" tabindex="0">
-    <table id="configuration-severities"><caption>Current severity revisions</caption><thead><tr><th scope="col">Code</th><th scope="col">Label and criteria</th><th scope="col">Rank</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
-  </div>
-  <h3>Reorder active severity levels</h3>
-  <form id="configuration-severity-reorder" class="admin-form" data-kind="severity-reorder">
-    <div id="configuration-ranks"></div>
-    <button class="button" type="submit">Save order</button>
-  </form>
-  <h3>Add a severity level</h3>
-  <form id="configuration-severity-create" class="admin-form" data-kind="severity-create">
+  <p>Active levels are listed from least to most severe. Move a level with its Move up and Move down buttons, or drag it by its handle, then select Save order. Edit a label or criteria, or switch Active, then select Save on that row. At least one severity must remain active.</p>
+  <ol id="configuration-severities" class="config-list config-order" aria-labelledby="severities-heading"></ol>
+  <p class="config-actions"><button id="configuration-save-order" class="button primary" type="button">Save order</button>
+    <span id="configuration-order-state" class="muted" hidden>The order has changed and is not saved yet.</span></p>
+  <section id="configuration-retired-severities-section" aria-labelledby="retired-severities-heading" hidden>
+    <h3 id="retired-severities-heading">Retired severity levels</h3>
+    <ul id="configuration-retired-severities" class="config-list" aria-labelledby="retired-severities-heading"></ul>
+  </section>
+  <h3 id="new-severity-heading">Add a severity level</h3>
+  <form id="configuration-severity-create" class="admin-form config-row config-add" data-kind="severity-create" aria-labelledby="new-severity-heading">
     <p><label for="new-severity-code">Code (uppercase letters, digits and underscores)</label><br><input id="new-severity-code" name="code" maxlength="30" pattern="[A-Z][A-Z0-9_]*" required></p>
     <p><label for="new-severity-label">Label</label><br><input id="new-severity-label" name="label" maxlength="40" required></p>
     <p><label for="new-severity-description">Criteria</label><br><textarea id="new-severity-description" name="description" maxlength="300" required></textarea></p>
-    <p><label for="new-severity-rank">Rank</label><br><input id="new-severity-rank" name="rank" type="number" min="1" max="65535" step="1" required></p>
-    <p><label class="check"><input type="checkbox" name="active" checked> Active</label></p>
-    <button class="button primary" type="submit">Add severity</button>
+    <p><label for="new-severity-rank">Rank (higher is more severe)</label><br><input id="new-severity-rank" name="rank" type="number" min="1" max="65535" step="1" required></p>
+    <fieldset class="role-options config-pills"><legend class="visually-hidden">Settings for the new severity level</legend>
+      <label class="role-option is-assigned"><input type="checkbox" name="active" checked> <span>Active</span></label>
+    </fieldset>
+    <p class="config-actions"><button class="button primary" type="submit">Add severity</button></p>
   </form>
 </section>
-
-<details>
-  <summary>Revision history</summary>
-  <p id="configuration-history-truncated" role="status" hidden>Only the 500 most recent revisions of each type are shown.</p>
-  <section aria-labelledby="category-history-heading"><h2 id="category-history-heading">Category history</h2>
-    <div class="table-scroll" role="region" aria-labelledby="category-history-heading" tabindex="0"><table id="configuration-category-history"><caption>All category revisions and audit attribution</caption><thead><tr><th scope="col">Category</th><th scope="col">Revision</th><th scope="col">Status</th><th scope="col">Effective</th><th scope="col">Changed by</th><th scope="col">Roles</th><th scope="col">Operation</th></tr></thead><tbody></tbody></table></div>
-  </section>
-  <section aria-labelledby="severity-history-heading"><h2 id="severity-history-heading">Severity history</h2>
-    <div class="table-scroll" role="region" aria-labelledby="severity-history-heading" tabindex="0"><table id="configuration-severity-history"><caption>All severity revisions and audit attribution</caption><thead><tr><th scope="col">Level</th><th scope="col">Revision</th><th scope="col">Rank</th><th scope="col">Status</th><th scope="col">Effective</th><th scope="col">Changed by</th><th scope="col">Roles</th><th scope="col">Operation</th></tr></thead><tbody></tbody></table></div>
-  </section>
-</details>
 {% endblock %}
 {% block scripts %}<script>{% include "deficiencies/configuration.js" %}</script>{% endblock %}
