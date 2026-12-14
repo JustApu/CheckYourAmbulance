@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "AC-50",
+  "criterion": "AC-50",
+  "requirements": [
+    "MOV-1",
+    "MOV-6",
+    "MOV-8",
+    "MOV-9",
+    "MOV-12",
+    "INVM-4"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "locations A and B, a stock group at A with balance 10, a lot under recall, and a vehicle with an open problem (agency with both modules)"
+  ],
+  "when": [
+    "a receipt with one invalid line is posted",
+    "a withdrawal records 12 taken from the group holding 10",
+    "a two-stage transfer is dispatched, then partly received and closed",
+    "a return linked to a withdrawal is posted",
+    "a hold is placed, a routine withdrawal is attempted, and the hold is released",
+    "a recall trace is run for the lot",
+    "a withdrawal to the vehicle is posted"
+  ],
+  "then": [
+    "the receipt posts no line",
+    "12 is recorded as taken, the balance is 0 and an overdraw discrepancy for 2 is opened",
+    "in-transit stock counts in agency totals but is usable at neither location; the missing quantity opens a discrepancy",
+    "the original withdrawal is unchanged",
+    "held stock is excluded until a user with adjust releases it",
+    "the trace lists issues, transfers and disposals and claims nothing about current vehicle contents",
+    "the problem, its obligations and checks are unchanged"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "AC-52",
+  "criterion": "AC-52",
+  "requirements": [
+    "PROP-2",
+    "PROP-3",
+    "PROP-5",
+    "PROP-6",
+    "PROP-7",
+    "PROP-9",
+    "PROP-11",
+    "PROP-13",
+    "PHO-10"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "individually tracked assets, a returnable quantity, recipients including a non-user, and size preferences"
+  ],
+  "when": [
+    "an asset's location, custodian and responsible party are each changed",
+    "an asset is attached to an asset that contains it",
+    "property is issued permanently and later returned voluntarily",
+    "property is assigned with acknowledgment required and not yet acknowledged",
+    "a recipient is deactivated",
+    "a property audit records a missing asset",
+    "each user opens their own property and the size preferences",
+    "an incident PDF is uploaded while the malware scanner is unavailable"
+  ],
+  "then": [
+    "each changes without the others",
+    "the attachment is refused",
+    "the permanent issue keeps its history, is excluded from outstanding counts and value, and the return is accepted",
+    "the property stays assigned",
+    "outstanding property and obligations are kept and returnable items appear on a recovery checklist; nothing is released or written off",
+    "a discrepancy opens and nothing is reassigned",
+    "each user sees their own property; size preferences are visible only to property managers and the person",
+    "the upload is refused and nothing is stored"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

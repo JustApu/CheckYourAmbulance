@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "AC-54",
+  "criterion": "AC-54",
+  "requirements": [
+    "EXW-1",
+    "EXW-3",
+    "EXW-4",
+    "EXW-5",
+    "AEX-1",
+    "AEX-2",
+    "AEX-3"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "agency default warning intervals of 30 and 7 days and an Ambulance checks override of 14",
+    "Inventory stock and a sealed kit expiring in 30, 14 and 7 days",
+    "an agency without Inventory"
+  ],
+  "when": [
+    "warnings are computed for both modules",
+    "warnings are computed for the agency without Inventory",
+    "the sealed kit enters a warning interval"
+  ],
+  "then": [
+    "Inventory warns at 30 and 7 days and Ambulance checks at 14",
+    "ambulance warnings are produced",
+    "the seal still substitutes until SEAL-8 applies, and readiness is unchanged"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

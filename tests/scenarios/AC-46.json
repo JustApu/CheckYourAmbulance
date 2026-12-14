@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "AC-46",
+  "criterion": "AC-46",
+  "requirements": [
+    "IAZ-1",
+    "IAZ-3",
+    "IAZ-4",
+    "IAZ-5",
+    "IAZ-6",
+    "IAZ-2"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "location tree Station 2 › Cabinet B and Station 2 › Shelf 1",
+    "role R allowed withdraw on Station 2 and denied on Cabinet B; role S allowed withdraw on Cabinet B",
+    "users with R only, with R and S, and with neither; a user with manage access lacking financial view"
+  ],
+  "when": [
+    "each user withdraws from Shelf 1 and from Cabinet B",
+    "a user transfers between locations where they lack manage stock at one end",
+    "the manage-access user grants financial view",
+    "each user opens pages, APIs, exports, search, dashboard widgets and notifications",
+    "the explain-access view is opened for each user and location"
+  ],
+  "then": [
+    "the R-only user may withdraw from Shelf 1 but not Cabinet B; the R-and-S user may withdraw from both; the user with neither is refused and the refusal is audited",
+    "the transfer is refused",
+    "the grant is refused",
+    "stock the user may not view is absent on every surface",
+    "the view names the deciding role and entry"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "AC-53",
+  "criterion": "AC-53",
+  "requirements": [
+    "KAUD-1",
+    "KAUD-2",
+    "KAUD-3",
+    "KAUD-4",
+    "KAUD-6",
+    "KAUD-7",
+    "KAUD-8",
+    "SEAL-7"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "sealed kits with different times since full inspection, one with an outstanding audit, one unassigned reserve kit, one on an Out-of-Service vehicle and one exempt until a set time",
+    "a random program selecting two kits"
+  ],
+  "when": [
+    "the program selects",
+    "the exemption ends and the program selects again",
+    "a crew member verifies a selected kit's seal, then the kit is fully inspected and resealed",
+    "a selected audit becomes overdue"
+  ],
+  "then": [
+    "two kits are selected, weighted by time since full inspection, with candidates, weights, random input and result recorded; the kit with an outstanding audit, the reserve kit, the Out-of-Service vehicle's kit and the exempt kit are not selected",
+    "the formerly exempt kit becomes a candidate",
+    "verification is refused from selection with no grace; the reseal records audit fulfilled",
+    "operational status is unchanged"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

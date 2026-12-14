@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "AC-47",
+  "criterion": "AC-47",
+  "requirements": [
+    "LED-1",
+    "LED-2",
+    "LED-3",
+    "LED-4",
+    "LED-5",
+    "CAT-7"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an item with base unit each and a packaging unit box of 100 with a barcode",
+    "a stock group with balance 10"
+  ],
+  "when": [
+    "a receipt of 2 boxes is posted, then the box conversion is retired",
+    "two withdrawals of 8 are posted concurrently",
+    "the same operation id is replayed",
+    "a withdrawal draft is saved and not posted",
+    "postings, corrections and backdated entries are attempted that would leave a group negative"
+  ],
+  "then": [
+    "the line stores 200 each and 2 box at 100; retiring the conversion leaves it unchanged",
+    "both withdrawals cannot post as entered; the second is refused or follows MOV-6",
+    "the replay posts nothing new",
+    "the draft changes no balance",
+    "no group is negative at any instant; the attempts are refused",
+    "no code path updates or deletes a posted ledger row"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
