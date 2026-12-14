@@ -31,7 +31,7 @@ from cya.kits import (
 )
 from cya.kits import views as kit_views
 from cya.notifications import api as notifications_api
-from cya.notifications import relay_views
+from cya.notifications import expiry_views, relay_views
 from cya.odometer import api as odometer_api
 from cya.operations import api as operations_api
 from cya.operations import (
@@ -189,6 +189,11 @@ urlpatterns = [
         "administration/inspection-sessions/",
         inspection_settings_views.resume_limit_settings,
         name="inspection-session-settings",
+    ),
+    path(
+        "administration/expiration-warnings/",
+        expiry_views.expiry_warning_settings,
+        name="expiry-warning-settings",
     ),
     path("administration/kits/", kit_views.library, name="kit-library"),
     path(

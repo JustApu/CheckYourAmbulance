@@ -1,0 +1,131 @@
+"""Ambulance expiration warnings: what is expiring soon (SPEC 18.0.0 AEX-1 to AEX-3; issue #609).
+
+AEX-1 warns from the most recently verified expirations: each current kit seal's and cabinet
+seal's marked earliest expiration, and each item that recorded an expiration on the inspection
+that made that seal. Ordinary check records carry no expiration date, so a vehicle item records
+one only in a sealed scope. Only seals still counting are read (SEALED or AUDIT_PENDING): an open
+seal has no verified expiration, and an expired one is SEAL-8's (and CAB-6's) to handle. A seal
+marked "no expiration" is never warned.
+
+An entry is "expiring within N days" for the smallest interval N with 0 <= days left <= N,
+counted in the station's zone; the expiration day itself is 0 days left, because an item is
+usable on its expiration date (OQ-46). The intervals are the Ambulance checks override, else the
+agency default (EXW-4); with none, nothing is warned.
+
+This module only reads (AEX-3, EXW-5): seal verification, substitution, obligations and
+readiness never call it, so a warning cannot invalidate a seal or change readiness.
+"""
+
+import logging
+from datetime import date
+from zoneinfo import ZoneInfo
+
+from django.utils import timezone
+
+from cya.checklists.models import Item, Vehicle
+from cya.core.expiry_warnings import VEHICLE_CHECKS, classify, effective_days
+from cya.seals.models import SealInspection, SealInspectionItem
+from cya.seals.readers import subjects
+
+logger = logging.getLogger(__name__)
+COUNTING = frozenset({"SEALED", "AUDIT_PENDING"})
+MAX_VEHICLES = 500
+
+
+def _entry(vehicle, subject, expires_on, today, intervals, **extra):
+    days_left = (expires_on - today).days
+    interval = classify(days_left, intervals)
+    if interval is None:
+        return None
+    return {
+        "vehicle_id": str(vehicle.pk),
+        "vehicle": vehicle.display_name,
+        "subject_kind": subject["kind"],
+        "subject_id": subject["id"],
+        "subject": subject["label"],
+        "seal_id": subject["seal_id"],
+        "expires_on": expires_on,
+        "days_left": days_left,
+        "interval": interval,
+        **extra,
+    }
+
+
+def vehicle_warnings(organization_id, vehicle, intervals, at, today):
+    """The warnings of one vehicle: each seal's own date first, then its items."""
+    counting = [
+        row
+        for row in subjects(organization_id, str(vehicle.pk), at=at)
+        if row["state"] in COUNTING and row["seal_id"] and not row["no_expiration"]
+    ]
+    result = []
+    for row in counting:
+        if row["expiration"]:
+            entry = _entry(
+                vehicle, row, date.fromisoformat(row["expiration"]), today, intervals, what="seal"
+            )
+            if entry:
+                result.append(entry)
+    by_seal = {row["seal_id"]: row for row in counting}
+    inspections = dict(
+        SealInspection.objects.filter(
+            organization_id=organization_id, reseal_id__in=list(by_seal)
+        ).values_list("pk", "reseal_id")
+    )
+    items = list(
+        SealInspectionItem.objects.filter(
+            organization_id=organization_id,
+            inspection_id__in=list(inspections),
+            expiration__isnull=False,
+        )
+        .order_by("expiration", "pk")
+        .values("inspection_id", "item_id", "instance_key", "expiration")
+    )
+    labels = dict(
+        Item.objects.filter(
+            organization_id=organization_id, pk__in={row["item_id"] for row in items}
+        ).values_list("pk", "label")
+    )
+    for row in items:
+        subject = by_seal[str(inspections[row["inspection_id"]])]
+        entry = _entry(
+            vehicle,
+            subject,
+            row["expiration"],
+            today,
+            intervals,
+            what="item",
+            item_id=str(row["item_id"]),
+            item=labels.get(row["item_id"], "Item"),
+            instance_key=str(row["instance_key"]),
+        )
+        if entry:
+            result.append(entry)
+    return result
+
+
+def warnings(organization_id, *, at=None):
+    """Every current Ambulance expiration warning of the organization, soonest first."""
+    intervals = effective_days(organization_id, VEHICLE_CHECKS)
+    if not intervals:
+        return []
+    at = at or timezone.now()
+    vehicles = list(
+        Vehicle.objects.select_related("organization")
+        .filter(organization_id=organization_id, active=True)
+        .order_by("display_name", "pk")[: MAX_VEHICLES + 1]
+    )
+    if len(vehicles) > MAX_VEHICLES:
+        raise ValueError("expiration warnings exceed their supported size")
+    result = []
+    for vehicle in vehicles:
+        today = at.astimezone(ZoneInfo(vehicle.organization.station_zone)).date()
+        try:
+            result.extend(vehicle_warnings(organization_id, vehicle, intervals, at, today))
+        except ValueError:
+            # One oversize vehicle never hides the others' warnings.
+            logger.error("expiration warnings unavailable for one vehicle")
+    return sorted(
+        result,
+        key=lambda e: (e["expires_on"], e["vehicle"].casefold(), e["subject"].casefold()),
+    )

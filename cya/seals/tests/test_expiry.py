@@ -1,0 +1,264 @@
+"""Ambulance expiration warnings (SPEC 18.0.0 AEX-1 to AEX-4, EXW-4, AC-54 (2)(3); issue #609)."""
+
+from datetime import date, timedelta
+
+from django.db import DatabaseError, connection, transaction
+
+from cya.accounts.models import Organization
+from cya.core.audit_commands import CommandDenied
+from cya.core.expiry_warnings import (
+    DEFAULT,
+    VEHICLE_CHECKS,
+    ExpiryWarningError,
+    classify,
+    default_days,
+    effective_days,
+    set_expiry_warnings,
+)
+from cya.core.models import AuditEvent, ExpiryWarningSetting
+from cya.kits.sealable import designate_kit_sealable
+from cya.kits.tests.support import KitCase
+from cya.notifications.models import NotificationOutbox
+from cya.obligations.projections import get_vehicle_obligations_as_of
+from cya.operations.expiry_notices import EVENT, notify_expiration_warnings
+from cya.routing.modules import INVENTORY, module_is_subscribed
+from cya.seals.expiry import warnings
+from cya.seals.readers import subjects
+from cya.seals.reseal import reseal
+from cya.shell import home
+
+START_DAY = date(2026, 6, 1)  # KitCase's clock starts on this day (UTC station zone)
+
+
+class ClassifyTests(KitCase):
+    def test_the_smallest_interval_that_holds_the_days_left(self):
+        self.assertEqual(classify(10, [30, 7]), 30)
+        self.assertEqual(classify(7, [30, 7]), 7)
+        self.assertEqual(classify(0, [30, 7]), 7)  # usable on its date (OQ-46)
+        self.assertIsNone(classify(31, [30, 7]))
+        self.assertIsNone(classify(-1, [30, 7]))  # expired: SEAL-8's, not a warning
+        self.assertIsNone(classify(3, []))
+
+
+class ExpirySettingTests(KitCase):
+    def set(self, actor=None, **kwargs):
+        return set_expiry_warnings(**kwargs, **self.context(actor or self.admin))
+
+    def test_default_and_override_follow_exw_4(self):
+        self.assertEqual(effective_days(str(self.org.pk), VEHICLE_CHECKS), [])
+        result = self.set(scope=DEFAULT, days=[7, 30])
+        self.assertEqual(result.body["days"], [30, 7])  # largest first
+        self.assertEqual(effective_days(str(self.org.pk), VEHICLE_CHECKS), [30, 7])
+        self.set(scope=VEHICLE_CHECKS, days=[14])
+        self.assertEqual(effective_days(str(self.org.pk), VEHICLE_CHECKS), [14])
+        self.assertEqual(default_days(str(self.org.pk)), [30, 7])
+        self.set(scope=VEHICLE_CHECKS, use_default=True)
+        self.assertEqual(effective_days(str(self.org.pk), VEHICLE_CHECKS), [30, 7])
+        self.assertEqual(
+            list(
+                ExpiryWarningSetting.objects.filter(scope=VEHICLE_CHECKS)
+                .order_by("revision")
+                .values_list("revision", "use_default")
+            ),
+            [(1, False), (2, True)],
+        )
+        audit = AuditEvent.objects.filter(action="EXPIRY_WARNING_SET").order_by("recorded_at")
+        self.assertEqual(audit.count(), 3)
+        self.assertEqual(audit.last().prior_snapshot["values"]["days"], [14])
+
+    def test_only_an_administrator_may_change_either_scope(self):
+        for actor in (self.supervisor, self.crew):
+            for scope in (DEFAULT, VEHICLE_CHECKS):
+                with self.subTest(actor=actor.pk, scope=scope), self.assertRaises(CommandDenied):
+                    self.set(actor=actor, scope=scope, days=[30])
+        self.assertFalse(ExpiryWarningSetting.objects.exists())
+
+    def test_invalid_input_writes_nothing(self):
+        for kwargs in (
+            {"scope": DEFAULT, "days": [0]},
+            {"scope": DEFAULT, "days": [366]},
+            {"scope": DEFAULT, "days": [30, 30]},
+            {"scope": DEFAULT, "days": [1, 2, 3, 4, 5, 6]},
+            {"scope": DEFAULT, "days": ["30"]},
+            {"scope": DEFAULT, "days": [True]},
+            {"scope": DEFAULT, "use_default": True},
+            {"scope": VEHICLE_CHECKS, "use_default": True, "days": [7]},
+            {"scope": "INVENTORY", "days": [7]},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ExpiryWarningError):
+                self.set(**kwargs)
+        self.assertFalse(ExpiryWarningSetting.objects.exists())
+
+    def test_the_same_setting_is_nothing_to_change(self):
+        self.set(scope=DEFAULT, days=[30, 7])
+        with self.assertRaises(ExpiryWarningError) as caught:
+            self.set(scope=DEFAULT, days=[7, 30])
+        self.assertEqual(caught.exception.code, "NO_CHANGE")
+        with self.assertRaises(ExpiryWarningError):
+            self.set(scope=VEHICLE_CHECKS, use_default=True)  # already uses the default
+
+    def test_the_database_refuses_bad_rows_and_changes(self):
+        self.set(scope=DEFAULT, days=[30, 7])
+        row = ExpiryWarningSetting.objects.get()
+        for sql, params in (
+            ("UPDATE expiry_warning_setting SET days='[1]' WHERE id=%s", [row.pk]),
+            ("DELETE FROM expiry_warning_setting WHERE id=%s", [row.pk]),
+        ):
+            with self.subTest(sql=sql), self.assertRaises(DatabaseError), transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(sql, params)
+        for days in ("[7, 30]", "[0]", "[30, 30]", '["7"]'):
+            with self.subTest(days=days), self.assertRaises(DatabaseError), transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "INSERT INTO expiry_warning_setting (id, organization_id, scope, revision,"
+                        " days, use_default, command_id, recorded_at, actor_user_id,"
+                        " actor_roles_at_time) SELECT UUID(), organization_id, scope, 2, %s, 0,"
+                        " command_id, recorded_at, actor_user_id, actor_roles_at_time"
+                        " FROM expiry_warning_setting WHERE id=%s",
+                        [days, row.pk],
+                    )
+        self.assertEqual(ExpiryWarningSetting.objects.count(), 1)
+
+
+class SealedKitCase(KitCase):
+    """A sealed kit whose one item recorded an expiration ten days after the start day."""
+
+    def setUp(self):
+        super().setUp()
+        self.kit_id = self.add_kit("Synthetic kit").body["kit_id"]
+        designate_kit_sealable(kit_id=self.kit_id, sealable=True, **self.context(self.supervisor))
+        self.publish_schedule("test-0600")
+        self.published_version(
+            [
+                self.spec(
+                    self.kit_item,
+                    kit_id=self.kit_id,
+                    kind="QUANTITY",
+                    expected_quantity=2,
+                    expiration_tracked=True,
+                )
+            ]
+        )
+        self.bind(reconcile=False)
+        self.assertEqual(self.generate().failures, [])
+        self.clock.set(self.at(hours=5))
+        self.expires = START_DAY + timedelta(days=10)
+        reseal(
+            vehicle_id=str(self.vehicle.pk),
+            kit_id=self.kit_id,
+            marking="sample",
+            inspected_attestation=True,
+            written_attestation=True,
+            observations=[
+                {
+                    "item_id": str(self.kit_item.pk),
+                    "kit_id": self.kit_id,
+                    "outcome": "PASSED",
+                    "count": 2,
+                    "expiration": self.expires.isoformat(),
+                    "measurement": None,
+                }
+            ],
+            **self.context(self.crew),
+        )
+
+    def set(self, **kwargs):
+        return set_expiry_warnings(**kwargs, **self.context(self.admin))
+
+
+class ExpiryWarningTests(SealedKitCase):
+    def current(self, days=0):
+        return warnings(str(self.org.pk), at=self.at(hours=6, days=days))
+
+    def test_no_intervals_means_no_warnings(self):
+        self.assertEqual(self.current(), [])
+
+    def test_the_seal_and_its_recorded_item_are_warned(self):
+        self.set(scope=DEFAULT, days=[30, 7])
+        found = self.current()
+        self.assertEqual([e["what"] for e in found], ["seal", "item"])
+        self.assertEqual({e["expires_on"] for e in found}, {self.expires})
+        self.assertEqual({(e["days_left"], e["interval"]) for e in found}, {(10, 30)})
+        self.assertEqual(found[1]["item"], self.kit_item.label)
+        self.assertEqual(found[0]["subject_id"], self.kit_id)
+
+    def test_the_ambulance_override_replaces_the_default(self):
+        # AC-54 (1), the Ambulance half: default 30 and 7, override 14.
+        self.set(scope=DEFAULT, days=[30, 7])
+        self.set(scope=VEHICLE_CHECKS, days=[14])
+        self.assertEqual({e["interval"] for e in self.current()}, {14})
+        self.assertEqual(self.current(days=-5), [])  # 15 days left: outside 14
+        self.set(scope=VEHICLE_CHECKS, days=[5])
+        self.assertEqual(self.current(), [])
+
+    def test_the_expiration_day_warns_and_the_day_after_does_not(self):
+        self.set(scope=DEFAULT, days=[7])
+        self.assertEqual({e["days_left"] for e in self.current(days=10)}, {0})
+        self.assertEqual(self.current(days=11), [])  # expired: SEAL-8, not a warning
+
+    def test_a_warning_changes_no_seal_obligation_or_readiness(self):
+        # AEX-3, EXW-5, AC-54 (3).
+        def picture(days):
+            at = self.at(hours=6, days=days)
+            seal = [
+                (row["state"], row["seal_id"])
+                for row in subjects(str(self.org.pk), str(self.vehicle.pk), at=at)
+            ]
+            states = sorted(
+                (str(row.obligation.id), row.state)
+                for row in get_vehicle_obligations_as_of(
+                    str(self.vehicle.pk), at, organization_id=str(self.org.pk)
+                )
+            )
+            return seal, states
+
+        before = [picture(days) for days in (3, 10, 11)]
+        self.set(scope=DEFAULT, days=[30, 7])
+        self.assertTrue(self.current(days=3))
+        self.assertEqual([picture(days) for days in (3, 10, 11)], before)
+        self.assertEqual(before[1][0][0][0], "SEALED")  # usable on its expiration date
+        self.assertEqual(before[2][0][0][0], "EXPIRED")  # SEAL-8, unchanged by any warning
+
+    def test_warnings_work_without_inventory(self):
+        # AEX-2, AC-54 (2).
+        self.assertFalse(module_is_subscribed(INVENTORY))
+        self.set(scope=DEFAULT, days=[30])
+        self.assertTrue(self.current())
+
+    def test_another_organizations_settings_and_seals_stay_apart(self):
+        self.set(scope=DEFAULT, days=[30])
+        other = Organization.objects.create(name="Synthetic other org", station_zone="UTC")
+        self.assertEqual(warnings(str(other.pk), at=self.at(hours=6)), [])
+        self.assertEqual(effective_days(str(other.pk), VEHICLE_CHECKS), [])
+
+    def test_one_notice_per_seal_expiration_and_interval(self):
+        self.set(scope=DEFAULT, days=[30, 7])
+        first = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=6))
+        self.assertEqual(first.notified, 1)
+        again = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=7))
+        self.assertEqual((again.notified, again.already), (0, 1))
+        later = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=6, days=4))
+        self.assertEqual(later.notified, 1)  # 6 days left: the 7-day interval
+        notices = NotificationOutbox.objects.filter(event_type=EVENT)
+        self.assertTrue(notices.exists())
+        recipients = set(notices.values_list("recipient_user_id", flat=True))
+        self.assertIn(self.supervisor.pk, recipients)
+        payload = notices.first().payload
+        self.assertEqual(payload["expires_on"], self.expires.isoformat())
+        self.assertNotIn(self.kit_item.label, str(payload))  # ids and dates only (NOT-4)
+
+    def test_no_notice_for_an_interval_entered_while_the_module_was_off(self):
+        self.set(scope=DEFAULT, days=[30])
+        report = notify_expiration_warnings(
+            str(self.org.pk), now=self.at(hours=6), not_before=self.at(hours=1)
+        )
+        self.assertEqual((report.notified, report.skipped), (0, 1))
+        self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
+
+    def test_home_lists_what_is_expiring_soon(self):
+        self.set(scope=DEFAULT, days=[30])
+        section = home.expiring(self.crew, self.at(hours=6))
+        self.assertEqual(section["total"], 2)
+        self.assertEqual(section["rows"][0]["vehicle"], self.vehicle.display_name)
+        self.assertTrue(section["rows"][0]["seal"])

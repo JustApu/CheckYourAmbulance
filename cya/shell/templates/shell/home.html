@@ -116,6 +116,20 @@
   <p><a class="button" href="{% url 'deficiencies' %}">Report a problem</a></p>
 </section>
 
+{% if home.expiring.unavailable %}<p class="notice" role="status">Expiration warnings are unavailable right now.</p>
+{% elif home.expiring.rows %}
+<section class="home-section panel" aria-labelledby="home-expiring">
+  <h2 id="home-expiring">Expiring soon</h2>
+  <ul class="home-list">
+  {% for row in home.expiring.rows %}
+    <li><a href="{{ row.url }}">{{ row.what }}</a> <span class="muted">{{ row.vehicle }}{% if row.where %} · in {{ row.where }}{% elif row.seal %} · seal{% endif %} · expires <time datetime="{{ row.expires_on|date:'Y-m-d' }}">{{ row.expires_on|date:'Y-m-d' }}</time> · {% if row.days_left == 0 %}today{% else %}in {{ row.days_left }} day{{ row.days_left|pluralize }}{% endif %}</span></li>
+  {% endfor %}
+  </ul>
+  {% if home.expiring.total > home.expiring.rows|length %}<p class="muted">{{ home.expiring.total }} warnings in all; the first {{ home.expiring.rows|length }} are shown, soonest first.</p>{% endif %}
+  <p class="muted">A warning does not change whether a seal or vehicle is ready.</p>
+</section>
+{% endif %}
+
 {% if home.last_check and not home.last_check.unavailable %}
 <p class="home-last muted">Last check by you: {{ home.last_check.at|station_time }} on {{ home.last_check.vehicle }}.</p>
 {% endif %}

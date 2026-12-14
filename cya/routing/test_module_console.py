@@ -359,6 +359,11 @@ class ResumedModuleJobTests(ModuleChangeCase):
                 "notify_check_due",
                 "cya.operations.management.commands.notify_check_due.notify_check_due",
             ),
+            (
+                "notify_expiration_warnings",
+                "cya.operations.management.commands.notify_expiration_warnings"
+                ".notify_expiration_warnings",
+            ),
         ):
             module = target.rsplit(".", 1)[0]
             with (

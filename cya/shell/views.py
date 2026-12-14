@@ -89,6 +89,12 @@ ADMINISTRATION_LINKS = (
         "manage_item_alternate_names",
     ),
     (
+        "expiry-warning-settings",
+        "Expiration warnings",
+        "set how many days before expiry seals and items are shown as expiring soon.",
+        "configure_notifications",
+    ),
+    (
         "inspection-session-settings",
         "Inspection sessions",
         "set how long an inspection can be resumed after it starts.",
@@ -186,6 +192,7 @@ ADMINISTRATION_GROUPS = (
             "mail-relay",
             "crew-assignment-settings",
             "inspection-session-settings",
+            "expiry-warning-settings",
             "deficiency-configuration",
             "system-administrator-access",
         ),

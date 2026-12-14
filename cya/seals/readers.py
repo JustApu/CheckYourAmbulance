@@ -91,6 +91,7 @@ def subjects(organization_id, vehicle_id, *, at=None):
             "label": label,
             "state": status,
             "tip_id": str(stream[-1].pk) if stream else None,
+            "seal_id": str(seal.pk) if seal else None,
             "expiration": seal.expiration.isoformat() if seal and seal.expiration else None,
             "no_expiration": bool(seal and seal.no_expiration),
             "audit_pending": pending,

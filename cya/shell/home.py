@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 MAX_IN_PROGRESS = 3
 MAX_PROBLEMS = 5
 MAX_REQUESTS = 5
+MAX_EXPIRING = 10
 SUPERVISING = frozenset({navigation.SUPERVISOR, navigation.ADMINISTRATOR})
 
 
@@ -139,6 +140,32 @@ def problems(user):
         )[:MAX_PROBLEMS]
     ]
     return {"rows": rows, "total": total}
+
+
+def expiring(user, now):
+    """Seals and items expiring soon (SPEC 18.0.0 AEX-4): the warnings, soonest first.
+
+    Every user may see every vehicle (see the module docstring), so everyone sees all of them.
+    A warning only informs; it never changes a seal or readiness (AEX-3).
+    """
+    from cya.seals.expiry import warnings
+
+    found = warnings(str(user.organization_id), at=now)
+    rows = [
+        {
+            "vehicle_id": entry["vehicle_id"],
+            "vehicle": entry["vehicle"],
+            "what": entry["item"] if entry["what"] == "item" else entry["subject"],
+            "where": entry["subject"] if entry["what"] == "item" else None,
+            "seal": entry["what"] == "seal",
+            "expires_on": entry["expires_on"],
+            "days_left": entry["days_left"],
+            "interval": entry["interval"],
+            "url": reverse("inspection-vehicle-seals", args=[entry["vehicle_id"]]),
+        }
+        for entry in found
+    ]
+    return {"rows": rows[:MAX_EXPIRING], "total": len(rows), "all_rows": rows}
 
 
 def open_problem_count(user):
@@ -263,6 +290,7 @@ def build(user, now=None):
         "in_progress": _guarded("in progress", lambda: in_progress(user, now)),
         "due": picture if isinstance(picture, Unavailable) else due_today(picture),
         "problems": _guarded("problems", lambda: problems(user)),
+        "expiring": _guarded("expiring", lambda: expiring(user, now)),
         "last_check": _guarded("last check", lambda: last_check(user)),
         "supervisor": None,
         "vehicle_checks": True,
@@ -285,6 +313,10 @@ def build(user, now=None):
         context["truck_today"] = now.astimezone(crew_views.zone_of(user)).date().isoformat()
     elif not isinstance(truck, Unavailable):
         mine_first(context["due"], truck["vehicle_id"])
+        expiring_section = context["expiring"]
+        mine_first(expiring_section, truck["vehicle_id"], key="all_rows")
+        if expiring_section and not isinstance(expiring_section, Unavailable):
+            expiring_section["rows"] = expiring_section["all_rows"][:MAX_EXPIRING]
         if context["supervisor"] and not isinstance(context["supervisor"], Unavailable):
             mine_first(context["supervisor"], truck["vehicle_id"], key="vehicles")
     return context

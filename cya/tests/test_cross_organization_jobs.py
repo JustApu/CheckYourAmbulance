@@ -1,6 +1,7 @@
 """The scheduled jobs that process every organization keep each one's work inside it (issue #333).
 
-`deliver_notifications`, `notify_check_due`, `notify_overdue` and `close_inactive_sessions` run
+`deliver_notifications`, `notify_check_due`, `notify_expiration_warnings`, `notify_overdue` and
+`close_inactive_sessions` run
 from timers over every active organization. Each test builds the job's own fixture for agency A,
 adds a second agency B whose one user holds every role (so B's user would be a recipient if a job
 chose people across organizations), runs the real management command, and checks that:
@@ -32,6 +33,7 @@ from cya.notifications.tests.support import NotificationCase
 from cya.notifications.tests.test_mail_relay import KEY, STUB, StubTransport, settings_for
 from cya.obligations.models import Obligation
 from cya.operations.tests.test_vehicle_assignment import AssignmentCase
+from cya.seals.tests.test_expiry import SealedKitCase
 from cya.tests.test_cross_organization_isolation import organization_rows, other_agency
 
 
@@ -93,6 +95,17 @@ class CheckDueAcrossAgenciesTests(TwoAgencies, AssignmentCase):
             )
         )
         self.assertEqual(told, {self.crew.pk})
+        self.assert_every_notice_stays_in_its_organization()
+        self.assert_other_agency_unchanged()
+
+
+class ExpiryWarningsAcrossAgenciesTests(TwoAgencies, SealedKitCase):
+    def test_expiration_warnings_go_only_to_this_agencys_people(self):
+        self.set(scope="DEFAULT", days=[30])
+        self.add_other_agency()
+        output = run("notify_expiration_warnings")
+        self.assertIn(f"{self.org.pk}: notified=1", output)
+        self.assertIn(f"{self.other_org.pk}: notified=0", output)
         self.assert_every_notice_stays_in_its_organization()
         self.assert_other_agency_unchanged()
 

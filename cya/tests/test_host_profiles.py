@@ -101,7 +101,12 @@ class RecurringJobUnitTests(SimpleTestCase):
 
     def test_the_notification_jobs_are_present(self):
         names = {path.stem for path in self.JOBS}
-        for name in ("cya-notify-delivery", "cya-notify-overdue", "cya-notify-check-due"):
+        for name in (
+            "cya-notify-delivery",
+            "cya-notify-overdue",
+            "cya-notify-check-due",
+            "cya-notify-expiration-warnings",
+        ):
             with self.subTest(name):
                 self.assertIn(name, names)
 
