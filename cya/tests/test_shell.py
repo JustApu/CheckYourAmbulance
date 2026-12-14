@@ -372,16 +372,26 @@ class NavigationTests(ShellTestCase):
 
     def test_each_role_sees_the_same_tabs_and_its_more_items(self):
         tabs = ["Home", "Inspect", "Problems", "Vehicles", "More"]
+        # Issue #539: Contact CheckYour is in More for every signed-in role.
         cases = {
-            "CREW": [],
-            "SUPERVISOR": ["Administration"],
-            "SUPPLY_OFFICER": ["Administration"],
-            "ADMINISTRATOR": ["Administration"],
+            "CREW": ["Contact CheckYour"],
+            "SUPERVISOR": ["Administration", "Contact CheckYour"],
+            "SUPPLY_OFFICER": ["Administration", "Contact CheckYour"],
+            "ADMINISTRATOR": ["Administration", "Contact CheckYour"],
         }
         for index, (role, more) in enumerate(cases.items()):
             with self.subTest(role=role):
                 client = self.client_for(self.make_user(str(index), [role]))
                 self.assertEqual(self.labels(client.get("/")), (tabs, more))
+
+    def test_contact_link_is_in_more_and_marked_on_its_page(self):
+        client = self.client_for(self.make_user(roles=["CREW"]))
+        nav = self.nav(client.get("/"))
+        self.assertRegex(nav, r'<a href="/contact/"[^>]*>.*?<span>Contact CheckYour</span>')
+        self.assertNotIn("is-current", nav)
+        nav = self.nav(client.get("/contact/"))
+        self.assertRegex(nav, r'<a href="/contact/" aria-current="page"[^>]*>')
+        self.assertIn("app-nav-more is-current", nav)
 
     def test_kit_managers_go_to_administration(self):
         for index, role in enumerate(("SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR")):
