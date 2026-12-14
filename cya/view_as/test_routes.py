@@ -445,7 +445,9 @@ class ReadableRouteViewAsTests(ScopeCase):
         super().setUp()
         from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
-        self.enterContext(test_agency_modules({VEHICLE_CHECKS, INVENTORY}, agency_id=str(self.org.pk)))
+        self.enterContext(
+            test_agency_modules({VEHICLE_CHECKS, INVENTORY}, agency_id=str(self.org.pk))
+        )
         self.google_harness = RoleHttpHarness(organization=self.org)
         self.agency_admin_client, self.agency_admin = self.google_harness.make_administrator(
             "view-as-route-admin"
