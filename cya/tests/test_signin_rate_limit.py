@@ -14,6 +14,7 @@ from cya.checklists.tests.support import ChecklistCase
 from cya.core.models import AuditEvent
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
+from cya.testing.stubs import SIGN_IN_EMAIL
 
 SETTINGS_FILE = Path(settings.BASE_DIR) / "cya" / "settings.py"
 
@@ -131,9 +132,12 @@ class HttpTests(RoutingAuditCleanup, ChecklistCase):
     def test_over_the_limit_is_refused_before_the_view_runs(self):
         client = Client()
         with override_settings(CYA_SIGNIN_RATE_LIMIT=2, CYA_SIGNIN_RATE_WINDOW_SECONDS=60):
-            first, second = client.get("/auth/login/"), client.get("/auth/login/")
+            first, second = (
+                client.post("/auth/login/", {"email": SIGN_IN_EMAIL}),
+                client.post("/auth/login/", {"email": SIGN_IN_EMAIL}),
+            )
             audits = AuditEvent.objects.count()
-            third = client.get("/auth/login/")
+            third = client.post("/auth/login/", {"email": SIGN_IN_EMAIL})
             refused_audits = AuditEvent.objects.count()
             # The callback has its own counter: it is reached (and refuses the bad state itself).
             callback = client.get("/auth/callback/", {"state": "x", "code": "y"})
@@ -149,8 +153,10 @@ class HttpTests(RoutingAuditCleanup, ChecklistCase):
     def test_a_spoofed_address_header_does_not_escape_the_limit(self):
         client = Client()
         with override_settings(CYA_SIGNIN_RATE_LIMIT=1, CYA_TRUST_PROXY_SSL_HEADER=False):
-            client.get("/auth/login/", HTTP_X_REAL_IP="203.0.113.1")
-            refused = client.get("/auth/login/", HTTP_X_REAL_IP="203.0.113.2")
+            client.post("/auth/login/", {"email": SIGN_IN_EMAIL}, HTTP_X_REAL_IP="203.0.113.1")
+            refused = client.post(
+                "/auth/login/", {"email": SIGN_IN_EMAIL}, HTTP_X_REAL_IP="203.0.113.2"
+            )
         self.assertEqual(refused.status_code, 429)
 
     def test_behind_the_trusted_proxy_each_client_has_its_own_counter(self):
@@ -161,9 +167,15 @@ class HttpTests(RoutingAuditCleanup, ChecklistCase):
             "SECURE_PROXY_SSL_HEADER": ("HTTP_X_FORWARDED_PROTO", "https"),
         }
         with override_settings(**proxy):
-            first = client.get("/auth/login/", HTTP_X_REAL_IP="203.0.113.1")
-            other = client.get("/auth/login/", HTTP_X_REAL_IP="203.0.113.2")
-            again = client.get("/auth/login/", HTTP_X_REAL_IP="203.0.113.1")
+            first = client.post(
+                "/auth/login/", {"email": SIGN_IN_EMAIL}, HTTP_X_REAL_IP="203.0.113.1"
+            )
+            other = client.post(
+                "/auth/login/", {"email": SIGN_IN_EMAIL}, HTTP_X_REAL_IP="203.0.113.2"
+            )
+            again = client.post(
+                "/auth/login/", {"email": SIGN_IN_EMAIL}, HTTP_X_REAL_IP="203.0.113.1"
+            )
         self.assertEqual((first.status_code, other.status_code, again.status_code), (302, 302, 429))
 
     def test_status_and_sign_out_are_not_limited(self):

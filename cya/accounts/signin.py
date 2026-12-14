@@ -26,13 +26,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils.module_loading import import_string
 
 from cya.accounts.google import ANY_WORKSPACE_DOMAIN, GoogleIdTokenVerifier
 from cya.accounts.models import Organization, User
 from cya.integrations import IdentityRejected, IntegrationNotConfigured
-from cya.routing.domains import verified_agency_for_domain
+from cya.routing.domains import DomainChangeRefused, normalize_domain, verified_agency_for_domain
 from cya.routing.models import Agency
 
 MAX_CODE_LENGTH = 2048
@@ -139,6 +141,62 @@ def email_domain(email):
     if not separator or not local or not domain:
         return None
     return domain.lower()
+
+
+MAX_EMAIL_LENGTH = 254  # RFC 5321's limit on a forward path
+GOOGLE = "google"
+
+
+def work_email(value):
+    """The typed address in normalized form (domain lower-cased, IDNA-encoded), or None if it is
+    not a plausible email address (SPEC AUTH-7: refused on the page, no provider contacted).
+
+    This only decides where sign-in starts. Whether the person may sign in is decided after the
+    provider returns, from the verified identity alone (AUTH-3, TEN-5).
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > MAX_EMAIL_LENGTH:
+        return None
+    try:
+        validate_email(value)
+    except ValidationError:
+        return None
+    local, _, domain = value.rpartition("@")
+    try:
+        domain = normalize_domain(domain)
+    except DomainChangeRefused:
+        return None
+    if "." not in domain:
+        return None
+    return f"{local}@{domain}"
+
+
+@dataclass(frozen=True)
+class SignInStart:
+    """Where an agency sign-in starts (SPEC AUTH-7): the provider and its hosted-domain hint."""
+
+    provider: str
+    hosted_domain: str
+
+
+def sign_in_start(domain):
+    """Find the agency whose verified domain this is and where its sign-in starts (SPEC AUTH-7).
+
+    The server reads the routing database for the active (or offboarding, TEN-14) agency with
+    this verified domain, and starts that agency's sign-in: Google Workspace, the only provider in
+    this version, with the agency's domain as the hosted-domain hint. An address whose domain is
+    no agency's is not revealed as such: it takes the same path, with its own domain as the hint,
+    and is refused after the provider returns (TEN-5). The same single query runs for every
+    domain, and a routing failure raises for every domain alike, so the response never tells a
+    customer domain from another. A second provider (a separate amendment) is chosen here from
+    the agency.
+    """
+    agency = verified_agency_for_domain(domain, include_offboarding=True)
+    if agency is None:
+        return SignInStart(provider=GOOGLE, hosted_domain=domain)
+    return SignInStart(provider=GOOGLE, hosted_domain=normalize_domain(domain))
 
 
 def agency_for_identity(identity):

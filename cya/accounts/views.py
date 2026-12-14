@@ -1,20 +1,26 @@
 """Sign-in, sign-out and sign-in status pages.
 
-There is no password login and no other sign-in route (SPEC AUTH-5, OQ-13).
+There is no password login and no other sign-in route (SPEC AUTH-5, OQ-13). Agency sign-in is
+email-first (SPEC AUTH-7, issue #549): the page asks for a work email, and the address's domain
+chooses where sign-in starts.
 Pages are deliberately minimal; the application shell (issue 24 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/24)) styles them.
 """
 
 import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 
+from django.conf import settings
+from django.db import DatabaseError
 from django.http import HttpResponse, HttpResponseRedirect
+from django.middleware.csrf import get_token
 from django.template.loader import render_to_string
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from cya.accounts import returns, signin
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
@@ -87,18 +93,104 @@ def _log_failure(what, exc, correlation_id):
     logger.error("%s (%s); correlation id %s", what, " <- ".join(names), correlation_id)
 
 
+def _sign_in_form(request, return_to, *, email="", error=None, status=200):
+    """The email-first sign-in page (SPEC AUTH-7): one work-email field, no provider named.
+
+    The field is an email username so the person's browser or password manager may offer it; the
+    application itself remembers nothing (no cookie or storage holds the address).
+    """
+    described = ' aria-invalid="true" aria-describedby="signin-email-error"' if error else ""
+    message = format_html('<p id="signin-email-error" role="alert">{}</p>', error) if error else ""
+    next_field = (
+        format_html('<input type="hidden" name="next" value="{}">', return_to) if return_to else ""
+    )
+    body = format_html(
+        '<form method="post" action="{}" novalidate>'
+        '<input type="hidden" name="csrfmiddlewaretoken" value="{}">{}'
+        '<p><label for="signin-email">Work email address</label><br>'
+        '<input type="email" id="signin-email" name="email" value="{}" required '
+        'autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" '
+        'maxlength="{}"{}></p>{}'
+        '<p><button type="submit">Continue</button></p></form>',
+        returns.SIGN_IN_PATH,
+        get_token(request),
+        next_field,
+        email,
+        signin.MAX_EMAIL_LENGTH,
+        mark_safe(described),
+        message,
+    )
+    return _page(request, "Sign in", body, status=status)
+
+
+def _has_session(request):
+    """A session from an earlier sign-in that has not yet expired (SPEC AUTH-7: skip the page).
+
+    The sign-in page runs with no agency selected, so the user is not read here. The page asked
+    for checks the session in full; if it is no longer valid, that page ends it and comes back
+    here, which then shows the form: at most one extra hop, never a loop.
+    """
+    session = request.session
+    auth_time = session.get(SESSION_AUTH_TIME_KEY)
+    if not (session.get(SESSION_USER_KEY) and session.get(SESSION_AGENCY_KEY)):
+        return False
+    if not isinstance(auth_time, int):
+        return False
+    return 0 <= time.time() - auth_time <= settings.CYA_SESSION_MAX_AGE
+
+
 @never_cache
-@limited("login")
-@require_GET
+@require_http_methods(["GET", "HEAD", "POST"])
 def sign_in(request):
+    if request.method == "POST":
+        return _start_sign_in(request)
+    return _show_sign_in(request)
+
+
+@limited("login_page")
+def _show_sign_in(request):
+    return_to = returns.safe_return_path(request.GET.get("next"))
+    if _has_session(request):
+        return HttpResponseRedirect(return_to or STATUS_PATH)
+    try:
+        google_config()
+        signin.audit_sink()
+    except IntegrationNotConfigured:
+        return _unavailable(request)
+    return _sign_in_form(request, return_to)
+
+
+@limited("login")
+def _start_sign_in(request):
+    return_to = returns.safe_return_path(request.POST.get("next"))
+    # A submitted address always starts a sign-in, even with a session: the person chose to sign
+    # in (perhaps as someone else on a shared device), and the callback replaces the session.
     try:
         config = google_config()
         signin.audit_sink()  # refuse to start if refusals could not be audited
     except IntegrationNotConfigured:
         return _unavailable(request)
+    typed = request.POST.get("email", "")
+    email = signin.work_email(typed)
+    if email is None:
+        # Refused on the page, before any provider is contacted (AUTH-7).
+        return _sign_in_form(
+            request,
+            return_to,
+            email=typed[: signin.MAX_EMAIL_LENGTH] if isinstance(typed, str) else "",
+            error="Enter your work email address, for example name@youragency.org.",
+            status=400,
+        )
+    # The address only chooses where sign-in starts; it is not kept anywhere and never trusted.
+    try:
+        start = signin.sign_in_start(signin.email_domain(email))
+    except DatabaseError as exc:
+        # The routing database could not be read: the same answer for every domain.
+        correlation_id = str(uuid.uuid4())
+        _log_failure("sign-in could not find the agency", exc, correlation_id)
+        return _unavailable(request, correlation_id)
     transaction = signin.start_transaction()
     stored = transaction.as_dict()
-    return_to = returns.safe_return_path(request.GET.get("next"))
     if return_to is not None:
         stored["return_to"] = return_to
     response = HttpResponseRedirect(
@@ -107,6 +199,8 @@ def sign_in(request):
             state=transaction.state,
             nonce=transaction.nonce,
             code_challenge=transaction.code_challenge,
+            login_hint=email,
+            hosted_domain=start.hosted_domain,
         )
     )
     response.set_signed_cookie(

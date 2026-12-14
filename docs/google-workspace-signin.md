@@ -1,12 +1,16 @@
 # Google Workspace sign-in
 
-[issue #21](https://github.com/JustApu/CheckYourAmbulance-archive/issues/21). Non-normative implementation and operations notes. The product rules are [SPEC §15.1](../SPEC.md#151-google-workspace-sign-in-c--oq-13) (AUTH-1 to AUTH-6), §3.1, §16.2 and AC-22. The data model is in [the R1 contracts](data-model-contracts.md).
+[issue #21](https://github.com/JustApu/CheckYourAmbulance-archive/issues/21). Non-normative implementation and operations notes. The product rules are [SPEC §15.1](../SPEC.md#151-google-workspace-sign-in-c--oq-13) (AUTH-1 to AUTH-7), §3.1, §16.2 and AC-22. The data model is in [the R1 contracts](data-model-contracts.md).
 
 ## How it works
 
 Agency sign-in uses the OpenID Connect **authorization code flow with PKCE** against Google:
 
-1. `GET /auth/login/` creates a random `state`, `nonce` and PKCE verifier. It stores them in a signed, HttpOnly, Secure, `SameSite=Lax` cookie limited to `/auth/` for 10 minutes, then redirects to Google. The `hd` parameter is sent only as a hint for Google's account chooser.
+1. **Email first** (SPEC AUTH-7, [issue #549](https://github.com/JustApu/CheckYourAmbulance/issues/549)). `GET /auth/login/` shows a page that asks only for a work email address; it names no provider. A person with an unexpired session skips it: the page redirects to the requested page (or `/auth/status/`), which checks the session in full.
+   - **Where sign-in starts:** `POST /auth/login/` (with the CSRF token) finds, in the routing database, the active (or offboarding) agency with the address's verified domain and starts that agency's sign-in (`signin.sign_in_start`): Google Workspace, the only provider in this version, with the agency's domain as the hint. An address whose domain is no agency's takes the same path with its own domain as the hint, and is refused after Google returns (step 3). The same single query runs for every domain, and a routing failure answers 503 for every domain alike, so the response never reveals which domains are customers.
+   - **Malformed addresses** are refused on the page with an announced error (400), before any provider is contacted.
+   - **Not remembered:** the address is not kept in any cookie, storage or log. The field is `type="email"` with `autocomplete="username"`, so the person's browser or password manager may offer it.
+   - **Starting the sign-in:** the POST creates a random `state`, `nonce` and PKCE verifier. It stores them in a signed, HttpOnly, Secure, `SameSite=Lax` cookie limited to `/auth/` for 10 minutes, then redirects to Google with the typed address as `login_hint` and its domain as `hd`. Both are only hints for Google's account chooser: the returned identity is checked as below, never the typed address. A submitted address starts a sign-in even with a session (signing in as someone else); the callback replaces the session.
 2. `GET /auth/callback/` checks `state` in constant time. It then exchanges the code once, over HTTPS, with the client secret and PKCE verifier, and verifies the returned ID token (`cya/accounts/google.py`):
    - the signature: RS256 only, using Google's published keys;
    - `iss` is `https://accounts.google.com` or `accounts.google.com`;
@@ -192,7 +196,7 @@ All values are environment variables (nothing is committed; SPEC §17.6). If any
 | Variable | Meaning |
 |---|---|
 | `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET` | OAuth client of type "Web application", owned by the organization |
-| `CYA_GOOGLE_HOSTED_DOMAIN` | Optional. Only a hint for Google's account chooser (the `hd` parameter); it decides nothing. Which domains may sign in is the routing database's verified agency domains ([issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)) |
+| `CYA_GOOGLE_HOSTED_DOMAIN` | Optional. Only a hint for Google's account chooser (the `hd` parameter); it decides nothing. Since email-first sign-in ([issue #549](https://github.com/JustApu/CheckYourAmbulance/issues/549)) agency sign-in sends the typed address's domain as `hd` instead, so this setting no longer affects it. Which domains may sign in is the routing database's verified agency domains ([issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365)) |
 | `CYA_GOOGLE_REDIRECT_URI` | Exactly `https://<host>/auth/callback/`, registered on the OAuth client (`http://localhost:<port>/…` is allowed for development) |
 | `CYA_SESSION_MAX_AGE` | Session lifetime in seconds, i.e. the Workspace-revocation bound (default 28 800) |
 | `CYA_SYSTEM_ADMIN_DOMAIN` | The configured Workspace domain for system-administrator accounts |
@@ -200,7 +204,7 @@ All values are environment variables (nothing is committed; SPEC §17.6). If any
 | `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` | Exactly `https://<host>/system-admin/callback/`, registered on the system-administrator OAuth client (`http://localhost:<port>/…` is allowed for development) |
 | `CYA_SYSTEM_ADMIN_OIDC_PROVIDER` | Optional adapter factory path; defaults to `cya.routing.admin_signin.system_admin_google_provider` |
 
-`/auth/login/` and `/auth/callback/` are rate-limited in the application per client address ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): over `CYA_SIGNIN_RATE_LIMIT` requests in `CYA_SIGNIN_RATE_WINDOW_SECONDS` (default 30 per 60 seconds) answers 429 with `Retry-After`, before any sign-in cookie, session, audit record or call to Google. `/auth/status/` and sign-out are not limited: one only reads the session, the other only ends it. The key and the proxy rule are in the [deployment runbook](deployment-runbook.md#proxy-and-application-service). With several application processes (SPEC DEP-2, amendment 8.2.0) the counters are shared through the shared store; its windows start on the clock rather than at an address's first request, so up to twice the limit can pass across a window boundary, and the proxy's limit still applies.
+The sign-in page (`GET /auth/login/`), starting sign-in (`POST /auth/login/`) and `/auth/callback/` are rate-limited in the application per client address, each with its own counter ([issue #26](https://github.com/JustApu/CheckYourAmbulance/issues/26)): over `CYA_SIGNIN_RATE_LIMIT` requests in `CYA_SIGNIN_RATE_WINDOW_SECONDS` (default 30 per 60 seconds) answers 429 with `Retry-After`, before any sign-in cookie, session, audit record or call to Google. `/auth/status/` and sign-out are not limited: one only reads the session, the other only ends it. The key and the proxy rule are in the [deployment runbook](deployment-runbook.md#proxy-and-application-service). With several application processes (SPEC DEP-2, amendment 8.2.0) the counters are shared through the shared store; its windows start on the clock rather than at an address's first request, so up to twice the limit can pass across a window boundary, and the proxy's limit still applies.
 
 Behind the TLS-terminating proxy, the application must also recognize HTTPS, or Django refuses HTTPS-origin posts such as sign-out with a CSRF error. Set `CYA_TRUST_PROXY_SSL_HEADER`, `CYA_SSL_REDIRECT` and `CYA_HSTS_SECONDS` as the [deployment runbook](deployment-runbook.md#proxy-and-application-service) describes ([issue #25](https://github.com/JustApu/CheckYourAmbulance/issues/25)).
 

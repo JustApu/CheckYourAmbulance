@@ -70,8 +70,13 @@ def google_config():
     return GoogleConfig(**values)
 
 
-def authorization_url(config, *, state, nonce, code_challenge):
-    """The URL that starts sign-in at Google (authorization code flow with PKCE)."""
+def authorization_url(config, *, state, nonce, code_challenge, login_hint=None, hosted_domain=None):
+    """The URL that starts sign-in at Google (authorization code flow with PKCE).
+
+    Email-first sign-in (SPEC AUTH-7) passes the typed address as `login_hint` and its domain as
+    `hosted_domain`. Both are hints for Google only: the returned identity is checked as before
+    (AUTH-3, TEN-5), never the typed address.
+    """
     params = {
         "client_id": config.client_id,
         "response_type": "code",
@@ -82,9 +87,13 @@ def authorization_url(config, *, state, nonce, code_challenge):
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
     }
-    if config.hosted_domain:
-        # Only a hint for Google's account chooser; the hd claim is what is enforced.
+    # Only hints for Google's account chooser; the hd claim is what is enforced.
+    if hosted_domain:
+        params["hd"] = hosted_domain
+    elif config.hosted_domain:
         params["hd"] = config.hosted_domain
+    if login_hint:
+        params["login_hint"] = login_hint
     query = urllib.parse.urlencode(params)
     return f"{AUTHORIZATION_ENDPOINT}?{query}"
 
