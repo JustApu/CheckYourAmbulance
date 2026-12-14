@@ -225,23 +225,16 @@ class ConditionTests(AlertsCase):
 
         failed = alerts.job_conditions(config, 1000.0, show=show)
         self.assertEqual(failed, {key: title})
-        self.assertEqual(
-            alerts.run(config, failed, 1000.0, sender=self.sender, prior_state={}), 0
-        )
+        self.assertEqual(alerts.run(config, failed, 1000.0, sender=self.sender, prior_state={}), 0)
         self.assertEqual(len(self.sent), 1)
         prior_state = alerts.read_state(config["state_file"])
 
         for active_state in ("activating", "deactivating"):
             observed.update(Result="success", ActiveState=active_state)
-            current = alerts.job_conditions(
-                config, 1010.0, show=show, prior_state=prior_state
-            )
+            current = alerts.job_conditions(config, 1010.0, show=show, prior_state=prior_state)
             self.assertEqual(current, {key: title})
             self.assertEqual(
-                alerts.run(
-                    config, current, 1010.0, sender=self.sender, prior_state=prior_state
-                ),
-                0,
+                alerts.run(config, current, 1010.0, sender=self.sender, prior_state=prior_state), 0
             )
             self.assertEqual(len(self.sent), 1)
             prior_state = alerts.read_state(config["state_file"])
