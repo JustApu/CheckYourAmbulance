@@ -353,6 +353,7 @@
     row.text.textContent = row.name + ": uploading";
     const result = await send(row.file, row.operationId, row);
     if (result.status === 201) {
+      delete row.item.dataset.unresolved;
       row.text.textContent = row.name + ": added.";
       row.progress.hidden = true;
       return true;
@@ -363,6 +364,9 @@
         ? ": not added. Photos can't be checked right now. Try again in a few minutes."
         : ": not confirmed. We didn't get an answer, so it may or may not have been added. Retry sends the same photo again, so it can't be added twice.");
       row.progress.hidden = true;
+      // An unconfirmed row survives later batches: its Retry holds the only copy of the operation
+      // id that makes a replay safe (Codex, #533 review 6323797997).
+      row.item.dataset.unresolved = "1";
       const retry = el("button", "Retry " + row.name.toLowerCase(), "button");
       retry.type = "button";
       retry.addEventListener("click", async () => {
@@ -375,6 +379,7 @@
       row.item.appendChild(retry);
       return null;
     }
+    delete row.item.dataset.unresolved;
     row.text.textContent = row.name + ": not added. " + message(result.reply.code);
     row.progress.hidden = true;
     row.operationId = null;
@@ -405,7 +410,10 @@
   }
 
   async function addBatch(files) {
-    clear(uploads);
+    // Rows with a known outcome are cleared; a row still waiting on Retry is kept (see attempt).
+    Array.prototype.slice.call(uploads.children).forEach((child) => {
+      if (child.dataset.unresolved !== "1") { uploads.removeChild(child); }
+    });
     let added = 0, refused = 0, unconfirmed = 0;
     for (let index = 0; index < files.length; index += 1) {
       const row = uploadRow(files[index], index + 1, files.length);

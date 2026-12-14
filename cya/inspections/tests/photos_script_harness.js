@@ -371,5 +371,41 @@ const listing = (photos, removed = [], extra = {}) => ({status: 200, body: {stat
     assert.equal(p.nodes["photos-submit"].disabled, false);
     assert.equal(p.nodes["photos-status"].textContent, "1 photo added. 1 photo.");
   }
+  // 11. A later batch keeps an earlier unconfirmed row: its Retry still sends the original operation
+  //     id and file, so a reply lost after a commit cannot become a duplicate (Codex, #533 review
+  //     6323797997). Rows with a known outcome are cleared as before.
+  {
+    const p = page();
+    p.fetchQueue.push(listing([]));
+    start(p); await settle();
+    const a = {name: "a.jpg", size: 1000}, b = {name: "b.jpg", size: 1000}, c = {name: "c.jpg", size: 1000};
+    p.nodes["photos-file"].files = [a, b];
+    p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(1)}});
+    p.xhrQueue.push({status: 0});
+    p.fetchQueue.push(listing([photo(1)]));
+    await p.nodes["photos-form"].fire("submit"); await settle();
+    const lostId = p.xhrs[1].data.parts[0][1];
+    p.nodes["photos-file"].files = [c];
+    p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(3)}});
+    p.fetchQueue.push(listing([photo(1), photo(3)]));
+    await p.nodes["photos-form"].fire("submit"); await settle();
+    const rows = p.nodes["photos-uploads"].children;
+    assert.equal(rows.length, 2); // the added row from batch 1 is gone; the unconfirmed one stays
+    assert.match(rows[0].children[0].textContent, /^Photo 2 of 2: not confirmed\./);
+    assert.equal(rows[1].children[0].textContent, "Photo 1 of 1: added.");
+    const retry = rows[0].find((n) => n.tagName === "BUTTON");
+    assert.equal(retry.textContent, "Retry photo 2 of 2");
+    p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(2)}});
+    p.fetchQueue.push(listing([photo(1), photo(2), photo(3)]));
+    await retry.fire("click"); await settle();
+    assert.equal(p.xhrs[3].data.parts[0][1], lostId);
+    assert.deepEqual(p.xhrs[3].data.parts[1], ["photo", b]);
+    // Once confirmed, the row is cleared by the next batch like any other.
+    p.nodes["photos-file"].files = [{name: "d.jpg", size: 1000}];
+    p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(4)}});
+    p.fetchQueue.push(listing([photo(1), photo(2), photo(3), photo(4)]));
+    await p.nodes["photos-form"].fire("submit"); await settle();
+    assert.equal(p.nodes["photos-uploads"].children.length, 1);
+  }
   console.log("deficiency photos panel harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

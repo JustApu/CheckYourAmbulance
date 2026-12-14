@@ -233,7 +233,8 @@ revision 5), so everything it shows and allows is decided by the server for the 
     reached or the problem closed) says why in words, without a code.
   - If no answer comes back, or the server fails, the line says **not confirmed** and offers
     **Retry**. Retry sends the same photo with the same operation id, so it can never be added
-    twice. If the scanner is unavailable, the line asks to try again in a few minutes.
+    twice. A line waiting on Retry stays when another batch is added, so its operation id is never
+    lost. If the scanner is unavailable, the line asks to try again in a few minutes.
 - **Viewing:** each photo shows scaled down, with a link to open it full size and **Download photo
   n** (`?download=1`). Images are fetched from the API only, never cached, and never from a
   public or guessable address (PHO-6). A photo that can't be loaded says so in its place.
