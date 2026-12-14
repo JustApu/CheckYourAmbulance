@@ -140,6 +140,7 @@
     editor.dataset.active = String(Boolean(item.active));
     editor.insertBefore(textField("Label", "label", item.label, {maxlength: 200}), editor.firstChild);
     editor.insertBefore(checkbox("Supply-related", "supply_related", item.supply_related), editor.lastChild);
+    editor.insertBefore(checkbox("Vehicle-related", "vehicle_related", item.vehicle_related), editor.lastChild);
     editor.insertBefore(checkbox("Active", "active", item.active), editor.lastChild);
     return editor;
   }
@@ -164,6 +165,7 @@
       const tr = document.createElement("tr");
       cell(tr, item.label + " (revision " + item.revision + ")");
       cell(tr, item.supply_related ? "Yes" : "No");
+      cell(tr, item.vehicle_related ? "Yes" : "No");
       cell(tr, item.active ? "Active" : "Retired");
       const td = document.createElement("td");
       td.appendChild(categoryForm(item));
@@ -240,10 +242,12 @@
     switch (editor.dataset.kind) {
       case "category-create":
         values.supply_related = editor.querySelector('[name="supply_related"]').checked;
+        values.vehicle_related = editor.querySelector('[name="vehicle_related"]').checked;
         return {url: config.categories_url, body: values};
       case "category-edit":
         values.category_id = editor.dataset.categoryId;
         values.supply_related = editor.querySelector('[name="supply_related"]').checked;
+        values.vehicle_related = editor.querySelector('[name="vehicle_related"]').checked;
         return {url: config.categories_url, body: values};
       case "severity-create":
       case "severity-edit":

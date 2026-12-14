@@ -71,7 +71,7 @@
     MALFORMED_REQUEST: "Check the form values and try again.",
     INVALID_TRANSITION: "This problem is not in a status that allows this action.",
     NOT_YET_SUPPORTED: "This action is not available yet. Record a fresh independent check when appropriate.",
-    INVALID_ASSIGNEE: "That person cannot be assigned. Choose an active Crew, Supervisor or Supply Officer.",
+    INVALID_ASSIGNEE: "That person cannot be assigned. Choose an active Crew, Supervisor, Supply Officer or Vehicle Officer.",
     ASSIGNEE_UNCHANGED: "That person is already the assignee.",
     INVALID_DEADLINE: "Choose a future deadline.", DEADLINE_UNCHANGED: "That is already the deadline.",
     REQUEST_ALREADY_DECIDED: "This extension request was already decided. Refresh history.",

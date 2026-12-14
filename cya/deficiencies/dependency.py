@@ -216,7 +216,7 @@ def _change(
             organization_id,
             actor_id,
             action,
-            context=ResourceContext(supply_related=True),
+            context=ResourceContext(supply_related=True, vehicle_related=True),
         ),
         prepare=build,
     )

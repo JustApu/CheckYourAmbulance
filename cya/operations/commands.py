@@ -6,7 +6,8 @@ the outermost transaction, the operation-id receipt (replays return the original
 and the success/failure audit. Do not wrap them in a transaction.
 
 Permission is the policy action set_vehicle_status: crew may only request (intent
-"request"); supervisors and administrators may also set status and decide requests. Status is
+"request"); supervisors, Vehicle Officers and administrators may also set status and decide
+requests. Status is
 manual only (OPS-1, OPS-2): nothing here reacts to deficiencies or checks. Each command
 schedules an identifier-only live hint inside its transaction (status.changed for a new status
 event, status.request for a request or decision row); it is delivered only after commit.
@@ -245,7 +246,7 @@ def _plan(org, body, apply, prior, new):
 
 
 def set_vehicle_status(*, vehicle_id, status, explanation, restrictions=None, **context):
-    """Supervisor/administrator sets status manually with a required explanation (OPS-1)."""
+    """A supervisor, Vehicle Officer or administrator sets status manually with an explanation (OPS-1)."""
     canonical_id(vehicle_id)
     org = context["organization_id"]
 
@@ -338,7 +339,7 @@ def request_status_change(*, vehicle_id, requested_status, reason, **context):
 
 
 def decide_status_request(*, request_id, decision, explanation, restrictions=None, **context):
-    """Supervisor/administrator approves (sets the requested status) or denies (explanation)."""
+    """A supervisor, Vehicle Officer or administrator approves (sets the status) or denies (OPS-3)."""
     canonical_id(request_id)
     org = context["organization_id"]
 

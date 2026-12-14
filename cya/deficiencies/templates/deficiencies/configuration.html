@@ -12,12 +12,13 @@
   <h2 id="categories-heading">Deficiency categories</h2>
   <p>At least one category must remain active. Retired categories stay in history and can be restored.</p>
   <div class="table-scroll" role="region" aria-labelledby="categories-heading" tabindex="0">
-    <table id="configuration-categories"><caption>Current category revisions</caption><thead><tr><th scope="col">Category</th><th scope="col">Supply-related</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
+    <table id="configuration-categories"><caption>Current category revisions</caption><thead><tr><th scope="col">Category</th><th scope="col">Supply-related</th><th scope="col">Vehicle-related</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
   </div>
   <h3>Add a category</h3>
   <form id="configuration-category-create" class="admin-form" data-kind="category-create">
     <p><label for="new-category-label">Label</label><br><input id="new-category-label" name="label" maxlength="200" required></p>
     <p><label class="check"><input type="checkbox" name="supply_related"> Supply-related</label></p>
+    <p><label class="check"><input type="checkbox" name="vehicle_related"> Vehicle-related</label></p>
     <p><label class="check"><input type="checkbox" name="active" checked> Active</label></p>
     <button class="button primary" type="submit">Add category</button>
   </form>
