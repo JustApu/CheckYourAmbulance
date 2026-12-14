@@ -2716,7 +2716,29 @@ synthetic data and release `036d45c`. The installed files are in
    Create the private store and purge-spool directories for the `cya` service account with mode
    `0700`. The archive config must be readable by the archive job and its credential must
    support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
-   as described below; never put credential contents in `runtime.env`. Do not accept photo uploads
+   as described below; never put credential contents in `runtime.env`.
+
+   The archive and restore jobs run as `cya`, so every folder on the path to the archive config
+   must let `cya` through. `/etc/check-your-ambulance` is otherwise root-only (0700), and then `cya`
+   cannot open `photos/rclone.conf` whatever its own mode: rclone fails with "permission denied"
+   ([issue #554](https://github.com/JustApu/CheckYourAmbulance/issues/554)). Set the folder to
+   `0710 root:cya`, so `cya` may pass through but cannot list it. Every other file there stays
+   `0600 root`, so `cya` can still read nothing else. Give `photos/` mode `0750 root:cya` and the
+   archive config `0640 root:cya`. The delete-only config in the same folder stays `0600 root`, so
+   `cya` can see its name but not read it. Then check as `cya`:
+
+   ```sh
+   chgrp cya /etc/check-your-ambulance
+   chmod 0710 /etc/check-your-ambulance
+   install -d -o root -g cya -m 0750 /etc/check-your-ambulance/photos
+   chown root:cya /etc/check-your-ambulance/photos/rclone.conf
+   chmod 0640 /etc/check-your-ambulance/photos/rclone.conf
+   find /etc/check-your-ambulance -maxdepth 1 -type f ! -perm 0600   # review any file listed
+   setpriv --reuid=cya --regid=cya --init-groups -- \
+     test -r /etc/check-your-ambulance/photos/rclone.conf && echo "cya can read the archive config"
+   setpriv --reuid=cya --regid=cya --init-groups -- \
+     test -r /etc/check-your-ambulance/runtime.env || echo "runtime.env stays root-only"
+   ``` Do not accept photo uploads
    until the scanner and decoder rehearsals pass, a synthetic archive upload and read-back succeeds,
    and the archive timer is running; otherwise new images could remain only on the application host.
 
