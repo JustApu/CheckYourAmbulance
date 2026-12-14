@@ -1218,25 +1218,34 @@
     "AC-49": {
       "setup": [
         "receipts_with_known_and_unknown_cost",
-        "users_with_and_without_financial_view"
+        "users_with_and_without_financial_view",
+        "financial_data_on_shared_records"
       ],
       "actions": [
         "read_valuation",
         "withdraw_and_transfer_layered_stock",
         "read_cost_surfaces_per_user",
-        "attempt_unauthorized_cost_change"
+        "attempt_unauthorized_cost_change",
+        "read_and_import_without_financial",
+        "assign_return_permanent_issue_returnable"
       ],
       "assert": [
         "unknown_cost_distinct_and_disclosed",
         "fifo_layers_preserved_on_transfer",
         "financial_data_hidden_without_view",
-        "cost_change_requires_permission_and_reason"
+        "cost_change_requires_permission_and_reason",
+        "financial_data_hidden_on_shared_records",
+        "returnable_assignment_keeps_cost_layers"
       ],
       "requirements": [
         "CST-1",
         "CST-2",
         "CST-3",
-        "CST-4"
+        "CST-4",
+        "CST-5",
+        "CAT-8",
+        "PROP-2",
+        "PROP-5"
       ]
     },
     "AC-50": {
@@ -1356,19 +1365,22 @@
     "AC-53": {
       "setup": [
         "sealed_kits_with_varied_history",
-        "random_audit_program"
+        "random_audit_program",
+        "non_sealable_and_designation_change"
       ],
       "actions": [
         "run_selection",
         "end_exemption_and_reselect",
         "verify_then_fully_inspect_and_reseal",
-        "leave_audit_outstanding"
+        "leave_audit_outstanding",
+        "remove_designation_of_selected_kit"
       ],
       "assert": [
         "weighted_auditable_selection_with_exclusions",
         "exemption_time_limited",
         "substitution_blocked_until_fulfilled",
-        "no_automatic_status_change"
+        "no_automatic_status_change",
+        "only_sealed_sealable_candidates"
       ],
       "requirements": [
         "KAUD-1",
@@ -1380,7 +1392,9 @@
         "KAUD-7",
         "KAUD-8",
         "KAUD-9",
-        "SEAL-7"
+        "SEAL-7",
+        "CAB-1",
+        "CAB-7"
       ]
     },
     "AC-54": {
