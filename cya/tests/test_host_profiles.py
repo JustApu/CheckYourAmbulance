@@ -232,7 +232,7 @@ class RecurringJobUnitTests(SimpleTestCase):
         timer = unit_settings(DEPLOY / "rocky9" / "cya-photo-retention.timer")
         self.assertEqual(timer["OnCalendar"], ["*:0/15"])
 
-    def test_photo_restore_job_reads_archive_and_writes_only_private_photo_store(self):
+    def test_photo_restore_job_reads_archive_and_writes_only_photo_store_and_restore_state(self):
         unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-restore.service")
         [command] = unit["ExecStart"]
         self.assertTrue(
@@ -241,7 +241,12 @@ class RecurringJobUnitTests(SimpleTestCase):
                 "--organization-id {agency} --limit 100"
             )
         )
-        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+        # The cursor has its own state folder; the purge spool stays writable only by the purge
+        # jobs, because its records drive server-copy deletion (issue #558).
+        self.assertEqual(
+            unit["ReadWritePaths"],
+            ["-/var/lib/cya/photo-store", "-/var/lib/cya/photo-restore-state"],
+        )
         self.assertEqual(
             unit["ReadOnlyPaths"],
             ["/etc/check-your-ambulance/photos/rclone.conf"],

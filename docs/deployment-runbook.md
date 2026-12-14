@@ -1296,6 +1296,8 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   checks the SHA-256 and JPEG envelope, writes the private file, then appends
   `SERVER_COPY_RESTORED`. Each pass is bounded to 100 files per agency. A missing archive or
   failed write/receipt leaves the lifecycle event unchanged and alerts; the next pass retries.
+  The job keeps its rotating page cursor in `/var/lib/cya/photo-restore-state` and can write only
+  that folder and the private photo store, never the purge spool (issue #558).
 - **Photo purge replay during restore** (PHO-7, issue #343): before a restored agency is
   reachable, keep its routing maintenance reason at `MANUAL` for the entire replay. From the
   routing deployment, export that agency's committed purge markers to the private shared spool;
@@ -2707,14 +2709,24 @@ synthetic data and release `036d45c`. The installed files are in
    Configure the photo paths and archive in the same `runtime.env`: `CYA_PHOTO_DECODE_SOCKET`
    defaults to `/run/cya-photo-decode.sock`; `CYA_PHOTO_STORE_ROOT` defaults to
    `/var/lib/cya/photo-store`; `CYA_PHOTO_PURGE_SPOOL_ROOT` defaults to
-   `/var/lib/cya/photo-purge-spool`; `CYA_PHOTO_ARCHIVE_REMOTE`
+   `/var/lib/cya/photo-purge-spool`; `CYA_PHOTO_RESTORE_STATE_ROOT` defaults to
+   `/var/lib/cya/photo-restore-state`; `CYA_PHOTO_ARCHIVE_REMOTE`
    must be the rclone remote and bucket/prefix (for example `photos:bucket/prefix`);
    `CYA_PHOTO_ARCHIVE_CONFIG` defaults to `/etc/check-your-ambulance/photos/rclone.conf`; and
    `CYA_PHOTO_RCLONE_BINARY` defaults to `/usr/bin/rclone`. Install rclone at the configured path.
    Keep these path defaults: systemd sandbox rules are pinned to them; changing a path requires
    matching updates to the relevant application, job or socket units and renewed sandbox checks.
-   Create the private store and purge-spool directories for the `cya` service account with mode
-   `0700`. The archive config must be readable by the archive job and its credential must
+   Create the private store, purge-spool and restore-state directories for the `cya` service
+   account with mode `0700`. The restore job keeps only its page cursor in the restore-state
+   directory. It cannot write the purge spool, whose records drive server-copy deletion
+   ([issue #558](https://github.com/JustApu/CheckYourAmbulance/issues/558)).
+
+   ```sh
+   install -d -o cya -g cya -m 0700 /var/lib/cya/photo-store /var/lib/cya/photo-purge-spool \
+     /var/lib/cya/photo-restore-state
+   ```
+
+   The archive config must be readable by the archive job and its credential must
    support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
    as described below; never put credential contents in `runtime.env`.
 

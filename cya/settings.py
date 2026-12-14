@@ -359,6 +359,13 @@ if (
 CYA_PHOTO_PURGE_SPOOL_ROOT = Path(env("PHOTO_PURGE_SPOOL_ROOT", "/var/lib/cya/photo-purge-spool"))
 if not CYA_PHOTO_PURGE_SPOOL_ROOT.is_absolute():
     raise ImproperlyConfigured("CYA_PHOTO_PURGE_SPOOL_ROOT must be an absolute path.")
+# The restore job's rotating page cursor (issue #558). It is kept apart from the purge spool so the
+# restore job never needs write access to purge records, which drive server-copy deletion.
+CYA_PHOTO_RESTORE_STATE_ROOT = Path(
+    env("PHOTO_RESTORE_STATE_ROOT", "/var/lib/cya/photo-restore-state")
+)
+if not CYA_PHOTO_RESTORE_STATE_ROOT.is_absolute():
+    raise ImproperlyConfigured("CYA_PHOTO_RESTORE_STATE_ROOT must be an absolute path.")
 # Keep multipart uploads disk-backed and bound aggregate non-file fields before parsing.
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1_000_000
 DATA_UPLOAD_MAX_MEMORY_SIZE = 20_064_000
