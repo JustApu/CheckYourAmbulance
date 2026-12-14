@@ -1366,21 +1366,28 @@
       "setup": [
         "sealed_kits_with_varied_history",
         "random_audit_program",
-        "non_sealable_and_designation_change"
+        "non_sealable_and_designation_change",
+        "periodic_cabinet_program"
       ],
       "actions": [
         "run_selection",
         "end_exemption_and_reselect",
         "verify_then_fully_inspect_and_reseal",
         "leave_audit_outstanding",
-        "remove_designation_of_selected_kit"
+        "remove_designation_of_selected_kit",
+        "run_cabinet_selection",
+        "verify_then_fully_inspect_and_reseal_cabinet",
+        "remove_compartment_designation"
       ],
       "assert": [
         "weighted_auditable_selection_with_exclusions",
         "exemption_time_limited",
         "substitution_blocked_until_fulfilled",
         "no_automatic_status_change",
-        "only_sealed_sealable_candidates"
+        "only_sealed_sealable_candidates",
+        "cabinet_selection_eligibility",
+        "cabinet_substitution_blocked_until_fulfilled",
+        "cabinet_audit_withdrawn_when_not_sealable"
       ],
       "requirements": [
         "KAUD-1",
