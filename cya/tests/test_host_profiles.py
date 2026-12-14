@@ -118,6 +118,9 @@ class RecurringJobUnitTests(SimpleTestCase):
                 )
                 self.assertEqual(unit["WorkingDirectory"], ["/srv/cya/current"])
                 self.assertEqual(len(unit["TimeoutStartSec"]), 1)
+                # systemd ignores RuntimeMaxSec on Type=oneshot ("has no effect"); TimeoutStartSec
+                # is the bound, so the setting would only mislead (issue #554).
+                self.assertNotIn("RuntimeMaxSec", unit)
                 for setting in ("NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices"):
                     self.assertEqual(unit[setting], ["yes"], setting)
                 self.assertEqual(unit["ProtectSystem"], ["strict"])

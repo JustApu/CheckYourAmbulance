@@ -12,7 +12,6 @@ Group=cya
 WorkingDirectory=/srv/cya/current
 EnvironmentFile=/etc/check-your-ambulance/runtime.env
 TimeoutStartSec=6min
-RuntimeMaxSec=5min
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
