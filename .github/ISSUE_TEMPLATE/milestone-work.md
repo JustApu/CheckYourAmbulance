@@ -5,7 +5,7 @@ title: ""
 labels: []
 ---
 
-<!-- Set the native GitHub milestone (M0–M13) in the sidebar when opening this issue; a title prefix such as "M7:" is not the assignment. Add an "agent: …" label and a status label. See docs/coordination.md, "Roadmap, milestones and dependencies". -->
+<!-- Set the native GitHub milestone (M00–M13) in the sidebar when opening this issue; a title prefix such as "M7:" is not the assignment. Add an "agent: …" label and a status label. See docs/coordination.md, "Roadmap, milestones and dependencies". -->
 
 ## Part of
 

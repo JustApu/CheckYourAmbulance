@@ -59,7 +59,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 
 | Repository document | Content blob ID | Authority |
 |---|---|---|
-| [/docs/coordination.md](docs/coordination.md) | `70a600896ee6a861fbfb2077f8312427213956a4` | Normative |
+| [/docs/coordination.md](docs/coordination.md) | `949323365631998641aaeaa06d09b04c84e4ee4f` | Normative |
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
 | [/docs/ci-routing.md](docs/ci-routing.md) | `1153a5f2ac8d6908e7e322670c5b88801f86ac3e` | Non-normative |
