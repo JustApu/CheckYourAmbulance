@@ -45,7 +45,7 @@
       {% else %}
       <button type="button" class="button primary start-session" data-template="{{ c.id }}">Start {{ c.label }} inspection</button>
       {% endif %}
-      {% if can_paper and c.paper %}<a class="button paper-entry-link" href="{% url 'inspection-paper-entry-new' vehicle.pk %}?template={{ c.id }}">Paper entry: copy an outage sheet<span class="visually-hidden"> for {{ c.label }}</span></a>{% endif %}
+      {% if can_paper and c.paper %}<a class="button paper-entry-link" href="{% url 'inspection-paper-entry-new' vehicle.pk %}?template={{ c.id }}">Paper entry: copy an outage sheet<span class="visually-hidden">&nbsp;for {{ c.label }}</span></a>{% endif %}
     </li>
   {% endfor %}
   </ul>
@@ -61,7 +61,7 @@
   {% for b in paper_batches %}
     <li class="session-row">
       <span class="session-row-status"><span class="pill pill-paper">Paper entry</span> <strong>{{ b.template_label }}</strong>, revision {{ b.revision }} · performed <time datetime="{{ b.performed_at|utc_iso }}">{{ b.performed_at|station_time }}</time> · entered <time datetime="{{ b.recorded_at|utc_iso }}">{{ b.recorded_at|station_time }}</time></span>
-      <a class="button" href="{{ b.url }}">Continue copying<span class="visually-hidden"> the {{ b.template_label }} sheet performed {{ b.performed_at|station_time }}</span></a>
+      <a class="button" href="{{ b.url }}">Continue copying<span class="visually-hidden">&nbsp;the {{ b.template_label }} sheet performed {{ b.performed_at|station_time }}</span></a>
     </li>
   {% endfor %}
   </ul>

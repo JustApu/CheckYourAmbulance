@@ -799,7 +799,9 @@
       var details = el("details", "area-card-details");
       var summary = el("summary", "area-card-details-toggle");
       summary.appendChild(el("span", "", "Details"));
-      summary.appendChild(el("span", "visually-hidden", " for " + group.label));
+      // A no-break space: NVDA in Chrome drops an ordinary leading space here and runs the words
+      // together ("Detailsfor ..."), issue #560.
+      summary.appendChild(el("span", "visually-hidden", "\u00a0for " + group.label));
       details.appendChild(summary);
       details.appendChild(el("p", "area-card-breakdown", breakdownText(group)));
       if (openDetails[group.key]) { details.open = true; }
