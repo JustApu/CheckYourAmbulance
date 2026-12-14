@@ -360,5 +360,31 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(nodes["configuration-status"].textContent,
       "Saved category Equipment. Unsaved changes in 1 other row were kept; save that row to apply them.");
   }
+  // While one row's save is unconfirmed, other saves are refused without a request, so no rebuild
+  // can replace that row and its retry; its Retry same save then sends the same body
+  // (Codex, #552 comment 7685456777).
+  {
+    const waiting = byKind(nodes["configuration-categories"], "category-edit");
+    queue.push({ok: false, status: 503, body: {code: "SERVICE_UNAVAILABLE"}});
+    await waiting.dispatch("submit");
+    const sent = calls[calls.length - 1].body;
+    const before = calls.length;
+    const other = byKind(severities.children.find((li) => li.dataset.code === "HIGH"), "severity-edit");
+    await other.dispatch("submit");
+    await nodes["configuration-save-order"].dispatch("click");
+    assert.equal(calls.length, before);
+    assert.equal(nodes["configuration-error"].textContent,
+      "Another save is not confirmed yet. Select its Retry same save first, or reload the page.");
+    assert.equal(byKind(nodes["configuration-categories"], "category-edit"), waiting);
+    queue.push({ok: true, status: 201, body: {status: "COMMITTED"}}, {ok: true, body: retired});
+    await waiting.dispatch("submit");
+    await settle();
+    assert.equal(calls[before].body, sent);
+    // Once confirmed, other saves go through again.
+    queue.push({ok: true, status: 201, body: {status: "COMMITTED"}}, {ok: true, body: retired});
+    await byKind(severities.children.find((li) => li.dataset.code === "HIGH"), "severity-edit").dispatch("submit");
+    await settle();
+    assert.match(nodes["configuration-status"].textContent, /^Saved severity HIGH/);
+  }
   console.log("deficiency configuration page harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

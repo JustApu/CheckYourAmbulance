@@ -508,11 +508,21 @@
     }
   }
 
+  // Saves whose outcome is not confirmed. While one is waiting, every other save is refused: a
+  // confirmed save rebuilds the lists, which would replace the waiting row and its retry
+  // (Codex, #552 comment 7685456777).
+  const unconfirmed = new Set();
+
   async function submit(event) {
     event.preventDefault();
     const editor = event.currentTarget;
     // Issue #532 (finding C): a second activation while a save is in flight sends nothing.
     if (editor.dataset.busy === "1") { return; }
+    if (Array.from(unconfirmed).some((other) => other !== editor)) {
+      showError("Another save is not confirmed yet. Select its Retry same save first, or reload the page.");
+      setStatus("Configuration was not saved.");
+      return;
+    }
     if (editor.dataset.kind === "severity-reorder" && !editor.dataset.pendingBody && !orderChanged()) {
       hideError();
       setStatus("The severity order has not changed.");
@@ -582,6 +592,7 @@
 
   function markUnconfirmed(editor, request) {
     editor.dataset.pendingBody = JSON.stringify(request.body);
+    unconfirmed.add(editor);
     editor.querySelectorAll("input, select, textarea").forEach((control) => { control.disabled = true; });
     setButtonText(editor, "Retry same save");
     if (editor === saveOrder) { layoutOrder(); }
@@ -589,6 +600,7 @@
 
   function clearPending(editor) {
     delete editor.dataset.pendingBody;
+    unconfirmed.delete(editor);
     editor.querySelectorAll("input, select, textarea").forEach((control) => { control.disabled = false; });
     setButtonText(editor, editor.dataset.submitLabel || "Save");
     if (editor === saveOrder) { layoutOrder(); }
