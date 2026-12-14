@@ -18,7 +18,9 @@ const warning = "Do not photograph patients, patient information or anything tha
 const panel = read("cya/inspections/templates/inspections/photos_panel.html")
   .replace(/^\{#.*#\}\n/, "")
   .replace("{{ photo_warning }}", warning)
-  .replace("{% csrf_token %}", '<input type="hidden" name="csrfmiddlewaretoken" value="synthetic-csrf">');
+  .replace("{% csrf_token %}", '<input type="hidden" name="csrfmiddlewaretoken" value="synthetic-csrf">')
+  .replace('{{ photo_config|json_script:"photos-config" }}',
+    '<script id="photos-config" type="application/json">{"deficiency_id": "def-1", "closed": false}</script>');
 assert.ok(!/\{[%{#]/.test(panel), "photos panel still has template tags the smoke does not fill");
 const script = read("cya/inspections/templates/inspections/photos.js");
 const origin = "http://photos-smoke.test";
@@ -26,7 +28,6 @@ const html = `<!doctype html><html lang="en"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Photos smoke</title><style>${css}</style></head><body><main>
   ${panel}
-  <script id="photos-config" type="application/json">{"deficiency_id": "def-1", "closed": false}</script>
   </main><script>${script}</script></body></html>`;
 // A 1x1 PNG, served for every image request.
 const png = Buffer.from(
