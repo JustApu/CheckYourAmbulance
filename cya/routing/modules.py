@@ -440,6 +440,8 @@ def job_module(command_name):
 # Subscriptions ----------------------------------------------------------------------------------
 
 _bound = ContextVar("cya_agency_modules", default=None)
+# Synthetic test organizations may need independent module selections in one job fixture.
+_test_bound = ContextVar("cya_test_agency_modules_by_id", default=None)
 # The test runner's agency has no routing row; tests choose its modules (default: Ambulance checks).
 _test_modules = ContextVar("cya_test_agency_modules", default=frozenset({VEHICLE_CHECKS}))
 
@@ -474,6 +476,9 @@ def _is_test_agency(selection):
 def agency_modules(agency_id):
     """The agency's modules: the bound set for this request or job, else read now."""
     agency_id = str(agency_id)
+    test_bound = _test_bound.get()
+    if test_bound is not None and agency_id in test_bound:
+        return test_bound[agency_id]
     bound = _bound.get()
     if bound is not None and bound[0] == agency_id:
         return bound[1]
@@ -557,8 +562,10 @@ def test_agency_modules(modules, *, agency_id=None):
         token = _test_modules.set(selected_modules)
         reset = _test_modules.reset
     else:
-        token = _bound.set((str(agency_id), selected_modules))
-        reset = _bound.reset
+        overrides = dict(_test_bound.get() or {})
+        overrides[str(agency_id)] = selected_modules
+        token = _test_bound.set(overrides)
+        reset = _test_bound.reset
     try:
         yield
     finally:
