@@ -45,9 +45,7 @@ EFFECTS = {
         "Vehicles, checklists, kits, schedules, inspections and checks, paper entry, seals, "
         "odometer, problems and their photos, vehicle status, crew assignment and readiness"
     ),
-    "inventory": (
-        "Catalog, suppliers, station stock, accountable property and their history"
-    ),
+    "inventory": ("Catalog, suppliers, station stock, accountable property and their history"),
 }
 
 SOURCE_LABELS = {
