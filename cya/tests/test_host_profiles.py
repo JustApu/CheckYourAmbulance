@@ -232,7 +232,7 @@ class RecurringJobUnitTests(SimpleTestCase):
         timer = unit_settings(DEPLOY / "rocky9" / "cya-photo-retention.timer")
         self.assertEqual(timer["OnCalendar"], ["*:0/15"])
 
-    def test_photo_restore_job_reads_archive_and_writes_only_private_photo_store(self):
+    def test_photo_restore_job_reads_archive_and_writes_only_photo_store_and_restore_state(self):
         unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-restore.service")
         [command] = unit["ExecStart"]
         self.assertTrue(
