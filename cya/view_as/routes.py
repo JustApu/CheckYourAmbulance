@@ -11,6 +11,7 @@ REFUSED = "REFUSED"
 URL_ROUTE_NAMES = frozenset(
     {
         "home",
+        "contact",
         "web-manifest",
         "brand-icon",
         "fleet-readiness",
@@ -210,6 +211,9 @@ WEBSOCKET_ROUTE_NAMES = frozenset({"vehicle-live-updates"})
 READABLE_ROUTE_CANDIDATES = frozenset(
     {
         "home",
+        # The in-app contact page (SPEC 15.7.0 TEN-16, issue #539) shows the target user's own
+        # sender details; sending is a POST, refused under view-as by the middleware and the view.
+        "contact",
         "fleet-readiness",
         "fleet-readiness-panel",
         "web-manifest",

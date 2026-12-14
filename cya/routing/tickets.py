@@ -38,6 +38,7 @@ from cya.routing.models import (
     CONTACT_EMAIL_MAX,
     CONTACT_NAME_MAX,
     CONTACT_RETENTION_MAX_MONTHS,
+    CONTACT_SUBJECT_MAX,
     CONTACT_TEXT_MAX,
     ContactRetention,
     ContactTicket,
@@ -89,6 +90,22 @@ CLASSIFICATIONS = frozenset(key for key, _label in ContactTicket.CLASSIFICATIONS
 
 
 INTAKE_FIELDS = frozenset({"message_id", "name", "email", "message"})
+# The in-app contact form (SPEC 15.7.0, issue #539) also sends these, all together.
+APP_FIELDS = frozenset(
+    {
+        "source",
+        "agency_id",
+        "agency_name",
+        "user_id",
+        "user_roles",
+        "subject",
+        "suggested_category",
+    }
+)
+SUGGESTIONS = frozenset(key for key, _label in ContactTicket.SUGGESTIONS)
+ROLE_CODES = frozenset(
+    {"CREW", "EMT", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR"}
+)
 
 
 class TicketRefused(ValueError):
@@ -134,9 +151,14 @@ def validate_message(payload):
     """The fields of one intake message, checked; raises IntakeRefused with a fixed code."""
     if not isinstance(payload, dict):
         raise IntakeRefused("invalid_body")
-    # Only these fields are accepted. In particular there is no category: senders do not choose
-    # one, and administrators classify tickets (owner, 2026-12-05).
-    if not set(payload) <= INTAKE_FIELDS:
+    # Only these fields are accepted. A website message has no category: senders do not choose
+    # one, and administrators classify tickets (owner, 2026-12-05). An in-app message (SPEC
+    # 15.7.0) adds a suggested category, which is a hint and never the classification.
+    keys = set(payload)
+    if keys & APP_FIELDS:
+        if keys != INTAKE_FIELDS | APP_FIELDS or payload.get("source") != "app":
+            raise IntakeRefused("unexpected_field")
+    elif not keys <= INTAKE_FIELDS:
         raise IntakeRefused("unexpected_field")
     message_id = _canonical_uuid(payload.get("message_id"))
     if message_id is None:
@@ -152,11 +174,49 @@ def validate_message(payload):
     message = _text(
         payload.get("message"), limit=CONTACT_TEXT_MAX, required=True, code="invalid_message"
     )
-    return {
+    fields = {
         "message_id": message_id,
         "sender_name": name.strip(),
         "sender_email": email,
         "message": message,
+    }
+    if "source" in payload:
+        fields.update(_app_fields(payload))
+    return fields
+
+
+def _app_fields(payload):
+    """The in-app form's fields, checked (SPEC 15.7.0 TEN-16)."""
+    agency_id = _canonical_uuid(payload.get("agency_id"))
+    user_id = _canonical_uuid(payload.get("user_id"))
+    if agency_id is None or user_id is None:
+        raise IntakeRefused("invalid_sender")
+    agency_name = _text(payload.get("agency_name"), limit=200, required=True, code="invalid_sender")
+    roles = payload.get("user_roles")
+    if (
+        not isinstance(roles, list)
+        or len(roles) > len(ROLE_CODES)
+        or not all(isinstance(role, str) and role in ROLE_CODES for role in roles)
+        or len(set(roles)) != len(roles)
+    ):
+        raise IntakeRefused("invalid_sender")
+    subject = _text(
+        payload.get("subject"), limit=CONTACT_SUBJECT_MAX, required=True, code="invalid_subject"
+    )
+    # The subject becomes an email Subject header, so it must be one line.
+    if "\r" in subject or "\n" in subject:
+        raise IntakeRefused("invalid_subject")
+    suggestion = payload.get("suggested_category")
+    if not isinstance(suggestion, str) or suggestion not in SUGGESTIONS:
+        raise IntakeRefused("invalid_category")
+    return {
+        "source": ContactTicket.APP,
+        "agency_id": agency_id,
+        "agency_name": agency_name.strip(),
+        "sender_user_id": user_id,
+        "sender_roles": ",".join(sorted(roles)),
+        "subject": subject.strip(),
+        "suggested_category": suggestion,
     }
 
 
@@ -506,6 +566,13 @@ def _remove_content(ticket, how, now):
     ticket.sender_name = ""
     ticket.sender_email = ""
     ticket.message = ""
+    ticket.agency_id = ""
+    ticket.agency_name = ""
+    ticket.sender_user_id = ""
+    ticket.sender_roles = ""
+    ticket.subject = ""
+    ticket.source = ""
+    ticket.suggested_category = ""
     ticket.content_removed_at = now
     ticket.content_removed_by = how
 
