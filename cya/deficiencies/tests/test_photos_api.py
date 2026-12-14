@@ -1164,8 +1164,14 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 HTTP_X_CSRFTOKEN=admin_csrf,
             )
             self.assertEqual(reopening.status_code, 201, reopening.content)
-            with tempfile.TemporaryDirectory() as spool_root:
-                with override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root):
+            with (
+                tempfile.TemporaryDirectory() as spool_root,
+                tempfile.TemporaryDirectory() as state_root,
+            ):
+                with override_settings(
+                    CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+                    CYA_PHOTO_RESTORE_STATE_ROOT=state_root,
+                ):
                     with mock.patch(
                         "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
                     ):
