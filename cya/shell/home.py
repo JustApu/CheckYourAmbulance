@@ -251,6 +251,7 @@ def build(user, now=None):
         return None
     now = now or timezone.now()
     from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
+
     inventory = module_is_subscribed(INVENTORY)
 
     # Vehicle-check data stays out of the home context for Inventory-only agencies (TEN-7).
