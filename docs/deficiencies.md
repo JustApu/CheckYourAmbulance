@@ -157,7 +157,7 @@ related), **Vehicle** and **Other** (`cya/deficiencies/categories.py`). Migratio
 Both insert only where the organization has no category revision at all, so neither overwrites
 nor adds beside categories inserted by hand. Only Supplies / stock lets a Supply Officer assign
 and work its deficiencies (§3.3). From SPEC 15.6.0 ([issue #535](https://github.com/JustApu/CheckYourAmbulance/issues/535)), a newly seeded **Vehicle** is also
-vehicle-related, so a Vehicle Officer assigns and works its deficiencies. Migration 0005 marks no
+vehicle-related, so a Vehicle Officer assigns and works its deficiencies. Migration 0010 marks no
 existing category: category revisions are append-only and every revision names a real actor, so
 an agency that existed before 15.6.0 has its Vehicle category marked by an Administrator on the
 configuration screen, an audited revision (owner decision 2026-12-13; see the release step in
@@ -814,9 +814,9 @@ answers); the insert trigger repeats the rules below.
 | `GET`/`POST /api/v1/deficiency-age-rule` | `age.set_age_rule` | `age_thresholds_days`, `long_running_age_days`, `long_running_extensions`, `operation_id` (all required; the last two may be null) | `deficiency_age_rule` row | `configure_schedules_thresholds_notifications` |
 
 **Permissions.** Crew, Supervisors and Administrators may request an extension on any deficiency; a
-Supply Officer only on one assigned to them, which is read from the locked projection and never from
-the request. Only Supervisors and Administrators decide. Roles combine (SPEC 3.2), so a Supply
-Officer who also holds Crew may request anywhere. Extensions are unlimited; each request and each
+Supply Officer or Vehicle Officer only on one assigned to them, which is read from the locked
+projection and never from the request. Only Supervisors and Administrators decide. Roles combine
+(SPEC 3.2), so a Supply Officer or Vehicle Officer who also holds Crew may request anywhere. Extensions are unlimited; each request and each
 decision is an event, and neither changes the status, the assignee or the cached deadline.
 
 **Rules.** A request needs a deficiency that has a deadline (`422 NO_DEADLINE`) and a proposed date
