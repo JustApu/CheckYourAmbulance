@@ -512,12 +512,19 @@
   // confirmed save rebuilds the lists, which would replace the waiting row and its retry
   // (Codex, #552 comment 7685456777).
   const unconfirmed = new Set();
+  // Saves are also serialized: while one is in flight no other may start, so two saves can never
+  // both become unconfirmed and block each other's retry (Codex, #552 comment 7685538691).
+  let inFlight = null;
 
   async function submit(event) {
     event.preventDefault();
     const editor = event.currentTarget;
     // Issue #532 (finding C): a second activation while a save is in flight sends nothing.
     if (editor.dataset.busy === "1") { return; }
+    if (inFlight && inFlight !== editor) {
+      setStatus("Another save is in progress. Wait for it to finish, then save again.");
+      return;
+    }
     if (Array.from(unconfirmed).some((other) => other !== editor)) {
       showError("Another save is not confirmed yet. Select its Retry same save first, or reload the page.");
       setStatus("Configuration was not saved.");
@@ -529,6 +536,7 @@
       return;
     }
     editor.dataset.busy = "1";
+    inFlight = editor;
     let request = null;
     let confirmed = false;
     hideError();
@@ -587,6 +595,7 @@
       }
     } finally {
       delete editor.dataset.busy;
+      inFlight = null;
     }
   }
 

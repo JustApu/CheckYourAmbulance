@@ -214,6 +214,7 @@ unconfirmed save is never announced as saved, and an unconfirmed save keeps its 
   - Focus stays on the level that moved.
   - **Save order** sends the existing atomic reorder command. The new order reuses the active levels' current ranks, so the server's unique-rank rule is unchanged. An unchanged order sends nothing.
   - If another row is saved before the order, the lists are rebuilt from the server, and the status reports that the unsaved order was discarded.
+  - Saves run one at a time: while one is in progress, another save is refused and the status asks to wait.
   - While any save is unconfirmed, every other save is refused until that save is retried (or the page is reloaded), so a rebuild can never replace a row that is waiting on **Retry same save**.
   - Saving one row or the order rebuilds the lists from the server. Changes typed into other rows but not saved are kept, and the status says how many rows still need saving.
   - While a Save order is unconfirmed (**Retry same save**), the order is frozen: the Move buttons are disabled and dragging is refused, so the retry saves exactly what is shown.

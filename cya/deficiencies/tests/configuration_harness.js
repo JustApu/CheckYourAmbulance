@@ -386,5 +386,23 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     await settle();
     assert.match(nodes["configuration-status"].textContent, /^Saved severity HIGH/);
   }
+  // Saves are serialized: a second form submitted while the first is in flight sends nothing, so
+  // two saves can never both end unconfirmed (Codex, #552 comment 7685538691).
+  {
+    const first = byKind(nodes["configuration-categories"], "category-edit");
+    const second = byKind(severities.children.find((li) => li.dataset.code === "HIGH"), "severity-edit");
+    const before = calls.length;
+    queue.push({ok: false, status: 503, body: {code: "SERVICE_UNAVAILABLE"}});
+    const pending = first.dispatch("submit");
+    await second.dispatch("submit");
+    assert.equal(nodes["configuration-status"].textContent, "Another save is in progress. Wait for it to finish, then save again.");
+    await pending; await settle();
+    assert.equal(calls.length, before + 1);
+    // Only the first is unconfirmed, and its retry is allowed.
+    queue.push({ok: true, status: 201, body: {status: "COMMITTED"}}, {ok: true, body: retired});
+    await first.dispatch("submit"); await settle();
+    assert.equal(calls.length, before + 3);
+    assert.equal(calls[before + 1].body, calls[before].body);
+  }
   console.log("deficiency configuration page harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
