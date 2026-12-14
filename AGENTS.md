@@ -8,7 +8,7 @@ Check Your Ambulance is an early implementation of a responsive web application 
 
 ## How to work
 
-1. **One issue at a time.** Work from the GitHub issue tracker. GitHub Issues are the source of truth for implementation scope, dependencies, acceptance criteria, and status. The roadmap is a set of `milestone`-labeled tracking issues whose child issues list `Depends on` and `Parallelism`; `status: ready` issues are available (for a partly startable issue, only the parts whose prerequisites are met) and `status: blocked` ones are not. Read [roadmap, milestones and dependencies](docs/coordination.md#roadmap-milestones-and-dependencies) before choosing work. Before starting, inspect the issue and open PRs so work is not duplicated. Do not start later issues, and do not do "while I'm here" refactors.
+1. **One issue at a time.** Work from the GitHub issue tracker. GitHub Issues are the source of truth for implementation scope, dependencies, acceptance criteria, and status. Native GitHub milestones are authoritative for milestone assignment and progress: assign every milestone-related issue and pull request to its native milestone, not only a title prefix. Each milestone has a `milestone`-labeled tracking issue whose child issues list `Depends on` and `Parallelism`; `status: ready` issues are available (for a partly startable issue, only the parts whose prerequisites are met) and `status: blocked` ones are not. Read [roadmap, milestones and dependencies](docs/coordination.md#roadmap-milestones-and-dependencies) before choosing work. Before starting, inspect the issue and open PRs so work is not duplicated. Do not start later issues, and do not do "while I'm here" refactors.
 2. **Read first.** Read the issue, `AGENTS.md`, applicable linked procedures and existing files/code before editing. `SPEC.md` (current approved version: see its §25.6 approval record and §27 change log) is the authoritative product behavior/architecture source and an issue must not override it. `REQUIREMENTS.md`, `OPEN_QUESTIONS.md` and `PROJECT_HANDOFF.md` are the historical discovery record and rationale; where they differ from `SPEC.md`, `SPEC.md` wins. Use the spec's §24 decision register to see what is decided; do not treat an open or merely proposed item as owner-approved.
 3. **Smallest safe change.** Preserve existing behavior and conventions unless the issue requires otherwise. No unrelated rewrites, renames, or cosmetic restructuring.
 4. **Do not invent interfaces.** Never guess commands, APIs, framework methods or database capabilities. Verify against installed or official documentation; if verification is unavailable, disclose it and choose a documented alternative. The approved stack is Python with Django and MariaDB 11.8 (SPEC §17.5); verify framework and database behavior against installed or official documentation, not memory.
@@ -59,12 +59,12 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 
 | Repository document | Content blob ID | Authority |
 |---|---|---|
-| [/docs/coordination.md](docs/coordination.md) | `9669305478d2565740d270a41093a7e27c5fe1bf` | Normative |
+| [/docs/coordination.md](docs/coordination.md) | `857d091f93472d7852105abaf41f784f27c1fda7` | Normative |
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
 | [/docs/ci-routing.md](docs/ci-routing.md) | `1153a5f2ac8d6908e7e322670c5b88801f86ac3e` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
-| [/CONTRIBUTING.md](CONTRIBUTING.md) | `b40981dfd8ae2c59893c8d64018ac91c2ed39ec4` | Non-normative |
+| [/CONTRIBUTING.md](CONTRIBUTING.md) | `9cf8db1ec782cf0f0db9e5c1acc55b0499639931` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `a08956d422652142b3bde52fdbb6e7df978875c4` | Non-normative |
 | [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `3df247a2c58db972c974980ba78a3bb719494abf` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `96d8a65ce03b48b9db5ae0aaf4b25d94b10b38a4` | Non-normative |

@@ -34,7 +34,7 @@ The initial deployment is for one EMS organization, with organization-specific f
 
 ## Next steps
 
-The roadmap is tracked in GitHub as `milestone`-labeled tracking issues (M0 onward) with child issues that state their dependencies and what can run in parallel; see [roadmap, milestones and dependencies](docs/coordination.md#roadmap-milestones-and-dependencies).
+The roadmap is tracked with native GitHub milestones (M0–M13), which hold each milestone's issues and pull requests and show its progress, and one `milestone`-labeled tracking issue per milestone that states its exit criteria, dependencies and what can run in parallel; see [roadmap, milestones and dependencies](docs/coordination.md#roadmap-milestones-and-dependencies).
 
 1. Obtain the initial equipment/checklist definitions and Humanity connection details (see the open items in [SPEC.md §24](SPEC.md#24-decision-register)).
 2. Run the architecture spike in [SPEC.md Appendix A](SPEC.md#appendix-a-stack-comparison-note-non-binding) and have the owner approve the stack (OQ-24).
