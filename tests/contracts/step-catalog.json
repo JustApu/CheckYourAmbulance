@@ -1385,6 +1385,7 @@
         "substitution_blocked_until_fulfilled",
         "no_automatic_status_change",
         "only_sealed_sealable_candidates",
+        "kit_audit_withdrawn_when_not_sealable",
         "cabinet_selection_eligibility",
         "cabinet_substitution_blocked_until_fulfilled",
         "cabinet_audit_withdrawn_when_not_sealable"
@@ -1400,6 +1401,7 @@
         "KAUD-8",
         "KAUD-9",
         "SEAL-7",
+        "SEAL-10",
         "CAB-1",
         "CAB-7"
       ]

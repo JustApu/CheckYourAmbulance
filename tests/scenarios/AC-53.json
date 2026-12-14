@@ -13,6 +13,7 @@
     "KAUD-8",
     "KAUD-9",
     "SEAL-7",
+    "SEAL-10",
     "CAB-1",
     "CAB-7"
   ],
@@ -39,7 +40,8 @@
     "the formerly exempt kit becomes a candidate",
     "verification is refused from selection with no grace; the reseal records audit fulfilled",
     "operational status is unchanged",
-    "the non-sealable kit is never a candidate; the audit ends as withdrawn: no longer sealable",
+    "the kit not designated sealable is never a candidate",
+    "the selected kit's audit ends as withdrawn: no longer sealable, attributed to the system, and the kit's listed contents are checked individually (SEAL-10)",
     "only the sealed sealable compartment on an in-service vehicle without an outstanding audit is selected, with the selection recorded",
     "cabinet seal verification is refused from selection; the reseal records audit fulfilled",
     "the cabinet audit ends as withdrawn: no longer sealable and the compartment's contents are checked individually (CAB-7)"
