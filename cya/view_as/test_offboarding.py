@@ -387,6 +387,8 @@ class OffboardingMarksTests(TransactionTestCase):
         for name in ("sign-in", "sign-in-callback", "sign-out", "contact-intake"):
             self.assertNotIn(name, routes.READABLE_WHILE_OFFBOARDING)
         self.assertNotIn("vehicle-live-updates", routes.READABLE_WHILE_OFFBOARDING)
+        self.assertIn("api-deficiency-photos", routes.READABLE_WHILE_OFFBOARDING)
+        self.assertIn("api-deficiency-photo-image", routes.READABLE_WHILE_OFFBOARDING)
         # Exports stay readable so the agency can take its records.
         for name in ("kit-library-export", "vehicle-file-export", "inspection-vehicle-print"):
             self.assertTrue(routes.route_is_readable_while_offboarding(name), name)

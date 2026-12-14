@@ -30,7 +30,14 @@ class RoleGrant(models.Model):
             models.UniqueConstraint(fields=["prior_grant"], name="role_one_revoke"),
             models.CheckConstraint(
                 condition=models.Q(
-                    role__in=["CREW", "EMT", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"]
+                    role__in=[
+                        "CREW",
+                        "EMT",
+                        "SUPERVISOR",
+                        "SUPPLY_OFFICER",
+                        "VEHICLE_OFFICER",
+                        "ADMINISTRATOR",
+                    ]
                 ),
                 name="role_known",
             ),

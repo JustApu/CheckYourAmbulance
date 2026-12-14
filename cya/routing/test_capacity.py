@@ -21,6 +21,7 @@ from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
 from cya.routing import capacity, launch_gate, names, provisioning
 from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+from cya.routing.tests import RoutingAuditCleanup
 
 CAP = capacity.MAX_SUPPORTED_AGENCIES
 SIDE_EFFECTS = (
@@ -41,7 +42,7 @@ class ConstantTests(SimpleTestCase):
         self.assertEqual(capacity.MAX_BINLOG_GIB_PER_DAY, 50)
 
 
-class CapacityTests(TransactionTestCase):
+class CapacityTests(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", "routing"}
 
     def setUp(self):
@@ -91,6 +92,7 @@ class CapacityTests(TransactionTestCase):
             runtime_host="localhost",
             admin_email="admin@agency.example",
             service_user=self.service_user,
+            modules=("vehicle_checks",),
         )
         values.update(changes)
         return provisioning.Request(**values)
@@ -104,6 +106,7 @@ class CapacityTests(TransactionTestCase):
             time_zone="UTC",
             runtime_host="localhost",
             admin_email="admin@agency.example",
+            modules=["vehicle_checks"],
             dry_run=True,
             stdout=out,
             **options,

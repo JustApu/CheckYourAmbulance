@@ -30,6 +30,11 @@ adds [Awaiting External Dependency and progress notes](#awaiting-external-depend
 | `deficiency_link` | A | Informational `ADD`/`REMOVE` history of a pair, stored lower id first |
 | `deficiency_age_rule` | A | Administrator-set revisions of the age-highlight rule: thresholds in days and the long-running test; none until configured (SPEC DEF-6, [issue #150](https://github.com/JustApu/CheckYourAmbulance-archive/issues/150)) |
 | `deficiency_acknowledgement_rule` | A | Administrator-set maximum acknowledgement period; no default (SPEC DEF-7, [issue #151](https://github.com/JustApu/CheckYourAmbulance-archive/issues/151)) |
+| `stored_file` | A | One immutable metadata row per private deficiency image; its opaque id and digest refer to bytes held outside MariaDB (SPEC §17.10 FS-2) |
+| `deficiency_photo` | A | One photo on one deficiency, tied to its own stored file and upload command (SPEC §16.5 PHO-5/8) |
+| `deficiency_photo_event` | A | Append-only `REMOVE` and `PURGE` events; removal preserves the record and image, purge makes the image unavailable immediately (SPEC PHO-7) |
+| `stored_file_event` | A | Append-only archive, server-copy and purge lifecycle records; contains no image bytes or server path (SPEC FS-3/4/8) |
+| `photo_purge_outbox`, `photo_purge_delivery` | A | Agency-local purge intent and confirmation that its marker was committed in the routing database (SPEC PHO-7, FS-8) |
 
 ## Deficiency list and supervisor queue
 
@@ -151,7 +156,12 @@ related), **Vehicle** and **Other** (`cya/deficiencies/categories.py`). Migratio
 `cya_deficiencies` 0003 gives the same four to an existing organization that has no category.
 Both insert only where the organization has no category revision at all, so neither overwrites
 nor adds beside categories inserted by hand. Only Supplies / stock lets a Supply Officer assign
-and work its deficiencies (§3.3).
+and work its deficiencies (§3.3). From SPEC 15.6.0 ([issue #535](https://github.com/JustApu/CheckYourAmbulance/issues/535)), a newly seeded **Vehicle** is also
+vehicle-related, so a Vehicle Officer assigns and works its deficiencies. Migration 0010 marks no
+existing category: category revisions are append-only and every revision names a real actor, so
+an agency that existed before 15.6.0 has its Vehicle category marked by an Administrator on the
+configuration screen, an audited revision (owner decision 2026-12-13; see the release step in
+[deployment-runbook.md](deployment-runbook.md)).
 
 ## Administrator category and severity configuration (issue #526)
 
@@ -186,6 +196,15 @@ The administrator API (wired in `cya/urls.py`) is:
 
 All writes require `configure_deficiency_categories_severities` and replay safely by
 `operation_id`. The screen uses these APIs; it does not edit configuration tables directly.
+
+**Screen feedback (issue #532, after the NVDA check on #527).** A successful save is announced in
+the status region by what it did: "Added category …", "Retired category …", "Restored severity …
+(…)", "Saved category …" or "Saved the severity order.", in place of "Configuration loaded.". The
+tables are then rebuilt, so focus moves to that status message rather than being lost. A confirmed
+add clears its form, so pressing its button again finds empty required fields; a form ignores a
+second activation while its save is in flight. A new save clears any earlier error. A refusal or an
+unconfirmed save is never announced as saved, and an unconfirmed save keeps its operation id for
+**Retry same save**.
 
 `GET /api/v1/deficiency-severities` returns the levels a reporter may choose now, least severe
 first, as `{code, label, description, rank}`: the screen shows the label and criteria beside the
@@ -836,9 +855,9 @@ answers); the insert trigger repeats the rules below.
 | `GET`/`POST /api/v1/deficiency-age-rule` | `age.set_age_rule` | `age_thresholds_days`, `long_running_age_days`, `long_running_extensions`, `operation_id` (all required; the last two may be null) | `deficiency_age_rule` row | `configure_schedules_thresholds_notifications` |
 
 **Permissions.** Crew, Supervisors and Administrators may request an extension on any deficiency; a
-Supply Officer only on one assigned to them, which is read from the locked projection and never from
-the request. Only Supervisors and Administrators decide. Roles combine (SPEC 3.2), so a Supply
-Officer who also holds Crew may request anywhere. Extensions are unlimited; each request and each
+Supply Officer or Vehicle Officer only on one assigned to them, which is read from the locked
+projection and never from the request. Only Supervisors and Administrators decide. Roles combine
+(SPEC 3.2), so a Supply Officer or Vehicle Officer who also holds Crew may request anywhere. Extensions are unlimited; each request and each
 decision is an event, and neither changes the status, the assignee or the cached deadline.
 
 **Rules.** A request needs a deficiency that has a deadline (`422 NO_DEADLINE`) and a proposed date
@@ -1016,3 +1035,11 @@ effects or none, and the operation id makes the call idempotent. Verify with the
 ## Crew and supervisor screens
 
 [issue #86](https://github.com/JustApu/CheckYourAmbulance-archive/issues/86) exposes these commands through the [deficiency and supervisor screens](deficiency-workflows.md): explicit match/create selection on Failed/Unable checks, independent reports, informational links, own Correct entry, administrator invalidation and supervisor completion. The write commands and their authorization/transaction contracts are unchanged.
+
+## Deficiency photos (M7, issue #343)
+
+Photos use the authenticated `/api/v1/deficiencies/{id}/photos` API. Uploads are limited to JPEG, PNG and HEIC/HEIF content, at most 20 MB; they are malware-scanned before decoding and re-encoded as metadata-free JPEGs with a maximum 2048-pixel edge. A refusal or unavailable scanner/decoder fails closed. The multipart upload uses one version 4 `operation_id`; the same id and original-byte digest replay the original result, while reusing it for different bytes is refused.
+
+The private store is outside the web root, organized by agency and opaque file id. The database stores immutable metadata and SHA-256, never image bytes or a path. The list returns at most ten active photos and 50 removed records per page. Removed-history pagination uses `removed_total`, `removed_has_more`, `removed_next_cursor`, and the next request's `removed_before=<sequence>`. Removed and purged images return 410; image responses are private, uncached JPEGs. During troubleshooting access, the list withholds image URLs and the image endpoint refuses access. If a restore worker replays a purge, the purge `by` field identifies `worker.photo_purge_restore` as “Restore process”; `requested_by` preserves the original administrator's id and display name when that user exists in the restored snapshot. The owner accepts pillow-heif's GPLv2 wheel for in-house server use on condition that only the standalone, socket-isolated decoder imports it; reassess before distributing CheckYour externally. The pinned wheel bundles libheif 1.23.7, libde265 1.1.3 and x265 4.3, so deployments should track their security advisories; HEVC decoding is patent-encumbered.
+
+Removal is an audited record-only event. An Administrator may purge a removed photo with a reason; the agency immediately stops serving it and records a pending handoff to the routing audit log. The code includes archive upload/read-back with image retrieval fallback and a 15-minute overdue alert, a bounded photo cleanup sweep for files without metadata and for local copies whose acknowledged purge-cleanup event is recorded (including recovery from an interrupted restore/purge race), 30-day closed-deficiency server-copy retention after archive confirmation, restoration for active deficiencies, all four single-database purge handoff stages, replay of routing purge markers before a restored agency is released, and an operator-only archive deletion command with a separate credential. These jobs are drafted but not enabled; they still need host verification and independent security review. This section describes intended API and data boundaries, not a completed operational service.

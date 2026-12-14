@@ -18,7 +18,9 @@ from cya.accounts.models import Organization, User
 from cya.core.models import AuditEvent, CommandReceipt
 from tools.command_identity import canonical_uuid, receipt_identity, worker_operation_id
 
-CANONICAL_ROLES = frozenset({"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"})
+CANONICAL_ROLES = frozenset(
+    {"CREW", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR"}
+)
 LEGACY_ROLES = frozenset({"EMT"})
 ROLES = CANONICAL_ROLES | LEGACY_ROLES
 OUTCOMES = frozenset({"SUCCEEDED", "DENIED", "FAILED", "OUTCOME_UNKNOWN"})
@@ -205,7 +207,23 @@ def append_audit(
     if target_type is not None:
         _code(target_type)
         _uuid(target_id)
-        targets = {"USER": User, "ORGANIZATION": Organization, "COMMAND_RECEIPT": CommandReceipt}
+        targets = {
+            "USER": User,
+            "ORGANIZATION": Organization,
+            "COMMAND_RECEIPT": CommandReceipt,
+        }
+        if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
+            # Import these models only for their target types so core's audit writer stays
+            # independent of the deficiencies app for all existing audit events.
+            from cya.deficiencies.models import Deficiency, DeficiencyPhoto, StoredFile
+
+            targets.update(
+                {
+                    "DEFICIENCY": Deficiency,
+                    "DEFICIENCY_PHOTO": DeficiencyPhoto,
+                    "STORED_FILE": StoredFile,
+                }
+            )
         if target_type not in targets:
             raise ValidationError("unregistered audit target type")
         if target_type == "ORGANIZATION":

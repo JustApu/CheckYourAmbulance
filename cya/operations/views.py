@@ -116,7 +116,8 @@ def _panel_context(user, vehicle):
     history = service.status_history(organization_id, str(vehicle.pk))
     pending = service.pending_requests(organization_id, str(vehicle.pk))
     roles = roles_for(user)
-    # Setting and deciding share one permission (supervisor, administrator); crew may only request.
+    # Setting and deciding share one permission (supervisor, Vehicle Officer, administrator); crew
+    # may only request.
     can_set = permitted(ACTION, str(user.pk), roles, context=ResourceContext(intent="mutate"))
     from cya.attention.checklist import vehicle_label_rows
     from cya.obligations.adhoc import ACTION as ADHOC_ACTION

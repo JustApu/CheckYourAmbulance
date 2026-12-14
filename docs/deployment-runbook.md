@@ -324,8 +324,12 @@ remove those by hand before retrying. Errors are reported by type only, never wi
 ```sh
 local/venv/bin/python manage.py provision_agency --name "<agency name>" --time-zone <IANA zone> \
     --runtime-host <host the application connects from> --admin-email <administrator email> \
-    --service-user <service user> --dry-run
+    --module vehicle_checks --service-user <service user> --dry-run
 ```
+
+Name each of the agency's modules with `--module` (SPEC 16.0.0 TEN-7): `vehicle_checks` is
+Ambulance checks. At least one is required, and there is no default. Inventory cannot be chosen
+yet.
 
 Then run the same command without `--dry-run`. It prints the agency id, database and runtime
 account. A synthetic test agency takes `--synthetic`, and its name must start with
@@ -1021,7 +1025,9 @@ append-only routing audit tables (`routing_audit_event`, `routing_audit_outbox`,
 (TEN-16), `SELECT`, `INSERT`, `UPDATE` on `routing_contact_ticket`, `SELECT`, `INSERT`, `DELETE`
 on `routing_contact_ticket_entry` and `SELECT`, `UPDATE` on `routing_contact_retention`, and,
 for provisioning requests (TEN-10, issue #478), `SELECT`, `INSERT`, `UPDATE` on
-`routing_provisioning_request` and only `SELECT` on `routing_provisioning_approval` (see
+`routing_provisioning_request` and only `SELECT` on `routing_provisioning_approval`, and, for
+agency modules (SPEC 16.0.0 TEN-7, issue #541), `SELECT`, `INSERT` on `routing_agency_module_change`
+(the console's changes; its insert trigger requires each change's audit event) (see
 [Routing runtime login](#routing-runtime-login-issue-371)):
 
 ```sh
@@ -1242,6 +1248,73 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   oldest row's age. Other agencies are still delivered in that run. A long fence (a restore, say)
   therefore alerts once it passes the threshold. `--dry-run` reports pending rows by agency and
   writes nothing.
+- **Deficiency photo archive** (PHO-8, issue #343): run
+  `manage.py for_agencies --all-agencies -- archive_deficiency_photos
+  --organization-id {agency} --limit 25` every 5 minutes (`cya-photo-archive`). The wrapper
+  selects one agency database at a time and observes its maintenance fence and lock; each agency
+  gets at most 25 files per pass. The service reads the private server photo store and a dedicated
+  rclone config, and writes immutable objects to the configured archive plus append-only lifecycle
+  receipts. The archive credential must not permit object deletion. A transfer or receipt failure
+  fails the service and triggers DEP-13 alerts; the next timer pass retries. It also alerts when
+  the oldest unarchived file reaches 15 minutes, as required by FS-3. The archive operation is
+  idempotent. There is no dry-run because it copies data and records a receipt; enable it only
+  after verifying the owner-approved separate-decoder import boundary, configuring a photo-specific
+  archive credential, and rehearsing transfer and read-back on synthetic files.
+  This job does not implement retention deletion, archive purge, or restore.
+- **Photo decoder sandbox** (PHO-4, issue #343): uploads require the socket-activated
+  `cya-photo-decode.socket` and its `cya-photo-decode@.service` template. The worker has a transient
+  systemd identity, private network, no environment file, bounded memory/time/concurrency, and
+  cannot read the application secrets or private photo store. Do not enable uploads until the
+  decoder import-boundary check passes and the host rehearsal verifies the sandbox and negative
+  access probes.
+- **Photo orphan sweep** (FS-3, issue #343): run
+  `manage.py for_agencies --all-agencies -- sweep_deficiency_photo_orphans
+  --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-orphan-sweep`). It deletes
+  at most 100 UUID-named files per agency per pass. Files with no stored-file record are removed
+  only when their modification time is at least one hour old; the grace avoids racing the upload's
+  file-write/database-commit window. Files with a `PURGED` event and a `SERVER_COPY_REMOVED` event
+  from the acknowledged purge-cleanup command are eligible immediately. This is a recovery path
+  for a file left behind after the routing delivery and physical deletion were recorded; it does
+  not remove a local copy before purge delivery is acknowledged.
+  A pass reports orphan and purged-file counts separately, then exits nonzero if either count is
+  nonzero so operators investigate; subsequent passes retry remaining work.
+- **Photo server-copy retention** (FS-4, issue #343): run
+  `manage.py for_agencies --all-agencies -- prune_closed_deficiency_photo_copies
+  --organization-id {agency} --limit 100` every 15 minutes (`cya-photo-retention`). It removes at most 100
+  server copies per agency per pass only when the deficiency has remained closed for 30 days and
+  an archive lifecycle event confirms the off-host copy. Deletion and its `SERVER_COPY_REMOVED`
+  event are tied to an audited worker receipt while the deficiency lock is held, so a concurrent
+  reopen cannot race the removal. Missing archive confirmation or a failed unlink leaves the
+  event absent and retries on the next run. The service can write only the private photo store.
+- **Photo server-copy restoration** (FS-4, issue #343): run
+  `manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies
+  --organization-id {agency} --limit 100` every 5 minutes (`cya-photo-restore`). For active
+  deficiencies whose latest copy event is `SERVER_COPY_REMOVED`, it fetches from the archive,
+  checks the SHA-256 and JPEG envelope, writes the private file, then appends
+  `SERVER_COPY_RESTORED`. Each pass is bounded to 100 files per agency. A missing archive or
+  failed write/receipt leaves the lifecycle event unchanged and alerts; the next pass retries.
+- **Photo purge replay during restore** (PHO-7, issue #343): before a restored agency is
+  reachable, keep its routing maintenance reason at `MANUAL` for the entire replay. From the
+  routing deployment, export that agency's committed purge markers to the private shared spool;
+  this command reads routing data only:
+
+  ```sh
+  manage.py export_deficiency_photo_purges_for_restore --agency-id <agency-uuid> --limit 10000
+  ```
+
+  Then, from the agency deployment connected to that restored database, apply the spool while
+  the routing fence is still `MANUAL`:
+
+  ```sh
+  manage.py apply_deficiency_photo_purges_before_restore_release \
+    --organization-id <agency-uuid> --limit 10000
+  ```
+
+  The agency command refuses to run without the manual fence. It records any missing purge
+  receipt, confirms delivery, removes the local server copy, and consumes each spool record only
+  after cleanup succeeds. If either command fails or reports fewer records than expected, keep the
+  fence in place and investigate; do not expose the restored agency. Release the fence only after
+  checking the export/apply counts and logs. These are one-time restore steps, not timers.
 - **Overdue problem notices:** run `manage.py notify_overdue --limit 50` every
   5 minutes (`cya-notify-overdue`). Each pass covers every active organization and
   notifies each overdue deficiency once per governing deadline, so a late or
@@ -1595,6 +1668,11 @@ Each step's other actions (runtime grants, timers, settings, commands such as
 the deploy that moves it. A step's rollback note (a migration that refuses to reverse) describes
 the old chain; after the reset, going back to an earlier release means restoring the databases.
 
+**Release step: private deficiency photo storage** ([issue #343](https://github.com/JustApu/CheckYourAmbulance/issues/343), SPEC 17.10). Routing migration `cya_routing 0005` adds the append-only purge marker and archive-deletion receipt. Agency migrations `cya_deficiencies 0005`–`0009` add six append-only photo tables and their organization fences. With traffic and scheduled jobs stopped, as the schema owner run `migrate --database routing`, then `migrate_agencies`. As the DBA, preview and apply `audit_runtime_grants --routing --user <routing account> --host <account host>`; this grants `SELECT, INSERT` on `routing_photo_purge` and `SELECT` on `routing_photo_purge_archive_deletion`. For every agency, preview then apply `for_agencies --all-agencies --include-suspended -- audit_runtime_grants --user <agency account> --host <account host>`; this grants `SELECT, INSERT` on the six photo tables. Before restarting traffic, run `verify_audit_schema`, `for_agencies --all-agencies --include-suspended -- verify_audit_schema`, `verify_audit_runtime`, and `for_agencies --all-agencies -- verify_audit_runtime`. This release step applies even where photo storage is not configured: the deficiency photo-list GET still queries the agency tables. Uploads remain unavailable until the scanner, isolated decoder, private store, archive read-back and timers are configured as described below.
+**Release step: agency modules** ([issue #541](https://github.com/JustApu/CheckYourAmbulance/issues/541), SPEC 16.0.0 TEN-7, §3.3a). Routing migration `cya_routing 0004_agency_modules` adds `routing_agency_module_change`, each agency's module subscriptions, append-only; an insert trigger requires each change's routing audit event (copied to the agency's audit log), whatever its source. The migration subscribes every agency that already exists to Ambulance checks (`vehicle_checks`) before it installs that trigger, so those are the only rows without an event, and no user's pages or rights change. It also adds `modules` to `routing_provisioning_request` (a request made before it names Ambulance checks) and keeps it fixed in the request's update trigger. A route of a module the agency does not have answers 404, its actions and commands are refused, and its recurring jobs skip the agency (`for_agencies` prints `skipped, it does not have <module>`); delivery of notices already created is core and keeps running. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing`. As the DBA, preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run` (it now lists only `SELECT` on `routing_agency_module_change`), then run it without `--dry-run`. Until the routing login holds that grant, every agency request fails, so install it before restarting the application. Then run `verify_audit_runtime` in the runtime role and `verify_audit_schema` as the schema owner. From this release on, `provision_agency` needs `--module vehicle_checks`, and a console request needs at least one module ticked. Reversing the migration removes the table and the column; the release before it has no module gate.
+
+**Release step: changing an agency's modules in the console** ([issue #541](https://github.com/JustApu/CheckYourAmbulance/issues/541), SPEC 16.0.0 TEN-7). An agency's console page gains **Modules**: an active system administrator subscribes the agency to a module or ends a subscription, with a reason. Each change records its routing audit event, copied to the agency's audit log, and an append-only `routing_agency_module_change` row (source `CONSOLE`); the table's insert trigger refuses a row without its event. An agency keeps at least one module, and Inventory cannot be subscribed yet. There is no migration. The routing runtime login gains `INSERT` on `routing_agency_module_change`. As the DBA, preview `audit_runtime_grants --routing --user <routing account> --host <account host> --dry-run` (it now lists `SELECT, INSERT` on that table), then run it without `--dry-run`, and run `verify_audit_runtime` in the runtime role. Until the grant is installed, a change on the **Modules** page fails with "could not be confirmed" and changes nothing; every other page works.
+
 **Release step: vehicle activity baseline** ([issue #130](https://github.com/JustApu/CheckYourAmbulance/issues/130) part 2). The release that adds `vehicle_activity_event` needs one extra step, run before traffic reopens:
 1. Apply the migration plan and install the runtime grants as usual (each agency's through `for_agencies`, see [Database setup and migrations](#database-setup-and-migrations)).
 2. In the protected runtime environment, record each existing vehicle's current active flag as its activity baseline:
@@ -1650,6 +1728,18 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 
 **Release step: active deficiency categories** (issue #526, owner-approved SPEC amendment 15.5.0 (approval recorded in PR #530 comment 7654034738)). Migration `cya_deficiencies 0004_category_active` adds `active` to category revisions, defaulting existing rows to active, and adds its boolean check. It does not change deficiency headers, audit grants or immutable-row triggers. With traffic and scheduled jobs stopped, as the schema owner, run `migrate --database routing` (it records the migration there; routing holds no category table, so gains none), then `migrate_agencies`, then `migrate --check` for routing and each agency, and `verify_audit_schema`. Reversal drops the active state and would discard category lifecycle history; do not reverse after any category has been retired or restored. After a category is retired, do not roll application code back to a release predating this migration: that code does not read the category's active state and would offer the retired category again.
 
+
+**Release step: Vehicle Officer role** ([issue #535](https://github.com/JustApu/CheckYourAmbulance/issues/535), owner-approved SPEC 15.6.0). Thirteen migrations admit the new role code `VEHICLE_OFFICER`:
+- `cya_deficiencies 0010_vehicle_officer` adds `vehicle_related` to category revisions (false on every existing row), rewrites the deficiency role CHECKs (the photo records' too) and recreates the trigger `cya_deficiency_event_bi` with the Vehicle Officer rules.
+- `cya_authorization 0003_vehicle_officer_roles` lets role grants name the role.
+- `cya_schedules 0003_vehicle_officer_roles` recreates `cya_schedule_rule_bi`.
+- `*_vehicle_officer_roles` in checklists, checks, core, inspections, kits, obligations, odometer, operations, paper and seals widen each table's role CHECK from the text its own migration installed (`cya/core/role_widening.py`).
+
+No table is added and no grant changes. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing` (it only records the migrations there), then `migrate_agencies`, then `migrate --check` for routing and each agency, and `verify_audit_schema`.
+
+**After the deploy, an Administrator of each existing agency marks its Vehicle category vehicle-related** on *Administration → Deficiency categories and severity* (owner decision 2026-12-13). The migration does not mark it: a category change is an audited revision by a person. Until then a Vehicle Officer acts only as Crew. Agencies provisioned after the release get Vehicle marked already.
+
+Reversing is refused while any role grant names a Vehicle Officer or any category revision is vehicle-related, and the widened CHECKs refuse while any row names the role.
 
 **Release step: item alternate names** ([issue #203](https://github.com/JustApu/CheckYourAmbulance/issues/203)). Migration `cya_checklists 0003_item_alias` adds the append-only table `item_alias` (SPEC 15.4.0 §4.9 LOC-3) with its organization keys, CHECKs, append-only triggers and receipt guard. It writes no rows. With traffic and the scheduled jobs stopped, as the schema owner, run `migrate --database routing` (it only records the migration there: the routing database holds no checklist table, so it gains none), then `migrate_agencies`, install the runtime grants for the new table with `audit_runtime_grants`, then run `migrate --check` for routing and each agency, `verify_audit_schema` and `verify_audit_runtime`. Reversing it drops the table and is refused while the table holds a row.
 
@@ -2529,12 +2619,17 @@ synthetic data and release `036d45c`. The installed files are in
    ```
 
    Then install `nginx-cya.conf` as `/etc/nginx/conf.d/cya.conf` and
-   `cya_proxy_headers.conf` in `/etc/nginx/`, add `CYA_TRUST_PROXY_SSL_HEADER=1`,
-   `CYA_SSL_REDIRECT=1` and `CYA_HSTS_SECONDS=300` to the environment files, and restart
-   `cya`. Unknown TLS host names get no handshake (`ssl_reject_handshake`). The shared
+   `cya_proxy_headers.conf` in `/etc/nginx/`, and add `CYA_TRUST_PROXY_SSL_HEADER=1`,
+   `CYA_SSL_REDIRECT=1` and `CYA_HSTS_SECONDS=300` to the environment files. Run
+   `nginx -t` before `systemctl reload nginx`, then restart `cya`. Unknown TLS host names
+   get no handshake (`ssl_reject_handshake`). The shared
    headers are an include because a location-level `proxy_set_header` replaces every
    inherited one. `/auth/` logs errors at `crit` only, because nginx error lines carry
    the request line, including callback codes.
+
+   The site configuration keeps the request limit at 1m except for the exact photo-upload
+   route, where 20m allows a 20,000,000-byte image plus multipart framing. The application
+   enforces its 20,064,000-byte request and 20,000,000-byte file limits.
 
 9. **Recurring jobs.** Install the `cya-obligations` and `cya-sessions` service and timer
    units (the obligations unit names the organization) and `systemctl enable --now` both
@@ -2600,6 +2695,167 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-troubleshooting.timer
    ```
 
+   Before accepting photo uploads, install and configure the ClamAV daemon with current signatures
+   and a local Unix socket reachable by `cya` (do not expose the scanner on a public TCP port). Set
+   `CYA_CLAMD_SOCKET` in `/etc/check-your-ambulance/runtime.env` to that socket path; it defaults to
+   empty, which refuses every upload. The application, agency jobs and routing jobs read this
+   environment file. Restart the relevant services after changing it.
+
+   Configure the photo paths and archive in the same `runtime.env`: `CYA_PHOTO_DECODE_SOCKET`
+   defaults to `/run/cya-photo-decode.sock`; `CYA_PHOTO_STORE_ROOT` defaults to
+   `/var/lib/cya/photo-store`; `CYA_PHOTO_PURGE_SPOOL_ROOT` defaults to
+   `/var/lib/cya/photo-purge-spool`; `CYA_PHOTO_ARCHIVE_REMOTE`
+   must be the rclone remote and bucket/prefix (for example `photos:bucket/prefix`);
+   `CYA_PHOTO_ARCHIVE_CONFIG` defaults to `/etc/check-your-ambulance/photos/rclone.conf`; and
+   `CYA_PHOTO_RCLONE_BINARY` defaults to `/usr/bin/rclone`. Install rclone at the configured path.
+   Keep these path defaults: systemd sandbox rules are pinned to them; changing a path requires
+   matching updates to the relevant application, job or socket units and renewed sandbox checks.
+   Create the private store and purge-spool directories for the `cya` service account with mode
+   `0700`. The archive config must be readable by the archive job and its credential must
+   support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
+   as described below; never put credential contents in `runtime.env`. Do not accept photo uploads
+   until the scanner and decoder rehearsals pass, a synthetic archive upload and read-back succeeds,
+   and the archive timer is running; otherwise new images could remain only on the application host.
+
+   During the controlled release cutover, install the updated application unit so the upload
+   process can write its private server copy despite `ProtectSystem=strict`. Both Rocky and Ubuntu
+   use `deploy/rocky9/cya.service`:
+
+   ```sh
+   install -m 0644 /srv/cya/current/deploy/rocky9/cya.service /etc/systemd/system/cya.service
+   systemctl daemon-reload
+   systemctl restart cya
+   systemctl show cya -p ProtectSystem -p ReadWritePaths
+   ```
+
+   The owner accepted the GPLv2 pillow-heif wheel for in-house server use on condition that only
+   the standalone decoder imports it. Do not distribute the service externally without a fresh
+   license review. The decoder socket is not enabled until the import-boundary check and the host's
+   confinement rehearsal (including `systemd-analyze security` and negative access probes) pass.
+   Then install both units and enable the socket:
+
+   ```sh
+   install -m 0644 cya-photo-decode.socket 'cya-photo-decode@.service' /etc/systemd/system/
+   systemctl daemon-reload
+   systemd-analyze security cya-photo-decode@.service
+   systemctl enable --now cya-photo-decode.socket
+   systemctl status cya-photo-decode.socket
+   ```
+
+   The photo archive job (`cya-photo-archive`, every 5 minutes) is not enabled until its photo
+   archive remote and dedicated non-delete credential have been configured, the photo codec's
+   decoder import-boundary check passes, and synthetic transfer/read-back has passed. Then install its
+   service and timer, reload systemd, run one bounded pass and check its counts and service status:
+
+   ```sh
+   install -m 0644 cya-photo-archive.service cya-photo-archive.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-archive.service
+   journalctl -u cya-photo-archive.service -n 20 --no-pager
+   systemctl status cya-photo-archive.service
+   systemctl enable --now cya-photo-archive.timer
+   ```
+
+   Install the photo cleanup sweep as a separate service/timer. It requires write access only to
+   the private photo-store directory; removed orphan and purged-file counts make the pass fail
+   after cleanup so the alert includes the counts and the next pass continues with remaining files.
+
+   ```sh
+   install -m 0644 cya-photo-orphan-sweep.service cya-photo-orphan-sweep.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-orphan-sweep.service
+   journalctl -u cya-photo-orphan-sweep.service -n 20 --no-pager
+   systemctl status cya-photo-orphan-sweep.service
+   systemctl enable --now cya-photo-orphan-sweep.timer
+   ```
+
+   The server-copy retention job also runs per agency every 15 minutes. It requires a verified
+   archive copy and removes only the local file after the 30-day closed interval; an image read
+   after this step falls back to the archive. The restore job reinstates files for active (reopened)
+   deficiencies every 5 minutes:
+
+   ```sh
+   install -m 0644 cya-photo-retention.service cya-photo-retention.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-retention.service
+   journalctl -u cya-photo-retention.service -n 20 --no-pager
+   systemctl status cya-photo-retention.service
+   systemctl enable --now cya-photo-retention.timer
+   ```
+
+   ```sh
+   install -m 0644 cya-photo-restore.service cya-photo-restore.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl start cya-photo-restore.service
+   journalctl -u cya-photo-restore.service -n 20 --no-pager
+   systemctl status cya-photo-restore.service
+   systemctl enable --now cya-photo-restore.timer
+   ```
+
+   Photo archive deletion is an explicit operator action. The application runtime credential has
+   no delete permission and cannot read the separate delete-only rclone config. The `photos`
+   remote must use native B2 with `hard_delete = true` in the delete config; an S3-compatible
+   remote is not supported by this verifier. The command runs `cleanup` on the exact object path,
+   checks that the current object is absent, and lists B2 versions before recording the receipt. An
+   authorized operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned,
+   mode 0600) containing only
+   `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`; the
+   rclone config itself is root-owned, mode 0600, and has the archive delete permission.
+
+   Use the runtime role to obtain pending purge IDs. This command prints every pending ID and
+   exits nonzero when any is older than 15 minutes; the five-minute report timer is included
+   in the monitoring job list. Before every archive write, the agency job records a durable upload
+   intent. If purge wins or the job stops before recording completion, the next run creates a
+   routing audit marker; the report lists that purge again when the marker is newer than the earlier
+   deletion receipt, until the operator rechecks and deletes the object (or verifies it absent) below:
+
+   ```sh
+   /usr/local/sbin/cya-manage runtime list_pending_deficiency_photo_archive_deletions --max-age-minutes 15
+   ```
+
+   Supply a fresh operation UUID and the routing purge marker id from the operator report. The
+   agency archive job also reports `late_archive_cleanup` when an upload was intended before a purge
+   and its outcome is not yet confirmed. Use that `purge_id` here as well. If a deletion receipt already
+   exists, the command rechecks the object; it deletes and separately audits any late reappearance.
+
+   ```sh
+   sudo systemd-run --wait --collect --uid=root --working-directory=/srv/cya/current \
+     -p EnvironmentFile=/etc/check-your-ambulance/dba.env \
+     -p EnvironmentFile=/etc/check-your-ambulance/photo-archive-delete.env \
+     /srv/cya/current/local/venv/bin/python manage.py delete_deficiency_photo_archive_copy \
+     --purge-id <routing-photo-purge-id> --operation-id "$(uuidgen | tr '[:upper:]' '[:lower:]')" \
+     --operator-label "<operator identity and ticket>"
+   ```
+
+   The command deletes one deterministic archive object, verifies that it is absent, then records
+   an append-only routing audit event and deletion receipt. A replay after deletion is safe; an
+   unknown archive status or failed verification records no new deletion receipt and exits nonzero.
+
+   The purge handoff uses four independent jobs: agency export, routing recording, agency
+   acknowledgment, and agency server-copy cleanup. Keep the local spool private and writable by
+   the `cya` service account. Do not enable these timers until the purge replay/migration checks
+   and the host rehearsal pass. Install the jobs, run each once in order, inspect counts and logs,
+   then enable the timers:
+
+   ```sh
+   install -m 0644 cya-photo-purge-export.service cya-photo-purge-export.timer \
+     cya-photo-purge-record.service cya-photo-purge-record.timer \
+     cya-photo-purge-ack.service cya-photo-purge-ack.timer \
+     cya-photo-purge-cleanup.service cya-photo-purge-cleanup.timer /etc/systemd/system/
+   install -m 0644 cya-photo-archive-deletion-report.service cya-photo-archive-deletion-report.timer /etc/systemd/system/
+   install -d -o cya -g cya -m 0700 /var/lib/cya/photo-purge-spool
+   systemctl daemon-reload
+   systemctl start cya-photo-purge-export.service
+   systemctl start cya-photo-purge-record.service
+   systemctl start cya-photo-purge-ack.service
+   systemctl start cya-photo-purge-cleanup.service
+   systemctl start cya-photo-archive-deletion-report.service
+   journalctl -u 'cya-photo-purge-*.service' -n 30 --no-pager
+   systemctl enable --now cya-photo-purge-export.timer cya-photo-purge-record.timer \
+     cya-photo-purge-ack.timer cya-photo-purge-cleanup.timer
+   systemctl enable --now cya-photo-archive-deletion-report.timer
+   ```
+
    The contact-ticket retention job (`cya-contact-retention`, daily, `contact_ticket_retention`;
    see [Scheduled application jobs](#scheduled-application-jobs)) is installed the same way:
 
@@ -2612,7 +2868,7 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-contact-retention.timer
    ```
 
-   Check with `systemctl list-timers 'cya-*'`. Add the six services to the `jobs` in
+   Check with `systemctl list-timers 'cya-*'`. Add the services installed above to the `jobs` in
    `monitor.json` (the example lists them) so a failed run alerts. To pause one, use
    `systemctl disable --now <name>.timer`.
 

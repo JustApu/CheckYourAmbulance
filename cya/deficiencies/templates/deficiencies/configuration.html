@@ -5,19 +5,20 @@
 <p>Changes take effect immediately for new deficiencies. Existing deficiencies keep the category and severity revisions recorded when they were reported.</p>
 <div id="configuration-csrf" hidden><form>{% csrf_token %}</form></div>
 {{ config|json_script:"deficiency-configuration-config" }}
-<p id="configuration-status" role="status" aria-live="polite">Loading configuration…</p>
+<p id="configuration-status" role="status" aria-live="polite" tabindex="-1">Loading configuration…</p>
 <div id="configuration-error" class="banner banner-error" role="alert" hidden></div>
 
 <section aria-labelledby="categories-heading">
   <h2 id="categories-heading">Deficiency categories</h2>
   <p>At least one category must remain active. Retired categories stay in history and can be restored.</p>
   <div class="table-scroll" role="region" aria-labelledby="categories-heading" tabindex="0">
-    <table id="configuration-categories"><caption>Current category revisions</caption><thead><tr><th scope="col">Category</th><th scope="col">Supply-related</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
+    <table id="configuration-categories"><caption>Current category revisions</caption><thead><tr><th scope="col">Category</th><th scope="col">Supply-related</th><th scope="col">Vehicle-related</th><th scope="col">Status</th><th scope="col">Revise</th></tr></thead><tbody></tbody></table>
   </div>
   <h3>Add a category</h3>
   <form id="configuration-category-create" class="admin-form" data-kind="category-create">
     <p><label for="new-category-label">Label</label><br><input id="new-category-label" name="label" maxlength="200" required></p>
     <p><label class="check"><input type="checkbox" name="supply_related"> Supply-related</label></p>
+    <p><label class="check"><input type="checkbox" name="vehicle_related"> Vehicle-related</label></p>
     <p><label class="check"><input type="checkbox" name="active" checked> Active</label></p>
     <button class="button primary" type="submit">Add category</button>
   </form>

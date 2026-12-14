@@ -51,7 +51,7 @@ from django.db.backends.mysql.client import DatabaseClient
 
 from cya.routing import context, names, provisioning
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
-from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+from cya.routing.models import MODULE_VEHICLE_CHECKS, SYNTHETIC_NAME_PREFIX, Agency
 from cya.routing.provisioning import ProvisioningRefused, _ProvisionLock, _Undo
 from tools.audit_enforcement import quote_identifier
 
@@ -423,7 +423,10 @@ def copy(request, *, stdout=None):
             step = "credentials file"
             provisioning.write_credentials(the_plan, password, undo)
             step = "routing entry"
-            provisioning.register_agency(the_plan, ready.name, True, ready.station_zone)
+            # A copy of the synthetic test data: its vehicle checks (SPEC 16.0.0 TEN-7).
+            provisioning.register_agency(
+                the_plan, ready.name, True, ready.station_zone, (MODULE_VEHICLE_CHECKS,)
+            )
         except BaseException as error:
             leftovers = undo.run()
             raise CopyFailed(step, error, leftovers, undo.errors, undo.correlation_id) from None

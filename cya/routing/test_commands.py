@@ -260,7 +260,9 @@ class ForAgenciesTests(OtherAgencyDatabase, TransactionTestCase):
         from django.db import connections
 
         from cya.routing import test_urls_lease
+        from cya.routing.tests import mark_test_routes
 
+        mark_test_routes(self, "test-lease-slow")
         test_urls_lease.ENTERED.clear()
         test_urls_lease.RELEASE.clear()
         test_urls_lease.FENCED.clear()

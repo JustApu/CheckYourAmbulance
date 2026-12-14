@@ -1,0 +1,65 @@
+<p><a href="{% url 'system-admin-agency' agency.id %}">{{ agency.name }}</a></p>
+{% if result %}
+  <p role="status">
+    {% if result.replayed %}This request was already recorded. {{ agency.name }}
+    {% if result.subscribed %}has{% else %}does not have{% endif %} {{ result_label }}.
+    {% else %}Recorded. {{ agency.name }} {% if result.subscribed %}now has{% else %}no longer has{% endif %}
+    {{ result_label }}. The change takes effect at the agency's next request.{% endif %}
+  </p>
+{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<p>An agency has the core and at least one module. A module the agency does not have is hidden
+  from all its users and refused. Ending a subscription keeps the module's data; subscribing again
+  shows it again. Nothing is created for the time a module was off. Each change and your reason
+  are recorded in the routing audit log and in the agency's audit log.</p>
+
+{% for row in rows %}
+<section class="admin-group" aria-labelledby="module-{{ row.key }}">
+  <h2 id="module-{{ row.key }}">{{ row.label }}</h2>
+  <p>{% if row.subscribed %}The agency has this module.{% else %}The agency does not have this module.{% endif %}</p>
+  <p class="muted">{{ row.effects }}.</p>
+  {% if not active %}
+    <p class="muted">Modules can be changed only while the agency is active.</p>
+  {% elif row.subscribed and row.last %}
+    <p class="muted">This is the agency's only module, so it cannot be ended.</p>
+  {% elif not row.subscribed and not row.available %}
+    <p class="muted">This module is not available yet.</p>
+  {% else %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <input type="hidden" name="module" value="{{ row.key }}">
+      <input type="hidden" name="change" value="{% if row.subscribed %}end{% else %}subscribe{% endif %}">
+      <p>{% if row.subscribed %}Ending hides these from every user of {{ agency.name }} and stops
+        the module's jobs for it. Nothing is deleted.{% else %}Subscribing shows these to the users
+        of {{ agency.name }} whose roles allow them, and starts the module's jobs from now.{% endif %}</p>
+      <p><label for="reason-{{ row.key }}">Reason</label>
+        <input id="reason-{{ row.key }}" type="text" name="reason" maxlength="{{ max_reason }}"
+               required value="{% if form.module == row.key %}{{ form.reason }}{% endif %}"></p>
+      <button type="submit">{% if row.subscribed %}End {{ row.label }}{% else %}Subscribe to {{ row.label }}{% endif %}</button>
+    </form>
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="admin-group" aria-labelledby="module-history">
+  <h2 id="module-history">History</h2>
+  {% if history %}
+  <table aria-labelledby="module-history">
+    <thead><tr><th scope="col">When (UTC)</th><th scope="col">Module</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">Reason</th></tr></thead>
+    <tbody>
+    {% for change in history %}
+      <tr>
+        <td>{{ change.recorded_at|date:"Y-m-d H:i" }}</td>
+        <td>{{ change.module }}</td>
+        <td>{% if change.subscribed %}Subscribed{% else %}Ended{% endif %}</td>
+        <td>{{ change.source }}</td>
+        <td>{{ change.reason }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No changes are recorded.</p>
+  {% endif %}
+</section>

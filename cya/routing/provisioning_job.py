@@ -305,6 +305,8 @@ def run_one(row, *, runtime_host, service_user=None, stdout=None):
         admin_email=row.admin_email,
         synthetic=row.synthetic,
         service_user=service_user,
+        modules=tuple(row.modules.split(",")),
+        requested_by=str(row.requested_by_id),
     )
     recorder = CleanupRecorder(row, provisioning.cleanup_plan(row.agency_id), runtime_host)
     try:

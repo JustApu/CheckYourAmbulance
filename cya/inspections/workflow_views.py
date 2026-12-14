@@ -490,7 +490,7 @@ def _item_choices(organization_id, vehicle_id, within=None):
 
 def _assignees(organization_id, search=""):
     """([(user id, name)], more) for the assignment selector: active users currently holding Crew
-    (or EMT), Supervisor or Supply Officer, by name, at most MAX_CHOICES; `more` says the list was
+    (or EMT), Supervisor, Supply Officer or Vehicle Officer, by name, at most MAX_CHOICES; `more` says the list was
     cut short. One query: a current grant is a GRANT row no REVOKE row answers (prior_grant), the
     rule the role replay applies. The assignment command checks the chosen person again.
     """
@@ -662,6 +662,7 @@ def deficiency(request, user, deficiency_id):
     context = ResourceContext(
         assignee_id=str(status.assignee_id) if status.assignee_id else None,
         supply_related=found.category_version.supply_related,
+        vehicle_related=found.category_version.vehicle_related,
     )
     active = status.status in ACTIVE_STATUSES
 

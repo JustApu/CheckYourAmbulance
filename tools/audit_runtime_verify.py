@@ -69,6 +69,11 @@ ROUTING_RUNTIME_PRIVILEGES = {
     "routing_contact_retention": frozenset({"SELECT", "UPDATE"}),
     "routing_provisioning_request": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "routing_provisioning_approval": frozenset({"SELECT"}),
+    # SPEC 16.0.0 TEN-7 (issue #541): each request reads its agency's modules.
+    "routing_agency_module_change": frozenset({"SELECT", "INSERT"}),
+    # The purge-record worker writes the routing marker; restore replay reads it.
+    "routing_photo_purge": frozenset({"SELECT", "INSERT"}),
+    "routing_photo_purge_archive_deletion": frozenset({"SELECT"}),
 }
 
 # An agency's own runtime account (SPEC 9.0.0 TEN-10; cya.routing.provisioning.runtime_username).

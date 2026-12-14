@@ -48,8 +48,15 @@ from django.utils import timezone
 
 from cya.core.runtime_grants import grant_statements
 from cya.routing import capacity, context, launch_gate, names, schema
+from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
-from cya.routing.models import SYNTHETIC_NAME_PREFIX, Agency
+from cya.routing.models import (
+    MODULE_KEYS,
+    MODULE_VEHICLE_CHECKS,
+    SYNTHETIC_NAME_PREFIX,
+    Agency,
+    AgencyModuleChange,
+)
 from tools.audit_enforcement import quote_identifier
 from tools.audit_runtime_verify import check_runtime_connection, validate_runtime_grants
 
@@ -107,6 +114,10 @@ class Request:
     admin_email: str
     synthetic: bool = False
     service_user: str | None = None
+    # SPEC 16.0.0 TEN-7 (issue #541): the agency's modules, at least one; there is no default.
+    modules: tuple = ()
+    # The system administrator whose console request this is; None for the operator command.
+    requested_by: str | None = None
 
 
 @dataclass
@@ -268,10 +279,33 @@ def _file_owner(service_user):
     return me.pw_uid, me.pw_gid
 
 
-def check_fields(*, name, time_zone, admin_email, synthetic):
+# Modules a new agency may subscribe to now. Inventory is defined by its own amendment; until
+# that is approved, no agency can subscribe to it (SPEC 16.0.0 TEN-7).
+SUBSCRIBABLE_MODULES = frozenset({MODULE_VEHICLE_CHECKS})
+SETUP_REASON = "Chosen at setup."
+
+
+def check_modules(modules):
+    """The request's modules as a sorted tuple: at least one, each known and available now."""
+    if isinstance(modules, str) or not isinstance(modules, (list, tuple, set, frozenset)):
+        raise ProvisioningRefused("choose at least one module", "no_modules")
+    chosen = tuple(sorted(set(modules)))
+    if not chosen:
+        raise ProvisioningRefused("choose at least one module", "no_modules")
+    if len(chosen) != len(modules) or any(module not in MODULE_KEYS for module in chosen):
+        raise ProvisioningRefused("the modules are not known modules", "invalid_modules")
+    if any(module not in SUBSCRIBABLE_MODULES for module in chosen):
+        raise ProvisioningRefused(
+            "a module that is not yet available was chosen", "module_not_available"
+        )
+    return chosen
+
+
+def check_fields(*, name, time_zone, admin_email, synthetic, modules):
     """The request's own checks, which the console also makes (SPEC 15.0.0 TEN-10).
 
-    Return the normalized name; refuse otherwise. No database, file or role is involved.
+    Return the normalized name; refuse otherwise. No database, file or role is involved. The
+    modules are checked too (SPEC 16.0.0 TEN-7); check_modules returns them normalized.
     """
     name = name.strip() if isinstance(name, str) else ""
     if not name or len(name) > 200:
@@ -289,6 +323,7 @@ def check_fields(*, name, time_zone, admin_email, synthetic):
         raise ProvisioningRefused(
             "the administrator's email is not a valid address", "invalid_admin_email"
         ) from None
+    check_modules(modules)
     return name
 
 
@@ -301,6 +336,7 @@ def check_request(request):
         time_zone=request.time_zone,
         admin_email=request.admin_email,
         synthetic=request.synthetic,
+        modules=request.modules,
     )
     if not RUNTIME_HOST.fullmatch(request.runtime_host or ""):
         raise ProvisioningRefused("the runtime host is not a valid MariaDB host")
@@ -626,18 +662,22 @@ def _reads_back(the_plan, password):
     return os.waitstatus_to_exitcode(status) == 0
 
 
-def register_agency(the_plan, name, synthetic, station_zone):
+def register_agency(the_plan, name, synthetic, station_zone, modules, requested_by=None):
     """The routing entry, with the migrations applied in the new database as its TEN-11 record.
 
     It also carries the organization's time zone (TIME-5, #484), the one the request named or the
-    copied source holds, so the console shows it from here in every state.
+    copied source holds, so the console shows it from here in every state. In the same routing
+    transaction, the agency subscribes to its modules (SPEC 16.0.0 TEN-7), each change with its
+    routing audit event, copied to the new agency's audit log: by the system administrator who
+    requested it, or by the operator who ran the command.
     """
+    modules = check_modules(modules)
     with use_agency(the_plan.agency_id, the_plan.database_name):
         applied = schema.database_migrations()
     with transaction.atomic(using=ROUTING_ALIAS):
         launch_gate.check_new_agency(synthetic=synthetic)
         capacity.check_new_agency()
-        Agency.objects.create(
+        agency = Agency.objects.create(
             id=the_plan.agency_id,
             name=name,
             state=Agency.ACTIVE,
@@ -646,6 +686,42 @@ def register_agency(the_plan, name, synthetic, station_zone):
             applied_migrations=applied,
             station_zone=station_zone,
         )
+        actor = (
+            RoutingActor.system_admin(requested_by, "agency setup")
+            if requested_by
+            else RoutingActor.operator("agency setup (provision_agency)")
+        )
+        for module in modules:
+            subscribe_at_setup(agency, module, actor)
+
+
+def subscribe_at_setup(agency, module, actor):
+    """Subscribe a new agency to one module, with its audit event (TEN-7), in the caller's
+    routing transaction. The operation id is derived from the agency and the module."""
+    operation_id = str(uuid.uuid5(SETUP_NAMESPACE, f"{agency.pk}:{module}"))
+
+    recorded = record_change(
+        operation_id=operation_id,
+        actor=actor,
+        action=AgencyModuleChange.SUBSCRIBE,
+        target=("agency", agency.pk),
+        prior=None,
+        new={"module": module, "subscribed": True, "reason": SETUP_REASON},
+        agency=agency.pk,
+    )
+    AgencyModuleChange(
+        agency=agency,
+        module=module,
+        subscribed=True,
+        source=AgencyModuleChange.PROVISIONING,
+        reason=SETUP_REASON,
+        recorded_at=recorded.event.recorded_at,
+        audit_event=recorded.event,
+    ).save(using=ROUTING_ALIAS)
+
+
+# Operation ids of setup subscriptions are name-based (uuid5) in this namespace.
+SETUP_NAMESPACE = uuid.UUID("6f1b8f4e-5f0a-4d0c-9a51-2c41b7a0e541")
 
 
 class _ProvisionLock:
@@ -705,7 +781,14 @@ def provision(request, *, agency_id=None, stdout=None, recorder=None):
             step = "credentials file"
             write_credentials(the_plan, password, undo)
             step = "routing entry"
-            register_agency(the_plan, name, request.synthetic, request.time_zone)
+            register_agency(
+                the_plan,
+                name,
+                request.synthetic,
+                request.time_zone,
+                request.modules,
+                request.requested_by,
+            )
         except BaseException as error:
             leftovers = undo.run()
             raise ProvisioningFailed(

@@ -25,6 +25,7 @@ MemoryMax=1G
 TasksMax=128
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths=-/var/lib/cya/photo-store
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

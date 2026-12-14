@@ -25,8 +25,9 @@ logger = logging.getLogger(__name__)
 CREW = "CREW"
 SUPERVISOR = "SUPERVISOR"
 SUPPLY_OFFICER = "SUPPLY_OFFICER"
+VEHICLE_OFFICER = "VEHICLE_OFFICER"
 ADMINISTRATOR = "ADMINISTRATOR"
-ALL_ROLES = frozenset({CREW, SUPERVISOR, SUPPLY_OFFICER, ADMINISTRATOR})
+ALL_ROLES = frozenset({CREW, SUPERVISOR, SUPPLY_OFFICER, VEHICLE_OFFICER, ADMINISTRATOR})
 
 # Deprecated backward-compatibility alias for CREW
 EMT = CREW
@@ -91,9 +92,21 @@ def roles_for(user):
         return frozenset()
 
 
+def route_available(url_name):
+    """Whether the selected agency has the module of the route (SPEC 16.0.0 TEN-7, #541)."""
+    from cya.routing.modules import available, route_module
+
+    module = route_module(url_name)
+    return module is not None and available(module)
+
+
 def sections_for(user):
     roles = roles_for(user)
-    return [section for section in SECTIONS if section.roles & roles]
+    return [
+        section
+        for section in SECTIONS
+        if section.roles & roles and route_available(section.url_name)
+    ]
 
 
 def section_by_key(key):
@@ -117,7 +130,7 @@ SHORTCUTS = {
 def app_navigation(user, path):
     """Tabs and More entries for the user, with the current one marked; None if no roles."""
     roles = roles_for(user)
-    tabs = [tab for tab in TABS if tab.roles & roles]
+    tabs = [tab for tab in TABS if tab.roles & roles and route_available(tab.url_name)]
     if not tabs:
         return None
     more = []

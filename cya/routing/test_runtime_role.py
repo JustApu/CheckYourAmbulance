@@ -58,6 +58,8 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT DELETE, INSERT, SELECT, UPDATE ON `cya_routing`.`routing_agency_domain` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT ON `cya_routing`.`routing_agency_drop` TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_module_change` "
+                "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT INSERT, SELECT ON `cya_routing`.`routing_agency_offboarding_end` "
@@ -75,6 +77,10 @@ class RoutingGrantStatementTests(SimpleTestCase):
                 "GRANT INSERT, SELECT, UPDATE ON `cya_routing`.`routing_contact_ticket` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT DELETE, INSERT, SELECT ON `cya_routing`.`routing_contact_ticket_entry` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT INSERT, SELECT ON `cya_routing`.`routing_photo_purge` "
+                "TO 'cya_web'@'localhost'",
+                "GRANT SELECT ON `cya_routing`.`routing_photo_purge_archive_deletion` "
                 "TO 'cya_web'@'localhost'",
                 "GRANT SELECT ON `cya_routing`.`routing_provisioning_approval` "
                 "TO 'cya_web'@'localhost'",
@@ -302,6 +308,9 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
         self.grant(
             "GRANT SELECT, INSERT, UPDATE ON `{db}`.`routing_provisioning_request` TO {account}"
         )
+        self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_agency_module_change` TO {account}")
+        self.grant("GRANT SELECT, INSERT ON `{db}`.`routing_photo_purge` TO {account}")
+        self.grant("GRANT SELECT ON `{db}`.`routing_photo_purge_archive_deletion` TO {account}")
         for table in (
             "routing_agency_drop",
             "routing_audit_undeliverable",
@@ -392,6 +401,13 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                     f"TO `{self.username}`@`{HOST}`",
                     f"GRANT SELECT ON `{self.database}`.`routing_provisioning_approval` "
                     f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT ON `{self.database}`"
+                    ".`routing_agency_module_change` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT, INSERT ON `{self.database}`.`routing_photo_purge` "
+                    f"TO `{self.username}`@`{HOST}`",
+                    f"GRANT SELECT ON `{self.database}`.`routing_photo_purge_archive_deletion` "
+                    f"TO `{self.username}`@`{HOST}`",
                 ]
             ),
         )
@@ -450,6 +466,7 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
             time_zone="America/New_York",
             admin_email="admin@agency.example",
             synthetic=True,
+            modules=["vehicle_checks"],
         )
         provisioning_job.approve(row.pk, label="Ops: test")
         provisioning_job.change_state(row.pk, "QUEUED", "RUNNING", runtime_host="localhost")
@@ -526,6 +543,26 @@ class RoutingRuntimeLoginTests(TransactionTestCase):
                         "VALUES (%s, %s, UTC_TIMESTAMP())",
                         [str(uuid.uuid4()), str(uuid.uuid4())],
                     )
+
+    def test_runtime_cannot_insert_a_module_change_without_its_event(self):
+        """No source, MIGRATION included, skips the insert trigger's audit event (Codex,
+        PR #544): the runtime INSERT grant cannot fabricate a subscription."""
+        self.grant_routing()
+        with self.routing_as_runtime() as wrapper:
+            with wrapper.cursor() as cursor:
+                for source in ("MIGRATION", "PROVISIONING", "CONSOLE"):
+                    with self.subTest(source=source), self.assertRaises(OperationalError):
+                        cursor.execute(
+                            "INSERT INTO routing_agency_module_change "
+                            "(id, agency_id, module, subscribed, source, reason, recorded_at) "
+                            "VALUES (%s, %s, 'inventory', 1, %s, 'forged', UTC_TIMESTAMP(6))",
+                            [uuid.uuid4().hex, uuid.UUID(self.agency_id).hex, source],
+                        )
+                cursor.execute(
+                    "SELECT COUNT(*) FROM routing_agency_module_change WHERE agency_id = %s",
+                    [uuid.UUID(self.agency_id).hex],
+                )
+                self.assertEqual(cursor.fetchone()[0], 0)
 
     def test_runtime_cannot_change_an_agency_state_directly(self):
         """Only offboarding records move the state, through their triggers (Codex, PR #460)."""

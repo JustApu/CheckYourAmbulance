@@ -28,6 +28,7 @@ from cya.checklists.tests.support import ChecklistCase
 from cya.routing import context, names
 from cya.routing.checks import agency_selection
 from cya.routing.context import (
+    ROUTING_ALIAS,
     AgencyContextInAsync,
     AgencyNotSelected,
     no_agency,
@@ -35,7 +36,7 @@ from cya.routing.context import (
     use_agency,
 )
 from cya.routing.middleware import SESSION_AGENCY_KEY
-from cya.routing.models import Agency
+from cya.routing.models import MODULE_VEHICLE_CHECKS, Agency
 from cya.routing.router import AgencyRouter, UnclassifiedModel
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
 
@@ -310,9 +311,12 @@ class AsyncOnlyMiddleware:
     async_capable = True
 
 
-# Every append-only routing table: the audit log and its outbox (#368), and troubleshooting access
+# Every append-only routing table: audit, troubleshooting, module and photo-purge records
 # (#369), whose rows also refer to system administrators that the flush deletes.
 ROUTING_AUDIT_TABLES = (
+    "routing_agency_module_change",
+    "routing_photo_purge",
+    "routing_photo_purge_archive_deletion",
     "routing_agency_zone_change_notice",
     "routing_agency_zone_change_end",
     "routing_agency_zone_change",
@@ -353,6 +357,46 @@ def truncate_routing_audit():
             cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
 
 
+def delete_agency_for_test(agency_id):
+    """Remove an agency a test provisioned. Its setup recorded module subscriptions with routing
+    audit events (SPEC TEN-7, issue #541), which protect the row and refuse a DELETE, so the
+    append-only routing tables are emptied first, as at the end of every such test."""
+    truncate_routing_audit()
+    Agency.objects.using("routing").filter(pk=agency_id).delete()
+
+
+def subscribe_for_test(*agency_ids, module=MODULE_VEHICLE_CHECKS):
+    """Give agencies made directly in a test a module, with its audit event, as setup does
+    (SPEC TEN-7, issue #541). Without one, every route, action and job of the module is refused
+    for them. The class must truncate the routing audit tables (RoutingAuditCleanup) unless it
+    rolls back."""
+    from django.db import transaction
+
+    from cya.routing.audit import RoutingActor
+    from cya.routing.provisioning import subscribe_at_setup
+
+    actor = RoutingActor.operator("test setup")
+    with transaction.atomic(using=ROUTING_ALIAS):
+        for agency_id in agency_ids:
+            agency = Agency.objects.using(ROUTING_ALIAS).get(pk=agency_id)
+            subscribe_at_setup(agency, module, actor)
+
+
+def mark_test_routes(testcase, *names):
+    """Mark a test URLconf's routes as core for one test (SPEC TEN-7, issue #541): the module
+    middleware refuses every unmarked route. Patches the module attribute, so it also holds
+    for requests served on other threads."""
+    from types import MappingProxyType
+    from unittest import mock
+
+    from cya.routing import modules
+
+    marks = MappingProxyType({**modules.ROUTE_MODULES, **dict.fromkeys(names, modules.CORE)})
+    patcher = mock.patch.object(modules, "ROUTE_MODULES", marks)
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+
+
 class RoutingAuditCleanup:
     """Mixin for a TransactionTestCase that may write routing audit rows (for example through
     agency_maintenance): they are truncated before the flush that ends each test."""
@@ -384,10 +428,12 @@ class OtherAgencyDatabase(RoutingAuditCleanup):
         finally:
             super().tearDownClass()
 
-    def register_agencies(self):
+    def register_agencies(self, *, modules=True):
         """Both routing rows, with the TEN-11 record a migrate would write (issue #392).
 
         The other agency's database is a clone of the test agency's, so both have its migrations.
+        With modules, both subscribe to Ambulance checks; each subscription records its routing
+        audit event, so a test that counts routing audit events passes modules=False.
         """
         from cya.routing import schema
 
@@ -404,6 +450,8 @@ class OtherAgencyDatabase(RoutingAuditCleanup):
             database_name=self.other_name,
             applied_migrations=recorded,
         )
+        if modules:
+            subscribe_for_test(TEST_AGENCY_ID, OTHER_AGENCY_ID)
 
 
 class AgencyDatabaseTests(OtherAgencyDatabase, TransactionTestCase):
@@ -522,7 +570,7 @@ def _agency_probe(request):
     return HttpResponse(json.dumps(body), content_type="application/json")
 
 
-urlpatterns = [path("agency-probe/", _agency_probe)]
+urlpatterns = [path("agency-probe/", _agency_probe, name="test-agency-probe")]
 
 
 def _session_cookie(values):
@@ -535,6 +583,7 @@ def _session_cookie(values):
 @override_settings(ROOT_URLCONF="cya.routing.tests", ALLOWED_HOSTS=["testserver"])
 class AsgiHttpTwoAgencyTests(OtherAgencyDatabase, TransactionTestCase):
     def setUp(self):
+        mark_test_routes(self, "test-agency-probe")
         self.register_agencies()
         Organization.objects.create(name="Agency A organization", station_zone="UTC")
         with use_agency(OTHER_AGENCY_ID):

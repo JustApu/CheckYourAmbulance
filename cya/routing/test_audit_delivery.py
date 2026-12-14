@@ -58,7 +58,8 @@ def second_routing_connection():
 
 class DeliveryCase(OtherAgencyDatabase, TransactionTestCase):
     def setUp(self):
-        self.register_agencies()
+        # Delivery is core, and these tests count every routing audit event.
+        self.register_agencies(modules=False)
         self.addCleanup(schema.forget)
         self.ensure_organization()
 

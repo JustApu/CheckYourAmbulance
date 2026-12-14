@@ -39,6 +39,7 @@ class PolicyTests(unittest.TestCase):
                                 "EMT": "Crew",
                                 "SUPERVISOR": "Supervisor",
                                 "SUPPLY_OFFICER": "Supply Officer",
+                                "VEHICLE_OFFICER": "Vehicle Officer",
                                 "ADMINISTRATOR": "Administrator",
                             }.get(role.value, role.value)
                         ],
@@ -50,9 +51,12 @@ class PolicyTests(unittest.TestCase):
             for variant in case["tests"]:
                 name = variant["context"]
                 context = ResourceContext(
-                    author_id="actor" if name == "actor_is_author" else "other",
+                    author_id="actor"
+                    if name in {"actor_is_author", "actor_is_uploader"}
+                    else "other",
                     assignee_id="actor" if name == "actor_is_assignee" else "other",
                     supply_related=name == "supply_deficiency",
+                    vehicle_related=name == "vehicle_deficiency",
                     on_vehicle=name == "actor_on_vehicle",
                     intent={"status_change_request": "request", "view": "view"}.get(name, "mutate"),
                 )
@@ -67,6 +71,7 @@ class PolicyTests(unittest.TestCase):
                                     "EMT": "CREW",
                                     "Supervisor": "SUPERVISOR",
                                     "Supply Officer": "SUPPLY_OFFICER",
+                                    "Vehicle Officer": "VEHICLE_OFFICER",
                                     "Administrator": "ADMINISTRATOR",
                                 }.get(case["actor_role"], case["actor_role"])
                             ],
@@ -79,6 +84,47 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(permitted("manage_users_roles", "actor", ["EMT", "ADMINISTRATOR"]))
         self.assertTrue(permitted("assign_deficiency_deadline", "actor", ["EMT", "SUPERVISOR"]))
         self.assertTrue(permitted("update_external_dependency", "actor", ["SUPPLY_OFFICER", "EMT"]))
+
+    def test_photo_actions_match_the_approved_role_and_ownership_rules(self):
+        for role in ("CREW", "SUPERVISOR", "SUPPLY_OFFICER", "ADMINISTRATOR"):
+            with self.subTest(action="add", role=role):
+                self.assertTrue(permitted("add_deficiency_photo", "actor", [role]))
+
+        for role in ("CREW", "SUPPLY_OFFICER"):
+            with self.subTest(action="remove-own", role=role):
+                self.assertTrue(
+                    permitted(
+                        "remove_deficiency_photo",
+                        "actor",
+                        [role],
+                        context=ResourceContext(author_id="actor"),
+                    )
+                )
+            with self.subTest(action="remove-other", role=role):
+                self.assertFalse(
+                    permitted(
+                        "remove_deficiency_photo",
+                        "actor",
+                        [role],
+                        context=ResourceContext(author_id="other"),
+                    )
+                )
+
+        for role in ("SUPERVISOR", "ADMINISTRATOR"):
+            with self.subTest(action="remove-other-supervisor", role=role):
+                self.assertTrue(
+                    permitted(
+                        "remove_deficiency_photo",
+                        "actor",
+                        [role],
+                        context=ResourceContext(author_id="other"),
+                    )
+                )
+
+        self.assertTrue(permitted("purge_deficiency_photo", "actor", ["ADMINISTRATOR"]))
+        for role in ("CREW", "SUPERVISOR", "SUPPLY_OFFICER"):
+            with self.subTest(action="purge", role=role):
+                self.assertFalse(permitted("purge_deficiency_photo", "actor", [role]))
 
     def test_unknown_missing_inactive_and_malformed_facts_fail_closed(self):
         for roles in ([], "ADMINISTRATOR", ["unknown"], ["ADMINISTRATOR", "unknown"], [None]):
@@ -141,6 +187,57 @@ class PolicyTests(unittest.TestCase):
                         "request_extension", "actor", ["SUPPLY_OFFICER", "EMT"], context=context
                     )
                 )
+
+    def test_vehicle_conditions_mirror_supply_and_stay_separate(self):
+        """SPEC 15.6.0: a Vehicle Officer acts on vehicle-related deficiencies only."""
+        actions = ("assign_deficiency_deadline", "update_external_dependency", "add_progress_note")
+        for action in actions:
+            for supply in (False, True):
+                for vehicle in (False, True):
+                    with self.subTest(action=action, supply=supply, vehicle=vehicle):
+                        context = ResourceContext(supply_related=supply, vehicle_related=vehicle)
+                        self.assertEqual(
+                            permitted(action, "actor", ["VEHICLE_OFFICER"], context=context),
+                            vehicle,
+                        )
+                        self.assertEqual(
+                            permitted(action, "actor", ["SUPPLY_OFFICER"], context=context), supply
+                        )
+                        self.assertEqual(
+                            permitted(
+                                action,
+                                "actor",
+                                ["SUPPLY_OFFICER", "VEHICLE_OFFICER"],
+                                context=context,
+                            ),
+                            supply or vehicle,
+                        )
+        for value in ("false", "true", 1, None):
+            with self.subTest(value=value):
+                self.assertFalse(
+                    permitted(
+                        "assign_deficiency_deadline",
+                        "actor",
+                        ["VEHICLE_OFFICER"],
+                        context=ResourceContext(vehicle_related=value),
+                    )
+                )
+
+    def test_vehicle_officer_extension_status_and_paper(self):
+        for assignee in (None, "other", "actor"):
+            with self.subTest(assignee=assignee):
+                self.assertEqual(
+                    permitted(
+                        "request_extension",
+                        "actor",
+                        ["VEHICLE_OFFICER"],
+                        context=ResourceContext(assignee_id=assignee),
+                    ),
+                    assignee == "actor",
+                )
+        self.assertTrue(permitted("set_vehicle_status", "actor", ["VEHICLE_OFFICER"]))
+        self.assertFalse(permitted("enter_own_paper_record", "actor", ["VEHICLE_OFFICER"]))
+        self.assertTrue(permitted("enter_own_paper_record", "actor", ["VEHICLE_OFFICER", "EMT"]))
 
     def test_mixed_admin_roles_still_cannot_invalidate_own_check(self):
         for author in (None, "actor", "other"):

@@ -75,8 +75,9 @@ refused. Callers select approved semantic fields: this API is validation,
 **not automatic redaction of arbitrary dictionaries**. Never pass raw request
 bodies, exceptions, credentials or provider responses. Target type/UUID is
 visibility-checked audit metadata, not a substitute for a domain evidence FK.
-Current target types are USER, ORGANIZATION and COMMAND_RECEIPT; the writer
-and INSERT guard reject missing/cross-organization targets. Future features
+Current target types are USER, ORGANIZATION, COMMAND_RECEIPT, DEFICIENCY,
+DEFICIENCY_PHOTO and STORED_FILE; the writer and INSERT guard reject
+missing/cross-organization targets. Future features
 must explicitly register and guard their target types. Command-linked audit
 uses the receipt's recorded instant; feature evidence
 should use that same instant so an as-of boundary includes the complete command.

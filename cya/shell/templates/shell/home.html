@@ -13,6 +13,8 @@
 {% endif %}
 {% else %}
 <div class="home">
+{# SPEC 16.0.0 TEN-7 (issue #541): every section below is Ambulance checks. #}
+{% if home.vehicle_checks %}
 {% include "shell/home_truck.html" %}
 {% if home.supervisor %}
 {% with sup=home.supervisor %}
@@ -113,6 +115,7 @@
 
 {% if home.last_check and not home.last_check.unavailable %}
 <p class="home-last muted">Last check by you: {{ home.last_check.at|station_time }} on {{ home.last_check.vehicle }}.</p>
+{% endif %}
 {% endif %}
 </div>
 {% endif %}

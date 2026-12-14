@@ -49,6 +49,20 @@ class UbuntuNginxProfileTests(SimpleTestCase):
                 self.assertNotIn(old, ubuntu)
 
 
+class PhotoUploadNginxBodyLimitTests(SimpleTestCase):
+    def test_larger_body_limit_is_scoped_to_the_photo_upload_route(self):
+        config = (DEPLOY / "rocky9" / "nginx-cya.conf").read_text()
+        location = (
+            'location ~ "^/api/v1/deficiencies/'
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+            '[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$" {\n'
+            "        client_max_body_size 20m;"
+        )
+        self.assertIn(location, config)
+        self.assertIn("    client_max_body_size 1m;", config)
+        self.assertEqual(config.count("client_max_body_size 20m;"), 1)
+
+
 def unit_settings(path):
     """Each `Key=value` line of a systemd unit, as {key: [values]} (a key may repeat)."""
     found = {}
@@ -59,13 +73,27 @@ def unit_settings(path):
     return found
 
 
+class PhotoApplicationUnitTests(SimpleTestCase):
+    def test_application_can_write_the_private_photo_store(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya.service")
+        self.assertEqual(unit["User"], ["cya"])
+        self.assertEqual(unit["Group"], ["cya"])
+        self.assertEqual(unit["ProtectSystem"], ["strict"])
+        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+
+
 class RecurringJobUnitTests(SimpleTestCase):
     JOBS = sorted(
         path
         for path in (DEPLOY / "rocky9").glob("cya-*.service")
         # The application itself, and the provisioning job, which runs as root in the
         # schema-owner role (PrivilegedJobUnitTests), are not runtime jobs.
-        if path.name not in ("cya.service", "cya-provisioning.service")
+        if path.name
+        not in (
+            "cya.service",
+            "cya-provisioning.service",
+            "cya-photo-decode@.service",
+        )
     )
     # Jobs that write what only the schema owner may write: the same unprivileged identity, with
     # the schema owner's environment, as `cya-manage owner` runs a command (issue #481).
@@ -135,6 +163,114 @@ class RecurringJobUnitTests(SimpleTestCase):
                 " manage.py for_agencies --all-agencies -- notify_check_due --limit 50"
             )
         )
+
+    def test_photo_archive_job_is_bounded_fenced_and_read_only_on_local_files(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-archive.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            ["/srv/cya/current/cya/deficiencies/management/commands/archive_deficiency_photos.py"],
+        )
+        [command] = unit["ExecStart"]
+        self.assertTrue(
+            command.endswith(
+                " manage.py for_agencies --all-agencies -- archive_deficiency_photos "
+                "--organization-id {agency} --limit 25"
+            )
+        )
+        self.assertEqual(
+            unit["ReadOnlyPaths"],
+            [
+                "-/var/lib/cya/photo-store",
+                "/etc/check-your-ambulance/photos/rclone.conf",
+            ],
+        )
+        config = json.loads((DEPLOY / "monitoring" / "monitor.json.example").read_text())
+        self.assertIn("cya-photo-archive.service", config["jobs"])
+
+    def test_photo_orphan_sweep_has_bounded_cleanup_and_is_monitored(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-orphan-sweep.service")
+        [command] = unit["ExecStart"]
+        self.assertTrue(
+            command.endswith(
+                " manage.py for_agencies --all-agencies -- sweep_deficiency_photo_orphans "
+                "--organization-id {agency} --limit 100"
+            )
+        )
+        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-photo-orphan-sweep.timer")
+        self.assertEqual(timer["OnCalendar"], ["*:0/15"])
+        config = json.loads((DEPLOY / "monitoring" / "monitor.json.example").read_text())
+        self.assertIn("cya-photo-orphan-sweep.service", config["jobs"])
+
+    def test_photo_decoder_is_socket_limited_and_cannot_reach_app_data_or_network(self):
+        socket = unit_settings(DEPLOY / "rocky9" / "cya-photo-decode.socket")
+        self.assertEqual(socket["Accept"], ["yes"])
+        self.assertEqual(socket["MaxConnections"], ["2"])
+        self.assertEqual(socket["SocketGroup"], ["cya"])
+        worker = unit_settings(DEPLOY / "rocky9" / "cya-photo-decode@.service")
+        self.assertEqual(worker["DynamicUser"], ["yes"])
+        self.assertEqual(worker["PrivateNetwork"], ["yes"])
+        self.assertEqual(worker["IPAddressDeny"], ["any"])
+        self.assertEqual(worker["ProtectProc"], ["invisible"])
+        self.assertEqual(worker["MemoryDenyWriteExecute"], ["yes"])
+        self.assertIn("/etc/check-your-ambulance", worker["InaccessiblePaths"][0])
+        self.assertIn("/var/lib/cya/photo-store", worker["InaccessiblePaths"][0])
+
+    def test_photo_retention_job_is_per_agency_and_only_writes_the_photo_store(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-retention.service")
+        [command] = unit["ExecStart"]
+        self.assertTrue(
+            command.endswith(
+                " manage.py for_agencies --all-agencies -- prune_closed_deficiency_photo_copies "
+                "--organization-id {agency} --limit 100"
+            )
+        )
+        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-photo-retention.timer")
+        self.assertEqual(timer["OnCalendar"], ["*:0/15"])
+
+    def test_photo_restore_job_reads_archive_and_writes_only_private_photo_store(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-restore.service")
+        [command] = unit["ExecStart"]
+        self.assertTrue(
+            command.endswith(
+                " manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies "
+                "--organization-id {agency} --limit 100"
+            )
+        )
+        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+        self.assertEqual(
+            unit["ReadOnlyPaths"],
+            ["/etc/check-your-ambulance/photos/rclone.conf"],
+        )
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-photo-restore.timer")
+        self.assertEqual(timer["OnCalendar"], ["*:0/5"])
+
+    def test_photo_purge_jobs_are_separated_by_database_and_spool_privilege(self):
+        for name, command in (
+            ("export", "export_deficiency_photo_purges"),
+            ("record", "record_deficiency_photo_purges"),
+            ("ack", "acknowledge_deficiency_photo_purges"),
+        ):
+            unit = unit_settings(DEPLOY / "rocky9" / f"cya-photo-purge-{name}.service")
+            [exec_start] = unit["ExecStart"]
+            self.assertIn(command, exec_start)
+            self.assertEqual(unit["User"], ["cya"])
+            self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-purge-spool"])
+            timer = unit_settings(DEPLOY / "rocky9" / f"cya-photo-purge-{name}.timer")
+            self.assertEqual(timer["OnCalendar"], ["*:0/1"])
+
+        cleanup = unit_settings(DEPLOY / "rocky9" / "cya-photo-purge-cleanup.service")
+        [exec_start] = cleanup["ExecStart"]
+        self.assertIn("cleanup_purged_deficiency_photo_copies", exec_start)
+        self.assertEqual(cleanup["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+        self.assertEqual(cleanup["ReadOnlyPaths"], ["-/var/lib/cya/photo-purge-spool"])
+        cleanup_timer = unit_settings(DEPLOY / "rocky9" / "cya-photo-purge-cleanup.timer")
+        self.assertEqual(cleanup_timer["OnCalendar"], ["*:0/5"])
+
+        config = json.loads((DEPLOY / "monitoring" / "monitor.json.example").read_text())
+        for name in ("export", "record", "ack", "cleanup"):
+            self.assertIn(f"cya-photo-purge-{name}.service", config["jobs"])
 
 
 class PrivilegedJobUnitTests(SimpleTestCase):

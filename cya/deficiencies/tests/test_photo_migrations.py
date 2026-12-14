@@ -1,0 +1,62 @@
+"""Photo migration reverse guards run before MariaDB DDL can remove them (#343)."""
+
+from importlib import import_module
+from types import SimpleNamespace
+
+from django.db.migrations import RunPython
+from django.test import SimpleTestCase
+
+MODEL_NAMES = (
+    "StoredFile",
+    "DeficiencyPhoto",
+    "DeficiencyPhotoEvent",
+    "StoredFileEvent",
+    "PhotoPurgeOutbox",
+    "PhotoPurgeDelivery",
+)
+
+
+class FakeManager:
+    def __init__(self, has_rows):
+        self.has_rows = has_rows
+
+    def using(self, _alias):
+        return self
+
+    def exists(self):
+        return self.has_rows
+
+
+class PhotoMigrationReverseGuardTests(SimpleTestCase):
+    def test_nontransactional_photo_migrations_check_rows_before_reverse_ddl(self):
+        for name in (
+            "cya.deficiencies.migrations.0006_photo_storage_rules",
+            "cya.deficiencies.migrations.0007_photo_identity_checks",
+        ):
+            with self.subTest(migration=name):
+                migration = import_module(name)
+                guard = migration.Migration.operations[-1]
+                self.assertIsInstance(guard, RunPython)
+                self.assertIs(guard.reverse_code, migration.refuse_reverse_with_photo_rows)
+                self.assertIs(
+                    migration.Migration.operations[0].reverse_sql,
+                    migration.Migration.operations[0].reverse_sql,
+                )
+
+    def test_guard_allows_empty_tables_and_refuses_existing_photo_evidence(self):
+        module = import_module("cya.deficiencies.migrations.0006_photo_storage_rules")
+        models = {
+            name: SimpleNamespace(
+                objects=FakeManager(name == "DeficiencyPhoto"),
+                _meta=SimpleNamespace(db_table=name.lower()),
+            )
+            for name in MODEL_NAMES
+        }
+        apps = SimpleNamespace(
+            get_app_config=lambda _label: SimpleNamespace(get_model=models.__getitem__)
+        )
+        editor = SimpleNamespace(connection=SimpleNamespace(alias="default"))
+        with self.assertRaisesRegex(RuntimeError, "deficiencyphoto holds rows"):
+            module.refuse_reverse_with_photo_rows(apps, editor)
+        models["DeficiencyPhoto"].objects.has_rows = False
+        module.refuse_reverse_with_photo_rows(apps, editor)
