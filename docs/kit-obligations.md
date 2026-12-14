@@ -51,6 +51,35 @@ The Administration screens provide separate stock creation and vehicle assignmen
 and an organization-wide list that finds any kit and moves it in one event, including directly
 from one vehicle to another.
 
+## Storage places and movement history (issue #607)
+
+SPEC 18.0.0 KMV-1 and KMV-2: kits stay Ambulance checks records whether or not the agency has
+Inventory, and a kit's contents are never Inventory stock. A kit not on a vehicle may name where
+it is stored, and any move may carry a note.
+
+- **Record.** `kit_movement` (append-only) extends one `kit_assignment_event` with an optional
+  `storage_place` (at most 200 characters) and `note` (at most 500). The command that writes the
+  event writes the row, in the same transaction; a row is written only when the move names a
+  place or a note. The database refuses a storage place on an event that names a vehicle, a row
+  for another command's event, and any update or delete.
+- **Commands.** `add_kit_instance` and `record_kit_assignment` take optional `storage_place`
+  and `note`; text is stripped, and blank means none. A storage place on a move onto a vehicle
+  is refused (`KitError`). The kit's current storage place is the one on its latest event, so
+  moving a kit in stock to another place, or clearing its place, appends a new event. Moving to
+  the same place, or adding only a note, is "already in that state". The place and note are in
+  the request digest and the audit snapshots only when given, so earlier requests keep their
+  digests.
+- **Obligations.** A storage-only move names no vehicle: no vehicle is locked or reconciled,
+  and obligation generation, which reads only the events' vehicle and compartment (TIME-1a),
+  is unchanged. `kit_movement` is never read by obligation generation.
+- **Screen.** On *Find and move physical kits* a move to unassigned stock can name a storage
+  place (ignored when the kit moves onto a vehicle) and a note. The list shows "Unassigned
+  stock, stored at …", search matches the storage place, and each row opens its movement
+  history (newest first, at most 50 entries) from the append-only records.
+- **Later.** The optional link from a storage place to an Inventory storage location (KMV-2)
+  needs the Inventory storage locations of [issue #578](https://github.com/JustApu/CheckYourAmbulance/issues/578);
+  it will be added as a nullable reference then.
+
 ## Which instances a vehicle owes
 
 An instance is in a slot on a vehicle at an instant when its latest event effective by then is

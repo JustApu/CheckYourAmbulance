@@ -16,6 +16,11 @@ nothing is recorded. The command reconciles the affected vehicles' obligations a
 
 Locations are compared by vehicle and compartment slot (stable_slot_id), not by compartment
 row: a renamed compartment is a new revision row of the same slot, so it is not a move.
+
+Storage (SPEC 18.0.0 KMV-2, issue #607): a kit moved to unassigned stock may name where it is
+stored, and any move may carry a note (kit_movement). A kit in stock can move to another storage
+place. Search also matches the current storage place. Each row can show the kit's movement
+history (?history=<kit>), newest first, read from the append-only records.
 """
 
 import logging
@@ -36,7 +41,13 @@ from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.core.models import CommandReceipt
 from cya.kits import admin_pages
 from cya.kits.commands import ASSIGN_COMMAND, KitChanged, KitError, record_kit_assignment
-from cya.kits.models import KitAssignmentEvent, KitInstanceDefinition
+from cya.kits.models import (
+    MAX_MOVEMENT_NOTE,
+    MAX_STORAGE_PLACE,
+    KitAssignmentEvent,
+    KitInstanceDefinition,
+    KitMovement,
+)
 from cya.kits.views import UNAVAILABLE, _context_ids
 
 logger = logging.getLogger(__name__)
@@ -44,18 +55,25 @@ logger = logging.getLogger(__name__)
 ACTION = "manage_kit_assignment"
 DENIAL = "MANAGE_KIT_ASSIGNMENT"
 PAGE_SIZE = 25
+HISTORY_LIMIT = 50
 MAX_QUERY = 100
 STOCK = "stock"
 NO_KIT_TYPE = "(no kit type)"
 
 # Shown in the kit's row (or as a page banner when the row is not listed). Nothing was applied.
 ROW_MESSAGES = {
-    "NO_CHANGE": "Nothing to save: choose a different location for this kit first.",
+    "NO_CHANGE": (
+        "Nothing to save: choose a different location or storage place for this kit first."
+    ),
     "CHANGED": (
         "Not saved: this kit was moved or changed since the page loaded. Its current location "
         "is shown now; make the change again if it is still needed."
     ),
     "INVALID_TARGET": "Not saved: choose unassigned stock or a compartment from the list.",
+    "INVALID_STORAGE": (
+        f"Not saved: a storage place can be at most {MAX_STORAGE_PLACE} characters and a note "
+        f"at most {MAX_MOVEMENT_NOTE}."
+    ),
 }
 MESSAGES = {
     "INVALID": "The request was not valid. Reload the page and try again. Nothing was changed.",
@@ -166,15 +184,20 @@ def _kit_rows(org, filters):
     latest = (
         KitAssignmentEvent.objects.filter(kit=OuterRef("pk")).order_by("-sequence").values("pk")[:1]
     )
+    place = KitMovement.objects.filter(event_id=OuterRef("latest_event")).values("storage_place")[
+        :1
+    ]
     kits = (
         KitInstance.objects.filter(organization_id=org, active=True)
         .annotate(kit_type=Subquery(kit_type), latest_event=Subquery(latest))
+        .annotate(storage_place=Subquery(place))
         .select_related("vehicle", "compartment")
     )
     query = filters["q"]
     if query:
         kits = kits.filter(
             Q(label__icontains=query)
+            | Q(storage_place__icontains=query)
             | Q(kit_type__icontains=query)
             | Q(vehicle__display_name__icontains=query)
             | Q(vehicle__number__icontains=query)
@@ -187,7 +210,7 @@ def _kit_rows(org, filters):
     return kits.order_by("label", "id")
 
 
-def _row(kit, current_rows, row_message, pending, editing):
+def _row(kit, current_rows, row_message, pending, editing, history=None):
     current, compartment, retired = STOCK, "", False
     if kit.vehicle_id is not None:
         slot = kit.compartment.stable_slot_id if kit.compartment else None
@@ -209,6 +232,8 @@ def _row(kit, current_rows, row_message, pending, editing):
         "vehicle_inactive": bool(kit.vehicle and not kit.vehicle.active),
         "compartment_retired": retired,
         "compartment": compartment,
+        "storage_place": kit.storage_place or "" if kit.vehicle_id is None else "",
+        "history": history if history == str(kit.pk) else None,
         "current": current,
         "selected": selected,
         # Every kit has history from add_kit_instance; one without cannot be moved here.
@@ -277,12 +302,16 @@ def _page(
     editing=None,
     to="",
     to_q="",
+    history=None,
+    storage=None,
 ):
     """row_message is {"kit": id, "kind": "saved" | "error", "text": ...}.
 
     Only the row named by editing shows the location choice, so the page carries one option
     list rather than one per row (PR #295 review). pending is the location the user chose in
-    that row; it is shown again after a refusal that leaves the choice valid.
+    that row; it is shown again after a refusal that leaves the choice valid. storage is the
+    {"place", "note"} the user typed in that row, shown again after a refusal. history names the
+    one kit whose movement history is shown.
     """
     org = str(user.organization_id)
     vehicles = list(
@@ -294,10 +323,15 @@ def _page(
     page = paginator.get_page(filters["page"])
     kits = list(page.object_list)
     current_rows = _current_rows(org, kits)
-    rows = [_row(kit, current_rows, row_message, pending, editing) for kit in kits]
+    rows = [_row(kit, current_rows, row_message, pending, editing, history) for kit in kits]
     for row in rows:
+        if row["history"]:
+            row["history"] = _history(org, row["id"])
         if row["editing"]:
             row["choice"] = _choice(org, row, to, to_q)
+            typed = storage or {}
+            row["storage_input"] = typed.get("place", row["storage_place"])
+            row["note_input"] = typed.get("note", "")
             offered = {STOCK} | {option["value"] for option in row["choice"]["options"]}
             # When the selected value is not an option (a place that cannot be offered again,
             # or another vehicle chosen in the first step), an explicit empty choice is shown
@@ -332,6 +366,9 @@ def _page(
         "total": paginator.count,
         "page_size": PAGE_SIZE,
         "max_query": MAX_QUERY,
+        "max_storage_place": MAX_STORAGE_PLACE,
+        "max_note": MAX_MOVEMENT_NOTE,
+        "history_limit": HISTORY_LIMIT,
         "stock": STOCK,
         "error": error,
         "page_message": page_message,
@@ -343,6 +380,36 @@ def _page(
         else "",
     }
     return render(request, "kits/kit_locations.html", context, status=status)
+
+
+def _history(org, kit_id):
+    """The kit's movements, newest first, from the append-only records (KMV-2)."""
+    events = list(
+        KitAssignmentEvent.objects.filter(organization_id=org, kit_id=kit_id)
+        .select_related("vehicle", "compartment", "actor_user", "movement")
+        .order_by("-sequence")[: HISTORY_LIMIT + 1]
+    )
+    entries = []
+    for event in events[:HISTORY_LIMIT]:
+        movement = getattr(event, "movement", None)
+        if not event.active:
+            where = "No longer an active physical kit"
+        elif event.vehicle is None:
+            where = "Unassigned stock"
+            if movement and movement.storage_place:
+                where = f"Unassigned stock, stored at {movement.storage_place}"
+        else:
+            where = f"{_vehicle_name(event.vehicle)}, {event.compartment.label}"
+        entries.append(
+            {
+                "where": where,
+                "note": movement.note if movement else "",
+                "actor": event.actor_user.display_name or event.actor_user.email,
+                "at": event.effective_at,
+                "first": event.sequence == 1,
+            }
+        )
+    return {"entries": entries, "more": len(events) > HISTORY_LIMIT}
 
 
 def _filter_error_page(request, user, message, status):
@@ -385,7 +452,10 @@ def _saved_message(user, value):
     if not event.active:
         text = f"Saved: {event.kit.label} is no longer an active physical kit."
     elif event.vehicle is None:
-        text = f"Saved: {event.kit.label} is now in unassigned stock."
+        movement = KitMovement.objects.filter(event_id=event.pk).first()
+        place = movement.storage_place if movement else None
+        where = f"unassigned stock, stored at {place}" if place else "unassigned stock"
+        text = f"Saved: {event.kit.label} is now in {where}."
     else:
         where = f"{_vehicle_name(event.vehicle)}, {event.compartment.label}"
         text = f"Saved: {event.kit.label} is now on {where}."
@@ -410,9 +480,11 @@ def _parse_target(org, value):
     return vehicle_id, compartment_id, live[compartment_id]
 
 
-def _same_place(event, vehicle_id, row):
+def _same_place(event, vehicle_id, row, place):
     if vehicle_id is None:
-        return event.active and event.vehicle_id is None
+        movement = KitMovement.objects.filter(event_id=event.pk).first()
+        shown_place = movement.storage_place if movement else None
+        return event.active and event.vehicle_id is None and (shown_place or "") == (place or "")
     if not event.active or str(event.vehicle_id or "") != vehicle_id:
         return False
     return event.compartment is not None and event.compartment.stable_slot_id == row.stable_slot_id
@@ -437,6 +509,9 @@ def _save(request, user):
     if operation_id is None:
         return failed("INVALID", 400)
     target = request.POST.get("target", "")
+    place = request.POST.get("storage_place", "").strip()
+    note = request.POST.get("note", "").strip()
+    typed = {"place": place, "note": note}
 
     def refused(kind, status, *, keep_choice=True, text=None, invalid=False):
         # The row stays open with the refusal beside its choice. invalid marks the choice
@@ -454,6 +529,7 @@ def _save(request, user):
             status=status,
             row_message=message,
             pending=target if keep_choice else None,
+            storage=typed if keep_choice else None,
             editing=kit_id,
             # Show the compartments of the vehicle the refused choice named, if any.
             to=_edit_target(target.partition(":")[0]) or "" if keep_choice else "",
@@ -476,7 +552,11 @@ def _save(request, user):
         vehicle_id, compartment_id, row = _parse_target(org, target)
     except ValueError:
         return refused("INVALID_TARGET", 400, keep_choice=False, invalid=True)
-    if _same_place(shown, vehicle_id, row):
+    if len(place) > MAX_STORAGE_PLACE or len(note) > MAX_MOVEMENT_NOTE:
+        return refused("INVALID_STORAGE", 400)
+    if vehicle_id is not None:
+        place = ""  # a storage place describes stock only; a kit on a vehicle has none
+    if _same_place(shown, vehicle_id, row, place):
         return refused("NO_CHANGE", 400)
     try:
         result = record_kit_assignment(
@@ -485,6 +565,8 @@ def _save(request, user):
             vehicle_id=vehicle_id,
             compartment_id=compartment_id,
             expected_event_id=expected_event_id,
+            storage_place=place or None,
+            note=note or None,
             **{**_context_ids(user), "operation_id": operation_id},
         )
     except KitChanged:
@@ -531,8 +613,16 @@ def kit_locations(request):
         return _filter_error_page(request, user, str(error), 400)
     saved = _saved_message(user, request.GET["saved"]) if "saved" in request.GET else None
     editing = None if saved else _edit_target(request.GET.get("edit", ""))
+    history = _edit_target(request.GET.get("history", ""))
     to = _edit_target(request.GET.get("to", "")) or ""
     to_q = request.GET.get("to_q", "").strip()[:MAX_QUERY]
     return _page(
-        request, user, filters=filters, row_message=saved, editing=editing, to=to, to_q=to_q
+        request,
+        user,
+        filters=filters,
+        row_message=saved,
+        editing=editing,
+        to=to,
+        to_q=to_q,
+        history=history,
     )
