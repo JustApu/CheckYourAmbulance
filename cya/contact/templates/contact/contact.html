@@ -1,0 +1,35 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if sent %}<div class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">Your message was sent. We will reply to {{ sender.email }}.{% if sent.reference %} Your reference is <strong>{{ sent.reference }}</strong>.{% endif %}{% if sent.received_email == "SENT" %} A confirmation email is on its way.{% elif sent.received_email == "FAILED" %} We could not send the confirmation email, so please keep this reference.{% elif not sent.reference %} Our team received it by email; a reference number could not be issued right now.{% endif %}</span></div>{% endif %}
+{% if errors.form %}<p class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span> {{ errors.form }}</p>
+{% elif errors %}<p class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span> Check the fields marked below.</p>{% endif %}
+<p>Send a message to the CheckYour team. It goes to CheckYour, not to your agency. <strong>Do not include patient information.</strong></p>
+<section aria-labelledby="contact-sender-heading">
+  <h2 id="contact-sender-heading">Sent as</h2>
+  <dl class="contact-sender">
+    <dt>Name</dt><dd>{{ sender.name }}</dd>
+    <dt>Email</dt><dd>{{ sender.email }}</dd>
+    <dt>Agency</dt><dd>{{ sender.agency_name }}</dd>
+    <dt>Roles</dt><dd>{{ role_labels|join:", "|default:"None" }}</dd>
+  </dl>
+</section>
+{% if view_as %}<p class="banner">You are viewing as another user. Sending is not available.</p>{% endif %}
+<form method="post" action="{% url 'contact' %}" class="admin-form" novalidate>
+  {% csrf_token %}
+  <input type="hidden" name="message_id" value="{{ values.message_id }}">
+  <p><label for="contact-category">Kind of message</label><br>
+    <select id="contact-category" name="category" required{% if errors.category %} aria-invalid="true" aria-describedby="contact-category-error"{% endif %}>
+      <option value=""{% if not values.category %} selected{% endif %}>Choose one</option>
+      {% for key, label in categories %}<option value="{{ key }}"{% if values.category == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% if errors.category %}<br><span id="contact-category-error" class="field-error">{{ errors.category }}</span>{% endif %}</p>
+  <p><label for="contact-subject">Subject</label><br>
+    <input id="contact-subject" name="subject" maxlength="{{ subject_max }}" required value="{{ values.subject }}"{% if errors.subject %} aria-invalid="true" aria-describedby="contact-subject-error"{% endif %}>
+    {% if errors.subject %}<br><span id="contact-subject-error" class="field-error">{{ errors.subject }}</span>{% endif %}</p>
+  <p><label for="contact-message">Message</label><br>
+    <textarea id="contact-message" name="message" rows="8" maxlength="{{ message_max }}" required aria-describedby="contact-message-hint{% if errors.message %} contact-message-error{% endif %}"{% if errors.message %} aria-invalid="true"{% endif %}>{{ values.message }}</textarea>
+    <br><span id="contact-message-hint" class="muted">No patient information. Attachments are not available.</span>
+    {% if errors.message %}<br><span id="contact-message-error" class="field-error">{{ errors.message }}</span>{% endif %}</p>
+  <button type="submit" class="button primary"{% if view_as %} disabled{% endif %}>Send message</button>
+</form>
+{% endblock %}

@@ -28,7 +28,7 @@ VEHICLE_CHECKLIST = VEHICLE_CHECKS
 MARKS = frozenset({CORE, *MODULE_KEYS})
 
 # Routes (URL names, and the one WebSocket route). The system-administration console and the
-# contact intake are core: they belong to no agency.
+# contact intake and the in-app contact form are core: they belong to no agency.
 CORE_ROUTES = frozenset(
     {
         "home",
@@ -80,6 +80,7 @@ CORE_ROUTES = frozenset(
         "system-admin-troubleshoot-vehicle",
         "system-admin-troubleshoot-user",
         "contact-intake",
+        "contact",
         "system-admin-tickets",
         "system-admin-ticket",
         "system-admin-ticket-retention",
