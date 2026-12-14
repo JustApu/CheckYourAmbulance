@@ -729,6 +729,26 @@ class SortableTableTemplateTests(TestCase):
                         f"{path.name}: unnamed table {tag[:80]}",
                     )
 
+    def test_no_hidden_name_part_starts_with_an_ordinary_space(self):
+        # Issues #553 and #560: NVDA in Chrome drops an ordinary space at the start of a visually
+        # hidden part of a name, or just before it, and runs the words together ("Move upMedium").
+        # A no-break space inside the hidden span keeps them apart: &nbsp; or \u00a0.
+        root = pathlib.Path(__file__).resolve().parents[1]
+        patterns = (
+            re.compile(r'<span class="visually-hidden">[ \t\n]'),
+            re.compile(r'[^>\s][ \t]+<span class="visually-hidden">'),
+            re.compile(r'"visually-hidden",\s*"[ \t]'),
+        )
+        found = []
+        for path in sorted(root.rglob("templates/**/*")):
+            if path.suffix not in {".html", ".js"}:
+                continue
+            source = path.read_text(encoding="utf-8")
+            for pattern in patterns:
+                for match in pattern.finditer(source):
+                    found.append(f"{path.relative_to(root)}: {match.group(0)!r}")
+        self.assertEqual(found, [])
+
     def test_action_columns_are_not_sortable(self):
         from django.template.loader import get_template
 

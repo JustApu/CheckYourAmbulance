@@ -1410,7 +1410,10 @@ function generic(kind) {
       const first = run.get("area-cards").children[0];
       assert.equal(findClass(first, "area-card-summary").textContent, "0 of 1 checked · 1 due · 0 overdue · 0 open problems");
       assert.equal(findClass(first, "area-card-breakdown").textContent, "0 due soon · 0 not due · 0 not required · 0 exceptions");
-      assert.equal(findClass(first, "area-card-details").children[0].textContent, "Details for Driver-side exterior compartment");
+      const toggle = findClass(first, "area-card-details").children[0];
+      assert.equal(toggle.textContent, "Details\u00a0for Driver-side exterior compartment");
+      // Issue #560: the hidden part starts with a no-break space, never an ordinary one.
+      assert.match(toggle.children[1].textContent, /^\u00a0\S/);
       findClass(first, "area-card-details").open = true;
       run.context.testUI.render();
       assert.equal(findClass(run.get("area-cards").children[0], "area-card-details").open, true, "an open Details stays open on re-render");
