@@ -368,7 +368,7 @@ class NavigationTests(ShellTestCase):
         nav = self.nav(response)
         return (
             re.findall(r'<span class="app-nav-label">([^<]+)</span>', nav),
-            re.findall(r"</svg><span>([^<]+)</span>(?:<kbd [^>]*>[^<]*</kbd>)?</a>", nav),
+            re.findall(r"</svg>\s*<span>([^<]+)</span>(?:<kbd [^>]*>[^<]*</kbd>)?</a>", nav),
         )
 
     def test_each_role_sees_the_same_tabs_and_its_more_items(self):
