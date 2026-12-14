@@ -4,7 +4,7 @@
 
 Start with [AGENTS.md](AGENTS.md), the mandatory entry point for engineering and coordination rules. Its linked-document registry identifies authority, read triggers, and Git content blob IDs so retained guidance can be reused until it changes.
 
-For how the roadmap is tracked (milestone tracking issues, `Depends on`, ready and blocked labels, parallel work) and for issue claiming, labels, race resolution, branch ownership, stale takeover, owner escalation, and PR completion, follow [coordination procedures](docs/coordination.md). For independent review, reviewer assignment, and merge readiness, follow [review procedures](docs/review.md). For code and automation work, follow [engineering standards](docs/engineering-standards.md) and the project conventions in AGENTS.md.
+For how the roadmap is tracked (native GitHub milestones, milestone tracking issues, `Depends on`, ready and blocked labels, parallel work) and for issue claiming, labels, race resolution, branch ownership, stale takeover, owner escalation, and PR completion, follow [coordination procedures](docs/coordination.md). For independent review, reviewer assignment, and merge readiness, follow [review procedures](docs/review.md). For code and automation work, follow [engineering standards](docs/engineering-standards.md) and the project conventions in AGENTS.md.
 
 The Definition of Done, security, testing, data hygiene, filesystem hygiene, and mandatory model-tier rules remain in AGENTS.md. [Model-efficiency examples](docs/model-efficiency.md) provide optional operational guidance.
 
