@@ -22,7 +22,7 @@ from cya.kits.definitions import (
     set_kit_definition_active,
 )
 from cya.kits.kit_lists import publish_vehicle_kit_list, save_vehicle_kit_list_draft
-from cya.kits.models import KitAssignmentEvent, KitInstanceDefinition
+from cya.kits.models import KitAssignmentEvent, KitInstanceDefinition, KitMovement
 from cya.tests import test_audit_runtime_db as runtime_tests
 
 
@@ -86,16 +86,21 @@ class KitRuntimeTests(TransactionTestCase):
                 active=True,
                 vehicle_id=str(self.vehicles[1].pk),
                 compartment_id=str(self.cabinets[1].pk),
+                note="Synthetic move note",
                 **self.context,
                 **ids(),
             )
             self.assertEqual(KitAssignmentEvent.objects.count(), 2)
+            self.assertEqual(KitMovement.objects.get().note, "Synthetic move note")
             self.assertEqual(KitInstance.objects.get().vehicle_id, self.vehicles[1].pk)
             for sql in (
                 "UPDATE kit_assignment_event SET active=active",
                 "DELETE FROM kit_assignment_event",
                 "TRUNCATE TABLE kit_assignment_event",
                 "ALTER TABLE kit_assignment_event ADD COLUMN unsafe INT",
+                "UPDATE kit_movement SET note=note",
+                "DELETE FROM kit_movement",
+                "TRUNCATE TABLE kit_movement",
                 "DELETE FROM kit_instance",
             ):
                 with (

@@ -5,6 +5,8 @@ import re
 
 from django.test import override_settings
 
+from cya.accounts.models import Organization
+from cya.checklists.models import KitInstance
 from cya.kits.commands import add_kit_instance, record_kit_assignment
 from cya.kits.models import KitAssignmentEvent, KitMovement
 from cya.kits.tests.test_kit_admin_views import KitAdminCase
@@ -105,12 +107,20 @@ class KitStoragePageTests(KitAdminCase):
         page = self.text(self.client_.get(URL, {"history": self.on_a}))
         self.assertIn("Movement history of Synthetic kit on A", page)
         newest = page.index("Unassigned stock, stored at Station 3 shelf B")
-        oldest = page.index("Created in ")
+        oldest = page.index("Created. ")
         self.assertLess(newest, oldest)
         self.assertIn("Note: Unit out for repair", page)
         self.assertIn('aria-labelledby="kit-history-heading-', page)
         closed = self.text(self.client_.get(URL))
         self.assertNotIn("Movement history of", closed)
+
+    def test_another_organizations_kit_has_no_history_here(self):
+        other = Organization.objects.create(name="Synthetic other org", station_zone="UTC")
+        foreign = KitInstance.objects.create(organization=other, label="Synthetic foreign kit")
+        response = self.client_.get(URL, {"history": str(foreign.pk), "q": "foreign"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Synthetic foreign kit", response.content.decode())
+        self.assertNotIn("Movement history of", self.text(response))
 
     def test_crew_cannot_open_the_page_or_its_history(self):
         crew, _ = self.harness.sign_in(self.crew.idp_subject)

@@ -123,11 +123,12 @@ def _snapshot(
         "compartment_id": compartment_id,
         "active": active,
     }
-    # Only when present, so snapshots of moves without storage keep their earlier shape.
+    # Audit snapshots hold no free text (docs/check-records.md): only whether a storage place
+    # or note was recorded, and only when one was, so earlier snapshots keep their shape.
     if place is not None:
-        values["storage_place"] = place
+        values["has_storage_place"] = True
     if note is not None:
-        values["note"] = note
+        values["has_note"] = True
     return {"schema_version": 1, "values": values}
 
 
@@ -151,6 +152,11 @@ def _storage(storage_place, note, vehicle_id):
     if place is not None and vehicle_id is not None:
         raise KitError("a kit on a vehicle has no storage place")
     return place, note
+
+
+def _no_place_when_inactive(place, active):
+    if place is not None and not active:
+        raise KitError("a deactivated kit has no storage place")
 
 
 def storage_place_of(event):
@@ -376,8 +382,8 @@ def record_kit_assignment(
     kit's latest event is any other, the command raises KitChanged and records nothing, so a
     stale screen cannot overwrite a move made since it was read (issue #277).
 
-    storage_place names where a kit on no vehicle is kept (KMV-2); a kit already off every
-    vehicle may move to another storage place, which is a new event. note is an optional remark
+    storage_place names where an active kit on no vehicle is kept (KMV-2); a deactivated kit has
+    none. An active kit off every vehicle may move to another storage place, a new event. note is an optional remark
     on the move. Both are recorded in kit_movement.
     """
     org = context["organization_id"]
@@ -396,6 +402,7 @@ def record_kit_assignment(
     elif not active and (vehicle_id is not None or compartment_id is not None):
         raise KitError("a deactivated kit is on no vehicle or compartment")
     place, note = _storage(storage_place, note, vehicle_id)
+    _no_place_when_inactive(place, active)
 
     def build(actor):
         kit = KitInstance.objects.filter(organization_id=org, pk=kit_id).first()

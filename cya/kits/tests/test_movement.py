@@ -5,6 +5,8 @@ written to kit_movement, extending the move's kit_assignment_event. A move betwe
 places is a new event that touches no vehicle, so obligations are unaffected (TIME-1a).
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest import mock
 from uuid import uuid4
 
@@ -13,7 +15,13 @@ from django.db import DatabaseError, connection, transaction
 from cya.checklists.models import KitInstance
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
-from cya.kits.commands import KitError, add_kit_instance, record_kit_assignment, storage_place_of
+from cya.kits.commands import (
+    KitChanged,
+    KitError,
+    add_kit_instance,
+    record_kit_assignment,
+    storage_place_of,
+)
 from cya.kits.history import active_kits
 from cya.kits.models import KitAssignmentEvent, KitMovement
 from cya.kits.tests.support import KitCase
@@ -51,9 +59,12 @@ class KitMovementTests(KitCase):
         self.assertEqual((event.vehicle_id, event.active), (None, True))
         self.assertEqual(storage_place_of(event), "Station 2 supply room")
         audit = AuditEvent.objects.get(action="KIT_ASSIGNMENT_RECORD", outcome="SUCCEEDED")
-        self.assertEqual(audit.new_snapshot["values"]["storage_place"], "Station 2 supply room")
-        self.assertEqual(audit.new_snapshot["values"]["note"], "Restock after call")
-        self.assertNotIn("storage_place", audit.prior_snapshot["values"])
+        # No free text in audit snapshots: only that a place and a note were recorded.
+        values = audit.new_snapshot["values"]
+        self.assertEqual((values["has_storage_place"], values["has_note"]), (True, True))
+        self.assertNotIn("Station 2", str(audit.new_snapshot))
+        self.assertNotIn("Restock", str(audit.new_snapshot))
+        self.assertNotIn("has_storage_place", audit.prior_snapshot["values"])
         self.assertEqual(result.body["vehicle_ids"], [str(self.vehicle.pk)])
 
     def test_moving_between_storage_places_is_a_new_event_that_touches_no_vehicle(self):
@@ -66,7 +77,8 @@ class KitMovementTests(KitCase):
         self.assertEqual((third.prior_event_id, third.vehicle_id), (second.pk, None))
         self.assertEqual(storage_place_of(third), "Station 3 shelf B")
         audit = AuditEvent.objects.filter(action="KIT_ASSIGNMENT_RECORD").order_by("-id").first()
-        self.assertEqual(audit.prior_snapshot["values"]["storage_place"], "Station 2 supply room")
+        self.assertTrue(audit.prior_snapshot["values"]["has_storage_place"])
+        self.assertNotIn("Station", str(audit.prior_snapshot))
         # Clearing the place is a move too: the new event names no place.
         self.to_stock(None)
         self.assertIsNone(storage_place_of(self.events()[-1]))
@@ -114,15 +126,76 @@ class KitMovementTests(KitCase):
         self.assertEqual(len(self.events()), 1)
         self.assertFalse(KitMovement.objects.exists())
 
-    def test_a_deactivated_kit_may_name_where_it_is_kept(self):
-        record_kit_assignment(
-            kit_id=self.kit_id,
-            active=False,
-            storage_place="Disposal cage",
-            **self.context(self.supervisor),
-        )
+    def test_a_deactivated_kit_has_no_storage_place(self):
+        with self.assertRaises(KitError):
+            record_kit_assignment(
+                kit_id=self.kit_id,
+                active=False,
+                storage_place="Disposal cage",
+                **self.context(self.supervisor),
+            )
+        self.assertEqual(len(self.events()), 1)
+        self.deactivate(self.kit_id, note="Retired: damaged case")
         event = self.events()[-1]
-        self.assertEqual((event.active, storage_place_of(event)), (False, "Disposal cage"))
+        self.assertEqual((event.active, storage_place_of(event)), (False, None))
+        self.assertEqual(KitMovement.objects.get(event=event).note, "Retired: damaged case")
+        with self.assertRaises(KitError):  # already deactivated: nothing to record
+            self.deactivate(self.kit_id)
+
+    def deactivate(self, kit_id, **extra):
+        return record_kit_assignment(
+            kit_id=kit_id, active=False, **extra, **self.context(self.supervisor)
+        )
+
+    def test_a_stale_screen_records_no_storage_move(self):
+        self.to_stock("Station 2 supply room")
+        shown = str(self.events()[-1].pk)
+        self.to_stock("Station 3 shelf B")  # changed after it was shown
+        with self.assertRaises(KitChanged):
+            record_kit_assignment(
+                kit_id=self.kit_id,
+                active=True,
+                storage_place="Station 4 cage",
+                expected_event_id=shown,
+                **self.context(self.admin),
+            )
+        self.assertEqual(len(self.events()), 3)
+        self.assertEqual(
+            list(
+                KitMovement.objects.order_by("recorded_at").values_list("storage_place", flat=True)
+            ),
+            ["Station 2 supply room", "Station 3 shelf B"],
+        )
+
+    def test_concurrent_storage_moves_serialize_into_one_timeline(self):
+        self.to_stock("Station 2 supply room")
+        shown = str(self.events()[-1].pk)
+        meeting = Barrier(2)
+        places = ["Station 3 shelf B", "Station 4 cage"]
+        contexts = [self.context(self.supervisor), self.context(self.admin)]
+
+        def run(index):
+            meeting.wait(timeout=10)
+            try:
+                return record_kit_assignment(
+                    kit_id=self.kit_id,
+                    active=True,
+                    storage_place=places[index],
+                    expected_event_id=shown,
+                    **contexts[index],
+                )
+            except KitError as error:  # KitChanged: the other move won
+                return error
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(run, range(2)))
+        self.assertEqual(sum(isinstance(o, KitChanged) for o in outcomes), 1)
+        rows = self.events()
+        self.assertEqual([e.sequence for e in rows], [1, 2, 3])
+        self.assertEqual(KitMovement.objects.count(), 2)
+        self.assertIn(storage_place_of(rows[-1]), places)
 
     def test_crew_may_not_and_nothing_is_written(self):
         with self.assertRaises(CommandDenied):

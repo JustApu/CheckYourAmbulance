@@ -63,12 +63,12 @@ it is stored, and any move may carry a note.
   place or a note. The database refuses a storage place on an event that names a vehicle, a row
   for another command's event, and any update or delete.
 - **Commands.** `add_kit_instance` and `record_kit_assignment` take optional `storage_place`
-  and `note`; text is stripped, and blank means none. A storage place on a move onto a vehicle
-  is refused (`KitError`). The kit's current storage place is the one on its latest event, so
+  and `note`; text is stripped, and blank means none. A storage place on a move onto a vehicle,
+  or on a deactivation, is refused (`KitError`); a deactivation may carry a note. The kit's current storage place is the one on its latest event, so
   moving a kit in stock to another place, or clearing its place, appends a new event. Moving to
   the same place, or adding only a note, is "already in that state". The place and note are in
-  the request digest and the audit snapshots only when given, so earlier requests keep their
-  digests.
+  the request digest only when given, so earlier requests keep their digests. Audit snapshots
+  hold no free text: only `has_storage_place` and `has_note`, when true.
 - **Obligations.** A storage-only move names no vehicle: no vehicle is locked or reconciled,
   and obligation generation, which reads only the events' vehicle and compartment (TIME-1a),
   is unchanged. `kit_movement` is never read by obligation generation.

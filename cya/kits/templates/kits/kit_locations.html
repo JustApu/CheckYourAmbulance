@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block main_class %} class="main-wide"{% endblock %}
 {% block content %}
 {% if page_message %}{% if page_message.kind == "saved" %}<p class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">{{ page_message.text }}</span></p>{% else %}<p class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span> {{ page_message.text }}</p>{% endif %}{% endif %}
@@ -34,7 +35,7 @@
       <h3 id="kit-name-{{ kit.id }}">{{ kit.label }}</h3>
       <p>Kit type: {{ kit.kit_type }}</p>
       <p>Current location: {% if kit.vehicle %}{{ kit.vehicle }}{% if kit.vehicle_inactive %} (inactive vehicle){% endif %}, {{ kit.compartment }}{% if kit.compartment_retired %} (retired compartment){% endif %}{% else %}Unassigned stock{% if kit.storage_place %}, stored at {{ kit.storage_place }}{% endif %}{% endif %}</p>
-      {% if kit.history %}<p><a href="{% url 'kit-instance-locations' %}{{ list_query }}#kit-{{ kit.id }}">Hide movement history</a></p>{% elif kit.movable %}<p><a href="{% url 'kit-instance-locations' %}{{ query_prefix }}history={{ kit.id }}#kit-history-{{ kit.id }}" aria-describedby="kit-name-{{ kit.id }}">Movement history</a></p>{% endif %}
+      {% if kit.history %}<p><a href="{% url 'kit-instance-locations' %}{{ list_query }}#kit-{{ kit.id }}" aria-describedby="kit-name-{{ kit.id }}">Hide movement history</a></p>{% elif kit.movable %}<p><a href="{% url 'kit-instance-locations' %}{{ query_prefix }}history={{ kit.id }}#kit-history-{{ kit.id }}" aria-describedby="kit-name-{{ kit.id }}">Movement history</a></p>{% endif %}
     </div>
     {% if kit.editing %}
     <div class="kit-location-form">
@@ -72,7 +73,8 @@
         <input id="kit-storage-{{ kit.id }}" name="storage_place" type="text" maxlength="{{ max_storage_place }}" value="{{ kit.storage_input }}" autocomplete="off" aria-describedby="kit-storage-hint-{{ kit.id }}"></p>
       <p id="kit-storage-hint-{{ kit.id }}" class="kit-location-note">For example, a station supply room or shelf. Leave it blank if no place is named; it is ignored when the kit moves onto a vehicle.</p>
       <p><label for="kit-note-{{ kit.id }}">Note (optional)</label><br>
-        <input id="kit-note-{{ kit.id }}" name="note" type="text" maxlength="{{ max_note }}" value="{{ kit.note_input }}" autocomplete="off"></p>
+        <input id="kit-note-{{ kit.id }}" name="note" type="text" maxlength="{{ max_note }}" value="{{ kit.note_input }}" autocomplete="off" aria-describedby="kit-note-hint-{{ kit.id }}"></p>
+      <p id="kit-note-hint-{{ kit.id }}" class="kit-location-note">Saved with a move only; a note alone, with no change of location or storage place, is not saved.</p>
       {% if kit.choice.to and not kit.choice.options %}<p class="kit-location-note">{{ kit.choice.vehicle_label }} has no compartments to choose.</p>{% elif not kit.choice.to %}<p class="kit-location-note">Choose a vehicle and Show compartments to move the kit onto a vehicle.</p>{% endif %}
       <div class="kit-location-actions">
         <button type="submit" class="button primary">Save</button>
@@ -89,8 +91,8 @@
     {% if kit.history %}
     <section class="kit-location-history" id="kit-history-{{ kit.id }}" aria-labelledby="kit-history-heading-{{ kit.id }}">
       <h4 id="kit-history-heading-{{ kit.id }}">Movement history of {{ kit.label }}</h4>
-      <ol class="kit-location-history-list" reversed>
-        {% for entry in kit.history.entries %}<li><time datetime="{{ entry.at|date:'c' }}">{{ entry.at }}</time>: {% if entry.first %}Created in {% endif %}{{ entry.where }}; by {{ entry.actor }}{% if entry.note %}. Note: {{ entry.note }}{% endif %}</li>{% endfor %}
+      <ol class="kit-location-history-list">
+        {% for entry in kit.history.entries %}<li><time datetime="{{ entry.at|utc_iso }}">{{ entry.at|station_time }}</time>: {% if entry.first %}Created. {% endif %}{{ entry.where }}; by {{ entry.actor }}{% if entry.note %}. Note: {{ entry.note }}{% endif %}</li>{% endfor %}
       </ol>
       {% if kit.history.more %}<p class="kit-location-note">Showing the latest {{ history_limit }} movements.</p>{% endif %}
     </section>
