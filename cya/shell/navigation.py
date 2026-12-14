@@ -126,7 +126,7 @@ SHORTCUTS = {
     "inspect": "i",
     "problems": "p",
     "vehicles": "v",
-    "inventory": "n",
+    "inventory": "m",
     "administration": "a",
 }
 
