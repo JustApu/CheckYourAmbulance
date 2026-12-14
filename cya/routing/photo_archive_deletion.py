@@ -45,20 +45,36 @@ def delete_archive_object(agency_id, file_identifier):
     except PhotoArchiveUnavailable as exc:
         raise PhotoArchiveDeleteUnavailable("archive object identity is invalid") from exc
 
+    parent, filename = object_id.rsplit("/", 1)
+    stem, suffix = filename.rsplit(".", 1)
+    old_version = re.compile(
+        rf"{re.escape(stem)}-v\d{{4}}-\d{{2}}-\d{{2}}-\d{{6}}-\d{{3}}\.{re.escape(suffix)}"
+    )
+
     def exists():
+        # B2 has no real directories: rclone answers `lsjson --stat` for a missing (or hidden)
+        # object with return code 0 and a directory entry. Only a file entry with this exact
+        # name means the object is present.
         result = _run(["lsjson", "--stat", object_id])
         if result.returncode == 4:  # rclone's documented File not found result
             return False
         if result.returncode != 0:
             raise PhotoArchiveDeleteUnavailable("archive object status could not be verified")
+        try:
+            entry = json.loads(result.stdout)
+        except (TypeError, ValueError) as exc:
+            raise PhotoArchiveDeleteUnavailable(
+                "archive object status response was invalid"
+            ) from exc
+        if not isinstance(entry, dict) or not isinstance(entry.get("IsDir"), bool):
+            raise PhotoArchiveDeleteUnavailable("archive object status response was invalid")
+        if entry["IsDir"]:
+            return False
+        if entry.get("Name") != filename:
+            raise PhotoArchiveDeleteUnavailable("archive object status response was invalid")
         return True
 
-    def versions_remain():
-        parent, filename = object_id.rsplit("/", 1)
-        stem, suffix = filename.rsplit(".", 1)
-        old_version = re.compile(
-            rf"{re.escape(stem)}-v\d{{4}}-\d{{2}}-\d{{2}}-\d{{6}}-\d{{3}}\.{re.escape(suffix)}"
-        )
+    def remaining_versions():
         result = _run(["--b2-versions", "lsjson", parent])
         if result.returncode != 0:
             raise PhotoArchiveDeleteUnavailable("archive versions could not be verified")
@@ -68,12 +84,13 @@ def delete_archive_object(agency_id, file_identifier):
             raise PhotoArchiveDeleteUnavailable("archive versions response was invalid") from exc
         if not isinstance(entries, list):
             raise PhotoArchiveDeleteUnavailable("archive versions response was invalid")
-        return any(
-            isinstance(entry, dict)
+        return [
+            entry["Name"]
+            for entry in entries
+            if isinstance(entry, dict)
             and isinstance(entry.get("Name"), str)
             and (entry["Name"] == filename or old_version.fullmatch(entry["Name"]))
-            for entry in entries
-        )
+        ]
 
     present = exists()
     if present:
@@ -81,12 +98,16 @@ def delete_archive_object(agency_id, file_identifier):
         if result.returncode != 0:
             raise PhotoArchiveDeleteUnavailable("archive object deletion failed")
 
-    # B2 can retain old versions behind a hide marker. Cleanup is scoped to this exact object path.
-    result = _run(["cleanup", object_id])
-    if result.returncode != 0:
-        raise PhotoArchiveDeleteUnavailable("archive old versions could not be removed")
+    # B2 keeps earlier versions when a file is hidden, or deleted without a hard delete (the
+    # archive key can hide a file but never remove a version). `rclone cleanup` on a single
+    # file does nothing, so delete each version of this exact object by its version name.
+    versions = remaining_versions()
+    for name in versions:
+        result = _run(["--b2-versions", "deletefile", f"{parent}/{name}"])
+        if result.returncode != 0:
+            raise PhotoArchiveDeleteUnavailable("archive object version could not be removed")
     if exists():
         raise PhotoArchiveDeleteUnavailable("archive object remains after deletion")
-    if versions_remain():
+    if remaining_versions():
         raise PhotoArchiveDeleteUnavailable("archive object versions remain after deletion")
-    return "deleted" if present else "already_absent"
+    return "deleted" if present or versions else "already_absent"
