@@ -302,17 +302,28 @@
     return order.codes.join("\n") !== order.saved.join("\n");
   }
 
+  // While a Save order is unconfirmed its Retry must send exactly what is on screen, so the order
+  // is frozen until that save is confirmed or refused (Codex, #552 comment 7685385125).
+  function orderFrozen() {
+    return Boolean(saveOrder.dataset.pendingBody);
+  }
+
   function layoutOrder() {
+    const frozen = orderFrozen();
     order.codes.forEach((code, index) => {
       const li = order.rows[code];
       severityList.appendChild(li);
-      li.moveButtons.up.disabled = index === 0;
-      li.moveButtons.down.disabled = index === order.codes.length - 1;
+      li.moveButtons.up.disabled = frozen || index === 0;
+      li.moveButtons.down.disabled = frozen || index === order.codes.length - 1;
     });
     orderState.hidden = !orderChanged();
   }
 
   function placeAt(code, index) {
+    if (orderFrozen()) {
+      setStatus("The severity order can't change until the unconfirmed save is retried.");
+      return false;
+    }
     const from = order.codes.indexOf(code);
     if (from < 0 || index < 0 || index >= order.codes.length || from === index) { return false; }
     order.codes.splice(from, 1);
@@ -504,12 +515,14 @@
     editor.dataset.pendingBody = JSON.stringify(request.body);
     editor.querySelectorAll("input, select, textarea").forEach((control) => { control.disabled = true; });
     setButtonText(editor, "Retry same save");
+    if (editor === saveOrder) { layoutOrder(); }
   }
 
   function clearPending(editor) {
     delete editor.dataset.pendingBody;
     editor.querySelectorAll("input, select, textarea").forEach((control) => { control.disabled = false; });
     setButtonText(editor, editor.dataset.submitLabel || "Save");
+    if (editor === saveOrder) { layoutOrder(); }
   }
 
   forms.forEach((editor) => {

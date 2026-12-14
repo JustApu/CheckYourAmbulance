@@ -214,6 +214,7 @@ unconfirmed save is never announced as saved, and an unconfirmed save keeps its 
   - Focus stays on the level that moved.
   - **Save order** sends the existing atomic reorder command. The new order reuses the active levels' current ranks, so the server's unique-rank rule is unchanged. An unchanged order sends nothing.
   - If another row is saved before the order, the lists are rebuilt from the server, and the status reports that the unsaved order was discarded.
+  - While a Save order is unconfirmed (**Retry same save**), the order is frozen: the Move buttons are disabled and dragging is refused, so the retry saves exactly what is shown.
 - **Retired levels:** these are listed apart, under **Retired severity levels**, and are restored by switching Active back on.
 - **Adding a level:** the add form offers the next free rank.
 

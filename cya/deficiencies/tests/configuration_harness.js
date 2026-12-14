@@ -261,6 +261,13 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(JSON.parse(reorderBody).ranks, {MEDIUM: 1, LOW: 2, HIGH: 3});
   assert.equal(nodes["configuration-status"].textContent, "Save not confirmed.");
   assert.equal(nodes["configuration-save-order"].textContent, "Retry same save");
+  // While that save is unconfirmed the order is frozen, so Retry cannot report a different order
+  // as saved (Codex, #552 comment 7685385125): every Move button is disabled and a drop is refused.
+  assert.ok(severities.children.every((li) => li.moveButtons.up.disabled && li.moveButtons.down.disabled));
+  await severities.children[0].dispatch("drop", {dataTransfer: {getData: () => "HIGH"}});
+  assert.deepEqual(order(), ["MEDIUM", "LOW", "HIGH"]);
+  assert.equal(nodes["configuration-status"].textContent,
+    "The severity order can't change until the unconfirmed save is retried.");
   const reordered = JSON.parse(JSON.stringify(history));
   reordered.severities = [level("MEDIUM", "Medium", 1, true, 2), level("LOW", "Low", 2, true, 2),
     level("OLD", "Old", 2, false, 3), level("HIGH", "High", 3)];
@@ -277,6 +284,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(nodes["configuration-history-truncated"].hidden, false);
   assert.deepEqual(order(), ["MEDIUM", "LOW", "HIGH"]);
   assert.equal(nodes["configuration-order-state"].hidden, true);
+  assert.equal(moves("LOW").up.disabled, false); // unfrozen once confirmed
 
   // Adding a category sends the pills' values and clears the form back to its defaults.
   const create = nodes["configuration-category-create"];
