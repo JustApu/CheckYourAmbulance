@@ -169,6 +169,8 @@ class RoutingTests(unittest.TestCase):
             ".github/ISSUE_TEMPLATE/config.yml",
             ".github/ISSUE_TEMPLATE/bug.yaml",
             ".github/ISSUE_TEMPLATE/milestone-work.md",
+            ".github/ISSUE_TEMPLATE/nested/form.yml",
+            ".github/ISSUE_TEMPLATE/notes.txt",
             ".github/pull_request_template.md",
         )
         self.assertEqual(lanes(*templates), (False, "none", (), False))
@@ -185,8 +187,8 @@ class RoutingTests(unittest.TestCase):
         for path in (
             ".github/workflows/checks.yml",
             ".github/dependabot.yml",
-            ".github/ISSUE_TEMPLATE/nested/form.yml",
-            ".github/ISSUE_TEMPLATE/notes.txt",
+            ".github/workflows/ISSUE_TEMPLATE/form.yml",
+            ".github/issue_template.yml",
         ):
             with self.subTest(path):
                 self.assertEqual(lanes(path), (True, "full", ("cya",), True))

@@ -184,9 +184,9 @@ SERVER_DOCUMENTS = frozenset(
 SERVER_PATH = re.compile(
     r"^(?:cya/.+\.py|tests/.+|tools/.+|requirements/.+|manage\.py|pyproject\.toml|compose\.ya?ml)$"
 )
-# Issue template configuration and issue forms (issue #574): repository metadata that no job reads.
-# Markdown templates are already neutral through NEUTRAL_PATH.
-TEMPLATE_METADATA_PATH = re.compile(r"^\.github/ISSUE_TEMPLATE/[^/]+\.ya?ml$")
+# Issue templates, their configuration and issue forms (issue #574): repository metadata that no
+# job reads, so the whole .github/ISSUE_TEMPLATE/ tree is neutral.
+TEMPLATE_METADATA_PATH = re.compile(r"^\.github/ISSUE_TEMPLATE/.+$")
 # Workflow and CI configuration: run both lanes so the changed jobs are exercised.
 WORKFLOW_PATH = re.compile(r"^\.github/.+")
 
