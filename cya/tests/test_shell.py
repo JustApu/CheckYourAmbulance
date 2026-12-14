@@ -389,7 +389,10 @@ class NavigationTests(ShellTestCase):
     def test_contact_link_is_in_more_and_marked_on_its_page(self):
         client = self.client_for(self.make_user(roles=["CREW"]))
         nav = self.nav(client.get("/"))
-        self.assertRegex(nav, r'<a href="/contact/"[^>]*>.*?<span>Contact CheckYour</span>')
+        self.assertRegex(
+            nav,
+            re.compile(r'<a href="/contact/"[^>]*>.*?<span>Contact CheckYour</span>', re.S),
+        )
         self.assertNotIn("is-current", nav)
         nav = self.nav(client.get("/contact/"))
         self.assertRegex(nav, r'<a href="/contact/" aria-current="page"[^>]*>')
