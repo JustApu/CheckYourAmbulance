@@ -1,0 +1,29 @@
+{# Issue #344: a deficiency's photos (SPEC §16.5 PHO-1..PHO-9), built on the #343 photo API. #}
+<section class="panel deficiency-photos" id="photos" aria-labelledby="photos-title">
+<h2 id="photos-title" tabindex="-1">Photos</h2>
+<p id="photos-status" role="status">Loading photos…</p>
+<p id="photos-error" class="photos-error" role="alert" hidden></p>
+<p id="photos-withheld" hidden>Photos are not shown during troubleshooting access. The list shows only who added each photo and when.</p>
+<p id="photos-unavailable" hidden></p>
+<div id="photos-add" hidden>
+<p id="photos-limits"></p>
+<p id="photos-warning" class="photos-warning"><strong>{{ photo_warning }}</strong></p>
+<form id="photos-form" novalidate>
+{% csrf_token %}
+<p><label for="photos-file">Choose photos</label><br>
+<input id="photos-file" name="photo" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif" aria-describedby="photos-limits photos-warning"></p>
+<p><button class="button primary" type="submit" id="photos-submit">Add photos</button></p>
+</form>
+<ul id="photos-uploads" class="photos-uploads" aria-label="Photos being added"></ul>
+</div>
+<ul id="photos-list" class="photos-list" aria-labelledby="photos-title"></ul>
+<details id="photos-removed" hidden>
+<summary>Removed photos (<span id="photos-removed-count">0</span>)</summary>
+<p>A removed photo's image is not shown. Its record stays with the problem's history.</p>
+<ul id="photos-removed-list" class="photos-list"></ul>
+<button type="button" id="photos-removed-more" class="button" hidden>Show older removed photos</button>
+<p id="photos-removed-more-status" role="status" tabindex="-1"></p>
+</details>
+<noscript><p>Photos need JavaScript. Turn it on to see or add photos.</p></noscript>
+</section>
+{{ photo_config|json_script:"photos-config" }}

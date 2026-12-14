@@ -229,6 +229,51 @@ choice. An administrator adds, rewords, reorders or retires a level by appending
 (`deficiency_severity` is a V table: no update or delete). Severity never changes a vehicle's
 operational status (OPS-2).
 
+## Photos on a problem (issue #344)
+
+Each problem's page has a **Photos** panel after its overview (SPEC §16.5 PHO-1 to PHO-9). The
+panel reads the photo API from [issue #343](https://github.com/JustApu/CheckYourAmbulance/issues/343)
+(the contract is [#343's comment](https://github.com/JustApu/CheckYourAmbulance/issues/343#issuecomment-7657388844),
+revision 5), so everything it shows and allows is decided by the server for the person viewing it.
+
+- **Before choosing a file**, the panel shows the accepted kinds, the size limit, how many more
+  photos the problem can take, and the warning "Do not photograph patients, patient information
+  or anything that identifies a person." The file input is described by both. The values come
+  from the server's reply, not from the page.
+- **Adding:** choose one or more photos and select **Add photos**. They are sent one at a time,
+  each with its own progress line ("Photo 1 of 2: uploading, 40%", then "checking the photo…").
+  A photo shows as added only after the server confirms it (PHO-5). When every photo has an
+  outcome, the choice is cleared, the list reloads and focus moves to the result ("1 photo added.
+  1 photo not added.").
+  - A file over the limit isn't sent.
+  - A refusal (wrong kind, unreadable, too many pixels, refused by the scan, the problem's limit
+    reached or the problem closed) says why in words, without a code.
+  - If no answer comes back, or the server fails, the line says **not confirmed** and offers
+    **Retry**. Retry sends the same photo with the same operation id, so it can never be added
+    twice. A line waiting on Retry stays when another batch is added, so its operation id is never
+    lost; the new lines then carry their batch number ("Photo 1 of 2, batch 2") so no two lines
+    or Retry buttons share a name. If the scanner is unavailable, the line asks to try again in a few minutes.
+- **Viewing:** each photo shows scaled down, with a link to open it full size and **Download photo
+  n** (`?download=1`). Images are fetched from the API only, never cached, and never from a
+  public or guessable address (PHO-6). A photo that can't be loaded says so in its place.
+- **Removing:** the uploader, a Supervisor or an Administrator sees **Remove photo n**. It asks
+  for a required reason. The same no-answer rule applies: **Retry** repeats the same request.
+  Once removed, the photo is listed under **Removed photos** with who added it, who removed it,
+  when and why. Its image is no longer shown to anyone (owner decision, 2026-12-12). The count
+  is the total; the newest 50 are listed, and **Show older removed photos** loads the next 50
+  (`removed_before`).
+- **Purging** (Administrator only, a removed photo): **Purge image of removed photo n** asks for a
+  reason and can't be undone. The entry then says **Image purge pending** until the purge is
+  recorded in the routing audit log (normally within a minute), and then **Image purged**
+  (PHO-7, FS-8).
+- **When photos can't be added**, the panel says why: the problem is closed, it already has the
+  most photos allowed, or the person can't add photos to it.
+- **During troubleshooting access** (TEN-8, TEN-15), no image, link or form is shown: only who
+  added each photo and when, with a note that photos aren't shown (PHO-6).
+
+Photos are added from the problem's page, after the report is saved, never inside the report
+form, so a failed upload can never lose a report.
+
 ## Independent report
 
 `POST /api/v1/deficiencies` takes `operation_id`, `vehicle_id`, `target`, `category_id`,
