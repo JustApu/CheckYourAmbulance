@@ -389,10 +389,7 @@ class NavigationTests(ShellTestCase):
     def test_contact_link_is_in_more_and_marked_on_its_page(self):
         client = self.client_for(self.make_user(roles=["CREW"]))
         nav = self.nav(client.get("/"))
-        self.assertRegex(
-            nav,
-            re.compile(r'<a href="/contact/"[^>]*>.*?<span>Contact CheckYour</span>', re.S),
-        )
+        self.assertRegex(nav, r'<a href="/contact/"[^>]*>[\s\S]*?<span>Contact CheckYour</span>')
         self.assertNotIn("is-current", nav)
         nav = self.nav(client.get("/contact/"))
         self.assertRegex(nav, r'<a href="/contact/" aria-current="page"[^>]*>')
@@ -404,11 +401,7 @@ class NavigationTests(ShellTestCase):
                 client = self.client_for(self.make_user(str(index), [role]))
                 nav = self.nav(client.get("/"))
                 self.assertRegex(
-                    nav,
-                    re.compile(
-                        r'<a href="/administration/"[^>]*>.*?<span>Administration</span>',
-                        re.S,
-                    ),
+                    nav, r'<a href="/administration/"[^>]*>[\s\S]*?<span>Administration</span>'
                 )
                 self.assertNotRegex(nav, r"<span>Kits</span>")
 
@@ -443,11 +436,8 @@ class NavigationTests(ShellTestCase):
                 self.assertEqual(nav.count('aria-current="page"'), 1)
                 self.assertRegex(
                     nav,
-                    re.compile(
-                        r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true".*?</svg>'
-                        rf'<span class="app-nav-label">{label}</span>',
-                        re.S,
-                    ),
+                    r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true"[\s\S]*?</svg>'
+                    rf'<span class="app-nav-label">{label}</span>',
                 )
 
     def test_more_is_marked_when_one_of_its_places_is_current(self):
