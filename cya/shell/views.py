@@ -262,6 +262,10 @@ def home(request):
 @require_GET
 def inventory(request):
     """Inventory module landing page; feature screens are added by their own issues."""
-    if request.cya_user is None:
+    user = request.cya_user
+    if user is None:
         return sign_in_redirect(request)
+    roles = navigation.roles_for(user)
+    if not roles:
+        return deny_section(request, user, roles, "VIEW_INVENTORY")
     return render(request, "shell/inventory.html", {"title": "Inventory"})
