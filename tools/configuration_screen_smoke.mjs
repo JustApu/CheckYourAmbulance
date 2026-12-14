@@ -122,7 +122,9 @@ try {
       const cdp = await page.context().newCDPSession(page);
       const { nodes: axNodes } = await cdp.send("Accessibility.getFullAXTree");
       const axNames = axNodes.filter((node) => ["button", "DisclosureTriangle"].includes(node.role?.value))
-        .map((node) => (node.name?.value || "").replace(/\u00a0/g, " "));
+        // Whitespace runs collapse to one space, as a screen reader speaks them: headless Chrome
+        // reports "Move up" + a space + the no-break space as "Move up  Medium" (Codex, #559).
+        .map((node) => (node.name?.value || "").replace(/\s+/g, " ").trim());
       for (const expected of ["Move up Medium", "Move down Medium", "Save Equipment", "History of Equipment"]) {
         assert.ok(axNames.includes(expected), `${viewport.name}: no accessible name "${expected}" in ${JSON.stringify(axNames)}`);
       }
@@ -145,7 +147,7 @@ try {
       await page.getByRole("button", { name: "Move up Medium" }).click();
       assert.deepEqual(await order(), ["MEDIUM", "LOW", "HIGH"]);
       assert.equal(await status.textContent(), "Medium moved to position 1 of 3. Select Save order to keep it.");
-      assert.equal(await page.evaluate(() => document.activeElement.textContent.replace(/\u00a0/g, " ")), "Move down Medium");
+      assert.equal(await page.evaluate(() => document.activeElement.textContent.replace(/\s+/g, " ").trim()), "Move down Medium");
       assert.equal(await page.locator("#configuration-order-state").isHidden(), false);
       // The same move by keyboard: Move down is focused, Enter moves Medium back down one place.
       await page.keyboard.press("Enter");
