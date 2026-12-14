@@ -144,6 +144,7 @@ function run(history) {
   let operationNumber = 0;
   const context = {
     document,
+    setTimeout,
     window: {crypto: {randomUUID: () => `123e4567-e89b-42d3-a456-${String(++operationNumber).padStart(12, "0")}`}},
     JSON,
     FormData: class {
@@ -265,6 +266,20 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(row.draggable, true);
     await row.dispatch("dragstart");
     await handle.dispatch("pointerup");
+    assert.equal(row.draggable, true);
+    await row.dispatch("dragend");
+    assert.equal(row.draggable, false);
+    // A cancelled press with no drag (a touch scroll) ends drag mode once the task ends...
+    await handle.dispatch("pointerdown");
+    await handle.dispatch("pointercancel");
+    assert.equal(row.draggable, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(row.draggable, false);
+    // ...but a cancel that starts a drag (dragstart in the same task) keeps the row draggable.
+    await handle.dispatch("pointerdown");
+    await handle.dispatch("pointercancel");
+    await row.dispatch("dragstart");
+    await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(row.draggable, true);
     await row.dispatch("dragend");
     assert.equal(row.draggable, false);

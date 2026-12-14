@@ -293,6 +293,9 @@
       // in its fields cannot be selected (issue #553). A started drag ends in dragend instead.
       const settle = () => { if (!li.classList.contains("is-dragging")) { li.draggable = false; } };
       handle.addEventListener("pointerup", settle);
+      // A cancelled press (a touch scroll, or the browser taking over for a drag) settles once the
+      // current task ends: a drag that is starting has set is-dragging by then and keeps the row.
+      handle.addEventListener("pointercancel", () => { setTimeout(settle, 0); });
       li.addEventListener("pointerdown", (event) => { if (!handle.contains(event.target)) { settle(); } });
       code.appendChild(handle);
     }

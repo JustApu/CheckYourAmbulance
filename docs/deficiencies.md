@@ -218,7 +218,7 @@ unconfirmed save is never announced as saved, and an unconfirmed save keeps its 
   - While any save is unconfirmed, every other save is refused until that save is retried (or the page is reloaded), so a rebuild can never replace a row that is waiting on **Retry same save**.
   - Saving one row or the order rebuilds the lists from the server. Changes typed into other rows but not saved are kept, and the status says how many rows still need saving.
   - While a Save order is unconfirmed (**Retry same save**), the order is frozen: the Move buttons are disabled and dragging is refused, so the retry saves exactly what is shown.
-  - Pressing the drag handle without dragging leaves the row as it was: releasing the press, or the next press elsewhere in the row, ends the drag mode, so text in the row's fields can still be selected (issue #553).
+  - Pressing the drag handle without dragging leaves the row as it was: releasing the press, a cancelled press that does not become a drag (such as a touch scroll), or the next press elsewhere in the row ends the drag mode, so text in the row's fields can still be selected (issue #553).
 - **Retired levels:** these are listed apart, under **Retired severity levels**, and are restored by switching Active back on.
   - Each retired level has a **Rank if restored** field holding its old rank. An active level may have taken that rank since; the hint below the field then says so and suggests a free rank (one above the highest active rank). Saving with a rank an active level uses is refused with "That rank is already used by an active severity. Choose a rank no active level uses, then save again." (issue #553).
   - Active levels have no rank field: their ranks change only through **Save order**.
