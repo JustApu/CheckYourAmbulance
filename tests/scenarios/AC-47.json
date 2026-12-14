@@ -25,7 +25,7 @@
   ],
   "then": [
     "the line stores 200 each and 2 box at 100; retiring the conversion leaves it unchanged",
-    "both withdrawals cannot post as entered; the second is refused or follows MOV-6",
+    "the first removes 8; the second removes the remaining 2 and opens an overdraw discrepancy for 6; the balance never goes below zero",
     "the replay posts nothing new",
     "the draft changes no balance",
     "no group is negative at any instant; the attempts are refused",

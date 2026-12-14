@@ -1171,7 +1171,7 @@
       ],
       "assert": [
         "line_keeps_base_and_entered_quantity",
-        "concurrent_overdraw_not_double_posted",
+        "second_withdrawal_overdraws_without_negative_balance",
         "replay_idempotent",
         "draft_changes_no_balance",
         "no_negative_balance_at_any_instant",
@@ -1265,9 +1265,16 @@
       ],
       "requirements": [
         "MOV-1",
+        "MOV-2",
+        "MOV-3",
+        "MOV-4",
+        "MOV-5",
         "MOV-6",
+        "MOV-7",
         "MOV-8",
         "MOV-9",
+        "MOV-10",
+        "MOV-11",
         "MOV-12",
         "INVM-4"
       ]
@@ -1329,14 +1336,20 @@
         "incident_upload_fails_closed"
       ],
       "requirements": [
+        "PROP-1",
         "PROP-2",
         "PROP-3",
+        "PROP-4",
         "PROP-5",
         "PROP-6",
         "PROP-7",
+        "PROP-8",
         "PROP-9",
+        "PROP-10",
         "PROP-11",
+        "PROP-12",
         "PROP-13",
+        "PROP-14",
         "PHO-10"
       ]
     },
@@ -1349,7 +1362,7 @@
         "run_selection",
         "end_exemption_and_reselect",
         "verify_then_fully_inspect_and_reseal",
-        "let_audit_become_overdue"
+        "leave_audit_outstanding"
       ],
       "assert": [
         "weighted_auditable_selection_with_exclusions",
@@ -1362,9 +1375,11 @@
         "KAUD-2",
         "KAUD-3",
         "KAUD-4",
+        "KAUD-5",
         "KAUD-6",
         "KAUD-7",
         "KAUD-8",
+        "KAUD-9",
         "SEAL-7"
       ]
     },
@@ -1386,12 +1401,14 @@
       ],
       "requirements": [
         "EXW-1",
+        "EXW-2",
         "EXW-3",
         "EXW-4",
         "EXW-5",
         "AEX-1",
         "AEX-2",
-        "AEX-3"
+        "AEX-3",
+        "AEX-4"
       ]
     },
     "AC-55": {

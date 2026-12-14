@@ -4,12 +4,14 @@
   "criterion": "AC-54",
   "requirements": [
     "EXW-1",
+    "EXW-2",
     "EXW-3",
     "EXW-4",
     "EXW-5",
     "AEX-1",
     "AEX-2",
-    "AEX-3"
+    "AEX-3",
+    "AEX-4"
   ],
   "fixture": "../fixtures/base.json",
   "synthetic": true,

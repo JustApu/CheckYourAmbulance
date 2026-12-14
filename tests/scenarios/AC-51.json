@@ -20,7 +20,7 @@
   ],
   "when": [
     "a correction is posted without a reason, and one that would make a later instant negative",
-    "a backdated posting is attempted without and then with the override and a reason",
+    "a backdated posting is attempted without and then with the backdate-beyond-window permission and a reason",
     "a count line is recorded at 10:00 and a withdrawal posted at 10:05, then the count is finished and reconciled",
     "a discrepancy is dismissed without and with a reason"
   ],

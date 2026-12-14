@@ -4,9 +4,16 @@
   "criterion": "AC-50",
   "requirements": [
     "MOV-1",
+    "MOV-2",
+    "MOV-3",
+    "MOV-4",
+    "MOV-5",
     "MOV-6",
+    "MOV-7",
     "MOV-8",
     "MOV-9",
+    "MOV-10",
+    "MOV-11",
     "MOV-12",
     "INVM-4"
   ],

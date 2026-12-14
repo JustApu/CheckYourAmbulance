@@ -21,7 +21,7 @@
     "every delete path is attempted"
   ],
   "then": [
-    "the preview writes nothing and lists every error and duplicate; confirmation applies all or nothing, opening balances post as ledger transactions, and the unpermitted row is refused",
+    "the preview writes nothing and lists every error and duplicate, including the unpermitted row; confirmation is refused until that row is removed, then applies all or nothing, and opening balances post as ledger transactions",
     "nothing changes",
     "the open-workflow record cannot be archived; archived records remain searchable and exportable",
     "no Inventory record is deleted"

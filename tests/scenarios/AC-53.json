@@ -7,9 +7,11 @@
     "KAUD-2",
     "KAUD-3",
     "KAUD-4",
+    "KAUD-5",
     "KAUD-6",
     "KAUD-7",
     "KAUD-8",
+    "KAUD-9",
     "SEAL-7"
   ],
   "fixture": "../fixtures/base.json",
@@ -22,7 +24,7 @@
     "the program selects",
     "the exemption ends and the program selects again",
     "a crew member verifies a selected kit's seal, then the kit is fully inspected and resealed",
-    "a selected audit becomes overdue"
+    "a selected audit stays outstanding for a long time"
   ],
   "then": [
     "two kits are selected, weighted by time since full inspection, with candidates, weights, random input and result recorded; the kit with an outstanding audit, the reserve kit, the Out-of-Service vehicle's kit and the exempt kit are not selected",
