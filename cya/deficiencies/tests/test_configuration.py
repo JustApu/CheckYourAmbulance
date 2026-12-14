@@ -622,7 +622,19 @@ class DeficiencyConfigurationPageTests(DeficiencyCase):
         self.assertIn("api/v1/deficiency-configuration", html)
         self.assertIn("api/v1/deficiency-configuration/categories", html)
         self.assertIn("api/v1/deficiency-configuration/severities", html)
-        self.assertIn("Revision history", html)
+        # Issue #538: one row per entry, active levels ordered with a single Save order (Move up and
+        # Move down are built per row by the script), retired levels listed apart, pills for flags.
+        self.assertIn('<ul id="configuration-categories" class="config-list"', html)
+        self.assertIn('<ol id="configuration-severities" class="config-list config-order"', html)
+        self.assertIn(
+            '<button id="configuration-save-order" class="button primary" type="button">', html
+        )
+        self.assertIn('id="configuration-retired-severities"', html)
+        self.assertIn(
+            '<label class="role-option"><input type="checkbox" name="vehicle_related">', html
+        )
+        self.assertNotIn("Reorder active severity levels", html)
+        self.assertNotIn("(revision", html)
         # Issue #532: the status region can take focus, so a save's result is where focus lands
         # once the tables are rebuilt; the add forms rely on required fields after they are cleared.
         self.assertIn(

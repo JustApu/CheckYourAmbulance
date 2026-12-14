@@ -434,3 +434,29 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 .ticket-facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 40rem) { .ticket-facts { grid-template-columns: minmax(0, 1fr); gap: .1rem; } .ticket-facts dd { margin-bottom: .5rem; } }
 .ticket-text { margin: 0 0 1rem; padding: .75rem 1rem; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+/* Deficiency configuration screen (issue #538): one row per entry, the name is the edit field,
+   settings are toggle pills (as on role administration), and each row has its own History. */
+.config-list { display: grid; list-style: none; margin: 1rem 0; padding: 0; }
+.config-row { min-width: 0; padding: .75rem 0; border-bottom: 1px solid var(--line-soft); }
+.config-row.is-retired .config-row-form input:not([type="checkbox"]), .config-row.is-retired .config-row-form textarea { color: var(--muted); }
+.config-row-form { display: grid; grid-template-columns: minmax(10rem, 1fr) auto auto; align-items: center; gap: .5rem 1rem; min-width: 0; margin: 0; }
+.config-row-form > * { min-width: 0; margin: 0; }
+.config-row-form input:not([type="checkbox"]), .config-row-form textarea, .config-add input:not([type="checkbox"]), .config-add textarea { width: 100%; max-width: 100%; min-height: 48px; box-sizing: border-box; }
+.config-order .config-row-form { grid-template-columns: minmax(6rem, auto) minmax(8rem, 1fr) minmax(10rem, 2fr) auto; }
+.config-order .config-actions, #configuration-retired-severities .config-actions { grid-column: 1 / -1; }
+#configuration-retired-severities .config-row-form { grid-template-columns: minmax(6rem, auto) minmax(8rem, 1fr) minmax(10rem, 2fr) auto; }
+.config-code { display: flex; align-items: center; gap: .5rem; }
+.config-handle { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: grab; color: var(--muted); font-size: 1.25rem; user-select: none; touch-action: none; }
+.config-row.is-dragging { opacity: .6; }
+.config-state { color: var(--muted); font-weight: 700; }
+.config-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+.config-actions .button { min-height: 48px; }
+.config-actions [hidden] { display: none; }
+.config-pills { margin: 0; }
+.config-history { margin-top: .5rem; }
+.config-history summary { min-height: 44px; box-sizing: border-box; padding: .6rem 0; cursor: pointer; color: var(--accent); font-weight: 600; }
+.config-history-table { border-collapse: collapse; min-width: 44rem; width: 100%; }
+.config-history-table th, .config-history-table td { padding: .4rem .6rem; border-bottom: 1px solid var(--line-soft); text-align: left; }
+@media (max-width: 47.99rem) {
+  .config-row-form, .config-order .config-row-form, #configuration-retired-severities .config-row-form { grid-template-columns: minmax(0, 1fr); }
+}
