@@ -2,7 +2,8 @@
 
 An Administrator sets the agency's default intervals (core) and, while the agency has Ambulance
 checks, that module's override or its return to the default. The commands in
-cya.core.expiry_warnings decide who may act; hiding a form is a convenience only.
+cya.core.expiry_warnings decide who may act; hiding a form is a convenience only. An empty
+Ambulance checks list with "use these days" turns that module's warnings off.
 """
 
 import logging
@@ -33,7 +34,7 @@ SCOPES = {"default": settings.DEFAULT, "vehicle_checks": settings.VEHICLE_CHECKS
 def _days(text):
     """Parse "90, 30 7" into whole days; None when it is not a list of whole numbers."""
     parts = [part for part in re.split(r"[,\s]+", text.strip()) if part]
-    if not all(part.isdigit() and len(part) <= 3 for part in parts):
+    if not all(re.fullmatch(r"[0-9]{1,3}", part) for part in parts):
         return None
     return [int(part) for part in parts]
 
@@ -80,9 +81,13 @@ def expiry_warning_settings(request):
     use_default = scope != settings.DEFAULT and request.POST.get("source") == "default"
     raw = request.POST.get("days", "")
     days = [] if use_default else _days(raw)
-    typed_key = "default_days" if scope == settings.DEFAULT else "ambulance_days"
+    typed = (
+        {"default_days": raw, "failed": "default"}
+        if scope == settings.DEFAULT
+        else {"ambulance_days": raw, "ambulance_uses_default": use_default, "failed": "ambulance"}
+    )
     if days is None:
-        return page(400, [INVALID], typed={typed_key: raw})
+        return page(400, [INVALID], typed=typed)
     try:
         settings.set_expiry_warnings(
             scope=scope,
@@ -92,7 +97,7 @@ def expiry_warning_settings(request):
         )
     except settings.ExpiryWarningError as error:
         message = "Those are already the settings." if error.code == "NO_CHANGE" else INVALID
-        return page(400, [message], typed={typed_key: raw})
+        return page(400, [message], typed=typed)
     except CommandDenied:
         return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
     except OperationConflict:

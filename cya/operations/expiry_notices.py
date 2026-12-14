@@ -14,8 +14,13 @@ Supervisors; Administrators can be switched on. The seal's items are not notifie
 the seal's marked date is the earliest of them, and Home lists each item.
 
 With not_before (when the agency subscribed to Ambulance checks again), an interval the seal
-entered before that day gets no notice: nothing for the time the module was off (TEN-7). Home
-still shows the warning.
+entered before that day gets no notice: nothing for the time the module was off (TEN-7). A seal
+enters an interval on the later of the interval's first day and the day it was made, so a seal
+made after the module came back gets every notice. Home still shows the warning.
+
+A cabinet seal's marked date includes its nested kit seals' (SEAL-8, CAB-6), so one expiring
+item inside a sealed kit in a sealed cabinet gives a notice for each seal: both seals need a
+reseal by that date.
 """
 
 import json
@@ -114,8 +119,12 @@ def _notify_one(organization_id, entry):
 
 
 def _entered_before(entry, not_before, zone):
-    """Whether the seal entered this interval before the station day of not_before."""
-    entered = entry["expires_on"] - timedelta(days=entry["interval"])
+    """Whether the seal entered this interval before the station day of not_before.
+
+    A seal entered the interval when both held: the interval had begun and the seal existed. A
+    seal made after the module came back therefore always gets its notices.
+    """
+    entered = max(entry["expires_on"] - timedelta(days=entry["interval"]), entry["sealed_on"])
     return entered < not_before.astimezone(zone).date()
 
 

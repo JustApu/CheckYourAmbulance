@@ -1,10 +1,14 @@
 """Ambulance expiration warnings (SPEC 18.0.0 AEX-1 to AEX-4, EXW-4, AC-54 (2)(3); issue #609)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from threading import Barrier
 
 from django.db import DatabaseError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 
 from cya.accounts.models import Organization
+from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied
 from cya.core.expiry_warnings import (
     DEFAULT,
@@ -107,7 +111,7 @@ class ExpirySettingTests(KitCase):
             with self.subTest(sql=sql), self.assertRaises(DatabaseError), transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute(sql, params)
-        for days in ("[7, 30]", "[0]", "[30, 30]", '["7"]'):
+        for days in ("[7, 30]", "[0]", "[30, 30]", '["7"]', "[7.5]", "[true]", "[366]", "{}"):
             with self.subTest(days=days), self.assertRaises(DatabaseError), transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -119,6 +123,42 @@ class ExpirySettingTests(KitCase):
                         [days, row.pk],
                     )
         self.assertEqual(ExpiryWarningSetting.objects.count(), 1)
+        with connection.cursor() as cursor:  # the same row shape with valid days is accepted
+            cursor.execute(
+                "INSERT INTO expiry_warning_setting (id, organization_id, scope, revision,"
+                " days, use_default, command_id, recorded_at, actor_user_id,"
+                " actor_roles_at_time) SELECT UUID(), organization_id, scope, 2, '[30]', 0,"
+                " command_id, recorded_at, actor_user_id, actor_roles_at_time"
+                " FROM expiry_warning_setting WHERE id=%s",
+                [row.pk],
+            )
+        self.assertEqual(ExpiryWarningSetting.objects.count(), 2)
+
+    def test_concurrent_changes_number_each_scope_consecutively(self):
+        meeting = Barrier(3)
+        calls = [
+            {"scope": DEFAULT, "days": [30]},
+            {"scope": DEFAULT, "days": [60, 7]},
+            {"scope": VEHICLE_CHECKS, "days": [14]},
+        ]
+        contexts = [self.context(self.admin) for _ in calls]
+
+        def run(index):
+            meeting.wait(timeout=10)
+            try:
+                return set_expiry_warnings(**calls[index], **contexts[index]).body["revision"]
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            revisions = list(pool.map(run, range(3)))
+        self.assertEqual(sorted(revisions[:2]), [1, 2])
+        self.assertEqual(revisions[2], 1)
+        self.assertEqual(
+            sorted(ExpiryWarningSetting.objects.values_list("scope", "revision")),
+            [(DEFAULT, 1), (DEFAULT, 2), (VEHICLE_CHECKS, 1)],
+        )
+        self.assertEqual(AuditEvent.objects.filter(action="EXPIRY_WARNING_SET").count(), 3)
 
 
 class SealedKitCase(KitCase):
@@ -249,12 +289,34 @@ class ExpiryWarningTests(SealedKitCase):
         self.assertNotIn(self.kit_item.label, str(payload))  # ids and dates only (NOT-4)
 
     def test_no_notice_for_an_interval_entered_while_the_module_was_off(self):
+        # The seal existed and was inside 30 days before the module came back on day 2.
+        self.set(scope=DEFAULT, days=[30])
+        report = notify_expiration_warnings(
+            str(self.org.pk), now=self.at(hours=6, days=1), not_before=self.at(hours=5, days=1)
+        )
+        self.assertEqual((report.notified, report.skipped), (0, 1))
+        self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
+
+    def test_a_seal_made_after_the_module_came_back_gets_its_notice(self):
+        # Sealed at 05:00 on day 1, after the module came back at 01:00: no time was missed.
         self.set(scope=DEFAULT, days=[30])
         report = notify_expiration_warnings(
             str(self.org.pk), now=self.at(hours=6), not_before=self.at(hours=1)
         )
-        self.assertEqual((report.notified, report.skipped), (0, 1))
-        self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
+        self.assertEqual((report.notified, report.skipped), (1, 0))
+
+    def test_the_reader_costs_the_same_whatever_the_fleet_size(self):
+        self.set(scope=DEFAULT, days=[30])
+
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                self.assertTrue(self.current())
+            return len(captured)
+
+        before = queries()
+        for n in range(5):
+            Vehicle.objects.create(organization=self.org, display_name=f"Synthetic extra {n}")
+        self.assertEqual(queries(), before)
 
     def test_home_lists_what_is_expiring_soon(self):
         self.set(scope=DEFAULT, days=[30])

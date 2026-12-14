@@ -2,7 +2,7 @@
 {% block content %}
 <p><a href="{% url 'administration' %}">Administration</a> · Expiration warnings</p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}<p role="status">{{ saved }}</p>{% endif %}
-{% if errors %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
+{% if errors %}<div class="banner banner-error" role="alert" id="expiry-errors"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
 <p>Expiration warnings show what is expiring soon, a set number of days before it expires. A warning never changes whether a seal, an item or a vehicle is ready: only the expiration itself does.</p>
 <h2 id="default-heading">Agency default</h2>
 <p>Used by every module that has no intervals of its own. With no intervals, nothing is warned.</p>
@@ -11,7 +11,7 @@
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="scope" value="default">
   <p><label for="default-days">Days before expiry (up to 5, separated by commas)</label><br>
-  <input id="default-days" name="days" type="text" inputmode="numeric" maxlength="40" value="{{ default_days }}" aria-describedby="default-days-hint" autocomplete="off"></p>
+  <input id="default-days" name="days" type="text" inputmode="numeric" maxlength="40" value="{{ default_days }}" aria-describedby="default-days-hint{% if failed == 'default' %} expiry-errors{% endif %}"{% if failed == 'default' %} aria-invalid="true"{% endif %} autocomplete="off"></p>
   <p id="default-days-hint" class="hint">For example 90, 30, 7. Leave it empty for no default warnings.</p>
   <p><button type="submit" class="button primary">Save default</button></p>
 </form>
@@ -29,7 +29,8 @@
     <p><input id="ambulance-source-own" name="source" type="radio" value="own"{% if not ambulance_uses_default %} checked{% endif %}>
     <label for="ambulance-source-own">Use these days instead</label></p>
     <p><label for="ambulance-days">Days before expiry (up to 5, separated by commas)</label><br>
-    <input id="ambulance-days" name="days" type="text" inputmode="numeric" maxlength="40" value="{{ ambulance_days }}" autocomplete="off"></p>
+    <input id="ambulance-days" name="days" type="text" inputmode="numeric" maxlength="40" value="{{ ambulance_days }}" aria-describedby="ambulance-days-hint{% if failed == 'ambulance' %} expiry-errors{% endif %}"{% if failed == 'ambulance' %} aria-invalid="true"{% endif %} autocomplete="off"></p>
+    <p id="ambulance-days-hint" class="hint">Used only with "Use these days instead". For example 14. Left empty, Ambulance checks shows no warnings.</p>
   </fieldset>
   <p><button type="submit" class="button primary">Save Ambulance checks</button></p>
 </form>

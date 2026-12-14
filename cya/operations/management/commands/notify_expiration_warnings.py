@@ -15,11 +15,16 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         for org in Organization.objects.filter(active=True).order_by("id"):
-            report = notify_expiration_warnings(
-                str(org.pk),
-                limit=options["limit"],
-                not_before=current_resumed_at(VEHICLE_CHECKS),
-            )
+            try:
+                report = notify_expiration_warnings(
+                    str(org.pk),
+                    limit=options["limit"],
+                    not_before=current_resumed_at(VEHICLE_CHECKS),
+                )
+            except ValueError:
+                # An organization beyond the reader's bounds never stops the others.
+                self.stderr.write(f"{org.pk}: expiration warnings unavailable")
+                continue
             self.stdout.write(
                 f"{org.pk}: notified={report.notified} already={report.already} "
                 f"skipped={report.skipped} errors={report.errors}"

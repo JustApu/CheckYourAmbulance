@@ -13,8 +13,10 @@ from cya.seals.scope import ScopeItem
 class SealReaderTests(SimpleTestCase):
     def test_subjects_show_expiry_and_latest_tip(self):
         now = datetime(2026, 11, 14, tzinfo=UTC)
-        vehicle = SimpleNamespace(organization=SimpleNamespace(station_zone="UTC"))
-        kit = SimpleNamespace(pk="kit", label="Sample kit", compartment_id=None)
+        vehicle = SimpleNamespace(pk="vehicle", organization=SimpleNamespace(station_zone="UTC"))
+        kit = SimpleNamespace(
+            pk="kit", vehicle_id="vehicle", label="Sample kit", compartment_id=None
+        )
         event = SimpleNamespace(
             pk="event",
             kit_id="kit",

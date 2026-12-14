@@ -53,7 +53,7 @@ class ExpiryWarningPageTests(CrewUiCase):
         )
 
     def test_invalid_input_is_refused_and_kept_in_the_form(self):
-        for days in ("thirty", "0", "400", "7, 7", "1,2,3,4,5,6", "-7"):
+        for days in ("thirty", "0", "400", "7, 7", "1,2,3,4,5,6", "-7", "\u00b2", "7.5"):
             with self.subTest(days=days):
                 response = self.post(scope="default", days=days)
                 self.assertContains(response, "Nothing was changed.", status_code=400)

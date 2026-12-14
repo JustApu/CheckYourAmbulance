@@ -9,6 +9,8 @@ never set a default has no intervals, so nothing is classified until an Administ
 Only an Administrator changes them (§3.3): the default under the core notifications action, the
 override under the Ambulance checks thresholds action, which the module gate refuses while the
 agency does not have Ambulance checks. The organization row lock serializes revision numbers.
+The authorizer comes from cya.kits.definitions (a lazy import), as other core Administration
+commands' do (cya.accounts.administration).
 """
 
 from cya.accounts.fields import new_id
