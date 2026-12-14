@@ -84,7 +84,8 @@ class Element {
   querySelectorAll(selector) { return this.descendants().filter((node) => node.matches(selector)); }
 }
 
-function text(node) { return node.textContent; }
+// Names as a screen reader speaks them: a no-break space reads as a space.
+function text(node) { return node.textContent.replace(/\u00a0/g, " "); }
 function byKind(root, kind) { return [root, ...root.descendants()].find((node) => node.dataset.kind === kind); }
 function buttonNamed(root, label) { return root.descendants().find((node) => node.tagName === "BUTTON" && text(node).startsWith(label)); }
 
@@ -215,7 +216,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(historyRows.length, 2);
   assert.deepEqual(historyRows.map((row) => row.children[0].textContent), ["2", "1"]);
   assert.match(text(historyRows[0]), /Active, Vehicle-related.*Synthetic Admin.*ADMINISTRATOR.*operation-2/);
-  assert.equal(buttonNamed(categoryForm, "Save").textContent, "Save Equipment");
+  assert.equal(text(buttonNamed(categoryForm, "Save")), "Save Equipment");
 
   // Severity levels: active levels least to most severe, retired levels apart, Move buttons at the
   // ends disabled, and the add form offers the next free rank.
@@ -228,12 +229,12 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   const moves = (code) => severities.children.find((li) => li.dataset.code === code).moveButtons;
   assert.equal(moves("LOW").up.disabled, true);
   assert.equal(moves("HIGH").down.disabled, true);
-  assert.equal(moves("MEDIUM").up.textContent, "Move up Medium");
+  assert.equal(text(moves("MEDIUM").up), "Move up Medium");
   assert.equal(nodes["new-severity-rank"].value, "4");
   assert.equal(nodes["configuration-order-state"].hidden, true);
 
-  // Issue #553: the space before a visually hidden name part is its own text node. Inside the
-  // white-space: nowrap span a leading space is dropped, and NVDA read "Move upMedium".
+  // Issue #553: a visually hidden name part starts with a no-break space inside its span. NVDA read
+  // "Move upMedium" with an ordinary space inside the span and with one as a separate text node.
   {
     const named = [...severities.descendants(), ...categoryForm.descendants(), ...nodes["configuration-categories"].descendants()]
       .filter((node) => node.tagName === "BUTTON" || node.tagName === "SUMMARY");
@@ -241,9 +242,9 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
       .map((child) => [node, child]));
     assert.ok(hiddenParts.length >= 6, "expected hidden name parts on Save, Move and History");
     hiddenParts.forEach(([node, span]) => {
-      assert.doesNotMatch(span.textContent, /^\s/, "hidden part starts with a space: " + node.textContent);
-      const before = node.children[node.children.indexOf(span) - 1];
-      assert.ok(before && before.tagName === "#TEXT" && before.textContent === " ", "no separate space before: " + node.textContent);
+      assert.match(span.textContent, /^\u00a0\S/, "hidden part must start with one no-break space: " + node.textContent);
+      assert.ok(!node.children.some((child) => child.tagName === "#TEXT" && /^\s*$/.test(child.textContent)),
+        "no whitespace-only text node: " + node.textContent);
     });
   }
 

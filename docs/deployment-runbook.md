@@ -2839,6 +2839,18 @@ synthetic data and release `036d45c`. The installed files are in
    mode 0600) containing only
    `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`; the
    rclone config itself is root-owned, mode 0600, and has the archive delete permission.
+   Before proceeding, verify as root that the file exists with its required owner and mode, then
+   check as `cya` that it can traverse to and see the file but cannot read it:
+
+   ```sh
+   test -f /etc/check-your-ambulance/photos/archive-delete.conf && \
+     test "$(stat -c '%U:%G:%a' /etc/check-your-ambulance/photos/archive-delete.conf)" = root:root:600 && \
+     setpriv --reuid=cya --regid=cya --init-groups -- \
+       test -e /etc/check-your-ambulance/photos/archive-delete.conf && \
+     ! setpriv --reuid=cya --regid=cya --init-groups -- \
+       test -r /etc/check-your-ambulance/photos/archive-delete.conf && \
+     echo "cya can see but cannot read archive-delete.conf"
+   ```
 
    Use the runtime role to obtain pending purge IDs. This command prints every pending ID and
    exits nonzero when any is older than 15 minutes; the five-minute report timer is included

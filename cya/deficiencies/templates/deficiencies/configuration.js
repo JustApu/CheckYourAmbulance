@@ -89,12 +89,13 @@
     return element("span", "visually-hidden", text);
   }
 
-  // Adds a visually hidden part to a control's name. The separating space is its own text node:
-  // inside the white-space: nowrap span a leading space is dropped from the accessible name, and
-  // NVDA read "Move upMedium" (owner NVDA check, issue #553).
+  // Adds a visually hidden part to a control's name, separated by a no-break space (U+00A0) inside
+  // the span. Chrome builds the name from laid-out text and drops an ordinary space on either side
+  // of the absolutely positioned span: NVDA read "Move upMedium" both with the space inside the span
+  // and with it as a separate text node. A no-break space is never collapsed; NVDA read "Move up
+  // Medium" (owner NVDA checks on the test host, issue #553).
   function appendHiddenName(parent, text) {
-    parent.appendChild(document.createTextNode(" "));
-    parent.appendChild(hiddenText(text));
+    parent.appendChild(hiddenText("\u00a0" + text));
   }
 
   function uniqueId(name) {
