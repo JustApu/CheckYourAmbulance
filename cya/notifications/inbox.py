@@ -78,13 +78,10 @@ def policies(organization_id):
     """Mandatory event/channel policy for the organization (administrator view)."""
     from cya.routing.modules import notification_events
 
-    rows = (
-        NotificationPolicy.objects.filter(
-            organization_id=organization_id,
-            event_type__in=notification_events(organization_id),
-        )
-        .order_by("event_type", "channel")[:MAX_LIMIT]
-    )
+    rows = NotificationPolicy.objects.filter(
+        organization_id=organization_id,
+        event_type__in=notification_events(organization_id),
+    ).order_by("event_type", "channel")[:MAX_LIMIT]
     return [
         {"event_type": row.event_type, "channel": row.channel, "mandatory": row.mandatory}
         for row in rows
