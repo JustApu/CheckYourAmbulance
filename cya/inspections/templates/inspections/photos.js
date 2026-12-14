@@ -34,6 +34,9 @@
   const csrfInput = form ? form.querySelector("[name=csrfmiddlewaretoken]") : null;
   const csrf = csrfInput ? csrfInput.value : "";
   let limits = null;
+  // True while a batch is uploading: a second Add (a double press, Enter twice) is ignored, so it
+  // cannot start another batch with new operation ids for the same chosen files.
+  let adding = false;
   // Removed records come 50 a page, newest first (removed_next_cursor). Older pages load on request.
   let removedCursor = null;
   let removedShown = 0;
@@ -380,6 +383,7 @@
 
   async function addChosen(event) {
     event.preventDefault();
+    if (adding) { return; }
     hideError();
     const files = Array.prototype.slice.call(fileInput.files || []);
     if (files.length === 0) {
@@ -389,6 +393,18 @@
       return;
     }
     fileInput.removeAttribute("aria-invalid");
+    adding = true;
+    const submitButton = $("photos-submit");
+    if (submitButton) { submitButton.disabled = true; }
+    try {
+      await addBatch(files);
+    } finally {
+      adding = false;
+      if (submitButton) { submitButton.disabled = false; }
+    }
+  }
+
+  async function addBatch(files) {
     clear(uploads);
     let added = 0, refused = 0, unconfirmed = 0;
     for (let index = 0; index < files.length; index += 1) {

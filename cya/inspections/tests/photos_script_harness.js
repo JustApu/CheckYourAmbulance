@@ -64,7 +64,7 @@ function page({deficiencyId = "def-1", closed = false} = {}) {
   const ids = ["photos-title", "photos-status", "photos-error", "photos-withheld", "photos-unavailable",
     "photos-add", "photos-limits", "photos-form", "photos-file", "photos-uploads", "photos-list",
     "photos-removed", "photos-removed-count", "photos-removed-list", "photos-removed-more",
-    "photos-removed-more-status"];
+    "photos-removed-more-status", "photos-submit"];
   const nodes = Object.fromEntries(ids.map((id) => [id, new Element("div", id, doc)]));
   nodes["photos-add"].hidden = true;
   nodes["photos-removed"].hidden = true;
@@ -350,6 +350,26 @@ const listing = (photos, removed = [], extra = {}) => ({status: 200, body: {stat
     assert.equal(more.hidden, true);
     assert.equal(p.nodes["photos-removed-more-status"].textContent, "Showing removed photos 3 to 3.");
     assert.equal(p.doc.activeElement, p.nodes["photos-removed-more-status"]);
+  }
+  // 10. A second Add while a batch is uploading is ignored: one POST per chosen file, and the
+  //     button is disabled until the batch ends (Codex, #533 comment 7683900778).
+  {
+    const p = page();
+    p.fetchQueue.push(listing([]));
+    start(p); await settle();
+    p.nodes["photos-file"].files = [{name: "a.jpg", size: 1000}];
+    p.nodes["photos-file"].value = "C:\\fakepath\\a.jpg";
+    p.xhrQueue.push({status: 201, body: {status: "COMMITTED", photo: photo(1)}});
+    p.fetchQueue.push(listing([photo(1)]));
+    const form = p.nodes["photos-form"];
+    const first = form.fire("submit");
+    assert.equal(p.nodes["photos-submit"].disabled, true);
+    const second = form.fire("submit");
+    await Promise.all([first, second]); await settle();
+    assert.equal(p.xhrs.length, 1);
+    assert.equal(p.fetches.length, 2);
+    assert.equal(p.nodes["photos-submit"].disabled, false);
+    assert.equal(p.nodes["photos-status"].textContent, "1 photo added. 1 photo.");
   }
   console.log("deficiency photos panel harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
