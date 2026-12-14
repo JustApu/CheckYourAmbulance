@@ -4,11 +4,19 @@
   <dt>Received</dt><dd>{{ received_at }}</dd>
   <dt>State</dt><dd>{{ state }}</dd>
   <dt>Classification</dt><dd>{{ classification }}</dd>
+  <dt>Source</dt><dd>{{ source }}</dd>
+  {% if suggestion %}<dt>Suggested by the sender</dt><dd>{{ suggestion }} <span class="muted">(a hint; it does not classify the ticket)</span></dd>{% endif %}
   {% if removed %}
     <dt>Content</dt><dd>Removed {{ removed_at }} ({{ removed_how }})</dd>
   {% else %}
     <dt>Name</dt><dd>{{ ticket.sender_name }}</dd>
     <dt>Email</dt><dd>{{ ticket.sender_email }}</dd>
+    {% if ticket.source == "APP" %}
+      <dt>Agency</dt><dd>{{ ticket.agency_name }} <span class="muted">({{ ticket.agency_id }})</span></dd>
+      <dt>User id</dt><dd>{{ ticket.sender_user_id }}</dd>
+      <dt>Roles when sending</dt><dd>{{ roles|default:"None" }}</dd>
+      <dt>Subject</dt><dd>{{ ticket.subject }}</dd>
+    {% endif %}
   {% endif %}
 </dl>
 {% if not removed %}

@@ -109,8 +109,8 @@ RETENTION_SAVED = {
 # The intake ------------------------------------------------------------------------------------
 
 
-def _intake_answer(status, code):
-    response = JsonResponse({"status": code}, status=status)
+def _intake_answer(status, code, **extra):
+    response = JsonResponse({"status": code, **extra}, status=status)
     response["Cache-Control"] = "no-store"
     return response
 
@@ -131,7 +131,9 @@ def _key_matches(request):
 @never_cache
 def contact_intake(request):
     """Store one contact-form message as a ticket (TEN-16). JSON body: message_id (a UUID the
-    handler made), name, email and message, and no other field.
+    handler made), name, email and message, and no other field; the app's contact form (SPEC
+    15.7.0) also sends source "app", agency_id, agency_name, user_id, user_roles, subject and
+    suggested_category, and its answer adds the ticket's reference and whether it was new.
 
     Answers 200 {"status": "accepted"} both for a new message and for a repeated message id, which
     stores nothing new; 400 with a fixed code for a malformed message; 401 without the key (also
@@ -180,10 +182,16 @@ def contact_intake(request):
     except tickets.IntakeRefused as exc:
         return _intake_answer(400, exc.args[0])
     try:
-        tickets.store_message(fields)
+        stored = tickets.store_message(fields)
     except DatabaseError as exc:
         _log_failure("contact intake unavailable", exc, new_id())
         return _intake_answer(503, "unavailable")
+    if fields.get("source") == ContactTicket.APP:
+        # The app sends its sender one received email, only for a newly stored message
+        # (SPEC 15.7.0); the website's answer is unchanged.
+        return _intake_answer(
+            200, "accepted", reference=tickets.reference(stored.ticket_id), created=stored.created
+        )
     return _intake_answer(200, "accepted")
 
 
@@ -248,15 +256,29 @@ HISTORY_OUTCOMES = {
 }
 
 
+SOURCE_LABELS = dict(ContactTicket.SOURCES)
+ROLE_LABELS = {
+    "CREW": "Crew",
+    "EMT": "EMT",
+    "SUPERVISOR": "Supervisor",
+    "SUPPLY_OFFICER": "Supply Officer",
+    "VEHICLE_OFFICER": "Vehicle Officer",
+    "ADMINISTRATOR": "Administrator",
+}
+SUGGESTION_LABELS = dict(ContactTicket.SUGGESTIONS)
+
+
 def _row(ticket):
     return {
         "id": str(ticket["id"]),
         "received_at": _utc(ticket["received_at"]),
         "state": STATE_LABELS.get(ticket["state"], ticket["state"]),
         "classification": CLASSIFICATION_LABELS.get(ticket["classification"], "Unclassified"),
-        "first_line": tickets.first_line(ticket["head"])
+        "first_line": (ticket["subject"] or tickets.first_line(ticket["head"]))
         if ticket["content_removed_at"] is None
         else "(content removed)",
+        "source": SOURCE_LABELS.get(ticket["source"], ticket["source"]),
+        "suggestion": SUGGESTION_LABELS.get(ticket["suggested_category"], ""),
     }
 
 
@@ -284,9 +306,17 @@ def _list_page(request):
     listed = list(
         found.order_by("-received_at", "-id")
         .annotate(head=Substr("message", 1, LIST_MESSAGE_HEAD))
-        .values("id", "received_at", "state", "classification", "head", "content_removed_at")[
-            : LIST_LIMIT + 1
-        ]
+        .values(
+            "id",
+            "received_at",
+            "state",
+            "classification",
+            "head",
+            "content_removed_at",
+            "source",
+            "subject",
+            "suggested_category",
+        )[: LIST_LIMIT + 1]
     )
     more = len(listed) > LIST_LIMIT
     listed = listed[:LIST_LIMIT]
@@ -382,6 +412,11 @@ def _render_ticket(request, ticket_id, *, error="", status=200, form=None):
             "state": STATE_LABELS.get(ticket.state, ticket.state),
             "classification": CLASSIFICATION_LABELS.get(ticket.classification, "Unclassified"),
             "classifications": ContactTicket.CLASSIFICATIONS,
+            "source": SOURCE_LABELS.get(ticket.source, ticket.source),
+            "suggestion": SUGGESTION_LABELS.get(ticket.suggested_category, ""),
+            "roles": ", ".join(
+                ROLE_LABELS.get(code, code) for code in ticket.sender_roles.split(",") if code
+            ),
             "removed": ticket.content_removed_at is not None,
             "removed_at": _utc(ticket.content_removed_at),
             "removed_how": dict(ContactTicket.REMOVALS).get(ticket.content_removed_by, ""),

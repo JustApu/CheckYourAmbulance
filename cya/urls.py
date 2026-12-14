@@ -9,6 +9,7 @@ from cya.attention import readiness_views
 from cya.authorization import views as authorization
 from cya.checks import api as check_api
 from cya.conditions import api as condition_api
+from cya.contact import views as contact_views
 from cya.deficiencies import api as deficiency_api
 from cya.deficiencies import configuration_api as deficiency_configuration_api
 from cya.deficiencies import configuration_views as deficiency_configuration_views
@@ -622,6 +623,7 @@ urlpatterns = [
     path("system-admin/", include("cya.routing.admin_urls")),
     # SPEC 12.1.0 TEN-16 (issue #425): the website's contact handler posts each message here.
     path("intake/contact/", tickets_views.contact_intake, name="contact-intake"),
+    path("contact/", contact_views.contact, name="contact"),
     path("api/v1/notifications", notifications_api.notifications, name="api-notifications"),
     path(
         "api/v1/notifications/<str:notification_id>/reads",

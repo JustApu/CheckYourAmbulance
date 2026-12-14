@@ -145,6 +145,18 @@ def app_navigation(user, path):
                 "current": _owns(("/administration/",), path),
             }
         )
+    # Issue #539 (TEN-16): every signed-in role can write to CheckYour. During view-as access the
+    # page still opens, but sending is refused there.
+    more.append(
+        {
+            "key": "contact",
+            "label": "Contact CheckYour",
+            "shortcut": None,
+            "icon": "contact",
+            "url": reverse("contact"),
+            "current": _owns(("/contact/",), path),
+        }
+    )
     return {
         "tabs": [
             {

@@ -567,6 +567,7 @@ class TroubleshootRequest(AppendOnlyRow):
 CONTACT_NAME_MAX = 200
 CONTACT_EMAIL_MAX = 254
 CONTACT_TEXT_MAX = 10000
+CONTACT_SUBJECT_MAX = 200
 # Every classification's retention period starts at three years (owner, 2026-12-05).
 CONTACT_RETENTION_DEFAULT_MONTHS = 36
 CONTACT_RETENTION_MAX_MONTHS = 1200
@@ -594,6 +595,20 @@ class ContactTicket(models.Model):
     ]
     DELETED, RETENTION = "DELETED", "RETENTION"
     REMOVALS = [(DELETED, "Deleted"), (RETENTION, "Retention period ended")]
+    WEBSITE, APP = "WEBSITE", "APP"
+    SOURCES = [(WEBSITE, "Website"), (APP, "App")]
+    # The in-app form's suggested categories (SPEC 15.7.0); a hint, never the classification.
+    # The same keys as cya.contact.categories.SUGGESTED_CATEGORIES (a test keeps them equal).
+    SUGGESTIONS = [
+        ("HELP", "Help using the app"),
+        ("BROKEN", "Something is not working"),
+        ("QUESTION", "Question"),
+        ("FEATURE", "Feature request"),
+        ("ACCESS", "Account or sign-in access"),
+        ("PRIVACY", "Privacy or data request"),
+        ("BILLING", "Billing or subscription"),
+        ("OTHER", "Other"),
+    ]
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     message_id = IdentityIDField(unique=True)
@@ -608,6 +623,18 @@ class ContactTicket(models.Model):
     last_event_at = models.DateTimeField()
     content_removed_at = models.DateTimeField(null=True, blank=True)
     content_removed_by = models.CharField(max_length=9, choices=REMOVALS, blank=True, default="")
+    # The in-app contact form (SPEC 15.7.0 TEN-16, issue #539). A website message has source
+    # WEBSITE and none of the rest. For an APP message the agency, the sender's user id and roles
+    # and the subject are sender details: removing content empties them (routing_contact_removed).
+    # Emptied with the content: what remains after removal is only the record-keeping that
+    # TEN-16 lists, so neither the source nor the sender's suggestion survives it.
+    source = models.CharField(max_length=7, choices=SOURCES, blank=True, default=WEBSITE)
+    agency_id = models.CharField(max_length=36, blank=True, default="")
+    agency_name = models.CharField(max_length=200, blank=True, default="")
+    sender_user_id = models.CharField(max_length=36, blank=True, default="")
+    sender_roles = models.CharField(max_length=200, blank=True, default="")
+    subject = models.CharField(max_length=CONTACT_SUBJECT_MAX, blank=True, default="")
+    suggested_category = models.CharField(max_length=8, choices=SUGGESTIONS, blank=True, default="")
 
     class Meta:
         db_table = "routing_contact_ticket"
@@ -647,9 +674,53 @@ class ContactTicket(models.Model):
                         sender_name="",
                         sender_email="",
                         message="",
+                        agency_id="",
+                        agency_name="",
+                        sender_user_id="",
+                        sender_roles="",
+                        subject="",
+                        source="",
+                        suggested_category="",
                     )
                 ),
                 name="routing_contact_removed",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source__in=["WEBSITE", "APP", ""]), name="routing_contact_source"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    suggested_category__in=[
+                        "",
+                        "HELP",
+                        "BROKEN",
+                        "QUESTION",
+                        "FEATURE",
+                        "ACCESS",
+                        "PRIVACY",
+                        "BILLING",
+                        "OTHER",
+                    ]
+                ),
+                name="routing_contact_suggestion",
+            ),
+            # A website message carries none of the in-app fields; an in-app one names a
+            # suggestion; a removed ticket has no source left (routing_contact_removed).
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        source="WEBSITE",
+                        agency_id="",
+                        agency_name="",
+                        sender_user_id="",
+                        sender_roles="",
+                        subject="",
+                        suggested_category="",
+                    )
+                    | (models.Q(source="APP") & ~models.Q(suggested_category=""))
+                    | models.Q(source="", content_removed_at__isnull=False)
+                ),
+                name="routing_contact_app_fields",
             ),
         ]
 
