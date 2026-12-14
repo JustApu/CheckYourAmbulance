@@ -46,6 +46,11 @@ class TwoAgencies:
 
     def add_other_agency(self):
         self.other_org, self.other_user = other_agency()
+        from cya.routing.modules import VEHICLE_CHECKS, test_agency_modules
+
+        self.enterContext(
+            test_agency_modules({VEHICLE_CHECKS}, agency_id=str(self.other_org.pk))
+        )
         self.other_before = organization_rows(self.other_org.pk)
 
     def assert_every_notice_stays_in_its_organization(self):

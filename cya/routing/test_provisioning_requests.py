@@ -67,7 +67,7 @@ class RequestCase(RoutingAuditCleanup, TransactionTestCase):
 class SubmitTests(RequestCase):
     def test_inventory_only_agency_can_be_queued(self):
         row = self.submit(modules=("inventory",))
-        self.assertEqual(row.modules, ("inventory",))
+        self.assertEqual(row.modules, "inventory")
         self.assertEqual(row.state, ProvisioningRequest.QUEUED)
 
     def test_an_accepted_request_is_queued_with_a_fixed_agency_id_and_audited(self):
