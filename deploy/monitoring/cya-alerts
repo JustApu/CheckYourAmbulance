@@ -274,14 +274,25 @@ def journal_success(unit, since, run=subprocess.run):
     return None
 
 
-def job_conditions(config, at, show=unit_property, last_success=journal_success):
+def job_conditions(
+    config, at, show=unit_property, last_success=journal_success, prior_state=None
+):
+    prior_state = prior_state or {}
     found = {}
     for unit in config["jobs"]:
-        props = show(unit, ["LoadState", "Result"])
+        props = show(unit, ["LoadState", "Result", "ActiveState"])
         if props.get("LoadState") != "loaded":
             continue
+        key = f"job:{unit}"
+        if props.get("ActiveState") in {"activating", "deactivating"}:
+            # systemd resets Result when a run starts. An unfinished run cannot clear an alert
+            # raised by the preceding completed run, but a healthy first run stays quiet.
+            previous = prior_state.get(key)
+            if isinstance(previous, dict) and isinstance(previous.get("title"), str):
+                found[key] = previous["title"]
+            continue
         if props.get("Result", "success") != "success":
-            found[f"job:{unit}"] = f"The recurring job {unit} failed on its last run"
+            found[key] = f"The recurring job {unit} failed on its last run"
     for unit, limit in config["stale_after"].items():
         props = show(unit, ["LoadState", "Result", "ExecMainExitTimestamp"])
         if props.get("LoadState") != "loaded":
@@ -380,12 +391,12 @@ def tzdata_conditions(config, at):
     return {}
 
 
-def server_conditions(config, at):
+def server_conditions(config, at, prior_state=None):
     found = {}
+    for check in (certificate_conditions, disk_conditions):
+        found.update(check(config, at))
+    found.update(job_conditions(config, at, prior_state=prior_state))
     for check in (
-        certificate_conditions,
-        disk_conditions,
-        job_conditions,
         relay_copy_conditions,
         database_conditions,
         error_conditions,
@@ -511,9 +522,9 @@ def reconcile(state, current, at, notify):
     return new
 
 
-def run(config, current, at, *, sender=send, keep=None):
+def run(config, current, at, *, sender=send, keep=None, prior_state=None):
     """Reconcile `current` with the state file and send what is due. Returns the exit code."""
-    state = read_state(config["state_file"])
+    state = read_state(config["state_file"]) if prior_state is None else prior_state
     kept = {k: v for k, v in state.items() if keep and keep(k)}
     managed = {k: v for k, v in state.items() if k not in kept}
     try:
@@ -566,8 +577,15 @@ def main(argv=None):
     config = load_config(args.config)
     at = now()
     if args.command == "check":
-        current = server_conditions(config, at)
-        return run(config, current, at, keep=lambda k: k.startswith("unreachable:"))
+        prior_state = read_state(config["state_file"])
+        current = server_conditions(config, at, prior_state=prior_state)
+        return run(
+            config,
+            current,
+            at,
+            keep=lambda k: k.startswith("unreachable:"),
+            prior_state=prior_state,
+        )
     if args.command == "probe":
         if not args.url or not args.url.startswith("https://"):
             parser.error("probe needs an https:// URL")

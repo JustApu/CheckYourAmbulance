@@ -204,6 +204,51 @@ class ConditionTests(AlertsCase):
             set(found), {"job:cya-obligations.service", "stale:cya-backup-full-all.service"}
         )
 
+    def test_healthy_running_job_does_not_create_an_alert(self):
+        unit = "cya-photo-restore.service"
+        config = {**self.config, "jobs": [unit], "stale_after": {}}
+
+        def show(_unit, _names):
+            return {"LoadState": "loaded", "Result": "success", "ActiveState": "activating"}
+
+        self.assertEqual(alerts.job_conditions(config, 1000.0, show=show), {})
+
+    def test_failed_job_alert_survives_a_midrun_check_and_clears_after_success(self):
+        unit = "cya-photo-restore.service"
+        key = f"job:{unit}"
+        title = f"The recurring job {unit} failed on its last run"
+        config = {**self.config, "jobs": [unit], "stale_after": {}}
+        observed = {"LoadState": "loaded", "Result": "exit-code", "ActiveState": "inactive"}
+
+        def show(_unit, _names):
+            return observed
+
+        failed = alerts.job_conditions(config, 1000.0, show=show)
+        self.assertEqual(failed, {key: title})
+        self.assertEqual(alerts.run(config, failed, 1000.0, sender=self.sender, prior_state={}), 0)
+        self.assertEqual(len(self.sent), 1)
+        prior_state = alerts.read_state(config["state_file"])
+
+        for active_state in ("activating", "deactivating"):
+            observed.update(Result="success", ActiveState=active_state)
+            current = alerts.job_conditions(config, 1010.0, show=show, prior_state=prior_state)
+            self.assertEqual(current, {key: title})
+            self.assertEqual(
+                alerts.run(config, current, 1010.0, sender=self.sender, prior_state=prior_state), 0
+            )
+            self.assertEqual(len(self.sent), 1)
+            prior_state = alerts.read_state(config["state_file"])
+
+        observed.update(Result="success", ActiveState="inactive")
+        current = alerts.job_conditions(config, 1020.0, show=show, prior_state=prior_state)
+        self.assertEqual(current, {})
+        self.assertEqual(
+            alerts.run(config, current, 1020.0, sender=self.sender, prior_state=prior_state), 0
+        )
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("CLEARED", self.sent[1][0])
+        self.assertEqual(alerts.read_state(config["state_file"]), {})
+
     def test_log_shipping_is_stale_after_ten_minutes(self):
         # Owner decision 2026-12-03: shipping runs every 5 minutes and DEP-6 sets a 15-minute
         # RPO, so a shipping run older than 10 minutes alerts.
