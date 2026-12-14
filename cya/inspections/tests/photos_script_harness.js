@@ -63,10 +63,12 @@ function page({deficiencyId = "def-1", closed = false} = {}) {
   const doc = {activeElement: null};
   const ids = ["photos-title", "photos-status", "photos-error", "photos-withheld", "photos-unavailable",
     "photos-add", "photos-limits", "photos-form", "photos-file", "photos-uploads", "photos-list",
-    "photos-removed", "photos-removed-count", "photos-removed-list"];
+    "photos-removed", "photos-removed-count", "photos-removed-list", "photos-removed-more",
+    "photos-removed-more-status"];
   const nodes = Object.fromEntries(ids.map((id) => [id, new Element("div", id, doc)]));
   nodes["photos-add"].hidden = true;
   nodes["photos-removed"].hidden = true;
+  nodes["photos-removed-more"].hidden = true;
   const csrf = new Element("input", "", doc); csrf.name = "csrfmiddlewaretoken"; csrf.value = "synthetic-csrf";
   nodes["photos-form"].appendChild(csrf);
   nodes["photos-file"].files = [];
@@ -319,6 +321,35 @@ const listing = (photos, removed = [], extra = {}) => ({status: 200, body: {stat
     const bad = page({deficiencyId: ".."});
     assert.throws(() => start(bad), /INVALID_LINK/);
     assert.equal(bad.fetches.length, 0);
+  }
+  // 9. Removed records page 50 at a time: the count is the total, and older pages load on request.
+  {
+    const p = page();
+    const gone = (n) => photo(n, {state: "REMOVED", image_url: null,
+      removal: {at_display: "12 Dec 2026 10:00", by: {display_name: "Synthetic Supervisor"}, reason: "Blurred"}});
+    p.fetchQueue.push(listing([], [gone(60), gone(59)],
+      {body: {removed_total: 3, removed_has_more: true, removed_next_cursor: 59}}));
+    start(p); await settle();
+    assert.equal(p.nodes["photos-removed-count"].textContent, "3");
+    assert.equal(p.nodes["photos-removed"].hidden, false);
+    const more = p.nodes["photos-removed-more"];
+    assert.equal(more.hidden, false);
+    // A failed page keeps the button and says so.
+    p.fetchQueue.push({network: true});
+    more.focus(); await more.fire("click"); await settle();
+    assert.equal(p.fetches[1].url, "/api/v1/deficiencies/def-1/photos?removed_before=59");
+    assert.equal(p.nodes["photos-removed-more-status"].textContent, "Older removed photos couldn't be loaded. Try again.");
+    assert.equal(more.hidden, false);
+    assert.equal(p.nodes["photos-removed-list"].children.length, 2);
+    // The last page appends, numbering on, hides the button and keeps focus in the panel.
+    p.fetchQueue.push({status: 200, body: {status: "OK", limits: limits(), photos: [], removed: [gone(12)],
+      removed_total: 3, removed_has_more: false, removed_next_cursor: null}});
+    await more.fire("click"); await settle();
+    assert.equal(p.fetches[2].url, "/api/v1/deficiencies/def-1/photos?removed_before=59");
+    assert.equal(p.nodes["photos-removed-list"].children.length, 3);
+    assert.equal(more.hidden, true);
+    assert.equal(p.nodes["photos-removed-more-status"].textContent, "Showing removed photos 3 to 3.");
+    assert.equal(p.doc.activeElement, p.nodes["photos-removed-more-status"]);
   }
   console.log("deficiency photos panel harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

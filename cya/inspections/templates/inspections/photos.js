@@ -29,9 +29,14 @@
   const removed = $("photos-removed");
   const removedCount = $("photos-removed-count");
   const removedList = $("photos-removed-list");
+  const removedMore = $("photos-removed-more");
+  const removedMoreStatus = $("photos-removed-more-status");
   const csrfInput = form ? form.querySelector("[name=csrfmiddlewaretoken]") : null;
   const csrf = csrfInput ? csrfInput.value : "";
   let limits = null;
+  // Removed records come 50 a page, newest first (removed_next_cursor). Older pages load on request.
+  let removedCursor = null;
+  let removedShown = 0;
 
   const MESSAGES = {
     PHOTO_TOO_LARGE: "This file is larger than the limit.",
@@ -217,8 +222,12 @@
     clear(removedList);
     const gone = body.removed || [];
     gone.forEach((photo, index) => removedList.appendChild(removedItem(photo, index + 1)));
-    removedCount.textContent = String(gone.length);
-    removed.hidden = gone.length === 0;
+    removedShown = gone.length;
+    const removedTotal = typeof body.removed_total === "number" ? body.removed_total : gone.length;
+    removedCount.textContent = String(removedTotal);
+    removed.hidden = removedTotal === 0;
+    setRemovedCursor(body);
+    if (removedMoreStatus) { removedMoreStatus.textContent = ""; }
     const canAdd = Boolean(limits && limits.can_add) && !imagesWithheld;
     addArea.hidden = !canAdd;
     if (limits) {
@@ -237,6 +246,36 @@
       unavailable.hidden = false;
     }
   }
+
+  function setRemovedCursor(body) {
+    removedCursor = body.removed_has_more && body.removed_next_cursor != null ? body.removed_next_cursor : null;
+    if (removedMore) { removedMore.hidden = removedCursor === null; }
+  }
+
+  async function loadOlderRemoved() {
+    if (removedCursor === null) { return; }
+    removedMore.disabled = true;
+    try {
+      const url = base + "?removed_before=" + encodeURIComponent(String(removedCursor));
+      const response = await fetch(url, {credentials: "same-origin", cache: "no-store"});
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) { throw new Error(body.code || "UNAVAILABLE"); }
+      const older = body.removed || [];
+      const first = removedShown + 1;
+      older.forEach((photo, index) => removedList.appendChild(removedItem(photo, removedShown + index + 1)));
+      removedShown += older.length;
+      setRemovedCursor(body);
+      removedMoreStatus.textContent = older.length === 0 ? "No older removed photos."
+        : "Showing removed photos " + first + " to " + removedShown + ".";
+      // The button hides after the last page; keep focus in the panel rather than lose it.
+      if (removedMore.hidden) { removedMoreStatus.focus(); }
+    } catch (failure) {
+      removedMoreStatus.textContent = "Older removed photos couldn't be loaded. Try again.";
+    } finally {
+      removedMore.disabled = false;
+    }
+  }
+  if (removedMore) { removedMore.addEventListener("click", loadOlderRemoved); }
 
   function countText(body) {
     const count = (body.photos || []).length;

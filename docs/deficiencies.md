@@ -240,7 +240,9 @@ revision 5), so everything it shows and allows is decided by the server for the 
 - **Removing:** the uploader, a Supervisor or an Administrator sees **Remove photo n**. It asks
   for a required reason. The same no-answer rule applies: **Retry** repeats the same request.
   Once removed, the photo is listed under **Removed photos** with who added it, who removed it,
-  when and why. Its image is no longer shown to anyone (owner decision, 2026-12-12).
+  when and why. Its image is no longer shown to anyone (owner decision, 2026-12-12). The count
+  is the total; the newest 50 are listed, and **Show older removed photos** loads the next 50
+  (`removed_before`).
 - **Purging** (Administrator only, a removed photo): **Purge image of removed photo n** asks for a
   reason and can't be undone. The entry then says **Image purge pending** until the purge is
   recorded in the routing audit log (normally within a minute), and then **Image purged**
