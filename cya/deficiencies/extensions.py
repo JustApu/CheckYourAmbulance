@@ -174,7 +174,7 @@ def request_extension(
         REQUEST_ACTION,
         # Before the lock the assignee is unknown, so the most permissive fact is assumed here and
         # the real one is decided from the locked projection.
-        ResourceContext(supply_related=True, assignee_id=actor_id),
+        ResourceContext(supply_related=True, vehicle_related=True, assignee_id=actor_id),
         organization_id=organization_id,
         actor_id=actor_id,
         operation_id=operation_id,

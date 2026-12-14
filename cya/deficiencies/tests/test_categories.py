@@ -26,24 +26,32 @@ from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.tests.support import DeficiencyCase
 
 MIGRATION = importlib.import_module("cya.deficiencies.migrations.0003_default_categories")
+# (label, supply_related, vehicle_related); Vehicle is vehicle-related from SPEC 15.6.0 (#535).
 EXPECTED = [
-    ("Equipment", False),
-    ("Supplies / stock", True),
-    ("Vehicle", False),
-    ("Other", False),
+    ("Equipment", False, False),
+    ("Supplies / stock", True, False),
+    ("Vehicle", False, True),
+    ("Other", False, False),
 ]
+# Migration 0003 keeps its own copy, frozen before the vehicle_related flag existed.
+MIGRATION_EXPECTED = [(label, supply) for label, supply, _vehicle in EXPECTED]
 
 
 def categories(organization_id):
     return list(
         DeficiencyCategory.objects.filter(organization_id=organization_id)
         .order_by("label")
-        .values_list("label", "supply_related", "revision")
+        .values_list("label", "supply_related", "vehicle_related", "revision")
     )
 
 
 def expected_rows():
-    return sorted((label, supply, 1) for label, supply in EXPECTED)
+    return sorted((label, supply, vehicle, 1) for label, supply, vehicle in EXPECTED)
+
+
+def migration_rows():
+    """What 0003 seeds: its frozen copy, with vehicle_related at the column default."""
+    return sorted((label, supply, False, 1) for label, supply in MIGRATION_EXPECTED)
 
 
 class DefaultCategorySeedTests(TransactionTestCase):
@@ -88,7 +96,7 @@ class DefaultCategorySeedTests(TransactionTestCase):
             effective_at=now,
         )
         self.assertEqual(ensure_default_categories(other.pk, now), 0)
-        self.assertEqual(categories(other.pk), [("Hand-made", False, 1)])
+        self.assertEqual(categories(other.pk), [("Hand-made", False, False, 1)])
         # Seeding one organization never touches another.
         self.assertEqual(categories(organization.pk), expected_rows())
 
@@ -100,7 +108,7 @@ class DefaultCategorySeedTests(TransactionTestCase):
 
         editor = SimpleNamespace(connection=connection)
         MIGRATION.seed_default_categories(apps, editor)
-        self.assertEqual(categories(empty.pk), expected_rows())
+        self.assertEqual(categories(empty.pk), migration_rows())
         self.assertEqual(
             list(DeficiencyCategory.objects.filter(organization=seeded).values()), before
         )
@@ -109,7 +117,7 @@ class DefaultCategorySeedTests(TransactionTestCase):
         self.assertEqual(DeficiencyCategory.objects.count(), 8)
 
     def test_the_migration_keeps_its_own_copy_of_the_defaults(self):
-        self.assertEqual(list(MIGRATION.DEFAULT_CATEGORIES), EXPECTED)
+        self.assertEqual(list(MIGRATION.DEFAULT_CATEGORIES), MIGRATION_EXPECTED)
 
 
 class DefaultCategoryUseTests(DeficiencyCase):
@@ -123,7 +131,7 @@ class DefaultCategoryUseTests(DeficiencyCase):
         self.defaults = {
             row.label: row
             for row in DeficiencyCategory.objects.filter(
-                organization=self.org, label__in=[label for label, _ in EXPECTED]
+                organization=self.org, label__in=[label for label, *_ in EXPECTED]
             )
         }
 
@@ -145,7 +153,7 @@ class DefaultCategoryUseTests(DeficiencyCase):
         )
 
     def test_a_deficiency_can_be_reported_in_each_default_category(self):
-        for label, _supply in EXPECTED:
+        for label, *_ in EXPECTED:
             with self.subTest(category=label):
                 self.assertTrue(self.report(self.defaults[label]).body["deficiency_id"])
 
@@ -154,7 +162,7 @@ class DefaultCategoryUseTests(DeficiencyCase):
         self.assertEqual(len(result.body["deficiency_ids"]), 1)
 
     def test_only_supplies_lets_a_supply_officer_assign(self):
-        for label, supply in EXPECTED:
+        for label, supply, _vehicle in EXPECTED:
             deficiency_id = self.report(self.defaults[label]).body["deficiency_id"]
             with self.subTest(category=label):
                 if supply:
