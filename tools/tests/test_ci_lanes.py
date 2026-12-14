@@ -163,8 +163,31 @@ class RoutingTests(unittest.TestCase):
         )
         self.assertTrue(browser_smoke(TEMPLATE, "cya/inspections/workflow_views.py"))
 
+    def test_issue_and_pull_request_templates_run_no_lane(self):
+        # Issue #574: template metadata is neutral, alone or with documentation.
+        templates = (
+            ".github/ISSUE_TEMPLATE/config.yml",
+            ".github/ISSUE_TEMPLATE/bug.yaml",
+            ".github/ISSUE_TEMPLATE/milestone-work.md",
+            ".github/pull_request_template.md",
+        )
+        self.assertEqual(lanes(*templates), (False, "none", (), False))
+        self.assertFalse(browser_smoke(*templates))
+        self.assertEqual(lanes(*templates, "docs/coordination.md"), (False, "none", (), False))
+
+    def test_a_template_with_a_server_change_runs_the_server_lane(self):
+        self.assertEqual(
+            lanes(".github/ISSUE_TEMPLATE/config.yml", "cya/checks/models.py"),
+            (True, "full", ("cya",), False),
+        )
+
     def test_workflow_and_configuration_changes_run_both_lanes(self):
-        for path in (".github/workflows/checks.yml", ".github/dependabot.yml"):
+        for path in (
+            ".github/workflows/checks.yml",
+            ".github/dependabot.yml",
+            ".github/ISSUE_TEMPLATE/nested/form.yml",
+            ".github/ISSUE_TEMPLATE/notes.txt",
+        ):
             with self.subTest(path):
                 self.assertEqual(lanes(path), (True, "full", ("cya",), True))
 

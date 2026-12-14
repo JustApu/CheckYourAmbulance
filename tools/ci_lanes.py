@@ -184,6 +184,9 @@ SERVER_DOCUMENTS = frozenset(
 SERVER_PATH = re.compile(
     r"^(?:cya/.+\.py|tests/.+|tools/.+|requirements/.+|manage\.py|pyproject\.toml|compose\.ya?ml)$"
 )
+# Issue template configuration and issue forms (issue #574): repository metadata that no job reads.
+# Markdown templates are already neutral through NEUTRAL_PATH.
+TEMPLATE_METADATA_PATH = re.compile(r"^\.github/ISSUE_TEMPLATE/[^/]+\.ya?ml$")
 # Workflow and CI configuration: run both lanes so the changed jobs are exercised.
 WORKFLOW_PATH = re.compile(r"^\.github/.+")
 
@@ -234,7 +237,7 @@ def classify(paths, query_failed=False, changed_files=None):
         if path in SERVER_DOCUMENTS:
             full = True
             reasons.append(f"{path}: read by a server test")
-        elif NEUTRAL_PATH.match(path):
+        elif NEUTRAL_PATH.match(path) or TEMPLATE_METADATA_PATH.match(path):
             continue
         elif HARNESS_PATH.match(path):
             client = True
