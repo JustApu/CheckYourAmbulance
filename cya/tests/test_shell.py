@@ -404,7 +404,11 @@ class NavigationTests(ShellTestCase):
                 client = self.client_for(self.make_user(str(index), [role]))
                 nav = self.nav(client.get("/"))
                 self.assertRegex(
-                    nav, r'<a href="/administration/"[^>]*>.*?<span>Administration</span>'
+                    nav,
+                    re.compile(
+                        r'<a href="/administration/"[^>]*>.*?<span>Administration</span>',
+                        re.S,
+                    ),
                 )
                 self.assertNotRegex(nav, r"<span>Kits</span>")
 
@@ -439,8 +443,11 @@ class NavigationTests(ShellTestCase):
                 self.assertEqual(nav.count('aria-current="page"'), 1)
                 self.assertRegex(
                     nav,
-                    r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true".*?</svg>'
-                    rf'<span class="app-nav-label">{label}</span>',
+                    re.compile(
+                        r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true".*?</svg>'
+                        rf'<span class="app-nav-label">{label}</span>',
+                        re.S,
+                    ),
                 )
 
     def test_more_is_marked_when_one_of_its_places_is_current(self):
