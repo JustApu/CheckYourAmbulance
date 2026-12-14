@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "AC-55",
+  "criterion": "AC-55",
+  "requirements": [
+    "INT-1",
+    "INT-2",
+    "INT-3",
+    "INT-4"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an agency with only one module, and an agency with both",
+    "an inspection item mapped to two catalog items with usable stock at permitted and unpermitted locations",
+    "a problem about the mapped item with target 6 and observed 4"
+  ],
+  "when": [
+    "users of each agency open the problem",
+    "the user starts and posts a linked withdrawal"
+  ],
+  "then": [
+    "with one module no mapping, stock panel or linked withdrawal is offered; with both, permitted usable stock is shown and a linked withdrawal of 2 is suggested",
+    "the problem, its obligations and checks are unchanged"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

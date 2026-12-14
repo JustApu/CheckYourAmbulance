@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "AC-51",
+  "criterion": "AC-51",
+  "requirements": [
+    "LCR-1",
+    "LCR-2",
+    "LCR-3",
+    "LCR-4",
+    "CNT-1",
+    "CNT-3",
+    "CNT-4",
+    "DSC-1",
+    "DSC-2"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "posted receipts and withdrawals, an agency backdating window of zero, and a count session"
+  ],
+  "when": [
+    "a correction is posted without a reason, and one that would make a later instant negative",
+    "a backdated posting is attempted without and then with the backdate-beyond-window permission and a reason",
+    "a count line is recorded at 10:00 and a withdrawal posted at 10:05, then the count is finished and reconciled",
+    "a discrepancy is dismissed without and with a reason"
+  ],
+  "then": [
+    "both corrections are refused; a valid correction leaves the original unchanged and linked",
+    "the first is refused; the permitted backdated posting sends no notification for the past instant and satisfies no inspection",
+    "reconciliation uses the 10:00 balance, finishing changes no balance, and an adjustment is linked to its count line",
+    "dismissal needs a reason; the discrepancy has no deadline and is not a deficiency"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

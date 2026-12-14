@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "AC-53",
+  "criterion": "AC-53",
+  "requirements": [
+    "KAUD-1",
+    "KAUD-2",
+    "KAUD-3",
+    "KAUD-4",
+    "KAUD-5",
+    "KAUD-6",
+    "KAUD-7",
+    "KAUD-8",
+    "KAUD-9",
+    "SEAL-7",
+    "SEAL-10",
+    "CAB-1",
+    "CAB-7"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "sealed kits with different times since full inspection, one with an outstanding audit, one unassigned reserve kit, one on an Out-of-Service vehicle and one exempt until a set time",
+    "a random program selecting two kits",
+    "a kit not designated sealable and a selected kit whose designation is later removed",
+    "a periodic cabinet program over sealable compartments: one sealed, one with an outstanding audit, one on an Out-of-Service vehicle, one not designated sealable"
+  ],
+  "when": [
+    "the program selects",
+    "the exemption ends and the program selects again",
+    "a crew member verifies a selected kit's seal, then the kit is fully inspected and resealed",
+    "a selected audit stays outstanding for a long time",
+    "the program selects, and the selected kit's designation is removed",
+    "the cabinet program selects",
+    "a crew member verifies the selected cabinet's seal, then the compartment is fully inspected and resealed",
+    "the selected compartment's sealable designation is removed by a new revision"
+  ],
+  "then": [
+    "two kits are selected, weighted by time since full inspection, with candidates, weights, random input and result recorded; the kit with an outstanding audit, the reserve kit, the Out-of-Service vehicle's kit and the exempt kit are not selected",
+    "the formerly exempt kit becomes a candidate",
+    "verification is refused from selection with no grace; the reseal records audit fulfilled",
+    "operational status is unchanged",
+    "the kit not designated sealable is never a candidate",
+    "the selected kit's audit ends as withdrawn: no longer sealable, attributed to the system, and the kit's listed contents are checked individually (SEAL-10)",
+    "only the sealed sealable compartment on an in-service vehicle without an outstanding audit is selected, with the selection recorded",
+    "cabinet seal verification is refused from selection; the reseal records audit fulfilled",
+    "the cabinet audit ends as withdrawn: no longer sealable and the compartment's contents are checked individually (CAB-7)"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

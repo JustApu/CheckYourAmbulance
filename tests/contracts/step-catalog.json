@@ -1101,6 +1101,383 @@
         "TEN-15",
         "DEP-13"
       ]
+    },
+    "AC-45": {
+      "setup": [
+        "inventory_only_agency_without_vehicles",
+        "ambulance_checks_only_agency",
+        "module_marks_inventory"
+      ],
+      "actions": [
+        "run_inventory_workflows_inventory_only",
+        "request_inventory_surfaces_without_module",
+        "end_and_resubscribe_inventory_after_due_work",
+        "enumerate_module_marks"
+      ],
+      "assert": [
+        "inventory_works_without_vehicle_records",
+        "inventory_surfaces_404_or_refused_without_module",
+        "no_work_created_for_off_period",
+        "every_inventory_surface_marked"
+      ],
+      "requirements": [
+        "INVM-1",
+        "INVM-2",
+        "INVM-5",
+        "TEN-7",
+        "IRP-1"
+      ]
+    },
+    "AC-46": {
+      "setup": [
+        "nested_storage_locations",
+        "roles_with_location_allow_and_deny_entries",
+        "users_with_role_combinations"
+      ],
+      "actions": [
+        "withdraw_at_each_location_per_user",
+        "transfer_without_both_endpoint_permissions",
+        "grant_permission_not_held",
+        "read_every_surface_per_user",
+        "open_explain_access"
+      ],
+      "assert": [
+        "most_specific_within_role_allow_wins_across_roles_default_deny",
+        "transfer_refused_without_both_endpoints",
+        "grant_beyond_own_permissions_refused",
+        "unpermitted_stock_absent_everywhere",
+        "explain_names_deciding_role_and_entry"
+      ],
+      "requirements": [
+        "IAZ-1",
+        "IAZ-3",
+        "IAZ-4",
+        "IAZ-5",
+        "IAZ-6",
+        "IAZ-2"
+      ]
+    },
+    "AC-47": {
+      "setup": [
+        "item_with_packaging_conversion",
+        "stock_group_balance_10"
+      ],
+      "actions": [
+        "post_receipt_in_packaging_then_retire_conversion",
+        "post_concurrent_withdrawals",
+        "replay_operation_id",
+        "save_withdrawal_draft",
+        "attempt_negative_postings"
+      ],
+      "assert": [
+        "line_keeps_base_and_entered_quantity",
+        "second_withdrawal_overdraws_without_negative_balance",
+        "replay_idempotent",
+        "draft_changes_no_balance",
+        "no_negative_balance_at_any_instant",
+        "posted_rows_append_only"
+      ],
+      "requirements": [
+        "LED-1",
+        "LED-2",
+        "LED-3",
+        "LED-4",
+        "LED-5",
+        "CAT-7"
+      ]
+    },
+    "AC-48": {
+      "setup": [
+        "lot_policies_required_and_optional",
+        "grouped_stock_with_expiry_and_hold",
+        "agency_time_zone_clock"
+      ],
+      "actions": [
+        "receive_without_required_lot",
+        "receive_with_blank_optional_lot",
+        "advance_clock_past_expiry",
+        "request_allocation_suggestions",
+        "classify_expiry"
+      ],
+      "assert": [
+        "required_lot_enforced",
+        "blank_lot_own_group",
+        "usable_through_expiry_date_only",
+        "fefo_then_fifo_excluding_expired_and_held",
+        "unknown_expiry_unclassified"
+      ],
+      "requirements": [
+        "LOT-1",
+        "LOT-2",
+        "LOT-3",
+        "LOT-4",
+        "MOV-2",
+        "EXW-2"
+      ]
+    },
+    "AC-49": {
+      "setup": [
+        "receipts_with_known_and_unknown_cost",
+        "users_with_and_without_financial_view",
+        "financial_data_on_shared_records"
+      ],
+      "actions": [
+        "read_valuation",
+        "withdraw_and_transfer_layered_stock",
+        "read_cost_surfaces_per_user",
+        "attempt_unauthorized_cost_change",
+        "read_and_import_without_financial",
+        "assign_return_permanent_issue_returnable"
+      ],
+      "assert": [
+        "unknown_cost_distinct_and_disclosed",
+        "fifo_layers_preserved_on_transfer",
+        "financial_data_hidden_without_view",
+        "cost_change_requires_permission_and_reason",
+        "financial_data_hidden_on_shared_records",
+        "returnable_assignment_keeps_cost_layers"
+      ],
+      "requirements": [
+        "CST-1",
+        "CST-2",
+        "CST-3",
+        "CST-4",
+        "CST-5",
+        "CAT-8",
+        "PROP-2",
+        "PROP-5"
+      ]
+    },
+    "AC-50": {
+      "setup": [
+        "two_locations_with_stock",
+        "recalled_lot",
+        "vehicle_with_open_problem"
+      ],
+      "actions": [
+        "post_receipt_with_invalid_line",
+        "withdraw_more_than_balance",
+        "dispatch_and_partly_receive_transfer",
+        "post_linked_return",
+        "hold_attempt_and_release",
+        "run_recall_trace",
+        "withdraw_to_vehicle"
+      ],
+      "assert": [
+        "receipt_all_or_nothing",
+        "overdraw_floors_at_zero_and_opens_discrepancy",
+        "in_transit_counted_not_usable",
+        "return_leaves_original",
+        "hold_excludes_until_release",
+        "recall_trace_from_ledger_only",
+        "withdrawal_changes_no_problem_or_check"
+      ],
+      "requirements": [
+        "MOV-1",
+        "MOV-2",
+        "MOV-3",
+        "MOV-4",
+        "MOV-5",
+        "MOV-6",
+        "MOV-7",
+        "MOV-8",
+        "MOV-9",
+        "MOV-10",
+        "MOV-11",
+        "MOV-12",
+        "INVM-4"
+      ]
+    },
+    "AC-51": {
+      "setup": [
+        "posted_transactions",
+        "backdating_window_zero",
+        "count_session_open"
+      ],
+      "actions": [
+        "post_invalid_corrections",
+        "attempt_backdated_posting",
+        "count_then_withdraw_then_reconcile",
+        "dismiss_discrepancy"
+      ],
+      "assert": [
+        "corrections_linked_original_immutable_no_negative",
+        "backdating_window_enforced_no_past_effects",
+        "reconcile_at_count_instant_no_auto_adjust",
+        "discrepancy_reason_no_deadline_not_deficiency"
+      ],
+      "requirements": [
+        "LCR-1",
+        "LCR-2",
+        "LCR-3",
+        "LCR-4",
+        "CNT-1",
+        "CNT-3",
+        "CNT-4",
+        "DSC-1",
+        "DSC-2"
+      ]
+    },
+    "AC-52": {
+      "setup": [
+        "assets_returnables_and_recipients",
+        "size_preferences",
+        "malware_scanner_unavailable"
+      ],
+      "actions": [
+        "change_location_custody_responsibility",
+        "attach_asset_cyclically",
+        "issue_permanently_then_return",
+        "assign_pending_acknowledgment",
+        "deactivate_recipient",
+        "audit_missing_asset",
+        "read_own_property_and_preferences",
+        "upload_incident_pdf"
+      ],
+      "assert": [
+        "location_custody_responsibility_independent",
+        "asset_cycle_refused",
+        "permanent_issue_history_not_outstanding",
+        "pending_acknowledgment_still_assigned",
+        "separation_recovery_without_auto_release",
+        "audit_finding_discrepancy_no_reassignment",
+        "own_property_and_restricted_preferences",
+        "incident_upload_fails_closed"
+      ],
+      "requirements": [
+        "PROP-1",
+        "PROP-2",
+        "PROP-3",
+        "PROP-4",
+        "PROP-5",
+        "PROP-6",
+        "PROP-7",
+        "PROP-8",
+        "PROP-9",
+        "PROP-10",
+        "PROP-11",
+        "PROP-12",
+        "PROP-13",
+        "PROP-14",
+        "PHO-10"
+      ]
+    },
+    "AC-53": {
+      "setup": [
+        "sealed_kits_with_varied_history",
+        "random_audit_program",
+        "non_sealable_and_designation_change",
+        "periodic_cabinet_program"
+      ],
+      "actions": [
+        "run_selection",
+        "end_exemption_and_reselect",
+        "verify_then_fully_inspect_and_reseal",
+        "leave_audit_outstanding",
+        "remove_designation_of_selected_kit",
+        "run_cabinet_selection",
+        "verify_then_fully_inspect_and_reseal_cabinet",
+        "remove_compartment_designation"
+      ],
+      "assert": [
+        "weighted_auditable_selection_with_exclusions",
+        "exemption_time_limited",
+        "substitution_blocked_until_fulfilled",
+        "no_automatic_status_change",
+        "only_sealed_sealable_candidates",
+        "kit_audit_withdrawn_when_not_sealable",
+        "cabinet_selection_eligibility",
+        "cabinet_substitution_blocked_until_fulfilled",
+        "cabinet_audit_withdrawn_when_not_sealable"
+      ],
+      "requirements": [
+        "KAUD-1",
+        "KAUD-2",
+        "KAUD-3",
+        "KAUD-4",
+        "KAUD-5",
+        "KAUD-6",
+        "KAUD-7",
+        "KAUD-8",
+        "KAUD-9",
+        "SEAL-7",
+        "SEAL-10",
+        "CAB-1",
+        "CAB-7"
+      ]
+    },
+    "AC-54": {
+      "setup": [
+        "warning_defaults_and_module_override",
+        "expiring_stock_and_sealed_kit",
+        "agency_without_inventory"
+      ],
+      "actions": [
+        "compute_warnings_both_modules",
+        "compute_warnings_without_inventory",
+        "enter_warning_interval"
+      ],
+      "assert": [
+        "module_override_independent",
+        "ambulance_warnings_without_inventory",
+        "warning_never_invalidates"
+      ],
+      "requirements": [
+        "EXW-1",
+        "EXW-2",
+        "EXW-3",
+        "EXW-4",
+        "EXW-5",
+        "AEX-1",
+        "AEX-2",
+        "AEX-3",
+        "AEX-4"
+      ]
+    },
+    "AC-55": {
+      "setup": [
+        "single_and_dual_module_agencies",
+        "mapped_inspection_item_with_stock",
+        "problem_on_mapped_item"
+      ],
+      "actions": [
+        "open_problem_per_agency",
+        "post_linked_withdrawal"
+      ],
+      "assert": [
+        "integration_only_with_both_modules",
+        "linked_withdrawal_changes_nothing_else"
+      ],
+      "requirements": [
+        "INT-1",
+        "INT-2",
+        "INT-3",
+        "INT-4"
+      ]
+    },
+    "AC-56": {
+      "setup": [
+        "import_file_with_errors_and_unpermitted_row",
+        "exported_catalog",
+        "open_and_closed_records"
+      ],
+      "actions": [
+        "preview_then_confirm_import",
+        "reimport_export",
+        "archive_and_search",
+        "attempt_deletes"
+      ],
+      "assert": [
+        "import_preview_atomic_permission_checked",
+        "export_reimports_unchanged",
+        "archive_protects_open_workflows_searchable",
+        "no_inventory_deletion"
+      ],
+      "requirements": [
+        "IRP-4",
+        "IRP-5",
+        "IRP-6"
+      ]
     }
   }
 }

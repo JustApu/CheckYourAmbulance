@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "AC-56",
+  "criterion": "AC-56",
+  "requirements": [
+    "IRP-4",
+    "IRP-5",
+    "IRP-6"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an import file with a duplicate and row errors, and a row for a location the user may not manage",
+    "an exported catalog",
+    "records in an open workflow and closed records"
+  ],
+  "when": [
+    "the file is previewed, then confirmed",
+    "the exported catalog is re-imported",
+    "archiving is applied to both kinds of record, and archived records are searched and exported",
+    "every delete path is attempted"
+  ],
+  "then": [
+    "the preview writes nothing and lists every error and duplicate, including the unpermitted row; confirmation is refused until that row is removed, then applies all or nothing, and opening balances post as ledger transactions",
+    "nothing changes",
+    "the open-workflow record cannot be archived; archived records remain searchable and exportable",
+    "no Inventory record is deleted"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

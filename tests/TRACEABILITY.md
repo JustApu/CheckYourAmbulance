@@ -48,6 +48,18 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-42 | [AC-42.json](scenarios/AC-42.json) | AUD-1, CHK-5, CHK-11, SCH-6, VW-5, CON-7 | Symbolic; unimplemented |
 | AC-43 | [AC-43.json](scenarios/AC-43.json) | AUD-1, REC-1, REC-4, REC-5, SCH-2, SCH-6, CON-3, COR-1, INV-8, ODO-6, LATE-1, LATE-2, LATE-3, LATE-4, LATE-5, LATE-6, LATE-7, LATE-8, DEP-11 | Symbolic; unimplemented |
 | AC-44 | [AC-44.json](scenarios/AC-44.json) | AUD-5, TEN-2, TEN-9, TEN-14, TEN-15, DEP-13 | Symbolic; unimplemented |
+| AC-45 | [AC-45.json](scenarios/AC-45.json) | INVM-1, INVM-2, INVM-5, TEN-7, IRP-1 | Symbolic; unimplemented |
+| AC-46 | [AC-46.json](scenarios/AC-46.json) | IAZ-1, IAZ-3, IAZ-4, IAZ-5, IAZ-6, IAZ-2 | Symbolic; unimplemented |
+| AC-47 | [AC-47.json](scenarios/AC-47.json) | LED-1, LED-2, LED-3, LED-4, LED-5, CAT-7 | Symbolic; unimplemented |
+| AC-48 | [AC-48.json](scenarios/AC-48.json) | LOT-1, LOT-2, LOT-3, LOT-4, MOV-2, EXW-2 | Symbolic; unimplemented |
+| AC-49 | [AC-49.json](scenarios/AC-49.json) | CST-1, CST-2, CST-3, CST-4, CST-5, CAT-8, PROP-2, PROP-5 | Symbolic; unimplemented |
+| AC-50 | [AC-50.json](scenarios/AC-50.json) | MOV-1, MOV-2, MOV-3, MOV-4, MOV-5, MOV-6, MOV-7, MOV-8, MOV-9, MOV-10, MOV-11, MOV-12, INVM-4 | Symbolic; unimplemented |
+| AC-51 | [AC-51.json](scenarios/AC-51.json) | LCR-1, LCR-2, LCR-3, LCR-4, CNT-1, CNT-3, CNT-4, DSC-1, DSC-2 | Symbolic; unimplemented |
+| AC-52 | [AC-52.json](scenarios/AC-52.json) | PROP-1, PROP-2, PROP-3, PROP-4, PROP-5, PROP-6, PROP-7, PROP-8, PROP-9, PROP-10, PROP-11, PROP-12, PROP-13, PROP-14, PHO-10 | Symbolic; unimplemented |
+| AC-53 | [AC-53.json](scenarios/AC-53.json) | KAUD-1, KAUD-2, KAUD-3, KAUD-4, KAUD-5, KAUD-6, KAUD-7, KAUD-8, KAUD-9, SEAL-7, SEAL-10, CAB-1, CAB-7 | Symbolic; unimplemented |
+| AC-54 | [AC-54.json](scenarios/AC-54.json) | EXW-1, EXW-2, EXW-3, EXW-4, EXW-5, AEX-1, AEX-2, AEX-3, AEX-4 | Symbolic; unimplemented |
+| AC-55 | [AC-55.json](scenarios/AC-55.json) | INT-1, INT-2, INT-3, INT-4 | Symbolic; unimplemented |
+| AC-56 | [AC-56.json](scenarios/AC-56.json) | IRP-4, IRP-5, IRP-6 | Symbolic; unimplemented |
 
 ## Supplemental coverage
 

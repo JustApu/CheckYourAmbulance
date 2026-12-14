@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "AC-48",
+  "criterion": "AC-48",
+  "requirements": [
+    "LOT-1",
+    "LOT-2",
+    "LOT-3",
+    "LOT-4",
+    "MOV-2",
+    "EXW-2"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a lot-required item and a lot-optional item",
+    "stock groups with different lots and expiration dates, one expiring today, one held, one with unknown expiry",
+    "the agency time zone"
+  ],
+  "when": [
+    "a receipt of the lot-required item without a lot is posted",
+    "a receipt of the lot-optional item with a blank lot is posted",
+    "the clock moves past the expiration date",
+    "a routine withdrawal asks for suggestions",
+    "expiry classification runs"
+  ],
+  "then": [
+    "the receipt is refused",
+    "the blank stock forms its own group",
+    "stock is usable on its expiration date and not usable the next day; expired stock is still counted, cannot be withdrawn for use, and can be moved to quarantine or disposed of",
+    "suggestions pick earliest expiry first, then earliest receipt, split across groups, and never offer expired or held stock",
+    "stock with unknown expiry is not classified"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

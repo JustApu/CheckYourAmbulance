@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "AC-49",
+  "criterion": "AC-49",
+  "requirements": [
+    "CST-1",
+    "CST-2",
+    "CST-3",
+    "CST-4",
+    "CST-5",
+    "CAT-8",
+    "PROP-2",
+    "PROP-5"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "two receipts of one item, one with cost and one with unknown cost",
+    "a user with and a user without financial view",
+    "a supplier quote on a catalog item, an asset with an acquisition cost, and a returnable item with layers costing 10 and 12"
+  ],
+  "when": [
+    "valuation is read",
+    "stock is withdrawn and transferred",
+    "each user opens pages, reports and exports with cost columns",
+    "a cost change is attempted without financial manage, and without a reason",
+    "a user with catalog and property access but no financial view opens the catalog, the asset and an export, and imports a quote",
+    "3 of the returnable item are assigned, 1 is returned linked to the assignment, and the rest are issued permanently"
+  ],
+  "then": [
+    "unknown cost is shown as unknown, not zero, and valuation states the unknown share",
+    "layers are consumed first in, first out within a group and a transfer keeps them",
+    "the user without financial view sees no cost or value anywhere",
+    "both cost changes are refused",
+    "no quoted price or acquisition cost is shown and the quote import row is an error",
+    "the assignment keeps the layers; the return brings back the first-in layer at its cost; the permanent issue leaves no outstanding value"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

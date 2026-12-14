@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "AC-45",
+  "criterion": "AC-45",
+  "requirements": [
+    "INVM-1",
+    "INVM-2",
+    "INVM-5",
+    "TEN-7",
+    "IRP-1"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an agency subscribed only to Inventory, with no vehicle, checklist or problem",
+    "an agency subscribed only to Ambulance checks",
+    "the required module test of TEN-7"
+  ],
+  "when": [
+    "users of the Inventory-only agency configure locations, catalog and access, then receive, issue, transfer, count and report",
+    "users of the Ambulance-checks-only agency request every Inventory page, API, live-update group and catalog record",
+    "the Inventory-only agency ends Inventory, time passes with thresholds, counts and reminders due, and it subscribes again",
+    "the module test enumerates routes, actions, commands and jobs"
+  ],
+  "then": [
+    "every Inventory workflow succeeds without any vehicle record",
+    "each Inventory page and API answers 404, each action is refused, and no Inventory menu, notification or catalog record appears",
+    "all earlier Inventory data reads as before, and nothing is created for the time the module was off",
+    "every Inventory route, action, command and job carries the Inventory mark or the shared-record mark"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 18.0.0 (issue #576). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
