@@ -23,7 +23,9 @@ const panel = read("cya/inspections/templates/inspections/photos_panel.html")
     '<script id="photos-config" type="application/json">{"deficiency_id": "def-1", "closed": false}</script>');
 assert.ok(!/\{[%{#]/.test(panel), "photos panel still has template tags the smoke does not fill");
 const script = read("cya/inspections/templates/inspections/photos.js");
-const origin = "http://photos-smoke.test";
+// localhost is a secure context, which crypto.randomUUID() (operation ids) requires; every
+// request is fulfilled by the routes below, so nothing listens on the port.
+const origin = "http://localhost:47344";
 const html = `<!doctype html><html lang="en"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Photos smoke</title><style>${css}</style></head><body><main>
