@@ -139,7 +139,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertTrue(jobs)
         self.assertEqual(set(jobs), set(modules.JOB_MODULES))
         self.assertLessEqual(set(modules.JOB_MODULES.values()), modules.MARKS)
-        # Core delivery keeps delivering notices already created, whatever the modules.
+        # Core delivery runs, but a module's queued notices pause while that module is inactive.
         self.assertEqual(modules.JOB_MODULES["deliver_notifications"], modules.CORE)
         # Photo retention, purge propagation and recovery must continue for retained data
         # after an agency ends Ambulance checks.
