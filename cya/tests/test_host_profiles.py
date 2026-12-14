@@ -241,7 +241,12 @@ class RecurringJobUnitTests(SimpleTestCase):
                 "--organization-id {agency} --limit 100"
             )
         )
-        self.assertEqual(unit["ReadWritePaths"], ["-/var/lib/cya/photo-store"])
+        # The cursor has its own state folder; the purge spool stays writable only by the purge
+        # jobs, because its records drive server-copy deletion (issue #558).
+        self.assertEqual(
+            unit["ReadWritePaths"],
+            ["-/var/lib/cya/photo-store", "-/var/lib/cya/photo-restore-state"],
+        )
         self.assertEqual(
             unit["ReadOnlyPaths"],
             ["/etc/check-your-ambulance/photos/rclone.conf"],

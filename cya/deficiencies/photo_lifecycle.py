@@ -1258,7 +1258,7 @@ def _restore_one(organization_id, stored_file_id):
 def _restore_cursor(organization_id):
     cursor_id = "00000000-0000-0000-0000-000000000001"
     entries = pending_records(
-        settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+        settings.CYA_PHOTO_RESTORE_STATE_ROOT,
         "restore-cursor",
         str(organization_id),
         limit=10000,
@@ -1267,7 +1267,7 @@ def _restore_cursor(organization_id):
     if cursor is None:
         return cursor_id, None
     payload = read_record(
-        settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "restore-cursor", str(organization_id), cursor_id
+        settings.CYA_PHOTO_RESTORE_STATE_ROOT, "restore-cursor", str(organization_id), cursor_id
     )
     if set(payload) != {"recorded_at", "stored_file_id"}:
         raise PhotoPurgeSpoolError("restore cursor has invalid fields")
@@ -1330,7 +1330,7 @@ def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
     report = PhotoRestoreReport()
     for file_id, recorded_at in candidates:
         replace_record(
-            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+            settings.CYA_PHOTO_RESTORE_STATE_ROOT,
             "restore-cursor",
             str(organization_id),
             cursor_id,

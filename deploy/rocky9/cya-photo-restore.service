@@ -19,5 +19,7 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ReadWritePaths=-/var/lib/cya/photo-store
+# The restore cursor (issue #558); never the purge spool, whose records drive server-copy deletion.
+ReadWritePaths=-/var/lib/cya/photo-restore-state
 ReadOnlyPaths=/etc/check-your-ambulance/photos/rclone.conf
 ExecStart=/srv/cya/current/local/venv/bin/python manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies --organization-id {agency} --limit 100

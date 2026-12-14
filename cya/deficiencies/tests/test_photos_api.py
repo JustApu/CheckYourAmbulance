@@ -1006,10 +1006,12 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
         with (
             tempfile.TemporaryDirectory() as root,
             tempfile.TemporaryDirectory() as spool_root,
+            tempfile.TemporaryDirectory() as state_root,
         ):
             with override_settings(
                 CYA_PHOTO_STORE_ROOT=root,
                 CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+                CYA_PHOTO_RESTORE_STATE_ROOT=state_root,
             ):
                 photos = []
                 for _ in range(2):
@@ -1053,6 +1055,15 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     )
                 self.assertEqual((first.restored, first.errors), (1, 0))
                 self.assertEqual((second.restored, second.errors), (1, 0))
+                # The cursor lives in the restore state folder; the restore job writes nothing to
+                # the purge spool, which its unit cannot write (issue #558).
+                organization_id = str(self.user.organization_id)
+                self.assertEqual(
+                    [path.parent.name for path in Path(state_root).rglob("*.json")],
+                    ["restore-cursor"],
+                )
+                self.assertTrue(Path(state_root, organization_id, "restore-cursor").is_dir())
+                self.assertEqual(list(Path(spool_root).rglob("*")), [])
                 for photo in photos:
                     self.assertEqual(
                         read_file(root, self.user.organization_id, photo.stored_file_id)[0],
