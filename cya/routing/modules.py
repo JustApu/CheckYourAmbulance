@@ -262,6 +262,7 @@ def current_notification_events():
     selection = selected()
     return notification_events(selection.agency_id) if selection is not None else frozenset()
 
+
 # §3.3a: each permission action (cya.authorization.policy.POLICY). Notification settings are core
 # (configure_notifications); the schedules, windows and thresholds part of the same §3.3 row is
 # Ambulance checks (configure_schedules_thresholds_notifications).
