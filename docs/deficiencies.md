@@ -223,7 +223,7 @@ unconfirmed save is never announced as saved, and an unconfirmed save keeps its 
   - Each retired level has a **Rank if restored** field holding its old rank. An active level may have taken that rank since; the hint below the field then says so and suggests a free rank (one above the highest active rank). Saving with a rank an active level uses is refused with "That rank is already used by an active severity. Choose a rank no active level uses, then save again." (issue #553).
   - Active levels have no rank field: their ranks change only through **Save order**.
 - **Adding a level:** the add form offers the next free rank.
-- **Control names:** buttons and History disclosures name their row, for example "Move up Medium", "Save Equipment" and "History of Equipment". The row part is visually hidden; the space before it is a separate text node, because browsers drop a leading space inside the hidden, non-wrapping span, and screen readers then read "Move upMedium" (owner NVDA check, issue #553).
+- **Control names:** buttons and History disclosures name their row, for example "Move up Medium", "Save Equipment" and "History of Equipment". The row part is visually hidden and starts with a no-break space inside its span. Chrome builds the name from laid-out text and drops an ordinary space next to the absolutely positioned span, whether the space is inside the span or a separate text node; NVDA then read "Move upMedium". With the no-break space NVDA reads "Move up Medium" (owner NVDA checks, issue #553).
 
 The API, audit commands and server rules are unchanged.
 
