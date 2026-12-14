@@ -130,7 +130,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .photos-list, .photos-uploads { list-style: none; margin: 0; padding: 0; }
 .photos-list > li, .photos-uploads > li { margin: 0 0 1rem; overflow-wrap: anywhere; }
 .photo-image { display: block; max-width: min(100%, 20rem); height: auto; border-radius: 4px; }
-.photo-actions a, .photo-reason-action .button, #photos-submit { min-height: 48px; }
+.photo-actions a, .photo-reason-action .button, #photos-submit, #photos-removed-more { min-height: 48px; }
 .photo-actions a { display: inline-flex; align-items: center; }
 .photo-reason-form textarea { width: 100%; box-sizing: border-box; min-height: 4.5rem; }
 .photo-reason-form[hidden], .photo-reason-action .button[hidden], .photos-uploads progress[hidden] { display: none; }
