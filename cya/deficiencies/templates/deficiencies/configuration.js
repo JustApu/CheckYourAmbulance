@@ -26,7 +26,7 @@
   // Each row's form by key ("category:<id>" or "severity:<code>"), so a rebuild after one save can
   // keep what was typed but not yet saved in the other rows (Codex, #552 comment 7685410778).
   let rowForms = new Map();
-  const EDITABLE = ["label", "description", "active", "supply_related", "vehicle_related"];
+  const EDITABLE = ["label", "description", "active", "supply_related", "vehicle_related", "rank"];
 
   function newOperationId() {
     if (!window.crypto || !window.crypto.randomUUID) {
@@ -89,6 +89,14 @@
     return element("span", "visually-hidden", text);
   }
 
+  // Adds a visually hidden part to a control's name. The separating space is its own text node:
+  // inside the white-space: nowrap span a leading space is dropped from the accessible name, and
+  // NVDA read "Move upMedium" (owner NVDA check, issue #553).
+  function appendHiddenName(parent, text) {
+    parent.appendChild(document.createTextNode(" "));
+    parent.appendChild(hiddenText(text));
+  }
+
   function uniqueId(name) {
     return "configuration-" + name + "-" + Math.random().toString(36).slice(2);
   }
@@ -140,7 +148,7 @@
     const result = element("button", "button", "");
     result.type = type;
     result.appendChild(document.createTextNode(text));
-    if (hidden) { result.appendChild(hiddenText(" " + hidden)); }
+    if (hidden) { appendHiddenName(result, hidden); }
     return result;
   }
 
@@ -201,7 +209,7 @@
   function historyDisclosure(name, revisions, severity) {
     const details = element("details", "config-history");
     const summary = element("summary", "", "History");
-    summary.appendChild(hiddenText(" of " + name));
+    appendHiddenName(summary, "of " + name);
     details.appendChild(summary);
     const scroll = element("div", "table-scroll");
     scroll.setAttribute("role", "region");
@@ -281,6 +289,14 @@
       handle.setAttribute("aria-hidden", "true");
       handle.title = "Drag to reorder";
       handle.addEventListener("pointerdown", () => { li.draggable = true; });
+      // A press on the handle that never becomes a drag must not leave the row draggable, or text
+      // in its fields cannot be selected (issue #553). A started drag ends in dragend instead.
+      const settle = () => { if (!li.classList.contains("is-dragging")) { li.draggable = false; } };
+      handle.addEventListener("pointerup", settle);
+      // A cancelled press (a touch scroll, or the browser taking over for a drag) settles once the
+      // current task ends: a drag that is starting has set is-dragging by then and keeps the row.
+      handle.addEventListener("pointercancel", () => { setTimeout(settle, 0); });
+      li.addEventListener("pointerdown", (event) => { if (!handle.contains(event.target)) { settle(); } });
       code.appendChild(handle);
     }
     code.appendChild(element("strong", "", item.code));
@@ -290,6 +306,7 @@
     form.appendChild(textField("Criteria for " + item.code, "description", item.description,
       {maxlength: 300, multiline: true, className: "config-criteria"}));
     form.appendChild(pills(name, [["Active", "active", item.active]]));
+    if (!item.active) { form.appendChild(restoreRankField(item)); }
     const extra = [];
     if (item.active) {
       const up = actionButton("Move up", item.label);
@@ -307,6 +324,33 @@
     li.appendChild(historyDisclosure(name, revisions, true));
     rememberRow("severity:" + item.code, form);
     return li;
+  }
+
+  // A retired level keeps its old rank, which an active level may now use. Its row offers the rank
+  // to restore it at, so an admin can pick a free one; the server still refuses a rank in use
+  // (issue #553).
+  function restoreRankField(item) {
+    const wrapper = textField("Rank if restored", "rank", item.rank, {visible: true, className: "config-rank"});
+    const input = wrapper.querySelector("input");
+    input.type = "number";
+    input.min = "1";
+    input.step = "1";
+    input.inputMode = "numeric";
+    // Retired rows are built after the active order is known (renderCurrent).
+    const hint = element("span", "config-hint", restoreRankHint(Number(item.rank)));
+    hint.id = uniqueId("rank-hint");
+    input.setAttribute("aria-describedby", hint.id);
+    wrapper.appendChild(element("br"));
+    wrapper.appendChild(hint);
+    return wrapper;
+  }
+
+  function restoreRankHint(rank) {
+    const used = order.ranks.slice().sort((a, b) => a - b);
+    const free = Math.max(0, ...used) + 1;
+    if (!used.includes(rank)) { return "Rank " + rank + " is free."; }
+    return "An active level uses rank " + rank + ". To restore this level, choose a free rank, such as "
+      + free + ".";
   }
 
   // Pointer users may drag a level by its handle; the Move buttons are the equivalent that works by
@@ -562,7 +606,7 @@
         clearPending(editor);
         editor.dataset.operationId = newOperationId();
         if (body.code === "DUPLICATE_ACTIVE_RANK" && editor.dataset.kind.startsWith("severity-")) {
-          showError("That rank is already used by an active severity. Choose another rank, or move the active levels to free it, then save again.");
+          showError("That rank is already used by an active severity. Choose a rank no active level uses, then save again.");
         } else {
           showError("Nothing was changed. Check the values and try again. (" + (body.code || "SAVE_REFUSED") + ")");
         }

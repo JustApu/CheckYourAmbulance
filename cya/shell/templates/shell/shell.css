@@ -449,6 +449,8 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 .config-handle { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: grab; color: var(--muted); font-size: 1.25rem; user-select: none; touch-action: none; }
 .config-row.is-dragging { opacity: .6; }
 .config-state { color: var(--muted); font-weight: 700; }
+.config-rank input { width: 6rem; }
+.config-hint { color: var(--muted); }
 .config-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
 .config-actions .button { min-height: 48px; }
 .config-actions [hidden] { display: none; }
