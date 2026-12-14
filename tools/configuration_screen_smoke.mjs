@@ -131,6 +131,10 @@ try {
 
       await page.getByRole("button", { name: "Save order" }).click();
       await status.filter({ hasText: "Saved the severity order." }).waitFor();
+      // The Supply-related pill toggled above is not saved yet: the rebuild keeps it and says so.
+      assert.equal(await status.textContent(),
+        "Saved the severity order. Unsaved changes in 1 other row were kept; save that row to apply them.");
+      assert.equal(await page.locator("#configuration-categories > li").nth(0).locator('input[name="supply_related"]').isChecked(), true);
       assert.deepEqual(posts[0].body.ranks, { MEDIUM: 1, LOW: 2, HIGH: 3 });
       assert.equal(posts[0].csrf, "synthetic-csrf");
       assert.deepEqual(await order(), ["MEDIUM", "LOW", "HIGH"]);

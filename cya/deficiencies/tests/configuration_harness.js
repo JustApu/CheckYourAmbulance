@@ -329,5 +329,36 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(nodes["configuration-status"].textContent, "Configuration was not saved.");
   assert.match(nodes["configuration-error"].textContent, /CONFIGURATION_UNCHANGED/);
   assert.equal(queue.length, 0);
+  // Saving one thing rebuilds every row; unsaved edits in the other rows are kept and announced,
+  // and the saved row shows the server's values (Codex, #552 comment 7685410778).
+  {
+    const category = byKind(nodes["configuration-categories"], "category-edit");
+    const supply = category.querySelector('[name="supply_related"]');
+    supply.checked = true;
+    await supply.dispatch("change");
+    const low = byKind(severities.children.find((li) => li.dataset.code === "LOW"), "severity-edit");
+    low.querySelector('[name="label"]').value = "Low (cosmetic)";
+    const high = byKind(severities.children.find((li) => li.dataset.code === "HIGH"), "severity-edit");
+    high.querySelector('[name="description"]').value = "Edited, then saved";
+    queue.push({ok: true, status: 201, body: {status: "COMMITTED"}}, {ok: true, body: retired});
+    await high.dispatch("submit");
+    await settle();
+    assert.equal(nodes["configuration-status"].textContent,
+      "Saved severity HIGH (High). Unsaved changes in 2 other rows were kept; save those rows to apply them.");
+    const rebuiltCategory = byKind(nodes["configuration-categories"], "category-edit");
+    assert.notEqual(rebuiltCategory, category);
+    assert.equal(rebuiltCategory.querySelector('[name="supply_related"]').checked, true);
+    assert.ok(rebuiltCategory.querySelector('[name="supply_related"]').parentNode.classList.contains("is-assigned"));
+    const rebuiltLow = byKind(severities.children.find((li) => li.dataset.code === "LOW"), "severity-edit");
+    assert.equal(rebuiltLow.querySelector('[name="label"]').value, "Low (cosmetic)");
+    const rebuiltHigh = byKind(severities.children.find((li) => li.dataset.code === "HIGH"), "severity-edit");
+    assert.equal(rebuiltHigh.querySelector('[name="description"]').value, "High criteria"); // from the server
+    // A row with nothing unsaved adds nothing to the announcement.
+    queue.push({ok: true, status: 201, body: {status: "COMMITTED"}}, {ok: true, body: retired});
+    await rebuiltCategory.dispatch("submit");
+    await settle();
+    assert.equal(nodes["configuration-status"].textContent,
+      "Saved category Equipment. Unsaved changes in 1 other row were kept; save that row to apply them.");
+  }
   console.log("deficiency configuration page harness passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -23,6 +23,10 @@
   // The active levels in their on-screen order, the order the server last confirmed, and the
   // server's active ranks (a reorder hands the same ranks out again in the new order).
   const order = {codes: [], saved: [], ranks: [], rows: {}, labels: {}};
+  // Each row's form by key ("category:<id>" or "severity:<code>"), so a rebuild after one save can
+  // keep what was typed but not yet saved in the other rows (Codex, #552 comment 7685410778).
+  let rowForms = new Map();
+  const EDITABLE = ["label", "description", "active", "supply_related", "vehicle_related"];
 
   function newOperationId() {
     if (!window.crypto || !window.crypto.randomUUID) {
@@ -140,6 +144,31 @@
     return result;
   }
 
+  function fieldValues(form) {
+    const values = {};
+    EDITABLE.forEach((field) => {
+      const control = form.querySelector('[name="' + field + '"]');
+      if (control) { values[field] = control.type === "checkbox" ? Boolean(control.checked) : control.value; }
+    });
+    return values;
+  }
+
+  // What the admin changed in a row and has not saved: the fields whose value differs from the
+  // value the row was built with, or null.
+  function unsavedChanges(form) {
+    const now = fieldValues(form);
+    const changed = {};
+    Object.keys(now).forEach((field) => {
+      if (now[field] !== form.loadedValues[field]) { changed[field] = now[field]; }
+    });
+    return Object.keys(changed).length ? changed : null;
+  }
+
+  function rememberRow(key, form) {
+    form.loadedValues = fieldValues(form);
+    rowForms.set(key, form);
+  }
+
   function rowForm(kind, endpoint, submitText, name) {
     const result = element("form", "admin-form configuration-row-form config-row-form");
     result.dataset.kind = kind;
@@ -234,6 +263,7 @@
     actions(form, item.label);
     li.appendChild(form);
     li.appendChild(historyDisclosure(item.label, revisions, false));
+    rememberRow("category:" + item.category_id, form);
     return li;
   }
 
@@ -275,6 +305,7 @@
     actions(form, name, extra);
     li.appendChild(form);
     li.appendChild(historyDisclosure(name, revisions, true));
+    rememberRow("severity:" + item.code, form);
     return li;
   }
 
@@ -345,6 +376,7 @@
   }
 
   function renderCurrent(data) {
+    rowForms = new Map();
     clear(categoryList);
     data.categories.forEach((item) => {
       const revisions = (data.category_history || []).filter((row) => row.category_id === item.category_id);
@@ -377,7 +409,38 @@
 
   // After a save, `done` names what was saved; it replaces "Configuration loaded." so the result is
   // what the status region announces.
-  async function load(done) {
+  // Unsaved edits in rows other than `saved` are re-applied to the rebuilt rows, which say so.
+  function collectDrafts(saved) {
+    const drafts = new Map();
+    rowForms.forEach((form, key) => {
+      if (form === saved) { return; }
+      const changed = unsavedChanges(form);
+      if (changed) { drafts.set(key, changed); }
+    });
+    return drafts;
+  }
+
+  function restoreDrafts(drafts) {
+    let kept = 0;
+    drafts.forEach((changed, key) => {
+      const form = rowForms.get(key);
+      if (!form) { return; }
+      Object.keys(changed).forEach((field) => {
+        const control = form.querySelector('[name="' + field + '"]');
+        if (!control) { return; }
+        if (control.type === "checkbox") {
+          control.checked = changed[field];
+          syncPill(control);
+        } else {
+          control.value = changed[field];
+        }
+      });
+      kept += 1;
+    });
+    return kept;
+  }
+
+  async function load(done, saved) {
     hideError();
     if (!done) { setStatus("Loading configuration…"); }
     try {
@@ -388,9 +451,15 @@
       const body = await response.json();
       if (!response.ok) { throw new Error(body.code || "CONFIGURATION_UNAVAILABLE"); }
       const discarded = Boolean(done) && orderChanged();
+      const drafts = collectDrafts(saved);
       renderCurrent(body);
+      const kept = restoreDrafts(drafts);
       document.getElementById("configuration-history-truncated").hidden = !body.history_truncated;
-      setStatus(done ? done + (discarded ? " The unsaved severity order was discarded." : "") : "Configuration loaded.");
+      setStatus(done
+        ? done + (discarded ? " The unsaved severity order was discarded." : "")
+          + (kept === 1 ? " Unsaved changes in 1 other row were kept; save that row to apply them." : "")
+          + (kept > 1 ? " Unsaved changes in " + kept + " other rows were kept; save those rows to apply them." : "")
+        : "Configuration loaded.");
     } catch (failure) {
       showError("Configuration could not be loaded. Reload this page or contact an administrator. (" + failure.message + ")");
       setStatus(done ? done + " The page could not refresh; reload it to see the change." : "Configuration unavailable.");
@@ -493,7 +562,7 @@
         editor.reset();
         editor.querySelectorAll('input[type="checkbox"]').forEach(syncPill);
       }
-      await load(done);
+      await load(done, editor);
       focusStatus();
     } catch (failure) {
       if (confirmed) {
