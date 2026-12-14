@@ -166,6 +166,7 @@ BROWSER_TEST_PATHS = frozenset(
         "tools/vehicle_landing_smoke.mjs",
         "tools/vehicle_readings_smoke.mjs",
         "tools/vehicle_print_smoke.mjs",
+        "tools/configuration_screen_smoke.mjs",
         "tools/photos_panel_smoke.mjs",
     }
 )
