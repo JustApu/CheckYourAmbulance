@@ -24,6 +24,8 @@ from cya.testing.fixtures import FIXTURE_DIR, FixtureError, load_fixture
 STUB_CLIENT_ID = "stub-client-id.apps.example.invalid"
 STUB_CLIENT_SECRET = "stub-client-secret-not-a-secret"
 STUB_HOSTED_DOMAIN = "agency.example"
+# What a person types on the email-first sign-in page (SPEC AUTH-7); only a hint for the provider.
+SIGN_IN_EMAIL = f"crew@{STUB_HOSTED_DOMAIN}"
 STUB_REDIRECT_URI = "https://cya.example/auth/callback/"
 STUB_KID = "stub-key-1"
 

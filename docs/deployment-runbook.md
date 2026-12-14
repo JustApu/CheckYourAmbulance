@@ -140,7 +140,7 @@ does not claim a root-only source file prevents exposure by the running process.
 | `CYA_ROUTING_DB_NAME` | The routing database (default `cya_routing`). Agency databases are not configured here: each is named `cyaa<32 hex>` and selected per request (SPEC TEN-4) |
 | `CYA_DB_USER`, `CYA_DB_PASSWORD` | Runtime file: the routing database's own runtime login, which holds `SELECT` on `routing_agency`, `SELECT`, `INSERT` on the append-only routing audit tables `routing_audit_event`, `routing_audit_outbox` and `routing_audit_delivery` and the append-only troubleshooting tables `routing_troubleshoot_access`, `routing_troubleshoot_end` and `routing_troubleshoot_request`, and `SELECT`, `INSERT`, `UPDATE` on `routing_system_administrator` for audited lifecycle commands (see [Routing runtime login](#routing-runtime-login-issue-371)). Each agency's login comes from `CYA_AGENCY_CREDENTIALS_DIR`. Owner credentials only in protected maintenance context |
 | `CYA_DATABASE_ROLE` | `runtime` for the app; `schema_owner` only for maintenance commands |
-| `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/`. `CYA_GOOGLE_HOSTED_DOMAIN` is optional and only a hint to Google's account chooser: since [issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365), an agency user can sign in only with a Workspace domain verified for an active agency in the system-administration console (TEN-5), so verify each agency's domain before deploying #365 |
+| `CYA_GOOGLE_CLIENT_ID`, `CYA_GOOGLE_CLIENT_SECRET`, `CYA_GOOGLE_HOSTED_DOMAIN`, `CYA_GOOGLE_REDIRECT_URI` | Organization-owned OAuth configuration; exact HTTPS callback `/auth/callback/`. `CYA_GOOGLE_HOSTED_DOMAIN` is optional and only a hint to Google's account chooser; since email-first sign-in ([issue #549](https://github.com/JustApu/CheckYourAmbulance/issues/549), AUTH-7) agency sign-in sends the typed address's domain instead, so the setting no longer affects it: since [issue #365](https://github.com/JustApu/CheckYourAmbulance/issues/365), an agency user can sign in only with a Workspace domain verified for an active agency in the system-administration console (TEN-5), so verify each agency's domain before deploying #365 |
 | `CYA_SYSTEM_ADMIN_DOMAIN` | The Google Workspace domain for the separately configured system-administrator identity |
 | `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_ID`, `CYA_SYSTEM_ADMIN_GOOGLE_CLIENT_SECRET` | OAuth Web application client for system-administrator sign-in. It may be the agency sign-in client itself, with user type External and both callbacks registered (owner decision 2026-12-11; the go-live host runs this way). Each sign-in keeps its own callback and its own account checks |
 | `CYA_SYSTEM_ADMIN_GOOGLE_REDIRECT_URI` | Exact HTTPS callback `/system-admin/callback/` registered on that client |
@@ -1415,8 +1415,8 @@ Rate-limit sign-in at the proxy and in the application. With nginx,
 it to locations; use a bounded burst and intentional rejection status. Configure
 all `/auth/` entry points, especially login and callback, without blocking
 legitimate shared-IP crew sign-ins. Tune and record rates on the rehearsal host.
-The application limit (`cya/accounts/ratelimit.py`) counts `/auth/login/` and
-`/auth/callback/` separately per client address and answers 429 with
+The application limit (`cya/accounts/ratelimit.py`) counts the sign-in page (`GET /auth/login/`),
+starting sign-in (`POST /auth/login/`) and `/auth/callback/` separately per client address and answers 429 with
 `Retry-After` before any sign-in cookie, session, audit record or call to Google.
 Behind the proxy it keys on `X-Real-IP` only when `CYA_TRUST_PROXY_SSL_HEADER=1`,
 so the proxy must overwrite that header on every request

@@ -20,6 +20,7 @@ from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.stubs import (
     AUDIT,
     ROLE_GRANTER,
+    SIGN_IN_EMAIL,
     STUB_HOSTED_DOMAIN,
     activate_stub_google,
     register_stub_agency,
@@ -43,7 +44,7 @@ class AgencySignInMixin:
 
     def sign_in(self, sub, client=None, **claims):
         client = client or Client()
-        response = client.get("/auth/login/")
+        response = client.post("/auth/login/", {"email": SIGN_IN_EMAIL})
         request = RequestFactory().get("/")
         request.COOKIES[SIGNIN_COOKIE] = response.cookies[SIGNIN_COOKIE].value
         transaction = json.loads(request.get_signed_cookie(SIGNIN_COOKIE, salt=SIGNIN_COOKIE_SALT))

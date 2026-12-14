@@ -20,7 +20,12 @@ from cya.accounts.views import SIGNIN_COOKIE, SIGNIN_COOKIE_SALT
 from cya.authorization.models import RoleGrant
 from cya.authorization.persistence import current_role_codes
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.testing.stubs import activate_stub_google, register_stub_agency, stub_google_settings
+from cya.testing.stubs import (
+    SIGN_IN_EMAIL,
+    activate_stub_google,
+    register_stub_agency,
+    stub_google_settings,
+)
 
 URL = "/administration/roles/"
 
@@ -50,7 +55,11 @@ class RoleHttpHarness:
     def sign_in(self, sub):
         register_stub_agency()
         client = Client(enforce_csrf_checks=True)
-        response = client.get("/auth/login/")
+        client.get("/auth/login/")  # the email-first page sets the CSRF cookie (AUTH-7)
+        response = client.post(
+            "/auth/login/",
+            {"email": SIGN_IN_EMAIL, "csrfmiddlewaretoken": client.cookies["csrftoken"].value},
+        )
         request = RequestFactory().get("/")
         request.COOKIES[SIGNIN_COOKIE] = response.cookies[SIGNIN_COOKIE].value
         txn = json.loads(request.get_signed_cookie(SIGNIN_COOKIE, salt=SIGNIN_COOKIE_SALT))
