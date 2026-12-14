@@ -11,6 +11,11 @@ and is never backdated (migration 0002 refuses otherwise). The command appends t
 updates kit_instance's vehicle, compartment and active flag in the same transaction, so that
 projection and history cannot disagree.
 
+Storage (SPEC 18.0.0 KMV-2, issue #607): a kit not on a vehicle may name where it is stored,
+and any move may carry a note. They are written to kit_movement, extending the move's event, by
+the same command. A move that only changes the storage place is a new event, so each kit has
+one timeline; it touches no vehicle, so obligations are unaffected (TIME-1a).
+
 Locking: the vehicles involved (the one the kit leaves and the one it joins) are locked first,
 in id order, then the kit row, then its latest event. Obligation generation locks the vehicle
 row first as well, so a unit and a kit change on one vehicle serialize. After the command
@@ -28,7 +33,14 @@ from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import Role
 from cya.checklists.models import Compartment, KitInstance, Vehicle
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
-from cya.kits.models import KitAssignmentEvent, KitDefinition, KitInstanceDefinition
+from cya.kits.models import (
+    MAX_MOVEMENT_NOTE,
+    MAX_STORAGE_PLACE,
+    KitAssignmentEvent,
+    KitDefinition,
+    KitInstanceDefinition,
+    KitMovement,
+)
 from cya.obligations.generation import reconcile_vehicle
 
 logger = logging.getLogger(__name__)
@@ -100,21 +112,73 @@ def _placement(organization_id, vehicle, compartment_id):
     return compartment
 
 
-def _snapshot(kit_id, event_id, sequence, vehicle_id, compartment_id, active):
-    return {
-        "schema_version": 1,
-        "values": {
-            "kit_id": kit_id,
-            "event_id": event_id,
-            "sequence": sequence,
-            "vehicle_id": vehicle_id,
-            "compartment_id": compartment_id,
-            "active": active,
-        },
+def _snapshot(
+    kit_id, event_id, sequence, vehicle_id, compartment_id, active, place=None, note=None
+):
+    values = {
+        "kit_id": kit_id,
+        "event_id": event_id,
+        "sequence": sequence,
+        "vehicle_id": vehicle_id,
+        "compartment_id": compartment_id,
+        "active": active,
     }
+    # Audit snapshots hold no free text (docs/check-records.md): only whether a storage place
+    # or note was recorded, and only when one was, so earlier snapshots keep their shape.
+    if place is not None:
+        values["has_storage_place"] = True
+    if note is not None:
+        values["has_note"] = True
+    return {"schema_version": 1, "values": values}
 
 
-def _append(receipt, actor, *, event_id, org, kit, prior, vehicle_id, compartment_id, active):
+def _text(value, limit, what):
+    """None for no value; otherwise stripped text of 1 to `limit` characters."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise KitError(f"{what} must be text")
+    value = value.strip()
+    if not value:
+        return None
+    if len(value) > limit:
+        raise KitError(f"{what} can be at most {limit} characters")
+    return value
+
+
+def _storage(storage_place, note, vehicle_id):
+    place = _text(storage_place, MAX_STORAGE_PLACE, "storage place")
+    note = _text(note, MAX_MOVEMENT_NOTE, "note")
+    if place is not None and vehicle_id is not None:
+        raise KitError("a kit on a vehicle has no storage place")
+    return place, note
+
+
+def _no_place_when_inactive(place, active):
+    if place is not None and not active:
+        raise KitError("a deactivated kit has no storage place")
+
+
+def storage_place_of(event):
+    """The storage place an assignment event names, or None (KMV-2)."""
+    movement = KitMovement.objects.filter(event_id=event.pk).only("storage_place").first()
+    return movement.storage_place if movement else None
+
+
+def _append(
+    receipt,
+    actor,
+    *,
+    event_id,
+    org,
+    kit,
+    prior,
+    vehicle_id,
+    compartment_id,
+    active,
+    place=None,
+    note=None,
+):
     KitAssignmentEvent.objects.create(
         id=event_id,
         organization_id=org,
@@ -133,6 +197,18 @@ def _append(receipt, actor, *, event_id, org, kit, prior, vehicle_id, compartmen
     KitInstance.objects.filter(pk=kit.pk).update(
         vehicle_id=vehicle_id, compartment_id=compartment_id, active=active
     )
+    if place is not None or note is not None:
+        KitMovement.objects.create(
+            organization_id=org,
+            event_id=event_id,
+            kit=kit,
+            storage_place=place,
+            note=note,
+            command=receipt,
+            recorded_at=receipt.recorded_at,
+            actor_user=actor.user,
+            actor_roles_at_time=list(actor.roles),
+        )
 
 
 def _reconcile_after(organization_id, vehicle_ids):
@@ -177,12 +253,22 @@ def _definition(org, definition_id):
     return definition
 
 
-def add_kit_instance(*, label, vehicle_id=None, compartment_id=None, definition_id=None, **context):
+def add_kit_instance(
+    *,
+    label,
+    vehicle_id=None,
+    compartment_id=None,
+    definition_id=None,
+    storage_place=None,
+    note=None,
+    **context,
+):
     """Create an active physical kit, unassigned in stock or assigned to a compartment.
 
     definition_id names the kit definition the instance has, fixed for its life (SPEC 4.6
     KDEF-3). It is optional while checklists still place kits by slot (KDEF-8); an instance
-    without one has no kit definition. With no vehicle or compartment, the kit is active stock.
+    without one has no kit definition. With no vehicle or compartment, the kit is active stock,
+    and storage_place may name where it is kept (KMV-2); note is an optional remark.
     """
     org = context["organization_id"]
     if (vehicle_id is None) != (compartment_id is None):
@@ -194,6 +280,7 @@ def add_kit_instance(*, label, vehicle_id=None, compartment_id=None, definition_
         canonical_id(definition_id)
     if not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL:
         raise KitError(f"label must be nonblank text of at most {MAX_LABEL} characters")
+    place, note = _storage(storage_place, note, vehicle_id)
 
     def build(actor):
         vehicles = _lock_vehicles(org, [vehicle_id]) if vehicle_id is not None else {}
@@ -221,6 +308,8 @@ def add_kit_instance(*, label, vehicle_id=None, compartment_id=None, definition_
                 vehicle_id=vehicle_id,
                 compartment_id=compartment_id,
                 active=True,
+                place=place,
+                note=note,
             )
             if definition is not None:
                 KitInstanceDefinition.objects.create(
@@ -250,14 +339,25 @@ def add_kit_instance(*, label, vehicle_id=None, compartment_id=None, definition_
             apply=apply,
             target_type="ORGANIZATION",
             target_id=org,
-            new_snapshot=_snapshot(kit_id, event_id, 1, vehicle_id, compartment_id, True),
+            new_snapshot=_snapshot(
+                kit_id, event_id, 1, vehicle_id, compartment_id, True, place, note
+            ),
         )
 
     request = {"label": label, "vehicle_id": vehicle_id, "compartment_id": compartment_id}
     if definition_id is not None:
         # Only when given, so the digest of an existing kind of request is unchanged.
         request["definition_id"] = definition_id
+    _storage_request(request, place, note)
     return _execute(context, ADD_COMMAND, request, build, lambda body: body["vehicle_ids"])
+
+
+def _storage_request(request, place, note):
+    # Only when given, so the digest of an existing kind of request is unchanged.
+    if place is not None:
+        request["storage_place"] = place
+    if note is not None:
+        request["note"] = note
 
 
 def record_kit_assignment(
@@ -268,6 +368,8 @@ def record_kit_assignment(
     compartment_id=None,
     expected_vehicle_id=None,
     expected_event_id=None,
+    storage_place=None,
+    note=None,
     **context,
 ):
     """Move a kit instance to a compartment of a vehicle (active), or deactivate it (not on any).
@@ -279,6 +381,10 @@ def record_kit_assignment(
     expected_event_id, when given, is the latest assignment event the caller showed. If the
     kit's latest event is any other, the command raises KitChanged and records nothing, so a
     stale screen cannot overwrite a move made since it was read (issue #277).
+
+    storage_place names where an active kit on no vehicle is kept (KMV-2); a deactivated kit has
+    none. An active kit off every vehicle may move to another storage place, a new event. note is an optional remark
+    on the move. Both are recorded in kit_movement.
     """
     org = context["organization_id"]
     canonical_id(kit_id)
@@ -295,6 +401,8 @@ def record_kit_assignment(
         canonical_id(compartment_id)
     elif not active and (vehicle_id is not None or compartment_id is not None):
         raise KitError("a deactivated kit is on no vehicle or compartment")
+    place, note = _storage(storage_place, note, vehicle_id)
+    _no_place_when_inactive(place, active)
 
     def build(actor):
         kit = KitInstance.objects.filter(organization_id=org, pk=kit_id).first()
@@ -324,11 +432,13 @@ def record_kit_assignment(
             not prior.active or str(prior.vehicle_id or "") != expected_vehicle_id
         ):
             raise KitError("kit instance is not assigned to this vehicle")
-        same = (prior.active, str(prior.vehicle_id or ""), str(prior.compartment_id or "")) == (
-            active,
-            vehicle_id or "",
-            compartment_id or "",
-        )
+        prior_place = storage_place_of(prior)
+        same = (
+            prior.active,
+            str(prior.vehicle_id or ""),
+            str(prior.compartment_id or ""),
+            prior_place or "",
+        ) == (active, vehicle_id or "", compartment_id or "", place or "")
         if same:
             raise KitError("kit instance is already in that state")
         if active and vehicle_id is not None:
@@ -347,6 +457,8 @@ def record_kit_assignment(
                 vehicle_id=vehicle_id,
                 compartment_id=compartment_id,
                 active=active,
+                place=place,
+                note=note,
             )
 
         affected = sorted({v for v in involved if v is not None})
@@ -369,8 +481,11 @@ def record_kit_assignment(
                 str(prior.vehicle_id) if prior.vehicle_id else None,
                 str(prior.compartment_id) if prior.compartment_id else None,
                 prior.active,
+                prior_place,
             ),
-            new_snapshot=_snapshot(kit_id, event_id, sequence, vehicle_id, compartment_id, active),
+            new_snapshot=_snapshot(
+                kit_id, event_id, sequence, vehicle_id, compartment_id, active, place, note
+            ),
         )
 
     request = {
@@ -384,4 +499,5 @@ def record_kit_assignment(
     if expected_event_id is not None:
         # Only when given, so the digest of an existing kind of request is unchanged.
         request["expected_event_id"] = expected_event_id
+    _storage_request(request, place, note)
     return _execute(context, ASSIGN_COMMAND, request, build, lambda body: body["vehicle_ids"])

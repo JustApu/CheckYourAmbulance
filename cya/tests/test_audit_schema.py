@@ -96,6 +96,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "vehicle_kit_list_publication",
                     "position_key",
                     "kit_instance_definition",
+                    "kit_movement",
                     "paper_entry_batch",
                     "paper_entry_performer",
                     "paper_entry_kit_version",

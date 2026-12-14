@@ -8,7 +8,8 @@ projection of the latest event, updated by the same command (cya.kits.commands).
 
 An assignment takes effect at the instant it is recorded and is never backdated (migration 0002
 refuses effective_at before recorded_at). Writers go through cya.kits.commands; the reader is
-cya.kits.history. Full movement workflows (transfers between stations) are R2 (kit_movement).
+cya.kits.history. kit_movement (SPEC 18.0.0 KMV-2) extends an event with a storage place and a
+note; it never changes the event.
 """
 
 from django.db import models
@@ -116,6 +117,52 @@ class KitSealDesignation(Evidence):
 
     def __str__(self):
         return f"KitSealDesignation {self.pk}"
+
+
+MAX_STORAGE_PLACE = 200
+MAX_MOVEMENT_NOTE = 500
+
+
+class KitMovement(Evidence):
+    """Where a kit not on a vehicle is stored, and why it moved (SPEC 18.0.0 KMV-2, issue #607).
+
+    One row extends one kit_assignment_event, written by the same command, when the move names
+    a storage place or a note. It never changes the event, so obligation generation, which reads
+    only kit_assignment_event (TIME-1a), is unaffected. A storage place is allowed only on an
+    event with no vehicle (migration 0004 refuses otherwise). The kit's current storage place is
+    the one on its latest event; none there means no place is named. A kit's contents are never
+    Inventory stock (KMV-1): nothing here touches the Inventory module.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    event = models.OneToOneField(
+        KitAssignmentEvent, on_delete=models.PROTECT, related_name="movement"
+    )
+    kit = models.ForeignKey(KitInstance, on_delete=models.PROTECT, related_name="+")
+    storage_place = models.CharField(max_length=MAX_STORAGE_PLACE, null=True)  # noqa: DJ001
+    note = models.CharField(max_length=MAX_MOVEMENT_NOTE, null=True)  # noqa: DJ001
+
+    class Meta:
+        db_table = "kit_movement"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="kitmove_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(storage_place__isnull=True) | non_blank("storage_place"),
+                name="kitmove_place_nonblank",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(note__isnull=True) | non_blank("note"),
+                name="kitmove_note_nonblank",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(storage_place__isnull=False) | models.Q(note__isnull=False),
+                name="kitmove_says_something",
+            ),
+        ]
+
+    def __str__(self):
+        return f"KitMovement {self.pk}"
 
 
 # --- kit definitions (SPEC 4.6 KDEF-1 to KDEF-8, issue #129) ---------------------------------
