@@ -115,13 +115,14 @@ try {
       assert.equal(await supply.isChecked(), true);
       assert.equal(await supply.evaluate((input) => input.parentElement.classList.contains("is-assigned")), true);
 
-      // Issue #553: Chrome's own accessibility tree (what NVDA reads) keeps the space before a
-      // visually hidden name part. Playwright's role queries compute names themselves and matched
-      // "Move up Medium" even while NVDA heard "Move upMedium".
+      // Issue #553: control names in Chrome's own accessibility tree. A coarse guard only: headless
+      // Chrome reported "Move up Medium" here while NVDA on Windows Chrome still read "Move upMedium"
+      // (separate space text node, c81009e). The owner NVDA check is the real test; the harness pins
+      // the no-break space that passed it.
       const cdp = await page.context().newCDPSession(page);
       const { nodes: axNodes } = await cdp.send("Accessibility.getFullAXTree");
       const axNames = axNodes.filter((node) => ["button", "DisclosureTriangle"].includes(node.role?.value))
-        .map((node) => node.name?.value || "");
+        .map((node) => (node.name?.value || "").replace(/\u00a0/g, " "));
       for (const expected of ["Move up Medium", "Move down Medium", "Save Equipment", "History of Equipment"]) {
         assert.ok(axNames.includes(expected), `${viewport.name}: no accessible name "${expected}" in ${JSON.stringify(axNames)}`);
       }
@@ -144,7 +145,7 @@ try {
       await page.getByRole("button", { name: "Move up Medium" }).click();
       assert.deepEqual(await order(), ["MEDIUM", "LOW", "HIGH"]);
       assert.equal(await status.textContent(), "Medium moved to position 1 of 3. Select Save order to keep it.");
-      assert.equal(await page.evaluate(() => document.activeElement.textContent), "Move down Medium");
+      assert.equal(await page.evaluate(() => document.activeElement.textContent.replace(/\u00a0/g, " ")), "Move down Medium");
       assert.equal(await page.locator("#configuration-order-state").isHidden(), false);
       // The same move by keyboard: Move down is focused, Enter moves Medium back down one place.
       await page.keyboard.press("Enter");
