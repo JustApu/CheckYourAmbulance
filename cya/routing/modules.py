@@ -229,7 +229,7 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "vehicle-live-updates",
     }
 )
-INVENTORY_ROUTES = frozenset({"inventory-home"})
+INVENTORY_ROUTES = frozenset({"inventory-home", "inventory-catalog", "inventory-catalog-item"})
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
 # Unknown event types fail closed so adding a producer requires an explicit module decision.

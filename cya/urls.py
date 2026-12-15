@@ -21,6 +21,7 @@ from cya.inspections import settings_views as inspection_settings_views
 from cya.inspections import views as inspection_views
 from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
+from cya.inventory import catalog_views as inventory_catalog_views
 from cya.kits import (
     definition_admin_views,
     inventory_views,
@@ -56,6 +57,12 @@ urlpatterns = [
     path("", shell.home, name="home"),
     path("inventory/", shell.inventory, name="inventory-home"),
     path("inventory/access/", inventory_access_views.access, name="inventory-access"),
+    path("inventory/catalog/", inventory_catalog_views.catalog_list, name="inventory-catalog"),
+    path(
+        "inventory/catalog/<str:item_id>/",
+        inventory_catalog_views.catalog_item,
+        name="inventory-catalog-item",
+    ),
     path("manifest.webmanifest", brand_views.manifest, name="web-manifest"),
     path("icons/<str:name>", brand_views.icon, name="brand-icon"),
     path("fleet/readiness/", readiness_views.screen, name="fleet-readiness"),

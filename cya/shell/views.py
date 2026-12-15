@@ -302,10 +302,20 @@ def inventory(request):
             and entry.location_id is not None
             for entry in inventory_entries
         )
+        can_use_catalog = resolve_access(
+            role_ids=inventory_roles,
+            permission="catalog",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed
     except (DatabaseError, ValueError):
-        can_manage_access = False
+        can_manage_access = can_use_catalog = False
     return render(
         request,
         "shell/inventory.html",
-        {"title": "Inventory", "can_manage_inventory_access": can_manage_access},
+        {
+            "title": "Inventory",
+            "can_manage_inventory_access": can_manage_access,
+            "can_use_catalog": can_use_catalog,
+        },
     )
