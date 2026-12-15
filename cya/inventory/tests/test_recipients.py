@@ -448,6 +448,33 @@ class RecipientCommandTests(RecipientCase):
         self.assertEqual(sum(isinstance(result, str) for result in results), 1)
         self.assertEqual(Recipient.objects.count(), 1)
 
+    def test_concurrent_unconfirmed_adds_of_one_name_flag_the_later_one(self):
+        # The name flag is not a database key (a confirmed duplicate is allowed), so it rests on
+        # the agency row lock taken before the check: the later request sees the earlier row.
+        self.grant(self.supervisor, "ADMINISTRATOR")
+        names = {
+            self.admin.pk: "Synthetic  Twin Clinic",
+            self.supervisor.pk: "synthetic twin CLINIC",
+        }
+
+        def create(actor):
+            try:
+                return self.create(
+                    actor=actor, name=names[actor.pk], email=f"twin-{actor.pk}@example.test"
+                )
+            except Exception as error:  # noqa: BLE001 - the loser's refusal is the result
+                return error
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(create, (self.admin, self.supervisor)))
+        self.assertEqual(sum(isinstance(result, str) for result in results), 1)
+        (refused,) = [result for result in results if not isinstance(result, str)]
+        self.assertEqual(getattr(refused, "reason_code", None), "RECIPIENT_POSSIBLE_DUPLICATE")
+        self.assertEqual(Recipient.objects.count(), 1)
+        self.assertEqual(RecipientEvent.objects.count(), 1)
+
     def test_concurrent_entries_for_one_user_have_one_winner(self):
         self.grant(self.supervisor, "ADMINISTRATOR")
         crew_id = str(self.crew.pk)
