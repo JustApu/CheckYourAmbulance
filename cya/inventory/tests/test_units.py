@@ -360,7 +360,40 @@ class UnitCommandTests(UnitCase):
         new_box = self.add_unit(item_id, "box", 200)
         add("10000000000001", unit_id=new_box)
         # Without a variant override, small now uses the new item box.
-        add("10000000000006", variant_id=small, unit_id=new_box)
+        small_new = add("10000000000006", variant_id=small, unit_id=new_box)
+
+        # The database repeats the override rule: a direct barcode for medium cannot name the
+        # item's box, which medium replaces with its own.
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            CatalogBarcode.objects.create(
+                organization=self.org,
+                item_id=item_id,
+                variant_id=medium,
+                code="10000000000007",
+                active_code="10000000000007",
+                unit_conversion_id=new_box,
+            )
+        # Nor may small later replace the item's box while its barcode names that box.
+        self.assertEqual(
+            self.refusal(
+                units.add_unit, item_id=item_id, unit="Box", base_quantity=10, variant_id=small
+            ),
+            "UNIT_REPLACES_BARCODED_UNIT",
+        )
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            UnitConversion.objects.create(
+                organization=self.org,
+                item_id=item_id,
+                variant_id=small,
+                variant_key=small,
+                unit="box",
+                unit_key="box",
+                active_unit_key="box",
+                base_quantity=10,
+                base_unit="each",
+            )
+        self.invoke(catalog.retire_barcode, item_id=item_id, barcode_id=small_new)
+        self.add_unit(item_id, "box", 10, variant_id=small)
 
     def test_barcodes_compare_exactly_by_case(self):
         item_id = self.create_item()

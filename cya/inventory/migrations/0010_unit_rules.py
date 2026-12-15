@@ -46,6 +46,12 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit base unit mismat
 IF NEW.variant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_variant v
  WHERE v.id=NEW.variant_id AND v.item_id=NEW.item_id)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit variant mismatch'; END IF;
+IF NEW.variant_id IS NOT NULL AND EXISTS (SELECT 1 FROM catalog_barcode b
+ JOIN unit_conversion u ON u.id=b.unit_conversion_id
+ WHERE b.variant_id=NEW.variant_id AND b.state='ACTIVE' AND u.variant_id IS NULL
+ AND u.unit_key=NEW.unit_key)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit replaces one with barcodes';
+END IF;
 END""",
     # CAT-7: a conversion is retired, never edited.
     r"""CREATE TRIGGER `cya_unit_conversion_bu` BEFORE UPDATE ON `unit_conversion`
@@ -74,7 +80,9 @@ END""",
 ]
 
 # A barcode of a packaging unit names an active unit its item or variant uses: the variant's own,
-# or one of the item's (CAT-2, CAT-6); the unit it names never changes.
+# or one of the item's that the variant does not replace (CAT-2, CAT-6); the unit it names never
+# changes. The unit_conversion insert trigger above keeps a variant from later replacing an item
+# unit that its active barcodes name.
 (_PREVIOUS_BARCODE_BI,) = [
     sql for sql in _catalog.SQL if sql.startswith("CREATE TRIGGER `cya_catalog_barcode_bi`")
 ]
@@ -83,7 +91,9 @@ END""",
 ]
 _BARCODE_UNIT_RULE = r"""IF NEW.unit_conversion_id IS NOT NULL AND NOT EXISTS (SELECT 1
  FROM unit_conversion u WHERE u.id=NEW.unit_conversion_id AND u.item_id=NEW.item_id
- AND u.state='ACTIVE' AND (u.variant_id IS NULL OR u.variant_id <=> NEW.variant_id))
+ AND u.state='ACTIVE' AND (u.variant_id <=> NEW.variant_id OR (u.variant_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM unit_conversion o WHERE o.item_id=NEW.item_id
+  AND o.variant_id=NEW.variant_id AND o.active_unit_key=u.unit_key))))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'catalog barcode packaging unit mismatch'; END IF;
 END"""
 BARCODE_BI = _PREVIOUS_BARCODE_BI.removesuffix("END") + _BARCODE_UNIT_RULE

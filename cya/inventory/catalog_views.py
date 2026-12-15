@@ -125,6 +125,9 @@ REFUSALS = {
     "UNIT_NOT_AVAILABLE": (
         "That packaging unit is retired or does not apply to the chosen item or variant."
     ),
+    "UNIT_REPLACES_BARCODED_UNIT": (
+        "Barcodes of this variant name the item's unit of that name. Retire them first."
+    ),
     "BASE_UNIT_HAS_PACKAGING_UNITS": (
         "The base unit cannot change while the item has packaging units. Retire them first."
     ),

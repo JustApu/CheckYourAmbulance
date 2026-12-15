@@ -143,6 +143,18 @@ def add_unit(*, item_id, unit, base_quantity, variant_id=None, **context):
                 item=item, variant_key=variant_key, active_unit_key=key
             ).exists():
                 raise CommandRefused("UNIT_EXISTS")
+            if (
+                variant is not None
+                and CatalogBarcode.objects.filter(
+                    variant=variant,
+                    state="ACTIVE",
+                    unit_conversion__variant__isnull=True,
+                    unit_conversion__unit_key=key,
+                ).exists()
+            ):
+                # The variant's active barcodes name the item's unit of this name: replacing it
+                # would leave them naming a unit the variant no longer uses (CAT-2, CAT-9).
+                raise CommandRefused("UNIT_REPLACES_BARCODED_UNIT")
             row = UnitConversion.objects.create(
                 id=unit_conversion_id,
                 organization_id=org_id,
