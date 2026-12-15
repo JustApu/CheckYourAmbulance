@@ -1,8 +1,9 @@
 """Storage hierarchy commands: authorization, validation, cycle and historical state."""
 
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, transaction
 
 from cya.checklists.tests.support import ChecklistCase
 from cya.core.audit_commands import CommandDenied, CommandRefused
@@ -108,6 +109,23 @@ class StorageLocationCommandTests(ChecklistCase):
         self.assertFalse(
             StorageLocation.objects.filter(organization=self.org, name="Child").exists()
         )
+
+    def test_audit_target_trigger_rejects_cross_organization_locations(self):
+        other = type(self.org).objects.create(name="Other agency", station_zone="UTC")
+        foreign = StorageLocation.objects.create(organization=other, name="Foreign")
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            AuditEvent.objects.create(
+                organization=self.org,
+                request_attempt_id=uuid4(),
+                actor_user=self.admin,
+                roles_at_time=["ADMINISTRATOR"],
+                action="STORAGE_LOCATION_CREATE",
+                outcome="SUCCEEDED",
+                correlation_id=uuid4(),
+                target_type="STORAGE_LOCATION",
+                target_id=foreign.pk,
+                recorded_at=timezone.now(),
+            )
 
     def test_non_administrator_cannot_manage_storage(self):
         with self.assertRaises(CommandDenied):
