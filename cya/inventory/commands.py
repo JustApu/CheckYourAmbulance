@@ -131,8 +131,7 @@ def create_location(*, name, parent_id=None, kind="ORDINARY", **context):
             target_id=location_id,
             new_snapshot={
                 "schema_version": 1,
-                "location_created": True,
-                "kind": kind,
+                "values": {"location_created": True, "kind": kind},
             },
         )
 
@@ -170,7 +169,7 @@ def rename_location(*, location_id, name, **context):
             apply=apply,
             target_type="STORAGE_LOCATION",
             target_id=location_id,
-            new_snapshot={"schema_version": 1, "renamed": True},
+            new_snapshot={"schema_version": 1, "values": {"renamed": True}},
         )
 
     return _run(context, "RENAME", {"location_id": location_id, "name": name}, build)
@@ -229,7 +228,7 @@ def move_location(*, location_id, parent_id=None, **context):
             apply=apply,
             target_type="STORAGE_LOCATION",
             target_id=location_id,
-            new_snapshot={"schema_version": 1, "parent_changed": True},
+            new_snapshot={"schema_version": 1, "values": {"parent_changed": True}},
         )
 
     return _run(context, "MOVE", {"location_id": location_id, "parent_id": parent_id}, build)
@@ -260,7 +259,7 @@ def retire_location(*, location_id, **context):
             apply=apply,
             target_type="STORAGE_LOCATION",
             target_id=location_id,
-            new_snapshot={"schema_version": 1, "state": "RETIRED"},
+            new_snapshot={"schema_version": 1, "values": {"state": "RETIRED"}},
         )
 
     return _run(context, "RETIRE", {"location_id": location_id}, build)
@@ -299,7 +298,7 @@ def restore_location(*, location_id, **context):
             apply=apply,
             target_type="STORAGE_LOCATION",
             target_id=location_id,
-            new_snapshot={"schema_version": 1, "state": "ACTIVE"},
+            new_snapshot={"schema_version": 1, "values": {"state": "ACTIVE"}},
         )
 
     return _run(context, "RESTORE", {"location_id": location_id}, build)
