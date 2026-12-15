@@ -2,10 +2,12 @@
 KAUD-4; issue #608).
 
 A Supervisor or Administrator (SPEC 3.3) sets up a program for one kit definition or for the
-sealable cabinets: PERIODIC (each period, every candidate whose last full inspection is at least
-a period ago) or RANDOM (a count or a percentage of the candidates each period, weighted by time
-since full inspection). A program may skip candidates fully inspected within min_days. Each
-change is a new kit_audit_program revision; ending a program is a revision with active false.
+sealable cabinets: PERIODIC (checked daily: every candidate whose last full inspection is at
+least period_days ago) or RANDOM (a count or a percentage of the candidates each period,
+weighted by time since full inspection). A program may skip candidates fully inspected within min_days. Each
+change is a new kit_audit_program revision; a program keeps its subject, mode and period_days
+for life (a different period or mode is a new program), so its period index never changes
+meaning; ending a program is a revision with active false.
 The selection itself is the worker's (cya.seals.audit_selection).
 
 A Supervisor or Administrator may also exempt a sealable kit or cabinet from automatic audits
@@ -16,8 +18,10 @@ or failure audit). Snapshots and response bodies hold ids, numbers and booleans 
 exemption's reason.
 """
 
+import logging
 from datetime import timedelta
 
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -45,8 +49,11 @@ EXEMPT_ACTION = "exempt_kit_audit"
 SET_COMMAND = "KIT_AUDIT_PROGRAM_SET"
 END_COMMAND = "KIT_AUDIT_PROGRAM_END"
 EXEMPT_COMMAND = "KIT_AUDIT_EXEMPT"
-MAX_PROGRAMS = 200  # program histories an organization may hold; every list read is bounded
-MAX_ACTIVE_EXEMPTIONS = 5000
+logger = logging.getLogger(__name__)
+MAX_PROGRAMS = 200  # active programs an organization may hold; every list read is bounded
+MAX_ACTIVE_EXEMPTIONS = 5000  # exemptions in force at once; exempt_from_audits refuses more
+ENDED_SHOWN = 50  # ended programs the page lists
+EXEMPTIONS_SHOWN = 200  # exemptions in force the page lists
 SETTINGS = (
     "subject",
     "kit_definition_id",
@@ -130,20 +137,47 @@ def _row_settings(row):
     }
 
 
+def _latest_revisions(organization_id, at):
+    """Each program's latest revision recorded by `at`, read in SQL (no revision history)."""
+    newer = KitAuditProgram.objects.filter(
+        organization_id=OuterRef("organization_id"),
+        program_id=OuterRef("program_id"),
+        revision__gt=OuterRef("revision"),
+        recorded_at__lte=at,
+    )
+    return (
+        KitAuditProgram.objects.filter(organization_id=organization_id, recorded_at__lte=at)
+        .exclude(Exists(newer))
+        .select_related("kit_definition", "actor_user")
+    )
+
+
 def latest_programs(organization_id, *, at=None):
-    """{program_id: its latest revision recorded by `at` (default now)}, oldest program first."""
+    """{program_id: its latest revision recorded by `at` (default now)} for the programs active
+    then, oldest program first. At most MAX_PROGRAMS are active (set_audit_program refuses
+    more), so the read is bounded by programs, not by revisions or ended programs."""
     at = at or timezone.now()
     rows = list(
-        KitAuditProgram.objects.filter(organization_id=organization_id, recorded_at__lte=at)
-        .order_by("program_id", "-revision")
-        .select_related("kit_definition")[: MAX_PROGRAMS * 50 + 1]
+        _latest_revisions(organization_id, at)
+        .filter(active=True)
+        .order_by("recorded_at", "program_id")[: MAX_PROGRAMS + 1]
     )
-    if len(rows) > MAX_PROGRAMS * 50:
-        raise ValueError("audit program history exceeds its supported size")
-    latest = {}
-    for row in rows:
-        latest.setdefault(str(row.program_id), row)
-    return dict(sorted(latest.items(), key=lambda pair: (pair[1].recorded_at, pair[0])))
+    if len(rows) > MAX_PROGRAMS:
+        logger.error("KIT_AUDIT_PROGRAMS_OVER_LIMIT")
+        rows = rows[:MAX_PROGRAMS]
+    return {str(row.program_id): row for row in rows}
+
+
+def ended_programs(organization_id, *, at=None, limit=ENDED_SHOWN):
+    """(the most recently ended programs' last revisions, newest first, at most limit; whether
+    more exist)."""
+    at = at or timezone.now()
+    rows = list(
+        _latest_revisions(organization_id, at)
+        .filter(active=False)
+        .order_by("-recorded_at", "program_id")[: limit + 1]
+    )
+    return rows[:limit], len(rows) > limit
 
 
 def first_revisions(organization_id, program_ids):
@@ -198,7 +232,8 @@ def set_audit_program(*, program_id=None, **fields):
     """Create a program (program_id None) or change one, as a new revision (KAUD-1).
 
     The context keys (organization_id, actor_id, operation_id, correlation_id,
-    request_attempt_id) come with the settings. A change keeps the program's subject; settings
+    request_attempt_id) come with the settings. A change keeps the program's subject, mode and
+    period_days (KIT_AUDIT_PERIOD_FIXED: start a new program for a different period); settings
     equal to the latest revision's are refused with code NO_CHANGE, and an ended program cannot
     be changed.
     """
@@ -229,7 +264,7 @@ def set_audit_program(*, program_id=None, **fields):
         ):
             raise AuditProgramError("the kit definition is not an active one of the organization")
         if program_id is None:
-            active = sum(1 for row in latest_programs(org, at=now).values() if row.active)
+            active = _latest_revisions(org, now).filter(active=True).count()
             if active >= MAX_PROGRAMS:
                 raise AuditProgramError(f"an organization has at most {MAX_PROGRAMS} programs")
             target, revision, prior = new_id(), 1, None
@@ -247,6 +282,14 @@ def set_audit_program(*, program_id=None, **fields):
                 settings["kit_definition_id"],
             ):
                 raise AuditProgramError("a program keeps its kit definition or cabinets")
+            if (prior["mode"], prior["period_days"]) != (settings["mode"], settings["period_days"]):
+                # The period index is counted in the program's period; changing it (or the mode,
+                # which sets the period length) would reuse or skip recorded periods.
+                raise AuditProgramError(
+                    "a program keeps its mode and period; start a new program for a different "
+                    "period or mode",
+                    code="KIT_AUDIT_PERIOD_FIXED",
+                )
             if prior == settings:
                 raise AuditProgramError("the program already has these settings", code="NO_CHANGE")
             target, revision = program_id, latest.revision + 1
@@ -384,6 +427,15 @@ def exempt_from_audits(*, reason, days, kit_id=None, vehicle_id=None, slot_id=No
     def build(actor):
         now = timezone.now()
         _exemption_subject(org, kit_id, vehicle_id, slot_id, now)
+        if (
+            KitAuditExemption.objects.filter(
+                organization_id=org, recorded_at__lte=now, ends_at__gt=now
+            ).count()
+            >= MAX_ACTIVE_EXEMPTIONS
+        ):
+            raise AuditProgramError(
+                f"at most {MAX_ACTIVE_EXEMPTIONS} exemptions may be in force at once"
+            )
         row_id = new_id()
 
         def apply(receipt, current):
@@ -438,16 +490,26 @@ def exempt_from_audits(*, reason, days, kit_id=None, vehicle_id=None, slot_id=No
     )
 
 
+def _in_force(organization_id, at):
+    return KitAuditExemption.objects.filter(
+        organization_id=organization_id, recorded_at__lte=at, ends_at__gt=at
+    ).order_by("-recorded_at", "id")
+
+
 def active_exemptions(organization_id, at):
-    """The exemptions in force at `at` (recorded by then, ending after it), newest first."""
-    rows = list(
-        KitAuditExemption.objects.filter(
-            organization_id=organization_id, recorded_at__lte=at, ends_at__gt=at
-        ).order_by("-recorded_at", "id")[: MAX_ACTIVE_EXEMPTIONS + 1]
-    )
+    """The exemptions in force at `at` (recorded by then, ending after it, filtered in SQL),
+    newest first. exempt_from_audits keeps at most MAX_ACTIVE_EXEMPTIONS in force."""
+    rows = list(_in_force(organization_id, at)[: MAX_ACTIVE_EXEMPTIONS + 1])
     if len(rows) > MAX_ACTIVE_EXEMPTIONS:
-        raise ValueError("active audit exemptions exceed their supported number")
+        logger.error("KIT_AUDIT_EXEMPTIONS_OVER_LIMIT")
     return rows
+
+
+def shown_exemptions(organization_id, at, limit=EXEMPTIONS_SHOWN):
+    """(the exemptions in force for the page, with who recorded them, at most limit; whether
+    more exist)."""
+    rows = list(_in_force(organization_id, at).select_related("actor_user")[: limit + 1])
+    return rows[:limit], len(rows) > limit
 
 
 def exempt_keys(rows):

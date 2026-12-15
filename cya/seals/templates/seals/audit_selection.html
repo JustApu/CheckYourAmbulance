@@ -1,0 +1,27 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · <a href="{% url 'seal-audit-programs' %}">Kit and cabinet audits</a> · Selection</p>
+<h2>{% if program.subject == "CABINETS" %}Sealable cabinets{% else %}{{ program.kit_definition.label }} kits{% endif %}</h2>
+<dl>
+  <dt>Selected</dt><dd><time datetime="{{ selection.recorded_at|utc_iso }}">{{ selection.recorded_at|station_time }}</time></dd>
+  <dt>Program</dt><dd>{% if program.mode == "PERIODIC" %}Periodic, every kit or cabinet not fully inspected for {{ program.period_days }} day{{ program.period_days|pluralize }}{% elif program.select_count %}Random, {{ program.select_count }} each {{ program.period_days }} day{{ program.period_days|pluralize }}{% else %}Random, {{ program.select_percent }}% each {{ program.period_days }} day{{ program.period_days|pluralize }}{% endif %}{% if program.min_days %}, skipping those fully inspected within {{ program.min_days }} day{{ program.min_days|pluralize }}{% endif %} (revision {{ program.revision }})</dd>
+  <dt>Period</dt><dd><time datetime="{{ selection.period_start|utc_iso }}">{{ selection.period_start|station_time }}</time> to <time datetime="{{ selection.period_end|utc_iso }}">{{ selection.period_end|station_time }}</time></dd>
+  <dt>Random seed</dt><dd><code>{{ selection.seed }}</code></dd>
+</dl>
+<p>Each candidate's weight is the whole days since its last full inspection and reseal. {% if program.mode == "RANDOM" %}A random program draws with these weights, so those unchecked the longest are the most likely; the seed lets anyone repeat the draw.{% else %}A periodic program selects each candidate whose weight is at least the period.{% endif %}</p>
+<h3 id="candidates">Candidates</h3>
+{% if rows %}
+<div class="table-scroll" role="region" aria-labelledby="candidates" tabindex="0"><table>
+  <caption class="visually-hidden">Every candidate of this selection, with its weight and whether it was selected</caption>
+  <thead><tr><th scope="col">Kit or cabinet</th><th scope="col">Days since full inspection</th><th scope="col">Selected</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr><td>{{ row.name }}</td><td>{{ row.weight_days }}</td><td>{% if row.selected %}Yes{% else %}No{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p>There were no candidates.</p>
+{% endif %}
+{% endblock %}

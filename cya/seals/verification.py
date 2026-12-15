@@ -4,6 +4,7 @@ from cya.kits.seal_rules import SealVerificationFacts, verification_refusal
 from cya.kits.sealable import kit_sealable
 from cya.seals.certification import certification_refusal, stored_certification
 from cya.seals.models import SealSubstitution
+from cya.seals.reliance import seal_relied_on
 from cya.seals.scope import resolve_kit_lines, resolve_kit_presence, resolve_scope
 
 
@@ -72,6 +73,8 @@ def current_certification(
             nested_events = _events_at(nested_events, events_at)
         nested_seal, pending = _event_state(nested_events)
         if nested_seal is None or nested_seal.pk != substitution.seal_event_id:
+            return "NESTED_SEAL_INVALID"
+        if not seal_relied_on(organization_id, nested_seal, events_at or at):
             return "NESTED_SEAL_INVALID"
         refusal = _eligible_seal(
             nested_seal,

@@ -4,14 +4,17 @@ import random
 from collections import Counter
 from datetime import timedelta
 from io import StringIO
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import DatabaseError, transaction
 
 from cya.core.audit_commands import CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import CommandReceipt
+from cya.kits.commands import record_kit_assignment
 from cya.kits.sealable import designate_compartment_sealable, designate_kit_sealable
 from cya.notifications.models import NotificationOutbox
 from cya.operations.commands import set_vehicle_status
@@ -163,7 +166,9 @@ class SelectionTests(SelectionCase):
     def test_reserve_out_of_service_exempt_unsealable_and_open_kits_are_not_candidates(self):
         # AC-53 (2) and (5).
         eligible = self.sealed_kit("Eligible", days_ago=40)
-        reserve = self.defined_kit("Reserve", reserve=True, sealable=False)
+        # A sealed, sealable kit moved to stock (on no vehicle) is not a candidate.
+        reserve = self.sealed_kit("Moved to stock", days_ago=40)
+        record_kit_assignment(kit_id=reserve, active=True, **self.context(self.supervisor))
         oos = self.sealed_kit("On a vehicle out of service", self.vehicle_b, days_ago=40)
         set_vehicle_status(
             vehicle_id=str(self.vehicle_b.pk),
@@ -190,10 +195,10 @@ class SelectionTests(SelectionCase):
         self.assertEqual(ids, [eligible])
         for kit_id in (reserve, oos, exempt, unsealable, never_sealed, opened):
             self.assertNotIn(kit_id, ids)
-        # The exemption ends at its time: from then the kit is a candidate (next period).
+        # The exemption ends at its time: from then the kit is a candidate (a later day).
         self.clock.set(self.clock.now + timedelta(days=7, hours=1))
         self.run_job()
-        later = KitAuditSelection.objects.get(period_index=1)
+        later = KitAuditSelection.objects.get(period_index=7)
         self.assertIn(exempt, [c["id"] for c in later.candidates])
 
     def test_min_days_and_periodic_due_rules(self):
@@ -261,18 +266,9 @@ class SelectedAuditEffectTests(SelectionCase):
         self.run_job()
         [self.request] = self.requests()
 
-    def test_the_seal_cannot_substitute_from_selection(self):
-        # AC-53 (3), KAUD-6: no grace period.
-        with self.assertRaises(SealError):
-            verify_seal(
-                vehicle_id=str(self.vehicle.pk),
-                kit_id=self.kit_id,
-                marking="synthetic-seal",
-                attested=True,
-                expected_tip_id=str(self.request.pk),
-                **self.context(self.crew),
-            )
-        with self.assertRaises(SealError):
+    def test_a_selected_audit_cannot_be_requested_again(self):
+        # AC-53 (3) with a real seal is in FulfilmentTests.
+        with self.assertRaisesMessage(SealError, "a full audit is already pending"):
             request_seal_audit(
                 vehicle_id=str(self.vehicle.pk),
                 kit_id=self.kit_id,
@@ -394,6 +390,73 @@ class FulfilmentTests(SelectionCase):
             **extra,
         )
 
+    def verify(self, tip_id):
+        return verify_seal(
+            vehicle_id=str(self.vehicle.pk),
+            kit_id=self.kit_id,
+            marking="sample",
+            attested=True,
+            expected_tip_id=tip_id,
+            **self.context(self.crew),
+        )
+
+    def break_and_reseal(self, tip_id):
+        broken = break_seal(
+            vehicle_id=str(self.vehicle.pk),
+            kit_id=self.kit_id,
+            expected_tip_id=tip_id,
+            reason="Synthetic full inspection",
+            **self.context(self.crew),
+        )
+        start = self.context(self.crew)
+        start_inspection(
+            vehicle_id=str(self.vehicle.pk),
+            kit_id=self.kit_id,
+            expected_tip_id=broken.body["event_id"],
+            **start,
+        )
+        return self.reseal(
+            expected_tip_id=broken.body["event_id"],
+            start_operation_id=start["operation_id"],
+            **self.context(self.crew),
+        )
+
+    def tip(self):
+        return str(SealEvent.objects.filter(kit_id=self.kit_id).order_by("-sequence").first().pk)
+
+    def test_a_selected_seal_cannot_substitute_until_fully_inspected(self):
+        # AC-53 (3), KAUD-6: no grace period. Control: the same seal verifies before selection.
+        sealed = self.reseal(**self.context(self.crew))
+        self.assertEqual(self.verify(sealed.body["event_id"]).body["code"], "SEAL_SUBSTITUTED")
+        self.program()
+        self.run_job()
+        [request] = self.requests()
+        with self.assertRaisesMessage(SealError, "AUDIT_PENDING"):
+            self.verify(str(request.pk))
+
+    def test_a_designation_cycle_cannot_bring_back_a_withdrawn_audit_seal(self):
+        # SEAL-10 (review of #608): select, designation off (the audit is withdrawn), on again:
+        # the old seal is not relied on until a fresh full inspection and reseal.
+        sealed = self.reseal(**self.context(self.crew))
+        self.program()
+        self.run_job()
+        designate_kit_sealable(kit_id=self.kit_id, sealable=False, **self.context(self.supervisor))
+        self.assertEqual(self.run_job().withdrawn, 1)
+        designate_kit_sealable(kit_id=self.kit_id, sealable=True, **self.context(self.supervisor))
+        with self.assertRaisesMessage(SealError, "SEAL_PREDATES_DESIGNATION"):
+            self.verify(self.tip())
+        [state] = [
+            s for s in subjects(str(self.org.pk), str(self.vehicle.pk)) if s["id"] == self.kit_id
+        ]
+        self.assertEqual((state["state"], state["audit_pending"]), ("RESEAL_REQUIRED", False))
+        # Not a candidate either: the next period selects nothing for it.
+        self.clock.set(self.clock.now + timedelta(days=31))
+        self.run_job()
+        self.assertEqual(KitAuditSelection.objects.count(), 1)
+        self.assertNotEqual(sealed.body["event_id"], self.tip())
+        resealed = self.break_and_reseal(self.tip())
+        self.assertEqual(self.verify(resealed.body["event_id"]).body["code"], "SEAL_SUBSTITUTED")
+
     def test_a_full_reseal_records_audit_fulfilled_and_notifies(self):
         self.reseal(**self.context(self.crew))
         self.program()
@@ -459,3 +522,264 @@ class FulfilmentTests(SelectionCase):
         self.assertFalse(
             NotificationOutbox.objects.filter(event_type="seal_audit.fulfilled").exists()
         )
+
+
+class PeriodTests(SelectionCase):
+    """Review of #608: periods never change meaning, and PERIODIC is evaluated daily."""
+
+    def test_a_period_change_is_refused_and_the_next_selection_is_unaffected(self):
+        self.sealed_kit("A", days_ago=40)
+        program_id = self.program()
+        with self.assertRaisesMessage(CommandRefused, "start a new program for a different"):
+            self.program(program_id=program_id, period_days=7)
+        self.clock.set(self.clock.now + timedelta(days=31))
+        self.run_job()
+        [selection] = KitAuditSelection.objects.all()
+        self.assertEqual(selection.period_index, 1)
+        self.assertEqual(selection.period_end - selection.period_start, timedelta(days=30))
+
+    def test_periodic_selects_within_a_day_of_the_period_after_reseal(self):
+        # KAUD-1: a kit resealed one day after a period starts is selected within N + 1 days.
+        self.program(mode="PERIODIC", select_count=None, period_days=7)
+        start = self.clock.now
+        self.clock.set(start + timedelta(days=1))
+        kit_id = self.sealed_kit("Resealed after the period began")
+        self.clock.set(start + timedelta(days=7, hours=23))  # resealed 6 days 23 hours ago
+        report = self.run_job()
+        self.assertEqual((report.selected, report.idle), (0, 1))
+        self.assertFalse(KitAuditSelection.objects.exists())  # nothing to select: no row
+        self.clock.set(start + timedelta(days=8, hours=1))
+        self.assertEqual(self.run_job().requested, 1)
+        selection = KitAuditSelection.objects.get()
+        self.assertEqual([c["id"] for c in selection.selected], [kit_id])
+        self.assertEqual(selection.period_index, 8)
+        self.assertEqual(selection.period_end - selection.period_start, timedelta(days=1))
+        # Once a day at most: a later run the same day replays nothing.
+        self.assertEqual(self.run_job().already, 1)
+
+
+class ReliedSealTests(SelectionCase):
+    def test_a_cabinet_seal_from_before_its_current_designation_is_not_relied_on(self):
+        # CAB-7 (review of #608): designation off and on again.
+        self.clock.set(self.clock.now - timedelta(days=10))
+        self.sealable_cabinet()
+        self.synthetic_reseal(slot_id=self.slot)
+        self.clock.set(self.clock.now + timedelta(days=10))
+        for sealable in (False, True):
+            designate_compartment_sealable(
+                vehicle_id=str(self.vehicle.pk),
+                compartment_id=str(self.cabinet.pk),
+                sealable=sealable,
+                **self.context(self.supervisor),
+            )
+        [state] = [
+            s for s in subjects(str(self.org.pk), str(self.vehicle.pk)) if s["kind"] == "slot"
+        ]
+        self.assertEqual(state["state"], "RESEAL_REQUIRED")
+        with self.assertRaisesMessage(SealError, "SEAL_PREDATES_DESIGNATION"):
+            verify_seal(
+                vehicle_id=str(self.vehicle.pk),
+                slot_id=self.slot,
+                marking="synthetic-seal",
+                attested=True,
+                expected_tip_id=state["tip_id"],
+                **self.context(self.crew),
+            )
+        self.program(subject="CABINETS", kit_definition_id=None, select_count=5)
+        self.assertEqual(self.run_job().idle, 1)
+        self.assertFalse(KitAuditSelection.objects.exists())
+        # A fresh seal under the current designation is a candidate again.
+        self.synthetic_reseal(slot_id=self.slot)
+        self.assertEqual(self.run_job().requested, 1)
+
+
+class JobIsolationTests(SelectionCase):
+    def test_one_failing_program_does_not_stop_the_others(self):
+        self.sealed_kit("A", days_ago=40)
+        broken = self.program(subject="CABINETS", kit_definition_id=None)
+        self.program()
+        real = audit_selection.candidates_for
+
+        def candidates(organization_id, program, now, **kwargs):
+            if str(program.program_id) == broken:
+                raise RuntimeError("synthetic failure")
+            return real(organization_id, program, now, **kwargs)
+
+        with patch.object(audit_selection, "candidates_for", side_effect=candidates):
+            dry = select_audits(str(self.org.pk), dry_run=True)
+            self.assertEqual((dry.errors, len(dry.periods)), (1, 1))
+            report = self.run_job()
+        self.assertEqual((report.errors, report.requested), (1, 1))
+
+    def test_one_failing_organization_does_not_stop_the_job(self):
+        out = StringIO()
+        with (
+            patch(
+                "cya.seals.management.commands.select_kit_audits.select_audits",
+                side_effect=RuntimeError("synthetic failure"),
+            ),
+            self.assertRaises(CommandError),
+        ):
+            call_command("select_kit_audits", stdout=out)
+        self.assertIn("KIT_AUDIT_ORGANIZATION_FAILED", out.getvalue())
+
+
+class WithdrawalSweepTests(SelectionCase):
+    def manual(self, kit_id):
+        tip = SealEvent.objects.filter(kit_id=kit_id).order_by("-sequence").first()
+        return request_seal_audit(
+            vehicle_id=str(self.vehicle.pk),
+            kit_id=kit_id,
+            expected_tip_id=str(tip.pk),
+            **self.context(self.supervisor),
+        ).body["event_id"]
+
+    def test_sealable_requests_never_hide_an_unsealable_one(self):
+        # Review of #608: the sweep finds unsealable subjects in SQL and pages past refusals.
+        kept = [self.manual(self.sealed_kit(f"Kept {n}", days_ago=5)) for n in range(3)]
+        gone = [self.sealed_kit(f"Gone {n}", days_ago=5) for n in range(2)]
+        requests = [self.manual(kit_id) for kit_id in gone]
+        for kit_id in gone:
+            designate_kit_sealable(kit_id=kit_id, sealable=False, **self.context(self.supervisor))
+        found = {
+            str(r.pk)
+            for r in audit_selection.withdrawable_requests(str(self.org.pk), self.clock.now)
+        }
+        self.assertEqual(found, set(requests))
+        with patch.object(audit_selection, "SWEEP_PAGE", 1):
+            self.assertEqual(self.run_job().withdrawn, 2)
+        withdrawn = SealEvent.objects.filter(event_type="AUDIT_WITHDRAWN")
+        self.assertEqual({str(e.audit_request_id) for e in withdrawn}, set(requests))
+        self.assertFalse(withdrawn.filter(audit_request_id__in=kept).exists())
+
+
+class SelectionDatabaseRuleTests(SelectionCase):
+    """The database's own rules for the worker's rows (review of #608)."""
+
+    def setUp(self):
+        super().setUp()
+        self.kit_id = self.sealed_kit("Selected", days_ago=40)
+        self.program_id = self.program()
+        self.run_job()
+        [self.request] = self.requests()
+        self.selection = KitAuditSelection.objects.get()
+
+    def receipt(self, command, *, person=None, service=audit_selection.SERVICE):
+        key = f'["{uuid4()}"]'
+        extra = {}
+        if person is None:
+            extra = {
+                "service_identity": service,
+                "job_key": key,
+                "operation_id": str(worker_operation_id(str(self.org.pk), service, command, key)),
+            }
+        return append_receipt(
+            organization=self.org,
+            operation_id=extra.pop("operation_id", str(uuid4())),
+            actor_user=person,
+            command_type=command,
+            request_digest="0" * 64,
+            response_status=200,
+            response_body={"code": "SYNTHETIC"},
+            correlation_id=str(uuid4()),
+            **extra,
+        )
+
+    def event(self, receipt, event_type, **fields):
+        tip = SealEvent.objects.filter(kit_id=self.kit_id).order_by("-sequence").first()
+        return SealEvent.objects.create(
+            organization=self.org,
+            vehicle=self.vehicle,
+            kit_id=self.kit_id,
+            sequence=tip.sequence + 1,
+            prior_event=tip,
+            event_type=event_type,
+            command=receipt,
+            recorded_at=receipt.recorded_at,
+            actor_user=receipt.actor_user,
+            actor_roles_at_time=["SUPERVISOR"] if receipt.actor_user else [],
+            **fields,
+        )
+
+    def selection_row(self, receipt, **fields):
+        program = self.selection.program_revision
+        values = {
+            "program_revision": program,
+            "period_index": 1,
+            "period_start": self.selection.period_start + timedelta(days=30),
+            "period_end": self.selection.period_end + timedelta(days=30),
+        }
+        values.update(fields)
+        return KitAuditSelection.objects.create(
+            organization=self.org,
+            program_id=self.program_id,
+            seed="0" * 32,
+            candidates=[],
+            selected=[],
+            command=receipt,
+            recorded_at=receipt.recorded_at,
+            actor_user=receipt.actor_user,
+            **values,
+        )
+
+    def test_worker_attribution(self):
+        designate_kit_sealable(kit_id=self.kit_id, sealable=False, **self.context(self.supervisor))
+        with self.assertRaisesMessage(DatabaseError, "seal event worker attribution mismatch"):
+            with transaction.atomic():
+                receipt = self.receipt("SEAL_AUDIT_WITHDRAW", service="worker.synthetic")
+                self.event(
+                    receipt,
+                    "AUDIT_WITHDRAWN",
+                    audit_request=self.request,
+                    reason="no longer sealable",
+                )
+        designate_kit_sealable(kit_id=self.kit_id, sealable=True, **self.context(self.supervisor))
+        with self.assertRaisesMessage(DatabaseError, "seal event worker attribution mismatch"):
+            with transaction.atomic():
+                receipt = self.receipt("SEAL_AUDIT_SELECT", person=self.supervisor)
+                self.event(receipt, "AUDIT_REQUEST", audit_selection=self.selection)
+
+    def test_a_request_names_a_selection_of_its_own_command(self):
+        self.clock.set(self.clock.now + timedelta(days=31))
+        with self.assertRaisesMessage(DatabaseError, "seal audit selection mismatch"):
+            with transaction.atomic():
+                receipt = self.receipt("SEAL_AUDIT_SELECT")
+                self.event(receipt, "AUDIT_REQUEST", audit_selection=self.selection)
+
+    def test_selection_rows(self):
+        self.clock.set(self.clock.now + timedelta(days=31))
+        with (
+            self.assertRaisesMessage(
+                DatabaseError, "kit audit selection receipt attribution mismatch"
+            ),
+            transaction.atomic(),
+        ):
+            self.selection_row(self.receipt("SEAL_AUDIT_SELECT", person=self.supervisor))
+        with self.assertRaisesMessage(DatabaseError, "kit audit selection period mismatch"):
+            with transaction.atomic():
+                self.selection_row(self.receipt("SEAL_AUDIT_SELECT"), period_index=2)
+        first = self.selection.program_revision
+        self.program(program_id=self.program_id, select_count=2)
+        with (
+            self.assertRaisesMessage(
+                DatabaseError, "kit audit selection must use the program revision in force"
+            ),
+            transaction.atomic(),
+        ):
+            self.selection_row(self.receipt("SEAL_AUDIT_SELECT"), program_revision=first)
+
+    def test_a_second_withdrawal_is_refused(self):
+        designate_kit_sealable(kit_id=self.kit_id, sealable=False, **self.context(self.supervisor))
+        self.assertEqual(self.run_job().withdrawn, 1)
+        with (
+            self.assertRaisesMessage(
+                DatabaseError, "seal audit withdrawal must end the pending request"
+            ),
+            transaction.atomic(),
+        ):
+            self.event(
+                self.receipt("SEAL_AUDIT_WITHDRAW"),
+                "AUDIT_WITHDRAWN",
+                audit_request=self.request,
+                reason="no longer sealable",
+            )

@@ -199,6 +199,10 @@ IF NEW.revision>1 AND NOT EXISTS (SELECT 1 FROM kit_audit_program p
  AND p.revision=NEW.revision-1 AND p.active=1 AND p.subject=NEW.subject
  AND p.kit_definition_id <=> NEW.kit_definition_id AND p.recorded_at<NEW.recorded_at)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a kit audit program revision continues an active program of the same subject'; END IF;
+IF NEW.revision>1 AND NOT EXISTS (SELECT 1 FROM kit_audit_program p
+ WHERE p.organization_id=NEW.organization_id AND p.program_id=NEW.program_id
+ AND p.revision=NEW.revision-1 AND p.mode=NEW.mode AND p.period_days=NEW.period_days)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a kit audit program keeps its mode and period'; END IF;
 END""",
     "cya_kit_audit_program_bu": "CREATE TRIGGER cya_kit_audit_program_bu BEFORE UPDATE ON kit_audit_program FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
     "cya_kit_audit_exemption_bd": "CREATE TRIGGER cya_kit_audit_exemption_bd BEFORE DELETE ON kit_audit_exemption FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
@@ -234,8 +238,8 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'kit audit selection must use th
 IF NOT EXISTS (SELECT 1 FROM kit_audit_program first JOIN kit_audit_program p
  ON p.id=NEW.program_revision_id WHERE first.organization_id=NEW.organization_id
  AND first.program_id=NEW.program_id AND first.revision=1
- AND NEW.period_start=first.recorded_at + INTERVAL (NEW.period_index * p.period_days) DAY
- AND NEW.period_end=NEW.period_start + INTERVAL p.period_days DAY
+ AND NEW.period_start=first.recorded_at + INTERVAL (NEW.period_index * IF(p.mode='PERIODIC',1,p.period_days)) DAY
+ AND NEW.period_end=NEW.period_start + INTERVAL IF(p.mode='PERIODIC',1,p.period_days) DAY
  AND NEW.period_start<=NEW.recorded_at AND NEW.recorded_at<NEW.period_end)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'kit audit selection period mismatch'; END IF;
 END""",

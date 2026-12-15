@@ -11,7 +11,10 @@ from cya.kits.models import KitDefinition
 from cya.kits.sealable import LOOKUP_LIMIT, kit_sealable
 from cya.seals.commands import MAX_EVENTS, _event_state
 from cya.seals.models import SealEvent
+from cya.seals.reliance import compartment_designation_starts, kit_designation_starts, relied_on
 from cya.seals.scope import MAX_SCOPE, resolve_kit_lines, resolve_kit_presence, resolve_scope
+
+DESIGNATION_VEHICLES = 50  # vehicles per compartment-designation read (its revision bound)
 
 
 def _bounded(query, limit):
@@ -97,6 +100,30 @@ def subjects_by_vehicle(organization_id, vehicles, *, at=None):
             else ("slot", str(event.vehicle_id), str(event.compartment_slot_id))
         )
         streams[key].append(event)
+    # SEAL-10, CAB-7 (issue #608 review): a seal applied before the current designation began is
+    # not relied on; the page asks for a break and a fresh full inspection. Read for every vehicle
+    # at once, in chunks within each lookup's bound (issue #609 reads Home's vehicles together).
+    starts = {}
+    relied_kits = [str(kit.pk) for kit in kits]
+    for first in range(0, len(relied_kits), LOOKUP_LIMIT):
+        starts.update(
+            (("kit", k), v)
+            for k, v in kit_designation_starts(
+                organization_id, relied_kits[first : first + LOOKUP_LIMIT], at
+            ).items()
+        )
+    vehicle_ids = sorted(vehicles)
+    slot_ids = {slot for _v, slot in latest}
+    for first in range(0, len(vehicle_ids), DESIGNATION_VEHICLES):
+        starts.update(
+            (("slot", owner, slot), start)
+            for (owner, slot), start in compartment_designation_starts(
+                organization_id,
+                vehicle_ids[first : first + DESIGNATION_VEHICLES],
+                at,
+                slot_ids=slot_ids,
+            ).items()
+        )
 
     def state(key, kind, subject_id, label, today, slot_id=None):
         stream = streams[key]
@@ -106,6 +133,8 @@ def subjects_by_vehicle(organization_id, vehicles, *, at=None):
             if seal is None
             else "AUDIT_PENDING"
             if pending
+            else "RESEAL_REQUIRED"
+            if not relied_on(seal, starts.get(key))
             else (
                 "EXPIRED" if seal.expiration is not None and seal.expiration < today else "SEALED"
             )

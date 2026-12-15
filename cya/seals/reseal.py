@@ -45,6 +45,7 @@ from cya.seals.models import (
     SealInspectionKitVerification,
     SealSubstitution,
 )
+from cya.seals.reliance import seal_relied_on
 from cya.seals.scope import (
     MAX_SCOPE,
     resolve_kit_lines,
@@ -315,6 +316,7 @@ def reseal(
                     nested_seal is None
                     or nested_seal.pk != substitution.seal_event_id
                     or covered_kit not in kit_sealable(organization_id, [covered_kit], now)
+                    or not seal_relied_on(organization_id, nested_seal, now)
                 ):
                     raise SealError("a nested kit seal has changed")
                 nested_scope, nested_assignments = resolve_scope(

@@ -244,6 +244,11 @@ urlpatterns = [
         name="seal-audit-programs",
     ),
     path(
+        "administration/seal-audits/selections/<uuid:selection_id>/",
+        seal_audit_views.selection_detail,
+        name="seal-audit-selection",
+    ),
+    path(
         "administration/kit-instances/vehicles/",
         kit_instance_views.vehicles,
         name="kit-instance-vehicles",

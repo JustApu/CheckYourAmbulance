@@ -2,10 +2,15 @@
 
 import re
 import uuid
+from datetime import timedelta
 
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
-from cya.seals.models import KitAuditExemption, KitAuditProgram
+from cya.seals.audit_programs import end_audit_program, exempt_from_audits, set_audit_program
+from cya.seals.audit_selection import select_audits
+from cya.seals.models import KitAuditExemption, KitAuditProgram, KitAuditSelection
 from cya.seals.tests.audit_support import AuditCase
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -75,3 +80,69 @@ class AuditProgramPageTests(AuditCase):
         self.assertContains(page, "Exemption recorded.")
         self.assertContains(page, "At the vendor")
         self.assertContains(page, "Ended programs")
+
+    def add_rows(self, count, start=0):
+        for n in range(start, start + count):
+            program_id = set_audit_program(
+                subject="CABINETS", mode="PERIODIC", period_days=7 + n, **self.program_context()
+            ).body["program_id"]
+            if n % 2:
+                end_audit_program(program_id=program_id, **self.program_context(self.admin))
+            kit_id = self.defined_kit(f"Exempt {n}")
+            exempt_from_audits(kit_id=kit_id, reason=f"Away {n}", days=5, **self.program_context())
+
+    def test_the_page_reads_a_fixed_number_of_queries(self):
+        # Review of #608: programs and exemptions are read with what the template shows, so the
+        # page does not grow by a query per row, and set/end churn cannot make it fail.
+        client, _ = self.harness.sign_in("supervisor")
+        self.add_rows(2)
+        with CaptureQueriesContext(connection) as few:
+            self.assertEqual(client.get(URL).status_code, 200)
+        self.add_rows(4, start=2)
+        with CaptureQueriesContext(connection) as more:
+            page = client.get(URL)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Away 5")
+        self.assertEqual(len(more), len(few))
+
+    def test_a_program_keeps_its_period_on_the_page(self):
+        client, _ = self.harness.sign_in("supervisor")
+        program_id = set_audit_program(
+            subject="CABINETS", mode="PERIODIC", period_days=7, **self.program_context()
+        ).body["program_id"]
+        refused = self.post(
+            client,
+            action="SET",
+            program_id=program_id,
+            subject="CABINETS",
+            mode="PERIODIC",
+            period_days="14",
+        )
+        self.assertContains(refused, "start a new program for a different period", status_code=400)
+        self.assertEqual(KitAuditProgram.objects.count(), 1)
+
+    def test_a_selection_explains_how_it_was_made(self):
+        kit_id = self.defined_kit("Explained kit")
+        self.clock.set(self.clock.now + timedelta(days=40))
+        self.synthetic_reseal(kit_id=kit_id)
+        self.clock.set(self.clock.now + timedelta(days=40))
+        set_audit_program(
+            subject="KIT_DEFINITION",
+            kit_definition_id=self.definition,
+            mode="RANDOM",
+            period_days=30,
+            select_count=1,
+            **self.program_context(),
+        )
+        select_audits(str(self.org.pk))
+        selection = KitAuditSelection.objects.get()
+        client, _ = self.harness.sign_in("supervisor")
+        self.assertContains(client.get(URL), f"selections/{selection.pk}/")
+        page = client.get(f"{URL}selections/{selection.pk}/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Explained kit")
+        self.assertContains(page, selection.seed)
+        self.assertContains(page, "<td>40</td>", html=False)
+        self.assertEqual(client.get(f"{URL}selections/{uuid.uuid4()}/").status_code, 404)
+        crew, _ = self.harness.sign_in("crew")
+        self.assertEqual(crew.get(f"{URL}selections/{selection.pk}/").status_code, 403)

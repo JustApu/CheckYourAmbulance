@@ -24,6 +24,7 @@ from cya.core.audit_commands import Plan, run_command
 from cya.kits.definitions import authorizer
 from cya.kits.sealable import kit_sealable
 from cya.seals.models import SealEvent, SealSubstitution
+from cya.seals.reliance import seal_relied_on
 
 MAX_EVENTS = 10000
 MAX_REASON = 4000
@@ -535,6 +536,10 @@ def verify_seal(
                     "there was no intact seal at the paper performance time",
                 )
             raise SealError("there is no intact seal to verify")
+        if not seal_relied_on(organization_id, seal, at):
+            # SEAL-10, CAB-7: applied before the current designation began; a fresh full
+            # inspection and reseal is required (issue #608 review).
+            raise SealError("SEAL_PREDATES_DESIGNATION")
         scope, assignments = resolve_scope(
             organization_id, vehicle_id, at, kit_id=kit_id, slot_id=slot_id
         )

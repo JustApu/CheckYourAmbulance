@@ -74,6 +74,17 @@ class AuditProgramCommandTests(AuditCase):
                 **self.program_context(),
             )
 
+    def test_a_program_keeps_its_mode_and_period(self):
+        # Review of #608: the period index is counted in the program's period, so a change of
+        # period_days (or of mode, which sets the period length) is a new program.
+        program_id = self.random_program().body["program_id"]
+        for change in ({"period_days": 14}, {"mode": "PERIODIC", "select_count": None}):
+            with self.subTest(change), self.assertRaises(AuditProgramError) as refused:
+                self.random_program(program_id=program_id, **change)
+            self.assertEqual(refused.exception.code, "KIT_AUDIT_PERIOD_FIXED")
+            self.assertIn("start a new program for a different period", str(refused.exception))
+        self.assertEqual(KitAuditProgram.objects.count(), 1)
+
     def test_settings_are_validated(self):
         bad = [
             {"mode": "PERIODIC", "select_count": 2},
@@ -195,6 +206,17 @@ class AuditProgramDatabaseRuleTests(AuditCase):
             )
         with self.assertRaises(DB_REFUSALS), transaction.atomic():
             self.program_row(self.receipt("SEAL_BREAK"), program_id, 2)
+        for change in ({"period_days": 8}, {"mode": "RANDOM", "select_count": 1}):
+            with (
+                self.subTest(change),
+                self.assertRaisesMessage(
+                    DatabaseError, "a kit audit program keeps its mode and period"
+                ),
+                transaction.atomic(),
+            ):
+                self.program_row(self.receipt("KIT_AUDIT_PROGRAM_SET"), program_id, 2, **change)
+        with transaction.atomic():
+            self.program_row(self.receipt("KIT_AUDIT_PROGRAM_SET"), program_id, 2, min_days=3)
         with self.assertRaises(DB_REFUSALS), transaction.atomic():
             KitAuditProgram.objects.filter(program_id=program_id).update(period_days=8)
         with self.assertRaises(DB_REFUSALS), transaction.atomic():

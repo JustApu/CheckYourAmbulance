@@ -141,6 +141,7 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "kit-instance-inventory",
         "kit-instance-locations",
         "seal-audit-programs",
+        "seal-audit-selection",
         "kit-instance-vehicles",
         "vehicle-kit-instances",
         "vehicle-admin-list",

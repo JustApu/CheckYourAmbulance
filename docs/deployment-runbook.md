@@ -1335,7 +1335,11 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   (`cya-kit-audits`, at minute 17). For each active audit program it selects the current
   period once (a rerun replays, so a late or repeated pass selects nothing twice), and it
   withdraws outstanding audits whose kit or cabinet is no longer sealable (SPEC 18.0.0 KAUD-2
-  to KAUD-4, issue #608). `--dry-run` lists the due periods and writes nothing. Releases before
+  to KAUD-4, issue #608). A periodic program is looked at every hour and selects at most once a
+  day; a period with nothing to select writes nothing. `--dry-run` lists the due periods and
+  writes nothing. A failure in one program or organization is logged with a fixed code
+  (`KIT_AUDIT_SELECT_FAILED`, `KIT_AUDIT_ORGANIZATION_FAILED` and the like) and the rest still
+  run; the pass then exits with an error, so the unit's failure alert fires. Releases before
   issue #608 do not have the command; the unit skips the run on such a release.
 - **Session cleanup:** run `manage.py close_inactive_sessions --limit 200` on an
   operator-selected cadence. It is idempotent and ends at most 200 sessions per
