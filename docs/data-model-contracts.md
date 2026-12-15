@@ -400,7 +400,7 @@ SPEC §10.4 STO-1 to STO-4 ([issue #578](https://github.com/JustApu/CheckYourAmb
 
 | Table | Kind | Columns and keys |
 |---|---|---|
-| `storage_location` | M | stable id, parent? ref, name (unique among siblings), kind (`ORDINARY`, `QUARANTINE`, `IN_TRANSIT`), state (`ACTIVE`, `RETIRED`); parent and organization pair are tenant constrained |
+| `storage_location` | M | stable id, parent? ref, name (unique among siblings), kind (`ORDINARY`, `QUARANTINE`, `IN_TRANSIT`), state (`ACTIVE`, `RETIRED`); `IN_TRANSIT` is system-managed for two-stage transfers and cannot be selected by the location create command; parent and organization pair are tenant constrained |
 | `storage_location_event` | A | location_id ref, command_id ref, actor_user_id ref, actor_roles_at_time, sequence (unique per location), event_type (`CREATED`, `RENAMED`, `MOVED`, `RETIRED`, `RESTORED`), name, parent_id_at_time? ref, kind, state, recorded_at; all entity references remain in the organization; update/delete refused |
 
 ### Command, audit and delivery infrastructure
