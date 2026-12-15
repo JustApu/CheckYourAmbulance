@@ -1,0 +1,65 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The recipient was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>The people and organizations accountable property can be assigned to: agency users, agency members without an account, and outside individuals and organizations. This is not a personnel record. Recipients are never deleted; an inactive recipient keeps their history and any property still assigned to them.</p>
+{% if similar %}
+<section aria-labelledby="similar-heading" class="panel">
+  <h2 id="similar-heading">Recipients with the same name</h2>
+  <ul>{% for other in similar %}<li><a href="{% url 'inventory-recipient' other.pk %}">{{ other.name }}</a>, {{ other.kind_label }}{% if other.email %}, {{ other.email }}{% endif %}{% if not other.active %} (inactive){% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<form method="get" role="search" aria-label="Find recipients">
+  <p><label for="recipient-search">Find a recipient by name or email</label>
+  <input id="recipient-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
+  <p><input id="recipient-inactive" name="inactive" type="checkbox" value="1"{% if show_inactive %} checked{% endif %}> <label for="recipient-inactive">Include inactive recipients</label></p>
+  <button type="submit" class="button">Search</button>
+</form>
+<section aria-labelledby="recipients-heading">
+  <h2 id="recipients-heading">Recipients</h2>
+  {% if recipients %}
+  <table aria-labelledby="recipients-heading">
+    <thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">User account</th><th scope="col">Email</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    {% for recipient in recipients %}
+      <tr>
+        <th scope="row"><a href="{% url 'inventory-recipient' recipient.pk %}">{{ recipient.name }}</a></th>
+        <td>{{ recipient.kind_label }}</td>
+        <td>{% if recipient.user %}{{ recipient.user.display_name }}{% else %}None{% endif %}</td>
+        <td>{{ recipient.email }}</td>
+        <td>{% if recipient.active %}Active{% else %}Inactive{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p role="status">{% if query %}No recipient matches that search.{% else %}No recipient has been added yet.{% endif %}</p>
+  {% endif %}
+  {% if offset %}<a href="?q={{ query|urlencode }}{% if show_inactive %}&amp;inactive=1{% endif %}&amp;offset={{ previous_offset }}">Previous 100 recipients</a>{% endif %}
+  {% if more %}<a href="?q={{ query|urlencode }}{% if show_inactive %}&amp;inactive=1{% endif %}&amp;offset={{ next_offset }}">Next 100 recipients</a>{% endif %}
+</section>
+<section aria-labelledby="recipient-user-heading">
+  <h2 id="recipient-user-heading">Add an agency user</h2>
+  {% if users %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_user">
+    <p><label for="user-choice">User</label><select id="user-choice" name="user_id" required>{% for member in users %}<option value="{{ member.pk }}"{% if form.user_id == member.pk|stringformat:'s' %} selected{% endif %}>{{ member.display_name }}</option>{% endfor %}</select></p>
+    {% if similar and form.action == "add_user" %}<p><input id="user-confirm" name="confirm_similar" type="checkbox" value="1"> <label for="user-confirm">This is a different recipient from those with the same name</label></p>{% endif %}
+    <button type="submit" class="button primary">Add user</button>
+  </form>
+  {% else %}
+  <p>Every active user already has an entry.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="recipient-create-heading">
+  <h2 id="recipient-create-heading">Add a recipient without a user account</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add">
+    {% include "inventory/recipient_fields.html" with prefix="new" values=form kind_choice=form.kind %}
+    {% if similar and form.action != "add_user" %}<p><input id="new-confirm" name="confirm_similar" type="checkbox" value="1"> <label for="new-confirm">This is a different recipient from those with the same name</label></p>{% endif %}
+    <button type="submit" class="button primary">Add recipient</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

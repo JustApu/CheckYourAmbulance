@@ -308,8 +308,14 @@ def inventory(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
+        can_use_directory = resolve_access(
+            role_ids=inventory_roles,
+            permission="directory",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed
     except (DatabaseError, ValueError):
-        can_manage_access = can_use_catalog = False
+        can_manage_access = can_use_catalog = can_use_directory = False
     return render(
         request,
         "shell/inventory.html",
@@ -317,5 +323,6 @@ def inventory(request):
             "title": "Inventory",
             "can_manage_inventory_access": can_manage_access,
             "can_use_catalog": can_use_catalog,
+            "can_use_directory": can_use_directory,
         },
     )

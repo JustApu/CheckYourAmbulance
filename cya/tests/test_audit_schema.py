@@ -110,6 +110,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "storage_location_event",
                     "catalog_event",
                     "supplier_event",
+                    "recipient_event",
                 },
             )
 
