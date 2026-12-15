@@ -251,6 +251,8 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle_assignment.changed": VEHICLE_CHECKS,
         "vehicle_assignment.moved_off": VEHICLE_CHECKS,
         "vehicle.expiration_warning": VEHICLE_CHECKS,
+        "seal_audit.selected": VEHICLE_CHECKS,
+        "seal_audit.fulfilled": VEHICLE_CHECKS,
     }
 )
 
