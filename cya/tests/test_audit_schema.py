@@ -109,6 +109,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "paper_entry_invalidation_event",
                     "storage_location_event",
                     "catalog_event",
+                    "supplier_event",
                 },
             )
 

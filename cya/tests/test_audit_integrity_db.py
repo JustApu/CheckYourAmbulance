@@ -272,6 +272,7 @@ class AuditIntegrityTests(TestCase):
             "custom_role_assignment",  # issue #579: receipt-linked user membership history
             "inventory_grant",  # issue #579: append-only, effective-dated permission revisions
             "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
+            "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -344,6 +345,8 @@ class AuditIntegrityTests(TestCase):
             "catalog_item",  # issue #580: shared catalog items (SPEC 10.6 CAT-1)
             "catalog_variant",  # issue #580: item variants (SPEC 10.6 CAT-2)
             "catalog_barcode",  # issue #580: barcodes, retired never edited (SPEC 10.6 CAT-1, CAT-9)
+            "supplier",  # issue #582: shared supplier directory, never deleted (SPEC 10.6 CAT-8)
+            "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -488,6 +491,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "inventory_grant",
                         "storage_location_event",
                         "catalog_event",
+                        "supplier_event",
                     },
                 )
             finally:
@@ -623,6 +627,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "inventory_grant",
                     "storage_location_event",
                     "catalog_event",
+                    "supplier_event",
                 },
             )
             cursor.execute(
