@@ -20,7 +20,8 @@ and corrections. It enforces what every posting shares:
   withdrawal issues consumables only, because issuing returnable property is an assignment
   (PROP-5) and a consumable issued leaves the ledger's balances (LED-6, INVM-3);
 - lot and expiry policies at entry (LOT-1) and the usable-through date (LOT-3): expired stock is
-  never withdrawn, and moves only into a quarantine location;
+  never withdrawn, and enters a location, by receipt, return, opening balance or transfer, only
+  when that location is a quarantine location;
 - balances never negative at any effective instant (LED-3, LCR-2): a posting larger than a
   group's balance is refused here; overdraw (MOV-6) belongs to withdrawals (#590);
 - the effective instant: now, or, with the *backdate beyond window* permission at every affected
@@ -30,9 +31,9 @@ and corrections. It enforces what every posting shares:
   the original result (REC-4).
 
 Locations: a posting names active locations; an in-transit location is managed by two-stage
-transfers (#592) and is never named directly. A quarantine location (STO-3) takes stock only by
-transfer and releases it only by disposition here; leaving quarantine by transfer, holds and
-recall arrive with #595.
+transfers (#592) and is never named directly. Stock in a quarantine location (STO-3) is never
+withdrawn and leaves only by disposition here; leaving quarantine by transfer, holds and recall
+arrive with #595.
 """
 
 import datetime
@@ -283,10 +284,13 @@ def _locations(org_id, lines, transaction_type):
             raise CommandRefused("LOCATION_RETIRED")
         if row.kind == "IN_TRANSIT":
             raise CommandRefused("LOCATION_NOT_POSTABLE")
-    for line in lines:
-        source = rows[line["location_id"]]
-        if source.kind == "QUARANTINE" and transaction_type != "DISPOSITION":
-            raise CommandRefused("LOCATION_QUARANTINED")
+    # STO-3, LOT-3: stock in quarantine is not usable. It is not withdrawn, and it leaves by
+    # transfer only with #595; receipts, returns, opening balances, transfers in and disposals
+    # are allowed there.
+    if transaction_type in {"WITHDRAWAL", "TRANSFER"}:
+        for line in lines:
+            if rows[line["location_id"]].kind == "QUARANTINE":
+                raise CommandRefused("LOCATION_QUARANTINED")
     return rows
 
 
@@ -318,9 +322,16 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
         )
         expired = _expired(line["expiry"], effective_at, zone)
         destination = line["destination_location_id"]
+        # LOT-3: expired stock is never issued, and stock enters a location already expired only
+        # when that location is a quarantine location.
+        arrives = destination if transaction_type == "TRANSFER" else line["location_id"]
         if expired and transaction_type == "WITHDRAWAL":
             raise CommandRefused("STOCK_EXPIRED")
-        if expired and transaction_type == "TRANSFER" and rows[destination].kind != "QUARANTINE":
+        if (
+            expired
+            and transaction_type in INTO | {"TRANSFER"}
+            and rows[arrives].kind != "QUARANTINE"
+        ):
             raise CommandRefused("STOCK_EXPIRED")
         base = entered["base_quantity"]
         ends = [(line["location_id"], base if transaction_type in INTO else -base, destination)]

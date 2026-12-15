@@ -413,13 +413,31 @@ class LedgerCommandTests(LedgerCase):
             (1, 2, 4, 1),
         )
 
-        # LOT-3: usable through the expiration date in the agency's time zone.
+        # LOT-3: usable through the expiration date in the agency's time zone. Stock received two
+        # days ago, before it expired yesterday, is still on the shelf but no longer usable.
         today = timezone.now().astimezone(ZoneInfo(self.org.station_zone)).date()
         yesterday = (today - datetime.timedelta(days=1)).isoformat()
         current = {"lot": "TODAY", "expiry": today.isoformat()}
         old = {"lot": "OLD", "expiry": yesterday}
-        self.post("RECEIPT", [self.line(self.shelf, 3, **old), self.line(self.shelf, 3, **current)])
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 3, **old)],
+            effective_at=timezone.now() - datetime.timedelta(days=2),
+            reason="Synthetic receipt entered late",
+        )
+        self.post("RECEIPT", [self.line(self.shelf, 3, **current)])
         self.post("WITHDRAWAL", [self.line(self.shelf, 1, **current)])
+        quarantine = self.location("Synthetic quarantine bin", kind="QUARANTINE")
+        # Stock arriving already expired goes only to a quarantine location.
+        for transaction_type in ("RECEIPT", "OPENING_BALANCE", "RETURN"):
+            with self.subTest(transaction_type):
+                self.assertEqual(
+                    self.refused(transaction_type, [self.line(self.cabinet, 1, **old)]),
+                    "STOCK_EXPIRED",
+                )
+                self.post(transaction_type, [self.line(quarantine, 1, **old)])
+        self.assertEqual(self.balance(quarantine, "OLD", yesterday), 3)
+        self.assertIsNone(self.balance(self.cabinet, "OLD", yesterday))
         self.assertEqual(
             self.refused("WITHDRAWAL", [self.line(self.shelf, 1, **old)]), "STOCK_EXPIRED"
         )
@@ -429,7 +447,6 @@ class LedgerCommandTests(LedgerCase):
             ),
             "STOCK_EXPIRED",
         )
-        quarantine = self.location("Synthetic quarantine bin", kind="QUARANTINE")
         self.post("TRANSFER", [self.line(self.shelf, 2, destination_location_id=quarantine, **old)])
         self.assertEqual(
             self.refused("WITHDRAWAL", [self.line(quarantine, 1, **old)]), "LOCATION_QUARANTINED"
@@ -440,7 +457,7 @@ class LedgerCommandTests(LedgerCase):
             ),
             "LOCATION_QUARANTINED",
         )
-        self.post("DISPOSITION", [self.line(quarantine, 2, **old)])
+        self.post("DISPOSITION", [self.line(quarantine, 5, **old)])
         self.assertEqual(self.balance(quarantine, "OLD", yesterday), 0)
         self.assertEqual(self.balance(self.shelf, "OLD", yesterday), 1)
 
@@ -649,3 +666,33 @@ class LedgerBackdatingTests(LedgerCase):
         )
         self.assertEqual(ledger.balance_at(balance, timezone.now()), 5)
         self.assertEqual(CommandReceipt.objects.filter(command_type="LEDGER_POST").count(), 4)
+
+    def test_a_backdated_posting_counts_the_stock_already_there_at_its_instant(self):
+        now = timezone.now()
+        day = datetime.timedelta(days=1)
+        why = {"reason": "Synthetic paper record entered late"}
+        # Received 10 twenty days ago, withdrew 4 ten days ago, received 10 today.
+        self.post("RECEIPT", [self.line(self.shelf, 10)], effective_at=now - 20 * day, **why)
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4)], effective_at=now - 10 * day, **why)
+        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        # Taking 6 fifteen days ago uses the 10 on hand then and leaves 0 ten days ago.
+        self.post("WITHDRAWAL", [self.line(self.shelf, 6)], effective_at=now - 15 * day, **why)
+        balance = StockBalance.objects.get()
+        self.assertEqual(
+            [ledger.balance_at(balance, now - days * day) for days in (20, 15, 10)], [10, 4, 0]
+        )
+        self.assertEqual(balance.quantity, 10)
+        # One more, at any instant before today's receipt, would take ten days ago below zero.
+        for days in (19, 12, 10):
+            with self.subTest(days=days):
+                self.assertEqual(
+                    self.refused(
+                        "WITHDRAWAL",
+                        [self.line(self.shelf, 1)],
+                        effective_at=now - days * day,
+                        **why,
+                    ),
+                    "INSUFFICIENT_STOCK",
+                )
+        self.post("WITHDRAWAL", [self.line(self.shelf, 10)])
+        self.assertEqual(StockBalance.objects.get().quantity, 0)
