@@ -2745,15 +2745,22 @@ synthetic data and release `036d45c`. The installed files are in
 
    Check each photo key's scope before use. Outside its prefix, a prefix-restricted B2 key gets an
    **empty listing, not an error**, so the test is that the bucket root and another prefix (such
-   as the backups') list nothing, while the archive prefix lists without error (as root, before the
-   folder permissions below; `<bucket>` and `<prefix>` as in `CYA_PHOTO_ARCHIVE_REMOTE`):
+   as the backups') list nothing, while the archive prefix lists without error. Run it as root,
+   before the folder permissions below, after setting the three variables from
+   `CYA_PHOTO_ARCHIVE_REMOTE` (`photos:<bucket>/<prefix>`) and the backups' prefix:
 
    ```sh
+   BUCKET=example-bucket          # the bucket in CYA_PHOTO_ARCHIVE_REMOTE
+   ARCHIVE_PREFIX=photos          # the archive prefix, without a trailing slash
+   BACKUP_PREFIX=example-backups  # the backups' prefix
    for conf in rclone.conf archive-delete.conf; do
-     R="/usr/local/bin/rclone --config /etc/check-your-ambulance/photos/$conf"
-     $R lsf --max-depth 1 photos:<bucket>/<prefix> >/dev/null && echo "$conf lists the archive prefix"
-     test -z "$($R lsf --max-depth 1 photos:<bucket> | grep -vx '<prefix>/')" && echo "$conf sees nothing at the root"
-     test -z "$($R lsf --max-depth 1 photos:<bucket>/<backup prefix>)" && echo "$conf sees nothing under the backups"
+     rc() { /usr/local/bin/rclone --config "/etc/check-your-ambulance/photos/$conf" "$@"; }
+     rc lsf --max-depth 1 "photos:$BUCKET/$ARCHIVE_PREFIX" >/dev/null &&
+       echo "$conf lists the archive prefix"
+     test -z "$(rc lsf --max-depth 1 "photos:$BUCKET" | grep -vx "$ARCHIVE_PREFIX/")" &&
+       echo "$conf sees nothing at the root"
+     test -z "$(rc lsf --max-depth 1 "photos:$BUCKET/$BACKUP_PREFIX")" &&
+       echo "$conf sees nothing under the backups"
    done
    ```
 
