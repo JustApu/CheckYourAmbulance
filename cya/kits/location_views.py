@@ -32,6 +32,7 @@ from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -586,8 +587,13 @@ def _save(request, user):
         # earlier receipt and applied nothing, so this is not a save.
         return failed("OPERATION_CONFLICT", 409)
     # Post/redirect/get: the page names the saved move and never resubmits it.
-    url = reverse("kit-instance-locations") + _query_string(filters, saved=operation_id)
-    return HttpResponseRedirect(f"{url}#kit-{kit_id}")
+    page = reverse("kit-instance-locations")
+    target = f"{page}{_query_string(filters, saved=operation_id)}#kit-{kit_id}"
+    # Only ever this application's own page. The check makes that explicit to code scanning
+    # (py/url-redirection); a target that failed it would fall back to the plain page.
+    if url_has_allowed_host_and_scheme(target, allowed_hosts=set()) and target.startswith("/"):
+        return HttpResponseRedirect(target)
+    return HttpResponseRedirect(page)
 
 
 @never_cache
