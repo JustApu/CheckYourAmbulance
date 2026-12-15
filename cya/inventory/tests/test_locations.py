@@ -133,6 +133,14 @@ class StorageLocationCommandTests(ChecklistCase):
                 **self.context(self.supervisor),
             )
 
+        with test_agency_modules(set()):
+            with self.assertRaises(CommandDenied):
+                move_location(
+                    location_id=location,
+                    parent_id=location,
+                    **self.context(self.admin),
+                )
+
     def test_nonempty_parent_cannot_be_retired(self):
         parent = self.create("Station").body["location_id"]
         self.create("Cabinet", parent)
