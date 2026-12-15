@@ -42,7 +42,15 @@ def record_exactly(pairs, on=connection):
 class ResetListTests(SimpleTestCase):
     def test_the_reset_list_is_the_code_migrations_at_the_reset(self):
         self.assertLessEqual(RESET_PAIRS, schema.code_migrations())
-        self.assertEqual(len(RESET_PAIRS), 39)
+        self.assertEqual(len(RESET_PAIRS), 37)
+
+    def test_migrations_added_after_reset_stay_in_later_pairs(self):
+        inventory = {
+            ("cya_inventory", "0001_initial"),
+            ("cya_inventory", "0002_database_rules"),
+        }
+        self.assertTrue(inventory <= LATER_PAIRS)
+        self.assertFalse(inventory & RESET_PAIRS)
 
     def test_the_old_chain_shares_only_the_initial_migrations_with_the_reset(self):
         self.assertEqual(len(OLD_PAIRS), 199)
@@ -150,7 +158,7 @@ class MigrateCommandTests(TestCase):
 
     def test_plan_says_what_it_would_do_and_plans_nothing_from_the_old_record(self):
         out = self.migrate(plan=True)
-        self.assertIn("migrate will replace them with the 39 reset migrations", out)
+        self.assertIn("migrate will replace them with the 37 reset migrations", out)
         self.assertNotIn("Planned operations", out)
         self.assertEqual(recorded(self.routing), OLD_PAIRS)
 
