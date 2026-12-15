@@ -233,6 +233,10 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             mock.patch("cya.routing.modules.selected", return_value=selection),
             mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
             mock.patch(
+                "cya.authorization.inventory_bootstrap.inventory_access_bootstrap_pending",
+                return_value=True,
+            ),
+            mock.patch(
                 "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
             ) as ensure_bootstrap,
         ):
@@ -249,6 +253,10 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             mock.patch("cya.routing.modules.selected", return_value=selection),
             mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
             mock.patch(
+                "cya.authorization.inventory_bootstrap.inventory_access_bootstrap_pending",
+                return_value=True,
+            ),
+            mock.patch(
                 "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
             ) as ensure_bootstrap,
         ):
@@ -264,6 +272,10 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         with (
             mock.patch("cya.routing.modules.selected", return_value=selection),
             mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
+            mock.patch(
+                "cya.authorization.inventory_bootstrap.inventory_access_bootstrap_pending",
+                return_value=True,
+            ),
             mock.patch(
                 "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap",
                 side_effect=RuntimeError("sensitive database details"),
@@ -307,6 +319,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
                 "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
             ) as ensure_bootstrap,
             mock.patch("cya.routing.troubleshoot.record_request") as record_request,
+            mock.patch("cya.view_as.context._audit_refusal") as audit_refusal,
         ):
             response = ViewAsMiddleware(get_response)(request)
 
@@ -314,6 +327,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         ensure_bootstrap.assert_not_called()
         record_request.assert_called_once()
         self.assertEqual(record_request.call_args.kwargs["outcome"], "REFUSED")
+        audit_refusal.assert_called_once()
 
     def test_actions_are_denied_before_roles(self):
         self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))

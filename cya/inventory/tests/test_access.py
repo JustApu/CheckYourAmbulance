@@ -249,6 +249,7 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
                 "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
             ) as ensure_bootstrap,
             patch("cya.routing.troubleshoot.record_request") as record_request,
+            patch("cya.view_as.context._audit_refusal") as audit_refusal,
         ):
             response = ViewAsMiddleware(access_views.access)(request)
 
@@ -256,6 +257,7 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         ensure_bootstrap.assert_not_called()
         record_request.assert_called_once()
         self.assertEqual(record_request.call_args.kwargs["outcome"], "REFUSED")
+        audit_refusal.assert_called_once()
 
     def test_builtin_role_revocation_cannot_remove_last_root_access_manager(self):
         self._make_supervisor_last_root_access_manager()

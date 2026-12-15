@@ -235,7 +235,7 @@ def move_location(*, location_id, parent_id=None, **context):
     org_id = context["organization_id"]
 
     def build(actor):
-        old_parent_id = _require_parent_storage(actor, context, location_id)
+        _require_parent_storage(actor, context, location_id)
         _require_storage(actor, context, parent_id)
 
         def apply(receipt, current):

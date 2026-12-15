@@ -450,6 +450,10 @@ class ReadableRouteViewAsTests(ScopeCase):
         from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
         self.enterContext(test_agency_modules({VEHICLE_CHECKS, INVENTORY}))
+        from cya.authorization.inventory_bootstrap import (
+            ensure_inventory_access_bootstrap,
+        )
+
         self.google_harness = RoleHttpHarness(organization=self.org)
         self.agency_admin_client, self.agency_admin = self.google_harness.make_administrator(
             "view-as-route-admin"
@@ -464,6 +468,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         self.google_harness.change(self.agency_admin_client, user, role="SUPPLY_OFFICER")
         self.targets["SUPPLY_OFFICER"] = (client, user)
         self.targets["ADMINISTRATOR"] = (self.agency_admin_client, self.agency_admin)
+        ensure_inventory_access_bootstrap(str(self.org.pk))
         self.route_values = self._seed_route_family_fixtures()
         self.routes = dict(_named_routes())
         self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
