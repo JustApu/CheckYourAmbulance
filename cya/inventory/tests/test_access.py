@@ -21,7 +21,8 @@ from cya.inventory.access import (
     require_transfer_access,
     resolve_access,
 )
-from cya.inventory.access_views import _page, access as inventory_access
+from cya.inventory.access_views import _page
+from cya.inventory.access_views import access as inventory_access
 from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import InventoryGrant
@@ -215,12 +216,10 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
     def test_access_search_never_exposes_unmanaged_location_names_or_counts(self):
         with test_agency_modules({INVENTORY}):
             for index in range(101):
-                create_location(
-                    name=f"Secret Cabinet {index:03d}", **self.context(self.admin)
-                )
-            manageable_id = create_location(
-                name="Managed Cabinet", **self.context(self.admin)
-            ).body["location_id"]
+                create_location(name=f"Secret Cabinet {index:03d}", **self.context(self.admin))
+            manageable_id = create_location(name="Managed Cabinet", **self.context(self.admin)).body[
+                "location_id"
+            ]
             self.grant_inventory(
                 built_in_role="SUPERVISOR",
                 permission="manage_access",
