@@ -301,6 +301,37 @@ class SupplierPageTests(CatalogCase):
         supplier.refresh_from_db()
         self.assertEqual((supplier.active, supplier.revision), (True, 1))
 
+    def test_supplier_history_shows_recorded_values_and_reaches_older_changes(self):
+        self.call(supplier_list, self.admin, "post", {**ACME, "phone": "555-0101"})
+        supplier = Supplier.objects.get()
+        sid = str(supplier.pk)
+        self.invoke(
+            suppliers.update_supplier,
+            supplier_id=sid,
+            revision=1,
+            values={**ACME, "phone": "555-0102"},
+        )
+        path = f"/inventory/suppliers/{sid}/"
+        page = self.call(supplier_detail, self.admin, path=path, supplier_id=sid)
+        self.assertContains(page, "<dd>555-0101</dd>", html=False)
+        self.assertNotContains(page, "Older changes")
+        revision = 2
+        for _ in range(25):
+            for active in (False, True):
+                self.invoke(
+                    suppliers.set_supplier_active, supplier_id=sid, revision=revision, active=active
+                )
+                revision += 1
+        page = self.call(supplier_detail, self.admin, path=path, supplier_id=sid)
+        self.assertNotContains(page, "Supplier added")
+        self.assertContains(page, "?history=50#supplier-history-heading")
+        older = self.call(
+            supplier_detail, self.admin, data={"history": "50"}, path=path, supplier_id=sid
+        )
+        self.assertContains(older, "Supplier added")
+        self.assertContains(older, "<dd>555-0101</dd>", html=False)
+        self.assertNotContains(older, "Older changes")
+
     def test_pages_without_the_grant_are_denied_and_audited(self):
         self.assertEqual(self.call(supplier_list, self.crew).status_code, 403)
         self.assertTrue(

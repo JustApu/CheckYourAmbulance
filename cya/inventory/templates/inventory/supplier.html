@@ -46,13 +46,17 @@
 <section aria-labelledby="supplier-history-heading">
   <h2 id="supplier-history-heading">History</h2>
   {% if events %}
-  <ol reversed>
+  <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the complete record as it was saved.</p>
+  <ol>
   {% for event in events %}
-    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}</li>
+    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
+      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>
+  {% if newer_history is not None %}<a href="?history={{ newer_history }}#supplier-history-heading">Newer changes</a>{% endif %}
+  {% if older_history is not None %}<a href="?history={{ older_history }}#supplier-history-heading">Older changes</a>{% endif %}
   {% else %}
-  <p>No history.</p>
+  <p>{% if history_offset %}No older changes. <a href="?#supplier-history-heading">Newest changes</a>{% else %}No history.{% endif %}</p>
   {% endif %}
 </section>
 {% endblock %}

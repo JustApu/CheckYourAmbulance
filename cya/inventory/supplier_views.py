@@ -25,13 +25,15 @@ from cya.inventory.catalog_views import (
     _operation_id,
     _run,
     _Unavailable,
+    history_offset,
+    history_page,
+    recorded_values,
 )
 from cya.inventory.models import CatalogSupplierItem, Supplier, SupplierEvent
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 100
-HISTORY_SIZE = 50
 EVENT_LABELS = {
     "CREATED": "Supplier added",
     "UPDATED": "Supplier changed",
@@ -215,10 +217,11 @@ def supplier_detail(request, supplier_id):
                 )
         row.refresh_from_db()
     try:
-        events = list(
+        events, history = history_page(
             SupplierEvent.objects.filter(organization_id=user.organization_id, supplier=row)
             .select_related("actor_user")
-            .order_by("-sequence")[:HISTORY_SIZE]
+            .order_by("-sequence"),
+            history_offset(request),
         )
         items = list(
             CatalogSupplierItem.objects.filter(organization_id=user.organization_id, supplier=row)
@@ -230,6 +233,7 @@ def supplier_detail(request, supplier_id):
         return _unavailable(request)
     for event in events:
         event.label = EVENT_LABELS.get(event.event_type, event.event_type)
+        event.values = recorded_values(event.snapshot)
     return render(
         request,
         "inventory/supplier.html",
@@ -237,6 +241,7 @@ def supplier_detail(request, supplier_id):
             "title": row.name,
             "supplier": row,
             "events": events,
+            **history,
             "items": items,
             "error": error,
             "operation_id": str(uuid.uuid4()),

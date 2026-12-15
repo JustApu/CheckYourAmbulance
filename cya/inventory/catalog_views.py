@@ -49,6 +49,10 @@ SNAPSHOT_LABELS = {
     "lot_policy": "Lot numbers",
     "expiry_policy": "Expiration dates",
     "variant_id": "Variant ID",
+    "supplier_item_id": "Supplier item ID",
+    "supplier_id": "Supplier ID",
+    "supplier_type": "Type",
+    "account_number": "Account number",
 }
 KIND_LABELS = {"INVENTORY": "Inventory (stocked)", "NON_STOCK": "Non-stock", "SERVICE": "Service"}
 TRACKING_LABELS = {
