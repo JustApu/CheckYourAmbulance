@@ -22,7 +22,8 @@ from cya.routing.migration_reset import (
     switch_record,
 )
 
-RULES_PAIRS = frozenset(pair for pair in RESET_PAIRS if "database_rules" in pair[1])
+# Reset rules are frozen in RESET_PAIRS; this live inventory also covers later apps.
+RULES_PAIRS = frozenset(pair for pair in schema.code_migrations() if "database_rules" in pair[1])
 # Migrations added after the reset (the first: cya_routing 0003, issue #506). A moved record
 # lists only the reset migrations, so migrate then applies these normally.
 LATER_PAIRS = frozenset(schema.code_migrations() - RESET_PAIRS)
@@ -43,6 +44,14 @@ class ResetListTests(SimpleTestCase):
     def test_the_reset_list_is_the_code_migrations_at_the_reset(self):
         self.assertLessEqual(RESET_PAIRS, schema.code_migrations())
         self.assertEqual(len(RESET_PAIRS), 37)
+
+    def test_migrations_added_after_reset_stay_in_later_pairs(self):
+        inventory = {
+            ("cya_inventory", "0001_initial"),
+            ("cya_inventory", "0002_database_rules"),
+        }
+        self.assertTrue(inventory <= LATER_PAIRS)
+        self.assertFalse(inventory & RESET_PAIRS)
 
     def test_the_old_chain_shares_only_the_initial_migrations_with_the_reset(self):
         self.assertEqual(len(OLD_PAIRS), 199)

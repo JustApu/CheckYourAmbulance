@@ -392,6 +392,17 @@ cannot fulfill the audit. Event-tip conflicts fail without writing.
 | `paper_entry_kit_version` | A | batch_id ref, kit_definition_version_id ref (printed on the kit reference: published by the entry instant, in force at the performance instant, placed by the batch's checklist version); unique batch/version; same receipt as its batch |
 | `paper_entry_invalidation_event` | A | batch_id ref (unique: a batch is invalidated at most once, INV-6), explanation (mandatory, non-blank); actor a Supervisor or Administrator other than the batch's entry actor; one receipt (`PAPER_ENTRY_BATCH_INVALIDATION`) whose response body names the batch; appended only once every check, odometer and engine-hours chain of the batch is invalidated |
 
+### Inventory storage locations
+
+SPEC §10.4 STO-1 to STO-4 ([issue #578](https://github.com/JustApu/CheckYourAmbulance/issues/578)). The current location row is a stable-ID projection; each create, rename, move, retirement and restoration appends a receipt-linked event snapshot. Names are unique among siblings; application commands serialize hierarchy changes on the organization row, including top-level names whose nullable parent cannot be covered by MariaDB's ordinary unique index semantics. Current and historical parent references are constrained to the same organization. The event row also has same-organization references to its location, actor and command receipt, and database guards refuse event updates and deletes.
+
+`cya.inventory` owns the model and writes. Its location commands run through `run_command`; while #579's location-scoped grants are pending, they require an active Administrator, matching Inventory's IAZ-7 starting grant. Invalid names/kinds, duplicate sibling names, cross-agency or retired parents, cycles, and retirement of a location with active children are refused and failure-audited. Restoration requires an active parent and an available sibling name. Stock, holds, open counts and property-home occupancy are not modeled by #578; later Inventory writers must add those retirement checks before enabling those records.
+
+| Table | Kind | Columns and keys |
+|---|---|---|
+| `storage_location` | M | stable id, parent? ref, name (unique among siblings), kind (`ORDINARY`, `QUARANTINE`, `IN_TRANSIT`), state (`ACTIVE`, `RETIRED`); `IN_TRANSIT` is system-managed for two-stage transfers and cannot be selected by the location create command; parent and organization pair are tenant constrained |
+| `storage_location_event` | A | location_id ref, command_id ref, actor_user_id ref, actor_roles_at_time, sequence (unique per location), event_type (`CREATED`, `RENAMED`, `MOVED`, `RETIRED`, `RESTORED`), name, parent_id_at_time? ref, kind, state, recorded_at; all entity references remain in the organization; update/delete refused |
+
 ### Command, audit and delivery infrastructure
 
 | Table | Kind | Columns and keys |

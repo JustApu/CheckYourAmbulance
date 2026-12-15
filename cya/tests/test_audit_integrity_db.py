@@ -303,6 +303,7 @@ class AuditIntegrityTests(TestCase):
             "paper_entry_performer",  # issue #9 Part B: attributed paper performers (LATE-3)
             "paper_entry_kit_version",  # issue #9 Part B: printed kit-definition versions (LATE-4)
             "paper_entry_invalidation_event",  # issue #9 Part B5: batch invalidation (INV-8)
+            "storage_location_event",  # issue #578: immutable location history (SPEC 10.4 STO-4)
             "item_requirement_cutover",  # issue #256: SPEC 6.0.0 item requirements (CHK-11, 18.3)
             "item_requirement_map",  # issue #256: SPEC 6.0.0 item requirements (CHK-11, 18.3)
             "deficiency_place",  # issue #256: place of a loose-item deficiency (18.3 item 2)
@@ -331,6 +332,7 @@ class AuditIntegrityTests(TestCase):
             "mail_relay",  # issue #8: the organization's outgoing-mail relay (SPEC DEP-13)
             "obligation_projection",
             "kit_definition",  # issue #129: kit types, key immutable
+            "storage_location",  # issue #578: audited current location projection (SPEC 10.4 STO-1)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -466,6 +468,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_performer",
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
+                        "storage_location_event",
                     },
                 )
             finally:
@@ -593,6 +596,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_performer",
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
+                    "storage_location_event",
                 },
             )
             cursor.execute(

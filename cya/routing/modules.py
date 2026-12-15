@@ -354,6 +354,7 @@ COMMAND_APPS = MappingProxyType(
         "cya.conditions": VEHICLE_CHECKS,
         "cya.deficiencies": VEHICLE_CHECKS,
         "cya.inspections": VEHICLE_CHECKS,
+        "cya.inventory": INVENTORY,
         "cya.kits": VEHICLE_CHECKS,
         "cya.obligations": VEHICLE_CHECKS,
         "cya.odometer": VEHICLE_CHECKS,
