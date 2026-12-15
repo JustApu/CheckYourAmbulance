@@ -6,12 +6,36 @@ from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import non_blank, organization_fk
 from cya.operations.models import Evidence
 
+SEAL_EVENT_TYPES = ["BREAK", "RESEAL", "AUDIT_REQUEST", "AUDIT_FULFILLED", "AUDIT_WITHDRAWN"]
+# SPEC 18.0.0 KAUD-4 (issue #608): the only reason an audit is withdrawn, recorded as text.
+WITHDRAWN_REASON = "no longer sealable"
+# The worker that selects audits and withdraws those whose subject stopped being sealable.
+AUDIT_SELECTION_SERVICE = "worker.kit_audit_selection"
+
+# Audit programs, selections and exemptions (SPEC 18.0.0 KAUD-1 to KAUD-4, issue #608).
+AUDIT_PROGRAM_SUBJECTS = ("KIT_DEFINITION", "CABINETS")
+AUDIT_PROGRAM_MODES = ("PERIODIC", "RANDOM")
+MAX_AUDIT_PERIOD_DAYS = 365
+MAX_AUDIT_MIN_DAYS = 365
+MAX_AUDIT_CANDIDATES = 2000
+MAX_EXEMPTION_DAYS = 365
+MAX_EXEMPTION_REASON = 4000
+
 
 class SealEvent(Evidence):
-    """One event in a kit or vehicle-compartment seal stream."""
+    """One event in a kit or vehicle-compartment seal stream.
+
+    An AUDIT_REQUEST is a person's (SEAL-7) or, naming its audit_selection, the audit-selection
+    worker's (KAUD-3). AUDIT_WITHDRAWN ends a pending audit whose subject stopped being sealable
+    (KAUD-4); the worker records it, naming the request in audit_request. Worker events have no
+    actor user and record no roles.
+    """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
@@ -42,6 +66,9 @@ class SealEvent(Evidence):
         db_constraint=False,  # organization-pair key in migration 0010
     )
     performed_at = models.DateTimeField(null=True)
+    audit_selection = models.ForeignKey(
+        "KitAuditSelection", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "seal_event"
@@ -67,20 +94,52 @@ class SealEvent(Evidence):
                 name="seal_event_first",
             ),
             models.CheckConstraint(
-                condition=models.Q(
-                    event_type__in=["BREAK", "RESEAL", "AUDIT_REQUEST", "AUDIT_FULFILLED"]
-                ),
+                condition=models.Q(event_type__in=SEAL_EVENT_TYPES),
                 name="seal_event_type",
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(event_type="AUDIT_FULFILLED", audit_request__isnull=False)
+                    models.Q(
+                        event_type__in=["AUDIT_FULFILLED", "AUDIT_WITHDRAWN"],
+                        audit_request__isnull=False,
+                    )
                     | (
-                        ~models.Q(event_type="AUDIT_FULFILLED")
+                        ~models.Q(event_type__in=["AUDIT_FULFILLED", "AUDIT_WITHDRAWN"])
                         & models.Q(audit_request__isnull=True)
                     )
                 ),
                 name="seal_event_audit_ref",
+            ),
+            # Only an audit request can name a selection (KAUD-3).
+            models.CheckConstraint(
+                condition=models.Q(audit_selection__isnull=True)
+                | models.Q(event_type="AUDIT_REQUEST"),
+                name="seal_event_selection_ref",
+            ),
+            # The worker, and only the worker, writes selected requests and withdrawals. Each
+            # side states its null test: a SQL CHECK passes on NULL.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(actor_user__isnull=True)
+                    & (
+                        models.Q(event_type="AUDIT_WITHDRAWN")
+                        | models.Q(event_type="AUDIT_REQUEST", audit_selection__isnull=False)
+                    )
+                )
+                | (
+                    models.Q(actor_user__isnull=False)
+                    & ~models.Q(event_type="AUDIT_WITHDRAWN")
+                    & (
+                        ~models.Q(event_type="AUDIT_REQUEST")
+                        | models.Q(audit_selection__isnull=True)
+                    )
+                ),
+                name="seal_event_actor_shape",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(event_type="AUDIT_WITHDRAWN")
+                | models.Q(reason=WITHDRAWN_REASON),
+                name="seal_event_withdrawn_reason",
             ),
             models.CheckConstraint(
                 condition=(
@@ -407,3 +466,172 @@ class SealInspectionObligation(Evidence):
                 condition=models.Q(late_eligible__in=[True, False]), name="sealinspob_late_bool"
             ),
         ]
+
+
+class KitAuditProgram(Evidence):
+    """One revision of a scheduled or random audit program (SPEC 18.0.0 KAUD-1, KAUD-2).
+
+    Revisions of one program share program_id and are numbered from 1 without gaps; the subject
+    (a kit definition, or the sealable cabinets) is fixed by revision 1. A change appends a
+    revision; ending a program appends one with active false, and an ended program takes no
+    further revision. Periods are counted from revision 1's recorded_at.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    program_id = IdentityIDField()
+    revision = models.PositiveIntegerField()
+    subject = models.CharField(max_length=20)
+    kit_definition = models.ForeignKey(
+        "cya_kits.KitDefinition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    mode = models.CharField(max_length=10)
+    period_days = models.PositiveSmallIntegerField()
+    select_count = models.PositiveIntegerField(null=True)
+    select_percent = models.PositiveSmallIntegerField(null=True)
+    min_days = models.PositiveSmallIntegerField(null=True)
+    active = models.BooleanField()
+
+    class Meta:
+        db_table = "kit_audit_program"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="kitauditprog_org_id"),
+            models.UniqueConstraint(fields=["program_id", "revision"], name="kitauditprog_rev"),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="kitauditprog_rev_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(subject="KIT_DEFINITION", kit_definition__isnull=False)
+                | models.Q(subject="CABINETS", kit_definition__isnull=True),
+                name="kitauditprog_subject",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mode__in=AUDIT_PROGRAM_MODES), name="kitauditprog_mode"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(period_days__gte=1, period_days__lte=MAX_AUDIT_PERIOD_DAYS),
+                name="kitauditprog_period",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mode="PERIODIC", select_count__isnull=True)
+                & models.Q(select_percent__isnull=True)
+                | models.Q(mode="RANDOM", select_count__isnull=False, select_percent__isnull=True)
+                | models.Q(mode="RANDOM", select_count__isnull=True, select_percent__isnull=False),
+                name="kitauditprog_amount",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(select_count__isnull=True)
+                | models.Q(select_count__gte=1, select_count__lte=MAX_AUDIT_CANDIDATES),
+                name="kitauditprog_count",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(select_percent__isnull=True)
+                | models.Q(select_percent__gte=1, select_percent__lte=100),
+                name="kitauditprog_percent",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(min_days__isnull=True)
+                | models.Q(min_days__gte=1, min_days__lte=MAX_AUDIT_MIN_DAYS),
+                name="kitauditprog_min_days",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(active__in=[True, False]), name="kitauditprog_active"
+            ),
+        ]
+
+    def __str__(self):
+        return f"KitAuditProgram {self.pk}"
+
+
+class KitAuditExemption(Evidence):
+    """A kit or cabinet left out of automatic audits until ends_at, with a reason (KAUD-4).
+
+    In force while recorded_at <= now < ends_at; it ends at its time and is never edited.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kit = models.ForeignKey(
+        "cya_checklists.KitInstance", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    compartment_slot_id = IdentityIDField(null=True)
+    reason = models.TextField()
+    ends_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "kit_audit_exemption"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="kitauditexempt_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    kit__isnull=False, vehicle__isnull=True, compartment_slot_id__isnull=True
+                )
+                | models.Q(
+                    kit__isnull=True, vehicle__isnull=False, compartment_slot_id__isnull=False
+                ),
+                name="kitauditexempt_subject",
+            ),
+            models.CheckConstraint(condition=non_blank("reason"), name="kitauditexempt_reason"),
+            models.CheckConstraint(
+                condition=models.Q(ends_at__gt=models.F("recorded_at")),
+                name="kitauditexempt_ends",
+            ),
+        ]
+
+    def __str__(self):
+        return f"KitAuditExemption {self.pk}"
+
+
+class KitAuditSelection(models.Model):
+    """One program period's selection, written once by the worker (KAUD-2, KAUD-3).
+
+    candidates lists every candidate with its weight in days, as
+    {"subject": "kit" | "slot", "id", "vehicle_id", "weight_days"}; selected lists the chosen
+    subject ids. seed is the random input; the choice can be re-derived from it (see
+    cya.seals.audit_selection.choose). The receipt is the worker's, so there is no actor user.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    program_revision = models.ForeignKey(
+        KitAuditProgram, on_delete=models.PROTECT, related_name="+"
+    )
+    program_id = IdentityIDField()
+    period_index = models.PositiveIntegerField()
+    period_start = models.DateTimeField()
+    period_end = models.DateTimeField()
+    seed = models.CharField(max_length=64)
+    candidates = models.JSONField()
+    selected = models.JSONField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "kit_audit_selection"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="kitauditsel_org_id"),
+            models.UniqueConstraint(
+                fields=["program_id", "period_index"], name="kitauditsel_period"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(actor_user__isnull=True), name="kitauditsel_worker"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(seed__regex=r"^[0-9a-f]{32}$"), name="kitauditsel_seed"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(period_end__gt=models.F("period_start")),
+                name="kitauditsel_period_order",
+            ),
+        ]
+
+    def __str__(self):
+        return f"KitAuditSelection {self.pk}"

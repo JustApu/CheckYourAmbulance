@@ -453,7 +453,8 @@
       data.subjects.forEach(function (subject) {
         var box = element("article"), h = element("h3", subject.label), info = element("p");
         info.textContent = (subject.kind === "kit" ? "Kit" : "Cabinet") + " · " + subject.state.replace("_", " ").toLowerCase() +
-          (subject.no_expiration ? " · no expiration" : subject.expiration ? " · expires " + subject.expiration : "");
+          (subject.no_expiration ? " · no expiration" : subject.expiration ? " · expires " + subject.expiration : "") +
+          (subject.audit_source === "PROGRAM" ? " · selected by an audit program" : subject.audit_source === "MANUAL" ? " · requested manually" : "");
         box.appendChild(h); box.appendChild(info);
         if (paper) { list.appendChild(box); paperActions(box, subject); return; }
         if (subject.state === "SEALED") { box.appendChild(button("Verify seal", function () { verify(subject); })); }

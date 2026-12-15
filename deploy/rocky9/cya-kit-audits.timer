@@ -1,0 +1,10 @@
+[Unit]
+Description=Kit and cabinet audit selection every hour
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

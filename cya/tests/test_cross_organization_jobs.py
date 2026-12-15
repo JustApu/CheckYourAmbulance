@@ -1,10 +1,10 @@
 """The scheduled jobs that process every organization keep each one's work inside it (issue #333).
 
-`deliver_notifications`, `notify_check_due`, `notify_expiration_warnings`, `notify_overdue` and
-`close_inactive_sessions` run
-from timers over every active organization. Each test builds the job's own fixture for agency A,
-adds a second agency B whose one user holds every role (so B's user would be a recipient if a job
-chose people across organizations), runs the real management command, and checks that:
+`deliver_notifications`, `notify_check_due`, `notify_expiration_warnings`, `notify_overdue`,
+`close_inactive_sessions` and `select_kit_audits` run from timers over every active organization.
+Each test builds the job's own fixture for agency A, adds a second agency B whose one user holds
+every role (so B's user would be a recipient if a job chose people across organizations), runs
+the real management command, and checks that:
 - the job did its work for A (the test is not vacuous);
 - no notice, email or other row of A's work reaches B's user or B's relay;
 - B's rows are unchanged when B has nothing due.
@@ -34,6 +34,8 @@ from cya.notifications.tests.test_mail_relay import KEY, STUB, StubTransport, se
 from cya.obligations.models import Obligation
 from cya.operations.tests.test_vehicle_assignment import AssignmentCase
 from cya.seals.tests.test_expiry import SealedKitCase
+from cya.seals.models import KitAuditSelection
+from cya.seals.tests.test_audit_selection import SelectionCase
 from cya.tests.test_cross_organization_isolation import organization_rows, other_agency
 
 
@@ -197,3 +199,19 @@ class DeliveryAcrossAgenciesTests(TwoAgencies, NotificationCase):
             ],
         )
         self.assert_every_notice_stays_in_its_organization()
+
+
+class KitAuditsAcrossAgenciesTests(TwoAgencies, SelectionCase):
+    def test_audit_selection_stays_in_each_agency(self):
+        # Issue #608: the hourly select_kit_audits job runs over every active organization.
+        kit_id = self.sealed_kit("Selected", days_ago=40)
+        self.program()
+        self.add_other_agency()
+        output = run("select_kit_audits")
+        self.assertIn(f"{self.org.pk}: selected=1 requested=1", output)
+        self.assertIn(f"{self.other_org.pk}: selected=0 requested=0", output)
+        selection = KitAuditSelection.objects.get()
+        self.assertEqual(selection.organization_id, self.org.pk)
+        self.assertEqual([c["id"] for c in selection.candidates], [kit_id])
+        self.assert_every_notice_stays_in_its_organization()
+        self.assert_other_agency_unchanged()

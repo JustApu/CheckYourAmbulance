@@ -543,6 +543,19 @@ def reseal(
                     event_type="AUDIT_FULFILLED",
                     **paper_fields,
                 )
+                if audit_request.audit_selection_id is not None:
+                    # SPEC 18.0.0 KAUD-9 (issue #608): fulfilling a program's audit notifies.
+                    from cya.seals.audit_selection import notify_fulfilled
+
+                    notify_fulfilled(
+                        receipt,
+                        event_id=fulfillment_id,
+                        audit_request=audit_request,
+                        vehicle_id=vehicle_id,
+                        kit_id=kit_id,
+                        slot_id=slot_id,
+                        actor_user_id=current.user.pk if current.user else None,
+                    )
             from cya.live_updates.publish import publish_vehicle_update
 
             publish_vehicle_update(

@@ -32,6 +32,13 @@ def _vehicle(organization_id, vehicle_id):
     return vehicle
 
 
+def _audit_source(stream):
+    """PROGRAM when the pending audit was selected by an audit program (SPEC 18.0.0 KAUD-3), else
+    MANUAL (SEAL-7)."""
+    request = next((e for e in reversed(stream) if e.event_type == "AUDIT_REQUEST"), None)
+    return "PROGRAM" if request is not None and request.audit_selection_id else "MANUAL"
+
+
 def subjects(organization_id, vehicle_id, *, at=None):
     """List current sealable compartments and physical kits, with their current event tips."""
     vehicle = _vehicle(organization_id, vehicle_id)
@@ -113,6 +120,7 @@ def subjects_by_vehicle(organization_id, vehicles, *, at=None):
             "expiration": seal.expiration.isoformat() if seal and seal.expiration else None,
             "no_expiration": bool(seal and seal.no_expiration),
             "audit_pending": pending,
+            "audit_source": _audit_source(stream) if pending else None,
             "slot_id": slot_id,
         }
 

@@ -98,6 +98,8 @@ class PhysicalAuditManifestTests(TestCase):
                     "position_key",
                     "kit_instance_definition",
                     "kit_movement",
+                    "kit_audit_selection",
+                    "kit_audit_exemption",
                     "paper_entry_batch",
                     "paper_entry_performer",
                     "paper_entry_kit_version",

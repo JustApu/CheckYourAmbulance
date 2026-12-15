@@ -287,6 +287,8 @@ class AuditIntegrityTests(TestCase):
             "position_key",  # issue #129: organization-wide compartment and system keys
             "kit_instance_definition",  # issue #129: the kit definition a kit instance has
             "kit_movement",  # issue #607: storage place and note of a kit move (SPEC KMV-2)
+            "kit_audit_selection",  # issue #608: one audit program period's selection (KAUD-3)
+            "kit_audit_exemption",  # issue #608: a time-limited exemption from audits (KAUD-4)
             "vehicle_activity_event",  # issue #130: vehicle activity history (SPEC 4.8 CFG-1)
             "vehicle_assignment_event",  # issue #202: vehicle crew assignment (SPEC 15.4)
             "vehicle_assignment_limit",  # issue #202: administrator-set maximum assignment length
@@ -343,6 +345,7 @@ class AuditIntegrityTests(TestCase):
             "checklist_kit_placement",  # issue #129: kit definitions a checklist inspects
             "vehicle_kit_list_version",  # issue #129: a vehicle's kit list, frozen once published
             "vehicle_kit_requirement",  # issue #129: kit list lines (definition, slot, count)
+            "kit_audit_program",  # issue #608: audit program revisions (KAUD-1)
         },
     }
 
@@ -466,6 +469,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "position_key",
                         "kit_instance_definition",
                         "kit_movement",
+                        "kit_audit_selection",
+                        "kit_audit_exemption",
                         "paper_entry_batch",
                         "paper_entry_performer",
                         "paper_entry_kit_version",
@@ -595,6 +600,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "position_key",
                     "kit_instance_definition",
                     "kit_movement",
+                    "kit_audit_selection",
+                    "kit_audit_exemption",
                     "paper_entry_batch",
                     "paper_entry_performer",
                     "paper_entry_kit_version",

@@ -93,6 +93,9 @@ POLICY = MappingProxyType(
         "export_saved_filters": ("role_controlled",) * 5,
         "verify_break_reseal_kit_seal": ("allow",) * 5,
         "request_kit_audit": ("deny", "allow", "deny", "deny", "allow"),
+        # SPEC 18.0.0 §3.3, KAUD-1, KAUD-4 (issue #608): audit programs and exemptions.
+        "manage_kit_audit_programs": ("deny", "allow", "deny", "deny", "allow"),
+        "exempt_kit_audit": ("deny", "allow", "deny", "deny", "allow"),
         "manage_kit_assignment": ("deny", "allow", "allow", "deny", "allow"),
         "designate_sealable": ("deny", "allow", "deny", "deny", "allow"),
         "manage_kit_definitions": ("deny", "allow", "deny", "deny", "allow"),
