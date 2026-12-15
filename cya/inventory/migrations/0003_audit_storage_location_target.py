@@ -2,7 +2,6 @@
 
 from django.db import migrations
 
-
 AUDIT_TARGET_CHECK = (
     "`target_type` is null and `target_id` is null or `target_type` is not null and `target_id` is not null and "
     "cast(`target_type` as char charset binary) regexp '^[A-Z][A-Z0-9_]*$' and "
