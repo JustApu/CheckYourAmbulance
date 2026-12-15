@@ -170,6 +170,8 @@ def _route_path(name, pattern, route_values=None):
         kwargs["template_id"] = route_values.get("legacy_template_id", kwargs["template_id"])
     if name.startswith("kit-definition-content") and "item_id" in kwargs:
         kwargs["item_id"] = route_values.get("kit_content_item_id", kwargs["item_id"])
+    if name == "inventory-catalog-item":
+        kwargs["item_id"] = route_values.get("catalog_item_id", kwargs["item_id"])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -688,7 +690,18 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
+        from cya.inventory.models import CatalogItem
+
+        catalog_item = CatalogItem.objects.create(
+            organization=self.org,
+            internal_id="VIEW-AS-1",
+            name="Synthetic view-as item",
+            base_unit="each",
+            kind="SERVICE",
+        )
+
         return {
+            "catalog_item_id": str(catalog_item.pk),
             "vehicle_id": vehicle_id,
             "template_id": template_id,
             "legacy_template_id": str(legacy_template.pk),

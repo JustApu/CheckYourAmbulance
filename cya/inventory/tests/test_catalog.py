@@ -1,9 +1,11 @@
 """Shared catalog: items, variants, barcodes and history (SPEC 10.6 CAT-1 to CAT-5; issue #580)."""
 
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
 
@@ -66,7 +68,12 @@ class CatalogCommandTests(CatalogCase):
             catalog.update_item,
             item_id=item_id,
             revision=1,
-            values={**GLOVES, "name": "Synthetic nitrile exam glove", "category": "PPE"},
+            values={
+                **GLOVES,
+                "name": "Synthetic nitrile exam glove",
+                "category": "PPE",
+                "alternate_names": ["Nitrile glove", "nitrile GLOVE"],
+            },
         )
         small = self.add_variant(item_id, "GLV-1-S", {"Size": "S"})
         medium = self.add_variant(item_id, "GLV-1-M", {"Size": "M"}, lot_policy="REQUIRED")
@@ -373,6 +380,49 @@ class CatalogCommandTests(CatalogCase):
             results = list(pool.map(create, (self.admin, self.supervisor)))
         self.assertEqual(sum(isinstance(result, CommandRefused) for result in results), 1)
         self.assertEqual(CatalogItem.objects.filter(internal_id="GLV-1").count(), 1)
+
+    def test_concurrent_direct_writers_cannot_share_an_internal_id(self):
+        """The namespace triggers serialize on the agency row, not only the commands do."""
+        item = CatalogItem.objects.get(pk=self.create_item())
+        inserted = threading.Event()
+
+        def add_item():
+            try:
+                with transaction.atomic():
+                    CatalogItem.objects.create(
+                        organization_id=self.org.pk, **{**GLOVES, "internal_id": "RACE-1"}
+                    )
+                    inserted.set()
+                    time.sleep(1.5)
+                return "item"
+            except DatabaseError as error:
+                return error
+            finally:
+                inserted.set()
+                connection.close()
+
+        def add_variant():
+            inserted.wait(10)
+            try:
+                with transaction.atomic():
+                    CatalogVariant.objects.create(
+                        organization_id=self.org.pk,
+                        item=item,
+                        internal_id="RACE-1",
+                        attributes={"Size": "L"},
+                    )
+                return "variant"
+            except DatabaseError as error:
+                return error
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(add_item), pool.submit(add_variant)]
+            results = [future.result() for future in results]
+        self.assertEqual(results[0], "item")
+        self.assertIsInstance(results[1], DatabaseError)
+        self.assertFalse(CatalogVariant.objects.filter(internal_id="RACE-1").exists())
 
 
 class CatalogPageTests(CatalogCase):

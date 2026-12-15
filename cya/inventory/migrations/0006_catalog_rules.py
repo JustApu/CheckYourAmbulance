@@ -27,10 +27,16 @@ def _tenant_fk(table, column, target, name, target_column="id"):
 
 
 def _shared_namespace_trigger(name, table, other, timing):
+    # Lock the agency row first (as the commands do), then use a locking read: a plain read
+    # sees the transaction's snapshot and could miss a concurrent writer's committed row.
     return rf"""CREATE TRIGGER `{name}` BEFORE {timing} ON `{table}`
 FOR EACH ROW BEGIN
-IF EXISTS (SELECT 1 FROM `{other}` o WHERE o.organization_id=NEW.organization_id
- AND o.internal_id=NEW.internal_id)
+DECLARE held INT DEFAULT 0;
+DECLARE clash INT DEFAULT 0;
+SELECT 1 INTO held FROM `organization` g WHERE g.id=NEW.organization_id FOR UPDATE;
+SELECT COUNT(*) INTO clash FROM `{other}` o WHERE o.organization_id=NEW.organization_id
+ AND o.internal_id=NEW.internal_id LOCK IN SHARE MODE;
+IF clash > 0
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'catalog internal id already used'; END IF;
 END"""
 
