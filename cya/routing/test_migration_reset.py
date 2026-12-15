@@ -22,7 +22,10 @@ from cya.routing.migration_reset import (
     switch_record,
 )
 
-RULES_PAIRS = frozenset(pair for pair in RESET_PAIRS if "database_rules" in pair[1])
+# Reset rules are frozen in RESET_PAIRS; this live inventory also covers later apps.
+RULES_PAIRS = frozenset(
+    pair for pair in schema.code_migrations() if "database_rules" in pair[1]
+)
 # Migrations added after the reset (the first: cya_routing 0003, issue #506). A moved record
 # lists only the reset migrations, so migrate then applies these normally.
 LATER_PAIRS = frozenset(schema.code_migrations() - RESET_PAIRS)
