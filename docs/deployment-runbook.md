@@ -2706,6 +2706,14 @@ synthetic data and release `036d45c`. The installed files are in
    empty, which refuses every upload. The application, agency jobs and routing jobs read this
    environment file. Restart the relevant services after changing it.
 
+   clamd creates its socket before it has finished loading signatures (about 30 seconds on the
+   4-vCPU go-live host), and a scan sent meanwhile waits and can time out. After installing or
+   restarting clamd, wait until a scan of clean data returns `stream: OK` (allow a few minutes)
+   before any scanner check or upload. On the Ubuntu test host the daemon would not start until
+   `/run/clamav` existed; a drop-in for `clamav-daemon.service` with
+   `ExecStartPre=-/bin/mkdir -p /run/clamav` and `ExecStartPre=/bin/chown clamav /run/clamav`
+   creates it at each start.
+
    Configure the photo paths and archive in the same `runtime.env`: `CYA_PHOTO_DECODE_SOCKET`
    defaults to `/run/cya-photo-decode.sock`; `CYA_PHOTO_STORE_ROOT` defaults to
    `/var/lib/cya/photo-store`; `CYA_PHOTO_PURGE_SPOOL_ROOT` defaults to
@@ -2714,6 +2722,11 @@ synthetic data and release `036d45c`. The installed files are in
    must be the rclone remote and bucket/prefix (for example `photos:bucket/prefix`);
    `CYA_PHOTO_ARCHIVE_CONFIG` defaults to `/etc/check-your-ambulance/photos/rclone.conf`; and
    `CYA_PHOTO_RCLONE_BINARY` defaults to `/usr/bin/rclone`. Install rclone at the configured path.
+   The photo keys are native B2 keys restricted to the archive prefix, so they need **rclone 1.73.0
+   or later**, as the backup prune key does (backup step 1): Ubuntu's package at `/usr/bin/rclone`
+   (1.60.1) signs in with an API version on which B2 refuses such a key. Where rclone 1.73.0 or
+   later is installed as `/usr/local/bin/rclone`, set `CYA_PHOTO_RCLONE_BINARY=/usr/local/bin/rclone`;
+   the default would otherwise run the older package.
    Keep these path defaults: systemd sandbox rules are pinned to them; changing a path requires
    matching updates to the relevant application, job or socket units and renewed sandbox checks.
    Create the private store, purge-spool and restore-state directories for the `cya` service
@@ -2729,6 +2742,26 @@ synthetic data and release `036d45c`. The installed files are in
    The archive config must be readable by the archive job and its credential must
    support immutable upload and read-back but no deletion. Keep archive-delete credentials separate
    as described below; never put credential contents in `runtime.env`.
+
+   Check each photo key's scope before use. Outside its prefix, a prefix-restricted B2 key gets an
+   **empty listing, not an error**, so the test is that the bucket root and another prefix (such
+   as the backups') list nothing, while the archive prefix lists without error (as root, before the
+   folder permissions below; `<bucket>` and `<prefix>` as in `CYA_PHOTO_ARCHIVE_REMOTE`):
+
+   ```sh
+   for conf in rclone.conf archive-delete.conf; do
+     R="/usr/local/bin/rclone --config /etc/check-your-ambulance/photos/$conf"
+     $R lsf --max-depth 1 photos:<bucket>/<prefix> >/dev/null && echo "$conf lists the archive prefix"
+     test -z "$($R lsf --max-depth 1 photos:<bucket> | grep -vx '<prefix>/')" && echo "$conf sees nothing at the root"
+     test -z "$($R lsf --max-depth 1 photos:<bucket>/<backup prefix>)" && echo "$conf sees nothing under the backups"
+   done
+   ```
+
+   B2 lets a key with `writeFiles` **hide** a file (a delete with it succeeds and adds a hide
+   marker), but only `deleteFiles` removes a version, so the archive key cannot destroy an archived
+   copy: the hidden version stays until an operator removes it with the delete key. When testing the
+   archive key's refusal on a synthetic object, check with the delete key's
+   `--b2-versions lsf` that the original version is still there, not that the delete failed.
 
    The archive and restore jobs run as `cya`, so every folder on the path to the archive config
    must let `cya` through. `/etc/check-your-ambulance` is otherwise root-only (0700), and then `cya`
@@ -2830,14 +2863,23 @@ synthetic data and release `036d45c`. The installed files are in
    systemctl enable --now cya-photo-restore.timer
    ```
 
+   On a test host without B2, an rclone `alias` remote pointing at a local folder can stand in
+   for the archive. Both `cya-photo-archive.service` and `cya-photo-restore.service` run under
+   `ProtectSystem=strict`, so each needs a drop-in with `ReadWritePaths=<that folder>`; with the
+   drop-in on the archive job only, the restore pass fails. The stand-in cannot test key scope,
+   the hide behaviour or version deletion, and must never be copied to the go-live host.
+
    Photo archive deletion is an explicit operator action. The application runtime credential has
    no delete permission and cannot read the separate delete-only rclone config. The `photos`
    remote must use native B2 with `hard_delete = true` in the delete config; an S3-compatible
    remote is not supported by this verifier. The command runs `cleanup` on the exact object path,
    checks that the current object is absent, and lists B2 versions before recording the receipt. An
    authorized operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned,
-   mode 0600) containing only
-   `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf`; the
+   mode 0600) containing
+   `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf` and the
+   same `CYA_PHOTO_ARCHIVE_REMOTE` and `CYA_PHOTO_RCLONE_BINARY` values as `runtime.env`. The
+   command reads `dba.env` and this file, not `runtime.env`, so without them it has no archive
+   remote and runs the default `/usr/bin/rclone`. The
    rclone config itself is root-owned, mode 0600, and has the archive delete permission.
    Before proceeding, verify as root that the file exists with its required owner and mode, then
    check as `cya` that it can traverse to and see the file but cannot read it:
