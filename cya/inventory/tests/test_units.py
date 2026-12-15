@@ -136,7 +136,14 @@ class UnitCommandTests(UnitCase):
             ],
             150,
         )
-        for quantity in (0, -1, True, 1.5, "3"):
+        # The largest line, in the largest packaging unit, still fits a signed 64-bit integer.
+        huge = self.add_unit(item_id, "pallet", 1000000)
+        largest = units.entered_quantity(
+            item=item, quantity=units.MAX_ENTERED_QUANTITY, unit_conversion_id=huge
+        )["base_quantity"]
+        self.assertEqual(largest, 10**12)
+        self.assertLess(largest, 2**63)
+        for quantity in (0, -1, True, 1.5, "3", units.MAX_ENTERED_QUANTITY + 1, 10**30):
             with self.subTest(quantity=quantity), self.assertRaises(CommandRefused) as raised:
                 units.entered_quantity(item=item, quantity=quantity)
             self.assertEqual(raised.exception.reason_code, "INVALID_QUANTITY")

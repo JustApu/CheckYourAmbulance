@@ -28,6 +28,10 @@ from cya.inventory import catalog
 from cya.inventory.models import MAX_BASE_QUANTITY, CatalogBarcode, UnitConversion
 
 WHOLE = re.compile(r"^[0-9]{1,7}$")
+# The largest quantity one line may enter. With at most MAX_BASE_QUANTITY base units in a packaging
+# unit, a base quantity is at most 10**12, well inside the signed 64-bit integer the ledger
+# (issue #584) stores it in.
+MAX_ENTERED_QUANTITY = 1000000
 
 
 def unit_key(name):
@@ -77,7 +81,11 @@ def entered_quantity(*, item, quantity, variant=None, unit_conversion_id=None):
     does not use, is refused. The result is what a posted line keeps; nothing reads the
     conversion again later.
     """
-    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+    if (
+        isinstance(quantity, bool)
+        or not isinstance(quantity, int)
+        or not 1 <= quantity <= MAX_ENTERED_QUANTITY
+    ):
         raise CommandRefused("INVALID_QUANTITY")
     if variant is not None and variant.item_id != item.pk:
         raise CommandRefused("CATALOG_VARIANT_NOT_FOUND")
