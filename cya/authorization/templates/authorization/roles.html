@@ -6,6 +6,47 @@
 
 {% if show %}
 <div class="role-administration">
+<section aria-labelledby="custom-inventory-roles-heading">
+  <h2 id="custom-inventory-roles-heading">Custom Inventory roles</h2>
+  {% if custom_role_saved %}<p class="save-state save-state-saved" role="status">Custom Inventory role change saved.</p>{% endif %}
+  <p>Custom roles carry Inventory permissions only. They do not grant Crew or Ambulance checks access.</p>
+  <p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory role grants</a></p>
+  <form method="get" action="{% url 'administration-roles' %}" role="search">
+    {% if target_search_query %}<input type="hidden" name="q" value="{{ target_search_query }}">{% endif %}
+    <label for="custom-role-search">Find a custom role</label> <input id="custom-role-search" name="custom_role_q" type="search" maxlength="100" value="{{ custom_role_query }}">
+    <button type="submit" class="button">Search roles</button>
+  </form>
+  <form method="post" class="admin-form">
+    {% csrf_token %}<input type="hidden" name="stage" value="custom_role"><input type="hidden" name="role_action" value="CREATE"><input type="hidden" name="operation_id" value="{{ custom_role_create_operation_id }}">
+    <label for="custom-role-name">New role name</label> <input id="custom-role-name" name="name" maxlength="100" required>
+    <button type="submit" class="button primary">Create role</button>
+  </form>
+  {% if custom_roles %}<ul aria-label="Custom Inventory roles">
+  {% for role in custom_roles %}<li><strong>{{ role.name }}</strong>
+    <form method="post" class="admin-form">
+      {% csrf_token %}<input type="hidden" name="stage" value="custom_role"><input type="hidden" name="role_action" value="RENAME"><input type="hidden" name="role_id" value="{{ role.pk }}"><input type="hidden" name="operation_id" value="{{ role.rename_operation_id }}">
+      <label for="custom-role-rename-{{ role.pk }}">Rename</label> <input id="custom-role-rename-{{ role.pk }}" name="name" maxlength="100" value="{{ role.name }}" required>
+      <button type="submit" class="button">Save name</button>
+    </form>
+    <form method="post" class="admin-form">
+      {% csrf_token %}<input type="hidden" name="stage" value="custom_role"><input type="hidden" name="role_action" value="RETIRE"><input type="hidden" name="role_id" value="{{ role.pk }}"><input type="hidden" name="operation_id" value="{{ role.retire_operation_id }}">
+      <button type="submit" class="button">Retire {{ role.name }}</button>
+    </form>
+  </li>{% endfor %}
+  </ul>{% endif %}
+  {% if custom_role_offset %}<a href="?custom_role_q={{ custom_role_query|urlencode }}&amp;custom_role_offset={{ custom_role_offset|add:'-100' }}{% if target_search_query %}&amp;q={{ target_search_query|urlencode }}{% endif %}">Previous 100 roles</a>{% endif %}
+  {% if custom_role_more %}<a href="?custom_role_q={{ custom_role_query|urlencode }}&amp;custom_role_offset={{ custom_role_offset|add:'100' }}{% if target_search_query %}&amp;q={{ target_search_query|urlencode }}{% endif %}">Next 100 roles</a>{% endif %}
+  {% if targets %}<form method="post" class="admin-form">
+    {% csrf_token %}<input type="hidden" name="stage" value="custom_role"><input type="hidden" name="operation_id" value="{{ custom_role_assignment_operation_id }}">
+    <label for="custom-role-assignment-role">Custom role</label>
+    <select id="custom-role-assignment-role" name="custom_role_id" required>{% for role in custom_roles %}<option value="{{ role.pk }}">{{ role.name }}</option>{% endfor %}</select>
+    <label for="custom-role-assignment-user">Active user</label>
+    <select id="custom-role-assignment-user" name="user_id" required>{% for target in targets %}<option value="{{ target.pk }}">{{ target.display_name|default:target.email }} ({{ target.email }})</option>{% endfor %}</select>
+    {% if target_search_query %}<input type="hidden" name="q" value="{{ target_search_query }}">{% endif %}
+    <button type="submit" name="role_action" value="ASSIGN" class="button primary">Assign</button>
+    <button type="submit" name="role_action" value="REVOKE" class="button">Revoke</button>
+  </form>{% endif %}
+</section>
 <h2>Organization users</h2>
 <p class="role-eligibility" data-role-eligibility>Everyone who uses CheckYour must be at least 16. Your agency is responsible for this when it gives people access; CheckYour does not check anyone's age.</p>
 <form method="get" action="{% url 'administration-roles' %}" role="search" data-role-search-form>

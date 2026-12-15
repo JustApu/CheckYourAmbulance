@@ -5,7 +5,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from django.core.management import call_command
-from django.db import transaction
+from django.db import connections, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -281,3 +281,22 @@ class ChecklistCase(TransactionTestCase):
         ).body["version_id"]
         self.publish(version_id, effective_at)
         return version_id
+
+
+class InventoryAuditCleanup:
+    """Clear append-only Inventory/role rows before ChecklistCase flushes fixtures."""
+
+    def tearDown(self):
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            try:
+                for table in (
+                    "inventory_grant",
+                    "custom_role_assignment",
+                    "custom_role_event",
+                    "custom_role",
+                ):
+                    cursor.execute(f"TRUNCATE TABLE `{table}`")
+            finally:
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+        super().tearDown()

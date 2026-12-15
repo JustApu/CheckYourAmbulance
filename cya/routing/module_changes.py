@@ -14,16 +14,17 @@ from dataclasses import dataclass
 from django.db import transaction
 
 from cya.routing import troubleshoot
-from cya.routing.audit import OperationConflict, RoutingActor, record_change
-from cya.routing.context import ROUTING_ALIAS
+from cya.routing.audit import OperationConflict, RoutingActor, record_change, request_digest
+from cya.routing.context import ROUTING_ALIAS, use_agency
 from cya.routing.models import (
     MODULE_KEYS,
     MODULE_REASON_MAX,
     Agency,
     AgencyModuleChange,
+    RoutingAuditEvent,
     SystemAdministrator,
 )
-from cya.routing.modules import subscribed_modules
+from cya.routing.modules import INVENTORY, subscribed_modules
 from cya.routing.provisioning import SUBSCRIBABLE_MODULES
 
 MAX_REASON = MODULE_REASON_MAX
@@ -74,6 +75,48 @@ def change_module(*, agency_id, module, subscribed, reason, actor, operation_id)
     ModuleChange; raises ModuleChangeRefused with its reason code."""
     _check_request(module, subscribed, reason)
     reason = reason.strip()
+    if module == INVENTORY and subscribed:
+        # IAZ-7 grants live in the tenant DB while subscription history lives in routing.
+        # Commit the idempotent grants first, with no routing transaction held; if the later
+        # routing write fails, the extra grants remain harmless and a retry replays this receipt.
+        with transaction.atomic(using=ROUTING_ALIAS):
+            _check_actor(actor)
+            bootstrap_agency = (
+                Agency.objects.using(ROUTING_ALIAS)
+                .filter(pk=agency_id, state=Agency.ACTIVE)
+                .first()
+            )
+        if bootstrap_agency is None:
+            raise ModuleChangeRefused("agency_not_active")
+        action = AgencyModuleChange.SUBSCRIBE
+        event_digest = request_digest(
+            actor=actor,
+            action=action,
+            target=("agency", str(bootstrap_agency.pk)),
+            agency=str(bootstrap_agency.pk),
+            new={"module": module, "subscribed": subscribed, "reason": reason},
+            outcome="SUCCEEDED",
+            reason_code=None,
+        )
+        prior_event = (
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS).filter(operation_id=operation_id).first()
+        )
+        skip_bootstrap_for_conflict = (
+            prior_event is not None and prior_event.request_digest != event_digest
+        )
+        if skip_bootstrap_for_conflict:
+            # Let record_change report the operation-id conflict without tenant side effects.
+            pass
+        try:
+            if not skip_bootstrap_for_conflict:
+                from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
+
+                with use_agency(str(bootstrap_agency.pk), bootstrap_agency.database_name):
+                    bootstrap_inventory_access(str(bootstrap_agency.pk))
+        except Exception:
+            # The tenant command has already recorded a sanitized failure when it reached its
+            # audit boundary. Do not disclose database details to the system-administrator UI.
+            raise ModuleChangeRefused("inventory_access_bootstrap_failed") from None
     with transaction.atomic(using=ROUTING_ALIAS):
         _check_actor(actor)
         # One change at a time per agency: the "at least one" check reads the current modules.

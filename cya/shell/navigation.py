@@ -95,6 +95,19 @@ def roles_for(user):
         return frozenset()
 
 
+def has_custom_inventory_role(user):
+    """Whether a user has any active custom Inventory membership, never a built-in role."""
+    if user is None:
+        return False
+    try:
+        from cya.authorization.persistence import current_custom_role_ids
+
+        return bool(current_custom_role_ids(user))
+    except Exception as exc:
+        logger.error("custom role lookup failed (%s)", type(exc).__name__)
+        return False
+
+
 def route_available(url_name):
     """Whether the selected agency has the module of the route (SPEC 16.0.0 TEN-7, #541)."""
     from cya.routing.modules import available, route_module
@@ -105,10 +118,12 @@ def route_available(url_name):
 
 def sections_for(user):
     roles = roles_for(user)
+    custom_inventory = has_custom_inventory_role(user)
     return [
         section
         for section in SECTIONS
-        if section.roles & roles and route_available(section.url_name)
+        if (section.roles & roles or (section.key == "inventory" and custom_inventory))
+        and route_available(section.url_name)
     ]
 
 
@@ -118,6 +133,16 @@ def section_by_key(key):
 
 def _owns(paths, path):
     return any(path == prefix if prefix == "/" else path.startswith(prefix) for prefix in paths)
+
+
+def _has_root_inventory_access(user):
+    try:
+        from cya.inventory.access import effective_access
+
+        return effective_access(user=user, permission="manage_access", location_id=None).allowed
+    except Exception as exc:
+        logger.error("Inventory access navigation unavailable (%s)", type(exc).__name__)
+        return False
 
 
 # Keyboard shortcuts (issue #194): "G" then this letter goes to the place. Letters are unique.
@@ -132,10 +157,17 @@ SHORTCUTS = {
 
 
 def app_navigation(user, path):
-    """Tabs and More entries for the user, with the current one marked; None if no roles."""
+    """Tabs and More entries; custom-only roles expose Inventory navigation only."""
     roles = roles_for(user)
     tabs = [tab for tab in TABS if tab.roles & roles and route_available(tab.url_name)]
-    if not tabs:
+    if has_custom_inventory_role(user) and route_available("inventory-home"):
+        inventory_tab = next(tab for tab in TABS if tab.key == "inventory")
+        if inventory_tab not in tabs:
+            tabs.append(inventory_tab)
+    inventory_access_only = not route_available("inventory-home") and _has_root_inventory_access(
+        user
+    )
+    if not tabs and not inventory_access_only:
         return None
     more = []
     if section_by_key("administration").roles & roles:
@@ -147,6 +179,17 @@ def app_navigation(user, path):
                 "icon": "administration",
                 "url": reverse("administration"),
                 "current": _owns(("/administration/",), path),
+            }
+        )
+    if inventory_access_only:
+        more.append(
+            {
+                "key": "inventory-access",
+                "label": "Inventory access",
+                "shortcut": None,
+                "icon": "administration",
+                "url": reverse("inventory-access"),
+                "current": _owns(("/inventory/access/",), path),
             }
         )
     # Issue #539 (TEN-16): every signed-in role can write to CheckYour. During view-as access the

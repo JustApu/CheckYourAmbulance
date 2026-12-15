@@ -1,0 +1,63 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">Inventory access was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+<p>Grant access to built-in or custom roles. The nearest grant on a location's path applies within each role; an allow from any of the user's roles grants the permission. Access is denied by default.</p>
+{% if not inventory_available %}<p class="panel">Inventory is not subscribed. Only agency-root grants are available; location data remains hidden.</p>{% endif %}
+{% if inventory_available %}
+<form method="get" role="search" aria-label="Find Inventory access choices">
+  <input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
+  <p><label for="access-location-search">Find a storage location</label><input id="access-location-search" name="location_q" type="search" maxlength="100" value="{{ location_query }}">
+  <button type="submit" class="button">Search locations</button></p>
+</form>
+{% endif %}
+<form method="get" role="search" aria-label="Find custom roles">
+  {% if inventory_available %}<input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}">{% endif %}
+  <p><label for="access-role-search">Find a custom role</label><input id="access-role-search" name="role_q" type="search" maxlength="100" value="{{ role_query }}">
+  <button type="submit" class="button">Search roles</button></p>
+</form>
+{% if inventory_available %}
+{% if location_offset %}<a href="?location_q={{ location_query|urlencode }}&amp;role_q={{ role_query|urlencode }}&amp;location_offset={{ location_offset|add:'-100' }}&amp;role_offset={{ role_offset }}">Previous 100 locations</a>{% endif %}
+{% if location_more %}<a href="?location_q={{ location_query|urlencode }}&amp;role_q={{ role_query|urlencode }}&amp;location_offset={{ location_offset|add:'100' }}&amp;role_offset={{ role_offset }}">Next 100 locations</a>{% endif %}
+{% endif %}
+{% if role_offset %}<a href="?location_q={{ location_query|urlencode }}&amp;role_q={{ role_query|urlencode }}&amp;location_offset={{ location_offset }}&amp;role_offset={{ role_offset|add:'-100' }}">Previous 100 roles</a>{% endif %}
+{% if role_more %}<a href="?location_q={{ location_query|urlencode }}&amp;role_q={{ role_query|urlencode }}&amp;location_offset={{ location_offset }}&amp;role_offset={{ role_offset|add:'100' }}">Next 100 roles</a>{% endif %}
+{% if scope_page_empty %}<p role="status">No manageable location appears on this page. Search for a location you can manage or continue to the next page.</p>{% endif %}
+{% if manageable_scopes %}
+<section aria-labelledby="inventory-grant-heading">
+  <h2 id="inventory-grant-heading">Change a role grant</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="stage" value="grant"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    {% if inventory_available %}<input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}">{% endif %}<input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
+    <p><label for="grant-role">Role</label><select id="grant-role" name="role" required>
+      <optgroup label="Built-in roles">{% for kind, role, label in roles %}{% if kind == "built_in" %}<option value="built_in:{{ role }}">{{ label }}</option>{% endif %}{% endfor %}</optgroup>
+      <optgroup label="Custom Inventory roles">{% for kind, role, label in roles %}{% if kind == "custom" %}<option value="custom:{{ role }}">{{ label }}</option>{% endif %}{% endfor %}</optgroup>
+    </select></p>
+    <p><label for="grant-permission">Permission</label><select id="grant-permission" name="permission" required>{% for value, label in permissions %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="grant-location">Scope</label><select id="grant-location" name="location_id" required>{% for value, label in manageable_scopes %}<option value="{{ value }}"{% if value == selected_location %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="grant-effect">Grant state</label><select id="grant-effect" name="effect" required><option value="ALLOW">Allow</option><option value="DENY">Deny this role</option><option value="NONE">Remove this scope's entry</option></select></p>
+    <button type="submit" class="button primary">Save grant</button>
+  </form>
+</section>
+{% endif %}
+{% if manageable_scopes or explanation %}
+<section aria-labelledby="inventory-explain-heading">
+  <h2 id="inventory-explain-heading">Explain effective access</h2>
+  <p>See the current decision and the role entry that produced it, for a user and a location you can manage.</p>
+  {% if manageable_scopes %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="stage" value="explain">
+    {% if inventory_available %}<input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}">{% endif %}<input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
+  <p><label for="explain-user">User's agency email</label><input id="explain-user" name="subject_email" type="email" maxlength="254" value="{{ subject_id }}" required></p>
+    <p><label for="explain-permission">Permission</label><select id="explain-permission" name="permission" required>{% for value, label in permissions %}<option value="{{ value }}"{% if value == selected_permission %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="explain-location">Location</label><select id="explain-location" name="location_id" required>{% for value, label in manageable_scopes %}<option value="{{ value }}"{% if value == selected_location %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Explain access</button>
+  </form>
+  {% endif %}
+  {% if explanation %}<div class="panel" role="status"><h3>Decision: {% if explanation.allowed %}Allowed{% else %}Denied{% endif %}</h3>
+    {% if explanation.roles %}<ul>{% for item in explanation.roles %}<li>{{ item.role_label }}: {{ item.effect }} at {{ item.location_label }} (entry {{ item.entry_id }})</li>{% endfor %}</ul>{% else %}<p>No role on the user's account has a grant along this path.</p>{% endif %}
+    {% if explanation.allowing_roles %}<p>Access is allowed by: {{ explanation.allowing_roles|join:", " }}.</p>{% endif %}
+  </div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -36,6 +36,9 @@ ERRORS = {
     "troubleshooting_access_open": (
         "Modules cannot be changed while you have troubleshooting access open. End it first."
     ),
+    "inventory_access_bootstrap_failed": (
+        "Inventory starting access could not be recorded. No subscription change was made; retry or contact the operator."
+    ),
     "unavailable": "The change could not be confirmed. Submit again; it will not be made twice.",
 }
 

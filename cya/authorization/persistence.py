@@ -185,3 +185,29 @@ def current_role_codes(user):
     grants = load_state(DatabaseRoleBackend(), current).grants
     canonical_roles = {Role.CREW if role == Role.EMT else role for role in grants}
     return tuple(sorted(role.value for role in canonical_roles))
+
+
+def current_custom_role_ids(user):
+    """Uncached active custom-role memberships for this identity, in its organization only."""
+    from cya.authorization.models import CustomRoleAssignment
+
+    if not user.active or not user.organization.active:
+        return frozenset()
+
+    grants = CustomRoleAssignment.objects.filter(
+        organization_id=user.organization_id,
+        user_id=user.pk,
+        action="GRANT",
+        custom_role__active=True,
+    )
+    revoked_ids = CustomRoleAssignment.objects.filter(
+        organization_id=user.organization_id,
+        user_id=user.pk,
+        action="REVOKE",
+    ).values("prior_grant_id")
+    return frozenset(
+        str(role_id)
+        for role_id in grants.exclude(pk__in=revoked_ids)
+        .values_list("custom_role_id", flat=True)
+        .distinct()
+    )

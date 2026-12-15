@@ -275,12 +275,21 @@ def supervisor(user, picture):
 def build(user, now=None):
     """Context for the Home template; None for a user with no role (no sections)."""
     roles = navigation.roles_for(user)
-    if not roles:
+    custom_inventory = navigation.has_custom_inventory_role(user)
+    if not roles and not custom_inventory:
         return None
     now = now or timezone.now()
     from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
 
     inventory = module_is_subscribed(INVENTORY)
+
+    # A custom Inventory role does not confer any §3.3 Ambulance-check rights.
+    if not roles:
+        return {
+            "greeting": greeting(user, now),
+            "vehicle_checks": False,
+            "inventory": inventory,
+        }
 
     # Vehicle-check data stays out of the home context for Inventory-only agencies (TEN-7).
     if not module_is_subscribed(VEHICLE_CHECKS):

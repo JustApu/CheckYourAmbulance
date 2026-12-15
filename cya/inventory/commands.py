@@ -1,16 +1,17 @@
 """Audited storage-location commands (SPEC 10.4, issue #578).
 
-This foundation uses the IAZ-7 Administrator root grant while location-scoped Inventory grants
-are introduced by issue #579. No other legacy Inventory permission is accepted here.
+Location changes require current scoped ``manage_storage`` access (IAZ-1 to IAZ-4, issue #579).
+IAZ-7 seeds the Administrator role with root grants when Inventory is first subscribed.
 """
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.locking import locked_identities
-from cya.authorization.persistence import DatabaseRoleBackend, digest
+from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
+from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 
 MAX_NAME = 200
@@ -34,7 +35,7 @@ def authorizer(organization_id, actor_id):
                 Role.CREW if role == Role.EMT else role for role in load_state(backend, user).grants
             )
             actor = Actor(user=user, roles=tuple(sorted(role.value for role in roles)))
-            if not org.active or not user.active or Role.ADMINISTRATOR not in roles:
+            if not org.active or not user.active:
                 raise CommandDenied(actor)
             return actor
 
@@ -55,6 +56,43 @@ def _run(context, action, request, build):
     )
 
 
+def _require_storage(actor, context, *location_ids):
+    """Require manage_storage at every affected location/root under the org lock."""
+    organization_id = context["organization_id"]
+    roles = current_role_ids(actor.user)
+    entries = current_entries(organization_id=organization_id, role_ids=roles)
+    for location_id in location_ids:
+        try:
+            path = location_path(location_id, organization_id=organization_id)
+        except ValueError as error:
+            if not resolve_access(
+                role_ids=roles,
+                permission="manage_storage",
+                location_path=(None,),
+                entries=entries,
+            ).allowed:
+                raise CommandDenied(actor) from None
+            raise CommandRefused("LOCATION_NOT_FOUND") from error
+        if not resolve_access(
+            role_ids=roles,
+            permission="manage_storage",
+            location_path=path,
+            entries=entries,
+        ).allowed:
+            raise CommandDenied(actor)
+
+
+def _require_parent_storage(actor, context, location_id):
+    """Authorize the parent scope before revealing whether a location ID exists."""
+    try:
+        parent_id = _parent_location_id(context["organization_id"], location_id)
+    except CommandRefused:
+        _require_storage(actor, context, None)
+        raise
+    _require_storage(actor, context, parent_id)
+    return parent_id
+
+
 def _validate_name(name):
     if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME:
         raise CommandRefused("INVALID_LOCATION_NAME")
@@ -72,6 +110,18 @@ def _locked_location(org_id, location_id):
     return row
 
 
+def _parent_location_id(org_id, location_id):
+    """Return the scope controlling a location mutation: its parent, or the agency root."""
+    row = (
+        StorageLocation.objects.filter(organization_id=org_id, pk=location_id)
+        .values("parent_id")
+        .first()
+    )
+    if row is None:
+        raise CommandRefused("LOCATION_NOT_FOUND")
+    return row["parent_id"]
+
+
 def _write_event(receipt, actor, row, action):
     previous = StorageLocationEvent.objects.filter(location=row).order_by("-sequence").first()
     StorageLocationEvent.objects.create(
@@ -80,6 +130,7 @@ def _write_event(receipt, actor, row, action):
         command=receipt,
         actor_user=actor.user,
         actor_roles_at_time=list(actor.roles),
+        actor_custom_roles_at_time=sorted(current_custom_role_ids(actor.user)),
         sequence=(previous.sequence if previous else 0) + 1,
         event_type=EVENT_TYPES[action],
         name=row.name,
@@ -101,6 +152,7 @@ def create_location(*, name, parent_id=None, kind="ORDINARY", **context):
         valid_name = _validate_name(name)
         if not isinstance(kind, str) or kind not in {"ORDINARY", "QUARANTINE"}:
             raise CommandRefused("INVALID_LOCATION_KIND")
+        _require_storage(actor, context, parent_id)
 
         def apply(receipt, current):
             # Serialize sibling uniqueness including roots (NULL-parent unique indexes are not
@@ -144,6 +196,7 @@ def rename_location(*, location_id, name, **context):
 
     def build(actor):
         valid_name = _validate_name(name)
+        _require_parent_storage(actor, context, location_id)
 
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
@@ -182,6 +235,9 @@ def move_location(*, location_id, parent_id=None, **context):
     org_id = context["organization_id"]
 
     def build(actor):
+        _require_parent_storage(actor, context, location_id)
+        _require_storage(actor, context, parent_id)
+
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
             row = _locked_location(org_id, location_id)
@@ -237,6 +293,8 @@ def retire_location(*, location_id, **context):
     org_id = context["organization_id"]
 
     def build(actor):
+        _require_parent_storage(actor, context, location_id)
+
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
             row = _locked_location(org_id, location_id)
@@ -268,6 +326,8 @@ def restore_location(*, location_id, **context):
     org_id = context["organization_id"]
 
     def build(actor):
+        _require_parent_storage(actor, context, location_id)
+
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
             row = _locked_location(org_id, location_id)

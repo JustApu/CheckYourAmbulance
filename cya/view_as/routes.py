@@ -12,6 +12,7 @@ URL_ROUTE_NAMES = frozenset(
     {
         "home",
         "inventory-home",
+        "inventory-access",
         "contact",
         "web-manifest",
         "brand-icon",
@@ -245,6 +246,7 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "status-vehicle",
         "status-vehicle-panel",
         "administration",
+        "inventory-access",
         "system-administrator-access",
         "crew-assignment-settings",
         "inspection-session-settings",

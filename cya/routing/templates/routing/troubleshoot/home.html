@@ -7,7 +7,7 @@
   {% if access.scope_kind == view_as %}
   <dt>Form</dt><dd>View as a user</dd>
   <dt>User</dt><dd>{{ access.scope_ids.0 }}</dd>
-  <dt>Their roles at opening</dt><dd>{{ access.target_roles|join:", " }}</dd>
+  <dt>Their roles at opening</dt><dd>{% for role in access.target_roles %}{% if role == "CUSTOM_ROLE" %}Custom Inventory role{% else %}{{ role }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
   {% else %}
   <dt>Scope</dt><dd>{{ access.get_scope_kind_display }}{% if access.scope_ids %} ({{ access.scope_ids|length }} selected){% endif %}</dd>
   {% endif %}

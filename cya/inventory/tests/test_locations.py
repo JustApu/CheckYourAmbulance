@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
-from cya.checklists.tests.support import ChecklistCase
+from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory.commands import (
@@ -16,11 +16,18 @@ from cya.inventory.commands import (
     restore_location,
     retire_location,
 )
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
-class StorageLocationCommandTests(ChecklistCase):
+class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
+    def setUp(self):
+        super().setUp()
+        from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
+
+        bootstrap_inventory_access(str(self.org.pk))
+
     def invoke(self, command, **kwargs):
         with test_agency_modules({INVENTORY}):
             return command(**kwargs)
@@ -32,6 +39,16 @@ class StorageLocationCommandTests(ChecklistCase):
             parent_id=parent_id,
             **{**self.context(actor or self.admin), **extra},
         )
+
+    def grant_storage(self, location_id, effect):
+        with test_agency_modules({INVENTORY}):
+            return set_inventory_grant(
+                built_in_role="ADMINISTRATOR",
+                permission="manage_storage",
+                location_id=location_id,
+                effect=effect,
+                **self.context(self.admin),
+            )
 
     def test_nested_locations_keep_stable_identity_and_each_change_in_history(self):
         station = self.create("Station 2").body["location_id"]
@@ -64,6 +81,7 @@ class StorageLocationCommandTests(ChecklistCase):
         self.assertEqual(events[2].parent_id_at_time, None)
         self.assertEqual([event.sequence for event in events], [1, 2, 3, 4, 5])
         self.assertEqual(events[0].actor_user_id, str(self.admin.pk))
+        self.assertEqual(events[0].actor_custom_roles_at_time, [])
         self.assertEqual(events[0].command.command_type, "STORAGE_LOCATION_CREATE")
         self.assertEqual(events[0].recorded_at, events[0].command.recorded_at)
 
@@ -91,6 +109,63 @@ class StorageLocationCommandTests(ChecklistCase):
                 **self.context(self.admin),
             )
         self.assertIsNone(StorageLocation.objects.get(pk=ancestor).parent_id)
+
+    def test_move_requires_storage_access_at_both_old_and_new_parent(self):
+        old_parent = self.create("Station 2").body["location_id"]
+        cabinet = self.create("Cabinet B", old_parent).body["location_id"]
+        new_parent = self.create("Station 3").body["location_id"]
+        self.grant_storage(cabinet, "ALLOW")
+        self.grant_storage(new_parent, "ALLOW")
+        self.grant_storage(None, "DENY")
+
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                move_location,
+                location_id=cabinet,
+                parent_id=new_parent,
+                **self.context(self.admin),
+            )
+        self.assertEqual(StorageLocation.objects.get(pk=cabinet).parent_id, old_parent)
+
+    def test_rename_retire_and_restore_require_parent_storage_scope(self):
+        rename_parent = self.create("Rename parent").body["location_id"]
+        rename_target = self.create("Rename target", rename_parent).body["location_id"]
+        retire_parent = self.create("Retire parent").body["location_id"]
+        retire_target = self.create("Retire target", retire_parent).body["location_id"]
+        restore_parent = self.create("Restore parent").body["location_id"]
+        restore_target = self.create("Restore target", restore_parent).body["location_id"]
+        self.invoke(retire_location, location_id=restore_target, **self.context(self.admin))
+        for location_id in (rename_target, retire_target, restore_target):
+            self.grant_storage(location_id, "ALLOW")
+        self.grant_storage(None, "DENY")
+
+        for command, location_id, extra in (
+            (rename_location, rename_target, {"name": "Changed"}),
+            (retire_location, retire_target, {}),
+            (restore_location, restore_target, {}),
+        ):
+            with self.subTest(command=command.__name__), self.assertRaises(CommandDenied):
+                self.invoke(command, location_id=location_id, **extra, **self.context(self.admin))
+
+    def test_unprivileged_user_cannot_probe_location_existence(self):
+        existing = self.create("Private location").body["location_id"]
+        missing = str(uuid4())
+        for location_id in (existing, missing):
+            with self.subTest(location_id=location_id), self.assertRaises(CommandDenied):
+                self.invoke(
+                    rename_location,
+                    location_id=location_id,
+                    name="New name",
+                    **self.context(self.supervisor),
+                )
+        with self.assertRaises(CommandRefused) as caught:
+            self.invoke(
+                rename_location,
+                location_id=missing,
+                name="New name",
+                **self.context(self.admin),
+            )
+        self.assertEqual(caught.exception.reason_code, "LOCATION_NOT_FOUND")
 
     def test_name_validation_and_sibling_uniqueness(self):
         self.create("A")

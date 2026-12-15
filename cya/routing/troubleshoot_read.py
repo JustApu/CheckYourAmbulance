@@ -397,9 +397,12 @@ def user_id_by_email(organization_id, email):
 
 
 def _current_roles(account):
-    from cya.authorization.persistence import current_role_codes
+    from cya.authorization.persistence import current_custom_role_ids, current_role_codes
 
-    return sorted(current_role_codes(account))
+    roles = set(current_role_codes(account))
+    if current_custom_role_ids(account):
+        roles.add("CUSTOM_ROLE")
+    return sorted(roles)
 
 
 def view_as_target(organization_id, email):
