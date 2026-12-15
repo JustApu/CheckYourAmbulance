@@ -58,9 +58,7 @@ class Migration(migrations.Migration):
                         name="storage_loc_sibling",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(
-                            kind__in=("ORDINARY", "QUARANTINE", "IN_TRANSIT")
-                        ),
+                        condition=models.Q(kind__in=("ORDINARY", "QUARANTINE", "IN_TRANSIT")),
                         name="storage_loc_kind",
                     ),
                     models.CheckConstraint(
@@ -158,9 +156,7 @@ class Migration(migrations.Migration):
                         name="storage_evt_type",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(
-                            kind__in=("ORDINARY", "QUARANTINE", "IN_TRANSIT")
-                        ),
+                        condition=models.Q(kind__in=("ORDINARY", "QUARANTINE", "IN_TRANSIT")),
                         name="storage_evt_kind",
                     ),
                     models.CheckConstraint(

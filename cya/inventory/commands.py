@@ -28,13 +28,10 @@ def authorizer(organization_id, actor_id):
     backend = DatabaseRoleBackend()
 
     def authorize(_organization):
-        with locked_identities(
-            organization_id, [actor_id], lock_organization=True
-        ) as (org, users):
+        with locked_identities(organization_id, [actor_id], lock_organization=True) as (org, users):
             user = users[actor_id]
             roles = frozenset(
-                Role.CREW if role == Role.EMT else role
-                for role in load_state(backend, user).grants
+                Role.CREW if role == Role.EMT else role for role in load_state(backend, user).grants
             )
             actor = Actor(user=user, roles=tuple(sorted(role.value for role in roles)))
             if not org.active or not user.active or Role.ADMINISTRATOR not in roles:
@@ -76,9 +73,7 @@ def _locked_location(org_id, location_id):
 
 
 def _write_event(receipt, actor, row, action):
-    previous = (
-        StorageLocationEvent.objects.filter(location=row).order_by("-sequence").first()
-    )
+    previous = StorageLocationEvent.objects.filter(location=row).order_by("-sequence").first()
     StorageLocationEvent.objects.create(
         organization_id=row.organization_id,
         location=row,
@@ -128,6 +123,7 @@ def create_location(*, name, parent_id=None, kind="ORDINARY", **context):
                 kind=kind,
             )
             _write_event(receipt, current, row, "CREATE")
+
         return Plan(
             response_body={"location_id": location_id},
             apply=apply,
@@ -155,15 +151,20 @@ def rename_location(*, location_id, name, **context):
             row = _locked_location(org_id, location_id)
             if row.state != "ACTIVE":
                 raise CommandRefused("LOCATION_RETIRED")
-            if StorageLocation.objects.filter(
-                organization_id=org_id,
-                parent_id=row.parent_id,
-                name=valid_name,
-            ).exclude(pk=row.pk).exists():
+            if (
+                StorageLocation.objects.filter(
+                    organization_id=org_id,
+                    parent_id=row.parent_id,
+                    name=valid_name,
+                )
+                .exclude(pk=row.pk)
+                .exists()
+            ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
             row.name = valid_name
             row.save(update_fields=["name"])
             _write_event(receipt, current, row, "RENAME")
+
         return Plan(
             response_body={"location_id": location_id},
             apply=apply,
@@ -208,15 +209,20 @@ def move_location(*, location_id, parent_id=None, **context):
                     if cursor.parent_id
                     else None
                 )
-            if StorageLocation.objects.filter(
-                organization_id=org_id,
-                parent_id=parent_id,
-                name=row.name,
-            ).exclude(pk=row.pk).exists():
+            if (
+                StorageLocation.objects.filter(
+                    organization_id=org_id,
+                    parent_id=parent_id,
+                    name=row.name,
+                )
+                .exclude(pk=row.pk)
+                .exists()
+            ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
             row.parent = parent
             row.save(update_fields=["parent"])
             _write_event(receipt, current, row, "MOVE")
+
         return Plan(
             response_body={"location_id": location_id},
             apply=apply,
@@ -246,6 +252,7 @@ def retire_location(*, location_id, **context):
             row.state = "RETIRED"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RETIRE")
+
         return Plan(
             response_body={"location_id": location_id},
             apply=apply,
@@ -270,15 +277,20 @@ def restore_location(*, location_id, **context):
                 parent = _locked_location(org_id, row.parent_id)
                 if parent.state != "ACTIVE":
                     raise CommandRefused("PARENT_RETIRED")
-            if StorageLocation.objects.filter(
-                organization_id=org_id,
-                parent_id=row.parent_id,
-                name=row.name,
-            ).exclude(pk=row.pk).exists():
+            if (
+                StorageLocation.objects.filter(
+                    organization_id=org_id,
+                    parent_id=row.parent_id,
+                    name=row.name,
+                )
+                .exclude(pk=row.pk)
+                .exists()
+            ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
             row.state = "ACTIVE"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RESTORE")
+
         return Plan(
             response_body={"location_id": location_id},
             apply=apply,

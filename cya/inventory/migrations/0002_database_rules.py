@@ -22,8 +22,8 @@ SQL = [
         "ALTER TABLE `storage_location_event` ADD CONSTRAINT `cya_storage_evt_roles` CHECK "
         "(json_type(`actor_roles_at_time`) = 'ARRAY' and "
         "json_length(`actor_roles_at_time`) <= 6 and "
-        "json_contains('[\"CREW\",\"EMT\",\"SUPERVISOR\",\"SUPPLY_OFFICER\","
-        "\"VEHICLE_OFFICER\",\"ADMINISTRATOR\"]',`actor_roles_at_time`))"
+        'json_contains(\'["CREW","EMT","SUPERVISOR","SUPPLY_OFFICER",'
+        '"VEHICLE_OFFICER","ADMINISTRATOR"]\',`actor_roles_at_time`))'
     ),
     (
         "ALTER TABLE `storage_location` ADD CONSTRAINT `cya_storage_loc_parent_org_fk` "
@@ -82,6 +82,4 @@ END""",
 
 class Migration(migrations.Migration):
     dependencies = [("cya_inventory", "0001_initial")]
-    operations = [
-        migrations.RunSQL(sql, reverse_sql=migrations.RunSQL.noop) for sql in SQL
-    ]
+    operations = [migrations.RunSQL(sql, reverse_sql=migrations.RunSQL.noop) for sql in SQL]

@@ -42,7 +42,7 @@ def record_exactly(pairs, on=connection):
 class ResetListTests(SimpleTestCase):
     def test_the_reset_list_is_the_code_migrations_at_the_reset(self):
         self.assertLessEqual(RESET_PAIRS, schema.code_migrations())
-        self.assertEqual(len(RESET_PAIRS), 37)
+        self.assertEqual(len(RESET_PAIRS), 39)
 
     def test_the_old_chain_shares_only_the_initial_migrations_with_the_reset(self):
         self.assertEqual(len(OLD_PAIRS), 199)

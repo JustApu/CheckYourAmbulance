@@ -36,9 +36,7 @@ class StorageLocationCommandTests(ChecklistCase):
         self.invoke(
             rename_location, location_id=cabinet, name="Cabinet C", **self.context(self.admin)
         )
-        self.invoke(
-            move_location, location_id=cabinet, parent_id=None, **self.context(self.admin)
-        )
+        self.invoke(move_location, location_id=cabinet, parent_id=None, **self.context(self.admin))
         self.invoke(retire_location, location_id=cabinet, **self.context(self.admin))
         self.invoke(restore_location, location_id=cabinet, **self.context(self.admin))
 

@@ -22,9 +22,7 @@ def organization_fk():
 class StorageLocation(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
-    parent = models.ForeignKey(
-        "self", null=True, on_delete=models.PROTECT, related_name="children"
-    )
+    parent = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="children")
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, default="ORDINARY")
     state = models.CharField(max_length=10, default="ACTIVE")
@@ -43,9 +41,7 @@ class StorageLocation(models.Model):
             models.CheckConstraint(
                 condition=models.Q(state__in=LOCATION_STATES), name="storage_loc_state"
             ),
-            models.CheckConstraint(
-                condition=models.Q(name__regex=r"\S"), name="storage_loc_name"
-            ),
+            models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="storage_loc_name"),
         ]
 
     def __str__(self):
@@ -61,9 +57,7 @@ class StorageLocationEvent(models.Model):
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
-    actor_user = models.ForeignKey(
-        "cya_accounts.User", on_delete=models.PROTECT, related_name="+"
-    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
     actor_roles_at_time = models.JSONField(default=list)
     sequence = models.PositiveBigIntegerField()
     event_type = models.CharField(max_length=12)
@@ -80,9 +74,7 @@ class StorageLocationEvent(models.Model):
             models.UniqueConstraint(fields=["location", "sequence"], name="storage_evt_sequence"),
             models.CheckConstraint(condition=models.Q(sequence__gte=1), name="storage_evt_seq_min"),
             models.CheckConstraint(
-                condition=models.Q(
-                    event_type__in=LOCATION_EVENT_TYPES
-                ),
+                condition=models.Q(event_type__in=LOCATION_EVENT_TYPES),
                 name="storage_evt_type",
             ),
             models.CheckConstraint(
