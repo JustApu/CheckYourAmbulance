@@ -256,3 +256,16 @@ def home(request):
             "crew_error": crew_error,
         },
     )
+
+
+@never_cache
+@require_GET
+def inventory(request):
+    """Inventory module landing page; feature screens are added by their own issues."""
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    roles = navigation.roles_for(user)
+    if not roles:
+        return deny_section(request, user, roles, "VIEW_INVENTORY")
+    return render(request, "shell/inventory.html", {"title": "Inventory"})

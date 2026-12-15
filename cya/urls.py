@@ -52,6 +52,7 @@ from cya.shell import views as shell
 
 urlpatterns = [
     path("", shell.home, name="home"),
+    path("inventory/", shell.inventory, name="inventory-home"),
     path("manifest.webmanifest", brand_views.manifest, name="web-manifest"),
     path("icons/<str:name>", brand_views.icon, name="brand-icon"),
     path("fleet/readiness/", readiness_views.screen, name="fleet-readiness"),

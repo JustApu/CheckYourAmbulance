@@ -37,6 +37,13 @@ def _snapshot(**values):
     return {"schema_version": 1, "values": values}
 
 
+def _require_visible_event(organization_id, event):
+    from cya.routing.modules import notification_events
+
+    if event not in notification_events(organization_id):
+        raise NotificationError("notification event does not exist", code="NOT_FOUND", status=404)
+
+
 def _execute(*, command_type, request, build, permission=None, **context):
     organization_id, actor_id = context["organization_id"], context["actor_id"]
     for value in (organization_id, actor_id):
@@ -89,6 +96,7 @@ def set_policy(*, event_type, channel, mandatory, **context):
     org = context["organization_id"]
 
     def build(actor):
+        _require_visible_event(org, event)
         row = (
             NotificationPolicy.objects.select_for_update()
             .filter(organization_id=org, event_type=event, channel=chan)
@@ -142,6 +150,7 @@ def set_recipient_rule(*, event_type, recipient, enabled, **context):
     org = context["organization_id"]
 
     def build(actor):
+        _require_visible_event(org, event)
         before = sorted(recipients.effective_kinds(org, event))
         row = (
             NotificationRecipientRule.objects.select_for_update()
@@ -200,6 +209,7 @@ def set_preference(*, event_type, channel, enabled, **context):
     org, actor_id = context["organization_id"], context["actor_id"]
 
     def build(actor):
+        _require_visible_event(org, event)
         if (
             not enabled
             and NotificationPolicy.objects.filter(
@@ -258,6 +268,10 @@ def mark_read(*, outbox_id, **context):
             organization_id=org, pk=outbox_id, channel="IN_APP", recipient_user_id=actor_id
         ).first()
         if item is None:
+            raise NotificationError("notification does not exist", code="NOT_FOUND", status=404)
+        from cya.routing.modules import notification_events
+
+        if item.event_type not in notification_events(org):
             raise NotificationError("notification does not exist", code="NOT_FOUND", status=404)
         already = NotificationRead.objects.filter(outbox=item).exists()
 

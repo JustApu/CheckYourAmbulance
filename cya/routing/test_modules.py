@@ -94,6 +94,13 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertEqual(set(modules.ROUTE_MODULES), routes)
         self.assertLessEqual(set(modules.ROUTE_MODULES.values()), modules.MARKS)
         self.assertEqual(modules.route_module("vehicle-live-updates"), modules.VEHICLE_CHECKS)
+        self.assertEqual(modules.route_module("inventory-home"), modules.INVENTORY)
+
+    def test_every_notification_event_has_an_explicit_module_mark(self):
+        from cya.notifications.recipients import defaults
+
+        self.assertEqual(set(modules.NOTIFICATION_MODULES), set(defaults()))
+        self.assertEqual(set(modules.NOTIFICATION_MODULES.values()), {modules.VEHICLE_CHECKS})
 
     def test_every_permission_action_has_exactly_one_module_mark(self):
         groups = (
@@ -132,7 +139,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertTrue(jobs)
         self.assertEqual(set(jobs), set(modules.JOB_MODULES))
         self.assertLessEqual(set(modules.JOB_MODULES.values()), modules.MARKS)
-        # Core delivery keeps delivering notices already created, whatever the modules.
+        # Core delivery runs, but a module's queued notices pause while that module is inactive.
         self.assertEqual(modules.JOB_MODULES["deliver_notifications"], modules.CORE)
         # Photo retention, purge propagation and recovery must continue for retained data
         # after an agency ends Ambulance checks.
@@ -157,6 +164,19 @@ class SelectedAgencyModuleTests(SimpleTestCase):
             self.assertTrue(modules.module_is_subscribed(modules.VEHICLE_CHECKS))
             self.assertFalse(modules.module_is_subscribed(modules.INVENTORY))
             self.assertFalse(modules.module_is_subscribed("parking"))
+
+    def test_inventory_only_subscription_does_not_enable_vehicle_notifications(self):
+        with modules.test_agency_modules({modules.INVENTORY}):
+            self.assertEqual(modules.current_notification_events(), frozenset())
+            self.assertTrue(navigation.route_available("inventory-home"))
+            self.assertFalse(navigation.route_available("inspection"))
+
+    def test_navigation_shows_only_the_subscribed_module(self):
+        with mock.patch.object(navigation, "roles_for", return_value=navigation.ALL_ROLES):
+            with modules.test_agency_modules({modules.INVENTORY}):
+                nav = navigation.app_navigation(object(), "/inventory/")
+            self.assertEqual([tab["key"] for tab in nav["tabs"]], ["home", "inventory"])
+            self.assertTrue(nav["tabs"][1]["current"])
 
     def test_a_module_route_fails_closed_without_an_agency(self):
         @modules.require_module(modules.VEHICLE_CHECKS)
@@ -191,11 +211,15 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             for name in ("inspection", "deficiencies", "status", "api-checks"):
                 with self.subTest(name=name):
                     self.assertEqual(self.view(name).status_code, 404)
+            self.assertEqual(self.view("inventory-home").status_code, 404)
             for name in ("home", "administration-roles", "api-notifications", "sign-out"):
                 with self.subTest(name=name):
                     self.assertIsNone(self.view(name))
         self.assertIsNone(self.view("inspection"))
         self.assertEqual(self.view("not-a-marked-route").status_code, 404)
+        with modules.test_agency_modules({modules.INVENTORY}):
+            self.assertIsNone(self.view("inventory-home"))
+            self.assertEqual(self.view("inspection").status_code, 404)
 
     def test_actions_are_denied_before_roles(self):
         self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))

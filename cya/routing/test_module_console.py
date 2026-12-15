@@ -1,10 +1,9 @@
 """Changing an agency's modules in the console (SPEC 16.0.0 TEN-7, issue #541).
 
-Covers the service and the console page: who may change modules, the "at least one" and
-"not available yet" rules, the routing audit event with its agency copy, the append-only change
+Covers the service and the console page: who may change modules, the "at least one" rule, the
+routing audit event with its agency copy, the append-only change
 row, a retry that changes nothing, and that a change takes effect at the agency's next read.
-Inventory cannot be subscribed in this version, so the tests that end a subscription first make
-it subscribable.
+Inventory can be subscribed independently of Ambulance checks.
 """
 
 from unittest import mock
@@ -109,8 +108,11 @@ class ModuleChangeServiceTests(ModuleChangeCase):
     def test_an_agency_keeps_at_least_one_module(self):
         self.refused("last_module", MODULE_VEHICLE_CHECKS, False)
 
-    def test_inventory_is_not_available_yet(self):
-        self.refused("module_not_available", MODULE_INVENTORY, True)
+    def test_inventory_can_be_subscribed_without_ambulance_checks(self):
+        with ALL_AVAILABLE:
+            self.change(MODULE_INVENTORY, True)
+            result = self.change(MODULE_VEHICLE_CHECKS, False)
+        self.assertEqual(result.modules, {MODULE_INVENTORY})
 
     def test_no_change_and_bad_input_are_refused(self):
         self.refused("already_subscribed", MODULE_VEHICLE_CHECKS, True)
@@ -232,7 +234,7 @@ class ModuleConsoleTests(ModuleChangeCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "<h1>", count=1)
         self.assertContains(page, "only module, so it cannot be ended")
-        self.assertContains(page, "This module is not available yet.")
+        self.assertContains(page, "Catalog, suppliers, station stock, accountable property")
         self.assertContains(page, "Chosen at setup")
 
     def test_submitting_changes_the_module_and_resubmitting_changes_nothing(self):

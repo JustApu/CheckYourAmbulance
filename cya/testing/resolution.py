@@ -403,12 +403,15 @@ class ResolutionScenario(InspectionScenario):
         sender = StubSender()
         pending = NotificationOutbox.objects.filter(channel="EMAIL").count()
         expect(pending > 0, True, "the journey produced email intents")
+        from cya.routing.modules import VEHICLE_CHECKS, test_agency_modules
+
         sent = 0
-        while True:
-            report = deliver_pending(str(self.org.pk), sender, base_url="")
-            if not report.sent:
-                break
-            sent += report.sent
+        with test_agency_modules({VEHICLE_CHECKS}, agency_id=str(self.org.pk)):
+            while True:
+                report = deliver_pending(str(self.org.pk), sender, base_url="")
+                if not report.sent:
+                    break
+                sent += report.sent
         expect(sent, pending, "every email intent is sent once through the stub (AC-28)")
         intended = Counter(
             User.objects.get(pk=row.recipient_user_id).email

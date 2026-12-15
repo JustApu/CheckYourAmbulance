@@ -81,6 +81,9 @@ def effective_kinds(organization_id, event_type):
 
 def configuration(organization_id):
     """Every event with its available kinds, the default and the effective recipients."""
+    from cya.routing.modules import notification_events
+
+    visible_events = notification_events(organization_id)
     overrides = {}
     for event, recipient, enabled in NotificationRecipientRule.objects.filter(
         organization_id=organization_id
@@ -88,6 +91,8 @@ def configuration(organization_id):
         overrides.setdefault(event, {})[recipient] = enabled
     result = []
     for event, (available, default) in sorted(defaults().items()):
+        if event not in visible_events:
+            continue
         own = {k: v for k, v in overrides.get(event, {}).items() if k in available}
         on = (set(default) | {k for k, v in own.items() if v}) - {
             k for k, v in own.items() if not v

@@ -118,9 +118,13 @@ def _final_events():
 
 def _unresolved(organization_id, page, after=None):
     """One page of unresolved EMAIL rows in (recorded_at, id) order, after the `after` key."""
+    from cya.routing.modules import notification_events
+
     final = _final_events().filter(outbox=OuterRef("pk"))
     rows = NotificationOutbox.objects.filter(
-        organization_id=organization_id, channel="EMAIL"
+        organization_id=organization_id,
+        channel="EMAIL",
+        event_type__in=notification_events(organization_id),
     ).filter(~Exists(final))
     if after is not None:
         rows = rows.filter(Q(recorded_at__gt=after[0]) | Q(recorded_at=after[0], id__gt=after[1]))
@@ -129,9 +133,15 @@ def _unresolved(organization_id, page, after=None):
 
 def pending_summary(organization_id):
     """Return the count and oldest timestamp of unresolved email intents, without sending."""
+    from cya.routing.modules import notification_events
+
     final = _final_events().filter(outbox=OuterRef("pk"))
     result = (
-        NotificationOutbox.objects.filter(organization_id=organization_id, channel="EMAIL")
+        NotificationOutbox.objects.filter(
+            organization_id=organization_id,
+            channel="EMAIL",
+            event_type__in=notification_events(organization_id),
+        )
         .filter(~Exists(final))
         .aggregate(count=Count("pk"), oldest=Min("recorded_at"))
     )
@@ -254,6 +264,8 @@ def given_up(organization_id, limit=GIVEN_UP_PAGE):
 
     Returns [(outbox row, its last delivery event)].
     """
+    from cya.routing.modules import notification_events
+
     reopened = NotificationRequeue.objects.filter(
         outbox=OuterRef("outbox"), after_attempt=OuterRef("attempt_number")
     )
@@ -261,7 +273,11 @@ def given_up(organization_id, limit=GIVEN_UP_PAGE):
         outbox=OuterRef("pk"), outcome="GAVE_UP"
     ).filter(~Exists(reopened))
     rows = list(
-        NotificationOutbox.objects.filter(organization_id=organization_id, channel="EMAIL")
+        NotificationOutbox.objects.filter(
+            organization_id=organization_id,
+            channel="EMAIL",
+            event_type__in=notification_events(organization_id),
+        )
         .filter(Exists(open_give_up))
         .order_by("recorded_at", "id")[:limit]
     )
@@ -270,11 +286,17 @@ def given_up(organization_id, limit=GIVEN_UP_PAGE):
 
 
 def given_up_count(organization_id):
+    from cya.routing.modules import notification_events
+
     reopened = NotificationRequeue.objects.filter(
         outbox=OuterRef("outbox"), after_attempt=OuterRef("attempt_number")
     )
     return (
-        NotificationDeliveryEvent.objects.filter(organization_id=organization_id, outcome="GAVE_UP")
+        NotificationDeliveryEvent.objects.filter(
+            organization_id=organization_id,
+            outcome="GAVE_UP",
+            outbox__event_type__in=notification_events(organization_id),
+        )
         .filter(~Exists(reopened))
         .count()
     )
@@ -286,10 +308,16 @@ def failures(organization_id, limit=200):
 
 
 def _unresolved_or_abandoned(organization_id, limit):
+    from cya.routing.modules import notification_events
+
     sent = NotificationDeliveryEvent.objects.filter(outbox=OuterRef("pk"), outcome="SENT")
     failed = NotificationDeliveryEvent.objects.filter(outbox=OuterRef("pk")).exclude(outcome="SENT")
     outbox = (
-        NotificationOutbox.objects.filter(organization_id=organization_id, channel="EMAIL")
+        NotificationOutbox.objects.filter(
+            organization_id=organization_id,
+            channel="EMAIL",
+            event_type__in=notification_events(organization_id),
+        )
         .filter(~Exists(sent), Exists(failed))
         .order_by("recorded_at", "id")[:limit]
     )
