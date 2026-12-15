@@ -31,7 +31,7 @@ from cya.seals.commands import (
     verify_seal,
 )
 from cya.seals.models import KitAuditSelection, SealEvent
-from cya.seals.readers import subjects
+from cya.seals.readers import subjects, subjects_by_vehicle
 from cya.seals.reseal import reseal
 from cya.seals.tests.audit_support import AuditCase
 from tools.command_identity import worker_operation_id
@@ -630,6 +630,35 @@ class ReliedSealTests(SelectionCase):
         # A fresh seal under the current designation is a candidate again.
         self.synthetic_reseal(slot_id=self.slot)
         self.assertEqual(self.run_job().requested, 1)
+
+    def test_reliance_is_judged_per_vehicle_when_vehicles_are_read_together(self):
+        # Both vehicles have a cabinet in the same stable slot. Restarting the designation on
+        # one must not mark the other's seal as not relied on when Home reads them together
+        # (subjects_by_vehicle, issue #609, after the rebase of #652).
+        self.clock.set(self.clock.now - timedelta(days=10))
+        for vehicle in (self.vehicle, self.vehicle_b):
+            self.sealable_cabinet(vehicle)
+            self.synthetic_reseal(vehicle=vehicle, slot_id=self.slot)
+        self.clock.set(self.clock.now + timedelta(days=10))
+        for sealable in (False, True):
+            designate_compartment_sealable(
+                vehicle_id=str(self.vehicle_b.pk),
+                compartment_id=str(self.cabinet_b.pk),
+                sealable=sealable,
+                **self.context(self.supervisor),
+            )
+        both = subjects_by_vehicle(str(self.org.pk), [self.vehicle, self.vehicle_b])
+        states = {
+            vehicle_id: [row["state"] for row in rows if row["kind"] == "slot"]
+            for vehicle_id, rows in both.items()
+        }
+        self.assertEqual(
+            states,
+            {str(self.vehicle.pk): ["SEALED"], str(self.vehicle_b.pk): ["RESEAL_REQUIRED"]},
+        )
+        # The same as each vehicle read alone.
+        for vehicle in (self.vehicle, self.vehicle_b):
+            self.assertEqual(subjects(str(self.org.pk), str(vehicle.pk)), both[str(vehicle.pk)])
 
 
 class JobIsolationTests(SelectionCase):
