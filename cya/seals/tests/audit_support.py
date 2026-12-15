@@ -16,6 +16,44 @@ from cya.kits.tests.support import KitCase
 from cya.seals.models import SealEvent
 
 
+def append_synthetic_reseal(organization, actor, vehicle, *, kit_id=None, slot_id=None):
+    """A RESEAL appended directly by a Supervisor, as if a full inspection and reseal happened
+    now. Test fixtures only (also used by the view-as route coverage test)."""
+    rows = SealEvent.objects.filter(organization=organization)
+    rows = (
+        rows.filter(kit_id=kit_id)
+        if kit_id
+        else rows.filter(vehicle=vehicle, compartment_slot_id=slot_id, kit__isnull=True)
+    )
+    tip = rows.order_by("-sequence").first()
+    with transaction.atomic():
+        receipt = append_receipt(
+            organization=organization,
+            operation_id=str(uuid4()),
+            actor_user=actor,
+            command_type="SEAL_RESEAL",
+            request_digest="0" * 64,
+            response_status=200,
+            response_body={"code": "SYNTHETIC"},
+            correlation_id=str(uuid4()),
+        )
+        return SealEvent.objects.create(
+            organization=organization,
+            vehicle=vehicle,
+            kit_id=kit_id,
+            compartment_slot_id=slot_id,
+            sequence=tip.sequence + 1 if tip else 1,
+            prior_event=tip,
+            event_type="RESEAL",
+            marking="synthetic-seal",
+            no_expiration=True,
+            command=receipt,
+            recorded_at=receipt.recorded_at,
+            actor_user=actor,
+            actor_roles_at_time=["SUPERVISOR"],
+        )
+
+
 class AuditCase(KitCase):
     """A published kit definition; helpers add sealed kits and synthetic reseals."""
 
@@ -66,37 +104,6 @@ class AuditCase(KitCase):
 
     def synthetic_reseal(self, *, vehicle=None, kit_id=None, slot_id=None):
         """A RESEAL appended directly, as if a full inspection and reseal happened now."""
-        vehicle = vehicle or self.vehicle
-        rows = SealEvent.objects.filter(organization=self.org)
-        rows = (
-            rows.filter(kit_id=kit_id)
-            if kit_id
-            else rows.filter(vehicle=vehicle, compartment_slot_id=slot_id, kit__isnull=True)
+        return append_synthetic_reseal(
+            self.org, self.supervisor, vehicle or self.vehicle, kit_id=kit_id, slot_id=slot_id
         )
-        tip = rows.order_by("-sequence").first()
-        with transaction.atomic():
-            receipt = append_receipt(
-                organization=self.org,
-                operation_id=str(uuid4()),
-                actor_user=self.supervisor,
-                command_type="SEAL_RESEAL",
-                request_digest="0" * 64,
-                response_status=200,
-                response_body={"code": "SYNTHETIC"},
-                correlation_id=str(uuid4()),
-            )
-            return SealEvent.objects.create(
-                organization=self.org,
-                vehicle=vehicle,
-                kit_id=kit_id,
-                compartment_slot_id=slot_id,
-                sequence=tip.sequence + 1 if tip else 1,
-                prior_event=tip,
-                event_type="RESEAL",
-                marking="synthetic-seal",
-                no_expiration=True,
-                command=receipt,
-                recorded_at=receipt.recorded_at,
-                actor_user=self.supervisor,
-                actor_roles_at_time=["SUPERVISOR"],
-            )
