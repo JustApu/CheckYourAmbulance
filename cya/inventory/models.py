@@ -1,7 +1,9 @@
-"""Inventory storage places (SPEC 10.4 STO-1..STO-4, issue #578).
+"""Inventory storage places (SPEC 10.4 STO-1..STO-4, issue #578) and the shared catalog
+(SPEC 10.6 CAT-1..CAT-5, issue #580).
 
 Location is the current projection; LocationEvent is its append-only, receipt-linked history.
-Writers use cya.inventory.commands so the projection and history commit together.
+Writers use cya.inventory.commands so the projection and history commit together. Catalog
+records are written only by cya.inventory.catalog, which keeps CatalogEvent in step.
 """
 
 from django.db import models
@@ -182,3 +184,210 @@ class InventoryGrant(models.Model):
     def __str__(self):
         role = self.built_in_role or self.custom_role_id
         return f"InventoryGrant {role}/{self.permission}/{self.revision}"
+
+
+# Shared catalog records (SPEC INVM-2, CAT-1 to CAT-5; issue #580). They live in the Inventory
+# app while Inventory is their only user; Purchasing (issue #621) will read the same tables.
+CATALOG_KINDS = ("INVENTORY", "NON_STOCK", "SERVICE")
+CATALOG_TRACKING_MODES = ("CONSUMABLE", "RETURNABLE", "INDIVIDUAL")
+CATALOG_POLICIES = ("NOT_TRACKED", "OPTIONAL", "REQUIRED")
+CATALOG_BARCODE_STATES = ("ACTIVE", "RETIRED")
+CATALOG_EVENT_TYPES = (
+    "ITEM_CREATED",
+    "ITEM_UPDATED",
+    "ITEM_DEACTIVATED",
+    "ITEM_REACTIVATED",
+    "VARIANT_CREATED",
+    "VARIANT_UPDATED",
+    "VARIANT_DEACTIVATED",
+    "VARIANT_REACTIVATED",
+    "BARCODE_ADDED",
+    "BARCODE_RETIRED",
+)
+
+
+class CatalogItem(models.Model):
+    """One catalog item (CAT-1). Inventory settings are present exactly for inventory items."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    internal_id = models.CharField(max_length=64)
+    name = models.CharField(max_length=200)
+    base_unit = models.CharField(max_length=40)
+    description = models.TextField(default="", blank=True)
+    category = models.CharField(max_length=100, default="", blank=True)
+    alternate_names = models.JSONField(default=list)
+    notes = models.TextField(default="", blank=True)
+    kind = models.CharField(max_length=10)
+    tracking_mode = models.CharField(max_length=12, null=True)  # noqa: DJ001 (inventory only)
+    lot_policy = models.CharField(max_length=12, null=True)  # noqa: DJ001 (inventory only)
+    expiry_policy = models.CharField(max_length=12, null=True)  # noqa: DJ001 (inventory only)
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "catalog_item"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="catalog_item_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "internal_id"], name="catalog_item_internal_id"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=CATALOG_KINDS), name="catalog_item_kind"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        kind="INVENTORY",
+                        tracking_mode__in=CATALOG_TRACKING_MODES,
+                        lot_policy__in=CATALOG_POLICIES,
+                        expiry_policy__in=CATALOG_POLICIES,
+                    )
+                    | (
+                        ~models.Q(kind="INVENTORY")
+                        & models.Q(
+                            tracking_mode__isnull=True,
+                            lot_policy__isnull=True,
+                            expiry_policy__isnull=True,
+                        )
+                    )
+                ),
+                name="catalog_item_inventory_settings",
+            ),
+            models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="catalog_item_name"),
+            models.CheckConstraint(
+                condition=models.Q(internal_id__regex=r"\S"), name="catalog_item_internal_id_text"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(base_unit__regex=r"\S"), name="catalog_item_base_unit"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="catalog_item_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CatalogItem {self.internal_id} ({self.pk})"
+
+
+class CatalogVariant(models.Model):
+    """A variant of a parent item (CAT-2); a null policy inherits the parent's."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="variants")
+    internal_id = models.CharField(max_length=64)
+    attributes = models.JSONField(default=dict)
+    lot_policy = models.CharField(max_length=12, null=True)  # noqa: DJ001 (null inherits)
+    expiry_policy = models.CharField(max_length=12, null=True)  # noqa: DJ001 (null inherits)
+    notes = models.TextField(default="", blank=True)
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "catalog_variant"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="catalog_variant_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "internal_id"], name="catalog_variant_internal_id"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(lot_policy__in=CATALOG_POLICIES)
+                | models.Q(lot_policy__isnull=True),
+                name="catalog_variant_lot_policy",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expiry_policy__in=CATALOG_POLICIES)
+                | models.Q(expiry_policy__isnull=True),
+                name="catalog_variant_expiry_policy",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(internal_id__regex=r"\S"),
+                name="catalog_variant_internal_id_text",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="catalog_variant_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CatalogVariant {self.internal_id} ({self.pk})"
+
+
+class CatalogBarcode(models.Model):
+    """A code assigned to an item or one of its variants; retired codes are kept (CAT-1, CAT-9).
+
+    ``active_code`` repeats ``code`` while the barcode is active and is null once retired, so the
+    unique index admits one active assignment per code in an agency (MariaDB has no partial
+    indexes; NULLs never collide).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="barcodes")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="barcodes"
+    )
+    code = models.CharField(max_length=128)
+    active_code = models.CharField(max_length=128, null=True)  # noqa: DJ001 (unique while active)
+    state = models.CharField(max_length=8, default="ACTIVE")
+
+    class Meta:
+        db_table = "catalog_barcode"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="catalog_barcode_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "active_code"], name="catalog_barcode_active_code"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(state="ACTIVE", active_code=models.F("code"))
+                    | models.Q(state="RETIRED", active_code__isnull=True)
+                ),
+                name="catalog_barcode_state",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(code__regex=r"^[!-~]+$"), name="catalog_barcode_code"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CatalogBarcode {self.code} ({self.pk})"
+
+
+class CatalogEvent(models.Model):
+    """One immutable catalog change with the complete post-change record (CAT-5)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="events")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="events"
+    )
+    barcode = models.ForeignKey(
+        CatalogBarcode, null=True, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=20)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "catalog_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="catalog_evt_org_id"),
+            models.UniqueConstraint(fields=["item", "sequence"], name="catalog_evt_sequence"),
+            models.CheckConstraint(condition=models.Q(sequence__gte=1), name="catalog_evt_seq_min"),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=CATALOG_EVENT_TYPES), name="catalog_evt_type"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CatalogEvent {self.event_type} #{self.sequence} ({self.pk})"

@@ -1,0 +1,130 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'inventory-catalog' %}">Back to the catalog</a></p>
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The item was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+<section aria-labelledby="item-summary-heading" class="panel">
+  <h2 id="item-summary-heading">{{ item.name }}</h2>
+  <dl>
+    <dt>Internal ID</dt><dd>{{ item.internal_id }}</dd>
+    <dt>Kind</dt><dd>{% for key, label in kind_labels.items %}{% if key == item.kind %}{{ label }}{% endif %}{% endfor %}</dd>
+    <dt>Base unit</dt><dd>{{ item.base_unit }}</dd>
+    {% if item.kind == "INVENTORY" %}
+    <dt>Tracking mode</dt><dd>{% for key, label in tracking_labels.items %}{% if key == item.tracking_mode %}{{ label }}{% endif %}{% endfor %}</dd>
+    <dt>Lot numbers</dt><dd>{% for key, label in policy_labels.items %}{% if key == item.lot_policy %}{{ label }}{% endif %}{% endfor %}</dd>
+    <dt>Expiration dates</dt><dd>{% for key, label in policy_labels.items %}{% if key == item.expiry_policy %}{{ label }}{% endif %}{% endfor %}</dd>
+    {% endif %}
+    {% if item.category %}<dt>Category</dt><dd>{{ item.category }}</dd>{% endif %}
+    {% if item.alternate_names %}<dt>Alternate names</dt><dd>{{ item.alternate_names|join:", " }}</dd>{% endif %}
+    {% if item.description %}<dt>Description</dt><dd>{{ item.description|linebreaksbr }}</dd>{% endif %}
+    {% if item.notes %}<dt>Notes</dt><dd>{{ item.notes|linebreaksbr }}</dd>{% endif %}
+    <dt>Status</dt><dd>{% if item.active %}Active{% else %}Inactive: it cannot be received or issued; its history and any stock stay readable.{% endif %}</dd>
+  </dl>
+  {% if variants %}<p>Stock of this item is held as its variants, never as the item itself.</p>{% endif %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_item_active"><input type="hidden" name="revision" value="{{ item.revision }}">
+    <input type="hidden" name="active" value="{% if item.active %}0{% else %}1{% endif %}">
+    <button type="submit" class="button">{% if item.active %}Make item inactive{% else %}Make item active{% endif %}</button>
+  </form>
+</section>
+<section aria-labelledby="item-edit-heading">
+  <h2 id="item-edit-heading">Change the item</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update_item"><input type="hidden" name="revision" value="{{ item.revision }}">
+    <p><label for="edit-name">Name</label><input id="edit-name" name="name" maxlength="200" required value="{{ item.name }}"></p>
+    <p><label for="edit-internal-id">Internal ID</label><input id="edit-internal-id" name="internal_id" maxlength="64" required value="{{ item.internal_id }}"></p>
+    <p><label for="edit-base-unit">Base unit</label><input id="edit-base-unit" name="base_unit" maxlength="40" required value="{{ item.base_unit }}"></p>
+    <p><label for="edit-kind">Kind</label><select id="edit-kind" name="kind" required>{% for value, label in kinds %}<option value="{{ value }}"{% if item.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <fieldset><legend>For a stocked item</legend>
+      <p><label for="edit-tracking">Tracking mode</label><select id="edit-tracking" name="tracking_mode">{% for value, label in tracking_modes %}<option value="{{ value }}"{% if item.tracking_mode == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+      <p><label for="edit-lot">Lot numbers</label><select id="edit-lot" name="lot_policy">{% for value, label in policies %}<option value="{{ value }}"{% if item.lot_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+      <p><label for="edit-expiry">Expiration dates</label><select id="edit-expiry" name="expiry_policy">{% for value, label in policies %}<option value="{{ value }}"{% if item.expiry_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    </fieldset>
+    <p><label for="edit-category">Category (optional)</label><input id="edit-category" name="category" maxlength="100" value="{{ item.category }}"></p>
+    <p><label for="edit-description">Description (optional)</label><textarea id="edit-description" name="description" maxlength="2000">{{ item.description }}</textarea></p>
+    <p><label for="edit-alternate-names">Alternate names (optional, one per line)</label><textarea id="edit-alternate-names" name="alternate_names">{{ alternate_name_lines }}</textarea></p>
+    <p><label for="edit-notes">Notes (optional)</label><textarea id="edit-notes" name="notes" maxlength="2000">{{ item.notes }}</textarea></p>
+    <button type="submit" class="button primary">Save changes</button>
+  </form>
+</section>
+<section aria-labelledby="item-variants-heading">
+  <h2 id="item-variants-heading">Variants</h2>
+  {% if variants %}
+  {% for variant in variants %}
+  <article class="panel" aria-labelledby="variant-{{ variant.pk }}-heading">
+    <h3 id="variant-{{ variant.pk }}-heading">{{ variant.internal_id }}{% if not variant.active %} (inactive){% endif %}</h3>
+    <p>{% for name, value in variant.attributes.items %}{{ name }}: {{ value }}{% if not forloop.last %}; {% endif %}{% endfor %}</p>
+    {% if item.kind == "INVENTORY" %}<p>Lot numbers: {% for key, label in policy_labels.items %}{% if key == variant.settings.lot_policy %}{{ label }}{% endif %}{% endfor %}{% if variant.lot_policy is None %} (from the item){% endif %}. Expiration dates: {% for key, label in policy_labels.items %}{% if key == variant.settings.expiry_policy %}{{ label }}{% endif %}{% endfor %}{% if variant.expiry_policy is None %} (from the item){% endif %}.</p>{% endif %}
+    {% if variant.notes %}<p>{{ variant.notes|linebreaksbr }}</p>{% endif %}
+    <details><summary>Change variant {{ variant.internal_id }}</summary>
+      <form method="post">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update_variant"><input type="hidden" name="variant_id" value="{{ variant.pk }}"><input type="hidden" name="revision" value="{{ variant.revision }}">
+        <p><label for="variant-{{ variant.pk }}-id">Internal ID</label><input id="variant-{{ variant.pk }}-id" name="internal_id" maxlength="64" required value="{{ variant.internal_id }}"></p>
+        <p><label for="variant-{{ variant.pk }}-attributes">Attributes (one per line, as Name: value)</label><textarea id="variant-{{ variant.pk }}-attributes" name="attributes" required>{{ variant.attribute_lines }}</textarea></p>
+        {% if item.kind == "INVENTORY" %}
+        <p><label for="variant-{{ variant.pk }}-lot">Lot numbers</label><select id="variant-{{ variant.pk }}-lot" name="lot_policy"><option value="">Same as the item</option>{% for value, label in policies %}<option value="{{ value }}"{% if variant.lot_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+        <p><label for="variant-{{ variant.pk }}-expiry">Expiration dates</label><select id="variant-{{ variant.pk }}-expiry" name="expiry_policy"><option value="">Same as the item</option>{% for value, label in policies %}<option value="{{ value }}"{% if variant.expiry_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+        {% endif %}
+        <p><label for="variant-{{ variant.pk }}-notes">Notes (optional)</label><textarea id="variant-{{ variant.pk }}-notes" name="notes" maxlength="2000">{{ variant.notes }}</textarea></p>
+        <button type="submit" class="button">Save variant</button>
+      </form>
+    </details>
+    <form method="post">
+      {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_variant_active"><input type="hidden" name="variant_id" value="{{ variant.pk }}"><input type="hidden" name="revision" value="{{ variant.revision }}">
+      <input type="hidden" name="active" value="{% if variant.active %}0{% else %}1{% endif %}">
+      <button type="submit" class="button">{% if variant.active %}Make variant {{ variant.internal_id }} inactive{% else %}Make variant {{ variant.internal_id }} active{% endif %}</button>
+    </form>
+  </article>
+  {% endfor %}
+  {% else %}
+  <p>This item has no variants{% if item.kind == "INVENTORY" %}; its stock is held as the item itself{% endif %}.</p>
+  {% endif %}
+  <details><summary>Add a variant</summary>
+    <form method="post">
+      {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_variant">
+      <p><label for="new-variant-id">Internal ID</label><input id="new-variant-id" name="internal_id" maxlength="64" required></p>
+      <p><label for="new-variant-attributes">Attributes (one per line, as Name: value)</label><textarea id="new-variant-attributes" name="attributes" required></textarea></p>
+      {% if item.kind == "INVENTORY" %}
+      <p><label for="new-variant-lot">Lot numbers</label><select id="new-variant-lot" name="lot_policy"><option value="">Same as the item</option>{% for value, label in policies %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+      <p><label for="new-variant-expiry">Expiration dates</label><select id="new-variant-expiry" name="expiry_policy"><option value="">Same as the item</option>{% for value, label in policies %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+      {% endif %}
+      <p><label for="new-variant-notes">Notes (optional)</label><textarea id="new-variant-notes" name="notes" maxlength="2000"></textarea></p>
+      <button type="submit" class="button primary">Add variant</button>
+    </form>
+  </details>
+</section>
+<section aria-labelledby="item-barcodes-heading">
+  <h2 id="item-barcodes-heading">Barcodes</h2>
+  {% if barcodes %}
+  <ul>
+  {% for barcode in barcodes %}
+    <li>{{ barcode.code }}{% if barcode.variant %}, variant {{ barcode.variant.internal_id }}{% endif %}{% if barcode.state == "RETIRED" %} (retired){% else %}
+      <form method="post" class="inline-form">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="retire_barcode"><input type="hidden" name="barcode_id" value="{{ barcode.pk }}">
+        <button type="submit" class="button">Retire barcode {{ barcode.code }}</button>
+      </form>{% endif %}</li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p>No barcode is assigned. Barcodes are optional.</p>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_barcode">
+    <p><label for="new-barcode">Barcode</label><input id="new-barcode" name="code" maxlength="128" required></p>
+    {% if variants %}<p><label for="new-barcode-variant">Assign to</label><select id="new-barcode-variant" name="variant_id"><option value="">The item</option>{% for variant in variants %}<option value="{{ variant.pk }}">Variant {{ variant.internal_id }}</option>{% endfor %}</select></p>{% endif %}
+    <button type="submit" class="button">Add barcode</button>
+  </form>
+</section>
+<section aria-labelledby="item-history-heading">
+  <h2 id="item-history-heading">History</h2>
+  {% if events %}
+  <ol reversed>
+  {% for event in events %}
+    <li><time datetime="{{ event.recorded_at|date:'c' }}">{{ event.recorded_at }}</time>: {{ event.label }}{% if event.variant %} ({{ event.variant.internal_id }}){% endif %}{% if event.barcode %} ({{ event.barcode.code }}){% endif %}, by {{ event.actor_user.display_name }}</li>
+  {% endfor %}
+  </ol>
+  {% else %}
+  <p>No history.</p>
+  {% endif %}
+</section>
+{% endblock %}

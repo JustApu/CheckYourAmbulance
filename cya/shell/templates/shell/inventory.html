@@ -5,6 +5,7 @@
   <h2 id="inventory-start">Inventory is enabled</h2>
   <p>Station stock, shared catalog and supplier records, and accountable property are available to this agency.</p>
   <p>Inventory tools will appear here as they are added.</p>
+  {% if can_use_catalog %}<p><a class="button" href="{% url 'inventory-catalog' %}">Catalog</a></p>{% endif %}
   {% if can_manage_inventory_access %}<p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory access</a></p>{% endif %}
 </section>
 {% endblock %}
