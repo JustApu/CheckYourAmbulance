@@ -2,6 +2,7 @@
 CATALOG_ITEM audit target (SPEC 10.6 CAT-1 to CAT-5, issue #580; MariaDB 11.8)."""
 
 import importlib
+import re
 
 from django.db import migrations
 
@@ -172,6 +173,20 @@ END""",
     ),
 ]
 
+
+def _reverse(sql):
+    """The statement that removes what ``sql`` adds, so the migration unapplies cleanly."""
+    match = re.match(r"ALTER TABLE (`\w+`) ADD CONSTRAINT (`\w+`) (FOREIGN KEY|CHECK)", sql)
+    if match:
+        table, name, kind = match.groups()
+        drop = "FOREIGN KEY" if kind == "FOREIGN KEY" else "CONSTRAINT"
+        return f"ALTER TABLE {table} DROP {drop} {name}"
+    match = re.match(r"CREATE TRIGGER (`\w+`)", sql)
+    if match:
+        return f"DROP TRIGGER IF EXISTS {match.group(1)}"
+    raise RuntimeError(f"no reverse for migration statement: {sql[:60]}")
+
+
 AUDIT_SQL = [
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
     f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({AUDIT_TARGET_CHECK})",
@@ -204,7 +219,7 @@ def refuse_reverse_with_catalog_rows(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("cya_inventory", "0005_catalog")]
     operations = [
-        *(migrations.RunSQL(sql, reverse_sql=migrations.RunSQL.noop) for sql in SQL),
+        *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
         # Reverse guard runs first on unapply, so it goes last here.
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_catalog_rows),
