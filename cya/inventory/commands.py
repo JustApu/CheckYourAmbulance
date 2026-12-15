@@ -172,6 +172,7 @@ def rename_location(*, location_id, name, **context):
             target_id=location_id,
             new_snapshot={"schema_version": 1, "renamed": True},
         )
+
     return _run(context, "RENAME", {"location_id": location_id, "name": name}, build)
 
 
@@ -230,6 +231,7 @@ def move_location(*, location_id, parent_id=None, **context):
             target_id=location_id,
             new_snapshot={"schema_version": 1, "parent_changed": True},
         )
+
     return _run(context, "MOVE", {"location_id": location_id, "parent_id": parent_id}, build)
 
 
@@ -260,6 +262,7 @@ def retire_location(*, location_id, **context):
             target_id=location_id,
             new_snapshot={"schema_version": 1, "state": "RETIRED"},
         )
+
     return _run(context, "RETIRE", {"location_id": location_id}, build)
 
 
@@ -298,4 +301,5 @@ def restore_location(*, location_id, **context):
             target_id=location_id,
             new_snapshot={"schema_version": 1, "state": "ACTIVE"},
         )
+
     return _run(context, "RESTORE", {"location_id": location_id}, build)
