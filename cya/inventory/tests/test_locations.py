@@ -43,6 +43,14 @@ class StorageLocationCommandTests(ChecklistCase):
 
         row = StorageLocation.objects.get(pk=cabinet)
         events = list(StorageLocationEvent.objects.filter(location_id=cabinet).order_by("sequence"))
+        created_audit = AuditEvent.objects.get(command=events[0].command, outcome="SUCCEEDED")
+        self.assertEqual(
+            created_audit.new_snapshot,
+            {
+                "schema_version": 1,
+                "values": {"location_created": True, "kind": "ORDINARY"},
+            },
+        )
         self.assertEqual(row.name, "Cabinet C")
         self.assertIsNone(row.parent_id)
         self.assertEqual(
