@@ -1,5 +1,7 @@
 """Packaging units and conversions (SPEC 10.6 CAT-6, CAT-7, CAT-9; issue #581)."""
 
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -499,6 +501,128 @@ class UnitCommandTests(UnitCase):
             results = list(pool.map(add, (self.admin, self.supervisor)))
         self.assertEqual(sum(isinstance(result, str) for result in results), 1)
         self.assertEqual(UnitConversion.objects.filter(state="ACTIVE").count(), 1)
+
+
+class UnitRaceTests(UnitCase):
+    """Direct SQL from two connections at once: the unit triggers serialize on the item row.
+
+    The second writer starts its transaction and reads first, so it has an older snapshot. It then
+    writes while the first writer's row is uncommitted, waits for it, and must be refused.
+    """
+
+    def race(self, first, second):
+        started, written = threading.Event(), threading.Event()
+
+        def run_first():
+            try:
+                started.wait(10)
+                with transaction.atomic():
+                    first()
+                    written.set()
+                    time.sleep(1)
+            finally:
+                written.set()
+                connection.close()
+
+        def run_second():
+            try:
+                with transaction.atomic():
+                    list(CatalogItem.objects.all())  # takes the snapshot before the first write
+                    started.set()
+                    written.wait(10)
+                    second()
+                return None
+            except DatabaseError as error:
+                return error
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_done, outcome = pool.submit(run_first), pool.submit(run_second)
+            first_done.result()
+            return outcome.result()
+
+    def direct_unit(self, item_id, unit="box", variant_id=None, base_unit="each"):
+        return UnitConversion.objects.create(
+            organization=self.org,
+            item_id=item_id,
+            variant_id=variant_id,
+            variant_key=variant_id or "",
+            unit=unit,
+            unit_key=unit,
+            active_unit_key=unit,
+            base_quantity=10,
+            base_unit=base_unit,
+        )
+
+    def direct_barcode(self, item_id, unit_id, code, variant_id=None):
+        return CatalogBarcode.objects.create(
+            organization=self.org,
+            item_id=item_id,
+            variant_id=variant_id,
+            code=code,
+            active_code=code,
+            unit_conversion_id=unit_id,
+        )
+
+    def test_a_variant_unit_and_a_barcode_on_the_unit_it_replaces(self):
+        item_id = self.create_item()
+        small = self.add_variant(item_id, "GLV-1-S", {"Size": "S"})
+        item_box = self.add_unit(item_id, "box", 100)
+        # The override commits first: the barcode naming the replaced item box is refused.
+        outcome = self.race(
+            lambda: self.direct_unit(item_id, variant_id=small),
+            lambda: self.direct_barcode(item_id, item_box, "10000000000001", small),
+        )
+        self.assertIsInstance(outcome, DatabaseError)
+        self.assertFalse(CatalogBarcode.objects.filter(variant_id=small).exists())
+
+        medium = self.add_variant(item_id, "GLV-1-M", {"Size": "M"})
+        # The barcode commits first: the override that would strand it is refused.
+        outcome = self.race(
+            lambda: self.direct_barcode(item_id, item_box, "10000000000002", medium),
+            lambda: self.direct_unit(item_id, variant_id=medium),
+        )
+        self.assertIsInstance(outcome, DatabaseError)
+        self.assertFalse(UnitConversion.objects.filter(variant_id=medium).exists())
+
+    def test_a_unit_and_a_base_unit_change(self):
+        item_id = self.create_item()
+        outcome = self.race(
+            lambda: CatalogItem.objects.filter(pk=item_id).update(base_unit="pair"),
+            lambda: self.direct_unit(item_id, base_unit="each"),
+        )
+        self.assertIsInstance(outcome, DatabaseError)
+        self.assertFalse(UnitConversion.objects.exists())
+
+        outcome = self.race(
+            lambda: self.direct_unit(item_id, base_unit="pair"),
+            lambda: CatalogItem.objects.filter(pk=item_id).update(base_unit="each"),
+        )
+        self.assertIsInstance(outcome, DatabaseError)
+        self.assertEqual(self.item(item_id).base_unit, "pair")
+
+    def test_retiring_a_unit_and_a_barcode_on_it(self):
+        item_id = self.create_item()
+        box = self.add_unit(item_id, "box", 100)
+        outcome = self.race(
+            lambda: UnitConversion.objects.filter(pk=box).update(
+                state="RETIRED", active_unit_key=None
+            ),
+            lambda: self.direct_barcode(item_id, box, "10000000000003"),
+        )
+        self.assertIsInstance(outcome, DatabaseError)
+        self.assertFalse(CatalogBarcode.objects.exists())
+
+        crate = self.add_unit(item_id, "crate", 200)
+        outcome = self.race(
+            lambda: self.direct_barcode(item_id, crate, "10000000000004"),
+            lambda: UnitConversion.objects.filter(pk=crate).update(
+                state="RETIRED", active_unit_key=None
+            ),
+        )
+        self.assertIsInstance(outcome, DatabaseError)
+        self.assertEqual(UnitConversion.objects.get(pk=crate).state, "ACTIVE")
 
 
 class UnitPageTests(UnitCase):

@@ -118,7 +118,13 @@ class CatalogCommandTests(CatalogCase):
         self.assertEqual(events[1].snapshot["category"], "PPE")
         self.assertEqual(events[3].snapshot["lot_policy"], "REQUIRED")
         self.assertEqual(
-            events[6].snapshot, {"code": "00012345678905", "variant_id": medium, "state": "ACTIVE"}
+            events[6].snapshot,
+            {
+                "code": "00012345678905",
+                "variant_id": medium,
+                "unit_conversion_id": None,
+                "state": "ACTIVE",
+            },
         )
         self.assertEqual(events[7].snapshot["state"], "RETIRED")
         self.assertEqual(events[0].command.command_type, "CATALOG_ITEM_CREATE")

@@ -38,25 +38,35 @@ SQL = [
         "catalog_event", "unit_conversion_id", "unit_conversion", "cya_catalog_evt_unit_org_fk"
     ),
     # A conversion names its item's current base unit and belongs to the item's variant.
+    # Every unit rule that reads another table first locks the item row (FOR UPDATE), then reads
+    # with a locking read, which sees the latest committed rows rather than the transaction's
+    # snapshot. Concurrent direct writes for one item therefore run one after the other, and the
+    # later one sees the earlier one's row.
     r"""CREATE TRIGGER `cya_unit_conversion_bi` BEFORE INSERT ON `unit_conversion`
 FOR EACH ROW BEGIN
-IF NEW.state <> 'ACTIVE' OR NOT EXISTS (SELECT 1 FROM catalog_item i
- WHERE i.id=NEW.item_id AND BINARY i.base_unit = BINARY NEW.base_unit)
+DECLARE n INT DEFAULT 0;
+SELECT COUNT(*) INTO n FROM catalog_item i WHERE i.id=NEW.item_id FOR UPDATE;
+SELECT COUNT(*) INTO n FROM catalog_item i
+ WHERE i.id=NEW.item_id AND BINARY i.base_unit = BINARY NEW.base_unit LOCK IN SHARE MODE;
+IF NEW.state <> 'ACTIVE' OR n = 0
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit base unit mismatch'; END IF;
 IF NEW.variant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_variant v
  WHERE v.id=NEW.variant_id AND v.item_id=NEW.item_id)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit variant mismatch'; END IF;
-IF NEW.variant_id IS NOT NULL AND EXISTS (SELECT 1 FROM catalog_barcode b
- JOIN unit_conversion u ON u.id=b.unit_conversion_id
- WHERE b.variant_id=NEW.variant_id AND b.state='ACTIVE' AND u.variant_id IS NULL
- AND u.unit_key=NEW.unit_key)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit replaces one with barcodes';
+IF NEW.variant_id IS NOT NULL THEN
+ SELECT COUNT(*) INTO n FROM catalog_barcode b JOIN unit_conversion u ON u.id=b.unit_conversion_id
+  WHERE b.variant_id=NEW.variant_id AND b.state='ACTIVE' AND u.variant_id IS NULL
+  AND u.unit_key=NEW.unit_key LOCK IN SHARE MODE;
+ IF n > 0
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit replaces one with barcodes';
+ END IF;
 END IF;
 END""",
     # CAT-7: a conversion is retired, never edited; its barcodes are retired first (CAT-9), so a
     # scan never resolves to a retired unit.
     r"""CREATE TRIGGER `cya_unit_conversion_bu` BEFORE UPDATE ON `unit_conversion`
 FOR EACH ROW BEGIN
+DECLARE n INT DEFAULT 0;
 IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.item_id <=> OLD.item_id)
  OR NOT (NEW.variant_id <=> OLD.variant_id) OR NOT (NEW.variant_key <=> OLD.variant_key)
  OR NOT (BINARY NEW.unit <=> BINARY OLD.unit) OR NOT (NEW.unit_key <=> OLD.unit_key)
@@ -65,7 +75,10 @@ IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.item_id <=> OLD
  OR OLD.state <> 'ACTIVE' OR NEW.state <> 'RETIRED'
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging units are retired, never edited';
 END IF;
-IF EXISTS (SELECT 1 FROM catalog_barcode b WHERE b.unit_conversion_id=OLD.id AND b.state='ACTIVE')
+SELECT COUNT(*) INTO n FROM catalog_item i WHERE i.id=OLD.item_id FOR UPDATE;
+SELECT COUNT(*) INTO n FROM catalog_barcode b
+ WHERE b.unit_conversion_id=OLD.id AND b.state='ACTIVE' LOCK IN SHARE MODE;
+IF n > 0
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit has active barcodes'; END IF;
 END""",
     (
@@ -73,11 +86,15 @@ END""",
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'catalog records are never deleted'"
     ),
     # Conversions are counted in the base unit, so it stays fixed while any is active.
+    # The update already holds the item row; the locking read sees committed conversions.
     r"""CREATE TRIGGER `cya_catalog_item_unit_bu` BEFORE UPDATE ON `catalog_item`
 FOR EACH ROW BEGIN
-IF NOT (BINARY NEW.base_unit <=> BINARY OLD.base_unit) AND EXISTS (SELECT 1
- FROM unit_conversion u WHERE u.item_id=OLD.id AND u.state='ACTIVE')
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'base unit has active packaging units';
+DECLARE n INT DEFAULT 0;
+IF NOT (BINARY NEW.base_unit <=> BINARY OLD.base_unit) THEN
+ SELECT COUNT(*) INTO n FROM unit_conversion u
+  WHERE u.item_id=OLD.id AND u.state='ACTIVE' LOCK IN SHARE MODE;
+ IF n > 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'base unit has active packaging units';
+ END IF;
 END IF;
 END""",
 ]
@@ -92,12 +109,24 @@ END""",
 (_PREVIOUS_BARCODE_BU,) = [
     sql for sql in _catalog.SQL if sql.startswith("CREATE TRIGGER `cya_catalog_barcode_bu`")
 ]
-_BARCODE_UNIT_RULE = r"""IF NEW.unit_conversion_id IS NOT NULL AND NOT EXISTS (SELECT 1
- FROM unit_conversion u WHERE u.id=NEW.unit_conversion_id AND u.item_id=NEW.item_id
- AND u.state='ACTIVE' AND (u.variant_id <=> NEW.variant_id OR (u.variant_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM unit_conversion o WHERE o.item_id=NEW.item_id
-  AND o.variant_id=NEW.variant_id AND o.active_unit_key=u.unit_key))))
+# Like the unit triggers, it locks the item row and then uses locking reads (separate statements,
+# since a locking clause does not reach a nested subquery).
+_BARCODE_UNIT_RULE = r"""IF NEW.unit_conversion_id IS NOT NULL THEN BEGIN
+DECLARE n INT DEFAULT 0;
+DECLARE replaced INT DEFAULT 0;
+SELECT COUNT(*) INTO n FROM catalog_item i WHERE i.id=NEW.item_id FOR UPDATE;
+SELECT COUNT(*) INTO n FROM unit_conversion u WHERE u.id=NEW.unit_conversion_id
+ AND u.item_id=NEW.item_id AND u.state='ACTIVE'
+ AND (u.variant_id <=> NEW.variant_id OR u.variant_id IS NULL) LOCK IN SHARE MODE;
+IF NEW.variant_id IS NOT NULL THEN
+ SELECT COUNT(*) INTO replaced FROM unit_conversion u JOIN unit_conversion o
+  ON o.item_id=u.item_id AND o.active_unit_key=u.unit_key
+  WHERE u.id=NEW.unit_conversion_id AND u.variant_id IS NULL AND o.variant_id=NEW.variant_id
+  LOCK IN SHARE MODE;
+END IF;
+IF n = 0 OR replaced > 0
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'catalog barcode packaging unit mismatch'; END IF;
+END; END IF;
 END"""
 BARCODE_BI = _PREVIOUS_BARCODE_BI.removesuffix("END") + _BARCODE_UNIT_RULE
 BARCODE_BU = _PREVIOUS_BARCODE_BU.replace(
