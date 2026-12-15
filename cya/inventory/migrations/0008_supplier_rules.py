@@ -6,7 +6,7 @@ import re
 
 from django.db import migrations
 
-_previous = importlib.import_module("cya.inventory.migrations.0006_catalog_database_rules")
+_previous = importlib.import_module("cya.inventory.migrations.0006_catalog_rules")
 
 UUID = "regexp '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
 
