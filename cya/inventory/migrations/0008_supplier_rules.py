@@ -61,7 +61,8 @@ SQL = [
     f"(cast(`id` as char charset binary) {UUID})",
     (
         "ALTER TABLE `catalog_supplier_item` ADD CONSTRAINT `cya_catalog_source_variant_key` "
-        "CHECK ((`variant_id` IS NULL AND `variant_key` = '') OR `variant_key` = `variant_id`)"
+        "CHECK ((`variant_id` IS NULL AND `variant_key` = '') OR "
+        "(`variant_id` IS NOT NULL AND `variant_key` = `variant_id`))"
     ),
     _tenant_fk(
         "catalog_supplier_item", "item_id", "catalog_item", "cya_catalog_source_item_org_fk"

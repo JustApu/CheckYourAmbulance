@@ -279,6 +279,28 @@ class SupplierPageTests(CatalogCase):
         self.assertContains(page, "Supplier made inactive")
         self.assertContains(page, "Make supplier active")
 
+    def test_a_missing_or_malformed_active_state_is_a_bad_request(self):
+        self.call(supplier_list, self.admin, "post", ACME)
+        supplier = Supplier.objects.get()
+        path = f"/inventory/suppliers/{supplier.pk}/"
+        for data in (
+            {"action": "set_active", "revision": "1"},
+            {"action": "set_active", "revision": "1", "active": "no"},
+            {"action": "unknown", "revision": "1", "active": "0"},
+        ):
+            with self.subTest(data=data):
+                response = self.call(
+                    supplier_detail,
+                    self.admin,
+                    "post",
+                    data,
+                    path=path,
+                    supplier_id=str(supplier.pk),
+                )
+                self.assertEqual(response.status_code, 400)
+        supplier.refresh_from_db()
+        self.assertEqual((supplier.active, supplier.revision), (True, 1))
+
     def test_pages_without_the_grant_are_denied_and_audited(self):
         self.assertEqual(self.call(supplier_list, self.crew).status_code, 403)
         self.assertTrue(
@@ -424,6 +446,24 @@ class SupplierItemTests(CatalogCase):
                         supplier_id=supplier_id,
                     )
         self.assertFalse(CatalogSupplierItem.objects.exists())
+
+    def test_an_item_supplier_active_state_must_be_exact(self):
+        item_id = self.create_item()
+        link_id = self.link(item_id, self.supplier())
+        for active in (None, "true"):
+            data = {
+                "operation_id": str(uuid4()),
+                "action": "set_supplier_item_active",
+                "supplier_item_id": link_id,
+                "revision": "1",
+            }
+            if active is not None:
+                data["active"] = active
+            request = RequestFactory().post(f"/inventory/catalog/{item_id}/", data)
+            request.cya_user = self.admin
+            with self.subTest(active=active), test_agency_modules({INVENTORY}):
+                self.assertEqual(catalog_item_page(request, item_id=item_id).status_code, 400)
+        self.assertTrue(CatalogSupplierItem.objects.get(pk=link_id).active)
 
     def test_item_suppliers_need_the_catalog_grant(self):
         item_id = self.create_item()

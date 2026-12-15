@@ -443,11 +443,12 @@ def _item_command(request, user, item):
             **context,
         )
     if action == "set_supplier_item_active":
+        active = _active(post)
         return lambda: suppliers.set_supplier_item_active(
             item_id=item_id,
             supplier_item_id=post.get("supplier_item_id", ""),
             revision=_revision(post),
-            active=post.get("active") == "1",
+            active=active,
             **context,
         )
     if action == "retire_barcode":

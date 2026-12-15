@@ -18,7 +18,14 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import suppliers
-from cya.inventory.catalog_views import _allowed, _context, _operation_id, _run, _Unavailable
+from cya.inventory.catalog_views import (
+    _active,
+    _allowed,
+    _context,
+    _operation_id,
+    _run,
+    _Unavailable,
+)
 from cya.inventory.models import CatalogSupplierItem, Supplier, SupplierEvent
 from cya.routing.modules import INVENTORY, require_module
 
@@ -171,15 +178,19 @@ def supplier_detail(request, supplier_id):
         raise Http404
     error = status = None
     if request.method == "POST":
+        action = request.POST.get("action")
         try:
             operation_id = _operation_id(request)
             revision = int(request.POST.get("revision", ""))
+            if action not in {"set_active", "update"}:
+                raise ValueError("unknown action")
+            # Exactly "1" or "0": a missing or malformed state never deactivates a supplier.
+            active = _active(request.POST) if action == "set_active" else None
         except (CommandRefused, ValueError):
             error, status = "The request was not valid. Reload the page and try again.", 400
         else:
             context = _context(user, operation_id)
-            if request.POST.get("action") == "set_active":
-                active = request.POST.get("active") == "1"
+            if action == "set_active":
 
                 def command():
                     return suppliers.set_supplier_active(
