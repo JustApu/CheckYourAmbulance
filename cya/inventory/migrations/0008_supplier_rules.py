@@ -82,18 +82,30 @@ SQL = [
         "catalog_supplier_item",
         "cya_catalog_evt_source_org_fk",
     ),
+    # A link names an active supplier (CAT-8); the share lock serializes with a deactivation.
     r"""CREATE TRIGGER `cya_catalog_source_bi` BEFORE INSERT ON `catalog_supplier_item`
 FOR EACH ROW BEGIN
+DECLARE supplier_active BOOL DEFAULT NULL;
+SELECT s.active INTO supplier_active FROM supplier s
+ WHERE s.id=NEW.supplier_id AND s.organization_id=NEW.organization_id LOCK IN SHARE MODE;
+IF supplier_active IS NULL OR NOT supplier_active
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'supplier item needs an active supplier'; END IF;
 IF NEW.variant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_variant v
  WHERE v.id=NEW.variant_id AND v.item_id=NEW.item_id)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'supplier item variant mismatch'; END IF;
 END""",
     r"""CREATE TRIGGER `cya_catalog_source_bu` BEFORE UPDATE ON `catalog_supplier_item`
 FOR EACH ROW BEGIN
+DECLARE supplier_active BOOL DEFAULT NULL;
 IF NOT (NEW.item_id <=> OLD.item_id) OR NOT (NEW.variant_id <=> OLD.variant_id)
  OR NOT (NEW.variant_key <=> OLD.variant_key) OR NOT (NEW.supplier_id <=> OLD.supplier_id)
  OR NOT (NEW.organization_id <=> OLD.organization_id)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'supplier item subject is fixed'; END IF;
+IF NEW.active AND NOT OLD.active THEN
+ SELECT s.active INTO supplier_active FROM supplier s WHERE s.id=NEW.supplier_id LOCK IN SHARE MODE;
+ IF supplier_active IS NULL OR NOT supplier_active
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'supplier item needs an active supplier'; END IF;
+END IF;
 END""",
     (
         "CREATE TRIGGER `cya_catalog_source_bd` BEFORE DELETE ON `catalog_supplier_item` "

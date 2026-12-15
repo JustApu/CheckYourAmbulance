@@ -404,6 +404,33 @@ class SupplierItemTests(CatalogCase):
             suppliers.add_supplier_item, actor, item_id=item_id, supplier_id=supplier_id, **kwargs
         ).body["supplier_item_id"]
 
+    def test_the_database_links_only_an_active_supplier(self):
+        item_id = self.create_item()
+        inactive = Supplier.objects.get(pk=self.supplier(name="Synthetic inactive", active=False))
+        active_id = self.supplier()
+        # A direct insert naming an inactive supplier is refused, as the command refuses it.
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            CatalogSupplierItem.objects.create(
+                organization=self.org, item_id=item_id, supplier=inactive
+            )
+        link_id = self.link(item_id, active_id)
+        self.invoke(
+            suppliers.set_supplier_item_active,
+            item_id=item_id,
+            supplier_item_id=link_id,
+            revision=1,
+            active=False,
+        )
+        self.invoke(suppliers.set_supplier_active, supplier_id=active_id, revision=1, active=False)
+        # Nor can a link be made active again directly while its supplier is inactive.
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            CatalogSupplierItem.objects.filter(pk=link_id).update(active=True)
+        self.assertFalse(CatalogSupplierItem.objects.get(pk=link_id).active)
+        # Other edits of a link to an inactive supplier are still allowed.
+        CatalogSupplierItem.objects.filter(pk=link_id).update(supplier_item_code="SMS-9")
+        self.invoke(suppliers.set_supplier_active, supplier_id=active_id, revision=2, active=True)
+        CatalogSupplierItem.objects.filter(pk=link_id).update(active=True)
+
     def test_item_suppliers_keep_history_and_are_never_deleted(self):
         item_id = self.create_item()
         medium = self.add_variant(item_id, "GLV-1-M", {"Size": "M"})
