@@ -158,7 +158,8 @@ def expiring(user, now):
             "what": entry["item"] if entry["what"] == "item" else entry["subject"],
             "where": entry["subject"] if entry["what"] == "item" else None,
             "seal": entry["what"] == "seal",
-            "expires_on": entry["expires_on"],
+            # A calendar date, not an instant: its ISO text is valid <time> content (no zone).
+            "expires_on": entry["expires_on"].isoformat(),
             "days_left": entry["days_left"],
             "interval": entry["interval"],
             "url": reverse("inspection-vehicle-seals", args=[entry["vehicle_id"]]),
