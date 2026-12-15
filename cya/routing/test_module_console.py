@@ -102,9 +102,19 @@ class ModuleChangeServiceTests(ModuleChangeCase):
         self.assertEqual(
             set(grants.values_list("permission", flat=True)),
             {
-                "view_stock", "withdraw", "manage_stock", "adjust", "manage_storage",
-                "manage_access", "catalog", "financial_view", "financial_manage", "property",
-                "directory", "inventory_settings", "backdate_beyond_window",
+                "view_stock",
+                "withdraw",
+                "manage_stock",
+                "adjust",
+                "manage_storage",
+                "manage_access",
+                "catalog",
+                "financial_view",
+                "financial_manage",
+                "property",
+                "directory",
+                "inventory_settings",
+                "backdate_beyond_window",
             },
         )
 

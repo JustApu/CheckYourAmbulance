@@ -2,7 +2,6 @@
 
 from django.db import migrations
 
-
 OLD_CHECK = (
     "json_type(`target_roles`) = 'ARRAY' and "
     "(`scope_kind` = 'VIEW_AS' and json_length(`target_roles`) between 1 and 5 or "

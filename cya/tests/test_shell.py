@@ -420,7 +420,9 @@ class NavigationTests(ShellTestCase):
             test_agency_modules({INVENTORY}),
             mock.patch.object(navigation, "has_custom_inventory_role", return_value=True),
         ):
-            self.assertEqual(self.labels(client.get("/")), (["Inventory", "More"], ["Contact CheckYour"]))
+            self.assertEqual(
+                self.labels(client.get("/")), (["Inventory", "More"], ["Contact CheckYour"])
+            )
             self.assertEqual(client.get("/inventory/").status_code, 200)
             self.assertNotEqual(client.get("/status/").status_code, 200)
             self.assertNotEqual(client.get("/inspection/").status_code, 200)
