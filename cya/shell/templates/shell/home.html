@@ -13,6 +13,9 @@
 {% endif %}
 {% else %}
 <div class="home">
+{% if home.inventory and not home.vehicle_checks %}
+<section class="home-section panel" aria-labelledby="home-inventory"><h2 id="home-inventory">Inventory</h2><p>Manage station stock and accountable property.</p><p><a class="button primary" href="{% url 'inventory-home' %}">Open Inventory</a></p></section>
+{% endif %}
 {# SPEC 16.0.0 TEN-7 (issue #541): every section below is Ambulance checks. #}
 {% if home.vehicle_checks %}
 {% include "shell/home_truck.html" %}

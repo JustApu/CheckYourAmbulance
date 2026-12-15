@@ -23,6 +23,7 @@ from cya.accounts.models import Organization, User
 from cya.accounts.returns import sign_in_location
 from cya.authorization.tests.stubs import configure_backend
 from cya.operations.crew_views import when as crew_when
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.shell import navigation
 from cya.shell.context import _station_zone
 from cya.shell.templatetags.station_time import station_strftime
@@ -367,7 +368,7 @@ class NavigationTests(ShellTestCase):
         nav = self.nav(response)
         return (
             re.findall(r'<span class="app-nav-label">([^<]+)</span>', nav),
-            re.findall(r"</svg><span>([^<]+)</span>(?:<kbd [^>]*>[^<]*</kbd>)?</a>", nav),
+            re.findall(r"</svg>\s*<span>([^<]+)</span>(?:<kbd [^>]*>[^<]*</kbd>)?</a>", nav),
         )
 
     def test_each_role_sees_the_same_tabs_and_its_more_items(self):
@@ -388,7 +389,7 @@ class NavigationTests(ShellTestCase):
     def test_contact_link_is_in_more_and_marked_on_its_page(self):
         client = self.client_for(self.make_user(roles=["CREW"]))
         nav = self.nav(client.get("/"))
-        self.assertRegex(nav, r'<a href="/contact/"[^>]*>.*?<span>Contact CheckYour</span>')
+        self.assertRegex(nav, r'<a href="/contact/"[^>]*>[\s\S]*?<span>Contact CheckYour</span>')
         self.assertNotIn("is-current", nav)
         nav = self.nav(client.get("/contact/"))
         self.assertRegex(nav, r'<a href="/contact/" aria-current="page"[^>]*>')
@@ -400,9 +401,18 @@ class NavigationTests(ShellTestCase):
                 client = self.client_for(self.make_user(str(index), [role]))
                 nav = self.nav(client.get("/"))
                 self.assertRegex(
-                    nav, r'<a href="/administration/"[^>]*>.*?<span>Administration</span>'
+                    nav, r'<a href="/administration/"[^>]*>[\s\S]*?<span>Administration</span>'
                 )
                 self.assertNotRegex(nav, r"<span>Kits</span>")
+
+    def test_inventory_navigation_and_landing_require_the_module(self):
+        client = self.client_for(self.make_user(roles=["CREW"]))
+        with test_agency_modules({INVENTORY}):
+            self.assertEqual(client.get("/inventory/").status_code, 200)
+            self.assertIn("Inventory", self.labels(client.get("/"))[0])
+        with test_agency_modules({VEHICLE_CHECKS}):
+            self.assertEqual(client.get("/inventory/").status_code, 404)
+            self.assertNotIn("Inventory", self.labels(client.get("/"))[0])
 
     def test_legacy_emt_constant_aliases_crew(self):
         self.assertEqual(navigation.EMT, navigation.CREW)
@@ -426,7 +436,7 @@ class NavigationTests(ShellTestCase):
                 self.assertEqual(nav.count('aria-current="page"'), 1)
                 self.assertRegex(
                     nav,
-                    r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true".*?</svg>'
+                    r'aria-current="page"[^>]*><svg [^>]*aria-hidden="true"[\s\S]*?</svg>[\s\S]*?'
                     rf'<span class="app-nav-label">{label}</span>',
                 )
 
@@ -569,6 +579,8 @@ class RoleLookupFailClosedTests(ShellTestCase):
             client = self.client_for(self.make_user(roles=["ADMINISTRATOR"]))
             for path in ("/status/", "/administration/"):
                 self.assertEqual(client.get(path).status_code, 403)
+            with test_agency_modules({INVENTORY}):
+                self.assertEqual(client.get("/inventory/").status_code, 403)
             home = client.get("/")
             self.assertNotContains(home, 'class="app-nav"')
             self.assertContains(home, 'action="/auth/logout/"')

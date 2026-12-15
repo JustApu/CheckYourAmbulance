@@ -443,6 +443,9 @@ class ReadableRouteViewAsTests(ScopeCase):
         self._readable_route_setup_complete = False
         self.addCleanup(self._cleanup_incomplete_setup)
         super().setUp()
+        from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+
+        self.enterContext(test_agency_modules({VEHICLE_CHECKS, INVENTORY}))
         self.google_harness = RoleHttpHarness(organization=self.org)
         self.agency_admin_client, self.agency_admin = self.google_harness.make_administrator(
             "view-as-route-admin"

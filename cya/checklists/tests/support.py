@@ -46,6 +46,9 @@ class ChecklistCase(TransactionTestCase):
 
     def setUp(self):
         self.org = self.make_org()
+        from cya.routing.modules import VEHICLE_CHECKS, test_agency_modules
+
+        self.enterContext(test_agency_modules({VEHICLE_CHECKS}, agency_id=str(self.org.pk)))
         self.admin = self.make_user("admin")
         call_command(
             "bootstrap_administrator",
