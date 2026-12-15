@@ -687,3 +687,189 @@ class RecipientEvent(models.Model):
 
     def __str__(self):
         return f"RecipientEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# The inventory ledger (SPEC 10.7 LED-1 to LED-7, issue #584). ledger_transaction and ledger_line
+# are append-only; stock_balance is the current balance of each stock group, a projection the
+# database moves only when a ledger line is inserted.
+LEDGER_TRANSACTION_TYPES = (
+    "RECEIPT",
+    "OPENING_BALANCE",
+    "RETURN",
+    "WITHDRAWAL",
+    "TRANSFER",
+    "DISPOSITION",
+)
+# MOV-4 destinations of a withdrawal; agency-defined destinations and the vehicle selector
+# arrive with withdrawals (issue #590).
+LEDGER_DESTINATIONS = ("AMBULANCE", "TRAINING", "STATION", "EVENT", "DONATION", "OTHER")
+MAX_LOT = 100
+
+
+class StockBalance(models.Model):
+    """The current balance of one stock group: item or variant, location, lot and expiry (LED-3).
+
+    It is derived from the ledger: inserting a ledger line adds the line's base quantity, and
+    nothing else may change it. ``group_key`` is a digest of the group's identity, so blank lots
+    and expiries take part in the unique key.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True)
+    expiry = models.DateField(null=True)
+    group_key = models.CharField(max_length=64, db_collation="ascii_bin")
+    quantity = models.BigIntegerField(default=0)
+
+    class Meta:
+        db_table = "stock_balance"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="stock_balance_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "group_key"], name="stock_balance_group"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=0), name="stock_balance_nonnegative"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(group_key__regex=r"^[0-9a-f]{64}$"),
+                name="stock_balance_group_key",
+            ),
+        ]
+        indexes = [models.Index(fields=["organization", "location"], name="stock_balance_loc")]
+
+    def __str__(self):
+        return f"StockBalance {self.quantity} ({self.pk})"
+
+
+class LedgerTransaction(models.Model):
+    """One posted stock change of one or more lines; never edited or deleted (LED-1, LED-2)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transaction_type = models.CharField(max_length=20)
+    effective_at = models.DateTimeField()
+    recorded_at = models.DateTimeField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    destination = models.CharField(max_length=12, null=True)  # noqa: DJ001 (withdrawals only)
+    destination_text = models.CharField(max_length=200, default="", blank=True)
+    reason = models.TextField(default="", blank=True)
+    # The number of lines, fixed when posted: no line can be added to a posted transaction.
+    line_count = models.PositiveIntegerField()
+    # The transaction a correction reverses (LCR-1, issue #596); nothing sets it yet.
+    corrects = models.ForeignKey(
+        "self", null=True, on_delete=models.PROTECT, related_name="corrections"
+    )
+
+    class Meta:
+        db_table = "ledger_transaction"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="ledger_txn_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(transaction_type__in=LEDGER_TRANSACTION_TYPES),
+                name="ledger_txn_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(effective_at__lte=models.F("recorded_at")),
+                name="ledger_txn_not_future",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(transaction_type="WITHDRAWAL", destination__in=LEDGER_DESTINATIONS)
+                    | (
+                        ~models.Q(transaction_type="WITHDRAWAL")
+                        & models.Q(destination__isnull=True, destination_text="")
+                    )
+                ),
+                name="ledger_txn_destination",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(destination="OTHER") | models.Q(destination_text__regex=r"\S"),
+                name="ledger_txn_other_explained",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_count__gte=1), name="ledger_txn_line_count"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "recorded_at"], name="ledger_txn_recorded"),
+        ]
+
+    def __str__(self):
+        return f"LedgerTransaction {self.transaction_type} ({self.pk})"
+
+
+class LedgerLine(models.Model):
+    """One stock group's change in a transaction (LED-2).
+
+    ``base_quantity`` is signed: positive into the location, negative out of it. ``quantity``,
+    ``unit``, ``unit_conversion`` and ``base_per_unit`` are what was entered (CAT-7), so a later
+    unit change never alters a posted line. ``counterpart_location`` is the other end of a
+    transfer. ``effective_at`` repeats the transaction's, for ordering a group's history.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    ledger_transaction = models.ForeignKey(
+        LedgerTransaction, on_delete=models.PROTECT, related_name="lines"
+    )
+    line_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="lines")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    counterpart_location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True)
+    expiry = models.DateField(null=True)
+    base_quantity = models.BigIntegerField()
+    quantity = models.PositiveIntegerField()
+    unit = models.CharField(max_length=40)
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    base_per_unit = models.PositiveIntegerField()
+    effective_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "ledger_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="ledger_line_org_id"),
+            models.UniqueConstraint(
+                fields=["ledger_transaction", "line_number"], name="ledger_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="ledger_line_number_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1) & models.Q(base_per_unit__gte=1),
+                name="ledger_line_entered",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(base_quantity=models.F("quantity") * models.F("base_per_unit"))
+                    | models.Q(base_quantity=-models.F("quantity") * models.F("base_per_unit"))
+                ),
+                name="ledger_line_conversion",
+            ),
+            models.CheckConstraint(condition=models.Q(unit__regex=r"\S"), name="ledger_line_unit"),
+        ]
+        indexes = [
+            models.Index(fields=["balance", "effective_at"], name="ledger_line_group_time"),
+        ]
+
+    def __str__(self):
+        return f"LedgerLine {self.base_quantity} ({self.pk})"
