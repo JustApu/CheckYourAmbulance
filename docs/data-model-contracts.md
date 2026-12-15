@@ -418,6 +418,8 @@ SPEC §10.5 IAZ-1 to IAZ-7 ([issue #579](https://github.com/JustApu/CheckYourAmb
 | `catalog_variant` | M | stable id, item_id ref (tenant-paired), internal_id (shared namespace above), attributes (JSON object, 1 to 10 name/value pairs, distinct among the item's variants), optional lot_policy/expiry_policy overrides (NULL inherits the item's; only for `INVENTORY` items), notes, active, revision; stock is held as a variant or an item without variants, never a parent (CAT-2); never deleted |
 | `catalog_barcode` | M | stable id, item_id ref, variant_id? ref (a variant of that item), code (printable ASCII, no spaces), state (`ACTIVE`, `RETIRED`), active_code (equals code while active, NULL once retired; unique per agency, so one active assignment per code, CAT-9); only ACTIVE to RETIRED is allowed, never edited or deleted |
 | `catalog_event` | A | item_id ref, variant_id? ref, barcode_id? ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence (unique per item), event_type (`ITEM_CREATED`, `ITEM_UPDATED`, `ITEM_DEACTIVATED`, `ITEM_REACTIVATED`, `VARIANT_CREATED`, `VARIANT_UPDATED`, `VARIANT_DEACTIVATED`, `VARIANT_REACTIVATED`, `BARCODE_ADDED`, `BARCODE_RETIRED`), snapshot (complete post-change record), recorded_at; all references stay in the organization; update/delete refused (CAT-5) |
+| `supplier` | M | stable id, name (required; name_key, its whitespace-collapsed case-folded form, unique in the agency, the IRP-4 import match key), optional supplier_type, contact_person, email, phone, address, website, account_number and notes, active, revision (optimistic concurrency); shared record (INVM-2); never deleted (CAT-8), so references survive deactivation |
+| `supplier_event` | A | supplier_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence (unique per supplier), event_type (`CREATED`, `UPDATED`, `DEACTIVATED`, `REACTIVATED`), snapshot (complete post-change record), recorded_at; all references stay in the organization; update/delete refused |
 
 ### Command, audit and delivery infrastructure
 
@@ -624,6 +626,7 @@ references a command receipt with an authorized `command_type`:
 | `custom_role_assignment` | `cya_custom_assign_bi` | `'CUSTOM_ROLE_ASSIGN'`, `'CUSTOM_ROLE_REVOKE'` |
 | `inventory_grant` | `cya_inventory_grant_bi` | `'INVENTORY_GRANT_SET'`; `'INVENTORY_ACCESS_BOOTSTRAP'` from service identity `inventory.access.bootstrap` |
 | `catalog_event` | `cya_catalog_evt_bi` | `'CATALOG_ITEM_CREATE'`, `'CATALOG_ITEM_UPDATE'`, `'CATALOG_ITEM_SET_ACTIVE'`, `'CATALOG_VARIANT_CREATE'`, `'CATALOG_VARIANT_UPDATE'`, `'CATALOG_VARIANT_SET_ACTIVE'`, `'CATALOG_BARCODE_ADD'`, `'CATALOG_BARCODE_RETIRE'`, each matched to its event type |
+| `supplier_event` | `cya_supplier_evt_bi` | `'SUPPLIER_CREATE'`, `'SUPPLIER_UPDATE'`, `'SUPPLIER_SET_ACTIVE'`, each matched to its event type |
 | `checklist_publication` | `cya_checklist_publication_bi` | `'CHECKLIST_PUBLISH'`, `'OVERRIDE_PUBLISH'`, `'CHECKLIST_CUTOVER'` (the 5.0.0 migration publishes migrated vehicle checklist versions) |
 | `stocking_deviation` | `cya_stocking_deviation_bi` | `'STOCKING_DEVIATION_RECORD'` |
 | `status_request` | `cya_status_request_bi` | `'STATUS_REQUEST'`, `'STATUS_REQUEST_DECIDE'` |

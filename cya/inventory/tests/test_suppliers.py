@@ -1,0 +1,297 @@
+"""Shared supplier directory (SPEC 10.6 CAT-8; issue #582)."""
+
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.db import DatabaseError, connection
+from django.http import Http404
+from django.test import RequestFactory
+
+from cya.accounts.models import Organization
+from cya.core.audit_commands import CommandDenied
+from cya.core.models import AuditEvent
+from cya.inventory import suppliers
+from cya.inventory.commands import create_location
+from cya.inventory.grants import set_inventory_grant
+from cya.inventory.models import Supplier, SupplierEvent
+from cya.inventory.supplier_views import supplier_detail, supplier_list
+from cya.inventory.tests.test_catalog import CatalogCase
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+ACME = {
+    "name": "Synthetic Medical Supply",
+    "supplier_type": "Distributor",
+    "contact_person": "Synthetic Contact",
+    "email": "orders@example.test",
+    "phone": "555-0100",
+    "address": "1 Example Way\nSample Town",
+    "website": "https://supplier.example.test",
+    "account_number": "ACCT-1",
+    "notes": "Synthetic notes",
+}
+
+
+class SupplierCommandTests(CatalogCase):
+    def create(self, actor=None, **overrides):
+        return self.invoke(suppliers.create_supplier, actor, values={**ACME, **overrides}).body[
+            "supplier_id"
+        ]
+
+    def test_suppliers_keep_complete_history_and_are_never_deleted(self):
+        supplier_id = self.create()
+        self.invoke(
+            suppliers.update_supplier,
+            supplier_id=supplier_id,
+            revision=1,
+            values={**ACME, "phone": "555-0199"},
+        )
+        self.invoke(
+            suppliers.set_supplier_active, supplier_id=supplier_id, revision=2, active=False
+        )
+
+        row = Supplier.objects.get(pk=supplier_id)
+        self.assertEqual((row.phone, row.active, row.revision), ("555-0199", False, 3))
+        events = list(SupplierEvent.objects.filter(supplier=row).order_by("sequence"))
+        self.assertEqual(
+            [event.event_type for event in events], ["CREATED", "UPDATED", "DEACTIVATED"]
+        )
+        self.assertEqual(events[0].snapshot["address"], "1 Example Way\nSample Town")
+        self.assertEqual(events[1].snapshot["phone"], "555-0199")
+        self.assertEqual(events[0].command.command_type, "SUPPLIER_CREATE")
+        audit = AuditEvent.objects.get(command=events[0].command, outcome="SUCCEEDED")
+        self.assertEqual((audit.target_type, str(audit.target_id)), ("SUPPLIER", supplier_id))
+
+        with self.assertRaises(DatabaseError):
+            SupplierEvent.objects.filter(pk=events[0].pk).update(event_type="UPDATED")
+        with connection.cursor() as cursor, self.assertRaises(DatabaseError):
+            cursor.execute("DELETE FROM supplier WHERE id=%s", [supplier_id])
+        self.assertTrue(Supplier.objects.filter(pk=supplier_id).exists())
+
+    def test_only_a_name_is_required_and_names_are_unique_in_the_agency(self):
+        supplier_id = self.create(
+            name="  Minimal   Supplier ",
+            supplier_type="",
+            contact_person="",
+            email="",
+            phone="",
+            address="",
+            website="",
+            account_number="",
+            notes="",
+        )
+        self.assertEqual(Supplier.objects.get(pk=supplier_id).name, "Minimal Supplier")
+        self.assertEqual(
+            self.refusal(suppliers.create_supplier, values={"name": "minimal supplier"}),
+            "SUPPLIER_NAME_EXISTS",
+        )
+
+    def test_invalid_input_is_refused_with_a_reason(self):
+        for change, reason in (
+            ({"name": " "}, "INVALID_SUPPLIER_NAME"),
+            ({"name": "x" * 201}, "INVALID_SUPPLIER_NAME"),
+            ({"email": "not-an-email"}, "INVALID_SUPPLIER_EMAIL"),
+            ({"website": "javascript:alert(1)"}, "INVALID_SUPPLIER_WEBSITE"),
+            ({"phone": "1\n2"}, "INVALID_SUPPLIER_PHONE"),
+            ({"notes": "x" * 2001}, "INVALID_SUPPLIER_NOTES"),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(
+                    self.refusal(suppliers.create_supplier, values={**ACME, **change}), reason
+                )
+        self.assertEqual(
+            self.refusal(suppliers.create_supplier, values={**ACME, "fax": "1"}),
+            "INVALID_SUPPLIER",
+        )
+        self.assertFalse(Supplier.objects.exists())
+
+    def test_stale_revisions_and_empty_changes_are_refused(self):
+        supplier_id = self.create()
+        self.invoke(
+            suppliers.update_supplier,
+            supplier_id=supplier_id,
+            revision=1,
+            values={**ACME, "notes": "Changed"},
+        )
+        self.assertEqual(
+            self.refusal(
+                suppliers.update_supplier,
+                supplier_id=supplier_id,
+                revision=1,
+                values={**ACME, "notes": "Again"},
+            ),
+            "STALE_REVISION",
+        )
+        self.assertEqual(
+            self.refusal(
+                suppliers.update_supplier,
+                supplier_id=supplier_id,
+                revision=2,
+                values={**ACME, "notes": "Changed"},
+            ),
+            "NO_CHANGE",
+        )
+
+    def test_managing_suppliers_needs_the_agency_root_catalog_grant(self):
+        with self.assertRaises(CommandDenied):
+            self.create(actor=self.supervisor)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="SUPPLIER_CREATE", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="catalog",
+                location_id=None,
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+        supplier_id = self.create(actor=self.supervisor)
+        self.invoke(
+            suppliers.set_supplier_active,
+            self.supervisor,
+            supplier_id=supplier_id,
+            revision=1,
+            active=False,
+        )
+
+    def test_a_receiver_may_add_a_supplier_only_where_the_agency_allows_it(self):
+        with test_agency_modules({INVENTORY}):
+            dock = create_location(name="Receiving dock", **self.context(self.admin)).body[
+                "location_id"
+            ]
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="manage_stock",
+                location_id=dock,
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+        # The agency setting defaults to no: a receiver without catalog access is refused.
+        with self.assertRaises(CommandDenied):
+            self.create(actor=self.supervisor, name="Dock supplier")
+        with patch.object(suppliers, "receiving_may_add_suppliers", return_value=True):
+            with self.assertRaises(CommandDenied):
+                # Not at a location where they manage stock.
+                self.invoke(
+                    suppliers.create_supplier,
+                    self.crew,
+                    values={**ACME, "name": "Crew supplier"},
+                    receiving_location_id=dock,
+                )
+            supplier_id = self.invoke(
+                suppliers.create_supplier,
+                self.supervisor,
+                values={**ACME, "name": "Dock supplier"},
+                receiving_location_id=dock,
+            ).body["supplier_id"]
+            with self.assertRaises(CommandDenied):
+                # Receiving grants creation only, never directory management.
+                self.invoke(
+                    suppliers.set_supplier_active,
+                    self.supervisor,
+                    supplier_id=supplier_id,
+                    revision=1,
+                    active=False,
+                )
+        audit = AuditEvent.objects.get(action="SUPPLIER_CREATE", outcome="SUCCEEDED")
+        self.assertEqual(audit.new_snapshot["values"]["while_receiving"], True)
+
+    def test_supplier_commands_are_refused_without_inventory(self):
+        with test_agency_modules(set()):
+            with self.assertRaises(CommandDenied):
+                suppliers.create_supplier(values=ACME, **self.context(self.admin))
+        self.assertFalse(Supplier.objects.exists())
+
+    def test_another_agencys_supplier_is_not_found_and_names_are_per_agency(self):
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        foreign = Supplier.objects.create(
+            organization=other, name=ACME["name"], name_key=suppliers.name_key(ACME["name"])
+        )
+        self.create()
+        self.assertEqual(
+            self.refusal(
+                suppliers.update_supplier,
+                supplier_id=str(foreign.pk),
+                revision=1,
+                values={**ACME, "notes": "Changed"},
+            ),
+            "SUPPLIER_NOT_FOUND",
+        )
+
+    def test_concurrent_creates_with_one_name_have_one_winner(self):
+        self.grant(self.supervisor, "ADMINISTRATOR")
+
+        def create(actor):
+            try:
+                return self.create(actor=actor)
+            except Exception as error:  # noqa: BLE001 - the loser's refusal is the result
+                return error
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(create, (self.admin, self.supervisor)))
+        self.assertEqual(sum(isinstance(result, str) for result in results), 1)
+        self.assertEqual(Supplier.objects.count(), 1)
+
+
+class SupplierPageTests(CatalogCase):
+    def call(self, view, user, method="get", data=None, path="/inventory/suppliers/", **kwargs):
+        factory = RequestFactory()
+        if method == "post":
+            request = factory.post(path, {"operation_id": str(uuid4()), **(data or {})})
+        else:
+            request = factory.get(path, data or {})
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return view(request, **kwargs)
+
+    def test_list_create_edit_and_history(self):
+        response = self.call(supplier_list, self.admin, "post", ACME)
+        supplier = Supplier.objects.get()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"/inventory/suppliers/{supplier.pk}/?saved=1")
+        self.assertContains(
+            self.call(supplier_list, self.admin, "post", ACME),
+            "Another supplier already has that name.",
+            status_code=409,
+        )
+        path = f"/inventory/suppliers/{supplier.pk}/"
+        self.call(
+            supplier_detail,
+            self.admin,
+            "post",
+            {"action": "set_active", "revision": "1", "active": "0"},
+            path=path,
+            supplier_id=str(supplier.pk),
+        )
+        self.assertNotContains(self.call(supplier_list, self.admin), ACME["name"])
+        self.assertContains(
+            self.call(supplier_list, self.admin, data={"inactive": "1", "q": "distributor"}),
+            ACME["name"],
+        )
+        page = self.call(supplier_detail, self.admin, path=path, supplier_id=str(supplier.pk))
+        self.assertContains(page, "Supplier made inactive")
+        self.assertContains(page, "Make supplier active")
+
+    def test_pages_without_the_grant_are_denied_and_audited(self):
+        self.assertEqual(self.call(supplier_list, self.crew).status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="MANAGE_INVENTORY_SUPPLIERS", outcome="DENIED", actor_user=self.crew
+            ).exists()
+        )
+
+    def test_another_agencys_supplier_page_is_not_found(self):
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        foreign = Supplier.objects.create(organization=other, name="Other", name_key="other")
+        with self.assertRaises(Http404):
+            self.call(
+                supplier_detail,
+                self.admin,
+                path=f"/inventory/suppliers/{foreign.pk}/",
+                supplier_id=str(foreign.pk),
+            )

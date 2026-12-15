@@ -391,3 +391,76 @@ class CatalogEvent(models.Model):
 
     def __str__(self):
         return f"CatalogEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Shared supplier directory (SPEC INVM-2, CAT-8; issue #582). Suppliers are never deleted, so
+# receipts and dispositions keep their supplier reference after it becomes inactive.
+SUPPLIER_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+
+
+class Supplier(models.Model):
+    """One supplier (CAT-8). ``name_key`` is the case-folded name, unique in the agency, because
+    imports match suppliers by name (IRP-4)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=200)
+    name_key = models.CharField(max_length=200)
+    supplier_type = models.CharField(max_length=100, default="", blank=True)
+    contact_person = models.CharField(max_length=200, default="", blank=True)
+    email = models.CharField(max_length=254, default="", blank=True)
+    phone = models.CharField(max_length=40, default="", blank=True)
+    address = models.TextField(default="", blank=True)
+    website = models.CharField(max_length=300, default="", blank=True)
+    account_number = models.CharField(max_length=100, default="", blank=True)
+    notes = models.TextField(default="", blank=True)
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "supplier"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="supplier_org_id"),
+            models.UniqueConstraint(fields=["organization", "name_key"], name="supplier_name"),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="supplier_name_text"
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="supplier_revision"),
+        ]
+
+    def __str__(self):
+        return f"Supplier {self.name} ({self.pk})"
+
+
+class SupplierEvent(models.Model):
+    """One immutable supplier change with the complete post-change record."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "supplier_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="supplier_evt_org_id"),
+            models.UniqueConstraint(fields=["supplier", "sequence"], name="supplier_evt_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="supplier_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=SUPPLIER_EVENT_TYPES), name="supplier_evt_type"
+            ),
+        ]
+
+    def __str__(self):
+        return f"SupplierEvent {self.event_type} #{self.sequence} ({self.pk})"

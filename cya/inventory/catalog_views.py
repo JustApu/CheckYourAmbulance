@@ -197,7 +197,7 @@ def _revision(post, name="revision"):
         raise CommandRefused("INVALID_REVISION") from None
 
 
-def _run(request, user, command):
+def _run(request, user, command, refusals=None):
     """Run one command; return (error message, status, result); the error is None on success."""
     try:
         result = command()
@@ -205,7 +205,8 @@ def _run(request, user, command):
         code = error.reason_code
         if code in {"INVALID_OPERATION_ID", "INVALID_REVISION", "INVALID_ACTIVE_STATE"}:
             return "The request was not valid. Reload the page and try again.", 400, None
-        return REFUSALS.get(code, "The change was refused. Check the details."), 409, None
+        messages = REFUSALS if refusals is None else refusals
+        return messages.get(code, "The change was refused. Check the details."), 409, None
     except CommandDenied:
         return "denied", 403, None
     except OperationConflict:
