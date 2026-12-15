@@ -59,6 +59,11 @@ def name_key(name):
     return unicodedata.normalize("NFC", " ".join(name.split())).casefold()
 
 
+# Case folding can lengthen a name (ß folds to ss), so the key column holds three characters per
+# name character; a key that would still not fit is refused rather than failing in the database.
+MAX_NAME_KEY = 600
+
+
 def _values(values):
     if not isinstance(values, dict) or set(values) - set(FIELDS):
         raise CommandRefused("INVALID_SUPPLIER")
@@ -76,6 +81,8 @@ def _values(values):
     if not cleaned["name"]:
         raise CommandRefused("INVALID_SUPPLIER_NAME")
     cleaned["name"] = " ".join(cleaned["name"].split())
+    if len(name_key(cleaned["name"])) > MAX_NAME_KEY:
+        raise CommandRefused("INVALID_SUPPLIER_NAME")
     if cleaned["email"] and not EMAIL.match(cleaned["email"]):
         raise CommandRefused("INVALID_SUPPLIER_EMAIL")
     if cleaned["website"] and not WEBSITE.match(cleaned["website"]):

@@ -52,7 +52,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("name", models.CharField(max_length=200)),
-                ("name_key", models.CharField(db_collation="utf8mb4_bin", max_length=200)),
+                ("name_key", models.CharField(db_collation="utf8mb4_bin", max_length=600)),
                 ("supplier_type", models.CharField(blank=True, default="", max_length=100)),
                 ("contact_person", models.CharField(blank=True, default="", max_length=200)),
                 ("email", models.CharField(blank=True, default="", max_length=254)),

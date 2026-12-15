@@ -109,6 +109,19 @@ class SupplierCommandTests(CatalogCase):
             "SUPPLIER_NAME_EXISTS",
         )
 
+    def test_a_name_that_lengthens_when_case_folded_still_fits_its_key(self):
+        # \u00df folds to "ss", and \u0390 to three characters: the key outgrows the name.
+        for name in ("\u00df" * 200, "\u0390" * 200):
+            supplier_id = self.create(name=name)
+            self.assertEqual(
+                len(Supplier.objects.get(pk=supplier_id).name_key),
+                len(name) * (2 if name[0] == "\u00df" else 3),
+            )
+        self.assertEqual(
+            self.refusal(suppliers.create_supplier, values={"name": "\u00df" * 200}),
+            "SUPPLIER_NAME_EXISTS",
+        )
+
     def test_invalid_input_is_refused_with_a_reason(self):
         for change, reason in (
             ({"name": " "}, "INVALID_SUPPLIER_NAME"),

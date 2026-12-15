@@ -413,7 +413,7 @@ class Supplier(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     name = models.CharField(max_length=200)
-    name_key = models.CharField(max_length=200, db_collation="utf8mb4_bin")
+    name_key = models.CharField(max_length=600, db_collation="utf8mb4_bin")
     supplier_type = models.CharField(max_length=100, default="", blank=True)
     contact_person = models.CharField(max_length=200, default="", blank=True)
     email = models.CharField(max_length=254, default="", blank=True)
