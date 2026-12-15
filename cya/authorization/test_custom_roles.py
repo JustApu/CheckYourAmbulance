@@ -174,14 +174,16 @@ class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
                 **self.context(self.admin),
             )
 
-        with self.assertRaises(CommandRefused):
+        with self.assertRaises(CommandRefused) as revoke_error:
             self.run_role_command(
                 assign_custom_role,
                 custom_role_id=role_id,
                 user_id=str(self.crew.pk),
                 assigned=False,
             )
-        with self.assertRaises(CommandRefused):
+        self.assertEqual(revoke_error.exception.reason_code, "LAST_ROOT_ACCESS_MANAGER")
+        with self.assertRaises(CommandRefused) as retire_error:
             self.run_role_command(retire_custom_role, role_id=role_id)
+        self.assertEqual(retire_error.exception.reason_code, "LAST_ROOT_ACCESS_MANAGER")
         self.assertIn(role_id, current_custom_role_ids(self.crew))
         self.assertTrue(CustomRole.objects.get(pk=role_id).active)

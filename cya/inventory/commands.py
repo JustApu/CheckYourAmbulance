@@ -1,7 +1,7 @@
 """Audited storage-location commands (SPEC 10.4, issue #578).
 
-This foundation uses the IAZ-7 Administrator root grant while location-scoped Inventory grants
-are introduced by issue #579. No other legacy Inventory permission is accepted here.
+Location changes require current scoped ``manage_storage`` access (IAZ-1 to IAZ-4, issue #579).
+IAZ-7 seeds the Administrator role with root grants when Inventory is first subscribed.
 """
 
 from cya.accounts.fields import new_id

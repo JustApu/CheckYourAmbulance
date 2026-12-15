@@ -1,5 +1,8 @@
 """Receipt-backed, append-only Inventory grant changes (SPEC 10.5 IAZ-3 to IAZ-4)."""
 
+from django.db.models import F, Window
+from django.db.models.functions import RowNumber
+
 from cya.accounts.fields import new_id
 from cya.accounts.models import User
 from cya.authorization.backend import canonical_id, load_state
@@ -64,6 +67,36 @@ def _entries_after_change(entries, *, role_id, permission, location_id, effect, 
     )
 
 
+def _current_root_access_entries(organization_id):
+    rows = (
+        InventoryGrant.objects.filter(
+            organization_id=organization_id,
+            permission="manage_access",
+            location_id__isnull=True,
+        )
+        .annotate(
+            _revision_rank=Window(
+                expression=RowNumber(),
+                partition_by=[F("built_in_role"), F("custom_role_id")],
+                order_by=F("revision").desc(),
+            )
+        )
+        .filter(_revision_rank=1)
+        .values("id", "built_in_role", "custom_role_id", "effect")
+    )
+    return tuple(
+        GrantEntry(
+            row["built_in_role"] or str(row["custom_role_id"]),
+            "manage_access",
+            None,
+            row["effect"],
+            str(row["id"]),
+        )
+        for row in rows
+        if row["effect"] != "NONE"
+    )
+
+
 def any_active_root_access_manager(
     *,
     organization_id,
@@ -78,6 +111,19 @@ def any_active_root_access_manager(
         str(user_id): frozenset(roles) for user_id, roles in (role_overrides or {}).items()
     }
     removed = frozenset(removed_role_ids)
+    entries = _current_root_access_entries(organization_id)
+    if root_grant_change is not None:
+        role_id, effect, entry_id = root_grant_change
+        entries = _entries_after_change(
+            entries,
+            role_id=role_id,
+            permission="manage_access",
+            location_id=None,
+            effect=effect,
+            entry_id=entry_id,
+        )
+    if not any(entry.effect == "ALLOW" for entry in entries):
+        return False
     active = User.objects.filter(organization_id=organization_id, active=True).select_related(
         "organization"
     )
@@ -89,17 +135,6 @@ def any_active_root_access_manager(
         if roles is None:
             roles = current_role_ids(user)
         roles = roles.difference(removed)
-        entries = current_entries(organization_id=organization_id, role_ids=roles)
-        if root_grant_change is not None:
-            role_id, effect, entry_id = root_grant_change
-            entries = _entries_after_change(
-                entries,
-                role_id=role_id,
-                permission="manage_access",
-                location_id=None,
-                effect=effect,
-                entry_id=entry_id,
-            )
         if resolve_access(
             role_ids=roles,
             permission="manage_access",

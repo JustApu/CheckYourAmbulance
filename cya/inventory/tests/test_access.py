@@ -11,6 +11,7 @@ from cya.authorization.commands import change_role, change_roles, set_user_activ
 from cya.authorization.persistence import current_role_codes
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.models import AuditEvent
 from cya.inventory.access import (
     AccessDecision,
     GrantEntry,
@@ -20,7 +21,7 @@ from cya.inventory.access import (
     require_transfer_access,
     resolve_access,
 )
-from cya.inventory.access_views import _page
+from cya.inventory.access_views import _page, access as inventory_access
 from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import InventoryGrant
@@ -187,6 +188,10 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         )
 
     def test_core_root_grants_remain_manageable_without_inventory_but_location_grants_do_not(self):
+        with test_agency_modules({INVENTORY}):
+            location_id = create_location(name="Stored Cabinet", **self.context(self.admin)).body[
+                "location_id"
+            ]
         with test_agency_modules(set()):
             self.assertEqual(
                 set_inventory_grant(
@@ -197,14 +202,89 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
                 ).body["code"],
                 "INVENTORY_GRANT_SET",
             )
-            with self.assertRaises(CommandRefused):
+            with self.assertRaises(CommandRefused) as caught:
                 set_inventory_grant(
                     built_in_role="SUPERVISOR",
                     permission="view_stock",
-                    location_id=str(self.vehicles[0].pk),
+                    location_id=location_id,
                     effect="ALLOW",
                     **self.context(self.admin),
                 )
+        self.assertEqual(caught.exception.reason_code, "INVENTORY_NOT_SUBSCRIBED")
+
+    def test_access_search_never_exposes_unmanaged_location_names_or_counts(self):
+        with test_agency_modules({INVENTORY}):
+            for index in range(101):
+                create_location(
+                    name=f"Secret Cabinet {index:03d}", **self.context(self.admin)
+                )
+            manageable_id = create_location(
+                name="Managed Cabinet", **self.context(self.admin)
+            ).body["location_id"]
+            self.grant_inventory(
+                built_in_role="SUPERVISOR",
+                permission="manage_access",
+                location_id=manageable_id,
+                effect="ALLOW",
+            )
+
+            request = RequestFactory().get("/inventory/access/")
+            request.cya_user = self.supervisor
+            response = _page(request, self.supervisor)
+
+            unprivileged_request = RequestFactory().get(
+                "/inventory/access/", {"location_q": "Secret Cabinet"}
+            )
+            unprivileged_request.cya_user = self.crew
+            unprivileged_response = _page(unprivileged_request, self.crew)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Managed Cabinet")
+        self.assertNotContains(response, "Secret Cabinet")
+        self.assertNotContains(response, "Next 100 locations")
+        self.assertEqual(unprivileged_response.status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="MANAGE_INVENTORY_ACCESS", outcome="DENIED", actor_user=self.crew
+            ).exists()
+        )
+
+    def test_explain_request_without_manage_scope_is_denied_and_audited(self):
+        request = RequestFactory().post(
+            "/inventory/access/",
+            {
+                "stage": "explain",
+                "location_id": "root",
+                "permission": "view_stock",
+                "subject_email": self.admin.email,
+            },
+        )
+        request.cya_user = self.supervisor
+        with test_agency_modules({INVENTORY}):
+            response = inventory_access(request)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="MANAGE_INVENTORY_ACCESS", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+
+    def test_explain_request_rejects_an_unknown_permission_as_bad_input(self):
+        request = RequestFactory().post(
+            "/inventory/access/",
+            {
+                "stage": "explain",
+                "location_id": "root",
+                "permission": "manage_everything",
+                "subject_email": self.crew.email,
+            },
+        )
+        request.cya_user = self.admin
+        with test_agency_modules({INVENTORY}):
+            response = inventory_access(request)
+
+        self.assertEqual(response.status_code, 400)
 
     def test_inventory_off_access_page_hides_locations_and_keeps_root_scope(self):
         request = RequestFactory().get(
@@ -261,33 +341,54 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
 
     def test_builtin_role_revocation_cannot_remove_last_root_access_manager(self):
         self._make_supervisor_last_root_access_manager()
-        with self.assertRaises(CommandRefused):
+        with self.assertRaises(CommandRefused) as caught:
             change_role(
                 role="SUPERVISOR",
                 action="REVOKE",
                 **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
             )
+        self.assertEqual(caught.exception.reason_code, "LAST_ROOT_ACCESS_MANAGER")
 
     def test_bulk_role_change_cannot_remove_last_root_access_manager(self):
         self._make_supervisor_last_root_access_manager()
         current = set(current_role_codes(self.supervisor))
         selected = current - {"SUPERVISOR"}
-        with self.assertRaises(CommandRefused):
+        with self.assertRaises(CommandRefused) as caught:
             change_roles(
                 **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
                 expected_roles=current,
                 selected_roles=selected,
             )
+        self.assertEqual(caught.exception.reason_code, "LAST_ROOT_ACCESS_MANAGER")
 
     def test_deactivation_cannot_remove_last_root_access_manager(self):
         self._make_supervisor_last_root_access_manager()
-        with self.assertRaises(CommandRefused):
+        with self.assertRaises(CommandRefused) as caught:
             set_user_active(
                 active=False,
                 **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
             )
+        self.assertEqual(caught.exception.reason_code, "LAST_ROOT_ACCESS_MANAGER")
         self.supervisor.refresh_from_db()
         self.assertTrue(self.supervisor.active)
+
+    def test_removing_a_root_manager_succeeds_with_another_manager(self):
+        self._make_supervisor_last_root_access_manager()
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="ADMINISTRATOR",
+                permission="manage_access",
+                effect="ALLOW",
+                **self.context(self.supervisor),
+            )
+
+        result = change_role(
+            role="SUPERVISOR",
+            action="REVOKE",
+            **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
+        )
+
+        self.assertEqual(result.body["code"], "SAVED")
 
     def test_post_rerender_preserves_location_and_role_search_pages(self):
         request = RequestFactory().post(
@@ -413,5 +514,10 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         self.assertEqual(caught.exception.reason_code, "LOCATION_NOT_FOUND")
 
     def test_root_only_permissions_refuse_a_location_scope(self):
-        with self.assertRaises(CommandRefused):
-            self.grant_inventory(permission="catalog", location_id=str(self.vehicles[0].pk))
+        with test_agency_modules({INVENTORY}):
+            location_id = create_location(name="Catalog Scope", **self.context(self.admin)).body[
+                "location_id"
+            ]
+            with self.assertRaises(CommandRefused) as caught:
+                self.grant_inventory(permission="catalog", location_id=location_id)
+        self.assertEqual(caught.exception.reason_code, "ROOT_PERMISSION_REQUIRED")

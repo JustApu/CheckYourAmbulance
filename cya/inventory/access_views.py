@@ -63,6 +63,100 @@ def _can_manage(actor, location_id):
     return effective_access(user=actor, permission="manage_access", location_id=location_id).allowed
 
 
+def _deny_access(request, user):
+    from cya.shell import navigation
+    from cya.shell.views import deny_section
+
+    return deny_section(
+        request,
+        user,
+        navigation.roles_for(user),
+        "MANAGE_INVENTORY_ACCESS",
+    )
+
+
+def _manageable_location_ids(*, organization_id, role_ids, entries):
+    """Return active locations where any current role can manage access.
+
+    Walk the tenant's location tree once, carrying each role's nearest manage-access decision.
+    The page can then paginate only locations that the actor may manage, without exposing names
+    or counts from locations outside their scope.
+    """
+    scoped_effects = {}
+    root_entries = ()
+    for entry in entries:
+        if entry.permission != "manage_access" or entry.role_id not in role_ids:
+            continue
+        if entry.location_id is None:
+            root_entries += (entry,)
+        else:
+            scoped_effects[(entry.location_id, entry.role_id)] = entry.effect
+    root_allowed = resolve_access(
+        role_ids=role_ids,
+        permission="manage_access",
+        location_path=(None,),
+        entries=root_entries,
+    ).allowed
+    has_scoped_allow = any(effect == "ALLOW" for effect in scoped_effects.values())
+    if not root_allowed and not has_scoped_allow:
+        return set()
+
+    rows = list(
+        StorageLocation.objects.filter(organization_id=organization_id).values_list(
+            "id", "parent_id", "state"
+        )
+    )
+    parents = {
+        str(location_id): str(parent_id) if parent_id is not None else None
+        for location_id, parent_id, _state in rows
+    }
+    states = {str(location_id): state for location_id, _parent_id, state in rows}
+    children = {}
+    for location_id, parent_id in parents.items():
+        if parent_id is not None and parent_id not in parents:
+            raise ValueError("invalid location hierarchy")
+        children.setdefault(parent_id, []).append(location_id)
+
+    current = {}
+    for entry in root_entries:
+        current[entry.role_id] = entry.effect
+    missing = object()
+    manageable = set()
+    visited = set()
+    stack = [
+        (location_id, False, None)
+        for location_id in reversed(children.get(None, ()))
+    ]
+    while stack:
+        location_id, exiting, changes = stack.pop()
+        if exiting:
+            for role_id, previous in changes:
+                if previous is missing:
+                    current.pop(role_id, None)
+                else:
+                    current[role_id] = previous
+            continue
+        if location_id in visited:
+            raise ValueError("invalid location hierarchy")
+        visited.add(location_id)
+        changes = []
+        for role_id in role_ids:
+            effect = scoped_effects.get((location_id, role_id))
+            if effect is not None:
+                changes.append((role_id, current.get(role_id, missing)))
+                current[role_id] = effect
+        if states[location_id] == "ACTIVE" and "ALLOW" in current.values():
+            manageable.add(location_id)
+        stack.append((location_id, True, changes))
+        stack.extend(
+            (child_id, False, None)
+            for child_id in reversed(children.get(location_id, ()))
+        )
+    if len(visited) != len(parents):
+        raise ValueError("invalid location hierarchy")
+    return manageable
+
+
 def _choice_value(request, key, default=""):
     if request.method == "POST" and key in request.POST:
         return request.POST.get(key, default)
@@ -104,13 +198,6 @@ def _page(
     location_query = (
         _choice_value(request, "location_q").strip()[:100] if inventory_available else ""
     )
-    location_rows = (
-        StorageLocation.objects.filter(organization_id=user.organization_id, state="ACTIVE")
-        if inventory_available
-        else StorageLocation.objects.none()
-    )
-    if location_query:
-        location_rows = location_rows.filter(name__icontains=location_query)
     try:
         location_offset = (
             max(0, int(_choice_value(request, "location_offset", "0")))
@@ -122,19 +209,52 @@ def _page(
         location_offset = role_offset = 0
     location_offset, role_offset = min(location_offset, 1000000), min(role_offset, 1000000)
     try:
+        actor_roles = current_role_ids(user)
+        actor_entries = current_entries(organization_id=user.organization_id, role_ids=actor_roles)
+        root_allowed = resolve_access(
+            role_ids=actor_roles,
+            permission="manage_access",
+            location_path=(None,),
+            entries=actor_entries,
+        ).allowed
+        manageable_location_ids = (
+            _manageable_location_ids(
+                organization_id=user.organization_id,
+                role_ids=actor_roles,
+                entries=actor_entries,
+            )
+            if inventory_available
+            else set()
+        )
+    except (DatabaseError, AuthorizationUnavailable, ValueError):
+        logger.error("inventory access page data unavailable")
+        return _unavailable(request)
+    if not root_allowed and not manageable_location_ids:
+        return _deny_access(request, user)
+
+    location_rows = (
+        StorageLocation.objects.filter(
+            organization_id=user.organization_id,
+            state="ACTIVE",
+            pk__in=manageable_location_ids,
+        )
+        if inventory_available and manageable_location_ids
+        else StorageLocation.objects.none()
+    )
+    if location_query:
+        location_rows = location_rows.filter(name__icontains=location_query)
+    try:
         locations = list(
             location_rows.order_by("name", "id")[
                 location_offset : location_offset + CHOICE_PAGE_SIZE + 1
             ]
         )
-        actor_roles = current_role_ids(user)
-        actor_entries = current_entries(organization_id=user.organization_id, role_ids=actor_roles)
-    except (DatabaseError, AuthorizationUnavailable):
-        logger.error("inventory access page data unavailable")
+    except DatabaseError:
+        logger.error("inventory access page locations unavailable")
         return _unavailable(request)
     location_more = len(locations) > CHOICE_PAGE_SIZE
     locations = locations[:CHOICE_PAGE_SIZE]
-    scopes = [("root", "Agency root", None)]
+    scopes = [("root", "Agency root", None)] if root_allowed else []
     scopes.extend((str(row.pk), row.name, str(row.pk)) for row in locations)
     manageable = []
     for value, label, location_id in scopes:
@@ -155,15 +275,6 @@ def _page(
             break
     if status == 503:
         return _unavailable(request)
-    if not manageable and not location_more:
-        return render(
-            request,
-            "shell/forbidden.html",
-            {"title": "Not permitted"}
-            if status != 503
-            else {"title": "Inventory access unavailable"},
-            status=403 if status != 503 else 503,
-        )
     role_query = _choice_value(request, "role_q").strip()[:100]
     role_rows_query = CustomRole.objects.filter(organization_id=user.organization_id, active=True)
     if role_query:
@@ -322,6 +433,13 @@ def access(request):
             if not _can_manage(user, location_id):
                 raise PermissionError
             permission = request.POST.get("permission", "")
+            if permission not in PERMISSION_LABELS:
+                return _page(
+                    request,
+                    user,
+                    error="Choose a user, permission and location in your organization.",
+                    status=400,
+                )
             subject_email = request.POST.get("subject_email", "").strip()
             matches = list(
                 User.objects.filter(
@@ -345,9 +463,9 @@ def access(request):
                 status=400,
             )
         except PermissionError:
-            return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+            return _deny_access(request, user)
         except ValueError:
-            return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+            return _deny_access(request, user)
         except (DatabaseError, AuthorizationUnavailable):
             logger.error("inventory access explanation unavailable")
             return _page(

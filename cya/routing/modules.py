@@ -351,7 +351,7 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
     }
 )
 
-# Commands (run_command) are marked by the application that prepares them.
+# Commands use an explicit owner when provided, otherwise their preparing application is marked.
 COMMAND_APPS = MappingProxyType(
     {
         "cya.accounts": CORE,
