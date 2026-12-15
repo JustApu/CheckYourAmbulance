@@ -527,6 +527,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             self.vehicle.display_name,
             self.org.name,
             "Synthetic isolation supplier",  # #582: the agency-A supplier's name
+            # #581: the catalog item fixture's name and internal id.
+            "Synthetic isolation catalog item",
+            "ISO-CAT-1",
         } - {""}
 
     # Tests -------------------------------------------------------------------------------------
