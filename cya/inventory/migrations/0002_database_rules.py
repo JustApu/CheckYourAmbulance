@@ -1,4 +1,5 @@
 """Tenant-pair references and immutable location history (MariaDB 11.8)."""
+
 from django.db import migrations
 
 

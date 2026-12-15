@@ -48,6 +48,9 @@ class StorageLocation(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"StorageLocation {self.name} ({self.pk})"
+
 
 class StorageLocationEvent(models.Model):
     """One immutable action, with the complete post-action location state."""
@@ -89,3 +92,6 @@ class StorageLocationEvent(models.Model):
                 condition=models.Q(state__in=LOCATION_STATES), name="storage_evt_state"
             ),
         ]
+
+    def __str__(self):
+        return f"StorageLocationEvent {self.event_type} #{self.sequence} ({self.pk})"
