@@ -506,6 +506,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             *self.objects_of_a.values(),
             self.vehicle.display_name,
             self.org.name,
+            "Synthetic isolation supplier",  # #582: the agency-A supplier's name
         } - {""}
 
     # Tests -------------------------------------------------------------------------------------
