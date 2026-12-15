@@ -71,7 +71,7 @@ notification is written by the command that causes it, in its transaction, throu
 | `vehicle_assignment.changed` | someone else assigned, moved, extended or ended a person's vehicle assignment, including by deactivating the vehicle | the person |
 | `vehicle_assignment.moved_off` | a person moved from one vehicle to another | nobody by default; the crew left on the vehicle they left can be switched on |
 | `seal_audit.selected` | an audit program selected a kit or cabinet for a full-content audit ([below](#kit-and-cabinet-audits)) | the vehicle's current crew and all supervisors (administrators can be switched on) |
-| `seal_audit.fulfilled` | a full inspection and reseal fulfilled an audit an audit program selected | all supervisors (the crew and administrators can be switched on) |
+| `seal_audit.fulfilled` | a full inspection and reseal fulfilled an audit that an audit program selected | all supervisors (the crew and administrators can be switched on) |
 
 Recipient kinds: `ASSIGNEE` (the deficiency's assignee after the event), `REPORTER`, `REQUESTER`
 (of the extension or status request), `PARTICIPANTS` (of the session), `SUPERVISORS` and
