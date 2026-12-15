@@ -320,13 +320,16 @@ def barcode_snapshot(row):
     return {"code": row.code, "variant_id": variant_id, "state": row.state}
 
 
-def _write_event(receipt, actor, item, event_type, snapshot, *, variant=None, barcode=None):
+def _write_event(
+    receipt, actor, item, event_type, snapshot, *, variant=None, barcode=None, supplier_item=None
+):
     previous = CatalogEvent.objects.filter(item=item).order_by("-sequence").first()
     CatalogEvent.objects.create(
         organization_id=item.organization_id,
         item=item,
         variant=variant,
         barcode=barcode,
+        supplier_item=supplier_item,
         command=receipt,
         actor_user=actor.user,
         actor_roles_at_time=list(actor.roles),

@@ -203,6 +203,11 @@ CATALOG_EVENT_TYPES = (
     "VARIANT_REACTIVATED",
     "BARCODE_ADDED",
     "BARCODE_RETIRED",
+    # An item's suppliers (CAT-8, issue #582): the catalog_supplier_item link.
+    "SOURCE_ADDED",
+    "SOURCE_UPDATED",
+    "SOURCE_DEACTIVATED",
+    "SOURCE_REACTIVATED",
 )
 
 
@@ -367,6 +372,9 @@ class CatalogEvent(models.Model):
     barcode = models.ForeignKey(
         CatalogBarcode, null=True, on_delete=models.PROTECT, related_name="events"
     )
+    supplier_item = models.ForeignKey(
+        "CatalogSupplierItem", null=True, on_delete=models.PROTECT, related_name="events"
+    )
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
@@ -464,3 +472,40 @@ class SupplierEvent(models.Model):
 
     def __str__(self):
         return f"SupplierEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class CatalogSupplierItem(models.Model):
+    """One supplier of a catalog item or variant, with the supplier's item code (CAT-8).
+
+    Quoted prices are financial data (IAZ-2) and are not stored here: issue #586 adds them as
+    dated, append-only rows on this link. A link is never deleted; ``variant_key`` is the variant
+    id or empty, so each supplier is listed once per item or variant. Its history is the item's
+    catalog_event rows (``SOURCE_*``).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="supplier_items")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="supplier_items"
+    )
+    variant_key = models.CharField(max_length=36, default="", blank=True)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="catalog_items")
+    supplier_item_code = models.CharField(max_length=100, default="", blank=True)
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "catalog_supplier_item"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="catalog_source_org_id"),
+            models.UniqueConstraint(
+                fields=["supplier", "item", "variant_key"], name="catalog_source_once"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="catalog_source_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CatalogSupplierItem {self.supplier_item_code or '-'} ({self.pk})"

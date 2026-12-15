@@ -26,9 +26,15 @@ from cya.core.audit_commands import (
     RetryLater,
 )
 from cya.core.audit_transactions import AuditPersistenceFailure
-from cya.inventory import catalog
+from cya.inventory import catalog, suppliers
 from cya.inventory.access import effective_access
-from cya.inventory.models import CatalogBarcode, CatalogEvent, CatalogItem
+from cya.inventory.models import (
+    CatalogBarcode,
+    CatalogEvent,
+    CatalogItem,
+    CatalogSupplierItem,
+    Supplier,
+)
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -62,8 +68,17 @@ EVENT_LABELS = {
     "VARIANT_REACTIVATED": "Variant made active",
     "BARCODE_ADDED": "Barcode added",
     "BARCODE_RETIRED": "Barcode retired",
+    "SOURCE_ADDED": "Supplier added to the item",
+    "SOURCE_UPDATED": "Supplier item code changed",
+    "SOURCE_DEACTIVATED": "Supplier no longer used for the item",
+    "SOURCE_REACTIVATED": "Supplier used for the item again",
 }
 REFUSALS = {
+    "SUPPLIER_NOT_FOUND": "That supplier was not found.",
+    "SUPPLIER_INACTIVE": "That supplier is inactive. Make it active on the supplier page first.",
+    "SUPPLIER_ITEM_EXISTS": "That supplier is already listed for this item or variant.",
+    "SUPPLIER_ITEM_NOT_FOUND": "That supplier is not listed for this item.",
+    "INVALID_SUPPLIER_ITEM_CODE": "Enter a supplier item code of up to 100 characters.",
     "INTERNAL_ID_EXISTS": "That internal ID is already used by another item or variant.",
     "INVALID_INTERNAL_ID": "Enter an internal ID of up to 64 characters, without spaces.",
     "INVALID_CATALOG_NAME": "Enter a name of up to 200 characters.",
@@ -411,6 +426,30 @@ def _item_command(request, user, item):
             code=post.get("code", ""),
             **context,
         )
+    if action == "add_supplier_item":
+        return lambda: suppliers.add_supplier_item(
+            item_id=item_id,
+            supplier_id=post.get("supplier_id", ""),
+            variant_id=post.get("variant_id") or None,
+            supplier_item_code=post.get("supplier_item_code", ""),
+            **context,
+        )
+    if action == "update_supplier_item":
+        return lambda: suppliers.update_supplier_item(
+            item_id=item_id,
+            supplier_item_id=post.get("supplier_item_id", ""),
+            revision=_revision(post),
+            supplier_item_code=post.get("supplier_item_code", ""),
+            **context,
+        )
+    if action == "set_supplier_item_active":
+        return lambda: suppliers.set_supplier_item_active(
+            item_id=item_id,
+            supplier_item_id=post.get("supplier_item_id", ""),
+            revision=_revision(post),
+            active=post.get("active") == "1",
+            **context,
+        )
     if action == "retire_barcode":
         return lambda: catalog.retire_barcode(
             item_id=item_id, barcode_id=post.get("barcode_id", ""), **context
@@ -469,9 +508,19 @@ def catalog_item(request, item_id):
             .select_related("variant")
             .order_by("state", "code", "id")
         )
+        supplier_items = list(
+            CatalogSupplierItem.objects.filter(organization_id=user.organization_id, item=item)
+            .select_related("supplier", "variant")
+            .order_by("-active", "supplier__name", "variant_key", "id")
+        )
+        supplier_choices = list(
+            Supplier.objects.filter(organization_id=user.organization_id, active=True).order_by(
+                "name", "id"
+            )
+        )
         events, history = history_page(
             CatalogEvent.objects.filter(organization_id=user.organization_id, item=item)
-            .select_related("actor_user", "variant", "barcode")
+            .select_related("actor_user", "variant", "barcode", "supplier_item__supplier")
             .order_by("-sequence"),
             history_offset(request),
         )
@@ -495,6 +544,8 @@ def catalog_item(request, item_id):
             "alternate_name_lines": "\n".join(item.alternate_names),
             "variants": variants,
             "barcodes": barcodes,
+            "supplier_items": supplier_items,
+            "supplier_choices": supplier_choices,
             "events": events,
             **history,
             "error": error,

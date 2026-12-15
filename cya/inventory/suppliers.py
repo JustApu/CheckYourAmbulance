@@ -15,9 +15,10 @@ from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
+from cya.inventory import catalog
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
-from cya.inventory.models import StorageLocation, Supplier, SupplierEvent
+from cya.inventory.models import CatalogSupplierItem, StorageLocation, Supplier, SupplierEvent
 
 FIELDS = {
     # field: (limit, multi-line)
@@ -39,8 +40,9 @@ WEBSITE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 def receiving_may_add_suppliers(organization_id):
     """Whether this agency lets users who receive stock add a supplier (CAT-8 [P]).
 
-    The agency's Inventory settings (IAZ-2 inventory settings) do not exist yet; until the issue
-    that adds them stores this choice, the answer is no, so only catalog managers add suppliers.
+    The agency's Inventory settings (IAZ-2 inventory settings) do not exist yet. Issue #587
+    (receiving) owns this setting and the receiving page that calls ``create_supplier`` with a
+    receiving location; until then the answer is no, so only catalog managers add suppliers.
     """
     del organization_id
     return False
@@ -268,5 +270,204 @@ def set_supplier_active(*, supplier_id, revision, active, **context):
         context,
         "SUPPLIER_SET_ACTIVE",
         {"supplier_id": supplier_id, "revision": revision, "active": active},
+        build,
+    )
+
+
+# An item's suppliers (CAT-8). Each link names a catalog item or one of its variants, an active
+# supplier and the supplier's item code. These are catalog changes: they need the catalog grant,
+# are audited against the CATALOG_ITEM target and appear in the item's history. Quoted prices
+# are not part of the link (issue #586 adds them behind the financial grants).
+ITEM_CODE_LIMIT = 100
+
+
+def _item_code(value):
+    if value is None:
+        value = ""
+    if not isinstance(value, str) or len(value) > ITEM_CODE_LIMIT:
+        raise CommandRefused("INVALID_SUPPLIER_ITEM_CODE")
+    value = value.strip()
+    if CONTROL.search(value) or "\n" in value:
+        raise CommandRefused("INVALID_SUPPLIER_ITEM_CODE")
+    return value
+
+
+def supplier_item_snapshot(row):
+    return {
+        "supplier_item_id": str(row.pk),
+        "supplier_id": str(row.supplier_id),
+        "supplier_name": row.supplier.name,
+        "variant_id": str(row.variant_id) if row.variant_id else None,
+        "supplier_item_code": row.supplier_item_code,
+        "active": row.active,
+        "revision": row.revision,
+    }
+
+
+def _locked_supplier_item(org_id, item_id, supplier_item_id):
+    row = (
+        CatalogSupplierItem.objects.select_for_update()
+        .select_related("supplier", "variant")
+        .filter(organization_id=org_id, item_id=item_id, pk=supplier_item_id)
+        .first()
+    )
+    if row is None:
+        raise CommandRefused("SUPPLIER_ITEM_NOT_FOUND")
+    return row
+
+
+def add_supplier_item(*, item_id, supplier_id, supplier_item_code="", variant_id=None, **context):
+    canonical_id(item_id)
+    canonical_id(supplier_id)
+    if variant_id is not None:
+        canonical_id(variant_id)
+    org_id = context["organization_id"]
+    link_id = new_id()
+
+    def build(actor):
+        _require_catalog(actor, context)
+        code = _item_code(supplier_item_code)
+
+        def apply(receipt, current):
+            catalog._lock_agency(org_id)
+            item = catalog._locked_item(org_id, item_id)
+            variant = catalog._locked_variant(org_id, item_id, variant_id) if variant_id else None
+            supplier = Supplier.objects.filter(organization_id=org_id, pk=supplier_id).first()
+            if supplier is None:
+                raise CommandRefused("SUPPLIER_NOT_FOUND")
+            if not supplier.active:
+                raise CommandRefused("SUPPLIER_INACTIVE")
+            key = str(variant.pk) if variant else ""
+            if CatalogSupplierItem.objects.filter(
+                organization_id=org_id, supplier=supplier, item=item, variant_key=key
+            ).exists():
+                raise CommandRefused("SUPPLIER_ITEM_EXISTS")
+            row = CatalogSupplierItem.objects.create(
+                id=link_id,
+                organization_id=org_id,
+                item=item,
+                variant=variant,
+                variant_key=key,
+                supplier=supplier,
+                supplier_item_code=code,
+            )
+            catalog._write_event(
+                receipt,
+                current,
+                item,
+                "SOURCE_ADDED",
+                supplier_item_snapshot(row),
+                variant=variant,
+                supplier_item=row,
+            )
+
+        return catalog._plan(
+            item_id, apply, {"supplier_item_added": True}, supplier_item_id=link_id
+        )
+
+    return _run(
+        context,
+        "CATALOG_SOURCE_ADD",
+        {
+            "item_id": item_id,
+            "supplier_id": supplier_id,
+            "variant_id": variant_id,
+            "supplier_item_code": supplier_item_code,
+        },
+        build,
+    )
+
+
+def update_supplier_item(*, item_id, supplier_item_id, revision, supplier_item_code, **context):
+    canonical_id(item_id)
+    canonical_id(supplier_item_id)
+    org_id = context["organization_id"]
+
+    def build(actor):
+        _require_catalog(actor, context)
+        code = _item_code(supplier_item_code)
+        expected = _revision(revision)
+
+        def apply(receipt, current):
+            catalog._lock_agency(org_id)
+            item = catalog._locked_item(org_id, item_id)
+            row = _locked_supplier_item(org_id, item_id, supplier_item_id)
+            if row.revision != expected:
+                raise CommandRefused("STALE_REVISION")
+            if row.supplier_item_code == code:
+                raise CommandRefused("NO_CHANGE")
+            row.supplier_item_code = code
+            row.revision += 1
+            row.save(update_fields=["supplier_item_code", "revision"])
+            catalog._write_event(
+                receipt,
+                current,
+                item,
+                "SOURCE_UPDATED",
+                supplier_item_snapshot(row),
+                variant=row.variant,
+                supplier_item=row,
+            )
+
+        return catalog._plan(item_id, apply, {"supplier_item_updated": True})
+
+    return _run(
+        context,
+        "CATALOG_SOURCE_UPDATE",
+        {
+            "item_id": item_id,
+            "supplier_item_id": supplier_item_id,
+            "revision": revision,
+            "supplier_item_code": supplier_item_code,
+        },
+        build,
+    )
+
+
+def set_supplier_item_active(*, item_id, supplier_item_id, revision, active, **context):
+    canonical_id(item_id)
+    canonical_id(supplier_item_id)
+    org_id = context["organization_id"]
+
+    def build(actor):
+        _require_catalog(actor, context)
+        expected = _revision(revision)
+        if not isinstance(active, bool):
+            raise CommandRefused("INVALID_ACTIVE_STATE")
+
+        def apply(receipt, current):
+            catalog._lock_agency(org_id)
+            item = catalog._locked_item(org_id, item_id)
+            row = _locked_supplier_item(org_id, item_id, supplier_item_id)
+            if row.revision != expected:
+                raise CommandRefused("STALE_REVISION")
+            if row.active == active:
+                raise CommandRefused("NO_CHANGE")
+            if active and not row.supplier.active:
+                raise CommandRefused("SUPPLIER_INACTIVE")
+            row.active = active
+            row.revision += 1
+            row.save(update_fields=["active", "revision"])
+            catalog._write_event(
+                receipt,
+                current,
+                item,
+                "SOURCE_REACTIVATED" if active else "SOURCE_DEACTIVATED",
+                supplier_item_snapshot(row),
+                variant=row.variant,
+                supplier_item=row,
+            )
+
+        return catalog._plan(item_id, apply, {"active": active})
+
+    return _run(
+        context,
+        "CATALOG_SOURCE_SET_ACTIVE",
+        {
+            "item_id": item_id,
+            "supplier_item_id": supplier_item_id,
+            "revision": revision,
+            "active": active,
+        },
         build,
     )

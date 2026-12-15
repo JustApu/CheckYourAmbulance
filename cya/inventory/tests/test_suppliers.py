@@ -1,5 +1,6 @@
-"""Shared supplier directory (SPEC 10.6 CAT-8; issue #582)."""
+"""Shared supplier directory and an item's suppliers (SPEC 10.6 CAT-8; issue #582)."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,9 +13,10 @@ from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
 from cya.inventory import suppliers
+from cya.inventory.catalog_views import catalog_item as catalog_item_page
 from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
-from cya.inventory.models import Supplier, SupplierEvent
+from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, SupplierEvent
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
@@ -294,4 +296,148 @@ class SupplierPageTests(CatalogCase):
                 self.admin,
                 path=f"/inventory/suppliers/{foreign.pk}/",
                 supplier_id=str(foreign.pk),
+            )
+
+
+class SupplierItemTests(CatalogCase):
+    """An item's suppliers: the non-price catalog_supplier_item link (CAT-8)."""
+
+    def supplier(self, name="Synthetic Medical Supply", active=True):
+        supplier_id = self.invoke(suppliers.create_supplier, values={**ACME, "name": name}).body[
+            "supplier_id"
+        ]
+        if not active:
+            self.invoke(
+                suppliers.set_supplier_active, supplier_id=supplier_id, revision=1, active=False
+            )
+        return supplier_id
+
+    def link(self, item_id, supplier_id, actor=None, **kwargs):
+        return self.invoke(
+            suppliers.add_supplier_item, actor, item_id=item_id, supplier_id=supplier_id, **kwargs
+        ).body["supplier_item_id"]
+
+    def test_item_suppliers_keep_history_and_are_never_deleted(self):
+        item_id = self.create_item()
+        medium = self.add_variant(item_id, "GLV-1-M", {"Size": "M"})
+        supplier_id = self.supplier()
+        link_id = self.link(item_id, supplier_id, supplier_item_code="SMS-100")
+        variant_link = self.link(item_id, supplier_id, variant_id=medium, supplier_item_code="M")
+        self.invoke(
+            suppliers.update_supplier_item,
+            item_id=item_id,
+            supplier_item_id=link_id,
+            revision=1,
+            supplier_item_code="SMS-101",
+        )
+        self.invoke(
+            suppliers.set_supplier_item_active,
+            item_id=item_id,
+            supplier_item_id=link_id,
+            revision=2,
+            active=False,
+        )
+
+        row = CatalogSupplierItem.objects.get(pk=link_id)
+        self.assertEqual((row.supplier_item_code, row.active, row.revision), ("SMS-101", False, 3))
+        self.assertEqual(CatalogSupplierItem.objects.get(pk=variant_link).variant_key, medium)
+        events = list(
+            CatalogEvent.objects.filter(item_id=item_id, supplier_item__isnull=False).order_by(
+                "sequence"
+            )
+        )
+        self.assertEqual(
+            [event.event_type for event in events],
+            ["SOURCE_ADDED", "SOURCE_ADDED", "SOURCE_UPDATED", "SOURCE_DEACTIVATED"],
+        )
+        self.assertEqual(str(events[1].variant_id), medium)
+        self.assertEqual(events[2].snapshot["supplier_item_code"], "SMS-101")
+        self.assertNotIn("price", json.dumps(events[0].snapshot))
+        audit = AuditEvent.objects.get(command=events[0].command, outcome="SUCCEEDED")
+        self.assertEqual((audit.target_type, str(audit.target_id)), ("CATALOG_ITEM", item_id))
+
+        with connection.cursor() as cursor, self.assertRaises(DatabaseError):
+            cursor.execute("DELETE FROM catalog_supplier_item WHERE id=%s", [link_id])
+        other = self.supplier(name="Other supplier")
+        with self.assertRaises(DatabaseError):
+            CatalogSupplierItem.objects.filter(pk=link_id).update(supplier_id=other)
+        self.assertEqual(str(CatalogSupplierItem.objects.get(pk=link_id).supplier_id), supplier_id)
+
+    def test_links_are_unique_and_need_an_active_supplier_and_the_items_own_variant(self):
+        item_id = self.create_item()
+        other_item = self.create_item(internal_id="MSK-1", name="Synthetic mask")
+        foreign_variant = self.add_variant(other_item, "MSK-1-S", {"Size": "S"})
+        supplier_id = self.supplier()
+        self.link(item_id, supplier_id)
+        self.assertEqual(
+            self.refusal(suppliers.add_supplier_item, item_id=item_id, supplier_id=supplier_id),
+            "SUPPLIER_ITEM_EXISTS",
+        )
+        self.assertEqual(
+            self.refusal(
+                suppliers.add_supplier_item,
+                item_id=item_id,
+                supplier_id=self.supplier(name="Closed supplier", active=False),
+            ),
+            "SUPPLIER_INACTIVE",
+        )
+        self.assertEqual(
+            self.refusal(
+                suppliers.add_supplier_item,
+                item_id=item_id,
+                supplier_id=supplier_id,
+                variant_id=foreign_variant,
+            ),
+            "CATALOG_VARIANT_NOT_FOUND",
+        )
+        self.assertEqual(
+            self.refusal(
+                suppliers.add_supplier_item,
+                item_id=item_id,
+                supplier_id=self.supplier(name="Long code"),
+                supplier_item_code="x" * 101,
+            ),
+            "INVALID_SUPPLIER_ITEM_CODE",
+        )
+        with self.assertRaises(DatabaseError):
+            CatalogSupplierItem.objects.create(
+                organization_id=self.org.pk,
+                item_id=item_id,
+                variant_id=foreign_variant,
+                variant_key=foreign_variant,
+                supplier_id=supplier_id,
+            )
+
+    def test_item_suppliers_need_the_catalog_grant(self):
+        item_id = self.create_item()
+        supplier_id = self.supplier()
+        with self.assertRaises(CommandDenied):
+            self.link(item_id, supplier_id, actor=self.supervisor)
+        self.assertFalse(CatalogSupplierItem.objects.exists())
+
+    def test_item_and_supplier_pages_show_the_link(self):
+        item_id = self.create_item()
+        supplier_id = self.supplier()
+        path = f"/inventory/catalog/{item_id}/"
+        request = RequestFactory().post(
+            path,
+            {
+                "operation_id": str(uuid4()),
+                "action": "add_supplier_item",
+                "supplier_id": supplier_id,
+                "supplier_item_code": "SMS-100",
+            },
+        )
+        request.cya_user = self.admin
+        with test_agency_modules({INVENTORY}):
+            self.assertEqual(catalog_item_page(request, item_id=item_id).status_code, 302)
+            request = RequestFactory().get(path)
+            request.cya_user = self.admin
+            page = catalog_item_page(request, item_id=item_id)
+            self.assertContains(page, "supplier item code SMS-100")
+            self.assertContains(page, "Supplier added to the item")
+            request = RequestFactory().get(f"/inventory/suppliers/{supplier_id}/")
+            request.cya_user = self.admin
+            self.assertContains(
+                supplier_detail(request, supplier_id=supplier_id), "Synthetic exam glove"
             )

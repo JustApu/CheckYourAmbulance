@@ -13,7 +13,7 @@
 <section aria-labelledby="suppliers-heading">
   <h2 id="suppliers-heading">Suppliers</h2>
   {% if suppliers %}
-  <table>
+  <table aria-labelledby="suppliers-heading">
     <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Contact person</th><th scope="col">Phone</th><th scope="col">Status</th></tr></thead>
     <tbody>
     {% for supplier in suppliers %}

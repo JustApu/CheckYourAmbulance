@@ -292,8 +292,9 @@ class InventoryAuditCleanup:
             try:
                 for table in (
                     "supplier_event",
-                    "supplier",
                     "catalog_event",
+                    "catalog_supplier_item",
+                    "supplier",
                     "catalog_barcode",
                     "catalog_variant",
                     "catalog_item",

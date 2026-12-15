@@ -19,7 +19,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import suppliers
 from cya.inventory.catalog_views import _allowed, _context, _operation_id, _run, _Unavailable
-from cya.inventory.models import Supplier, SupplierEvent
+from cya.inventory.models import CatalogSupplierItem, Supplier, SupplierEvent
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -209,6 +209,11 @@ def supplier_detail(request, supplier_id):
             .select_related("actor_user")
             .order_by("-sequence")[:HISTORY_SIZE]
         )
+        items = list(
+            CatalogSupplierItem.objects.filter(organization_id=user.organization_id, supplier=row)
+            .select_related("item", "variant")
+            .order_by("-active", "item__name", "variant_key", "id")
+        )
     except DatabaseError:
         logger.error("supplier history unavailable")
         return _unavailable(request)
@@ -221,6 +226,7 @@ def supplier_detail(request, supplier_id):
             "title": row.name,
             "supplier": row,
             "events": events,
+            "items": items,
             "error": error,
             "operation_id": str(uuid.uuid4()),
         },

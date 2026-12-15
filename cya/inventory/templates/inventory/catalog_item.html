@@ -116,13 +116,45 @@
     <button type="submit" class="button">Add barcode</button>
   </form>
 </section>
+<section aria-labelledby="item-suppliers-heading">
+  <h2 id="item-suppliers-heading">Suppliers</h2>
+  {% if supplier_items %}
+  <ul>
+  {% for link in supplier_items %}
+    <li>{{ link.supplier.name }}{% if link.variant %}, variant {{ link.variant.internal_id }}{% endif %}{% if link.supplier_item_code %}, supplier item code {{ link.supplier_item_code }}{% endif %}{% if not link.active %} (not used){% endif %}
+      <form method="post" class="inline-form">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update_supplier_item"><input type="hidden" name="supplier_item_id" value="{{ link.pk }}"><input type="hidden" name="revision" value="{{ link.revision }}">
+        <label for="supplier-item-code-{{ link.pk }}">Supplier item code for {{ link.supplier.name }}</label><input id="supplier-item-code-{{ link.pk }}" name="supplier_item_code" maxlength="100" value="{{ link.supplier_item_code }}">
+        <button type="submit" class="button">Save code</button>
+      </form>
+      <form method="post" class="inline-form">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_supplier_item_active"><input type="hidden" name="supplier_item_id" value="{{ link.pk }}"><input type="hidden" name="revision" value="{{ link.revision }}"><input type="hidden" name="active" value="{% if link.active %}0{% else %}1{% endif %}">
+        <button type="submit" class="button">{% if link.active %}Stop using {{ link.supplier.name }}{% else %}Use {{ link.supplier.name }} again{% endif %}</button>
+      </form></li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p>No supplier is listed for this item.</p>
+  {% endif %}
+  {% if supplier_choices %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_supplier_item">
+    <p><label for="new-supplier-item">Supplier</label><select id="new-supplier-item" name="supplier_id" required>{% for supplier in supplier_choices %}<option value="{{ supplier.pk }}">{{ supplier.name }}</option>{% endfor %}</select></p>
+    {% if variants %}<p><label for="new-supplier-item-variant">For</label><select id="new-supplier-item-variant" name="variant_id"><option value="">The item</option>{% for variant in variants %}<option value="{{ variant.pk }}">Variant {{ variant.internal_id }}</option>{% endfor %}</select></p>{% endif %}
+    <p><label for="new-supplier-item-code">Supplier item code (optional)</label><input id="new-supplier-item-code" name="supplier_item_code" maxlength="100"></p>
+    <button type="submit" class="button">Add supplier</button>
+  </form>
+  {% else %}
+  <p><a href="{% url 'inventory-suppliers' %}">Add a supplier</a> to list it here.</p>
+  {% endif %}
+</section>
 <section aria-labelledby="item-history-heading">
   <h2 id="item-history-heading">History</h2>
   {% if events %}
   <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the complete record as it was saved.</p>
   <ol>
   {% for event in events %}
-    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}{% if event.variant %} ({{ event.variant.internal_id }}){% endif %}{% if event.barcode %} ({{ event.barcode.code }}){% endif %}, by {{ event.actor_user.display_name }}
+    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}{% if event.variant %} ({{ event.variant.internal_id }}){% endif %}{% if event.barcode %} ({{ event.barcode.code }}){% endif %}{% if event.supplier_item %} ({{ event.supplier_item.supplier.name }}){% endif %}, by {{ event.actor_user.display_name }}
       <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>

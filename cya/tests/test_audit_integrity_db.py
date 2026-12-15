@@ -346,6 +346,7 @@ class AuditIntegrityTests(TestCase):
             "catalog_variant",  # issue #580: item variants (SPEC 10.6 CAT-2)
             "catalog_barcode",  # issue #580: barcodes, retired never edited (SPEC 10.6 CAT-1, CAT-9)
             "supplier",  # issue #582: shared supplier directory, never deleted (SPEC 10.6 CAT-8)
+            "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {

@@ -1,4 +1,4 @@
-"""Shared supplier directory and its history (SPEC 10.6 CAT-8, issue #582)."""
+"""Shared supplier directory, an item's suppliers and their history (SPEC 10.6 CAT-8, issue #582)."""
 
 import django.db.models.deletion
 from django.db import migrations, models
@@ -14,6 +14,29 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.CreateModel(
+            name="CatalogSupplierItem",
+            fields=[
+                (
+                    "id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin",
+                        default=cya.accounts.fields.new_id,
+                        editable=False,
+                        max_length=36,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                ("variant_key", models.CharField(blank=True, default="", max_length=36)),
+                ("supplier_item_code", models.CharField(blank=True, default="", max_length=100)),
+                ("active", models.BooleanField(default=True)),
+                ("revision", models.PositiveIntegerField(default=1)),
+            ],
+            options={
+                "db_table": "catalog_supplier_item",
+            },
+        ),
         migrations.CreateModel(
             name="Supplier",
             fields=[
@@ -40,14 +63,6 @@ class Migration(migrations.Migration):
                 ("notes", models.TextField(blank=True, default="")),
                 ("active", models.BooleanField(default=True)),
                 ("revision", models.PositiveIntegerField(default=1)),
-                (
-                    "organization",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name="+",
-                        to="cya_accounts.organization",
-                    ),
-                ),
             ],
             options={
                 "db_table": "supplier",
@@ -73,42 +88,133 @@ class Migration(migrations.Migration):
                 ("event_type", models.CharField(max_length=12)),
                 ("snapshot", models.JSONField()),
                 ("recorded_at", models.DateTimeField()),
-                (
-                    "actor_user",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name="+",
-                        to="cya_accounts.user",
-                    ),
-                ),
-                (
-                    "command",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name="+",
-                        to="cya_core.commandreceipt",
-                    ),
-                ),
-                (
-                    "organization",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name="+",
-                        to="cya_accounts.organization",
-                    ),
-                ),
-                (
-                    "supplier",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name="events",
-                        to="cya_inventory.supplier",
-                    ),
-                ),
             ],
             options={
                 "db_table": "supplier_event",
             },
+        ),
+        migrations.RemoveConstraint(
+            model_name="catalogevent",
+            name="catalog_evt_type",
+        ),
+        migrations.AddField(
+            model_name="catalogsupplieritem",
+            name="item",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="supplier_items",
+                to="cya_inventory.catalogitem",
+            ),
+        ),
+        migrations.AddField(
+            model_name="catalogsupplieritem",
+            name="organization",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="cya_accounts.organization",
+            ),
+        ),
+        migrations.AddField(
+            model_name="catalogsupplieritem",
+            name="variant",
+            field=models.ForeignKey(
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="supplier_items",
+                to="cya_inventory.catalogvariant",
+            ),
+        ),
+        migrations.AddField(
+            model_name="catalogevent",
+            name="supplier_item",
+            field=models.ForeignKey(
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="events",
+                to="cya_inventory.catalogsupplieritem",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="catalogevent",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    (
+                        "event_type__in",
+                        (
+                            "ITEM_CREATED",
+                            "ITEM_UPDATED",
+                            "ITEM_DEACTIVATED",
+                            "ITEM_REACTIVATED",
+                            "VARIANT_CREATED",
+                            "VARIANT_UPDATED",
+                            "VARIANT_DEACTIVATED",
+                            "VARIANT_REACTIVATED",
+                            "BARCODE_ADDED",
+                            "BARCODE_RETIRED",
+                            "SOURCE_ADDED",
+                            "SOURCE_UPDATED",
+                            "SOURCE_DEACTIVATED",
+                            "SOURCE_REACTIVATED",
+                        ),
+                    )
+                ),
+                name="catalog_evt_type",
+            ),
+        ),
+        migrations.AddField(
+            model_name="supplier",
+            name="organization",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="cya_accounts.organization",
+            ),
+        ),
+        migrations.AddField(
+            model_name="catalogsupplieritem",
+            name="supplier",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="catalog_items",
+                to="cya_inventory.supplier",
+            ),
+        ),
+        migrations.AddField(
+            model_name="supplierevent",
+            name="actor_user",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="cya_accounts.user",
+            ),
+        ),
+        migrations.AddField(
+            model_name="supplierevent",
+            name="command",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="cya_core.commandreceipt",
+            ),
+        ),
+        migrations.AddField(
+            model_name="supplierevent",
+            name="organization",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="cya_accounts.organization",
+            ),
+        ),
+        migrations.AddField(
+            model_name="supplierevent",
+            name="supplier",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="events",
+                to="cya_inventory.supplier",
+            ),
         ),
         migrations.AddConstraint(
             model_name="supplier",
@@ -132,6 +238,24 @@ class Migration(migrations.Migration):
             model_name="supplier",
             constraint=models.CheckConstraint(
                 condition=models.Q(("revision__gte", 1)), name="supplier_revision"
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="catalogsupplieritem",
+            constraint=models.UniqueConstraint(
+                fields=("organization", "id"), name="catalog_source_org_id"
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="catalogsupplieritem",
+            constraint=models.UniqueConstraint(
+                fields=("supplier", "item", "variant_key"), name="catalog_source_once"
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="catalogsupplieritem",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("revision__gte", 1)), name="catalog_source_revision"
             ),
         ),
         migrations.AddConstraint(
