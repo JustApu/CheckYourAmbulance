@@ -208,7 +208,14 @@ CATALOG_EVENT_TYPES = (
     "SOURCE_UPDATED",
     "SOURCE_DEACTIVATED",
     "SOURCE_REACTIVATED",
+    # Packaging units (CAT-6, CAT-7, issue #581): the unit_conversion rows.
+    "UNIT_ADDED",
+    "UNIT_RETIRED",
 )
+UNIT_CONVERSION_STATES = ("ACTIVE", "RETIRED")
+# The largest number of base units one packaging unit may hold (a synthetic case of 1,000 boxes
+# of 1,000 each is the largest expected); the base unit is the smallest unit counted.
+MAX_BASE_QUANTITY = 1000000
 
 
 class CatalogItem(models.Model):
@@ -333,9 +340,16 @@ class CatalogBarcode(models.Model):
     variant = models.ForeignKey(
         CatalogVariant, null=True, on_delete=models.PROTECT, related_name="barcodes"
     )
-    code = models.CharField(max_length=128)
-    active_code = models.CharField(max_length=128, null=True)  # noqa: DJ001 (unique while active)
+    # Codes are printable ASCII and case-sensitive (QR, Code 128), so they compare as bytes.
+    code = models.CharField(max_length=128, db_collation="ascii_bin")
+    active_code = models.CharField(  # noqa: DJ001 (unique while active)
+        max_length=128, null=True, db_collation="ascii_bin"
+    )
     state = models.CharField(max_length=8, default="ACTIVE")
+    # The packaging unit this code identifies (CAT-6, CAT-9); null for the base unit.
+    unit_conversion = models.ForeignKey(
+        "UnitConversion", null=True, on_delete=models.PROTECT, related_name="barcodes"
+    )
 
     class Meta:
         db_table = "catalog_barcode"
@@ -374,6 +388,9 @@ class CatalogEvent(models.Model):
     )
     supplier_item = models.ForeignKey(
         "CatalogSupplierItem", null=True, on_delete=models.PROTECT, related_name="events"
+    )
+    unit_conversion = models.ForeignKey(
+        "UnitConversion", null=True, on_delete=models.PROTECT, related_name="events"
     )
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
@@ -509,3 +526,58 @@ class CatalogSupplierItem(models.Model):
 
     def __str__(self):
         return f"CatalogSupplierItem {self.supplier_item_code or '-'} ({self.pk})"
+
+
+class UnitConversion(models.Model):
+    """A packaging unit of an item or one variant with its fixed conversion (CAT-6, CAT-7).
+
+    ``base_quantity`` base units make one ``unit``. A conversion is never edited: it is retired
+    and a new one added, which applies only to later transactions, so a posted line keeps the
+    quantity, unit and conversion entered (LED-2). ``base_unit`` records the item's base unit
+    when the conversion was added. A variant uses its own packaging units and, for a unit name it
+    does not define, its item's (CAT-2). ``unit_key`` is the normalized unit name;
+    ``active_unit_key`` repeats it while active and is null once retired, so one active unit of a
+    name exists per item or variant (``variant_key`` is the variant id or empty).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="unit_conversions")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="unit_conversions"
+    )
+    variant_key = models.CharField(max_length=36, default="", blank=True)
+    unit = models.CharField(max_length=40)
+    unit_key = models.CharField(max_length=120, db_collation="utf8mb4_bin")
+    active_unit_key = models.CharField(  # noqa: DJ001 (unique while active)
+        max_length=120, null=True, db_collation="utf8mb4_bin"
+    )
+    base_quantity = models.PositiveIntegerField()
+    base_unit = models.CharField(max_length=40)
+    state = models.CharField(max_length=8, default="ACTIVE")
+
+    class Meta:
+        db_table = "unit_conversion"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="unit_conversion_org_id"),
+            models.UniqueConstraint(
+                fields=["item", "variant_key", "active_unit_key"], name="unit_conversion_active"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(state="ACTIVE", active_unit_key=models.F("unit_key"))
+                    | models.Q(state="RETIRED", active_unit_key__isnull=True)
+                ),
+                name="unit_conversion_state",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(base_quantity__gte=1, base_quantity__lte=MAX_BASE_QUANTITY),
+                name="unit_conversion_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit__regex=r"\S"), name="unit_conversion_unit"
+            ),
+        ]
+
+    def __str__(self):
+        return f"UnitConversion {self.unit} = {self.base_quantity} {self.base_unit} ({self.pk})"

@@ -94,12 +94,40 @@
     </form>
   </details>
 </section>
+<section aria-labelledby="item-units-heading">
+  <h2 id="item-units-heading">Packaging units</h2>
+  <p>Every quantity is held in the base unit, {{ item.base_unit }}. A packaging unit is a fixed number of base units. A unit in use is never changed: retire it and add a new one, which applies only to later transactions. A variant uses its own packaging units and, for a name it does not define, the item's.</p>
+  {% if unit_conversions %}
+  <table aria-labelledby="item-units-heading">
+    <thead><tr><th scope="col">Unit</th><th scope="col">Base units in one</th><th scope="col">For</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    {% for unit in unit_conversions %}
+      <tr><td>{{ unit.unit }}</td><td>{{ unit.base_quantity }} {{ unit.base_unit }}</td><td>{% if unit.variant %}Variant {{ unit.variant.internal_id }}{% else %}The item{% if variants %} and its variants{% endif %}{% endif %}</td>
+        <td>{% if unit.state == "RETIRED" %}Retired{% else %}Active
+          <form method="post" class="inline-form">
+            {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="retire_unit"><input type="hidden" name="unit_conversion_id" value="{{ unit.pk }}">
+            <button type="submit" class="button">Retire {{ unit.unit }}{% if unit.variant %} of variant {{ unit.variant.internal_id }}{% endif %} and its barcodes</button>
+          </form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No packaging unit is defined. Packaging units are optional.</p>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_unit">
+    <p><label for="new-unit">Packaging unit</label><input id="new-unit" name="unit" maxlength="40" required></p>
+    <p><label for="new-unit-quantity">Number of {{ item.base_unit }} in one</label><input id="new-unit-quantity" name="base_quantity" inputmode="numeric" pattern="[0-9]*" maxlength="7" required></p>
+    {% if variants %}<p><label for="new-unit-variant">For</label><select id="new-unit-variant" name="variant_id"><option value="">The item and its variants</option>{% for variant in variants %}<option value="{{ variant.pk }}">Variant {{ variant.internal_id }} only</option>{% endfor %}</select></p>{% endif %}
+    <button type="submit" class="button">Add packaging unit</button>
+  </form>
+</section>
 <section aria-labelledby="item-barcodes-heading">
   <h2 id="item-barcodes-heading">Barcodes</h2>
   {% if barcodes %}
   <ul>
   {% for barcode in barcodes %}
-    <li>{{ barcode.code }}{% if barcode.variant %}, variant {{ barcode.variant.internal_id }}{% endif %}{% if barcode.state == "RETIRED" %} (retired){% else %}
+    <li>{{ barcode.code }}{% if barcode.variant %}, variant {{ barcode.variant.internal_id }}{% endif %}{% if barcode.unit_conversion %}, one {{ barcode.unit_conversion.unit }} of {{ barcode.unit_conversion.base_quantity }} {{ barcode.unit_conversion.base_unit }}{% endif %}{% if barcode.state == "RETIRED" %} (retired){% else %}
       <form method="post" class="inline-form">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="retire_barcode"><input type="hidden" name="barcode_id" value="{{ barcode.pk }}">
         <button type="submit" class="button">Retire barcode {{ barcode.code }}</button>
@@ -113,6 +141,7 @@
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_barcode">
     <p><label for="new-barcode">Barcode</label><input id="new-barcode" name="code" maxlength="128" required></p>
     {% if variants %}<p><label for="new-barcode-variant">Assign to</label><select id="new-barcode-variant" name="variant_id"><option value="">The item</option>{% for variant in variants %}<option value="{{ variant.pk }}">Variant {{ variant.internal_id }}</option>{% endfor %}</select></p>{% endif %}
+    {% if active_units %}<p><label for="new-barcode-unit">Identifies</label><select id="new-barcode-unit" name="unit_conversion_id"><option value="">One {{ item.base_unit }}</option>{% for unit in active_units %}<option value="{{ unit.pk }}">One {{ unit.unit }} ({{ unit.base_quantity }} {{ unit.base_unit }}){% if unit.variant %}, variant {{ unit.variant.internal_id }}{% endif %}</option>{% endfor %}</select></p>{% endif %}
     <button type="submit" class="button">Add barcode</button>
   </form>
 </section>
@@ -154,7 +183,7 @@
   <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the complete record as it was saved.</p>
   <ol>
   {% for event in events %}
-    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}{% if event.variant %} ({{ event.variant.internal_id }}){% endif %}{% if event.barcode %} ({{ event.barcode.code }}){% endif %}{% if event.supplier_item %} ({{ event.supplier_item.supplier.name }}){% endif %}, by {{ event.actor_user.display_name }}
+    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}{% if event.variant %} ({{ event.variant.internal_id }}){% endif %}{% if event.barcode %} ({{ event.barcode.code }}){% endif %}{% if event.supplier_item %} ({{ event.supplier_item.supplier.name }}){% endif %}{% if event.unit_conversion %} ({{ event.unit_conversion.unit }}){% endif %}, by {{ event.actor_user.display_name }}
       <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>

@@ -296,6 +296,7 @@ class InventoryAuditCleanup:
                     "catalog_supplier_item",
                     "supplier",
                     "catalog_barcode",
+                    "unit_conversion",
                     "catalog_variant",
                     "catalog_item",
                     "inventory_grant",
