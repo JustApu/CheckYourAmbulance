@@ -6,6 +6,7 @@ from django.db import DatabaseError, connection
 
 from cya.checklists.tests.support import ChecklistCase
 from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.models import AuditEvent
 from cya.inventory.commands import (
     create_location,
     move_location,
@@ -13,7 +14,6 @@ from cya.inventory.commands import (
     restore_location,
     retire_location,
 )
-from cya.core.models import AuditEvent
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.routing.modules import INVENTORY, test_agency_modules
 
