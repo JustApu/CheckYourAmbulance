@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     "cya.seals",
     "cya.paper",
     "cya.inspections",
+    "cya.inventory.apps.InventoryConfig",
     "cya.shell",
     "cya.contact",
 ]

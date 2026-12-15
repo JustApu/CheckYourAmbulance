@@ -1,0 +1,151 @@
+"""Storage hierarchy commands: authorization, validation, cycle and historical state."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+from django.db import DatabaseError, connection
+
+from cya.checklists.tests.support import ChecklistCase
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.inventory.commands import (
+    create_location,
+    move_location,
+    rename_location,
+    restore_location,
+    retire_location,
+)
+from cya.inventory.models import StorageLocation, StorageLocationEvent
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+
+class StorageLocationCommandTests(ChecklistCase):
+    def invoke(self, command, **kwargs):
+        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+            return command(**kwargs)
+
+    def create(self, name, parent_id=None, actor=None, **extra):
+        return self.invoke(
+            create_location,
+            name=name,
+            parent_id=parent_id,
+            **{**self.context(actor or self.admin), **extra},
+        )
+
+    def test_nested_locations_keep_stable_identity_and_each_change_in_history(self):
+        station = self.create("Station 2").body["location_id"]
+        cabinet = self.create("Cabinet B", station).body["location_id"]
+        self.invoke(
+            rename_location, location_id=cabinet, name="Cabinet C", **self.context(self.admin)
+        )
+        self.invoke(
+            move_location, location_id=cabinet, parent_id=None, **self.context(self.admin)
+        )
+        self.invoke(retire_location, location_id=cabinet, **self.context(self.admin))
+        self.invoke(restore_location, location_id=cabinet, **self.context(self.admin))
+
+        row = StorageLocation.objects.get(pk=cabinet)
+        events = list(StorageLocationEvent.objects.filter(location_id=cabinet).order_by("sequence"))
+        self.assertEqual(row.name, "Cabinet C")
+        self.assertIsNone(row.parent_id)
+        self.assertEqual(
+            [event.event_type for event in events],
+            ["CREATED", "RENAMED", "MOVED", "RETIRED", "RESTORED"],
+        )
+        self.assertEqual(events[0].parent_id_at_time, station)
+        self.assertEqual(events[1].name, "Cabinet C")
+        self.assertEqual(events[2].parent_id_at_time, None)
+        self.assertEqual([event.sequence for event in events], [1, 2, 3, 4, 5])
+        self.assertEqual(events[0].actor_user_id, str(self.admin.pk))
+        self.assertEqual(events[0].command.command_type, "STORAGE_LOCATION_CREATE")
+        self.assertEqual(events[0].recorded_at, events[0].command.recorded_at)
+
+    def test_hierarchy_can_have_arbitrary_depth(self):
+        ids = []
+        parent_id = None
+        for name in ("Station", "Room", "Cabinet", "Shelf", "Bin"):
+            parent_id = self.create(name, parent_id).body["location_id"]
+            ids.append(parent_id)
+        current = StorageLocation.objects.get(pk=ids[-1])
+        depth = 0
+        while current.parent_id:
+            depth += 1
+            current = current.parent
+        self.assertEqual(depth, 4)
+
+    def test_moves_that_create_a_cycle_are_refused(self):
+        ancestor = self.create("A").body["location_id"]
+        child = self.create("B", ancestor).body["location_id"]
+        with self.assertRaises(CommandRefused):
+            self.invoke(
+                move_location,
+                location_id=ancestor,
+                parent_id=child,
+                **self.context(self.admin),
+            )
+        self.assertIsNone(StorageLocation.objects.get(pk=ancestor).parent_id)
+
+    def test_name_validation_and_sibling_uniqueness(self):
+        self.create("A")
+        for name in ("", "  ", "X" * 201, None):
+            with self.subTest(name=name), self.assertRaises(CommandRefused):
+                self.create(name)
+        with self.assertRaises(CommandRefused):
+            self.create("A")
+        with self.assertRaises(CommandRefused):
+            self.create("Invalid kind", kind=[])
+
+    def test_cross_organization_parent_is_not_visible(self):
+        other = type(self.org).objects.create(name="Other agency", station_zone="UTC")
+        foreign = StorageLocation.objects.create(organization=other, name="Foreign")
+        with self.assertRaises(CommandRefused):
+            self.create("Child", str(foreign.pk))
+        self.assertFalse(
+            StorageLocation.objects.filter(organization=self.org, name="Child").exists()
+        )
+
+    def test_non_administrator_cannot_manage_storage(self):
+        with self.assertRaises(CommandDenied):
+            self.create("Denied", actor=self.supervisor)
+        self.assertFalse(StorageLocation.objects.filter(organization=self.org).exists())
+
+    def test_parent_cannot_be_moved_under_itself(self):
+        location = self.create("A").body["location_id"]
+        with self.assertRaises(CommandRefused):
+            self.invoke(
+                move_location,
+                location_id=location,
+                parent_id=location,
+                **self.context(self.admin),
+            )
+
+    def test_nonempty_parent_cannot_be_retired(self):
+        parent = self.create("Station").body["location_id"]
+        self.create("Cabinet", parent)
+        with self.assertRaises(CommandRefused):
+            self.invoke(retire_location, location_id=parent, **self.context(self.admin))
+
+    def test_location_events_are_append_only_in_the_database(self):
+        location = self.create("Station").body["location_id"]
+        event = StorageLocationEvent.objects.get(location_id=location)
+        with self.assertRaises(DatabaseError):
+            StorageLocationEvent.objects.filter(pk=event.pk).update(name="Tampered")
+        with self.assertRaises(DatabaseError):
+            StorageLocationEvent.objects.filter(pk=event.pk).delete()
+        self.assertTrue(StorageLocationEvent.objects.filter(pk=event.pk).exists())
+
+    def test_concurrent_same_sibling_name_has_one_winner(self):
+        self.grant(self.supervisor, "ADMINISTRATOR")
+
+        def create(actor):
+            try:
+                return self.create("Same name", actor=actor)
+            except CommandRefused as error:
+                return error
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(create, (self.admin, self.supervisor)))
+        self.assertEqual(sum(isinstance(result, CommandRefused) for result in results), 1)
+        self.assertEqual(
+            StorageLocation.objects.filter(organization=self.org, name="Same name").count(), 1
+        )
