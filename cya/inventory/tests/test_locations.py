@@ -19,7 +19,7 @@ from cya.routing.modules import INVENTORY, test_agency_modules
 
 class StorageLocationCommandTests(ChecklistCase):
     def invoke(self, command, **kwargs):
-        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+        with test_agency_modules({INVENTORY}):
             return command(**kwargs)
 
     def create(self, name, parent_id=None, actor=None, **extra):
