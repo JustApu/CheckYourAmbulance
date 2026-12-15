@@ -21,6 +21,7 @@ from cya.inventory.access import (
     resolve_access,
 )
 from cya.inventory.access_views import _page
+from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import InventoryGrant
 from cya.routing.modules import INVENTORY, test_agency_modules
@@ -379,6 +380,35 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
                 effect="ALLOW",
                 **context,
             )
+
+    def test_actor_without_manage_access_cannot_probe_location_ids(self):
+        with test_agency_modules({INVENTORY}):
+            location_id = create_location(name="Private", **self.context(self.admin)).body[
+                "location_id"
+            ]
+            missing_location_id = str(new_id())
+            for target_location_id in (location_id, missing_location_id):
+                with (
+                    self.subTest(location_id=target_location_id),
+                    self.assertRaises(CommandDenied),
+                ):
+                    set_inventory_grant(
+                        built_in_role="CREW",
+                        permission="view_stock",
+                        location_id=target_location_id,
+                        effect="ALLOW",
+                        **self.context(self.supervisor),
+                    )
+
+            with self.assertRaises(CommandRefused) as caught:
+                set_inventory_grant(
+                    built_in_role="CREW",
+                    permission="view_stock",
+                    location_id=missing_location_id,
+                    effect="ALLOW",
+                    **self.context(self.admin),
+                )
+        self.assertEqual(caught.exception.reason_code, "LOCATION_NOT_FOUND")
 
     def test_root_only_permissions_refuse_a_location_scope(self):
         with self.assertRaises(CommandRefused):

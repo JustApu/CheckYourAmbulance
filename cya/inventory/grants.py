@@ -163,12 +163,19 @@ def set_inventory_grant(
     def prepare(actor):
         if location_id is not None and not module_is_subscribed(INVENTORY):
             raise CommandRefused("INVENTORY_NOT_SUBSCRIBED")
+        roles = current_role_ids(actor.user)
+        entries = current_entries(organization_id=organization_id, role_ids=roles | {role_id})
         try:
             path = location_path(location_id, organization_id=organization_id)
         except ValueError as error:
+            if not resolve_access(
+                role_ids=roles,
+                permission="manage_access",
+                location_path=(None,),
+                entries=entries,
+            ).allowed:
+                raise CommandDenied(actor) from None
             raise CommandRefused("LOCATION_NOT_FOUND") from error
-        roles = current_role_ids(actor.user)
-        entries = current_entries(organization_id=organization_id, role_ids=roles | {role_id})
         try:
             require_grant_change(
                 actor_role_ids=roles,
