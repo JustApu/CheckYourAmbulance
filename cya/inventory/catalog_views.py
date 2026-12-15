@@ -308,6 +308,14 @@ def catalog_list(request):
     )
 
 
+def _active(post):
+    """The requested active state: exactly "1" or "0"; anything else is a bad request."""
+    value = post.get("active")
+    if value not in {"0", "1"}:
+        raise CommandRefused("INVALID_ACTIVE_STATE")
+    return value == "1"
+
+
 def _item_command(request, user, item):
     action = request.POST.get("action", "")
     operation_id = _operation_id(request)
@@ -320,8 +328,9 @@ def _item_command(request, user, item):
             item_id=item_id, revision=_revision(post), values=values, **context
         )
     if action == "set_item_active":
+        active = _active(post)
         return lambda: catalog.set_item_active(
-            item_id=item_id, revision=_revision(post), active=post.get("active") == "1", **context
+            item_id=item_id, revision=_revision(post), active=active, **context
         )
     if action == "add_variant":
         values = _variant_form(post)
@@ -336,11 +345,12 @@ def _item_command(request, user, item):
             **context,
         )
     if action == "set_variant_active":
+        active = _active(post)
         return lambda: catalog.set_variant_active(
             item_id=item_id,
             variant_id=post.get("variant_id", ""),
             revision=_revision(post),
-            active=post.get("active") == "1",
+            active=active,
             **context,
         )
     if action == "add_barcode":

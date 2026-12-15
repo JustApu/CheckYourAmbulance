@@ -438,6 +438,32 @@ class CatalogPageTests(CatalogCase):
         with test_agency_modules({INVENTORY}):
             return view(request, **kwargs)
 
+    def test_a_missing_or_malformed_active_state_is_a_bad_request(self):
+        item_id = self.create_item()
+        variant_id = self.add_variant(item_id, "GLV-1-S", {"Size": "S"})
+        path = f"/inventory/catalog/{item_id}/"
+        for data in (
+            {"action": "set_item_active", "revision": "1"},
+            {"action": "set_item_active", "revision": "1", "active": "false"},
+            {"action": "set_variant_active", "revision": "1", "variant_id": variant_id},
+            {
+                "action": "set_variant_active",
+                "revision": "1",
+                "variant_id": variant_id,
+                "active": "",
+            },
+        ):
+            with self.subTest(data=data):
+                response = self.post(item_page, self.admin, data, path=path, item_id=item_id)
+                self.assertEqual(response.status_code, 400)
+        self.assertTrue(CatalogItem.objects.get(pk=item_id).active)
+        self.assertTrue(CatalogVariant.objects.get(pk=variant_id).active)
+        self.assertFalse(
+            AuditEvent.objects.filter(
+                action__in=["CATALOG_ITEM_SET_ACTIVE", "CATALOG_VARIANT_SET_ACTIVE"]
+            ).exists()
+        )
+
     def test_catalog_page_lists_and_searches_items(self):
         self.create_item(alternate_names=["Nitrile glove"])
         masks = self.create_item(internal_id="MSK-1", name="Synthetic mask", category="Airway")
