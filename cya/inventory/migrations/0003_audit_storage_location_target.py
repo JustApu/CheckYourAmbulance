@@ -83,9 +83,11 @@ END IF; END"""
 
 def refuse_reverse_with_storage_location_audit_targets(apps, schema_editor):
     audit_event = apps.get_model("cya_core", "AuditEvent")
-    if audit_event.objects.using(schema_editor.connection.alias).filter(
-        target_type="STORAGE_LOCATION"
-    ).exists():
+    if (
+        audit_event.objects.using(schema_editor.connection.alias)
+        .filter(target_type="STORAGE_LOCATION")
+        .exists()
+    ):
         raise RuntimeError(
             "cannot remove STORAGE_LOCATION audit target while audit events refer to it"
         )
