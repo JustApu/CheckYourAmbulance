@@ -258,6 +258,45 @@ class SelectionTests(SelectionCase):
         self.assertIn("selected=1 requested=1", out.getvalue())
 
 
+class MovedKitStreamTests(SelectionCase):
+    def test_a_moved_kit_keeps_its_seal_history_in_sequence_order(self):
+        # A kit's seal history is global across vehicles (review of #652): sealed on the vehicle
+        # with the larger id, then moved and resealed on the smaller, a vehicle-first ordering
+        # would put the newer seal before the older one.
+        first, second = sorted([self.vehicle, self.vehicle_b], key=lambda v: str(v.pk))
+        kit_id = self.sealed_kit("Moved kit", second, days_ago=10)
+        self.move(kit_id, first)
+        newer = self.synthetic_reseal(vehicle=first, kit_id=kit_id)
+        events = audit_selection._streams(str(self.org.pk), "kit_id", [kit_id])[("kit", kit_id)]
+        sequences = [event.sequence for event in events]
+        self.assertEqual(sequences, sorted(sequences))
+        self.assertEqual(events[-1].pk, newer.pk)
+        self.assertEqual(
+            {str(event.vehicle_id) for event in events}, {str(first.pk), str(second.pk)}
+        )
+        # The candidate is weighed from the newer seal, on the kit's current vehicle.
+        program = set_audit_program(
+            subject="KIT_DEFINITION",
+            kit_definition_id=self.definition,
+            mode="RANDOM",
+            period_days=30,
+            select_count=1,
+            **self.program_context(),
+        )
+        self.assertIsNotNone(program)
+        found = {
+            subject_id: (vehicle_id, weight)
+            for _s, subject_id, vehicle_id, weight, _t in audit_selection.candidates_for(
+                str(self.org.pk),
+                audit_selection.latest_programs(str(self.org.pk))[
+                    next(iter(audit_selection.latest_programs(str(self.org.pk))))
+                ],
+                self.clock.now,
+            )
+        }
+        self.assertEqual(found[kit_id], (str(first.pk), 1))
+
+
 class SelectedAuditEffectTests(SelectionCase):
     def setUp(self):
         super().setUp()

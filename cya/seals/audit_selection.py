@@ -197,15 +197,22 @@ def _eligible_vehicles(organization_id, only=None):
 def _streams(organization_id, field_name, values, **filters):
     """{stream key: [events in sequence order]} for the seal events whose field_name is in
     values. Each read covers at most STREAM_LOOKUP subjects and MAX_STREAM_ROWS events, and a
-    stream longer than MAX_EVENTS is refused, as a single-stream read is."""
+    stream longer than MAX_EVENTS is refused, as a single-stream read is.
+
+    A kit's seal history is one stream across every vehicle it has been on (as
+    cya.seals.commands reads it), so kit events are ordered by kit and sequence alone; a
+    cabinet's stream is per vehicle and slot."""
+    ordering = (
+        ("kit_id", "sequence")
+        if field_name == "kit_id"
+        else ("vehicle_id", "compartment_slot_id", "sequence")
+    )
     streams = {}
     for chunk in _chunks(sorted(values), STREAM_LOOKUP):
         rows = list(
             SealEvent.objects.filter(
                 organization_id=organization_id, **{f"{field_name}__in": chunk}, **filters
-            ).order_by("kit_id", "vehicle_id", "compartment_slot_id", "sequence")[
-                : MAX_STREAM_ROWS + 1
-            ]
+            ).order_by(*ordering)[: MAX_STREAM_ROWS + 1]
         )
         if len(rows) > MAX_STREAM_ROWS:
             raise CommandRefused("KIT_AUDIT_TOO_MANY", "seal histories exceed one read")
