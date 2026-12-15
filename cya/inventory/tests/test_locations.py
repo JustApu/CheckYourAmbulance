@@ -135,17 +135,19 @@ class StorageLocationCommandTests(ChecklistCase):
 
     def test_parent_cannot_be_moved_under_itself(self):
         location = self.create("A").body["location_id"]
+        context = self.context(self.admin)
         with self.assertRaises(CommandRefused) as caught:
             self.invoke(
                 move_location,
                 location_id=location,
                 parent_id=location,
-                **self.context(self.admin),
+                **context,
             )
         self.assertEqual(caught.exception.reason_code, "LOCATION_CYCLE")
         self.assertTrue(
             AuditEvent.objects.filter(
                 organization=self.org,
+                request_attempt_id=context["request_attempt_id"],
                 action="STORAGE_LOCATION_MOVE",
                 outcome="FAILED",
                 reason_code="LOCATION_CYCLE",
