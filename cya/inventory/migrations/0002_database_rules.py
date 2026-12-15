@@ -2,7 +2,6 @@
 
 from django.db import migrations
 
-
 SQL = [
     (
         "ALTER TABLE `storage_location` ADD CONSTRAINT `cya_storage_loc_uuid` CHECK "
