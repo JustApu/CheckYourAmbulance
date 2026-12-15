@@ -23,6 +23,7 @@
   <h2 id="inventory-grant-heading">Change a role grant</h2>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="stage" value="grant"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}"><input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
     <p><label for="grant-role">Role</label><select id="grant-role" name="role" required>
       <optgroup label="Built-in roles">{% for kind, role, label in roles %}{% if kind == "built_in" %}<option value="built_in:{{ role }}">{{ label }}</option>{% endif %}{% endfor %}</optgroup>
       <optgroup label="Custom Inventory roles">{% for kind, role, label in roles %}{% if kind == "custom" %}<option value="custom:{{ role }}">{{ label }}</option>{% endif %}{% endfor %}</optgroup>
@@ -33,16 +34,21 @@
     <button type="submit" class="button primary">Save grant</button>
   </form>
 </section>
+{% endif %}
+{% if manageable_scopes or explanation %}
 <section aria-labelledby="inventory-explain-heading">
   <h2 id="inventory-explain-heading">Explain effective access</h2>
   <p>See the current decision and the role entry that produced it, for a user and a location you can manage.</p>
+  {% if manageable_scopes %}
   <form method="post">
     {% csrf_token %}<input type="hidden" name="stage" value="explain">
+    <input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}"><input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
   <p><label for="explain-user">User's agency email</label><input id="explain-user" name="subject_email" type="email" maxlength="254" value="{{ subject_id }}" required></p>
     <p><label for="explain-permission">Permission</label><select id="explain-permission" name="permission" required>{% for value, label in permissions %}<option value="{{ value }}"{% if value == selected_permission %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <p><label for="explain-location">Location</label><select id="explain-location" name="location_id" required>{% for value, label in manageable_scopes %}<option value="{{ value }}"{% if value == selected_location %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Explain access</button>
   </form>
+  {% endif %}
   {% if explanation %}<div class="panel" role="status"><h3>Decision: {% if explanation.allowed %}Allowed{% else %}Denied{% endif %}</h3>
     {% if explanation.roles %}<ul>{% for item in explanation.roles %}<li>{{ item.role_label }}: {{ item.effect }} at {{ item.location_label }} (entry {{ item.entry_id }})</li>{% endfor %}</ul>{% else %}<p>No role on the user's account has a grant along this path.</p>{% endif %}
     {% if explanation.allowing_roles %}<p>Access is allowed by: {{ explanation.allowing_roles|join:", " }}.</p>{% endif %}

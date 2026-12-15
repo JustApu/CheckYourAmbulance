@@ -3,6 +3,8 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+from django.test import RequestFactory
+
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory.access import (
@@ -13,6 +15,7 @@ from cya.inventory.access import (
     require_transfer_access,
     resolve_access,
 )
+from cya.inventory.access_views import _page
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import InventoryGrant
 from cya.routing.modules import INVENTORY, test_agency_modules
@@ -138,6 +141,24 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         defaults.update(values)
         with test_agency_modules({INVENTORY}):
             return set_inventory_grant(**defaults, **self.context(self.admin))
+
+    def test_post_rerender_preserves_location_and_role_search_pages(self):
+        request = RequestFactory().post(
+            "/inventory/access/",
+            {
+                "location_q": "Cabinet",
+                "location_offset": "100",
+                "role_q": "Response",
+                "role_offset": "200",
+            },
+        )
+        request.cya_user = self.admin
+        with test_agency_modules({INVENTORY}):
+            response = _page(request, self.admin)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="location_offset" value="100"')
+        self.assertContains(response, 'name="role_q" value="Response"')
+        self.assertContains(response, 'name="role_offset" value="200"')
 
     def test_grant_revision_and_tombstone_are_receipt_linked(self):
         first = self.grant_inventory()

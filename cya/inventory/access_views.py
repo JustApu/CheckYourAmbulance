@@ -62,6 +62,12 @@ def _can_manage(actor, location_id):
     return effective_access(user=actor, permission="manage_access", location_id=location_id).allowed
 
 
+def _choice_value(request, key, default=""):
+    if request.method == "POST" and key in request.POST:
+        return request.POST.get(key, default)
+    return request.GET.get(key, default)
+
+
 def _unavailable(request):
     return render(
         request,
@@ -93,15 +99,15 @@ def _page(
     explanation=None,
     operation_id=None,
 ):
-    location_query = request.GET.get("location_q", "").strip()[:100]
+    location_query = _choice_value(request, "location_q").strip()[:100]
     location_rows = StorageLocation.objects.filter(
         organization_id=user.organization_id, state="ACTIVE"
     )
     if location_query:
         location_rows = location_rows.filter(name__icontains=location_query)
     try:
-        location_offset = max(0, int(request.GET.get("location_offset", "0")))
-        role_offset = max(0, int(request.GET.get("role_offset", "0")))
+        location_offset = max(0, int(_choice_value(request, "location_offset", "0")))
+        role_offset = max(0, int(_choice_value(request, "role_offset", "0")))
     except ValueError:
         location_offset = role_offset = 0
     location_offset, role_offset = min(location_offset, 1000000), min(role_offset, 1000000)
@@ -148,7 +154,7 @@ def _page(
             else {"title": "Inventory access unavailable"},
             status=403 if status != 503 else 503,
         )
-    role_query = request.GET.get("role_q", "").strip()[:100]
+    role_query = _choice_value(request, "role_q").strip()[:100]
     role_rows_query = CustomRole.objects.filter(organization_id=user.organization_id, active=True)
     if role_query:
         role_rows_query = role_rows_query.filter(name__icontains=role_query)
@@ -199,12 +205,33 @@ def _page(
                 return _unavailable(request)
     location_labels = {value or "root": label for value, label in manageable}
     if explanation:
+        explanation_location_ids = {
+            item["location_id"]
+            for item in explanation.get("roles", ())
+            if item["location_id"] is not None
+        }
+        if explanation_location_ids:
+            try:
+                location_labels.update(
+                    {
+                        str(location_id): name
+                        for location_id, name in StorageLocation.objects.filter(
+                            organization_id=user.organization_id, pk__in=explanation_location_ids
+                        ).values_list("pk", "name")
+                    }
+                )
+            except DatabaseError:
+                logger.error("inventory access explanation locations unavailable")
+                return _unavailable(request)
         explanation["roles"] = tuple(
             {
                 **item,
                 "role_label": role_labels.get(item["role_id"], "Custom Inventory role"),
                 "location_label": location_labels.get(
-                    item["location_id"] or "root", "Storage location"
+                    item["location_id"] or "root",
+                    f"Storage location {item['location_id']}"
+                    if item["location_id"] is not None
+                    else "Agency root",
                 ),
             }
             for item in explanation["roles"]
