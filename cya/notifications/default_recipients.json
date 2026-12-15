@@ -191,6 +191,17 @@
         "VEHICLE_CREW"
       ]
     },
+    "vehicle.expiration_warning": {
+      "available": [
+        "VEHICLE_CREW",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "VEHICLE_CREW",
+        "SUPERVISORS"
+      ]
+    },
     "vehicle_assignment.changed": {
       "available": [
         "PERSON",

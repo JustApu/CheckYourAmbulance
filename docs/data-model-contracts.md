@@ -97,6 +97,7 @@ actor, roles and `recorded_at`.
 | `vehicle_assignment_event` | A | person_id ref, vehicle_id ref, from_vehicle_id? ref (`MOVE` only, never the same vehicle), action (`ASSIGN`, `MOVE`, `EXTEND`, `END`), ends_at (after recorded_at; none for `END`), source (`SELF` exactly when the actor is the person, `CREW`, `SUPERVISOR`), end_reason (`ENDED` or `VEHICLE_INACTIVE`, `END` only); sequence unique per person, one linear chain per person. `ASSIGN` only without a current assignment; `MOVE`, `EXTEND` and `END` only on a current one; `EXTEND` only later; `ASSIGN`, `MOVE` and `EXTEND` only to an active vehicle. Expiry writes no event (SPEC 15.4 ASG-3 to ASG-8, [issue #202](https://github.com/JustApu/CheckYourAmbulance/issues/202)) |
 | `vehicle_assignment_limit` | A | revision (consecutive from 1 per organization), max_hours 1 to 168; the latest revision applies, else 24 hours (ASG-4, OQ-79) |
 | `session_resume_limit` | A | revision (consecutive from 1 per organization), hours 1 to 24; the latest revision applies, else 6 hours; captured on each inspection session when it opens (SES-8, OQ-81, [issue #256](https://github.com/JustApu/CheckYourAmbulance/issues/256) Part E) |
+| `expiry_warning_setting` | A | scope (`DEFAULT`, the agency default, core; `VEHICLE_CHECKS`, the Ambulance checks override; Inventory adds its own with issue #601), revision (consecutive from 1 per organization and scope), days (0 to 5 distinct whole days from 1 to 365, largest first), use_default (an override that returns to the default; never on `DEFAULT`, never with days); the latest revision per scope applies; no default revision means no intervals (SPEC 18.0.0 EXW-1, EXW-4, [issue #609](https://github.com/JustApu/CheckYourAmbulance/issues/609)) |
 | `status_request` | A | vehicle_id ref, requested_status, reason, request_id? ref, action (`REQUEST`, `APPROVE`, `DENY`), decision_explanation? |
 
 Role changes lock the affected user before reading grants; concurrent attempts
@@ -612,6 +613,7 @@ references a command receipt with an authorized `command_type`:
 | `vehicle_assignment_event` | `cya_vehicle_assignment_event_bi` | `ASSIGN`, `MOVE`: `'VEHICLE_ASSIGN'`; `EXTEND`: `'VEHICLE_ASSIGNMENT_EXTEND'`; `END` with reason `ENDED`: `'VEHICLE_ASSIGNMENT_END'`; `END` with reason `VEHICLE_INACTIVE`: `'VEHICLE_ACTIVE_SET'` |
 | `vehicle_assignment_limit` | `cya_vehicle_assignment_limit_bi` | `'VEHICLE_ASSIGNMENT_LIMIT_SET'` |
 | `session_resume_limit` | `cya_session_resume_limit_bi` | `'SESSION_RESUME_LIMIT_SET'` |
+| `expiry_warning_setting` | `cya_expiry_warning_setting_bi` | `'EXPIRY_WARNING_SET'` |
 | `item_alias` | `cya_item_alias_bi` | `'ITEM_ALIAS_CHANGE'` |
 | `notification_requeue` | `cya_notification_requeue_bi` | `'NOTIFICATION_REQUEUE'` |
 | `schedule_rule` | `cya_schedule_rule_bi` | `'SCHEDULE_PUBLISH'`, `'SCHEDULE_SEED'`; also `'SCHEDULE_ZONE_CHANGE'` from the service identity `operator.zone_change` with no actor (schedules 0004, SPEC TIME-5, issue #481: an agency's zone change appends each slot's next revision in the new zone) |

@@ -1,0 +1,10 @@
+[Unit]
+Description=Expiration warning notices every hour
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

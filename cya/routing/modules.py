@@ -48,6 +48,7 @@ CORE_ROUTES = frozenset(
         "api-notification-policy",
         "api-notification-recipients",
         "api-notification-failures",
+        "expiry-warning-settings",
         "sign-in-status",
         "sign-out",
         "system-admin-home",
@@ -248,6 +249,7 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle.check_due": VEHICLE_CHECKS,
         "vehicle_assignment.changed": VEHICLE_CHECKS,
         "vehicle_assignment.moved_off": VEHICLE_CHECKS,
+        "vehicle.expiration_warning": VEHICLE_CHECKS,
     }
 )
 
@@ -383,6 +385,7 @@ JOB_MODULES = MappingProxyType(
         "generate_obligations": VEHICLE_CHECKS,
         "close_inactive_sessions": VEHICLE_CHECKS,
         "notify_check_due": VEHICLE_CHECKS,
+        "notify_expiration_warnings": VEHICLE_CHECKS,
         "notify_overdue": VEHICLE_CHECKS,
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,

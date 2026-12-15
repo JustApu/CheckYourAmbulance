@@ -508,6 +508,7 @@ class NavigationTests(ShellTestCase):
                 "Outgoing mail",
                 "Crew assignments",
                 "Inspection sessions",
+                "Expiration warnings",
                 "Deficiency categories and severity",
                 "System administrator access",
             ],

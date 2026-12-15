@@ -35,6 +35,8 @@ class DefaultsTests(NotificationCase):
             # Owner decisions of 2026-11-18 (issue #202, SPEC 15.4 ASG-7).
             "deficiency.reported": ["VEHICLE_CREW", "SUPERVISORS"],
             "vehicle.check_due": ["VEHICLE_CREW"],
+            # SPEC 18.0.0 AEX-4 (issue #609).
+            "vehicle.expiration_warning": ["VEHICLE_CREW", "SUPERVISORS"],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
         }

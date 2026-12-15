@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from cya.checklists.models import Compartment, Item, KitInstance, Vehicle
 from cya.kits.models import KitDefinition
-from cya.kits.sealable import kit_sealable
+from cya.kits.sealable import LOOKUP_LIMIT, kit_sealable
 from cya.seals.commands import MAX_EVENTS, _event_state
 from cya.seals.models import SealEvent
 from cya.seals.scope import MAX_SCOPE, resolve_kit_lines, resolve_kit_presence, resolve_scope
@@ -35,46 +35,64 @@ def _vehicle(organization_id, vehicle_id):
 def subjects(organization_id, vehicle_id, *, at=None):
     """List current sealable compartments and physical kits, with their current event tips."""
     vehicle = _vehicle(organization_id, vehicle_id)
+    return subjects_by_vehicle(organization_id, [vehicle], at=at)[str(vehicle.pk)]
+
+
+def subjects_by_vehicle(organization_id, vehicles, *, at=None):
+    """{vehicle id: subjects()} for several vehicles of one organization in a fixed number of
+    queries (issue #609: Home reads every vehicle's seals, so its cost must not grow per vehicle).
+    Each vehicle's list is exactly what subjects() returns for it."""
     at = at or timezone.now()
+    vehicles = {str(v.pk): v for v in vehicles}
+    if not vehicles:
+        return {}
     compartments = _bounded(
         Compartment.objects.filter(
-            organization_id=organization_id, vehicle_id=vehicle_id, effective_at__lte=at
-        ).order_by("stable_slot_id", "-effective_at", "-revision"),
-        MAX_SCOPE,
+            organization_id=organization_id, vehicle_id__in=list(vehicles), effective_at__lte=at
+        ).order_by("vehicle_id", "stable_slot_id", "-effective_at", "-revision"),
+        MAX_SCOPE * len(vehicles),
     )
     latest = {}
     for row in compartments:
-        latest.setdefault(str(row.stable_slot_id), row)
-    latest = {slot: row for slot, row in latest.items() if row.sealable and not row.retired}
+        latest.setdefault((str(row.vehicle_id), str(row.stable_slot_id)), row)
+    latest = {key: row for key, row in latest.items() if row.sealable and not row.retired}
     kits = _bounded(
         KitInstance.objects.filter(
-            organization_id=organization_id, vehicle_id=vehicle_id, active=True
+            organization_id=organization_id, vehicle_id__in=list(vehicles), active=True
         )
         .select_related("compartment")
         .order_by("pk"),
-        MAX_SCOPE,
+        MAX_SCOPE * len(vehicles),
     )
-    sealed_kits = kit_sealable(organization_id, [str(kit.pk) for kit in kits], at)
+    sealed_kits = {}
+    kit_ids = [str(kit.pk) for kit in kits]
+    for first in range(0, len(kit_ids), LOOKUP_LIMIT):
+        sealed_kits.update(kit_sealable(organization_id, kit_ids[first : first + LOOKUP_LIMIT], at))
     kits = [kit for kit in kits if str(kit.pk) in sealed_kits]
     events = _bounded(
         SealEvent.objects.filter(organization_id=organization_id, recorded_at__lte=at)
         .filter(
             Q(kit_id__in=[kit.pk for kit in kits])
-            | Q(vehicle_id=vehicle_id, kit__isnull=True, compartment_slot_id__in=latest)
+            | Q(
+                vehicle_id__in=list(vehicles),
+                kit__isnull=True,
+                compartment_slot_id__in={slot for _v, slot in latest},
+            )
         )
         .order_by("sequence", "pk"),
-        MAX_EVENTS,
+        MAX_EVENTS * len(vehicles),
     )
     streams = defaultdict(list)
     for event in events:
         key = (
-            ("kit", str(event.kit_id)) if event.kit_id else ("slot", str(event.compartment_slot_id))
+            ("kit", str(event.kit_id))
+            if event.kit_id
+            else ("slot", str(event.vehicle_id), str(event.compartment_slot_id))
         )
         streams[key].append(event)
-    today = at.astimezone(ZoneInfo(vehicle.organization.station_zone)).date()
 
-    def state(kind, subject_id, label, slot_id=None):
-        stream = streams[(kind, subject_id)]
+    def state(key, kind, subject_id, label, today, slot_id=None):
+        stream = streams[key]
         seal, pending = _event_state(stream, as_of=at)
         status = (
             "OPEN"
@@ -91,23 +109,37 @@ def subjects(organization_id, vehicle_id, *, at=None):
             "label": label,
             "state": status,
             "tip_id": str(stream[-1].pk) if stream else None,
+            "seal_id": str(seal.pk) if seal else None,
             "expiration": seal.expiration.isoformat() if seal and seal.expiration else None,
             "no_expiration": bool(seal and seal.no_expiration),
             "audit_pending": pending,
             "slot_id": slot_id,
         }
 
-    result = [state("slot", slot, row.label) for slot, row in latest.items()]
-    result.extend(
-        state(
-            "kit",
-            str(kit.pk),
-            kit.label,
-            str(kit.compartment.stable_slot_id) if kit.compartment_id else None,
+    result = {}
+    for vehicle_id, vehicle in vehicles.items():
+        today = at.astimezone(ZoneInfo(vehicle.organization.station_zone)).date()
+        rows = [
+            state(("slot", vehicle_id, slot), "slot", slot, row.label, today)
+            for (owner, slot), row in latest.items()
+            if owner == vehicle_id
+        ]
+        rows.extend(
+            state(
+                ("kit", str(kit.pk)),
+                "kit",
+                str(kit.pk),
+                kit.label,
+                today,
+                str(kit.compartment.stable_slot_id) if kit.compartment_id else None,
+            )
+            for kit in kits
+            if str(kit.vehicle_id) == vehicle_id
         )
-        for kit in kits
-    )
-    return sorted(result, key=lambda row: (row["kind"], row["label"].casefold(), row["id"]))
+        result[vehicle_id] = sorted(
+            rows, key=lambda row: (row["kind"], row["label"].casefold(), row["id"])
+        )
+    return result
 
 
 def inspection_scope(organization_id, vehicle_id, kind, subject_id, *, at=None):

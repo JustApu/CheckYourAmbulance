@@ -2,7 +2,7 @@
 
 from django.db import models
 
-from cya.accounts.fields import IdentityIDField, new_ordered_id
+from cya.accounts.fields import IdentityIDField, new_id, new_ordered_id
 
 
 class CommandReceipt(models.Model):
@@ -86,3 +86,51 @@ class AuditEvent(models.Model):
 
     def __str__(self):
         return f"AuditEvent {self.pk}"
+
+
+EXPIRY_SCOPES = ("DEFAULT", "VEHICLE_CHECKS")
+MAX_EXPIRY_INTERVALS = 5
+MAX_EXPIRY_DAYS = 365
+
+
+class ExpiryWarningSetting(models.Model):
+    """One revision of an organization's expiration warning intervals (SPEC 18.0.0 EXW-1, EXW-4).
+
+    DEFAULT is the agency's core default; a module scope (VEHICLE_CHECKS here, INVENTORY with
+    issue #601) overrides it for that module, or says use_default. The latest revision per
+    (organization, scope) applies. days lists 0 to 5 distinct whole days from 1 to 365, largest
+    first. Append-only; written only by the EXPIRY_WARNING_SET command.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    scope = models.CharField(max_length=30)
+    revision = models.PositiveIntegerField()
+    days = models.JSONField(default=list)
+    use_default = models.BooleanField(default=False)
+    command = models.ForeignKey(CommandReceipt, on_delete=models.PROTECT, related_name="+")
+    recorded_at = models.DateTimeField()
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+
+    class Meta:
+        db_table = "expiry_warning_setting"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="expiry_warn_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "scope", "revision"], name="expiry_warn_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(scope__in=EXPIRY_SCOPES), name="expiry_warn_scope"
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="expiry_warn_rev"),
+            models.CheckConstraint(
+                condition=~models.Q(scope="DEFAULT", use_default=True),
+                name="expiry_warn_default_has_days",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ExpiryWarningSetting {self.pk}"

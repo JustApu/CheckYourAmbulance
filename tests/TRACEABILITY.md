@@ -57,7 +57,7 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-51 | [AC-51.json](scenarios/AC-51.json) | LCR-1, LCR-2, LCR-3, LCR-4, CNT-1, CNT-3, CNT-4, DSC-1, DSC-2 | Symbolic; unimplemented |
 | AC-52 | [AC-52.json](scenarios/AC-52.json) | PROP-1, PROP-2, PROP-3, PROP-4, PROP-5, PROP-6, PROP-7, PROP-8, PROP-9, PROP-10, PROP-11, PROP-12, PROP-13, PROP-14, PHO-10 | Symbolic; unimplemented |
 | AC-53 | [AC-53.json](scenarios/AC-53.json) | KAUD-1, KAUD-2, KAUD-3, KAUD-4, KAUD-5, KAUD-6, KAUD-7, KAUD-8, KAUD-9, SEAL-7, SEAL-10, CAB-1, CAB-7 | Symbolic; unimplemented |
-| AC-54 | [AC-54.json](scenarios/AC-54.json) | EXW-1, EXW-2, EXW-3, EXW-4, EXW-5, AEX-1, AEX-2, AEX-3, AEX-4 | Symbolic; unimplemented |
+| AC-54 | [AC-54.json](scenarios/AC-54.json) | EXW-1, EXW-2, EXW-3, EXW-4, EXW-5, AEX-1, AEX-2, AEX-3, AEX-4 | Partly covered by direct tests in `cya/seals/tests/test_expiry.py`: the Ambulance checks half of (1) (default 30 and 7, override 14), (2) (warnings with Inventory absent) and (3) (no seal, obligation or readiness change); the Inventory half waits for issue #601; scenario stays symbolic |
 | AC-55 | [AC-55.json](scenarios/AC-55.json) | INT-1, INT-2, INT-3, INT-4 | Symbolic; unimplemented |
 | AC-56 | [AC-56.json](scenarios/AC-56.json) | IRP-4, IRP-5, IRP-6 | Symbolic; unimplemented |
 

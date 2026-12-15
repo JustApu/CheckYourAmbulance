@@ -1328,6 +1328,9 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   5 minutes (`cya-notify-check-due`). It notifies each vehicle's crew once per due
   instant (issue #202). Releases before issue #202 part 3 do not have the command;
   the host profiles' unit skips the run on such a release instead of failing.
+- **Expiration warning notices:** run `manage.py notify_expiration_warnings --limit 50`
+  every hour (`cya-notify-expiration-warnings`). It notifies once per seal, marked expiration
+  and warning interval (SPEC 18.0.0 AEX-4, issue #609); releases before #609 skip the run.
 - **Session cleanup:** run `manage.py close_inactive_sessions --limit 200` on an
   operator-selected cadence. It is idempotent and ends at most 200 sessions per
   pass, earliest end instant first. A session ends at its end instant: six idle
@@ -1762,7 +1765,7 @@ Reversing is refused while any role grant names a Vehicle Officer or any categor
 Before step 1, no process of the previous release may still be running. This release renames the agency and provisioning locks (MariaDB named locks are server-wide, so their names now carry a hash of the routing database's name), so a job of the previous release would not exclude a migration of this one. Stopping a timer does not stop a job it already started, and `systemctl` does not show a command started by hand. First freeze such commands. Name one release operator for this procedure. Until step 3 of the release order below has passed, no one else starts a `manage.py` command (for example `for_agencies` or `provision_agency`), and the release operator starts none beyond those this procedure prescribes. The release operator runs, from this release and in this order: the stop-and-check script below (checks A to D), then steps 1 to 3 of the release order, starting step 1 only once checks C and D pass. The script, as root:
 
 ```sh
-JOBS="cya-notify-check-due cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export cya-routing-audit cya-troubleshooting cya-contact-retention"
+JOBS="cya-notify-check-due cya-notify-expiration-warnings cya-notify-delivery cya-notify-overdue cya-obligations cya-sessions cya-mail-relay-export cya-routing-audit cya-troubleshooting cya-contact-retention"
 # A. No new runs, and no new requests.
 for job in $JOBS; do systemctl stop "$job.timer"; done
 systemctl stop cya.service
@@ -2647,14 +2650,15 @@ synthetic data and release `036d45c`. The installed files are in
    |---|---|---|
    | `cya-notify-overdue` | `notify_overdue --limit 50` | 5 minutes |
    | `cya-notify-check-due` | `notify_check_due --limit 50`; skipped while the release lacks the command | 5 minutes |
+   | `cya-notify-expiration-warnings` | `notify_expiration_warnings --limit 50`; skipped while the release lacks the command | hour |
    | `cya-notify-delivery` | `deliver_notifications --limit 50` | minute |
 
    ```sh
    install -m 0644 cya-notify-*.service cya-notify-*.timer /etc/systemd/system/
    systemctl daemon-reload
-   systemctl start cya-notify-overdue.service cya-notify-check-due.service   # one pass each now
-   systemctl status cya-notify-overdue.service cya-notify-check-due.service
-   systemctl enable --now cya-notify-overdue.timer cya-notify-check-due.timer
+   systemctl start cya-notify-overdue.service cya-notify-check-due.service cya-notify-expiration-warnings.service   # one pass each now
+   systemctl status cya-notify-overdue.service cya-notify-check-due.service cya-notify-expiration-warnings.service
+   systemctl enable --now cya-notify-overdue.timer cya-notify-check-due.timer cya-notify-expiration-warnings.timer
    ```
 
    An agency relay, when configured, takes precedence. A relay-less agency uses the app host's

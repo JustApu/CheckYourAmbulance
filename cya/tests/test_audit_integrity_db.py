@@ -291,6 +291,7 @@ class AuditIntegrityTests(TestCase):
             "vehicle_assignment_event",  # issue #202: vehicle crew assignment (SPEC 15.4)
             "vehicle_assignment_limit",  # issue #202: administrator-set maximum assignment length
             "session_resume_limit",  # issue #256: administrator-set inspection resume limit
+            "expiry_warning_setting",  # issue #609: expiration warning intervals (SPEC EXW-4)
             "item_alias",  # issue #203: an item's alternate names (SPEC 15.4.0 LOC-3)
             "checklist_cutover",  # issue #220: SPEC 5.0.0 move to vehicle-owned checklists
             "legacy_checklist_map",  # issue #220: SPEC 5.0.0 migration (18.2)
@@ -436,6 +437,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "vehicle_assignment_event",
                         "vehicle_assignment_limit",
                         "session_resume_limit",
+                        "expiry_warning_setting",
                         "item_alias",
                         "checklist_cutover",
                         "legacy_checklist_map",
@@ -564,6 +566,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "vehicle_assignment_event",
                     "vehicle_assignment_limit",
                     "session_resume_limit",
+                    "expiry_warning_setting",
                     "item_alias",
                     "checklist_cutover",
                     "legacy_checklist_map",
