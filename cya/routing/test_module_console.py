@@ -12,6 +12,7 @@ from django.db import connections
 from django.test import TransactionTestCase
 
 from cya.accounts.fields import new_id
+from cya.accounts.models import Organization
 from cya.routing import module_changes, names
 from cya.routing.audit import RoutingActor
 from cya.routing.context import ROUTING_ALIAS
@@ -38,6 +39,9 @@ class ModuleChangeCase(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", ROUTING_ALIAS}
 
     def setUp(self):
+        Organization.objects.create(
+            id=TEST_AGENCY_ID, name="Agency 541 tenant database", station_zone="UTC"
+        )
         self.agency = Agency.objects.using(ROUTING_ALIAS).create(
             id=TEST_AGENCY_ID,
             name="Agency 541 for tests",
@@ -90,6 +94,18 @@ class ModuleChangeServiceTests(ModuleChangeCase):
         self.assertEqual(event.recorded_at, row.recorded_at)
         self.assertTrue(
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event=event).exists()
+        )
+        from cya.inventory.models import InventoryGrant
+
+        grants = InventoryGrant.objects.filter(organization_id=TEST_AGENCY_ID)
+        self.assertEqual(grants.count(), 13)
+        self.assertEqual(
+            set(grants.values_list("permission", flat=True)),
+            {
+                "view_stock", "withdraw", "manage_stock", "adjust", "manage_storage",
+                "manage_access", "catalog", "financial_view", "financial_manage", "property",
+                "directory", "inventory_settings", "backdate_beyond_window",
+            },
         )
 
     def test_ending_keeps_another_module_and_the_latest_change_decides(self):
@@ -344,7 +360,9 @@ class ResumedModuleJobTests(ModuleChangeCase):
 
         from cya.accounts.models import Organization
 
-        Organization.objects.create(id=TEST_AGENCY_ID, name="Agency 541", station_zone="UTC")
+        Organization.objects.get_or_create(
+            id=TEST_AGENCY_ID, defaults={"name": "Agency 541", "station_zone": "UTC"}
+        )
         since = object()
         for command, target in (
             (

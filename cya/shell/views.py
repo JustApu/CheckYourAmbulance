@@ -5,6 +5,7 @@ sign-in, and a signed-in user without a permitted role gets 403 (SPEC 3.2),
 whatever the navigation shows.
 """
 
+from django.db import DatabaseError
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -280,6 +281,31 @@ def inventory(request):
     if user is None:
         return sign_in_redirect(request)
     roles = navigation.roles_for(user)
-    if not roles:
+    if not roles and not navigation.has_custom_inventory_role(user):
         return deny_section(request, user, roles, "VIEW_INVENTORY")
-    return render(request, "shell/inventory.html", {"title": "Inventory"})
+    from cya.inventory.access import current_entries, current_role_ids, resolve_access
+
+    try:
+        inventory_roles = current_role_ids(user)
+        inventory_entries = current_entries(
+            organization_id=user.organization_id, role_ids=inventory_roles
+        )
+        can_manage_access = resolve_access(
+            role_ids=inventory_roles,
+            permission="manage_access",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed or any(
+            entry.role_id in inventory_roles
+            and entry.permission == "manage_access"
+            and entry.effect == "ALLOW"
+            and entry.location_id is not None
+            for entry in inventory_entries
+        )
+    except (DatabaseError, ValueError):
+        can_manage_access = False
+    return render(
+        request,
+        "shell/inventory.html",
+        {"title": "Inventory", "can_manage_inventory_access": can_manage_access},
+    )

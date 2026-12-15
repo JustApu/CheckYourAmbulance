@@ -1,0 +1,92 @@
+"""Receipt-backed custom Inventory role and membership history tests."""
+
+from django.db import DatabaseError
+
+from cya.authorization.custom_roles import (
+    assign_custom_role,
+    create_custom_role,
+    rename_custom_role,
+    retire_custom_role,
+)
+from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRoleEvent
+from cya.authorization.persistence import current_custom_role_ids
+from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup, ids
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+
+class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
+    def run_role_command(self, command, actor=None, **values):
+        with test_agency_modules({INVENTORY}):
+            return command(
+                **values,
+                organization_id=str(self.org.pk),
+                actor_id=str((actor or self.admin).pk),
+                **ids(),
+            )
+
+    def test_custom_role_lifecycle_and_membership_keep_receipt_history(self):
+        created = self.run_role_command(create_custom_role, name="Inventory readers")
+        role_id = created.body["custom_role_id"]
+        role = CustomRole.objects.get(pk=role_id)
+        self.assertTrue(role.active)
+        self.assertEqual(
+            list(
+                CustomRoleEvent.objects.filter(custom_role=role).values_list(
+                    "event_type", flat=True
+                )
+            ),
+            ["CREATED"],
+        )
+        with self.assertRaises(DatabaseError):
+            CustomRole.objects.filter(pk=role_id).update(name="Unaudited rename", revision=2)
+
+        self.run_role_command(
+            assign_custom_role,
+            custom_role_id=role_id,
+            user_id=str(self.crew.pk),
+            assigned=True,
+        )
+        self.assertIn(role_id, current_custom_role_ids(self.crew))
+        self.run_role_command(
+            assign_custom_role,
+            custom_role_id=role_id,
+            user_id=str(self.crew.pk),
+            assigned=False,
+        )
+        self.assertNotIn(role_id, current_custom_role_ids(self.crew))
+        self.assertEqual(
+            list(
+                CustomRoleAssignment.objects.filter(custom_role=role)
+                .order_by("sequence")
+                .values_list("action", flat=True)
+            ),
+            ["GRANT", "REVOKE"],
+        )
+
+        self.run_role_command(rename_custom_role, role_id=role_id, name="Inventory team")
+        self.run_role_command(retire_custom_role, role_id=role_id)
+        role.refresh_from_db()
+        self.assertEqual(role.name, "Inventory team")
+        self.assertFalse(role.active)
+        self.assertEqual(
+            list(
+                CustomRoleEvent.objects.filter(custom_role=role)
+                .order_by("sequence")
+                .values_list("event_type", flat=True)
+            ),
+            ["CREATED", "RENAMED", "RETIRED"],
+        )
+
+    def test_only_administrators_can_create_custom_roles(self):
+        with test_agency_modules({INVENTORY}):
+            with self.assertRaises(CommandDenied):
+                create_custom_role(
+                    name="Unauthorized",
+                    **self.context(self.supervisor),
+                )
+
+    def test_invalid_custom_role_name_is_refused(self):
+        with test_agency_modules({INVENTORY}):
+            with self.assertRaises(CommandRefused):
+                create_custom_role(name="  ", **self.context())

@@ -1,0 +1,95 @@
+"""One-time IAZ-7 root grants, prepared before the routing subscription is recorded."""
+
+from cya.accounts.fields import new_id
+from cya.authorization.persistence import digest
+from cya.core.audit_commands import Actor, CommandRefused, Plan, run_command
+from cya.core.models import CommandReceipt
+from cya.inventory.models import INVENTORY_GRANT_PERMISSIONS, InventoryGrant
+from tools.command_identity import worker_operation_id
+
+SERVICE = "inventory.access.bootstrap"
+COMMAND = "INVENTORY_ACCESS_BOOTSTRAP"
+JOB_KEY = '["first-inventory-subscription"]'
+
+
+def bootstrap_inventory_access(organization_id):
+    """Append the approved Administrator root grants exactly once in the tenant database.
+
+    This lives in cya.authorization so run_command treats the bootstrap as CORE. The caller must
+    use the tenant connection and record the routing subscription only after this commits.
+    """
+    operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, JOB_KEY))
+    actor = Actor(service_identity=SERVICE, job_key=JOB_KEY)
+
+    def authorize(_organization):
+        from cya.accounts.models import Organization
+
+        Organization.objects.select_for_update().get(pk=organization_id)
+        return actor
+
+    def prepare(_actor):
+        if InventoryGrant.objects.filter(organization_id=organization_id).exists():
+            raise CommandRefused("INVENTORY_GRANTS_ALREADY_EXIST")
+        grant_ids = [str(new_id()) for _ in INVENTORY_GRANT_PERMISSIONS]
+
+        def apply(receipt, _current_actor):
+            InventoryGrant.objects.bulk_create(
+                [
+                    InventoryGrant(
+                        id=grant_id,
+                        organization_id=organization_id,
+                        built_in_role="ADMINISTRATOR",
+                        custom_role=None,
+                        location=None,
+                        permission=permission,
+                        effect="ALLOW",
+                        revision=1,
+                        prior_grant=None,
+                        command=receipt,
+                        actor_user=None,
+                        actor_roles_at_time=[],
+                        actor_custom_roles_at_time=[],
+                        recorded_at=receipt.recorded_at,
+                    )
+                    for grant_id, permission in zip(
+                        grant_ids, INVENTORY_GRANT_PERMISSIONS, strict=True
+                    )
+                ]
+            )
+
+        return Plan(
+            response_body={"code": COMMAND, "grants_created": len(grant_ids)},
+            apply=apply,
+            new_snapshot={
+                "schema_version": 1,
+                "values": {
+                    "role": "ADMINISTRATOR",
+                    "location_id": None,
+                    "permissions": list(INVENTORY_GRANT_PERMISSIONS),
+                },
+            },
+        )
+
+    return run_command(
+        organization_id=organization_id,
+        operation_id=operation_id,
+        command_type=COMMAND,
+        request_digest=digest({"agency_id": organization_id, "purpose": JOB_KEY}),
+        correlation_id=operation_id,
+        request_attempt_id=str(new_id()),
+        authorize=authorize,
+        prepare=prepare,
+    )
+
+
+def ensure_inventory_access_bootstrap(organization_id):
+    """Backfill the IAZ-7 baseline for a subscriber created before this bootstrap existed."""
+    operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, JOB_KEY))
+    if CommandReceipt.objects.filter(
+        organization_id=organization_id,
+        operation_id=operation_id,
+        command_type=COMMAND,
+        response_status__lt=400,
+    ).exists():
+        return None
+    return bootstrap_inventory_access(organization_id)

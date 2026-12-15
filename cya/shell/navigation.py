@@ -95,6 +95,19 @@ def roles_for(user):
         return frozenset()
 
 
+def has_custom_inventory_role(user):
+    """Whether a user has any active custom Inventory membership, never a built-in role."""
+    if user is None:
+        return False
+    try:
+        from cya.authorization.persistence import current_custom_role_ids
+
+        return bool(current_custom_role_ids(user))
+    except Exception as exc:
+        logger.error("custom role lookup failed (%s)", type(exc).__name__)
+        return False
+
+
 def route_available(url_name):
     """Whether the selected agency has the module of the route (SPEC 16.0.0 TEN-7, #541)."""
     from cya.routing.modules import available, route_module
@@ -105,10 +118,12 @@ def route_available(url_name):
 
 def sections_for(user):
     roles = roles_for(user)
+    custom_inventory = has_custom_inventory_role(user)
     return [
         section
         for section in SECTIONS
-        if section.roles & roles and route_available(section.url_name)
+        if (section.roles & roles or (section.key == "inventory" and custom_inventory))
+        and route_available(section.url_name)
     ]
 
 
@@ -132,9 +147,13 @@ SHORTCUTS = {
 
 
 def app_navigation(user, path):
-    """Tabs and More entries for the user, with the current one marked; None if no roles."""
+    """Tabs and More entries; custom-only roles expose Inventory navigation only."""
     roles = roles_for(user)
     tabs = [tab for tab in TABS if tab.roles & roles and route_available(tab.url_name)]
+    if has_custom_inventory_role(user) and route_available("inventory-home"):
+        inventory_tab = next(tab for tab in TABS if tab.key == "inventory")
+        if inventory_tab not in tabs:
+            tabs.append(inventory_tab)
     if not tabs:
         return None
     more = []

@@ -268,6 +268,9 @@ class AuditIntegrityTests(TestCase):
     # Listing one here is a deliberate act: an undeclared addition or reclassification fails.
     AFTER_BASELINE = {
         "A": {
+            "custom_role_event",  # issue #579: custom-role identity history
+            "custom_role_assignment",  # issue #579: receipt-linked user membership history
+            "inventory_grant",  # issue #579: append-only, effective-dated permission revisions
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -330,6 +333,7 @@ class AuditIntegrityTests(TestCase):
         # issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147): administrator-set mandatory event/channel pairs
         # issue 14 (https://github.com/JustApu/CheckYourAmbulance/issues/14): administrator overrides of the default recipients
         "M": {
+            "custom_role",  # issue #579: current custom Inventory role identity
             "notification_policy",
             "notification_recipient_rule",
             "mail_relay",  # issue #8: the organization's outgoing-mail relay (SPEC DEP-13)
@@ -475,6 +479,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_performer",
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
+                        "custom_role_event",
+                        "custom_role_assignment",
+                        "inventory_grant",
                         "storage_location_event",
                     },
                 )
@@ -606,6 +613,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_performer",
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
+                    "custom_role_event",
+                    "custom_role_assignment",
+                    "inventory_grant",
                     "storage_location_event",
                 },
             )

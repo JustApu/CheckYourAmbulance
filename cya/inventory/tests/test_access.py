@@ -1,0 +1,220 @@
+"""Location-scoped Inventory grant resolution (SPEC 10.5 IAZ-4; issue #579)."""
+
+from unittest import TestCase
+from unittest.mock import patch
+
+from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.inventory.access import (
+    AccessDecision,
+    GrantEntry,
+    RoleDecision,
+    current_entries,
+    require_transfer_access,
+    resolve_access,
+)
+from cya.inventory.grants import set_inventory_grant
+from cya.inventory.models import InventoryGrant
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+
+class ResolveAccessTests(TestCase):
+    path = ("location", "parent", None)
+
+    def entry(self, role, location, effect, entry_id):
+        return GrantEntry(role, "view_stock", location, effect, entry_id)
+
+    def test_nearest_entry_wins_within_a_role(self):
+        result = resolve_access(
+            role_ids={"SUPERVISOR"},
+            permission="view_stock",
+            location_path=self.path,
+            entries=(
+                self.entry("SUPERVISOR", None, "ALLOW", "root"),
+                self.entry("SUPERVISOR", "parent", "DENY", "parent-deny"),
+            ),
+        )
+
+        self.assertFalse(result.allowed)
+        self.assertEqual(
+            result.role_decisions[0],
+            RoleDecision("SUPERVISOR", "DENY", "parent", "parent-deny"),
+        )
+
+    def test_allow_in_any_role_wins_over_another_roles_deny(self):
+        result = resolve_access(
+            role_ids={"SUPERVISOR", "custom-role"},
+            permission="view_stock",
+            location_path=self.path,
+            entries=(
+                self.entry("SUPERVISOR", "location", "DENY", "local-deny"),
+                self.entry("custom-role", None, "ALLOW", "custom-root-allow"),
+            ),
+        )
+
+        self.assertTrue(result.allowed)
+        self.assertEqual(result.allowing_roles, ("custom-role",))
+
+    def test_missing_entries_default_to_denied_and_agency_root_is_a_location(self):
+        result = resolve_access(
+            role_ids={"CREW"},
+            permission="manage_storage",
+            location_path=(None,),
+            entries=(),
+        )
+
+        self.assertFalse(result.allowed)
+        self.assertEqual(result.role_decisions, ())
+
+    def test_duplicate_current_entries_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "multiple current grants"):
+            resolve_access(
+                role_ids={"SUPERVISOR"},
+                permission="view_stock",
+                location_path=self.path,
+                entries=(
+                    self.entry("SUPERVISOR", None, "ALLOW", "allow"),
+                    self.entry("SUPERVISOR", None, "DENY", "deny"),
+                ),
+            )
+
+    def test_malformed_evidence_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "malformed inventory grant"):
+            resolve_access(
+                role_ids={"SUPERVISOR"},
+                permission="view_stock",
+                location_path=self.path,
+                entries=(GrantEntry("SUPERVISOR", "view_stock", "parent", "ALLOW", ""),),
+            )
+
+    def test_permissions_outside_inventory_cannot_be_granted(self):
+        with self.assertRaisesRegex(ValueError, "malformed inventory grant"):
+            resolve_access(
+                role_ids={"SUPERVISOR"},
+                permission="catalog",
+                location_path=(None,),
+                entries=(GrantEntry("SUPERVISOR", "catalog", "parent", "ALLOW", "local-catalog"),),
+            )
+
+    def test_unknown_permissions_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "unknown Inventory permission"):
+            resolve_access(
+                role_ids={"SUPERVISOR"},
+                permission="manage_everything",
+                location_path=self.path,
+                entries=(),
+            )
+
+    def test_transfer_requires_manage_stock_at_both_endpoints(self):
+        allowed = AccessDecision(True, (), ("SUPERVISOR",))
+        denied = AccessDecision(False, (), ())
+        with patch("cya.inventory.access.effective_access", side_effect=(allowed, denied)) as check:
+            with self.assertRaisesRegex(PermissionError, "both transfer endpoints"):
+                require_transfer_access(
+                    user=object(),
+                    source_location_id="source",
+                    destination_location_id="destination",
+                )
+        self.assertEqual(
+            [call.kwargs["location_id"] for call in check.call_args_list],
+            ["source", "destination"],
+        )
+
+
+class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
+    def setUp(self):
+        super().setUp()
+        from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
+
+        bootstrap_inventory_access(str(self.org.pk))
+
+    def grant_inventory(self, **values):
+        defaults = {
+            "built_in_role": "SUPERVISOR",
+            "permission": "manage_storage",
+            "location_id": None,
+            "effect": "ALLOW",
+        }
+        defaults.update(values)
+        with test_agency_modules({INVENTORY}):
+            return set_inventory_grant(**defaults, **self.context(self.admin))
+
+    def test_grant_revision_and_tombstone_are_receipt_linked(self):
+        first = self.grant_inventory()
+        second = self.grant_inventory(effect="NONE")
+        rows = list(InventoryGrant.objects.filter(built_in_role="SUPERVISOR").order_by("revision"))
+        self.assertEqual([row.effect for row in rows], ["ALLOW", "NONE"])
+        self.assertEqual([row.revision for row in rows], [1, 2])
+        self.assertIsNone(rows[0].prior_grant_id)
+        self.assertEqual(rows[1].prior_grant_id, rows[0].pk)
+        self.assertEqual(str(first.body["grant_id"]), str(rows[0].pk))
+        self.assertEqual(str(second.body["grant_id"]), str(rows[1].pk))
+        self.assertEqual(rows[0].command.command_type, "INVENTORY_GRANT_SET")
+
+    def test_current_entries_reads_only_the_latest_revision_per_scope(self):
+        first = self.grant_inventory()
+        latest = self.grant_inventory(effect="DENY")
+
+        entries = current_entries(organization_id=self.org.pk, role_ids={"SUPERVISOR"})
+
+        matching = [
+            entry
+            for entry in entries
+            if entry.permission == "manage_storage" and entry.location_id is None
+        ]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0].effect, "DENY")
+        self.assertEqual(matching[0].entry_id, str(latest.body["grant_id"]))
+        self.assertNotEqual(matching[0].entry_id, str(first.body["grant_id"]))
+
+        self.grant_inventory(effect="NONE")
+        entries = current_entries(organization_id=self.org.pk, role_ids={"SUPERVISOR"})
+        self.assertFalse(
+            any(
+                entry.permission == "manage_storage" and entry.location_id is None
+                for entry in entries
+            )
+        )
+
+    def test_legacy_subscriber_backfill_does_not_restore_changed_starting_grants(self):
+        from cya.authorization.inventory_bootstrap import ensure_inventory_access_bootstrap
+
+        changed = self.grant_inventory(
+            built_in_role="ADMINISTRATOR", permission="view_stock", effect="DENY"
+        )
+        self.assertIsNone(ensure_inventory_access_bootstrap(str(self.org.pk)))
+        entries = current_entries(organization_id=self.org.pk, role_ids={"ADMINISTRATOR"})
+        view_stock = next(entry for entry in entries if entry.permission == "view_stock")
+        self.assertEqual(view_stock.effect, "DENY")
+        self.assertEqual(view_stock.entry_id, str(changed.body["grant_id"]))
+
+    def test_actor_cannot_grant_a_permission_the_actor_does_not_hold(self):
+        self.grant_inventory(built_in_role="ADMINISTRATOR", permission="adjust", effect="DENY")
+        with self.assertRaises(CommandDenied):
+            self.grant_inventory(permission="adjust", effect="ALLOW")
+
+    def test_actor_without_manage_access_is_denied(self):
+        context = self.context(self.supervisor)
+        with test_agency_modules({INVENTORY}), self.assertRaises(CommandDenied):
+            set_inventory_grant(
+                built_in_role="CREW",
+                permission="view_stock",
+                location_id=None,
+                effect="ALLOW",
+                **context,
+            )
+
+    def test_actor_without_manage_access_cannot_probe_custom_role_ids(self):
+        context = self.context(self.supervisor)
+        with test_agency_modules({INVENTORY}), self.assertRaises(CommandDenied):
+            set_inventory_grant(
+                custom_role_id="0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c21",
+                permission="view_stock",
+                location_id=None,
+                effect="ALLOW",
+                **context,
+            )
+
+    def test_root_only_permissions_refuse_a_location_scope(self):
+        with self.assertRaises(CommandRefused):
+            self.grant_inventory(permission="catalog", location_id=str(self.vehicles[0].pk))

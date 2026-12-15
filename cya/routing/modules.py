@@ -10,12 +10,13 @@ commands are refused (cya.core.audit_commands.run_command), and its recurring jo
 if a route, action, command app or job is unmarked.
 """
 
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from types import MappingProxyType
 
-from django.http import HttpResponseNotFound
+from django.http import HttpResponse, HttpResponseNotFound
 
 from cya.routing.context import ROUTING_ALIAS, selected
 from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
@@ -23,6 +24,7 @@ from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHE
 CORE = "core"
 VEHICLE_CHECKS = MODULE_VEHICLE_CHECKS
 INVENTORY = MODULE_INVENTORY
+logger = logging.getLogger(__name__)
 # Before SPEC 16.0.0 the vehicle checks were "the vehicle checklist" (issue #367).
 VEHICLE_CHECKLIST = VEHICLE_CHECKS
 MARKS = frozenset({CORE, *MODULE_KEYS})
@@ -226,7 +228,7 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "vehicle-live-updates",
     }
 )
-INVENTORY_ROUTES = frozenset({"inventory-home"})
+INVENTORY_ROUTES = frozenset({"inventory-home", "inventory-access"})
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
 # Unknown event types fail closed so adding a producer requires an explicit module decision.
@@ -437,7 +439,10 @@ def action_module(action):
 
 
 def command_module(prepare):
-    """The module of a command, from the application that prepares it; None when unmarked."""
+    """The module of a command, from its explicit owner or preparing application."""
+    owner = getattr(prepare, "cya_module", None)
+    if owner in MARKS:
+        return owner
     name = getattr(prepare, "__module__", None) or ""
     parts = name.split(".")
     return COMMAND_APPS.get(".".join(parts[:2])) if len(parts) >= 2 else None
@@ -628,4 +633,24 @@ class ModuleMiddleware:
             return HttpResponseNotFound()
         if module != CORE and not module_is_subscribed(module):
             return HttpResponseNotFound()
+        selection = selected()
+        if (
+            module == INVENTORY
+            and selection is not None
+            and selection.routed
+            and selection.offboarding_id is None
+        ):
+            try:
+                from cya.authorization.inventory_bootstrap import (
+                    ensure_inventory_access_bootstrap,
+                )
+
+                ensure_inventory_access_bootstrap(selection.agency_id)
+            except Exception as exc:
+                logger.error("Inventory access bootstrap unavailable (%s)", type(exc).__name__)
+                return HttpResponse(
+                    "Inventory access is unavailable. Contact an agency administrator.",
+                    status=503,
+                    content_type="text/plain; charset=utf-8",
+                )
         return None

@@ -7,6 +7,7 @@ marks are issues #413, #414, #416 and #417.
 import io
 import uuid
 from datetime import timedelta
+from unittest import mock
 
 from django.core.management import call_command
 from django.db import DatabaseError, connections, transaction
@@ -92,6 +93,26 @@ class ViewAsCase(ScopeCase):
 
 
 class ViewAsOpenTests(ViewAsCase):
+    def test_custom_role_only_account_is_a_valid_inventory_target(self):
+        with mock.patch(
+            "cya.authorization.persistence.current_custom_role_ids",
+            return_value={str(new_id())},
+        ):
+            code, user_id, roles = read.view_as_target(TEST_AGENCY_ID, self.users[1].email)
+            self.assertIsNone(code)
+            self.assertEqual(user_id, str(self.users[1].pk))
+            self.assertEqual(roles, ["CUSTOM_ROLE"])
+            access = troubleshoot.open_access(
+                administrator_id=str(self.admin.pk),
+                agency_id=TEST_AGENCY_ID,
+                scope_kind="VIEW_AS",
+                scope_ids=[user_id],
+                target_roles=roles,
+                reason=REASON,
+                operation_id=new_id(),
+            )
+        self.assertEqual(access.target_roles, ["CUSTOM_ROLE"])
+
     def test_it_opens_for_one_active_user_with_a_role_matched_ignoring_case(self):
         response = self.post_view_as(" CREW0@Example.TEST ")
         # It lands on the target's own vehicle list (#417).

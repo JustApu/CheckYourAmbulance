@@ -35,14 +35,26 @@ from cya.authorization.commands import (
     change_role,
     change_roles,
 )
+from cya.authorization.custom_roles import (
+    assign_custom_role,
+    create_custom_role,
+    rename_custom_role,
+    retire_custom_role,
+)
 from cya.authorization.lifecycle import (
     InvalidRoleHistory,
     LastAdministrator,
     RoleEvent,
     current_roles,
 )
-from cya.authorization.models import RoleGrant
-from cya.core.audit_commands import CommandDenied, OperationConflict, OutcomeUnknown, RetryLater
+from cya.authorization.models import CustomRole, RoleGrant
+from cya.core.audit_commands import (
+    CommandDenied,
+    CommandRefused,
+    OperationConflict,
+    OutcomeUnknown,
+    RetryLater,
+)
 from cya.core.audit_transactions import AuditPersistenceFailure
 from cya.core.models import CommandReceipt
 from cya.shell import navigation
@@ -219,6 +231,31 @@ def _render_roles(
                 target.row_message = (
                     row_message if row_message and row_message["target"] == str(target.pk) else None
                 )
+    inventory_available = navigation.route_available("inventory-home")
+    custom_roles = []
+    if show and inventory_available:
+        try:
+            role_query = CustomRole.objects.filter(
+                organization_id=user.organization_id, active=True
+            )
+            custom_role_query = request.GET.get("custom_role_q", "").strip()[:100]
+            if custom_role_query:
+                role_query = role_query.filter(name__icontains=custom_role_query)
+            try:
+                role_offset = max(0, int(request.GET.get("custom_role_offset", "0")))
+            except ValueError:
+                role_offset = 0
+            role_offset = min(role_offset, 1000000)
+            custom_roles = list(role_query.order_by("name", "id")[role_offset : role_offset + 101])
+            for role in custom_roles[:100]:
+                role.rename_operation_id = str(uuid.uuid4())
+                role.retire_operation_id = str(uuid.uuid4())
+        except DatabaseError:
+            logger.error("custom role list unavailable")
+            role_list_error = (
+                "Custom Inventory roles could not be loaded. Reload the page to try again."
+            )
+            status = 503
     page_message = None
     if row_message and not any(target.row_message for target in targets):
         page_message = row_message
@@ -242,6 +279,14 @@ def _render_roles(
         "page_message": page_message,
         "row_message_shown": bool(row_message),
         "form_values": form_values or {},
+        "inventory_available": inventory_available,
+        "custom_roles": custom_roles[:100],
+        "custom_role_query": request.GET.get("custom_role_q", "").strip()[:100],
+        "custom_role_more": len(custom_roles) > 100,
+        "custom_role_offset": role_offset if show and inventory_available else 0,
+        "custom_role_create_operation_id": str(uuid.uuid4()),
+        "custom_role_assignment_operation_id": str(uuid.uuid4()),
+        "custom_role_saved": request.method == "GET" and request.GET.get("custom_saved") == "1",
     }
     return render(request, "authorization/roles.html", context, status=status)
 
@@ -330,6 +375,92 @@ def _change(request, user):
     # Post/redirect/get: reloading the result page never resubmits the change.
     query_string = "?" + urlencode({"saved": "1", **({"q": query} if query else {})})
     return HttpResponseRedirect(reverse("administration-roles") + query_string)
+
+
+def _custom_role_change(request, user):
+    action = request.POST.get("role_action", "")
+    operation_id = request.POST.get("operation_id", "")
+    try:
+        if uuid.UUID(operation_id).version != 4:
+            raise ValueError
+        context = {
+            "organization_id": str(user.organization_id),
+            "actor_id": str(user.pk),
+            "operation_id": operation_id,
+            "correlation_id": str(uuid.uuid4()),
+            "request_attempt_id": str(uuid.uuid4()),
+        }
+        if action == "CREATE":
+            result = create_custom_role(name=request.POST.get("name", ""), **context)
+        elif action == "RENAME":
+            result = rename_custom_role(
+                role_id=request.POST.get("role_id", ""),
+                name=request.POST.get("name", ""),
+                **context,
+            )
+        elif action == "RETIRE":
+            result = retire_custom_role(role_id=request.POST.get("role_id", ""), **context)
+        elif action in {"ASSIGN", "REVOKE"}:
+            result = assign_custom_role(
+                custom_role_id=request.POST.get("custom_role_id", ""),
+                user_id=request.POST.get("user_id", ""),
+                assigned=action == "ASSIGN",
+                **context,
+            )
+        else:
+            raise ValueError
+    except CommandDenied:
+        return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+    except OperationConflict:
+        return _render_roles(
+            request,
+            user,
+            status=409,
+            error="That request id was already used for different details. Reload and try again.",
+        )
+    except CommandRefused:
+        return _render_roles(
+            request,
+            user,
+            status=409,
+            error="The custom role change was refused. Check the current role and user state.",
+        )
+    except User.DoesNotExist:
+        return _render_roles(
+            request,
+            user,
+            status=404,
+            error="The user or custom role is not available.",
+        )
+    except ValueError:
+        return _render_roles(
+            request,
+            user,
+            status=400,
+            error="The request was not valid. Check the role, name and user.",
+        )
+    except (
+        RetryLater,
+        OutcomeUnknown,
+        AuditPersistenceFailure,
+        AuthorizationUnavailable,
+        DatabaseError,
+    ):
+        logger.error("custom Inventory role change unavailable")
+        return _render_roles(
+            request,
+            user,
+            status=503,
+            error="The change could not be confirmed. Reload the page to check current access.",
+        )
+    if result.operation_reused:
+        return _render_roles(
+            request,
+            user,
+            status=409,
+            error="That request id was used for different details. No new change was made.",
+        )
+    return HttpResponseRedirect(reverse("administration-roles") + "?custom_saved=1")
 
 
 def _role_list(codes):
@@ -461,6 +592,8 @@ def roles(request):
             return _save(request, user)
         if stage == "confirm":
             return _change(request, user)
+        if stage == "custom_role":
+            return _custom_role_change(request, user)
         if not _is_administrator(user):
             return deny_section(request, user, navigation.roles_for(user), "VIEW_ADMINISTRATION")
         return _failure(request, user, "INVALID", 400)

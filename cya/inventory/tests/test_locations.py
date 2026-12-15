@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
-from cya.checklists.tests.support import ChecklistCase
+from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory.commands import (
@@ -20,7 +20,13 @@ from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
-class StorageLocationCommandTests(ChecklistCase):
+class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
+    def setUp(self):
+        super().setUp()
+        from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
+
+        bootstrap_inventory_access(str(self.org.pk))
+
     def invoke(self, command, **kwargs):
         with test_agency_modules({INVENTORY}):
             return command(**kwargs)
@@ -64,6 +70,7 @@ class StorageLocationCommandTests(ChecklistCase):
         self.assertEqual(events[2].parent_id_at_time, None)
         self.assertEqual([event.sequence for event in events], [1, 2, 3, 4, 5])
         self.assertEqual(events[0].actor_user_id, str(self.admin.pk))
+        self.assertEqual(events[0].actor_custom_roles_at_time, [])
         self.assertEqual(events[0].command.command_type, "STORAGE_LOCATION_CREATE")
         self.assertEqual(events[0].recorded_at, events[0].command.recorded_at)
 

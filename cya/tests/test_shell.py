@@ -414,6 +414,17 @@ class NavigationTests(ShellTestCase):
             self.assertEqual(client.get("/inventory/").status_code, 404)
             self.assertNotIn("Inventory", self.labels(client.get("/"))[0])
 
+    def test_custom_inventory_role_does_not_expose_ambulance_check_sections(self):
+        client = self.client_for(self.make_user(roles=[]))
+        with (
+            test_agency_modules({INVENTORY}),
+            mock.patch.object(navigation, "has_custom_inventory_role", return_value=True),
+        ):
+            self.assertEqual(self.labels(client.get("/")), (["Inventory", "More"], ["Contact CheckYour"]))
+            self.assertEqual(client.get("/inventory/").status_code, 200)
+            self.assertNotEqual(client.get("/status/").status_code, 200)
+            self.assertNotEqual(client.get("/inspection/").status_code, 200)
+
     def test_legacy_emt_constant_aliases_crew(self):
         self.assertEqual(navigation.EMT, navigation.CREW)
 

@@ -1,0 +1,390 @@
+"""Inventory access administration and per-user access explanations (SPEC IAZ-4, IAZ-6)."""
+
+import logging
+import uuid
+
+from django.db import DatabaseError
+from django.http import HttpResponseRedirect
+from django.shortcuts import render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from cya.accounts.fields import new_id
+from cya.accounts.models import User
+from cya.accounts.returns import sign_in_redirect
+from cya.authorization.backend import AuthorizationUnavailable
+from cya.authorization.models import CustomRole
+from cya.core.audit_commands import (
+    CommandDenied,
+    CommandRefused,
+    OperationConflict,
+    OutcomeUnknown,
+    RetryLater,
+)
+from cya.core.audit_transactions import AuditPersistenceFailure
+from cya.inventory.access import (
+    current_entries,
+    current_role_ids,
+    effective_access,
+    explain_access,
+    location_path,
+    resolve_access,
+)
+from cya.inventory.grants import set_inventory_grant
+from cya.inventory.models import (
+    INVENTORY_BUILTIN_ROLES,
+    INVENTORY_GRANT_PERMISSIONS,
+    StorageLocation,
+)
+from cya.routing.modules import INVENTORY, require_module
+
+logger = logging.getLogger(__name__)
+CHOICE_PAGE_SIZE = 100
+PERMISSION_LABELS = {
+    "view_stock": "View stock",
+    "withdraw": "Withdraw",
+    "manage_stock": "Manage stock",
+    "adjust": "Adjust stock",
+    "manage_storage": "Manage storage",
+    "manage_access": "Manage access",
+    "catalog": "Catalog",
+    "financial_view": "View financial information",
+    "financial_manage": "Manage financial information",
+    "property": "Manage accountable property",
+    "directory": "Recipient directory",
+    "inventory_settings": "Inventory settings",
+    "backdate_beyond_window": "Backdate beyond the configured window",
+}
+
+
+def _can_manage(actor, location_id):
+    return effective_access(user=actor, permission="manage_access", location_id=location_id).allowed
+
+
+def _unavailable(request):
+    return render(
+        request,
+        "authorization/inventory_access.html",
+        {
+            "title": "Inventory access unavailable",
+            "error": "Access could not be verified. Reload the page before making a change.",
+            "status": 503,
+            "manageable_scopes": (),
+            "permissions": tuple(
+                (key, PERMISSION_LABELS[key]) for key in INVENTORY_GRANT_PERMISSIONS
+            ),
+            "roles": (),
+            "operation_id": str(uuid.uuid4()),
+        },
+        status=503,
+    )
+
+
+def _page(
+    request,
+    user,
+    *,
+    error="",
+    status=200,
+    location_id=None,
+    permission="",
+    subject_id="",
+    explanation=None,
+    operation_id=None,
+):
+    location_query = request.GET.get("location_q", "").strip()[:100]
+    location_rows = StorageLocation.objects.filter(
+        organization_id=user.organization_id, state="ACTIVE"
+    )
+    if location_query:
+        location_rows = location_rows.filter(name__icontains=location_query)
+    try:
+        location_offset = max(0, int(request.GET.get("location_offset", "0")))
+        role_offset = max(0, int(request.GET.get("role_offset", "0")))
+    except ValueError:
+        location_offset = role_offset = 0
+    location_offset, role_offset = min(location_offset, 1000000), min(role_offset, 1000000)
+    try:
+        locations = list(
+            location_rows.order_by("name", "id")[
+                location_offset : location_offset + CHOICE_PAGE_SIZE + 1
+            ]
+        )
+        actor_roles = current_role_ids(user)
+        actor_entries = current_entries(organization_id=user.organization_id, role_ids=actor_roles)
+    except (DatabaseError, AuthorizationUnavailable):
+        logger.error("inventory access page data unavailable")
+        return _unavailable(request)
+    location_more = len(locations) > CHOICE_PAGE_SIZE
+    locations = locations[:CHOICE_PAGE_SIZE]
+    scopes = [("root", "Agency root", None)]
+    scopes.extend((str(row.pk), row.name, str(row.pk)) for row in locations)
+    manageable = []
+    for value, label, location_id in scopes:
+        try:
+            path = location_path(location_id, organization_id=user.organization_id)
+            if resolve_access(
+                role_ids=actor_roles,
+                permission="manage_access",
+                location_path=path,
+                entries=actor_entries,
+            ).allowed:
+                manageable.append((value, label))
+        except (DatabaseError, AuthorizationUnavailable, ValueError):
+            logger.error("inventory access scope could not be resolved")
+            error = "Access could not be verified. Reload the page before making a change."
+            status = 503
+            manageable = []
+            break
+    if status == 503:
+        return _unavailable(request)
+    if not manageable and not location_more:
+        return render(
+            request,
+            "shell/forbidden.html",
+            {"title": "Not permitted"}
+            if status != 503
+            else {"title": "Inventory access unavailable"},
+            status=403 if status != 503 else 503,
+        )
+    role_query = request.GET.get("role_q", "").strip()[:100]
+    role_rows_query = CustomRole.objects.filter(organization_id=user.organization_id, active=True)
+    if role_query:
+        role_rows_query = role_rows_query.filter(name__icontains=role_query)
+    try:
+        role_rows = (
+            list(
+                role_rows_query.order_by("name", "id")[
+                    role_offset : role_offset + CHOICE_PAGE_SIZE + 1
+                ]
+            )
+            if manageable
+            else []
+        )
+    except (DatabaseError, AuthorizationUnavailable):
+        logger.error("inventory access role choices unavailable")
+        return _unavailable(request)
+    role_more = len(role_rows) > CHOICE_PAGE_SIZE
+    role_rows = role_rows[:CHOICE_PAGE_SIZE]
+    builtin_labels = {
+        "CREW": "Crew",
+        "SUPERVISOR": "Supervisor",
+        "SUPPLY_OFFICER": "Supply Officer",
+        "VEHICLE_OFFICER": "Vehicle Officer",
+        "ADMINISTRATOR": "Administrator",
+    }
+    roles = [("built_in", role, builtin_labels[role]) for role in INVENTORY_BUILTIN_ROLES]
+    roles.extend(("custom", str(row.pk), row.name) for row in role_rows)
+    role_labels = dict(builtin_labels)
+    role_labels.update({str(row.pk): row.name for row in role_rows})
+    if explanation:
+        explanation_role_ids = {
+            item["role_id"]
+            for item in explanation.get("roles", ())
+            if item["role_id"] not in builtin_labels
+        }
+        if explanation_role_ids:
+            try:
+                role_labels.update(
+                    {
+                        str(role_id): name
+                        for role_id, name in CustomRole.objects.filter(
+                            organization_id=user.organization_id, pk__in=explanation_role_ids
+                        ).values_list("pk", "name")
+                    }
+                )
+            except (DatabaseError, AuthorizationUnavailable):
+                logger.error("inventory access explanation labels unavailable")
+                return _unavailable(request)
+    location_labels = {value or "root": label for value, label in manageable}
+    if explanation:
+        explanation["roles"] = tuple(
+            {
+                **item,
+                "role_label": role_labels.get(item["role_id"], "Custom Inventory role"),
+                "location_label": location_labels.get(
+                    item["location_id"] or "root", "Storage location"
+                ),
+            }
+            for item in explanation["roles"]
+        )
+        explanation["allowing_roles"] = tuple(
+            role_labels.get(role_id, "Custom Inventory role")
+            for role_id in explanation["allowing_roles"]
+        )
+    return render(
+        request,
+        "authorization/inventory_access.html",
+        {
+            "title": "Inventory access",
+            "error": error,
+            "status": status,
+            "manageable_scopes": manageable,
+            "selected_location": str(location_id) if location_id else "root",
+            "permissions": tuple(
+                (key, PERMISSION_LABELS[key]) for key in INVENTORY_GRANT_PERMISSIONS
+            ),
+            "selected_permission": permission,
+            "subject_id": subject_id,
+            "explanation": explanation,
+            "roles": roles,
+            "custom_roles": role_rows,
+            "location_query": location_query,
+            "role_query": role_query,
+            "location_more": location_more,
+            "role_more": role_more,
+            "location_offset": location_offset,
+            "role_offset": role_offset,
+            "scope_page_empty": not manageable,
+            "operation_id": operation_id or str(uuid.uuid4()),
+        },
+        status=status,
+    )
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "POST"])
+def access(request):
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    if request.method == "GET":
+        return _page(request, user)
+    stage = request.POST.get("stage")
+    if stage == "explain":
+        try:
+            location_value = request.POST.get("location_id", "root")
+            location_id = None if location_value == "root" else location_value
+            if not _can_manage(user, location_id):
+                raise PermissionError
+            permission = request.POST.get("permission", "")
+            subject_email = request.POST.get("subject_email", "").strip()
+            matches = list(
+                User.objects.filter(
+                    organization_id=user.organization_id,
+                    email__iexact=subject_email,
+                ).order_by("pk")[:2]
+            )
+            if len(matches) != 1:
+                raise User.DoesNotExist
+            result = explain_access(
+                actor=user,
+                subject=matches[0],
+                permission=permission,
+                location_id=location_id,
+            )
+        except User.DoesNotExist:
+            return _page(
+                request,
+                user,
+                error="Choose a user, permission and location in your organization.",
+                status=400,
+            )
+        except PermissionError:
+            return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+        except ValueError:
+            return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+        except (DatabaseError, AuthorizationUnavailable):
+            logger.error("inventory access explanation unavailable")
+            return _page(
+                request,
+                user,
+                error="Access could not be verified. Reload the page to try again.",
+                status=503,
+            )
+        return _page(
+            request,
+            user,
+            location_id=location_id,
+            permission=permission,
+            subject_id=subject_email,
+            explanation=result,
+        )
+    if stage != "grant":
+        return _page(
+            request,
+            user,
+            error="The request was not valid. Reload the page and try again.",
+            status=400,
+        )
+    operation_id = ""
+    try:
+        role_kind, separator, role_value = request.POST.get("role", "").partition(":")
+        if not separator:
+            raise ValueError
+        built_in_role, custom_role_id = (
+            (role_value, None) if role_kind == "built_in" else (None, role_value)
+        )
+        operation_id = request.POST.get("operation_id", "")
+        if uuid.UUID(operation_id).version != 4:
+            raise ValueError
+        result = set_inventory_grant(
+            built_in_role=built_in_role,
+            custom_role_id=custom_role_id,
+            permission=request.POST.get("permission", ""),
+            location_id=(
+                None
+                if request.POST.get("location_id") == "root"
+                else request.POST.get("location_id") or None
+            ),
+            effect=request.POST.get("effect", ""),
+            organization_id=str(user.organization_id),
+            actor_id=str(user.pk),
+            operation_id=operation_id,
+            correlation_id=str(uuid.uuid4()),
+            request_attempt_id=str(new_id()),
+        )
+    except CommandRefused as exc:
+        messages = {
+            "NO_CHANGE": "The selected role already has that grant state at this scope.",
+            "LAST_ROOT_ACCESS_MANAGER": (
+                "The change would leave no active user with agency-root access management."
+            ),
+        }
+        message = messages.get(
+            getattr(exc, "reason_code", ""),
+            "The grant change was refused. Check the details and current access.",
+        )
+        return _page(request, user, error=message, status=409, operation_id=operation_id)
+    except CommandDenied:
+        return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+    except OperationConflict:
+        return _page(
+            request,
+            user,
+            error="That request id was already used for different details. Reload and try again.",
+            status=409,
+        )
+    except ValueError:
+        return _page(
+            request,
+            user,
+            error="The request was not valid. Check the role, permission, location and effect.",
+            status=400,
+            operation_id=operation_id,
+        )
+    except (
+        OutcomeUnknown,
+        RetryLater,
+        AuditPersistenceFailure,
+        AuthorizationUnavailable,
+        DatabaseError,
+    ):
+        logger.error("inventory grant change unavailable")
+        return _page(
+            request,
+            user,
+            error="The change could not be confirmed. Reload access before trying again.",
+            status=503,
+            operation_id=operation_id,
+        )
+    if result.operation_reused:
+        return _page(
+            request,
+            user,
+            error="That request id was used for different details. No new change was made.",
+            status=409,
+        )
+    return HttpResponseRedirect(reverse("inventory-access") + "?saved=1")

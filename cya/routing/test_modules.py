@@ -221,6 +221,61 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             self.assertIsNone(self.view("inventory-home"))
             self.assertEqual(self.view("inspection").status_code, 404)
 
+    def test_existing_inventory_subscriber_gets_the_one_time_access_baseline(self):
+        selection = SimpleNamespace(
+            routed=True,
+            agency_id=TEST_AGENCY_ID,
+            offboarding_id=None,
+        )
+        with (
+            mock.patch("cya.routing.modules.selected", return_value=selection),
+            mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
+            mock.patch(
+                "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
+            ) as ensure_bootstrap,
+        ):
+            self.assertIsNone(self.view("inventory-home"))
+        ensure_bootstrap.assert_called_once_with(TEST_AGENCY_ID)
+
+    def test_offboarding_inventory_requests_do_not_attempt_the_bootstrap_write(self):
+        selection = SimpleNamespace(
+            routed=True,
+            agency_id=TEST_AGENCY_ID,
+            offboarding_id="offboarding-id",
+        )
+        with (
+            mock.patch("cya.routing.modules.selected", return_value=selection),
+            mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
+            mock.patch(
+                "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
+            ) as ensure_bootstrap,
+        ):
+            self.assertIsNone(self.view("inventory-home"))
+        ensure_bootstrap.assert_not_called()
+
+    def test_failed_existing_subscriber_bootstrap_returns_a_sanitized_503(self):
+        selection = SimpleNamespace(
+            routed=True,
+            agency_id=TEST_AGENCY_ID,
+            offboarding_id=None,
+        )
+        with (
+            mock.patch("cya.routing.modules.selected", return_value=selection),
+            mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
+            mock.patch(
+                "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap",
+                side_effect=RuntimeError("sensitive database details"),
+            ),
+        ):
+            response = self.view("inventory-home")
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(
+            response,
+            "Inventory access is unavailable. Contact an agency administrator.",
+            status_code=503,
+        )
+        self.assertNotContains(response, "sensitive database details", status_code=503)
+
     def test_actions_are_denied_before_roles(self):
         self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))
         with modules.test_agency_modules(NONE):
