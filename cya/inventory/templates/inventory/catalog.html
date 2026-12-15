@@ -13,7 +13,7 @@
 <section aria-labelledby="catalog-items-heading">
   <h2 id="catalog-items-heading">Items</h2>
   {% if items %}
-  <table>
+  <table aria-labelledby="catalog-items-heading">
     <thead><tr><th scope="col">Name</th><th scope="col">Internal ID</th><th scope="col">Kind</th><th scope="col">Base unit</th><th scope="col">Category</th><th scope="col">Status</th></tr></thead>
     <tbody>
     {% for item in items %}
