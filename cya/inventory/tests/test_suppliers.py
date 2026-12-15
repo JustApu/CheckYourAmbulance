@@ -88,6 +88,27 @@ class SupplierCommandTests(CatalogCase):
             "SUPPLIER_NAME_EXISTS",
         )
 
+    def test_accents_distinguish_names_but_composition_does_not(self):
+        # The key compares bytes, not the connection's accent-insensitive collation.
+        plain = self.create(name="Cafe Supply")
+        composed = self.create(name="Café Supply")
+        self.assertNotEqual(plain, composed)
+        self.assertEqual(Supplier.objects.get(pk=composed).name_key, "café supply")
+        # The same name typed with a decomposed accent is the same supplier.
+        self.assertEqual(
+            self.refusal(suppliers.create_supplier, values={"name": "CAFÉ supply"}),
+            "SUPPLIER_NAME_EXISTS",
+        )
+        self.assertEqual(
+            self.refusal(
+                suppliers.update_supplier,
+                supplier_id=plain,
+                revision=1,
+                values={"name": "Café Supply"},
+            ),
+            "SUPPLIER_NAME_EXISTS",
+        )
+
     def test_invalid_input_is_refused_with_a_reason(self):
         for change, reason in (
             ({"name": " "}, "INVALID_SUPPLIER_NAME"),

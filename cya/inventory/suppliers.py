@@ -9,6 +9,7 @@ complete post-change record.
 """
 
 import re
+import unicodedata
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -49,8 +50,13 @@ def receiving_may_add_suppliers(organization_id):
 
 
 def name_key(name):
-    """The agency-unique matching key for a supplier name (IRP-4 matches suppliers by name)."""
-    return " ".join(name.split()).casefold()
+    """The agency-unique matching key for a supplier name (IRP-4 matches suppliers by name).
+
+    Whitespace runs collapse, the text is NFC-normalized (a composed and a decomposed accent are
+    the same name) and case-folded. The column compares bytes (``utf8mb4_bin``), so accents still
+    distinguish names: *Cafe* and *Café* are two suppliers.
+    """
+    return unicodedata.normalize("NFC", " ".join(name.split())).casefold()
 
 
 def _values(values):
