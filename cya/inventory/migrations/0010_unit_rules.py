@@ -53,7 +53,8 @@ IF NEW.variant_id IS NOT NULL AND EXISTS (SELECT 1 FROM catalog_barcode b
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit replaces one with barcodes';
 END IF;
 END""",
-    # CAT-7: a conversion is retired, never edited.
+    # CAT-7: a conversion is retired, never edited; its barcodes are retired first (CAT-9), so a
+    # scan never resolves to a retired unit.
     r"""CREATE TRIGGER `cya_unit_conversion_bu` BEFORE UPDATE ON `unit_conversion`
 FOR EACH ROW BEGIN
 IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.item_id <=> OLD.item_id)
@@ -64,6 +65,8 @@ IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.item_id <=> OLD
  OR OLD.state <> 'ACTIVE' OR NEW.state <> 'RETIRED'
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging units are retired, never edited';
 END IF;
+IF EXISTS (SELECT 1 FROM catalog_barcode b WHERE b.unit_conversion_id=OLD.id AND b.state='ACTIVE')
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'packaging unit has active barcodes'; END IF;
 END""",
     (
         "CREATE TRIGGER `cya_unit_conversion_bd` BEFORE DELETE ON `unit_conversion` "

@@ -326,6 +326,11 @@ class UnitCommandTests(UnitCase):
         with transaction.atomic(), self.assertRaises(DatabaseError):
             CatalogBarcode.objects.filter(pk=plain).update(unit_conversion_id=item_box)
 
+        # A unit cannot be retired directly while an active barcode names it.
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            UnitConversion.objects.filter(pk=item_box).update(state="RETIRED", active_unit_key=None)
+        self.assertEqual(UnitConversion.objects.get(pk=item_box).state, "ACTIVE")
+
         # Retiring a unit retires its barcodes in the same command, so their codes are free.
         self.retire_unit(item_id, item_box)
         states = dict(CatalogBarcode.objects.values_list("id", "state"))
