@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
+from django.utils import timezone
 
 from cya.checklists.tests.support import ChecklistCase
 from cya.core.audit_commands import CommandDenied, CommandRefused
