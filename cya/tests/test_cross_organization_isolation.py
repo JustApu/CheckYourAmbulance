@@ -405,7 +405,16 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "reading_id": reading.body["entry_id"],
             "request_id": request.body["request_id"],
             "selection_id": self.agency_a_audit_selection(),
+            "supplier_id": self.agency_a_supplier(),
         }
+
+    def agency_a_supplier(self):
+        """One supplier of agency A (#582), for the supplier page route."""
+        from cya.inventory.models import Supplier
+        from cya.inventory.suppliers import name_key
+
+        name = "Synthetic isolation supplier"
+        return Supplier.objects.create(organization=self.org, name=name, name_key=name_key(name)).pk
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
