@@ -179,8 +179,6 @@ def move_location(*, location_id, parent_id=None, **context):
     canonical_id(location_id)
     if parent_id is not None:
         canonical_id(parent_id)
-    if location_id == parent_id:
-        raise CommandRefused("LOCATION_CYCLE")
     org_id = context["organization_id"]
 
     def build(actor):
