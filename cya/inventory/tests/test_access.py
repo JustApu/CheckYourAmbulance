@@ -131,6 +131,20 @@ class ResolveAccessTests(TestCase):
                 entries=entries,
             )
 
+    def test_removing_a_deny_without_inherited_access_does_not_require_that_permission(self):
+        entries = (
+            GrantEntry("ADMINISTRATOR", "manage_access", None, "ALLOW", "admin-access"),
+            GrantEntry("SUPERVISOR", "withdraw", "location", "DENY", "local-deny"),
+        )
+        require_grant_change(
+            actor_role_ids={"ADMINISTRATOR"},
+            target_role_id="SUPERVISOR",
+            permission="withdraw",
+            location_path=self.path,
+            effect="NONE",
+            entries=entries,
+        )
+
     def test_transfer_requires_manage_stock_at_both_endpoints(self):
         allowed = AccessDecision(True, (), ("SUPERVISOR",))
         denied = AccessDecision(False, (), ())

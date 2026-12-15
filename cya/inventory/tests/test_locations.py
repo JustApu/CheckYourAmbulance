@@ -127,6 +127,46 @@ class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
             )
         self.assertEqual(StorageLocation.objects.get(pk=cabinet).parent_id, old_parent)
 
+    def test_rename_retire_and_restore_require_parent_storage_scope(self):
+        rename_parent = self.create("Rename parent").body["location_id"]
+        rename_target = self.create("Rename target", rename_parent).body["location_id"]
+        retire_parent = self.create("Retire parent").body["location_id"]
+        retire_target = self.create("Retire target", retire_parent).body["location_id"]
+        restore_parent = self.create("Restore parent").body["location_id"]
+        restore_target = self.create("Restore target", restore_parent).body["location_id"]
+        self.invoke(retire_location, location_id=restore_target, **self.context(self.admin))
+        for location_id in (rename_target, retire_target, restore_target):
+            self.grant_storage(location_id, "ALLOW")
+        self.grant_storage(None, "DENY")
+
+        for command, location_id, extra in (
+            (rename_location, rename_target, {"name": "Changed"}),
+            (retire_location, retire_target, {}),
+            (restore_location, restore_target, {}),
+        ):
+            with self.subTest(command=command.__name__), self.assertRaises(CommandDenied):
+                self.invoke(command, location_id=location_id, **extra, **self.context(self.admin))
+
+    def test_unprivileged_user_cannot_probe_location_existence(self):
+        existing = self.create("Private location").body["location_id"]
+        missing = str(uuid4())
+        for location_id in (existing, missing):
+            with self.subTest(location_id=location_id), self.assertRaises(CommandDenied):
+                self.invoke(
+                    rename_location,
+                    location_id=location_id,
+                    name="New name",
+                    **self.context(self.supervisor),
+                )
+        with self.assertRaises(CommandRefused) as caught:
+            self.invoke(
+                rename_location,
+                location_id=missing,
+                name="New name",
+                **self.context(self.admin),
+            )
+        self.assertEqual(caught.exception.reason_code, "LOCATION_NOT_FOUND")
+
     def test_name_validation_and_sibling_uniqueness(self):
         self.create("A")
         for name in ("", "  ", "X" * 201, None):

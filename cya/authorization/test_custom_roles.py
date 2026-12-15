@@ -93,6 +93,28 @@ class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
                     **self.context(self.supervisor),
                 )
 
+    def test_custom_role_revoke_and_retire_remain_available_without_inventory(self):
+        created = self.run_role_command(create_custom_role, name="Core role")
+        role_id = created.body["custom_role_id"]
+        self.run_role_command(
+            assign_custom_role,
+            custom_role_id=role_id,
+            user_id=str(self.crew.pk),
+            assigned=True,
+        )
+
+        with test_agency_modules(set()):
+            assign_custom_role(
+                custom_role_id=role_id,
+                user_id=str(self.crew.pk),
+                assigned=False,
+                **self.context(self.admin),
+            )
+            retire_custom_role(role_id=role_id, **self.context(self.admin))
+
+        self.assertNotIn(role_id, current_custom_role_ids(self.crew))
+        self.assertFalse(CustomRole.objects.get(pk=role_id).active)
+
     def test_invalid_custom_role_name_is_refused(self):
         with test_agency_modules({INVENTORY}):
             with self.assertRaises(CommandRefused):
