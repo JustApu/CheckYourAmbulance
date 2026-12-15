@@ -1,4 +1,4 @@
-"""Catalog pages (SPEC 10.6 CAT-1 to CAT-5, issue #580).
+"""Catalog pages (SPEC 10.6 CAT-1 to CAT-7; issues #580 and #581).
 
 Both pages need the agency-wide catalog grant (IAZ-2); a refusal is audited (section 3.4).
 Writes go through cya.inventory.catalog, which checks the grant again under its own lock.
@@ -26,7 +26,7 @@ from cya.core.audit_commands import (
     RetryLater,
 )
 from cya.core.audit_transactions import AuditPersistenceFailure
-from cya.inventory import catalog, suppliers
+from cya.inventory import catalog, suppliers, units
 from cya.inventory.access import effective_access
 from cya.inventory.models import (
     CatalogBarcode,
@@ -34,6 +34,7 @@ from cya.inventory.models import (
     CatalogItem,
     CatalogSupplierItem,
     Supplier,
+    UnitConversion,
 )
 from cya.routing.modules import INVENTORY, require_module
 
@@ -53,6 +54,8 @@ SNAPSHOT_LABELS = {
     "supplier_id": "Supplier ID",
     "supplier_type": "Type",
     "account_number": "Account number",
+    "unit_conversion_id": "Packaging unit ID",
+    "base_quantity": "Base units in one",
 }
 KIND_LABELS = {"INVENTORY": "Inventory (stocked)", "NON_STOCK": "Non-stock", "SERVICE": "Service"}
 TRACKING_LABELS = {
@@ -76,6 +79,8 @@ EVENT_LABELS = {
     "SOURCE_UPDATED": "Supplier item code changed",
     "SOURCE_DEACTIVATED": "Supplier no longer used for the item",
     "SOURCE_REACTIVATED": "Supplier used for the item again",
+    "UNIT_ADDED": "Packaging unit added",
+    "UNIT_RETIRED": "Packaging unit retired",
 }
 REFUSALS = {
     "SUPPLIER_NOT_FOUND": "That supplier was not found.",
@@ -112,6 +117,20 @@ REFUSALS = {
     "ITEM_HAS_POSTED_TRANSACTIONS": "The item has posted stock transactions, so that cannot change.",
     "CATALOG_ITEM_NOT_FOUND": "That catalog item was not found.",
     "CATALOG_VARIANT_NOT_FOUND": "That variant was not found on this item.",
+    "INVALID_UNIT": "Enter a packaging unit name of up to 40 characters, such as box or case.",
+    "INVALID_CONVERSION": "Enter how many base units one packaging unit holds: 1 to 1,000,000.",
+    "UNIT_IS_BASE_UNIT": "That is the item's base unit. Choose another packaging unit name.",
+    "UNIT_EXISTS": "That packaging unit already exists for this item or variant.",
+    "UNIT_NOT_FOUND": "That packaging unit was not found on this item.",
+    "UNIT_NOT_AVAILABLE": (
+        "That packaging unit is retired or does not apply to the chosen item or variant."
+    ),
+    "UNIT_REPLACES_BARCODED_UNIT": (
+        "Barcodes of this variant name the item's unit of that name. Retire them first."
+    ),
+    "BASE_UNIT_HAS_PACKAGING_UNITS": (
+        "The base unit cannot change while the item has packaging units. Retire them first."
+    ),
 }
 
 
@@ -308,7 +327,7 @@ def catalog_list(request):
             | Q(category__icontains=query)
             | Q(alternate_names__icontains=query)
             | Q(variants__internal_id__icontains=query)
-            | Q(barcodes__active_code=query)
+            | (Q(barcodes__active_code=query) if catalog.CODE.match(query) else Q(pk__in=[]))
         ).distinct()
     try:
         items = list(rows.order_by("name", "internal_id", "id")[offset : offset + PAGE_SIZE + 1])
@@ -428,7 +447,20 @@ def _item_command(request, user, item):
             item_id=item_id,
             variant_id=post.get("variant_id") or None,
             code=post.get("code", ""),
+            unit_conversion_id=post.get("unit_conversion_id") or None,
             **context,
+        )
+    if action == "add_unit":
+        return lambda: units.add_unit(
+            item_id=item_id,
+            variant_id=post.get("variant_id") or None,
+            unit=post.get("unit", ""),
+            base_quantity=units.whole_number(post.get("base_quantity")),
+            **context,
+        )
+    if action == "retire_unit":
+        return lambda: units.retire_unit(
+            item_id=item_id, unit_conversion_id=post.get("unit_conversion_id", ""), **context
         )
     if action == "add_supplier_item":
         return lambda: suppliers.add_supplier_item(
@@ -510,8 +542,13 @@ def catalog_item(request, item_id):
         variants = list(item.variants.order_by("internal_id", "id"))
         barcodes = list(
             CatalogBarcode.objects.filter(organization_id=user.organization_id, item=item)
-            .select_related("variant")
+            .select_related("variant", "unit_conversion")
             .order_by("state", "code", "id")
+        )
+        unit_conversions = list(
+            UnitConversion.objects.filter(organization_id=user.organization_id, item=item)
+            .select_related("variant")
+            .order_by("state", "variant_key", "base_quantity", "unit_key", "id")
         )
         supplier_items = list(
             CatalogSupplierItem.objects.filter(organization_id=user.organization_id, item=item)
@@ -525,7 +562,9 @@ def catalog_item(request, item_id):
         )
         events, history = history_page(
             CatalogEvent.objects.filter(organization_id=user.organization_id, item=item)
-            .select_related("actor_user", "variant", "barcode", "supplier_item__supplier")
+            .select_related(
+                "actor_user", "variant", "barcode", "supplier_item__supplier", "unit_conversion"
+            )
             .order_by("-sequence"),
             history_offset(request),
         )
@@ -549,6 +588,8 @@ def catalog_item(request, item_id):
             "alternate_name_lines": "\n".join(item.alternate_names),
             "variants": variants,
             "barcodes": barcodes,
+            "unit_conversions": unit_conversions,
+            "active_units": [row for row in unit_conversions if row.state == "ACTIVE"],
             "supplier_items": supplier_items,
             "supplier_choices": supplier_choices,
             "events": events,

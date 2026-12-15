@@ -5,6 +5,8 @@ under the agency row lock, so the shared internal-id namespace (CAT-2) and the o
 assignment rule for barcodes (CAT-9) are checked without races; the database repeats both
 checks. Each change appends a CatalogEvent with the complete post-change record (CAT-5).
 
+Packaging units and their conversions are in cya.inventory.units (CAT-6, CAT-7, issue #581).
+
 Edits that the ledger will later constrain (the base unit, CAT-7, and the tracking mode,
 PROP-1) consult ``has_posted_transactions``; until the ledger exists (issue #584) no catalog
 record has posted transactions, so both may still be changed.
@@ -27,6 +29,7 @@ from cya.inventory.models import (
     CatalogEvent,
     CatalogItem,
     CatalogVariant,
+    UnitConversion,
 )
 
 MAX_INTERNAL_ID = 64
@@ -317,11 +320,26 @@ def variant_snapshot(row):
 
 def barcode_snapshot(row):
     variant_id = str(row.variant_id) if row.variant_id else None
-    return {"code": row.code, "variant_id": variant_id, "state": row.state}
+    unit_id = str(row.unit_conversion_id) if row.unit_conversion_id else None
+    return {
+        "code": row.code,
+        "variant_id": variant_id,
+        "unit_conversion_id": unit_id,
+        "state": row.state,
+    }
 
 
 def _write_event(
-    receipt, actor, item, event_type, snapshot, *, variant=None, barcode=None, supplier_item=None
+    receipt,
+    actor,
+    item,
+    event_type,
+    snapshot,
+    *,
+    variant=None,
+    barcode=None,
+    supplier_item=None,
+    unit_conversion=None,
 ):
     previous = CatalogEvent.objects.filter(item=item).order_by("-sequence").first()
     CatalogEvent.objects.create(
@@ -330,6 +348,7 @@ def _write_event(
         variant=variant,
         barcode=barcode,
         supplier_item=supplier_item,
+        unit_conversion=unit_conversion,
         command=receipt,
         actor_user=actor.user,
         actor_roles_at_time=list(actor.roles),
@@ -397,6 +416,12 @@ def update_item(*, item_id, revision, values, **context):
                 # CAT-7: the base unit of an item with posted transactions cannot change;
                 # PROP-1: nor its tracking mode, and so nor its kind.
                 raise CommandRefused("ITEM_HAS_POSTED_TRANSACTIONS")
+            if (
+                "base_unit" in changed
+                and UnitConversion.objects.filter(item=row, state="ACTIVE").exists()
+            ):
+                # Packaging units are counted in the base unit (CAT-6): retire them first.
+                raise CommandRefused("BASE_UNIT_HAS_PACKAGING_UNITS")
             if cleaned["kind"] != "INVENTORY" and (
                 row.variants.filter(lot_policy__isnull=False).exists()
                 or row.variants.filter(expiry_policy__isnull=False).exists()
@@ -583,10 +608,13 @@ def set_variant_active(*, item_id, variant_id, revision, active, **context):
 # Barcode commands -------------------------------------------------------------------------
 
 
-def add_barcode(*, item_id, code, variant_id=None, **context):
+def add_barcode(*, item_id, code, variant_id=None, unit_conversion_id=None, **context):
+    """Assign a code to an item or variant, optionally for one of its packaging units (CAT-9)."""
     canonical_id(item_id)
     if variant_id is not None:
         canonical_id(variant_id)
+    if unit_conversion_id is not None:
+        canonical_id(unit_conversion_id)
     org_id = context["organization_id"]
     barcode_id = new_id()
 
@@ -603,6 +631,9 @@ def add_barcode(*, item_id, code, variant_id=None, **context):
             if variant_id is not None:
                 variant = _locked_variant(org_id, item.pk, variant_id)
             # CAT-9: a code assigned to two records is refused when assigned.
+            unit = None
+            if unit_conversion_id is not None:
+                unit = _available_unit(org_id, item, variant, unit_conversion_id)
             if CatalogBarcode.objects.filter(organization_id=org_id, active_code=value).exists():
                 raise CommandRefused("BARCODE_ASSIGNED")
             row = CatalogBarcode.objects.create(
@@ -612,6 +643,7 @@ def add_barcode(*, item_id, code, variant_id=None, **context):
                 variant=variant,
                 code=value,
                 active_code=value,
+                unit_conversion=unit,
             )
             _write_event(
                 receipt,
@@ -625,12 +657,33 @@ def add_barcode(*, item_id, code, variant_id=None, **context):
 
         return _plan(item_id, apply, {"barcode_added": True}, barcode_id=barcode_id)
 
-    return _run(
-        context,
-        "CATALOG_BARCODE_ADD",
-        {"item_id": item_id, "variant_id": variant_id, "code": code},
-        build,
+    request = {"item_id": item_id, "variant_id": variant_id, "code": code}
+    if unit_conversion_id is not None:
+        request["unit_conversion_id"] = unit_conversion_id
+    return _run(context, "CATALOG_BARCODE_ADD", request, build)
+
+
+def _available_unit(org_id, item, variant, unit_conversion_id):
+    """The locked packaging unit a new barcode names: an active unit this item or variant uses,
+    its own or, unless the variant replaces it, the item's (CAT-2, CAT-6)."""
+    row = (
+        UnitConversion.objects.select_for_update()
+        .filter(organization_id=org_id, item=item, pk=unit_conversion_id)
+        .first()
     )
+    if row is None:
+        raise CommandRefused("UNIT_NOT_FOUND")
+    variant_id = variant.pk if variant is not None else None
+    replaced = (
+        row.variant_id is None
+        and variant is not None
+        and UnitConversion.objects.filter(
+            item=item, variant=variant, active_unit_key=row.unit_key
+        ).exists()
+    )
+    if row.state != "ACTIVE" or row.variant_id not in {None, variant_id} or replaced:
+        raise CommandRefused("UNIT_NOT_AVAILABLE")
+    return row
 
 
 def retire_barcode(*, item_id, barcode_id, **context):
