@@ -5,7 +5,7 @@ modules (TEN-7: never during troubleshooting access), with a stated reason and a
 one-time operation id. Each change records its routing audit event (copied to the agency's audit
 log) and an append-only row in routing_agency_module_change, in one routing transaction; a
 database trigger refuses a row without its event. An agency keeps at least one module, and a
-module that is not available yet (Inventory) cannot be subscribed. Ending a subscription changes
+module that is not available yet cannot be subscribed. Ending a subscription changes
 none of the module's data. An identical retry returns the first change and makes no second one.
 """
 

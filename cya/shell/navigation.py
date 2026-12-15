@@ -1,9 +1,9 @@
 """Navigation for the application shell, filtered by the signed-in user's roles.
 
 SECTIONS is the access table: each section page checks it on the server. TABS and MORE are
-what the navigation shows (issue #194): the same five places for every role, Home, Inspect,
-Problems, Vehicles and More, with Administration under More for roles that may open it. "Problems" is the
-on-screen word for what the SPEC, code and records call deficiencies. Vehicles brings the
+what the navigation shows (issue #194): Home and subscribed module pages, Inspect, Problems,
+Vehicles and Inventory, with Administration under More for roles that may open it. "Problems" is
+the on-screen word for what the SPEC, code and records call deficiencies. Vehicles brings the
 vehicle status list and fleet readiness together.
 
 Hiding a link is a convenience only: every page still enforces access on the
@@ -41,12 +41,14 @@ class Section:
     roles: frozenset  # a user needs at least one of these (union of roles, SPEC 3.2)
 
 
-# Placeholders for the feature issues. Inspection, fleet and deficiency
-# records are open to every built-in role (SPEC 3.3). Administration is open to
+# Inspection, fleet and deficiency records are open to every built-in role (SPEC 3.3).
+# The Inventory landing page is likewise available to every role in an agency with that module.
+# Administration is open to
 # Supervisors (issue #130 part 5b) and Supply Officers (part 5c, for kit instances): its
 # landing page lists only the pages a user may open, and every page checks its own action,
 # so role administration and import stay Administrator-only.
 SECTIONS = (
+    Section("inventory", "Inventory", "inventory-home", ALL_ROLES),
     Section("fleet", "Fleet", "fleet-readiness", ALL_ROLES),
     Section("inspection", "Inspection", "inspection", ALL_ROLES),
     Section("status", "Vehicle status", "status", ALL_ROLES),
@@ -72,6 +74,7 @@ class Tab:
 
 TABS = (
     Tab("home", "Home", "home", "home", ("/",), ALL_ROLES),
+    Tab("inventory", "Inventory", "inventory", "inventory-home", ("/inventory/",), ALL_ROLES),
     Tab("inspect", "Inspect", "inspect", "inspection", ("/inspection/",), ALL_ROLES),
     Tab("problems", "Problems", "problems", "deficiencies", ("/problems/",), ALL_ROLES),
     Tab("vehicles", "Vehicles", "vehicles", "status", ("/status/", "/fleet/"), ALL_ROLES),
@@ -123,6 +126,7 @@ SHORTCUTS = {
     "inspect": "i",
     "problems": "p",
     "vehicles": "v",
+    "inventory": "m",
     "administration": "a",
 }
 

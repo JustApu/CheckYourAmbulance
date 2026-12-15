@@ -21,7 +21,7 @@ class NotificationCase(ChecklistCase):
         actor=None,
         roles=(),
         user_ids=(),
-        event_type="status.changed",
+        event_type="vehicle.status_changed",
         source_id=None,
         fail_after=False,
         **extra,
