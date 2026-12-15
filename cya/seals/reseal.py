@@ -45,6 +45,7 @@ from cya.seals.models import (
     SealInspectionKitVerification,
     SealSubstitution,
 )
+from cya.seals.reliance import seal_relied_on
 from cya.seals.scope import (
     MAX_SCOPE,
     resolve_kit_lines,
@@ -315,6 +316,7 @@ def reseal(
                     nested_seal is None
                     or nested_seal.pk != substitution.seal_event_id
                     or covered_kit not in kit_sealable(organization_id, [covered_kit], now)
+                    or not seal_relied_on(organization_id, nested_seal, now)
                 ):
                     raise SealError("a nested kit seal has changed")
                 nested_scope, nested_assignments = resolve_scope(
@@ -543,6 +545,19 @@ def reseal(
                     event_type="AUDIT_FULFILLED",
                     **paper_fields,
                 )
+                if audit_request.audit_selection_id is not None:
+                    # SPEC 18.0.0 KAUD-9 (issue #608): fulfilling a program's audit notifies.
+                    from cya.seals.audit_selection import notify_fulfilled
+
+                    notify_fulfilled(
+                        receipt,
+                        event_id=fulfillment_id,
+                        audit_request=audit_request,
+                        vehicle_id=vehicle_id,
+                        kit_id=kit_id,
+                        slot_id=slot_id,
+                        actor_user_id=current.user.pk if current.user else None,
+                    )
             from cya.live_updates.publish import publish_vehicle_update
 
             publish_vehicle_update(

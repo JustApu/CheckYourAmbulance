@@ -46,6 +46,7 @@ from cya.operations import views as operations_views
 from cya.paper import api as paper_api
 from cya.routing import tickets_views, troubleshoot_agency
 from cya.seals import api as seal_api
+from cya.seals import audit_views as seal_audit_views
 from cya.seals import views as seal_views
 from cya.shell import brand_views
 from cya.shell import views as shell
@@ -236,6 +237,16 @@ urlpatterns = [
         "administration/kit-instances/locations/",
         location_views.kit_locations,
         name="kit-instance-locations",
+    ),
+    path(
+        "administration/seal-audits/",
+        seal_audit_views.audit_programs,
+        name="seal-audit-programs",
+    ),
+    path(
+        "administration/seal-audits/selections/<uuid:selection_id>/",
+        seal_audit_views.selection_detail,
+        name="seal-audit-selection",
     ),
     path(
         "administration/kit-instances/vehicles/",

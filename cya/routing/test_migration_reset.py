@@ -112,9 +112,11 @@ class SwitchRecordTests(TestCase):
         live = migration_reset._live_columns(connection)
         # The test database has every migration's columns, but this record models a database
         # part way through the initial migrations. 0004 and 0005 (vehicle_related, #535) add
-        # these columns after the reset state.
+        # these columns after the reset state, and seals 0004 (#608) adds
+        # seal_event.audit_selection_id.
         live["deficiency_category"].discard("active")
         live["deficiency_category"].discard("vehicle_related")
+        live["seal_event"].discard("audit_selection_id")
         with mock.patch.object(migration_reset, "_live_columns", return_value=live):
             self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), RESET_PAIRS - RULES_PAIRS)

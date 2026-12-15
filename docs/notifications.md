@@ -70,6 +70,8 @@ notification is written by the command that causes it, in its transaction, throu
 | `vehicle.expiration_warning` | the expiration warning job ([below](#expiration-warnings)) | the vehicle's current crew and all supervisors |
 | `vehicle_assignment.changed` | someone else assigned, moved, extended or ended a person's vehicle assignment, including by deactivating the vehicle | the person |
 | `vehicle_assignment.moved_off` | a person moved from one vehicle to another | nobody by default; the crew left on the vehicle they left can be switched on |
+| `seal_audit.selected` | an audit program selected a kit or cabinet for a full-content audit ([below](#kit-and-cabinet-audits)) | the vehicle's current crew and all supervisors (administrators can be switched on) |
+| `seal_audit.fulfilled` | a full inspection and reseal fulfilled an audit that an audit program selected | all supervisors (the crew and administrators can be switched on) |
 
 Recipient kinds: `ASSIGNEE` (the deficiency's assignee after the event), `REPORTER`, `REQUESTER`
 (of the extension or status request), `PARTICIPANTS` (of the session), `SUPERVISORS` and
@@ -185,6 +187,17 @@ sends **one notice per seal, marked expiration and interval**. A seal crossing 3
 - After the agency subscribes to Ambulance checks again, an interval entered before that day
   gets no notice. Home still shows it.
 - The payload holds ids, dates and the interval only.
+
+### Kit and cabinet audits
+
+`manage.py select_kit_audits` runs hourly (issue #608). For each audit program period it selects
+once, it writes one `AUDIT_REQUEST` seal event per selected kit or cabinet and one
+`seal_audit.selected` notice for each, payload `program_id`, `vehicle_id` and `kit_id` or
+`slot_id` (ids only), deep link to the vehicle's seal page. The selection is a worker command
+(service `worker.kit_audit_selection`, command `SEAL_AUDIT_SELECT`, job key
+`["<program id>","<period index>"]`), so a rerun replays without writing. When a full
+inspection and reseal fulfils a selected audit, the reseal's own transaction adds
+`seal_audit.fulfilled` with the same payload. A manual audit (SEAL-7) sends neither notice.
 
 ## Email delivery
 

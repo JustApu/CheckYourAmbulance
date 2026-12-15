@@ -453,13 +453,15 @@
       data.subjects.forEach(function (subject) {
         var box = element("article"), h = element("h3", subject.label), info = element("p");
         info.textContent = (subject.kind === "kit" ? "Kit" : "Cabinet") + " · " + subject.state.replace("_", " ").toLowerCase() +
-          (subject.no_expiration ? " · no expiration" : subject.expiration ? " · expires " + subject.expiration : "");
+          (subject.no_expiration ? " · no expiration" : subject.expiration ? " · expires " + subject.expiration : "") +
+          (subject.audit_source === "PROGRAM" ? " · selected by an audit program" : subject.audit_source === "MANUAL" ? " · requested manually" : "");
         box.appendChild(h); box.appendChild(info);
         if (paper) { list.appendChild(box); paperActions(box, subject); return; }
         if (subject.state === "SEALED") { box.appendChild(button("Verify seal", function () { verify(subject); })); }
         if (subject.state !== "OPEN") { box.appendChild(button("Break seal", function () { breakSeal(subject); })); }
         if (subject.state === "OPEN") { box.appendChild(button("Inspect and reseal", function () { inspect(subject); })); }
-        if (config.can_request_audit && !subject.audit_pending && subject.state !== "OPEN") {
+        if (subject.state === "RESEAL_REQUIRED") { box.appendChild(element("p", "This seal was applied before the current sealed designation. Break it, then fully inspect and reseal.")); }
+        if (config.can_request_audit && !subject.audit_pending && subject.state !== "OPEN" && subject.state !== "RESEAL_REQUIRED") {
           box.appendChild(button("Request audit", function () { audit(subject); }));
         }
         if (config.can_request_audit && subject.state === "OPEN" && !subject.audit_pending) {

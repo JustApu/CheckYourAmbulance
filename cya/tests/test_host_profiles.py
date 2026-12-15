@@ -172,6 +172,21 @@ class RecurringJobUnitTests(SimpleTestCase):
             )
         )
 
+    def test_the_kit_audit_job_runs_hourly_and_only_with_its_command(self):
+        # SPEC 18.0.0 KAUD-2 to KAUD-4 (issue #608).
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-kit-audits.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            ["/srv/cya/current/cya/seals/management/commands/select_kit_audits.py"],
+        )
+        self.assertTrue(
+            unit["ExecStart"][0].endswith(
+                " manage.py for_agencies --all-agencies -- select_kit_audits"
+            )
+        )
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-kit-audits.timer")
+        self.assertEqual(timer["OnCalendar"], ["*-*-* *:17:00"])
+
     def test_photo_archive_job_is_bounded_fenced_and_read_only_on_local_files(self):
         unit = unit_settings(DEPLOY / "rocky9" / "cya-photo-archive.service")
         self.assertEqual(

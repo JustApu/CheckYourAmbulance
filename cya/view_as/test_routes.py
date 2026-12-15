@@ -57,6 +57,10 @@ from cya.routing import troubleshoot
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import RoutingAuditEvent, RoutingAuditOutbox
 from cya.routing.test_troubleshoot_scope import ScopeCase
+from cya.seals.audit_programs import set_audit_program
+from cya.seals.audit_selection import select_audits
+from cya.seals.models import KitAuditSelection
+from cya.seals.tests.audit_support import append_synthetic_reseal
 from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 from cya.view_as.context import ViewAsContext, from_access
@@ -565,6 +569,21 @@ class ReadableRouteViewAsTests(ScopeCase):
             sealable=True,
             **context(str(self.targets["SUPERVISOR"][1].pk)),
         )
+        # A sealed kit and one recorded audit selection, for the selection detail page (#608).
+        supervisor = self.targets["SUPERVISOR"][1]
+        append_synthetic_reseal(
+            self.org, supervisor, Vehicle.objects.get(pk=vehicle_id), kit_id=str(kit_instance_id)
+        )
+        set_audit_program(
+            subject="KIT_DEFINITION",
+            kit_definition_id=kit_definition_id,
+            mode="RANDOM",
+            period_days=30,
+            select_count=1,
+            **context(str(supervisor.pk)),
+        )
+        select_audits(str(self.org.pk))
+        selection_id = KitAuditSelection.objects.get(organization=self.org).pk
 
         template_id = create_vehicle_checklist(
             vehicle_id=vehicle_id,
@@ -676,6 +695,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "session_id": str(session_id),
             "batch_id": str(batch_id),
             "deficiency_id": str(deficiency_id),
+            "selection_id": str(selection_id),
             "subject_id": str(kit_instance_id),
             "as_of": timezone.now().isoformat(),
         }

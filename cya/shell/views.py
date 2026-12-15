@@ -131,6 +131,12 @@ ADMINISTRATION_LINKS = (
         "manage_kit_assignment",
     ),
     (
+        "seal-audit-programs",
+        "Kit and cabinet audits",
+        "Set up scheduled or random seal audits, and exempt a kit or cabinet for a time.",
+        "manage_kit_audit_programs",
+    ),
+    (
         "kit-instance-vehicles",
         "Assign physical kits",
         "Assign an existing physical kit from stock to a vehicle and compartment.",
@@ -182,6 +188,7 @@ ADMINISTRATION_GROUPS = (
             "kit-instance-locations",
             "kit-instance-vehicles",
             "kit-library",
+            "seal-audit-programs",
         ),
     ),
     (

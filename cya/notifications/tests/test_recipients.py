@@ -39,6 +39,9 @@ class DefaultsTests(NotificationCase):
             "vehicle.expiration_warning": ["VEHICLE_CREW", "SUPERVISORS"],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
+            # SPEC 18.0.0 KAUD-9 (issue #608).
+            "seal_audit.selected": ["VEHICLE_CREW", "SUPERVISORS"],
+            "seal_audit.fulfilled": ["SUPERVISORS"],
         }
         self.assertEqual({event: list(d) for event, (_a, d) in defaults.items()}, expected)
         for available, _default in defaults.values():

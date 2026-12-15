@@ -24,6 +24,7 @@ from cya.core.audit_commands import Plan, run_command
 from cya.kits.definitions import authorizer
 from cya.kits.sealable import kit_sealable
 from cya.seals.models import SealEvent, SealSubstitution
+from cya.seals.reliance import seal_relied_on
 
 MAX_EVENTS = 10000
 MAX_REASON = 4000
@@ -221,15 +222,20 @@ def voided_reseal(event, invalidated):
     return getattr(event, "paper_entry_batch_id", None) in invalidated
 
 
-def _event_state(events, as_of=None):
+def _event_state(events, as_of=None, *, invalidated=None):
     """(the seal relied on, whether a full audit is pending) after these events.
 
     SPEC 8.0.0 INV-8, LATE-7: a paper RESEAL of an invalidated batch cannot support reliance,
     so from the invalidation the seal reads as open and a new full inspection and reseal are
     required; that batch's paper AUDIT_FULFILLED does not end a pending audit (fail closed).
-    as_of limits the invalidations taken into account to those recorded by then.
+    as_of limits the invalidations taken into account to those recorded by then. A caller that
+    reads many streams may pass the invalidated batches it already looked up.
+
+    SPEC 18.0.0 KAUD-4 (issue #608): AUDIT_WITHDRAWN ends a pending audit whose subject is no
+    longer sealable; it changes nothing about the seal itself.
     """
-    invalidated = invalidated_batches(events, as_of)
+    if invalidated is None:
+        invalidated = invalidated_batches(events, as_of)
     seal = None
     audit_pending = False
     for event in events:
@@ -241,7 +247,7 @@ def _event_state(events, as_of=None):
             seal = None
         elif event.event_type == "AUDIT_REQUEST":
             audit_pending = True
-        elif event.event_type == "AUDIT_FULFILLED":
+        elif event.event_type in ("AUDIT_FULFILLED", "AUDIT_WITHDRAWN"):
             audit_pending = False
     return seal, audit_pending
 
@@ -530,6 +536,10 @@ def verify_seal(
                     "there was no intact seal at the paper performance time",
                 )
             raise SealError("there is no intact seal to verify")
+        if not seal_relied_on(organization_id, seal, at):
+            # SEAL-10, CAB-7: applied before the current designation began; a fresh full
+            # inspection and reseal is required (issue #608 review).
+            raise SealError("SEAL_PREDATES_DESIGNATION")
         scope, assignments = resolve_scope(
             organization_id, vehicle_id, at, kit_id=kit_id, slot_id=slot_id
         )

@@ -500,6 +500,7 @@ class NavigationTests(ShellTestCase):
                 "Find and move physical kits",
                 "Assign physical kits",
                 "Kit library",
+                "Kit and cabinet audits",
             ],
         )
         self.assertEqual(

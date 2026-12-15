@@ -1,6 +1,6 @@
 """Crew seal views show current requirements without prefilling observations."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,8 +11,10 @@ from cya.seals.scope import ScopeItem
 
 
 class SealReaderTests(SimpleTestCase):
-    def test_subjects_show_expiry_and_latest_tip(self):
+    def kit_row(self, designated_after_seal=False):
         now = datetime(2026, 11, 14, tzinfo=UTC)
+        sealed_at = now - timedelta(days=2)
+        start = sealed_at + timedelta(hours=1) if designated_after_seal else sealed_at
         vehicle = SimpleNamespace(pk="vehicle", organization=SimpleNamespace(station_zone="UTC"))
         kit = SimpleNamespace(
             pk="kit", vehicle_id="vehicle", label="Sample kit", compartment_id=None
@@ -23,6 +25,8 @@ class SealReaderTests(SimpleTestCase):
             event_type="RESEAL",
             expiration=now.date(),
             no_expiration=False,
+            recorded_at=sealed_at,
+            performed_at=None,
         )
         with (
             patch("cya.seals.readers._vehicle", return_value=vehicle),
@@ -31,12 +35,22 @@ class SealReaderTests(SimpleTestCase):
             patch("cya.seals.readers.KitInstance.objects"),
             patch("cya.seals.readers.SealEvent.objects"),
             patch("cya.seals.readers.kit_sealable", return_value={"kit": True}),
+            patch("cya.seals.readers.kit_designation_starts", return_value={"kit": start}),
+            patch("cya.seals.readers.compartment_designation_starts", return_value={}),
         ):
-            row = subjects("org", "vehicle", at=now)[0]
+            return subjects("org", "vehicle", at=now)[0]
+
+    def test_subjects_show_expiry_and_latest_tip(self):
+        row = self.kit_row()
         self.assertEqual(
             (row["state"], row["tip_id"], row["expiration"]), ("SEALED", "event", "2026-11-14")
         )
         self.assertNotIn("marking", row)
+
+    def test_a_seal_from_before_the_current_designation_needs_a_reseal(self):
+        # SEAL-10 (issue #608 review): designation off and on again; the old seal is not relied
+        # on, so the page asks for a break and a full inspection.
+        self.assertEqual(self.kit_row(designated_after_seal=True)["state"], "RESEAL_REQUIRED")
 
     def test_inspection_scope_never_includes_previous_counts_or_dates(self):
         item = ScopeItem(

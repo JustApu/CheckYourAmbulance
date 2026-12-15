@@ -140,6 +140,8 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "kit-definition-duplicate",
         "kit-instance-inventory",
         "kit-instance-locations",
+        "seal-audit-programs",
+        "seal-audit-selection",
         "kit-instance-vehicles",
         "vehicle-kit-instances",
         "vehicle-admin-list",
@@ -250,6 +252,8 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle_assignment.changed": VEHICLE_CHECKS,
         "vehicle_assignment.moved_off": VEHICLE_CHECKS,
         "vehicle.expiration_warning": VEHICLE_CHECKS,
+        "seal_audit.selected": VEHICLE_CHECKS,
+        "seal_audit.fulfilled": VEHICLE_CHECKS,
     }
 )
 
@@ -321,6 +325,8 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
         "export_saved_filters",
         "verify_break_reseal_kit_seal",
         "request_kit_audit",
+        "manage_kit_audit_programs",
+        "exempt_kit_audit",
         "manage_kit_assignment",
         "designate_sealable",
         "manage_kit_definitions",
@@ -387,6 +393,7 @@ JOB_MODULES = MappingProxyType(
         "notify_check_due": VEHICLE_CHECKS,
         "notify_expiration_warnings": VEHICLE_CHECKS,
         "notify_overdue": VEHICLE_CHECKS,
+        "select_kit_audits": VEHICLE_CHECKS,
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,
         "sweep_deficiency_photo_orphans": CORE,

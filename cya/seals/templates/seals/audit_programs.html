@@ -1,0 +1,165 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · Kit and cabinet audits</p>
+{% if saved %}<p class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">{{ saved }}</span></p>{% endif %}
+{% if errors %}<div class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
+<p>An audit program asks for full-content audits of sealed kits of one kind, or of sealed cabinets, each period. A <strong>periodic</strong> program is checked every day and selects each kit or cabinet that has gone a whole period without a full inspection, so none goes much longer than the period. A <strong>random</strong> program selects a number or a percentage of them each period, favouring those unchecked the longest. A program keeps its kind and period: for a different one, set up a new program and end the old one. A kit or cabinet sealed before it was last designated sealable is not selected; it needs a full inspection and reseal first. A selected audit works like a manual one: the seal cannot stand in for checking the contents until the kit or cabinet is fully inspected and resealed. An audit never changes a vehicle's status.</p>
+
+<h2 id="active-programs">Active programs</h2>
+{% if active_programs %}
+<div class="table-scroll" role="region" aria-labelledby="active-programs" tabindex="0"><table>
+  <caption class="visually-hidden">Active audit programs</caption>
+  <thead><tr><th scope="col">Audits</th><th scope="col">Kind</th><th scope="col">Period</th><th scope="col">Selects</th><th scope="col">Skips those inspected within</th><th scope="col">Started</th><th scope="col">Actions</th></tr></thead>
+  <tbody>
+  {% for program in active_programs %}
+    <tr>
+      <td>{% if program.subject == "CABINETS" %}Sealable cabinets{% else %}{{ program.kit_definition.label }} kits{% endif %}</td>
+      <td>{% if program.mode == "PERIODIC" %}Periodic{% else %}Random{% endif %}</td>
+      <td>{{ program.period_days }} day{{ program.period_days|pluralize }}</td>
+      <td>{% if program.mode == "PERIODIC" %}Every one due{% elif program.select_count %}{{ program.select_count }}{% else %}{{ program.select_percent }}%{% endif %}</td>
+      <td>{% if program.min_days %}{{ program.min_days }} day{{ program.min_days|pluralize }}{% else %}No minimum{% endif %}</td>
+      <td><time datetime="{{ program.started_at|utc_iso }}">{{ program.started_at|station_time }}</time></td>
+      <td>
+        <details>
+          <summary>Change</summary>
+          <form method="post" action="{% url 'seal-audit-programs' %}" class="admin-form">
+            {% csrf_token %}
+            <input type="hidden" name="operation_id" value="{{ operation_id }}">
+            <input type="hidden" name="action" value="SET">
+            <input type="hidden" name="program_id" value="{{ program.program_id }}">
+            <input type="hidden" name="subject" value="{{ program.subject }}">
+            <input type="hidden" name="kit_definition_id" value="{{ program.kit_definition_id|default:'' }}">
+            <input type="hidden" name="mode" value="{{ program.mode }}">
+            <input type="hidden" name="period_days" value="{{ program.period_days }}">
+            <p>{% if program.mode == "PERIODIC" %}Periodic{% else %}Random{% endif %}, period {{ program.period_days }} day{{ program.period_days|pluralize }}. A program keeps its kind and period.</p>
+            {% if program.mode == "RANDOM" %}<fieldset><legend>How many to select</legend>
+              <label><input type="radio" name="amount_kind" value="COUNT"{% if program.select_count %} checked{% endif %}> A number</label>
+              <label><input type="radio" name="amount_kind" value="PERCENT"{% if program.select_percent %} checked{% endif %}> A percentage</label>
+              <p><label for="amount-{{ program.pk }}">Number or percentage</label><br>
+              <input id="amount-{{ program.pk }}" name="amount" type="number" min="1" max="{{ max_count }}" value="{{ program.select_count|default:program.select_percent|default:'' }}"></p>
+            </fieldset>{% endif %}
+            <p><label for="min-{{ program.pk }}">Skip those fully inspected within this many days (optional, 1 to {{ max_min_days }})</label><br>
+            <input id="min-{{ program.pk }}" name="min_days" type="number" min="1" max="{{ max_min_days }}" value="{{ program.min_days|default:'' }}"></p>
+            <p><button type="submit" class="button primary">Save changes</button></p>
+          </form>
+        </details>
+        <form method="post" action="{% url 'seal-audit-programs' %}">
+          {% csrf_token %}
+          <input type="hidden" name="operation_id" value="{{ operation_id }}">
+          <input type="hidden" name="action" value="END">
+          <input type="hidden" name="program_id" value="{{ program.program_id }}">
+          <button type="submit" class="button" aria-label="End the program for {% if program.subject == 'CABINETS' %}sealable cabinets{% else %}{{ program.kit_definition.label }} kits{% endif %}">End</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p>No audit program is active.</p>
+{% endif %}
+
+<h2>Set up a program</h2>
+<form method="post" action="{% url 'seal-audit-programs' %}" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="action" value="SET">
+  <fieldset><legend>What to audit</legend>
+    <label><input type="radio" name="subject" value="KIT_DEFINITION" checked> Kits of one kind</label>
+    <label><input type="radio" name="subject" value="CABINETS"> Sealable cabinets</label>
+    <p><label for="new-definition">Kind of kit</label><br>
+    <select id="new-definition" name="kit_definition_id">
+      <option value="">Choose a kind of kit</option>
+      {% for definition in definitions %}<option value="{{ definition.id }}">{{ definition.label }}</option>{% endfor %}
+    </select></p>
+  </fieldset>
+  <fieldset><legend>Kind</legend>
+    <label><input type="radio" name="mode" value="PERIODIC" checked> Periodic: checked daily, every one not fully inspected for a whole period</label>
+    <label><input type="radio" name="mode" value="RANDOM"> Random: a number or percentage each period</label>
+  </fieldset>
+  <p><label for="new-period">Period in days (1 to {{ max_period }})</label><br>
+  <input id="new-period" name="period_days" type="number" min="1" max="{{ max_period }}" required></p>
+  <fieldset><legend>For a random program, how many to select</legend>
+    <label><input type="radio" name="amount_kind" value="COUNT" checked> A number</label>
+    <label><input type="radio" name="amount_kind" value="PERCENT"> A percentage</label>
+    <p><label for="new-amount">Number or percentage</label><br>
+    <input id="new-amount" name="amount" type="number" min="1" max="{{ max_count }}"></p>
+  </fieldset>
+  <p><label for="new-min">Skip those fully inspected within this many days (optional, 1 to {{ max_min_days }})</label><br>
+  <input id="new-min" name="min_days" type="number" min="1" max="{{ max_min_days }}"></p>
+  <p><button type="submit" class="button primary">Set up program</button></p>
+</form>
+
+<h2 id="exemptions">Exemptions in force</h2>
+{% if exemptions %}
+<div class="table-scroll" role="region" aria-labelledby="exemptions" tabindex="0"><table>
+  <caption class="visually-hidden">Kits and cabinets left out of automatic audits</caption>
+  <thead><tr><th scope="col">Kit or cabinet</th><th scope="col">Reason</th><th scope="col">Ends</th><th scope="col">By</th></tr></thead>
+  <tbody>
+  {% for exemption in exemptions %}
+    <tr>
+      <td>{{ exemption.subject_name }}</td>
+      <td>{{ exemption.reason }}</td>
+      <td><time datetime="{{ exemption.ends_at|utc_iso }}">{{ exemption.ends_at|station_time }}</time></td>
+      <td>{{ exemption.actor_user.display_name|default:exemption.actor_user.email }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% if exemptions_truncated %}<p>Only the {{ exemptions|length }} most recent exemptions are listed; more are in force.</p>{% endif %}
+{% else %}
+<p>No kit or cabinet is exempt.</p>
+{% endif %}
+
+<h2>Exempt a kit or cabinet</h2>
+<p>An exempt kit or cabinet is not selected by any program until the exemption ends. It does not end an audit already selected.</p>
+<form method="post" action="{% url 'seal-audit-programs' %}" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="action" value="EXEMPT">
+  <p><label for="exempt-subject">Sealable kit or cabinet</label><br>
+  <select id="exempt-subject" name="subject" required>
+    <option value="">Choose a kit or cabinet</option>
+    {% if kit_options %}<optgroup label="Kits">{% for option in kit_options %}<option value="{{ option.value }}">{{ option.label }}</option>{% endfor %}</optgroup>{% endif %}
+    {% if cabinet_options %}<optgroup label="Cabinets">{% for option in cabinet_options %}<option value="{{ option.value }}">{{ option.label }}</option>{% endfor %}</optgroup>{% endif %}
+  </select></p>
+  {% if options_truncated %}<p>Only the first {{ option_limit }} kits and {{ option_limit }} cabinets are listed.</p>{% endif %}
+  <p><label for="exempt-days">For how many days (1 to {{ max_exemption_days }})</label><br>
+  <input id="exempt-days" name="days" type="number" min="1" max="{{ max_exemption_days }}" required></p>
+  <p><label for="exempt-reason">Reason</label><br>
+  <textarea id="exempt-reason" name="reason" maxlength="{{ max_reason }}" rows="3" required></textarea></p>
+  <p><button type="submit" class="button primary">Exempt</button></p>
+</form>
+
+<h2 id="recent-selections">Recent selections</h2>
+{% if recent %}
+<div class="table-scroll" role="region" aria-labelledby="recent-selections" tabindex="0"><table>
+  <caption class="visually-hidden">The most recent audit selections, newest first</caption>
+  <thead><tr><th scope="col">When</th><th scope="col">Program</th><th scope="col">Candidates</th><th scope="col">Selected</th><th scope="col">Details</th></tr></thead>
+  <tbody>
+  {% for selection in recent %}
+    <tr>
+      <td><time datetime="{{ selection.recorded_at|utc_iso }}">{{ selection.recorded_at|station_time }}</time></td>
+      <td>{% if selection.program_revision.subject == "CABINETS" %}Sealable cabinets{% else %}{{ selection.program_revision.kit_definition.label }} kits{% endif %}</td>
+      <td>{{ selection.candidate_count }}</td>
+      <td>{{ selection.selected_count }}</td>
+      <td><a href="{% url 'seal-audit-selection' selection.pk %}">How this selection was made</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p>No audits have been selected yet.</p>
+{% endif %}
+
+{% if ended_programs %}
+<h2 id="ended-programs">Ended programs</h2>
+<ul aria-labelledby="ended-programs">
+  {% for program in ended_programs %}
+  <li>{% if program.subject == "CABINETS" %}Sealable cabinets{% else %}{{ program.kit_definition.label }} kits{% endif %}, ended <time datetime="{{ program.recorded_at|utc_iso }}">{{ program.recorded_at|station_time }}</time></li>
+  {% endfor %}
+</ul>
+{% if ended_truncated %}<p>Only the {{ ended_programs|length }} most recently ended programs are listed.</p>{% endif %}
+{% endif %}
+{% endblock %}

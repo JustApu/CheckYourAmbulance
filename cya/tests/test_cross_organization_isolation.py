@@ -404,7 +404,60 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "determination_id": determination.pk,
             "reading_id": reading.body["entry_id"],
             "request_id": request.body["request_id"],
+            "selection_id": self.agency_a_audit_selection(),
         }
+
+    def agency_a_audit_selection(self):
+        """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
+        from cya.checklists.models import Compartment
+        from cya.kits.commands import add_kit_instance
+        from cya.kits.definitions import publish_kit_definition_version, save_kit_definition_draft
+        from cya.kits.sealable import designate_kit_sealable
+        from cya.seals.audit_programs import set_audit_program
+        from cya.seals.audit_selection import select_audits
+        from cya.seals.models import KitAuditSelection
+        from cya.seals.tests.audit_support import append_synthetic_reseal
+
+        definition = create_kit_definition(
+            key="isolation-audit-kit", label="Synthetic isolation audit kit", **self.context()
+        ).body["definition_id"]
+        version = save_kit_definition_draft(
+            definition_id=definition,
+            contents=[
+                {
+                    "new_item": "Synthetic isolation audit item",
+                    "display_order": 1,
+                    "kind": "PRESENCE_CONDITION",
+                    "allowed_outcomes": ["PASSED", "FAILED"],
+                }
+            ],
+            **self.context(),
+        ).body["version_id"]
+        publish_kit_definition_version(version_id=version, **self.context())
+        compartment = (
+            Compartment.objects.filter(organization=self.org, vehicle=self.vehicle)
+            .order_by("id")
+            .first()
+        )
+        kit_id = add_kit_instance(
+            label="Synthetic isolation audit kit",
+            vehicle_id=str(self.vehicle.pk),
+            compartment_id=str(compartment.pk),
+            definition_id=definition,
+            **self.context(self.supervisor),
+        ).body["kit_id"]
+        designate_kit_sealable(kit_id=kit_id, sealable=True, **self.context(self.supervisor))
+        append_synthetic_reseal(self.org, self.supervisor, self.vehicle, kit_id=kit_id)
+        set_audit_program(
+            subject="KIT_DEFINITION",
+            kit_definition_id=definition,
+            mode="RANDOM",
+            period_days=30,
+            select_count=1,
+            **self.context(self.supervisor),
+        )
+        select_audits(str(self.org.pk))
+        return KitAuditSelection.objects.get(organization=self.org).pk
 
     def agency_b_client(self):
         """A signed-in client for one user of a second organization who holds every role."""

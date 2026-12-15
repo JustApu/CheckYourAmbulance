@@ -181,6 +181,27 @@
         "SUPERVISORS"
       ]
     },
+    "seal_audit.fulfilled": {
+      "available": [
+        "VEHICLE_CREW",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "SUPERVISORS"
+      ]
+    },
+    "seal_audit.selected": {
+      "available": [
+        "VEHICLE_CREW",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "VEHICLE_CREW",
+        "SUPERVISORS"
+      ]
+    },
     "vehicle.check_due": {
       "available": [
         "VEHICLE_CREW",
