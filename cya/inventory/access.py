@@ -125,15 +125,19 @@ def resolve_access(*, role_ids, permission, location_path, entries):
     return AccessDecision(bool(allowing), tuple(role_decisions), allowing)
 
 
-def require_grant_change(*, actor_role_ids, permission, location_path, effect, entries):
+def require_grant_change(
+    *, actor_role_ids, target_role_id, permission, location_path, effect, entries
+):
     """Refuse a grant edit outside the actor's manage-access scope.
 
-    An ALLOW may be issued only when the actor also holds that permission at the target path
-    (SPEC 10.5 IAZ-4). DENY edits require manage access but do not grant the denied permission.
+    An ALLOW, or a NONE that would restore access by removing a DENY, may be issued only when
+    the actor also holds that permission at the target path (SPEC 10.5 IAZ-4).
     Persistence callers must run this against locked, current role and grant evidence.
     """
     if not isinstance(effect, str) or effect not in {"ALLOW", "DENY", "NONE"}:
         raise ValueError("grant effect must be ALLOW, DENY or NONE")
+    if not isinstance(target_role_id, str) or not target_role_id:
+        raise ValueError("target role ID must be a non-empty string")
     try:
         roles = tuple(actor_role_ids)
     except TypeError:
@@ -148,7 +152,31 @@ def require_grant_change(*, actor_role_ids, permission, location_path, effect, e
     )
     if not manage.allowed:
         raise PermissionError("manage access is required at this location")
-    if effect == "ALLOW":
+    grants_permission = effect == "ALLOW"
+    if effect == "NONE":
+        target_roles = {target_role_id}
+        before = resolve_access(
+            role_ids=target_roles,
+            permission=permission,
+            location_path=location_path,
+            entries=entries,
+        )
+        changed_location = location_path[0]
+        after_entries = tuple(
+            entry
+            for entry in entries
+            if (entry.role_id, entry.permission, entry.location_id)
+            != (target_role_id, permission, changed_location)
+        )
+        after = resolve_access(
+            role_ids=target_roles,
+            permission=permission,
+            location_path=location_path,
+            entries=after_entries,
+        )
+        grants_permission = not before.allowed and after.allowed
+
+    if grants_permission:
         permission_access = resolve_access(
             role_ids=roles,
             permission=permission,

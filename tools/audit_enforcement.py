@@ -13,7 +13,7 @@ VERSIONED = frozenset(
     """compartment vehicle_system checklist_version checklist_item_def vehicle_override_version vehicle_override_item schedule_rule conditional_rule na_rule shared_satisfaction_rule stocking_deviation deficiency_category deficiency_severity kit_definition_version kit_definition_item checklist_kit_placement vehicle_kit_list_version vehicle_kit_requirement kit_audit_program""".split()
 )
 MUTABLE = frozenset(
-    """organization user user_preference vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection storage_location""".split()
+    """organization user user_preference custom_role vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection storage_location""".split()
 )
 
 # The routing database (SPEC 9.0.0 TEN-2) is classified separately: its tables never appear in an
@@ -89,6 +89,7 @@ IDENTITY_RUNTIME_PRIVILEGES = {
 # M headers also protect id and organization_id, and any creation facts.
 IMMUTABLE_HEADERS = {
     "user": ("idp_issuer", "idp_subject"),
+    "custom_role": (),
     "inspection_session": ("vehicle_id", "checklist_version_id", "opened_at", "resume_limit_hours"),
     "deficiency": (
         "operation_id",

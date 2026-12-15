@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from django.test import RequestFactory
 
+from cya.authorization.commands import change_role, change_roles, set_user_active
+from cya.authorization.persistence import current_role_codes
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory.access import (
@@ -12,6 +14,7 @@ from cya.inventory.access import (
     GrantEntry,
     RoleDecision,
     current_entries,
+    require_grant_change,
     require_transfer_access,
     resolve_access,
 )
@@ -108,6 +111,22 @@ class ResolveAccessTests(TestCase):
                 entries=(),
             )
 
+    def test_removing_a_deny_that_restores_inherited_access_requires_that_permission(self):
+        entries = (
+            GrantEntry("ADMINISTRATOR", "manage_access", None, "ALLOW", "admin-access"),
+            GrantEntry("SUPERVISOR", "withdraw", None, "ALLOW", "supervisor-withdraw"),
+            GrantEntry("SUPERVISOR", "withdraw", "location", "DENY", "local-deny"),
+        )
+        with self.assertRaisesRegex(PermissionError, "cannot grant a permission"):
+            require_grant_change(
+                actor_role_ids={"ADMINISTRATOR"},
+                target_role_id="SUPERVISOR",
+                permission="withdraw",
+                location_path=self.path,
+                effect="NONE",
+                entries=entries,
+            )
+
     def test_transfer_requires_manage_stock_at_both_endpoints(self):
         allowed = AccessDecision(True, (), ("SUPERVISOR",))
         denied = AccessDecision(False, (), ())
@@ -141,6 +160,77 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         defaults.update(values)
         with test_agency_modules({INVENTORY}):
             return set_inventory_grant(**defaults, **self.context(self.admin))
+
+    def _make_supervisor_last_root_access_manager(self):
+        self.grant_inventory(built_in_role="SUPERVISOR", permission="manage_access", effect="ALLOW")
+        self.grant_inventory(
+            built_in_role="ADMINISTRATOR", permission="manage_access", effect="NONE"
+        )
+
+    def test_core_root_grants_remain_manageable_without_inventory_but_location_grants_do_not(self):
+        with test_agency_modules(set()):
+            self.assertEqual(
+                set_inventory_grant(
+                    built_in_role="SUPERVISOR",
+                    permission="view_stock",
+                    effect="ALLOW",
+                    **self.context(self.admin),
+                ).body["code"],
+                "INVENTORY_GRANT_SET",
+            )
+            with self.assertRaises(CommandRefused):
+                set_inventory_grant(
+                    built_in_role="SUPERVISOR",
+                    permission="view_stock",
+                    location_id=str(self.vehicles[0].pk),
+                    effect="ALLOW",
+                    **self.context(self.admin),
+                )
+
+    def test_inventory_off_access_page_hides_locations_and_keeps_root_scope(self):
+        request = RequestFactory().get(
+            "/inventory/access/",
+            {"location_q": "Confidential Cabinet", "location_offset": "100"},
+        )
+        request.cya_user = self.admin
+        with test_agency_modules(set()):
+            response = _page(request, self.admin)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Only agency-root grants are available")
+        self.assertContains(response, 'value="root"')
+        self.assertNotContains(response, 'name="location_q"')
+        self.assertNotContains(response, "Confidential Cabinet")
+
+    def test_builtin_role_revocation_cannot_remove_last_root_access_manager(self):
+        self._make_supervisor_last_root_access_manager()
+        with self.assertRaises(CommandRefused):
+            change_role(
+                role="SUPERVISOR",
+                action="REVOKE",
+                **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
+            )
+
+    def test_bulk_role_change_cannot_remove_last_root_access_manager(self):
+        self._make_supervisor_last_root_access_manager()
+        current = set(current_role_codes(self.supervisor))
+        selected = current - {"SUPERVISOR"}
+        with self.assertRaises(CommandRefused):
+            change_roles(
+                **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
+                expected_roles=current,
+                selected_roles=selected,
+            )
+
+    def test_deactivation_cannot_remove_last_root_access_manager(self):
+        self._make_supervisor_last_root_access_manager()
+        with self.assertRaises(CommandRefused):
+            set_user_active(
+                active=False,
+                **(self.context(self.admin) | {"target_id": str(self.supervisor.pk)}),
+            )
+        self.supervisor.refresh_from_db()
+        self.assertTrue(self.supervisor.active)
 
     def test_post_rerender_preserves_location_and_role_search_pages(self):
         request = RequestFactory().post(

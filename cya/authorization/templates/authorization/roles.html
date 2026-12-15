@@ -6,11 +6,11 @@
 
 {% if show %}
 <div class="role-administration">
-{% if inventory_available %}
 <section aria-labelledby="custom-inventory-roles-heading">
   <h2 id="custom-inventory-roles-heading">Custom Inventory roles</h2>
   {% if custom_role_saved %}<p class="save-state save-state-saved" role="status">Custom Inventory role change saved.</p>{% endif %}
   <p>Custom roles carry Inventory permissions only. They do not grant Crew or Ambulance checks access.</p>
+  <p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory role grants</a></p>
   <form method="get" action="{% url 'administration-roles' %}" role="search">
     {% if target_search_query %}<input type="hidden" name="q" value="{{ target_search_query }}">{% endif %}
     <label for="custom-role-search">Find a custom role</label> <input id="custom-role-search" name="custom_role_q" type="search" maxlength="100" value="{{ custom_role_query }}">
@@ -47,7 +47,6 @@
     <button type="submit" name="role_action" value="REVOKE" class="button">Revoke</button>
   </form>{% endif %}
 </section>
-{% endif %}
 <h2>Organization users</h2>
 <p class="role-eligibility" data-role-eligibility>Everyone who uses CheckYour must be at least 16. Your agency is responsible for this when it gives people access; CheckYour does not check anyone's age.</p>
 <form method="get" action="{% url 'administration-roles' %}" role="search" data-role-search-form>

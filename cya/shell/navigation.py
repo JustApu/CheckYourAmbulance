@@ -135,6 +135,16 @@ def _owns(paths, path):
     return any(path == prefix if prefix == "/" else path.startswith(prefix) for prefix in paths)
 
 
+def _has_root_inventory_access(user):
+    try:
+        from cya.inventory.access import effective_access
+
+        return effective_access(user=user, permission="manage_access", location_id=None).allowed
+    except Exception as exc:
+        logger.error("Inventory access navigation unavailable (%s)", type(exc).__name__)
+        return False
+
+
 # Keyboard shortcuts (issue #194): "G" then this letter goes to the place. Letters are unique.
 SHORTCUTS = {
     "home": "h",
@@ -154,7 +164,10 @@ def app_navigation(user, path):
         inventory_tab = next(tab for tab in TABS if tab.key == "inventory")
         if inventory_tab not in tabs:
             tabs.append(inventory_tab)
-    if not tabs:
+    inventory_access_only = not route_available("inventory-home") and _has_root_inventory_access(
+        user
+    )
+    if not tabs and not inventory_access_only:
         return None
     more = []
     if section_by_key("administration").roles & roles:
@@ -166,6 +179,17 @@ def app_navigation(user, path):
                 "icon": "administration",
                 "url": reverse("administration"),
                 "current": _owns(("/administration/",), path),
+            }
+        )
+    if inventory_access_only:
+        more.append(
+            {
+                "key": "inventory-access",
+                "label": "Inventory access",
+                "shortcut": None,
+                "icon": "administration",
+                "url": reverse("inventory-access"),
+                "current": _owns(("/inventory/access/",), path),
             }
         )
     # Issue #539 (TEN-16): every signed-in role can write to CheckYour. During view-as access the

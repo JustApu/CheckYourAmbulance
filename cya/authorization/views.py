@@ -231,9 +231,8 @@ def _render_roles(
                 target.row_message = (
                     row_message if row_message and row_message["target"] == str(target.pk) else None
                 )
-    inventory_available = navigation.route_available("inventory-home")
     custom_roles = []
-    if show and inventory_available:
+    if show:
         try:
             role_query = CustomRole.objects.filter(
                 organization_id=user.organization_id, active=True
@@ -279,11 +278,10 @@ def _render_roles(
         "page_message": page_message,
         "row_message_shown": bool(row_message),
         "form_values": form_values or {},
-        "inventory_available": inventory_available,
         "custom_roles": custom_roles[:100],
         "custom_role_query": request.GET.get("custom_role_q", "").strip()[:100],
         "custom_role_more": len(custom_roles) > 100,
-        "custom_role_offset": role_offset if show and inventory_available else 0,
+        "custom_role_offset": role_offset if show else 0,
         "custom_role_create_operation_id": str(uuid.uuid4()),
         "custom_role_assignment_operation_id": str(uuid.uuid4()),
         "custom_role_saved": request.method == "GET" and request.GET.get("custom_saved") == "1",

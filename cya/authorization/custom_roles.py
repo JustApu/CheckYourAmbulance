@@ -6,7 +6,6 @@ from cya.authorization.commands import _authorizer
 from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRoleEvent
 from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.core.audit_commands import CommandRefused, Plan, run_command
-from cya.routing.modules import INVENTORY
 
 MAX_NAME = 100
 
@@ -91,7 +90,6 @@ def create_custom_role(
             new_snapshot={"schema_version": 1, "values": snapshot},
         )
 
-    prepare.cya_module = INVENTORY
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -147,6 +145,13 @@ def _edit_role(
             command_type = "CUSTOM_ROLE_RENAME"
             event_type = "RENAMED"
         else:
+            from cya.inventory.grants import removes_last_active_root_access_manager
+
+            if removes_last_active_root_access_manager(
+                organization_id=organization_id,
+                removed_role_ids={str(role.pk)},
+            ):
+                raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
             after = {**before, "active": False, "revision": before["revision"] + 1}
             command_type = "CUSTOM_ROLE_RETIRE"
             event_type = "RETIRED"
@@ -178,7 +183,6 @@ def _edit_role(
             new_snapshot={"schema_version": 1, "values": after},
         )
 
-    prepare.cya_module = INVENTORY
     command_type = "CUSTOM_ROLE_RENAME" if action == "RENAME" else "CUSTOM_ROLE_RETIRE"
     return run_command(
         organization_id=organization_id,
@@ -243,6 +247,17 @@ def assign_custom_role(
         current = latest is not None and latest.action == "GRANT"
         if current == assigned:
             raise CommandRefused("NO_CHANGE")
+        if not assigned:
+            from cya.inventory.access import current_role_ids
+            from cya.inventory.grants import removes_last_active_root_access_manager
+
+            roles_after = set(current_role_ids(target))
+            roles_after.discard(str(role.pk))
+            if removes_last_active_root_access_manager(
+                organization_id=organization_id,
+                role_overrides={str(target.pk): roles_after},
+            ):
+                raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
         action = "GRANT" if assigned else "REVOKE"
         command_type = "CUSTOM_ROLE_ASSIGN" if assigned else "CUSTOM_ROLE_REVOKE"
         prior = None if assigned else latest
@@ -274,7 +289,6 @@ def assign_custom_role(
             new_snapshot={"schema_version": 1, "values": after},
         )
 
-    prepare.cya_module = INVENTORY
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,

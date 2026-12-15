@@ -16,6 +16,7 @@ from cya.inventory.commands import (
     restore_location,
     retire_location,
 )
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -38,6 +39,16 @@ class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
             parent_id=parent_id,
             **{**self.context(actor or self.admin), **extra},
         )
+
+    def grant_storage(self, location_id, effect):
+        with test_agency_modules({INVENTORY}):
+            return set_inventory_grant(
+                built_in_role="ADMINISTRATOR",
+                permission="manage_storage",
+                location_id=location_id,
+                effect=effect,
+                **self.context(self.admin),
+            )
 
     def test_nested_locations_keep_stable_identity_and_each_change_in_history(self):
         station = self.create("Station 2").body["location_id"]
@@ -98,6 +109,23 @@ class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
                 **self.context(self.admin),
             )
         self.assertIsNone(StorageLocation.objects.get(pk=ancestor).parent_id)
+
+    def test_move_requires_storage_access_at_both_old_and_new_parent(self):
+        old_parent = self.create("Station 2").body["location_id"]
+        cabinet = self.create("Cabinet B", old_parent).body["location_id"]
+        new_parent = self.create("Station 3").body["location_id"]
+        self.grant_storage(cabinet, "ALLOW")
+        self.grant_storage(new_parent, "ALLOW")
+        self.grant_storage(None, "DENY")
+
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                move_location,
+                location_id=cabinet,
+                parent_id=new_parent,
+                **self.context(self.admin),
+            )
+        self.assertEqual(StorageLocation.objects.get(pk=cabinet).parent_id, old_parent)
 
     def test_name_validation_and_sibling_uniqueness(self):
         self.create("A")

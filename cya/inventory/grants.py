@@ -22,6 +22,7 @@ from cya.inventory.models import (
     INVENTORY_ROOT_PERMISSIONS,
     InventoryGrant,
 )
+from cya.routing.modules import CORE, INVENTORY, module_is_subscribed
 
 
 def _role_id(built_in_role, custom_role_id):
@@ -63,30 +64,57 @@ def _entries_after_change(entries, *, role_id, permission, location_id, effect, 
     )
 
 
-def _any_root_access_after(*, organization_id, role_id, effect, entry_id):
-    """IAZ-4: a grant change cannot remove the agency's last root access manager."""
+def any_active_root_access_manager(
+    *,
+    organization_id,
+    excluded_user_ids=(),
+    role_overrides=None,
+    removed_role_ids=(),
+    root_grant_change=None,
+):
+    """Resolve whether any active user retains agency-root manage access after a change."""
+    excluded = {str(user_id) for user_id in excluded_user_ids}
+    overrides = {
+        str(user_id): frozenset(roles) for user_id, roles in (role_overrides or {}).items()
+    }
+    removed = frozenset(removed_role_ids)
     active = User.objects.filter(organization_id=organization_id, active=True).select_related(
         "organization"
     )
     for user in active:
-        roles = current_role_ids(user)
+        user_id = str(user.pk)
+        if user_id in excluded:
+            continue
+        roles = overrides.get(user_id)
+        if roles is None:
+            roles = current_role_ids(user)
+        roles = roles.difference(removed)
         entries = current_entries(organization_id=organization_id, role_ids=roles)
-        prospective = _entries_after_change(
-            entries,
-            role_id=role_id,
-            permission="manage_access",
-            location_id=None,
-            effect=effect,
-            entry_id=entry_id,
-        )
+        if root_grant_change is not None:
+            role_id, effect, entry_id = root_grant_change
+            entries = _entries_after_change(
+                entries,
+                role_id=role_id,
+                permission="manage_access",
+                location_id=None,
+                effect=effect,
+                entry_id=entry_id,
+            )
         if resolve_access(
             role_ids=roles,
             permission="manage_access",
             location_path=(None,),
-            entries=prospective,
+            entries=entries,
         ).allowed:
             return True
     return False
+
+
+def removes_last_active_root_access_manager(organization_id, **change):
+    """Return true only when a change takes an agency from a manager to none."""
+    return any_active_root_access_manager(
+        organization_id=organization_id
+    ) and not any_active_root_access_manager(organization_id=organization_id, **change)
 
 
 def set_inventory_grant(
@@ -133,15 +161,18 @@ def set_inventory_grant(
             return actor
 
     def prepare(actor):
+        if location_id is not None and not module_is_subscribed(INVENTORY):
+            raise CommandRefused("INVENTORY_NOT_SUBSCRIBED")
         try:
             path = location_path(location_id, organization_id=organization_id)
         except ValueError as error:
             raise CommandRefused("LOCATION_NOT_FOUND") from error
         roles = current_role_ids(actor.user)
-        entries = current_entries(organization_id=organization_id, role_ids=roles)
+        entries = current_entries(organization_id=organization_id, role_ids=roles | {role_id})
         try:
             require_grant_change(
                 actor_role_ids=roles,
+                target_role_id=role_id,
                 permission=permission,
                 location_path=path,
                 effect=effect,
@@ -170,8 +201,9 @@ def set_inventory_grant(
         if (
             permission == "manage_access"
             and location_id is None
-            and not _any_root_access_after(
-                organization_id=organization_id, role_id=role_id, effect=effect, entry_id=row_id
+            and removes_last_active_root_access_manager(
+                organization_id=organization_id,
+                root_grant_change=(role_id, effect, row_id),
             )
         ):
             raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
@@ -210,6 +242,7 @@ def set_inventory_grant(
             prior_snapshot={"schema_version": 1, "values": before},
         )
 
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,

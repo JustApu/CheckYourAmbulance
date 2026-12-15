@@ -37,7 +37,8 @@ from cya.inventory.models import (
     INVENTORY_GRANT_PERMISSIONS,
     StorageLocation,
 )
-from cya.routing.modules import INVENTORY, require_module
+from cya.routing.context import selected
+from cya.routing.modules import CORE, INVENTORY, module_is_subscribed, require_module
 
 logger = logging.getLogger(__name__)
 CHOICE_PAGE_SIZE = 100
@@ -99,14 +100,23 @@ def _page(
     explanation=None,
     operation_id=None,
 ):
-    location_query = _choice_value(request, "location_q").strip()[:100]
-    location_rows = StorageLocation.objects.filter(
-        organization_id=user.organization_id, state="ACTIVE"
+    inventory_available = module_is_subscribed(INVENTORY)
+    location_query = (
+        _choice_value(request, "location_q").strip()[:100] if inventory_available else ""
+    )
+    location_rows = (
+        StorageLocation.objects.filter(organization_id=user.organization_id, state="ACTIVE")
+        if inventory_available
+        else StorageLocation.objects.none()
     )
     if location_query:
         location_rows = location_rows.filter(name__icontains=location_query)
     try:
-        location_offset = max(0, int(_choice_value(request, "location_offset", "0")))
+        location_offset = (
+            max(0, int(_choice_value(request, "location_offset", "0")))
+            if inventory_available
+            else 0
+        )
         role_offset = max(0, int(_choice_value(request, "role_offset", "0")))
     except ValueError:
         location_offset = role_offset = 0
@@ -247,6 +257,7 @@ def _page(
             "title": "Inventory access",
             "error": error,
             "status": status,
+            "inventory_available": inventory_available,
             "manageable_scopes": manageable,
             "selected_location": str(location_id) if location_id else "root",
             "permissions": tuple(
@@ -271,12 +282,24 @@ def _page(
 
 
 @never_cache
-@require_module(INVENTORY)
+@require_module(CORE)
 @require_http_methods(["GET", "POST"])
 def access(request):
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
+    if module_is_subscribed(INVENTORY):
+        selection = selected()
+        if selection is not None and selection.routed and selection.offboarding_id is None:
+            try:
+                from cya.authorization.inventory_bootstrap import (
+                    ensure_inventory_access_bootstrap,
+                )
+
+                ensure_inventory_access_bootstrap(selection.agency_id)
+            except Exception as exc:
+                logger.error("Inventory access bootstrap unavailable (%s)", type(exc).__name__)
+                return _unavailable(request)
     if request.method == "GET":
         return _page(request, user)
     stage = request.POST.get("stage")
@@ -284,6 +307,8 @@ def access(request):
         try:
             location_value = request.POST.get("location_id", "root")
             location_id = None if location_value == "root" else location_value
+            if location_id is not None and not module_is_subscribed(INVENTORY):
+                raise PermissionError
             if not _can_manage(user, location_id):
                 raise PermissionError
             permission = request.POST.get("permission", "")

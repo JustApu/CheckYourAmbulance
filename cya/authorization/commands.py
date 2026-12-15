@@ -12,7 +12,7 @@ from cya.authorization.lifecycle import RoleState, plan_role_change, validate_de
 from cya.authorization.locking import locked_identities
 from cya.authorization.persistence import DatabaseRoleBackend, append_change, digest
 from cya.authorization.policy import Role
-from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
+from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
 from cya.core.audit_repository import append_audit
 from cya.view_as.closing import recheck_target as recheck_view_as_target
 
@@ -116,6 +116,30 @@ def _execute(
                     state, target_active=target.active, active_administrator_ids=admins
                 )
             after["active"] = intent["active"]
+
+        if target.active and (
+            (change is not None and change.action == "REVOKE")
+            or ("active" in intent and intent["active"] is False)
+        ):
+            from cya.inventory.grants import removes_last_active_root_access_manager
+
+            if "active" in intent:
+                removes_last_manager = removes_last_active_root_access_manager(
+                    organization_id=organization_id,
+                    excluded_user_ids={target_id},
+                )
+            else:
+                from cya.inventory.access import current_role_ids
+
+                target_roles = set(current_role_ids(target))
+                role_id = "CREW" if change.role == Role.EMT else change.role.value
+                target_roles.discard(role_id)
+                removes_last_manager = removes_last_active_root_access_manager(
+                    organization_id=organization_id,
+                    role_overrides={target_id: target_roles},
+                )
+            if removes_last_manager:
+                raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
 
         def apply(receipt, current_actor):
             if change is not None:
@@ -234,6 +258,18 @@ def change_roles(
             for change in changes
             if change.action == "REVOKE"
         ]
+        if removed:
+            from cya.inventory.access import current_role_ids
+            from cya.inventory.grants import removes_last_active_root_access_manager
+
+            target_roles = set(current_role_ids(target))
+            target_roles.difference_update(SELECTABLE_ROLES)
+            target_roles.update(after)
+            if removes_last_active_root_access_manager(
+                organization_id=organization_id,
+                role_overrides={target_id: target_roles},
+            ):
+                raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
 
         def apply(receipt, current_actor):
             for change in changes:

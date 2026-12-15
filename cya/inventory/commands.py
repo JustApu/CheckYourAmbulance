@@ -92,6 +92,18 @@ def _locked_location(org_id, location_id):
     return row
 
 
+def _parent_location_id(org_id, location_id):
+    """Return the scope controlling a location mutation: its parent, or the agency root."""
+    row = (
+        StorageLocation.objects.filter(organization_id=org_id, pk=location_id)
+        .values("parent_id")
+        .first()
+    )
+    if row is None:
+        raise CommandRefused("LOCATION_NOT_FOUND")
+    return row["parent_id"]
+
+
 def _write_event(receipt, actor, row, action):
     previous = StorageLocationEvent.objects.filter(location=row).order_by("-sequence").first()
     StorageLocationEvent.objects.create(
@@ -166,7 +178,7 @@ def rename_location(*, location_id, name, **context):
 
     def build(actor):
         valid_name = _validate_name(name)
-        _require_storage(actor, context, location_id)
+        _require_storage(actor, context, _parent_location_id(org_id, location_id))
 
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
@@ -205,7 +217,8 @@ def move_location(*, location_id, parent_id=None, **context):
     org_id = context["organization_id"]
 
     def build(actor):
-        _require_storage(actor, context, location_id, parent_id)
+        old_parent_id = _parent_location_id(org_id, location_id)
+        _require_storage(actor, context, old_parent_id, parent_id)
 
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
@@ -262,7 +275,7 @@ def retire_location(*, location_id, **context):
     org_id = context["organization_id"]
 
     def build(actor):
-        _require_storage(actor, context, location_id)
+        _require_storage(actor, context, _parent_location_id(org_id, location_id))
 
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)
@@ -295,7 +308,7 @@ def restore_location(*, location_id, **context):
     org_id = context["organization_id"]
 
     def build(actor):
-        _require_storage(actor, context, location_id)
+        _require_storage(actor, context, _parent_location_id(org_id, location_id))
 
         def apply(receipt, current):
             Organization.objects.select_for_update().get(pk=org_id)

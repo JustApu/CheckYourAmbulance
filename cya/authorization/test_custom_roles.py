@@ -12,10 +12,17 @@ from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRol
 from cya.authorization.persistence import current_custom_role_ids
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup, ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.inventory.grants import set_inventory_grant
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
 class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
+    def setUp(self):
+        super().setUp()
+        from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
+
+        bootstrap_inventory_access(str(self.org.pk))
+
     def run_role_command(self, command, actor=None, **values):
         with test_agency_modules({INVENTORY}):
             return command(
@@ -90,3 +97,38 @@ class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
         with test_agency_modules({INVENTORY}):
             with self.assertRaises(CommandRefused):
                 create_custom_role(name="  ", **self.context())
+
+    def test_revoking_or_retiring_the_last_root_access_role_is_refused(self):
+        created = self.run_role_command(create_custom_role, name="Inventory managers")
+        role_id = created.body["custom_role_id"]
+        self.run_role_command(
+            assign_custom_role,
+            custom_role_id=role_id,
+            user_id=str(self.crew.pk),
+            assigned=True,
+        )
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                custom_role_id=role_id,
+                permission="manage_access",
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+            set_inventory_grant(
+                built_in_role="ADMINISTRATOR",
+                permission="manage_access",
+                effect="NONE",
+                **self.context(self.admin),
+            )
+
+        with self.assertRaises(CommandRefused):
+            self.run_role_command(
+                assign_custom_role,
+                custom_role_id=role_id,
+                user_id=str(self.crew.pk),
+                assigned=False,
+            )
+        with self.assertRaises(CommandRefused):
+            self.run_role_command(retire_custom_role, role_id=role_id)
+        self.assertIn(role_id, current_custom_role_ids(self.crew))
+        self.assertTrue(CustomRole.objects.get(pk=role_id).active)
