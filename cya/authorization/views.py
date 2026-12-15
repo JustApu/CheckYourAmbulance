@@ -424,6 +424,8 @@ def _custom_role_change(request, user):
             error="The custom role change was refused. Check the current role and user state.",
         )
     except User.DoesNotExist:
+        if action in {"ASSIGN", "REVOKE"} and not _is_administrator(user):
+            return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
         return _render_roles(
             request,
             user,

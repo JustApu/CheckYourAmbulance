@@ -1,6 +1,9 @@
 """Receipt-backed custom Inventory role and membership history tests."""
 
+from uuid import uuid4
+
 from django.db import DatabaseError
+from django.test import RequestFactory
 
 from cya.authorization.custom_roles import (
     assign_custom_role,
@@ -92,6 +95,34 @@ class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
                     name="Unauthorized",
                     **self.context(self.supervisor),
                 )
+
+    def test_custom_role_assignment_does_not_reveal_target_user_existence(self):
+        from cya.authorization.views import roles
+
+        created = self.run_role_command(create_custom_role, name="Assignment target probe")
+        custom_role_id = created.body["custom_role_id"]
+
+        def post(actor, target_id):
+            request = RequestFactory().post(
+                "/administration/roles/",
+                {
+                    "stage": "custom_role",
+                    "role_action": "ASSIGN",
+                    "operation_id": str(uuid4()),
+                    "custom_role_id": custom_role_id,
+                    "user_id": target_id,
+                },
+            )
+            request.cya_user = actor
+            return roles(request)
+
+        existing_target = post(self.supervisor, str(self.crew.pk))
+        missing_target = post(self.supervisor, str(uuid4()))
+        admin_missing_target = post(self.admin, str(uuid4()))
+
+        self.assertEqual(existing_target.status_code, 403)
+        self.assertEqual(missing_target.status_code, 403)
+        self.assertEqual(admin_missing_target.status_code, 404)
 
     def test_custom_role_revoke_and_retire_remain_available_without_inventory(self):
         created = self.run_role_command(create_custom_role, name="Core role")
