@@ -304,6 +304,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
     def setUp(self):
         super().setUp()
         self.objects_of_a = self.agency_a_objects()
+        self.route_objects_of_a = self.agency_a_route_objects()
         self.foreign, self.foreign_token, self.foreign_user = self.agency_b_client()
 
     # Fixtures ----------------------------------------------------------------------------------
@@ -408,6 +409,23 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "supplier_id": self.agency_a_supplier(),
         }
 
+    def agency_a_route_objects(self):
+        """Ids for routes whose parameter name means another kind of object elsewhere.
+
+        ``item_id`` is a checklist item on most routes, but the catalog item page (#580, #581)
+        takes a catalog item, so it gets one of agency A.
+        """
+        from cya.inventory.models import CatalogItem
+
+        item = CatalogItem.objects.create(
+            organization=self.org,
+            internal_id="ISO-CAT-1",
+            name="Synthetic isolation catalog item",
+            base_unit="each",
+            kind="SERVICE",
+        )
+        return {"inventory-catalog-item": {"item_id": str(item.pk)}}
+
     def agency_a_supplier(self):
         """One supplier of agency A (#582), for the supplier page route."""
         from cya.inventory.models import Supplier
@@ -480,16 +498,17 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             if set(parameters) - LITERAL_PARAMETERS and name not in NON_AGENCY_ID_VIEWS:
                 yield route, name, parameters
 
-    def path(self, route, parameters, unknown=False):
+    def path(self, route, parameters, unknown=False, name=None):
         """The route with agency A's ids, or with random unknown ids when `unknown` is set."""
         path = route
+        objects = {**self.objects_of_a, **self.route_objects_of_a.get(name, {})}
         for parameter in parameters:
             if parameter in LITERAL_PARAMETERS:
                 value = LITERAL_VALUES[parameter]
             elif unknown:
                 value = str(uuid4())
             else:
-                value = self.objects_of_a.get(parameter, str(uuid4()))
+                value = objects.get(parameter, str(uuid4()))
             path = path.replace(f"<{parameter}>", value)
             for converter in ("str", "uuid", "int", "slug", "path"):
                 path = path.replace(f"<{converter}:{parameter}>", value)
@@ -504,6 +523,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         """Strings that appear only in agency A's data: its object ids and its names."""
         return {
             *self.objects_of_a.values(),
+            *(value for objects in self.route_objects_of_a.values() for value in objects.values()),
             self.vehicle.display_name,
             self.org.name,
             "Synthetic isolation supplier",  # #582: the agency-A supplier's name
@@ -557,8 +577,8 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         visited, body_first = 0, set()
         for route, name, parameters in self.id_routes():
             visited += 1
-            foreign = self.call(self.path(route, parameters))
-            unknown = self.call(self.path(route, parameters, unknown=True))
+            foreign = self.call(self.path(route, parameters, name=name))
+            unknown = self.call(self.path(route, parameters, unknown=True, name=name))
             with self.subTest(route=name, foreign=foreign, unknown=unknown):
                 # Never disclosed: A's real id gets exactly the answer a random id gets ...
                 self.assertEqual(foreign, unknown)
@@ -589,7 +609,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             for unknown in (False, True):
                 body = {"operation_id": str(uuid4()), **write_bodies(assignee)[name]}
                 response = self.foreign.post(
-                    self.path(route, parameters, unknown=unknown),
+                    self.path(route, parameters, unknown=unknown, name=name),
                     data=json.dumps(body),
                     content_type="application/json",
                     HTTP_X_CSRFTOKEN=self.foreign_token,
@@ -610,7 +630,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         self.assertContains(self.client.get("/inspection/"), self.vehicle.display_name)
         visited = 0
         for route, name, parameters in self.parameterless_routes():
-            response = self.foreign.get(self.path(route, parameters))
+            response = self.foreign.get(self.path(route, parameters, name=name))
             if response.status_code == 405:
                 continue
             visited += 1

@@ -47,6 +47,13 @@ class Migration(migrations.Migration):
             model_name="catalogevent",
             name="catalog_evt_type",
         ),
+        # The state CHECK compares active_code with code. Altering the two collations one at a
+        # time makes MariaDB rewrite it with a convert() that then mixes collations (error 1267),
+        # so it is dropped around the change and restored unchanged.
+        migrations.RemoveConstraint(
+            model_name="catalogbarcode",
+            name="catalog_barcode_state",
+        ),
         migrations.AlterField(
             model_name="catalogbarcode",
             name="active_code",
@@ -56,6 +63,17 @@ class Migration(migrations.Migration):
             model_name="catalogbarcode",
             name="code",
             field=models.CharField(db_collation="ascii_bin", max_length=128),
+        ),
+        migrations.AddConstraint(
+            model_name="catalogbarcode",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("active_code", models.F("code")), ("state", "ACTIVE")),
+                    models.Q(("active_code__isnull", True), ("state", "RETIRED")),
+                    _connector="OR",
+                ),
+                name="catalog_barcode_state",
+            ),
         ),
         migrations.AddField(
             model_name="unitconversion",
