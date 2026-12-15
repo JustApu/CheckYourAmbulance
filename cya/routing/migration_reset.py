@@ -259,10 +259,6 @@ OLD_CHAIN = {
 
 # The reset migrations, which replace the old chain's record.
 RESET = {
-    "cya_inventory": (
-        "0001_initial",
-        "0002_database_rules",
-    ),
     "cya_accounts": (
         "0001_initial",
         "0002_database_rules",
