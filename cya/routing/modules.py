@@ -644,9 +644,10 @@ class ModuleMiddleware:
             try:
                 from cya.authorization.inventory_bootstrap import (
                     ensure_inventory_access_bootstrap,
+                    inventory_access_bootstrap_pending,
                 )
 
-                ensure_inventory_access_bootstrap(selection.agency_id)
+                pending = inventory_access_bootstrap_pending(selection.agency_id)
             except Exception as exc:
                 logger.error("Inventory access bootstrap unavailable (%s)", type(exc).__name__)
                 return HttpResponse(
@@ -654,4 +655,17 @@ class ModuleMiddleware:
                     status=503,
                     content_type="text/plain; charset=utf-8",
                 )
+            if pending:
+                from cya.view_as.context import guard_effect
+
+                guard_effect("AGENCY_STATE_WRITE")
+                try:
+                    ensure_inventory_access_bootstrap(selection.agency_id)
+                except Exception as exc:
+                    logger.error("Inventory access bootstrap unavailable (%s)", type(exc).__name__)
+                    return HttpResponse(
+                        "Inventory access is unavailable. Contact an agency administrator.",
+                        status=503,
+                        content_type="text/plain; charset=utf-8",
+                    )
         return None

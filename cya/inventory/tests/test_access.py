@@ -1,10 +1,12 @@
 """Location-scoped Inventory grant resolution (SPEC 10.5 IAZ-4; issue #579)."""
 
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 from django.test import RequestFactory
 
+from cya.accounts.fields import new_id
 from cya.authorization.commands import change_role, change_roles, set_user_active
 from cya.authorization.persistence import current_role_codes
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
@@ -22,6 +24,8 @@ from cya.inventory.access_views import _page
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import InventoryGrant
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.view_as.context import ViewAsContext
+from cya.view_as.middleware import ViewAsMiddleware
 
 
 class ResolveAccessTests(TestCase):
@@ -201,6 +205,42 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         self.assertContains(response, 'value="root"')
         self.assertNotContains(response, 'name="location_q"')
         self.assertNotContains(response, "Confidential Cabinet")
+
+    def test_view_as_refuses_a_pending_access_page_bootstrap_and_records_the_refusal(self):
+        from cya.inventory import access_views
+
+        request = RequestFactory().get("/inventory/access/")
+        request.resolver_match = SimpleNamespace(
+            url_name="inventory-access", view_name="inventory-access", kwargs={}
+        )
+        request.cya_user = self.admin
+        request.cya_view_as_context = ViewAsContext(
+            str(new_id()), str(self.admin.pk), str(self.admin.pk), str(self.org.pk)
+        )
+        selection = SimpleNamespace(
+            routed=True,
+            agency_id=str(self.org.pk),
+            offboarding_id=None,
+        )
+
+        with (
+            patch("cya.inventory.access_views.selected", return_value=selection),
+            patch("cya.inventory.access_views.module_is_subscribed", return_value=True),
+            patch(
+                "cya.authorization.inventory_bootstrap.inventory_access_bootstrap_pending",
+                return_value=True,
+            ),
+            patch(
+                "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
+            ) as ensure_bootstrap,
+            patch("cya.routing.troubleshoot.record_request") as record_request,
+        ):
+            response = ViewAsMiddleware(access_views.access)(request)
+
+        self.assertEqual(response.status_code, 403)
+        ensure_bootstrap.assert_not_called()
+        record_request.assert_called_once()
+        self.assertEqual(record_request.call_args.kwargs["outcome"], "REFUSED")
 
     def test_builtin_role_revocation_cannot_remove_last_root_access_manager(self):
         self._make_supervisor_last_root_access_manager()

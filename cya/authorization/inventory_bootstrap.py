@@ -82,14 +82,19 @@ def bootstrap_inventory_access(organization_id):
     )
 
 
-def ensure_inventory_access_bootstrap(organization_id):
-    """Backfill the IAZ-7 baseline for a subscriber created before this bootstrap existed."""
+def inventory_access_bootstrap_pending(organization_id):
+    """Whether the one-time IAZ-7 backfill has not recorded a successful receipt."""
     operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, JOB_KEY))
-    if CommandReceipt.objects.filter(
+    return not CommandReceipt.objects.filter(
         organization_id=organization_id,
         operation_id=operation_id,
         command_type=COMMAND,
         response_status__lt=400,
-    ).exists():
+    ).exists()
+
+
+def ensure_inventory_access_bootstrap(organization_id):
+    """Backfill the IAZ-7 baseline for a subscriber created before this bootstrap existed."""
+    if not inventory_access_bootstrap_pending(organization_id):
         return None
     return bootstrap_inventory_access(organization_id)

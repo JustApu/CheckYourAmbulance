@@ -30,6 +30,8 @@ from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from cya.view_as.context import ViewAsContext
+from cya.view_as.middleware import ViewAsMiddleware
 from cya.view_as.routes import WEBSOCKET_ROUTE_NAMES
 
 REPO = Path(settings.BASE_DIR)
@@ -275,6 +277,43 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             status_code=503,
         )
         self.assertNotContains(response, "sensitive database details", status_code=503)
+
+    def test_view_as_refuses_a_pending_inventory_bootstrap_and_records_the_refusal(self):
+        selection = SimpleNamespace(
+            routed=True,
+            agency_id=TEST_AGENCY_ID,
+            offboarding_id=None,
+        )
+        request = RequestFactory().get("/inventory/")
+        request.resolver_match = SimpleNamespace(
+            url_name="inventory-home", view_name="inventory-home", kwargs={}
+        )
+        request.cya_view_as_context = ViewAsContext(ACTOR, ACTOR, ACTOR, TEST_AGENCY_ID)
+
+        def get_response(current_request):
+            result = modules.ModuleMiddleware(lambda _request: HttpResponse()).process_view(
+                current_request, None, (), {}
+            )
+            return result or HttpResponse("Inventory")
+
+        with (
+            mock.patch("cya.routing.modules.selected", return_value=selection),
+            mock.patch("cya.routing.modules.module_is_subscribed", return_value=True),
+            mock.patch(
+                "cya.authorization.inventory_bootstrap.inventory_access_bootstrap_pending",
+                return_value=True,
+            ),
+            mock.patch(
+                "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap"
+            ) as ensure_bootstrap,
+            mock.patch("cya.routing.troubleshoot.record_request") as record_request,
+        ):
+            response = ViewAsMiddleware(get_response)(request)
+
+        self.assertEqual(response.status_code, 403)
+        ensure_bootstrap.assert_not_called()
+        record_request.assert_called_once()
+        self.assertEqual(record_request.call_args.kwargs["outcome"], "REFUSED")
 
     def test_actions_are_denied_before_roles(self):
         self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))
