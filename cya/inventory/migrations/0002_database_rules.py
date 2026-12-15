@@ -80,6 +80,19 @@ END""",
 ]
 
 
+def refuse_reverse_with_rows(apps, schema_editor):
+    """Refuse to reverse while either Inventory location table holds rows."""
+    alias = schema_editor.connection.alias
+    for model in apps.get_app_config("cya_inventory").get_models(include_auto_created=True):
+        if model._meta.managed and model._default_manager.using(alias).exists():
+            raise RuntimeError(
+                f"cannot reverse cya_inventory while {model._meta.db_table} holds rows; "
+                "restore a backup or rebuild the database instead"
+            )
+
+
 class Migration(migrations.Migration):
     dependencies = [("cya_inventory", "0001_initial")]
-    operations = [migrations.RunSQL(sql, reverse_sql=migrations.RunSQL.noop) for sql in SQL]
+    operations = [migrations.RunSQL(sql, reverse_sql=migrations.RunSQL.noop) for sql in SQL] + [
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_rows)
+    ]
