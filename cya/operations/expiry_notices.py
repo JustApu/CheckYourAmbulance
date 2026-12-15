@@ -13,10 +13,11 @@ cya/notifications/default_recipients.json): by default the vehicle's current cre
 Supervisors; Administrators can be switched on. The seal's items are not notified one by one:
 the seal's marked date is the earliest of them, and Home lists each item.
 
-With not_before (when the agency subscribed to Ambulance checks again), an interval the seal
-entered before that day gets no notice: nothing for the time the module was off (TEN-7). A seal
-enters an interval on the later of the interval's first day and the day it was made, so a seal
-made after the module came back gets every notice. Home still shows the warning.
+With not_before (the instant the agency subscribed to Ambulance checks again), an interval the
+seal entered before that instant gets no notice: nothing for the time the module was off (TEN-7).
+A seal enters an interval at the later of the interval's start (station midnight of its first
+day) and the instant the seal was recorded, so a seal made after the module came back gets every
+notice, and an interval that began earlier the same day does not. Home still shows the warning.
 
 A cabinet seal's marked date includes its nested kit seals' (SEAL-8, CAB-6), so one expiring
 item inside a sealed kit in a sealed cabinet gives a notice for each seal: both seals need a
@@ -26,7 +27,7 @@ reseal by that date.
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -119,13 +120,16 @@ def _notify_one(organization_id, entry):
 
 
 def _entered_before(entry, not_before, zone):
-    """Whether the seal entered this interval before the station day of not_before.
+    """Whether the seal entered this interval before the instant not_before.
 
-    A seal entered the interval when both held: the interval had begun and the seal existed. A
-    seal made after the module came back therefore always gets its notices.
+    A seal entered the interval when both held: the interval had begun (station midnight of its
+    first day) and the seal was recorded. Instants are compared, not days, so an interval that
+    began at midnight while the module was off gets no notice after a same-day return, and a
+    seal made after the module came back always gets its notices.
     """
-    entered = max(entry["expires_on"] - timedelta(days=entry["interval"]), entry["sealed_on"])
-    return entered < not_before.astimezone(zone).date()
+    first_day = entry["expires_on"] - timedelta(days=entry["interval"])
+    begun = datetime.combine(first_day, time.min, tzinfo=zone)
+    return max(begun, entry["sealed_at"]) < not_before
 
 
 def notify_expiration_warnings(organization_id, *, now=None, limit=50, not_before=None):

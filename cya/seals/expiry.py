@@ -77,12 +77,13 @@ def warnings(organization_id, *, at=None):
         for row in by_vehicle[str(vehicle.pk)]
         if row["state"] in COUNTING and row["seal_id"] and not row["no_expiration"]
     }
-    sealed_on = {
-        str(pk): recorded_at.astimezone(zone).date()
+    sealed_at = {
+        str(pk): recorded_at
         for pk, recorded_at in SealEvent.objects.filter(
             organization_id=organization_id, pk__in=list(counting)
         ).values_list("pk", "recorded_at")
     }
+    sealed_on = {pk: instant.astimezone(zone).date() for pk, instant in sealed_at.items()}
     result = []
     for seal_id, (vehicle, row) in counting.items():
         if row["expiration"]:
@@ -94,6 +95,7 @@ def warnings(organization_id, *, at=None):
                 intervals,
                 sealed_on[seal_id],
                 what="seal",
+                sealed_at=sealed_at[seal_id],
             )
             if entry:
                 result.append(entry)
@@ -127,6 +129,7 @@ def warnings(organization_id, *, at=None):
             intervals,
             sealed_on[seal_id],
             what="item",
+            sealed_at=sealed_at[seal_id],
             item_id=str(item["item_id"]),
             item=labels.get(item["item_id"], "Item"),
             instance_key=str(item["instance_key"]),

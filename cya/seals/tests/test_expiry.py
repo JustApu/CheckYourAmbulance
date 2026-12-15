@@ -297,6 +297,24 @@ class ExpiryWarningTests(SealedKitCase):
         self.assertEqual((report.notified, report.skipped), (0, 1))
         self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
 
+    def test_no_notice_for_an_interval_begun_at_midnight_before_a_same_day_return(self):
+        # 9 days left from day 2: the 9-day interval began at station midnight on day 2, while
+        # the module was off; it came back at 03:00 the same day. Comparing days would notify.
+        self.set(scope=DEFAULT, days=[9])
+        report = notify_expiration_warnings(
+            str(self.org.pk), now=self.at(hours=6, days=1), not_before=self.at(hours=3, days=1)
+        )
+        self.assertEqual((report.notified, report.skipped), (0, 1))
+        self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
+
+    def test_no_notice_for_a_seal_made_before_a_same_day_return(self):
+        # Sealed at 05:00 on day 1, inside 30 days; the module came back at 05:30 that day.
+        self.set(scope=DEFAULT, days=[30])
+        report = notify_expiration_warnings(
+            str(self.org.pk), now=self.at(hours=6), not_before=self.at(hours=5, minutes=30)
+        )
+        self.assertEqual((report.notified, report.skipped), (0, 1))
+
     def test_a_seal_made_after_the_module_came_back_gets_its_notice(self):
         # Sealed at 05:00 on day 1, after the module came back at 01:00: no time was missed.
         self.set(scope=DEFAULT, days=[30])
