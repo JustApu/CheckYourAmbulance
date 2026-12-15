@@ -217,9 +217,9 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
         with test_agency_modules({INVENTORY}):
             for index in range(101):
                 create_location(name=f"Secret Cabinet {index:03d}", **self.context(self.admin))
-            manageable_id = create_location(name="Managed Cabinet", **self.context(self.admin)).body[
-                "location_id"
-            ]
+            manageable_id = create_location(
+                name="Managed Cabinet", **self.context(self.admin)
+            ).body["location_id"]
             self.grant_inventory(
                 built_in_role="SUPERVISOR",
                 permission="manage_access",

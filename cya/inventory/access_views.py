@@ -145,7 +145,9 @@ def _manageable_location_ids(*, organization_id, role_ids, entries):
         if states[location_id] == "ACTIVE" and "ALLOW" in current.values():
             manageable.add(location_id)
         stack.append((location_id, True, changes))
-        stack.extend((child_id, False, None) for child_id in reversed(children.get(location_id, ())))
+        stack.extend(
+            (child_id, False, None) for child_id in reversed(children.get(location_id, ()))
+        )
     if len(visited) != len(parents):
         raise ValueError("invalid location hierarchy")
     return manageable
