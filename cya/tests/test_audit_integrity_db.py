@@ -469,7 +469,6 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
                         "storage_location_event",
-                        "storage_location_event",
                     },
                 )
             finally:
