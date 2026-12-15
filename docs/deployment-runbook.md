@@ -2877,9 +2877,11 @@ synthetic data and release `036d45c`. The installed files are in
 
    Photo archive deletion is an explicit operator action. The application runtime credential has
    no delete permission and cannot read the separate delete-only rclone config. The `photos`
-   remote must use native B2 with `hard_delete = true` in the delete config; an S3-compatible
-   remote is not supported by this verifier. The command runs `cleanup` on the exact object path,
-   checks that the current object is absent, and lists B2 versions before recording the receipt. An
+   remote must use native B2 in the delete config; an S3-compatible remote is not supported by
+   this verifier. The command deletes the current object, then deletes each remaining B2 version
+   of that exact object by its version name (which also removes a copy the archive key hid), and
+   checks that neither the object nor any version remains before recording the receipt. It does
+   not rely on `hard_delete` or `rclone cleanup`, which does nothing for a single file on B2. An
    authorized operator creates `/etc/check-your-ambulance/photo-archive-delete.env` (root-owned,
    mode 0600) containing
    `CYA_PHOTO_ARCHIVE_DELETE_CONFIG=/etc/check-your-ambulance/photos/archive-delete.conf` and the

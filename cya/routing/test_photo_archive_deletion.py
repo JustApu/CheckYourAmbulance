@@ -1,3 +1,4 @@
+import json
 from contextlib import nullcontext
 from io import StringIO
 from subprocess import CompletedProcess
@@ -20,82 +21,121 @@ from cya.routing.photo_archive_deletion import (
     CYA_PHOTO_RCLONE_BINARY="/usr/bin/rclone",
 )
 class PhotoArchiveDeletionTests(SimpleTestCase):
-    def test_deletes_exact_object_and_verifies_absence_and_versions(self):
+    agency = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    file_identifier = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    parent = "photos:bucket/prefix/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    object_id = parent + "/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg"
+    old_version = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb-v2026-12-14-234425-692.jpg"
+    # What rclone 1.76 returns from `lsjson --stat` on B2 for a present file, and for a missing
+    # or hidden one (B2 has no real directories, so rc 0 with a directory entry).
+    file_stat = CompletedProcess(
+        [],
+        0,
+        stdout=b'{"Path":"x","Name":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg","IsDir":false}',
+    )
+    dir_stat = CompletedProcess([], 0, stdout=b'{"Path":"","Name":"","Size":-1,"IsDir":true}')
+    not_found = CompletedProcess([], 4, stdout=b"")
+    ok = CompletedProcess([], 0, stdout=b"")
+
+    @staticmethod
+    def listing(*names):
+        entries = [{"Name": name} for name in names]
+        return CompletedProcess([], 0, stdout=json.dumps(entries).encode())
+
+    def delete(self, *responses):
         with mock.patch(
-            "cya.routing.photo_archive_deletion.subprocess.run",
-            side_effect=(
-                CompletedProcess([], 0, stdout=b"{}"),
-                CompletedProcess([], 0, stdout=b""),
-                CompletedProcess([], 0, stdout=b""),
-                CompletedProcess([], 4, stdout=b""),
-                CompletedProcess([], 0, stdout=b'[{"Name":"other.jpg"}]'),
-            ),
+            "cya.routing.photo_archive_deletion.subprocess.run", side_effect=responses
         ) as run:
-            result = delete_archive_object(
-                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-            )
+            result = delete_archive_object(self.agency, self.file_identifier)
+        return result, [call.args[0] for call in run.call_args_list], run
+
+    def test_hard_delete_removes_the_object_and_verifies_absence_on_b2(self):
+        result, calls, run = self.delete(
+            self.file_stat,
+            self.ok,
+            self.listing("other.jpg"),
+            self.dir_stat,
+            self.listing("other.jpg"),
+        )
         self.assertEqual(result, "deleted")
-        calls = [call.args[0] for call in run.call_args_list]
-        expected_object = (
-            "photos:bucket/prefix/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/"
-            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg"
-        )
-        self.assertEqual(calls[0][-3:], ["lsjson", "--stat", expected_object])
-        self.assertEqual(calls[1][-2:], ["deletefile", expected_object])
-        self.assertEqual(calls[2][-2:], ["cleanup", expected_object])
-        self.assertEqual(calls[3][-3:], ["lsjson", "--stat", expected_object])
-        self.assertEqual(
-            calls[4][-3:],
-            [
-                "--b2-versions",
-                "lsjson",
-                "photos:bucket/prefix/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            ],
-        )
+        self.assertEqual(calls[0][-3:], ["lsjson", "--stat", self.object_id])
+        self.assertEqual(calls[1][-2:], ["deletefile", self.object_id])
+        self.assertEqual(calls[2][-3:], ["--b2-versions", "lsjson", self.parent])
+        self.assertEqual(calls[3][-3:], ["lsjson", "--stat", self.object_id])
+        self.assertEqual(calls[4][-3:], ["--b2-versions", "lsjson", self.parent])
+        self.assertNotIn("cleanup", [arg for call in calls for arg in call])
         self.assertEqual(
             run.call_args.kwargs["env"],
             {"PATH": "/usr/bin:/bin", "HOME": "/var/lib/cya-archive-operator"},
         )
 
+    def test_a_soft_delete_leaves_a_version_that_is_then_removed_by_name(self):
+        result, calls, _ = self.delete(
+            self.file_stat,
+            self.ok,
+            self.listing("other.jpg", self.old_version),
+            self.ok,
+            self.dir_stat,
+            self.listing("other.jpg"),
+        )
+        self.assertEqual(result, "deleted")
+        self.assertEqual(
+            calls[3][-3:],
+            ["--b2-versions", "deletefile", self.parent + "/" + self.old_version],
+        )
+
+    def test_a_hidden_object_is_found_by_version_and_removed(self):
+        result, calls, _ = self.delete(
+            self.dir_stat,
+            self.listing(self.old_version),
+            self.ok,
+            self.dir_stat,
+            self.listing(),
+        )
+        self.assertEqual(result, "deleted")
+        self.assertNotIn(["deletefile", self.object_id], [call[-2:] for call in calls])
+        self.assertEqual(
+            calls[2][-3:],
+            ["--b2-versions", "deletefile", self.parent + "/" + self.old_version],
+        )
+
     def test_a_prior_successful_delete_is_a_safe_replay(self):
-        with mock.patch(
-            "cya.routing.photo_archive_deletion.subprocess.run",
-            side_effect=(
-                CompletedProcess([], 4, stdout=b""),
-                CompletedProcess([], 0, stdout=b""),
-                CompletedProcess([], 4, stdout=b""),
-                CompletedProcess([], 0, stdout=b"[]"),
-            ),
-        ) as run:
-            result = delete_archive_object(
-                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-            )
-        self.assertEqual(result, "already_absent")
-        self.assertEqual(run.call_count, 4)
+        for absent in (self.not_found, self.dir_stat):
+            with self.subTest(absent=absent.returncode):
+                result, calls, _ = self.delete(
+                    absent, self.listing(), absent, self.listing("other.jpg")
+                )
+                self.assertEqual(result, "already_absent")
+                self.assertEqual(len(calls), 4)
 
     def test_old_b2_version_remaining_fails_closed(self):
-        with mock.patch(
-            "cya.routing.photo_archive_deletion.subprocess.run",
-            side_effect=(
-                CompletedProcess([], 4, stdout=b""),
-                CompletedProcess([], 0, stdout=b""),
-                CompletedProcess(
-                    [],
-                    0,
-                    stdout=(
-                        b'[{"Name":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb-'
-                        b'v2016-07-04-141003-000.jpg"}]'
-                    ),
-                ),
-            ),
+        with self.assertRaises(PhotoArchiveDeleteUnavailable):
+            self.delete(
+                self.not_found,
+                self.listing(self.old_version),
+                self.ok,
+                self.not_found,
+                self.listing(self.old_version),
+            )
+
+    def test_a_version_that_cannot_be_removed_fails_closed(self):
+        with self.assertRaises(PhotoArchiveDeleteUnavailable):
+            self.delete(
+                self.dir_stat,
+                self.listing(self.old_version),
+                CompletedProcess([], 1, stdout=b""),
+            )
+
+    def test_an_unexpected_status_response_fails_closed(self):
+        for stdout in (
+            b"{}",
+            b"[]",
+            b"not json",
+            b'{"Name":"other.jpg","IsDir":false}',
         ):
-            with self.assertRaises(PhotoArchiveDeleteUnavailable):
-                delete_archive_object(
-                    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-                )
+            with self.subTest(stdout=stdout):
+                with self.assertRaises(PhotoArchiveDeleteUnavailable):
+                    self.delete(CompletedProcess([], 0, stdout=stdout))
 
     def test_unknown_remote_status_fails_closed(self):
         with mock.patch(
