@@ -402,22 +402,25 @@ class RoutingAuditCleanup:
     agency_maintenance): they are truncated before the flush that ends each test."""
 
     def _fixture_teardown(self):
-        truncate_routing_audit()
-        with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
-            cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-            try:
-                for table in (
-                    "inventory_grant",
-                    "custom_role_assignment",
-                    "custom_role_event",
-                    "custom_role",
-                    "audit_event",
-                    "command_receipt",
-                ):
-                    cursor.execute(f"TRUNCATE TABLE `{table}`")
-            finally:
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
-        super()._fixture_teardown()
+        try:
+            truncate_routing_audit()
+            if DEFAULT_DB_ALIAS in self.databases:
+                with connections[DEFAULT_DB_ALIAS].cursor() as cursor:
+                    cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+                    try:
+                        for table in (
+                            "inventory_grant",
+                            "custom_role_assignment",
+                            "custom_role_event",
+                            "custom_role",
+                            "audit_event",
+                            "command_receipt",
+                        ):
+                            cursor.execute(f"TRUNCATE TABLE `{table}`")
+                    finally:
+                        cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+        finally:
+            super()._fixture_teardown()
 
 
 class OtherAgencyDatabase(RoutingAuditCleanup):
