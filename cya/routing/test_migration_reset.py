@@ -150,7 +150,7 @@ class MigrateCommandTests(TestCase):
 
     def test_plan_says_what_it_would_do_and_plans_nothing_from_the_old_record(self):
         out = self.migrate(plan=True)
-        self.assertIn("migrate will replace them with the 37 reset migrations", out)
+        self.assertIn("migrate will replace them with the 39 reset migrations", out)
         self.assertNotIn("Planned operations", out)
         self.assertEqual(recorded(self.routing), OLD_PAIRS)
 
