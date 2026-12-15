@@ -13,6 +13,7 @@ from cya.inventory.commands import (
     restore_location,
     retire_location,
 )
+from cya.core.models import AuditEvent
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -107,12 +108,29 @@ class StorageLocationCommandTests(ChecklistCase):
 
     def test_parent_cannot_be_moved_under_itself(self):
         location = self.create("A").body["location_id"]
-        with self.assertRaises(CommandRefused):
+        with self.assertRaises(CommandRefused) as caught:
             self.invoke(
                 move_location,
                 location_id=location,
                 parent_id=location,
                 **self.context(self.admin),
+            )
+        self.assertEqual(caught.exception.reason_code, "LOCATION_CYCLE")
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                organization=self.org,
+                action="STORAGE_LOCATION_MOVE",
+                outcome="FAILED",
+                reason_code="LOCATION_CYCLE",
+            ).exists()
+        )
+
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                move_location,
+                location_id=location,
+                parent_id=location,
+                **self.context(self.supervisor),
             )
 
     def test_nonempty_parent_cannot_be_retired(self):
