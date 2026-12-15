@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
 
@@ -407,6 +407,23 @@ class SupplierItemTests(CatalogCase):
                 variant_key=foreign_variant,
                 supplier_id=supplier_id,
             )
+
+    def test_the_variant_key_always_matches_the_variant(self):
+        """A direct insert cannot dodge the once-per-item-or-variant rule with a wrong key."""
+        item_id = self.create_item()
+        medium = self.add_variant(item_id, "GLV-1-M", {"Size": "M"})
+        supplier_id = self.supplier()
+        for variant_id, key in ((medium, ""), (medium, "other"), (None, medium)):
+            with self.subTest(variant_id=variant_id, key=key), self.assertRaises(DatabaseError):
+                with transaction.atomic():
+                    CatalogSupplierItem.objects.create(
+                        organization_id=self.org.pk,
+                        item_id=item_id,
+                        variant_id=variant_id,
+                        variant_key=key,
+                        supplier_id=supplier_id,
+                    )
+        self.assertFalse(CatalogSupplierItem.objects.exists())
 
     def test_item_suppliers_need_the_catalog_grant(self):
         item_id = self.create_item()
