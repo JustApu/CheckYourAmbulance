@@ -34,6 +34,16 @@ from cya.routing.modules import INVENTORY, require_module
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 100
 HISTORY_SIZE = 50
+MAX_HISTORY_OFFSET = 1000000
+SNAPSHOT_LABELS = {
+    "internal_id": "Internal ID",
+    "base_unit": "Base unit",
+    "alternate_names": "Alternate names",
+    "tracking_mode": "Tracking",
+    "lot_policy": "Lot numbers",
+    "expiry_policy": "Expiration dates",
+    "variant_id": "Variant ID",
+}
 KIND_LABELS = {"INVENTORY": "Inventory (stocked)", "NON_STOCK": "Non-stock", "SERVICE": "Service"}
 TRACKING_LABELS = {
     "CONSUMABLE": "Consumable",
@@ -308,6 +318,46 @@ def catalog_list(request):
     )
 
 
+def history_offset(request):
+    """The requested history page start (``?history=``), clamped; a bad value means the newest."""
+    try:
+        return min(max(0, int(request.GET.get("history", "0"))), MAX_HISTORY_OFFSET)
+    except ValueError:
+        return 0
+
+
+def history_page(rows, offset):
+    """One page of history, newest first, and the offsets of the pages around it."""
+    page = list(rows[offset : offset + HISTORY_SIZE + 1])
+    return page[:HISTORY_SIZE], {
+        "history_offset": offset,
+        "older_history": offset + HISTORY_SIZE if len(page) > HISTORY_SIZE else None,
+        "newer_history": max(0, offset - HISTORY_SIZE) if offset else None,
+    }
+
+
+def _shown(value):
+    if value is None or value == "" or value == [] or value == {}:
+        return "(none)"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, list):
+        return ", ".join(str(part) for part in value)
+    if isinstance(value, dict):
+        return "; ".join(f"{name}: {part}" for name, part in value.items())
+    return str(value)
+
+
+def recorded_values(snapshot):
+    """The complete record an event stored, as (label, text) pairs for the history (CAT-5)."""
+    if not isinstance(snapshot, dict):
+        return []
+    return [
+        (SNAPSHOT_LABELS.get(key, key.replace("_", " ").capitalize()), _shown(value))
+        for key, value in snapshot.items()
+    ]
+
+
 def _active(post):
     """The requested active state: exactly "1" or "0"; anything else is a bad request."""
     value = post.get("active")
@@ -418,10 +468,11 @@ def catalog_item(request, item_id):
             .select_related("variant")
             .order_by("state", "code", "id")
         )
-        events = list(
+        events, history = history_page(
             CatalogEvent.objects.filter(organization_id=user.organization_id, item=item)
             .select_related("actor_user", "variant", "barcode")
-            .order_by("-sequence")[:HISTORY_SIZE]
+            .order_by("-sequence"),
+            history_offset(request),
         )
     except DatabaseError:
         logger.error("catalog item detail unavailable")
@@ -433,6 +484,7 @@ def catalog_item(request, item_id):
         )
     for event in events:
         event.label = EVENT_LABELS.get(event.event_type, event.event_type)
+        event.values = recorded_values(event.snapshot)
     return render(
         request,
         "inventory/catalog_item.html",
@@ -443,6 +495,7 @@ def catalog_item(request, item_id):
             "variants": variants,
             "barcodes": barcodes,
             "events": events,
+            **history,
             "error": error,
             "kind_labels": KIND_LABELS,
             "tracking_labels": TRACKING_LABELS,

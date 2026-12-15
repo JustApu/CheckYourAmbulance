@@ -464,6 +464,44 @@ class CatalogPageTests(CatalogCase):
             ).exists()
         )
 
+    def test_item_history_shows_recorded_values_and_reaches_older_changes(self):
+        item_id = self.create_item(notes="Synthetic first note")
+        self.invoke(
+            catalog.update_item,
+            item_id=item_id,
+            revision=1,
+            values={**GLOVES, "notes": "Synthetic second note"},
+        )
+        path = f"/inventory/catalog/{item_id}/"
+        page = self.get(item_page, self.admin, path=path, item_id=item_id)
+        # The superseded note is visible only in the earlier change's recorded values.
+        self.assertContains(page, "<dd>Synthetic first note</dd>", html=False)
+        self.assertContains(page, "<dd>Synthetic second note</dd>", html=False)
+        self.assertNotContains(page, "Older changes")
+
+        revision = 2
+        for _ in range(25):
+            for active in (False, True):
+                self.invoke(
+                    catalog.set_item_active, item_id=item_id, revision=revision, active=active
+                )
+                revision += 1
+        # 52 changes: the newest 50 on the first page, the two oldest on the next.
+        page = self.get(item_page, self.admin, path=path, item_id=item_id)
+        self.assertNotContains(page, "Item created")
+        self.assertContains(page, "?history=50#item-history-heading")
+        older = self.get(item_page, self.admin, path=path, data={"history": "50"}, item_id=item_id)
+        self.assertContains(older, "Item created")
+        self.assertContains(older, "<dd>Synthetic first note</dd>", html=False)
+        self.assertContains(older, "?history=0#item-history-heading")
+        self.assertNotContains(older, "Older changes")
+        for bad in ("-5", "x"):
+            with self.subTest(history=bad):
+                page = self.get(
+                    item_page, self.admin, path=path, data={"history": bad}, item_id=item_id
+                )
+                self.assertNotContains(page, "Item created")
+
     def test_catalog_page_lists_and_searches_items(self):
         self.create_item(alternate_names=["Nitrile glove"])
         masks = self.create_item(internal_id="MSK-1", name="Synthetic mask", category="Airway")
