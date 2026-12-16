@@ -3,6 +3,7 @@
 import copy
 import datetime
 import json
+import re
 from decimal import Decimal
 from unittest import mock
 from uuid import uuid4
@@ -911,18 +912,18 @@ class ReceivingPageTests(ReceivingCase):
 
     def test_the_history_shows_costs_only_with_financial_view(self):
         receipt_id = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
-        self.update(receipt_id, [self.line(self.shelf, 2, unit_cost="8.5")])
+        self.update(receipt_id, [self.line(self.shelf, 2, unit_cost="8.37")])
         self.post_receipt(receipt_id)
         self.allow("view_stock", self.shelf)
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
         self.assertContains(page, "History")
         self.assertContains(page, "3. Posted")
-        for hidden in ("7.25", "8.5", "Cost per unit", "Unknown"):
+        for hidden in ("7.25", "8.37", "Cost per unit", "Unknown"):
             self.assertNotContains(page, hidden)
         self.allow("financial_view", self.shelf)
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
         self.assertContains(page, "7.2500")
-        self.assertContains(page, "8.5000")
+        self.assertContains(page, "8.3700")
 
     def test_a_financial_viewer_sees_a_draft_cost_read_only(self):
         self.allow("manage_stock", self.shelf)
@@ -999,7 +1000,12 @@ class ReceivingPageTests(ReceivingCase):
                 )
             )
         self.assertEqual([response.status_code for response in responses], [403, 403])
-        self.assertEqual(responses[0].content, responses[1].content)
+        # The bodies match apart from the per-render masked CSRF token.
+        bodies = [
+            re.sub(rb'name="csrfmiddlewaretoken" value="[^"]+"', b"", response.content)
+            for response in responses
+        ]
+        self.assertEqual(bodies[0], bodies[1])
         self.assertEqual(self.row(draft).revision, 1)
 
     def test_an_unknown_action_changes_nothing(self):
