@@ -700,6 +700,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             CatalogItem,
             InventoryDiscrepancy,
             InventoryReceipt,
+            InventoryWithdrawal,
             ReceiptType,
             Recipient,
             StorageLocation,
@@ -746,6 +747,15 @@ class ReadableRouteViewAsTests(ScopeCase):
             created_at=timezone.now(),
         )
 
+        # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
+        # withdraw at an active location, which a grant at the root covers.
+        withdrawal = InventoryWithdrawal.objects.create(
+            organization=self.org,
+            destination="TRAINING",
+            created_by_id=crew_id,
+            created_at=timezone.now(),
+        )
+
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
         discrepancy = InventoryDiscrepancy.objects.create(
             organization=self.org,
@@ -780,6 +790,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         return {
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
+            "withdrawal_id": str(withdrawal.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

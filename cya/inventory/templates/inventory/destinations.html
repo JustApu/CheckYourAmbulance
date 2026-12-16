@@ -1,0 +1,52 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if saved %}<p class="save-state save-state-saved" role="status">The destination was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>The agency's own withdrawal destinations, offered beside ambulance, training, station use, event, donation and other. Destinations are never deleted: an inactive destination is no longer offered, and drafts and withdrawals that name it keep it.</p>
+<p><a href="{% url 'inventory-withdrawals' %}">Withdrawals</a></p>
+<section aria-labelledby="destinations-heading">
+  <h2 id="destinations-heading">Destinations</h2>
+  {% if rows %}
+  <table aria-labelledby="destinations-heading">
+    <thead><tr><th scope="col">Name</th><th scope="col">Sort order</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
+    <tbody>
+    {% for destination in rows %}
+      <tr>
+        <th scope="row">{{ destination.name }}</th>
+        <td>{{ destination.sort_order }}</td>
+        <td>{% if destination.active %}Active{% else %}Inactive{% endif %}</td>
+        <td>
+          <form method="post" aria-label="Change {{ destination.name }}">
+            {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="destination_id" value="{{ destination.pk }}"><input type="hidden" name="revision" value="{{ destination.revision }}">
+            <p><label for="destination-{{ destination.pk }}-name">Name</label>
+            <input id="destination-{{ destination.pk }}-name" name="name" maxlength="100" required value="{{ destination.name }}"{% if failed_id == destination.pk|stringformat:"s" %} aria-invalid="true"{% endif %}></p>
+            <p><label for="destination-{{ destination.pk }}-order">Sort order</label>
+            <input id="destination-{{ destination.pk }}-order" name="sort_order" inputmode="numeric" size="5" value="{{ destination.sort_order }}"></p>
+            <p><label for="destination-{{ destination.pk }}-active">Status</label>
+            <select id="destination-{{ destination.pk }}-active" name="active"><option value="1"{% if destination.active %} selected{% endif %}>Active</option><option value="0"{% if not destination.active %} selected{% endif %}>Inactive</option></select></p>
+            <button type="submit" class="button">Save {{ destination.name }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p role="status">No destination has been added yet.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="destination-create-heading">
+  <h2 id="destination-create-heading">Add a destination</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="create">
+    <p><label for="destination-new-name">Name</label>
+    <input id="destination-new-name" name="name" maxlength="100" required value="{{ form.name|default:'' }}"></p>
+    <p><label for="destination-new-order">Sort order (optional)</label>
+    <input id="destination-new-order" name="sort_order" inputmode="numeric" size="5" value="{{ form.sort_order|default:'' }}" aria-describedby="destination-new-order-hint"></p>
+    <p id="destination-new-order-hint" class="hint">A whole number from 0 to 9999; lower numbers are listed first.</p>
+    <button type="submit" class="button primary">Add destination</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

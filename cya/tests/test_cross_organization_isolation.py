@@ -411,6 +411,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "asset_id": self.agency_a_asset(),
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
+            "withdrawal_id": self.agency_a_withdrawal(),
         }
 
     def agency_a_route_objects(self):
@@ -549,6 +550,20 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             receipt_type_id=receipt_type_id,
             received_on=timezone.now().date(),
             receiver=self.crew,
+            created_by=self.crew,
+            created_at=timezone.now(),
+        ).pk
+
+    def agency_a_withdrawal(self):
+        """One empty draft withdrawal of agency A (#590), for the withdrawal page route. The
+        database admits an empty draft header without its command, as the view-as seed does."""
+        from django.utils import timezone
+
+        from cya.inventory.models import InventoryWithdrawal
+
+        return InventoryWithdrawal.objects.create(
+            organization=self.org,
+            destination="TRAINING",
             created_by=self.crew,
             created_at=timezone.now(),
         ).pk
