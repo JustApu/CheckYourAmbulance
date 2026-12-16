@@ -67,7 +67,7 @@ Finish and cancel take the count's revision (`STALE_REVISION`). Recording takes 
 
 ## Who sees a count
 
-A count is visible to users with *view stock* at its scope location (IAZ-1); to anyone else it does not exist (IAZ-5). On the sheet and in the history, worklist groups and lines are shown only at locations where the user may view stock.
+A count is visible to users with *view stock* at its scope location (IAZ-1); to anyone else it does not exist (IAZ-5). On the sheet and in the history, worklist groups and lines are shown only at locations where the user may view stock. Nothing derived from the others is shown either: the opening's worklist size counts only visible groups, an event that recorded only hidden lines is left out, and lines and events are numbered among those shown, so no gap reveals hidden stock.
 
 ## Pages
 

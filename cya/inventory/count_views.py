@@ -480,7 +480,13 @@ def _sheet(user, access, row, lines):
         line.group_label = _group_text(line.lot, line.expiry)
         line.finding_label = FINDING_LABELS[line.finding]
         line.is_current = str(line.pk) in current
-        line.replaced_by_line = replaced_by.get(str(line.pk))
+        replacement = replaced_by.get(str(line.pk))
+        # A replacement has its line's identity, so its location; checked all the same.
+        line.replaced_by_line = (
+            replacement
+            if replacement and access.may("view_stock", replacement.location_id)
+            else None
+        )
         line.correctable = (
             open_session
             and line.is_current
@@ -488,12 +494,19 @@ def _sheet(user, access, row, lines):
             and access.may("manage_stock", line.location_id)
         )
         shown_lines.append(line)
+    # IAZ-5: lines are numbered among those the user may see, never by their stored number.
+    for number, line in enumerate(shown_lines, start=1):
+        line.shown_number = number
     return shown_groups, shown_lines
 
 
-def _history(access, row):
+def _history(access, row, numbers):
     """The count's events, oldest first, with the lines each recorded where the user may view
-    stock (IAZ-5). The worklist is summarised by its size."""
+    stock (IAZ-5). The worklist is summarised by the number of its groups the user may see.
+
+    Nothing about stock at locations the user may not view is shown or counted: an event that
+    recorded only such lines is left out, events are numbered among those shown, and lines carry
+    their number among the visible lines (``numbers``, from the sheet)."""
     events = list(
         InventoryCountEvent.objects.filter(count=row)
         .select_related("actor_user")
@@ -503,6 +516,8 @@ def _history(access, row):
     item_ids, variant_ids, location_ids = set(), set(), set()
     for event in events:
         for line in event.snapshot["lines"]:
+            if not access.may("view_stock", line["location_id"]):
+                continue
             item_ids.add(line["item_id"])
             location_ids.add(line["location_id"])
             if line["variant_id"]:
@@ -531,7 +546,7 @@ def _history(access, row):
             location = locations.get(line["location_id"])
             lines.append(
                 {
-                    "number": line["line_number"],
+                    "number": numbers.get(line["line_id"], ""),
                     "target": _target_label(item, variant) if item else "",
                     "location": location.name if location else "",
                     "group": _group_text(line["lot"], line["expiry"]),
@@ -541,13 +556,20 @@ def _history(access, row):
                     "replaces": line["replaces_line_id"],
                 }
             )
+        if event.event_type == "LINES_RECORDED" and not lines:
+            continue
+        group_count = None
+        if event.event_type == "OPENED":
+            group_count = sum(
+                1 for group in values["groups"] if access.may("view_stock", group["location_id"])
+            )
         shown.append(
             {
                 "sequence": event.sequence,
                 "label": EVENT_LABELS[event.event_type],
                 "recorded_at": event.recorded_at,
                 "actor": event.actor_user.display_name,
-                "group_count": len(values["groups"]) if event.event_type == "OPENED" else None,
+                "group_count": group_count,
                 "reason": values["cancel_reason"] if event.event_type == "CANCELLED" else "",
                 "lines": lines,
             }
@@ -699,7 +721,9 @@ def count_detail(request, count_id):
             "operation_id": str(uuid.uuid4()),
             "error": error,
             "saved": request.GET.get("saved") if error is None else None,
-            "history": _history(access, row),
+            "history": _history(
+                access, row, {str(line.pk): line.shown_number for line in shown_lines}
+            ),
         }
         if may_record:
             context["extra_rows"] = range(EXTRA_ROWS)

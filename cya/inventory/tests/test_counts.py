@@ -760,6 +760,50 @@ class CountPageTests(CountCase):
         self.assertNotContains(page, "-quantity")
         self.assertNotContains(page, "extra_count")
 
+    def test_stock_at_locations_the_viewer_may_not_see_is_neither_shown_nor_counted(self):
+        # IAZ-5: view stock at the scope location, denied at a child location holding a group.
+        from cya.inventory.grants import set_inventory_grant
+
+        hidden_bin = self.invoke(
+            create_location, name="Synthetic locked bin", parent_id=self.shelf
+        ).body["location_id"]
+        splint = self.create_item(internal_id="SPL-1", name="Synthetic hidden splint")
+        self.stock(5)
+        self.post("RECEIPT", [self.line(hidden_bin, 3, item_id=splint)])
+        self.allow("view_stock", self.shelf)
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=hidden_bin,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+        count_id = self.open()["count_id"]
+        hidden, visible = sorted(
+            self.worklist(count_id), key=lambda g: str(g.location_id) != hidden_bin
+        )
+        self.assertEqual(str(hidden.location_id), hidden_bin)
+        # The admin records the hidden group first, so stored line numbers would show a gap.
+        self.record(count_id, [{"group_id": str(hidden.pk), "quantity": 3}])
+        self.record(count_id, [{"group_id": str(visible.pk), "quantity": 5}])
+        admin_page = self.call(count_detail, self.admin, count_id=count_id)
+        self.assertContains(admin_page, "2 stock groups listed on the sheet")
+        page = self.call(count_detail, self.supervisor, count_id=count_id)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Synthetic exam glove")
+        self.assertContains(page, "1 stock group listed on the sheet")
+        self.assertNotContains(page, "2 stock groups")
+        for hidden_text in ("Synthetic hidden splint", "Synthetic locked bin", "SPL-1"):
+            self.assertNotContains(page, hidden_text)
+        # Only the visible recording appears, numbered 1 among what the viewer sees.
+        self.assertNotContains(page, "Replaced by line")
+        self.assertContains(page, '<th scope="row">1</th>', html=False)
+        self.assertNotContains(page, '<th scope="row">2</th>', html=False)
+        self.assertNotContains(page, "3. Counts recorded")
+        listed = self.call(count_list, self.supervisor)
+        self.assertNotContains(listed, "Synthetic hidden splint")
+
     def test_the_count_sheet_is_blind(self):
         self.stock(BLIND)
         count_id = self.open()["count_id"]

@@ -91,15 +91,15 @@
       <tbody>
       {% for line in lines %}
       <tr>
-        <th scope="row">{{ line.line_number }}</th>
+        <th scope="row">{{ line.shown_number }}</th>
         <td>{{ line.target_label }}</td>
         <td>{{ line.location.name }}</td>
         <td>{{ line.group_label }}</td>
         <td>{{ line.counted_quantity }} {{ line.item.base_unit }}</td>
         <td>{{ line.finding_label }}</td>
         <td>by {{ line.counter.display_name }}, <time datetime="{{ line.counted_at|utc_iso }}">{{ line.counted_at|station_time }}</time></td>
-        <td>{% if line.replaced_by_line %}Replaced by line {{ line.replaced_by_line.line_number }}{% else %}Current{% endif %}{% if line.replaces_id %}; corrects an earlier line{% endif %}
-          {% if line.correctable %}<br><label for="line-{{ line.pk }}-quantity">Correct to<span class="visually-hidden">&nbsp;(line {{ line.line_number }})</span></label> <input id="line-{{ line.pk }}-quantity" name="line-{{ line.pk }}-quantity" inputmode="numeric" size="6">{% endif %}</td>
+        <td>{% if line.replaced_by_line %}Replaced by line {{ line.replaced_by_line.shown_number }}{% else %}Current{% endif %}{% if line.replaces_id %}; corrects an earlier line{% endif %}
+          {% if line.correctable %}<br><label for="line-{{ line.pk }}-quantity">Correct to<span class="visually-hidden">&nbsp;(line {{ line.shown_number }})</span></label> <input id="line-{{ line.pk }}-quantity" name="line-{{ line.pk }}-quantity" inputmode="numeric" size="6">{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>
@@ -154,12 +154,12 @@
   <h2 id="count-history">History</h2>
   {% for event in history %}
   <details>
-    <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
-    {% if event.group_count is not None %}<p>{{ event.group_count }} stock group{{ event.group_count|pluralize }} listed on the sheet.</p>{% endif %}
+    <summary>{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    {% if event.group_count is not None %}<p>{{ event.group_count }} stock group{{ event.group_count|pluralize }} listed on the sheet at locations where you may view stock.</p>{% endif %}
     {% if event.reason %}<p>Reason: {{ event.reason|linebreaksbr }}</p>{% endif %}
     {% if event.lines %}
     <table>
-      <caption class="visually-hidden">Lines recorded by change {{ event.sequence }}</caption>
+      <caption class="visually-hidden">Lines recorded by change {{ forloop.parentloop.counter }}</caption>
       <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th></tr></thead>
       <tbody>
       {% for line in event.lines %}
