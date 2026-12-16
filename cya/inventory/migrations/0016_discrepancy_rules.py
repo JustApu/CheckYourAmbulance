@@ -119,7 +119,9 @@ FOR EACH ROW BEGIN
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
  AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
  AND r.recorded_at=NEW.recorded_at AND (
-  NEW.event_type='OPENED' OR
+  (NEW.event_type='OPENED' AND NOT EXISTS (SELECT 1 FROM inventory_discrepancy d
+    JOIN ledger_transaction t ON t.id=d.source_transaction_id
+    WHERE d.id=NEW.discrepancy_id AND t.command_id<>NEW.command_id)) OR
   (NEW.event_type='STATUS_CHANGED' AND r.command_type='INVENTORY_DISCREPANCY_SET_STATUS') OR
   (NEW.event_type='ASSIGNED' AND r.command_type='INVENTORY_DISCREPANCY_ASSIGN') OR
   (NEW.event_type='NOTE_ADDED' AND r.command_type='INVENTORY_DISCREPANCY_NOTE') OR

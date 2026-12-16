@@ -2,6 +2,8 @@
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -18,6 +20,7 @@ from cya.inventory.discrepancy_views import discrepancy_detail, discrepancy_list
 from cya.inventory.models import (
     InventoryDiscrepancy,
     InventoryDiscrepancyEvent,
+    LedgerTransaction,
     StorageLocation,
 )
 from cya.inventory.tests.test_ledger import LedgerCase
@@ -62,6 +65,33 @@ class DiscrepancyCase(LedgerCase):
             )
         return str(opened["row"].pk)
 
+    def post_opening(self, transaction_type, lines, location_id=None, **fields):
+        """Post a transaction that opens a discrepancy sourced to itself, as #590 onward will."""
+        manager = LedgerTransaction.objects
+        real = manager.create
+        location = StorageLocation.objects.get(pk=location_id or self.shelf)
+        opened = {}
+
+        def create(**kwargs):
+            row = real(**kwargs)
+            current = SimpleNamespace(
+                user=kwargs["actor_user"], roles=kwargs["actor_roles_at_time"]
+            )
+            opened["id"] = str(
+                discrepancies.open_discrepancy(
+                    kwargs["command"],
+                    current,
+                    location=location,
+                    source_transaction=row,
+                    **{"kind": "OVERDRAW", "summary": "Synthetic overdraw of 2", **fields},
+                ).pk
+            )
+            return row
+
+        with mock.patch.object(manager, "create", side_effect=create):
+            posted = self.post(transaction_type, lines)
+        return posted, opened["id"]
+
     def row(self, discrepancy_id):
         return InventoryDiscrepancy.objects.get(pk=discrepancy_id)
 
@@ -86,8 +116,10 @@ class DiscrepancyCase(LedgerCase):
 
 class DiscrepancyCommandTests(DiscrepancyCase):
     def test_a_discrepancy_opens_with_its_source_and_moves_through_its_statuses(self):
-        posted = self.post("RECEIPT", [self.line(self.shelf, 3)])
-        opened = self.row(self.open(quantity=2, source_transaction=_transaction(posted), lot="L1"))
+        posted, opened_id = self.post_opening(
+            "RECEIPT", [self.line(self.shelf, 3)], quantity=2, lot="L1"
+        )
+        opened = self.row(opened_id)
         self.assertEqual(
             (opened.status, opened.revision, opened.quantity, opened.lot), ("OPEN", 1, 2, "L1")
         )
@@ -229,8 +261,7 @@ class DiscrepancyCommandTests(DiscrepancyCase):
                     ),
                     code,
                 )
-        source = self.post("RECEIPT", [self.line(self.cabinet, 1)])
-        sourced = self.open(source_transaction=_transaction(source))
+        source, sourced = self.post_opening("RECEIPT", [self.line(self.cabinet, 1)])
         self.assertEqual(
             self.refusal(
                 discrepancies.link_discrepancy_correction,
@@ -289,6 +320,10 @@ class DiscrepancyCommandTests(DiscrepancyCase):
         ):
             with self.subTest(fields=list(fields)), self.assertRaises(ValueError):
                 self.open(**fields)
+        # A discrepancy is opened by its source's own command, never by a later one.
+        earlier = self.post("RECEIPT", [self.line(self.shelf, 1)])
+        with self.assertRaises(ValueError):
+            self.open(source_transaction=_transaction(earlier))
         self.assertFalse(InventoryDiscrepancy.objects.exists())
         with self.assertRaises(ValueError):
             self.open(location_id=foreign.pk, item=_item(item))
@@ -373,6 +408,33 @@ class DiscrepancyDatabaseTests(DiscrepancyCase):
         self.assertEqual(
             InventoryDiscrepancyEvent.objects.filter(discrepancy_id=discrepancy_id).count(), 1
         )
+
+    def test_the_opening_event_of_a_sourced_discrepancy_is_its_sources_command(self):
+        source, _sourced = self.post_opening("RECEIPT", [self.line(self.shelf, 2)])
+        other = InventoryDiscrepancyEvent.objects.get(discrepancy_id=self.open())
+        location = StorageLocation.objects.get(pk=self.shelf)
+        with transaction.atomic():
+            forged = InventoryDiscrepancy.objects.create(
+                organization=self.org,
+                kind="OVERDRAW",
+                location=location,
+                summary="Synthetic forged opening",
+                source_transaction_id=source,
+                opened_at=other.recorded_at,
+            )
+        # Another command's receipt, attributed in every other way, cannot open it.
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            InventoryDiscrepancyEvent.objects.create(
+                organization=self.org,
+                discrepancy=forged,
+                command=other.command,
+                actor_user=other.actor_user,
+                sequence=1,
+                event_type="OPENED",
+                status="OPEN",
+                recorded_at=other.recorded_at,
+            )
+        self.assertFalse(InventoryDiscrepancyEvent.objects.filter(discrepancy=forged).exists())
 
     def test_concurrent_changes_to_one_discrepancy_have_one_winner(self):
         discrepancy_id = self.open()

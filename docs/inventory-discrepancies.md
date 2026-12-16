@@ -25,7 +25,7 @@ A discrepancy records a difference in stock to be looked into. Each kind comes f
 
 ## Opening
 
-`open_discrepancy(receipt, current, kind=…, location=…, summary=…, …)` is called by the command that finds the difference, inside that command's own transaction. So the difference and its discrepancy are recorded together, or not at all. The discrepancy's first event (`OPENED`) is attributed to that command's receipt.
+`open_discrepancy(receipt, current, kind=…, location=…, summary=…, …)` is called by the command that finds the difference, inside that command's own transaction. So the difference and its discrepancy are recorded together, or not at all. The discrepancy's first event (`OPENED`) is attributed to that command's receipt. When the discrepancy names a source transaction, that transaction's command must be the one opening it; the database refuses any other.
 
 A discrepancy names:
 - its kind and location;
@@ -69,7 +69,7 @@ Each change is an audited command. Each one:
 - **Dismissal:** a dismissed discrepancy has a reason, and only a dismissed one has one (a CHECK).
 - **Deletion:** discrepancies are never deleted.
 - **Events:**
-  - Each event is attributed to its command's receipt: `OPENED` to the source command, the others to their own command types.
+  - Each event is attributed to its command's receipt: `OPENED` to the source command (the source transaction's own command, when there is one), the others to their own command types.
   - Events are numbered from 1, and only the first is `OPENED`.
   - Each event records the header's status and assignee at that moment.
   - Events are append-only.

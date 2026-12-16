@@ -139,6 +139,9 @@ def open_discrepancy(
     for record in (item, variant, source_transaction):
         if record is not None and record.organization_id != organization_id:
             raise ValueError("a discrepancy stays in its agency")
+    if source_transaction is not None and source_transaction.command_id != receipt.pk:
+        # The source command opens its own discrepancy (migration 0016 checks it too).
+        raise ValueError("a discrepancy is opened by its source transaction's command")
     row = InventoryDiscrepancy.objects.create(
         organization_id=organization_id,
         kind=kind,
