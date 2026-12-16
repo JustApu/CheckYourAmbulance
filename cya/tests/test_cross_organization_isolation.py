@@ -526,20 +526,25 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         """One draft receipt of agency A (#587), for the receipt page route."""
         from django.utils import timezone
 
-        from cya.inventory.models import InventoryReceipt, ReceiptType
+        from cya.inventory import receipt_types
+        from cya.inventory.models import InventoryReceipt
+        from cya.routing.modules import INVENTORY, test_agency_modules
 
-        # Agency A's own receipt type (#668); its name must not reach agency B's pages.
-        receipt_type = ReceiptType.objects.create(
-            organization=self.org,
-            name="Synthetic isolation receipt type",
-            name_key="synthetic isolation receipt type",
-            sort_order=10,
-        )
+        # Agency A's own receipt type (#668); its name must not reach agency B's pages. The
+        # database admits an added type only from its create command; catalog access is not
+        # what this test is about, so its check is skipped.
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch.object(receipt_types, "_require_catalog"),
+        ):
+            receipt_type_id = receipt_types.create_receipt_type(
+                values={"name": "Synthetic isolation receipt type"}, **self.context()
+            ).body["receipt_type_id"]
         return InventoryReceipt.objects.create(
             organization=self.org,
             source_type="OTHER",
             source_text="Synthetic isolation donor",
-            receipt_type=receipt_type,
+            receipt_type_id=receipt_type_id,
             received_on=timezone.now().date(),
             receiver=self.crew,
             created_by=self.crew,

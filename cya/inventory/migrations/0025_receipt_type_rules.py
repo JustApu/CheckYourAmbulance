@@ -134,6 +134,32 @@ def _snapshot_is(doc, *, name, sort_order, active, revision):
     )
 
 
+# MOV-1: a type is inserted only by its create command or by seeding. An agency-added row (no
+# seed_key) needs the receipt of the RECEIPT_TYPE_CREATE command whose response names its id
+# (run_command appends the receipt, in the same transaction, before the command inserts the row;
+# a refused command rolls both back, and the id is the primary key, so a receipt admits one row),
+# and starts active at revision 1. A seeded row
+# (seeding writes no command) must be exactly its key's default, as 0024 froze them in SEEDS;
+# the unique (organization, seed_key) allows one per agency.
+_SEEDED_DEFAULT = " OR ".join(
+    f"(NEW.seed_key = '{seed_key}' AND BINARY NEW.name = BINARY '{name}'"
+    f" AND BINARY NEW.name_key = BINARY '{key}' AND NEW.sort_order = {sort_order})"
+    for seed_key, name, key, sort_order in _types.SEEDS
+)
+TYPE_INSERT_TRIGGER = rf"""CREATE TRIGGER `cya_receipt_type_bi` BEFORE INSERT ON `receipt_type`
+FOR EACH ROW BEGIN
+IF NEW.seed_key IS NULL THEN
+ IF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT EXISTS (
+  SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
+  AND r.command_type='RECEIPT_TYPE_CREATE'
+  AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.receipt_type_id'))=NEW.id)
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new receipt type needs its create command';
+ END IF;
+ELSEIF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT ({_SEEDED_DEFAULT})
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a seeded receipt type must be its default';
+END IF;
+END"""
+
 TYPE_UPDATE_TRIGGER = rf"""CREATE TRIGGER `cya_receipt_type_bu` BEFORE UPDATE ON `receipt_type`
 FOR EACH ROW BEGIN
 IF NOT (NEW.id <=> OLD.id) OR NOT (NEW.organization_id <=> OLD.organization_id)
@@ -262,8 +288,10 @@ SQL = [
     _tenant_fk(
         "inventory_receipt", "receipt_type_id", "receipt_type", "cya_inv_receipt_type_org_fk"
     ),
-    # Types are deactivated, never deleted, a seeded row stays the seeded row, and every other
-    # change is bound to the type's latest event.
+    # A type is inserted by its create command or as its seeded default; it is deactivated,
+    # never deleted, a seeded row stays the seeded row, and every other change is bound to the
+    # type's latest event.
+    TYPE_INSERT_TRIGGER,
     (
         "CREATE TRIGGER `cya_receipt_type_bd` BEFORE DELETE ON `receipt_type` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt types are never deleted'"

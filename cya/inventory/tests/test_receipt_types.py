@@ -13,6 +13,7 @@ from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
 from django.utils import timezone
 
 from cya.accounts.models import Organization
+from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import receipt_types, receiving
@@ -26,6 +27,7 @@ from cya.inventory.receipt_type_views import receipt_type_list
 from cya.inventory.receiving_views import receipt_detail, receipt_list, receipt_new
 from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.tests.test_cross_organization_isolation import other_agency
 
 SEEDED = [
     ("PURCHASE", "Purchase", 10, True),
@@ -82,6 +84,22 @@ class ReceiptTypeCase(ReceivingCase):
         other = Organization.objects.create(name="Other Agency", station_zone="UTC")
         receipt_types.ensure_default_receipt_types(other.pk)
         return other, ReceiptType.objects.get(organization=other, seed_key="DONATION")
+
+    def foreign_added_type(self, name):
+        """A type another agency added with its own create command (the database refuses a
+        raw insert); catalog access is not what these tests are about, so it is skipped."""
+        other, user = other_agency()
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(other.pk)),
+            mock.patch.object(receipt_types, "_require_catalog"),
+        ):
+            body = receipt_types.create_receipt_type(
+                values={"name": name},
+                organization_id=str(other.pk),
+                actor_id=str(user.pk),
+                **ids(),
+            ).body
+        return other, self.type_row(body["receipt_type_id"])
 
 
 class ReceiptTypeSeedTests(ReceiptTypeCase):
@@ -162,6 +180,26 @@ class ReceiptTypeMigrationTextTests(SimpleTestCase):
             RULES_MIGRATION.AUDIT_TARGET_CHECK.replace(",'RECEIPT_TYPE'", ""),
             RECEIPT_RULES.AUDIT_TARGET_CHECK,
         )
+
+    def test_the_insert_trigger_admits_exactly_the_seeding_defaults(self):
+        # Seeding (receipt_types) and the frozen copy the 0024 seeding and 0025 trigger use agree.
+        self.assertEqual(
+            [
+                (key, name, receipt_types.name_key(name), order)
+                for key, name, order in receipt_types.DEFAULT_RECEIPT_TYPES
+            ],
+            list(TYPES_MIGRATION.SEEDS),
+        )
+        trigger = RULES_MIGRATION.TYPE_INSERT_TRIGGER
+        self.assertIn(trigger, RULES_MIGRATION.SQL)
+        for key, name, name_key, order in TYPES_MIGRATION.SEEDS:
+            with self.subTest(key=key):
+                self.assertIn(
+                    f"(NEW.seed_key = '{key}' AND BINARY NEW.name = BINARY '{name}'"
+                    f" AND BINARY NEW.name_key = BINARY '{name_key}'"
+                    f" AND NEW.sort_order = {order})",
+                    trigger,
+                )
 
 
 class ReceiptTypeCommandTests(ReceiptTypeCase):
@@ -357,7 +395,7 @@ class ReceiptTypeCommandTests(ReceiptTypeCase):
         self.assertEqual(ReceiptTypeEvent.objects.count(), 1)
 
     def test_another_agencys_type_is_not_found_and_names_are_per_agency(self):
-        other, foreign = self.foreign_type()
+        _other, foreign = self.foreign_type()
         for command, kwargs in (
             (
                 receipt_types.update_receipt_type,
@@ -372,10 +410,10 @@ class ReceiptTypeCommandTests(ReceiptTypeCase):
                 )
         foreign.refresh_from_db()
         self.assertEqual((foreign.name, foreign.active), ("Donation", True))
-        ReceiptType.objects.create(
-            organization=other, name="Grant", name_key="grant", sort_order=40
-        )
-        self.create_type("Grant")
+        # The other agency's Donation does not keep this agency from naming a type Donation.
+        self.rename(self.type_ids["DONATION"], "Gift")
+        self.create_type("Donation")
+        self.assertEqual(ReceiptType.objects.filter(name_key="donation").count(), 2)
 
     def test_commands_are_refused_without_inventory(self):
         with test_agency_modules(set()):
@@ -415,6 +453,105 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
             with self.subTest(sql=sql[:40]):
                 self.execute_refused(sql, params, message)
         self.assertEqual(self.type_row(purchase).seed_key, "PURCHASE")
+
+    INSERT = (
+        "INSERT INTO receipt_type (id, organization_id, name, name_key, sort_order, active, "
+        "seed_key, revision) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+    )
+
+    def raw_type(self, organization_id, **overrides):
+        """Parameters for INSERT: an agency-added type "Grant" unless overridden."""
+        row = {
+            "id": str(uuid4()),
+            "name": "Grant",
+            "name_key": "grant",
+            "sort_order": 40,
+            "active": True,
+            "seed_key": None,
+            "revision": 1,
+            **overrides,
+        }
+        return [
+            row["id"],
+            str(organization_id),
+            row["name"],
+            row["name_key"],
+            row["sort_order"],
+            row["active"],
+            row["seed_key"],
+            row["revision"],
+        ]
+
+    def insert_raw(self, params):
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(self.INSERT, params)
+
+    def test_an_added_type_is_inserted_only_by_its_create_command(self):
+        refused = "needs its create command"
+        self.execute_refused(self.INSERT, self.raw_type(self.org.pk), refused)
+        # A receipt of another command type naming the id does not stand in: the seeded
+        # Purchase, renamed, has only an update receipt (the trigger refuses before the key).
+        purchase = self.type_ids["PURCHASE"]
+        self.rename(purchase, "Bought")
+        self.execute_refused(self.INSERT, self.raw_type(self.org.pk, id=purchase), refused)
+
+        # A create command whose row insert, event and audit (whose guard needs the row) are
+        # withheld leaves its receipt.
+        with (
+            mock.patch.object(receipt_types, "_write_event"),
+            mock.patch.object(ReceiptType, "save"),
+            mock.patch("cya.core.audit_commands.append_audit"),
+        ):
+            type_id = self.create_type("Grant")
+        self.assertFalse(ReceiptType.objects.filter(pk=type_id).exists())
+        other, _foreign = self.foreign_type()
+        for label, params in (
+            ("another id", self.raw_type(self.org.pk)),
+            ("another agency", self.raw_type(other.pk, id=type_id)),
+            ("a later revision", self.raw_type(self.org.pk, id=type_id, revision=2)),
+            ("inactive", self.raw_type(self.org.pk, id=type_id, active=False)),
+        ):
+            with self.subTest(label):
+                self.execute_refused(self.INSERT, params, refused)
+        self.insert_raw(self.raw_type(self.org.pk, id=type_id))
+        self.assertEqual(self.type_row(type_id).name, "Grant")
+
+        # The command itself still adds a type.
+        added = self.create_type("Transfer in")
+        self.assertEqual(self.type_row(added).revision, 1)
+        self.assertEqual(ReceiptTypeEvent.objects.filter(receipt_type_id=added).count(), 1)
+
+    def test_a_seeded_type_is_inserted_only_as_its_default(self):
+        fresh = Organization.objects.create(name="Fresh Agency", station_zone="UTC")
+        purchase = {"seed_key": "PURCHASE", "name": "Purchase", "name_key": "purchase"}
+        purchase["sort_order"] = 10
+        for label, overrides in (
+            ("another name", {**purchase, "name": "Bought", "name_key": "bought"}),
+            ("another case", {**purchase, "name": "PURCHASE"}),
+            ("another name key", {**purchase, "name_key": "bought"}),
+            ("another sort order", {**purchase, "sort_order": 11}),
+            ("inactive", {**purchase, "active": False}),
+            ("a later revision", {**purchase, "revision": 2}),
+            ("another key's default", {**purchase, "seed_key": "DONATION"}),
+            ("an unknown key", {**purchase, "seed_key": "LOAN"}),
+        ):
+            with self.subTest(label):
+                self.execute_refused(
+                    self.INSERT,
+                    self.raw_type(fresh.pk, **overrides),
+                    "must be its default",
+                )
+        self.assertFalse(ReceiptType.objects.filter(organization=fresh).exists())
+        # The exact default goes in once; a second copy fails the unique key.
+        self.insert_raw(self.raw_type(fresh.pk, **purchase))
+        with self.assertRaisesRegex(DatabaseError, "receipt_type_seed|Duplicate"):
+            self.insert_raw(self.raw_type(fresh.pk, **purchase))
+        # Seeding fills in the rest, and a fresh agency is seeded whole.
+        self.assertEqual(receipt_types.ensure_default_receipt_types(fresh.pk), 2)
+        self.assertEqual(seeded(fresh.pk), SEEDED)
+        newer = Organization.objects.create(name="Newer Agency", station_zone="UTC")
+        self.assertEqual(receipt_types.ensure_default_receipt_types(newer.pk), 3)
+        self.assertEqual(seeded(newer.pk), SEEDED)
 
     def test_events_are_append_only_and_bound_to_their_command(self):
         type_id = self.create_type("Grant")
@@ -830,10 +967,7 @@ class ReceiptTypePageTests(ReceiptTypeCase):
         self.assertEqual(seeded(self.org.pk), SEEDED)
 
     def test_another_agencys_types_are_not_listed(self):
-        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
-        ReceiptType.objects.create(
-            organization=other, name="Synthetic foreign type", name_key="synthetic foreign type"
-        )
+        self.foreign_added_type("Synthetic foreign type")
         self.assertNotContains(self.call(self.admin), "Synthetic foreign type")
 
     def test_the_receipt_editor_offers_active_types_and_a_drafts_own_inactive_type(self):
