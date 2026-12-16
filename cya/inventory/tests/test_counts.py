@@ -535,9 +535,11 @@ class CountDatabaseTests(CountCase):
         ]
         # An item without stock, created before the session opens (none joins it after).
         self.masks = self.create_item(internal_id="MSK-1", name="Synthetic mask")
-        # An item with a variant, created before the session opens (no variant joins it after).
+        # An item with two variants, created before the session opens (no variant joins it
+        # after).
         self.sized = self.create_item(internal_id="SZD-1", name="Synthetic sized item")
         self.small = self.add_variant(self.sized, "SZD-1-S", {"Size": "S"})
+        self.medium = self.add_variant(self.sized, "SZD-1-M", {"Size": "M"})
         self.count_id = self.open()["count_id"]
         self.groups = self.worklist(self.count_id)
         self.record(self.count_id, [{"group_id": str(self.groups[0].pk), "quantity": 5}])
@@ -545,6 +547,23 @@ class CountDatabaseTests(CountCase):
     def test_a_correction_for_another_stock_group_is_refused(self):
         self.record(self.count_id, [self.identity(1, item_id=self.sized, variant_id=self.small)])
         original, sized = self.lines_of(self.count_id)
+        # The other variant of the same item is countable and in scope and has no line, so only
+        # the correction rule refuses a correction that moves the line to it.
+        self.assertEqual(
+            self.refusal(
+                counts.record_lines,
+                count_id=self.count_id,
+                lines=[
+                    self.identity(
+                        1,
+                        item_id=self.sized,
+                        variant_id=self.medium,
+                        replaces_line_id=str(sized.pk),
+                    )
+                ],
+            ),
+            "CORRECTION_IDENTITY_MISMATCH",
+        )
         bin_id = self.bin
         masks = self.masks
         later = datetime.date(2031, 1, 31)
@@ -571,6 +590,7 @@ class CountDatabaseTests(CountCase):
                 ("lot", original, {"lot": "OTHER"}, keeps),
                 ("location", original, {"location_id": bin_id}, keeps),
                 ("expiry", original, {"expiry": later}, keeps),
+                ("variant changed", sized, {"variant_id": self.medium}, keeps),
                 ("variant added", original, {"variant_id": self.small}, countable),
                 ("variant dropped", sized, {"variant_id": None}, countable),
             ):
