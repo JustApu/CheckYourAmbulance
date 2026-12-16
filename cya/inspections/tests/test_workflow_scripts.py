@@ -94,6 +94,19 @@ class VehicleScriptTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class ChecklistScriptTests(SimpleTestCase):
+    def test_the_scripts_problem_path_is_the_servers_route(self):
+        # checklist.js links a problem's report with a constant path, not text read from the page.
+        script = (
+            Path(__file__).resolve().parents[1] / "templates" / "inspections" / "checklist.js"
+        ).read_text()
+        found = re.search(r'var PROBLEM_PATH = "([^"]+)";', script)
+        self.assertIsNotNone(found)
+        self.assertEqual(
+            found.group(1) + "SEGMENT/", reverse("deficiencies-detail", args=["SEGMENT"])
+        )
+
+
 class PaperEntryScriptTests(SimpleTestCase):
     def test_the_scripts_paper_path_is_the_servers_route(self):
         # paper_entry.js navigates with a constant path rather than text read from the page.
