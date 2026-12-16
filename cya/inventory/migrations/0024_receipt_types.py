@@ -98,6 +98,12 @@ def point_receipts_at_values(apps, schema_editor):
         )
 
 
+NOT_NULL_SQL = (
+    "ALTER TABLE `inventory_receipt` MODIFY `receipt_type_id` "
+    "char(36) CHARACTER SET ascii COLLATE ascii_bin {null}"
+)
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
@@ -304,14 +310,27 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(point_receipts_at_types, point_receipts_at_values),
-        migrations.AlterField(
-            model_name="inventoryreceipt",
-            name="receipt_type",
-            field=models.ForeignKey(
-                on_delete=django.db.models.deletion.PROTECT,
-                related_name="+",
-                to="cya_inventory.receipttype",
-            ),
+        # Django's AlterField drops and re-adds the foreign key around a MODIFY that loses the
+        # column's ascii_bin collation, so MariaDB refuses the rebuilt key (errno 150). Only the
+        # nullability changes, so modify the column in place and keep the key.
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql=NOT_NULL_SQL.format(null="NOT NULL"),
+                    reverse_sql=NOT_NULL_SQL.format(null="NULL"),
+                ),
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    model_name="inventoryreceipt",
+                    name="receipt_type",
+                    field=models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="cya_inventory.receipttype",
+                    ),
+                ),
+            ],
         ),
         migrations.RemoveField(
             model_name="inventoryreceipt",
