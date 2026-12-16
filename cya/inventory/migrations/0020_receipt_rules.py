@@ -48,6 +48,119 @@ if LEDGER_TRIGGER.count("INVENTORY_RECEIPT_POST") != 1:
 LEDGER_TRIGGER_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", LEDGER_TRIGGER]
 LEDGER_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", _PREVIOUS_LEDGER_TRIGGER]
 
+
+# AUD-1: a receipt event's snapshot is the receipt as its command left it. The trigger binds every
+# header field and every line, by line number, to the live rows when the event is inserted; the
+# command writes the event after its receipt and line changes (cya.inventory.receiving.snapshot).
+def _json(path):
+    return f"json_extract(NEW.snapshot,{path})"
+
+
+def _text(path, value):
+    j = _json(path)
+    return f"IFNULL(json_type({j})='STRING' AND BINARY json_unquote({j}) = BINARY {value}, FALSE)"
+
+
+def _maybe_text(path, value):
+    j = _json(path)
+    return (
+        f"IFNULL(IF({value} IS NULL, json_type({j})='NULL', json_type({j})='STRING'"
+        f" AND BINARY json_unquote({j}) = BINARY {value}), FALSE)"
+    )
+
+
+def _integer(path, value):
+    j = _json(path)
+    return f"IFNULL(json_type({j})='INTEGER' AND {j} = {value}, FALSE)"
+
+
+def _maybe_cost(path, value):
+    j = _json(path)
+    return (
+        f"IFNULL(IF({value} IS NULL, json_type({j})='NULL', json_type({j})='STRING'"
+        f" AND json_unquote({j}) REGEXP '^[0-9]{{1,10}}[.][0-9]{{1,4}}$'"
+        f" AND CAST(json_unquote({j}) AS DECIMAL(20,4)) = {value}), FALSE)"
+    )
+
+
+def _line(field):
+    return f"CONCAT(p,'.{field}')"
+
+
+_HEADER = [
+    _text("'$.status'", "h.status"),
+    _integer("'$.revision'", "h.revision"),
+    _text("'$.source_type'", "h.source_type"),
+    _maybe_text("'$.supplier_id'", "h.supplier_id"),
+    _text("'$.source_text'", "h.source_text"),
+    _text("'$.receipt_type'", "h.receipt_type"),
+    _text("'$.received_on'", "DATE_FORMAT(h.received_on,'%Y-%m-%d')"),
+    _text("'$.reference'", "h.reference"),
+    _text("'$.notes'", "h.notes"),
+    _text("'$.receiver_id'", "h.receiver_id"),
+    _maybe_text("'$.posted_transaction_id'", "h.posted_transaction_id"),
+    _maybe_text("'$.posted_at'", "DATE_FORMAT(h.posted_at,'%Y-%m-%dT%H:%i:%s.%fZ')"),
+]
+_LINE = [
+    _text(_line("line_id"), "x.id"),
+    _integer(_line("line_number"), "x.line_number"),
+    _text(_line("item_id"), "x.item_id"),
+    _maybe_text(_line("variant_id"), "x.variant_id"),
+    _maybe_text(_line("unit_conversion_id"), "x.unit_conversion_id"),
+    _integer(_line("quantity"), "x.quantity"),
+    _text(_line("location_id"), "x.location_id"),
+    _text(_line("lot"), "x.lot"),
+    _maybe_text(_line("expiry"), "DATE_FORMAT(x.expiry,'%Y-%m-%d')"),
+    _maybe_cost(_line("unit_cost"), "x.unit_cost"),
+]
+RECEIPT_EVENT_TRIGGER = (
+    r"""CREATE TRIGGER `cya_inv_receipt_evt_bi` BEFORE INSERT ON `inventory_receipt_event`
+FOR EACH ROW BEGIN
+DECLARE i INT DEFAULT 0;
+DECLARE n INT DEFAULT 0;
+DECLARE p VARCHAR(32);
+IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
+ AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
+ AND r.recorded_at=NEW.recorded_at AND (
+  (NEW.event_type='CREATED' AND r.command_type='INVENTORY_RECEIPT_CREATE') OR
+  (NEW.event_type='UPDATED' AND r.command_type='INVENTORY_RECEIPT_UPDATE') OR
+  (NEW.event_type='DISCARDED' AND r.command_type='INVENTORY_RECEIPT_DISCARD') OR
+  (NEW.event_type='POSTED' AND r.command_type='INVENTORY_RECEIPT_POST')))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event receipt attribution mismatch';
+END IF;
+IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM inventory_receipt_event e
+ WHERE e.receipt_id=NEW.receipt_id) OR (NEW.sequence = 1) <> (NEW.event_type = 'CREATED')
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event sequence mismatch'; END IF;
+IF NOT EXISTS (SELECT 1 FROM inventory_receipt h WHERE h.id=NEW.receipt_id
+ AND h.organization_id=NEW.organization_id
+ AND h.status=(CASE NEW.event_type WHEN 'DISCARDED' THEN 'DISCARDED'
+  WHEN 'POSTED' THEN 'POSTED' ELSE 'DRAFT' END)
+ AND IFNULL(json_length(NEW.snapshot) = 13, FALSE)
+ AND """
+    + "\n AND ".join(_HEADER)
+    + r""")
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event does not match its receipt';
+END IF;
+SET n = (SELECT COUNT(*) FROM inventory_receipt_line x WHERE x.receipt_id=NEW.receipt_id);
+IF NOT IFNULL(json_type(json_extract(NEW.snapshot,'$.lines'))='ARRAY'
+ AND json_length(NEW.snapshot,'$.lines') = n, FALSE)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event lines do not match its receipt';
+END IF;
+WHILE i < n DO
+ SET p = CONCAT('$.lines[', i, ']');
+ IF NOT EXISTS (SELECT 1 FROM inventory_receipt_line x WHERE x.receipt_id=NEW.receipt_id
+  AND x.line_number = i + 1 AND IFNULL(json_length(NEW.snapshot,p) = 10, FALSE)
+  AND """
+    + "\n  AND ".join(_LINE)
+    + r""")
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event lines do not match its receipt';
+ END IF;
+ SET i = i + 1;
+END WHILE;
+END"""
+)
+
+
 SQL = [
     f"ALTER TABLE `inventory_receipt` ADD CONSTRAINT `cya_inv_receipt_uuid` CHECK "
     f"(cast(`id` as char charset binary) {UUID})",
@@ -212,29 +325,7 @@ END""",
     _tenant_fk(
         "inventory_receipt_event", "actor_user_id", "user", "cya_inv_receipt_evt_actor_org_fk"
     ),
-    r"""CREATE TRIGGER `cya_inv_receipt_evt_bi` BEFORE INSERT ON `inventory_receipt_event`
-FOR EACH ROW BEGIN
-IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
- AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
- AND r.recorded_at=NEW.recorded_at AND (
-  (NEW.event_type='CREATED' AND r.command_type='INVENTORY_RECEIPT_CREATE') OR
-  (NEW.event_type='UPDATED' AND r.command_type='INVENTORY_RECEIPT_UPDATE') OR
-  (NEW.event_type='DISCARDED' AND r.command_type='INVENTORY_RECEIPT_DISCARD') OR
-  (NEW.event_type='POSTED' AND r.command_type='INVENTORY_RECEIPT_POST')))
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event receipt attribution mismatch';
-END IF;
-IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM inventory_receipt_event e
- WHERE e.receipt_id=NEW.receipt_id) OR (NEW.sequence = 1) <> (NEW.event_type = 'CREATED')
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event sequence mismatch'; END IF;
-IF NOT EXISTS (SELECT 1 FROM inventory_receipt h WHERE h.id=NEW.receipt_id
- AND h.organization_id=NEW.organization_id
- AND h.status=(CASE NEW.event_type WHEN 'DISCARDED' THEN 'DISCARDED'
-  WHEN 'POSTED' THEN 'POSTED' ELSE 'DRAFT' END)
- AND json_value(NEW.snapshot,'$.status')=h.status
- AND json_value(NEW.snapshot,'$.revision')=h.revision)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event does not match its receipt';
-END IF;
-END""",
+    RECEIPT_EVENT_TRIGGER,
     (
         "CREATE TRIGGER `cya_inv_receipt_evt_update` BEFORE UPDATE ON `inventory_receipt_event` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"

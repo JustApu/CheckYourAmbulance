@@ -1,7 +1,10 @@
 """Multi-item receiving (SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, CAT-8, IAZ-5; issue #587)."""
 
+import copy
 import datetime
+import json
 from decimal import Decimal
+from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -10,7 +13,7 @@ from django.test import RequestFactory
 
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.core.models import AuditEvent
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, receiving, stock, suppliers
 from cya.inventory.commands import retire_location
 from cya.inventory.models import (
@@ -611,6 +614,90 @@ class ReceivingHistoryTests(ReceivingCase):
         with self.assertRaises((CommandDenied, CommandRefused)):
             self.update(discarded, [], actor=self.supervisor)
         self.assertEqual(InventoryReceiptEvent.objects.count(), 5)
+
+    def test_the_database_binds_an_event_to_the_receipt_as_its_command_left_it(self):
+        receipt_id = self.create(
+            [self.line(self.shelf, 4, unit_cost="3"), self.line(self.cabinet, 1)]
+        )
+        [created] = self.events(receipt_id)
+        # An update whose event is withheld, so its command can be given one by hand.
+        with mock.patch.object(receiving, "_write_event"):
+            self.update(
+                receipt_id,
+                [self.line(self.shelf, 5, unit_cost="3.5"), self.line(self.cabinet, 2)],
+                reference="PO-2",
+            )
+        command = CommandReceipt.objects.get(command_type="INVENTORY_RECEIPT_UPDATE")
+        row = self.row(receipt_id)
+        good = receiving.snapshot(row, self.lines_of(receipt_id), costs=True)
+
+        def insert(snapshot, sequence=2):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO inventory_receipt_event (id, organization_id, receipt_id, "
+                    "command_id, actor_user_id, actor_roles_at_time, actor_custom_roles_at_time, "
+                    "sequence, event_type, snapshot, recorded_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, '[]', %s, 'UPDATED', %s, %s)",
+                    [
+                        str(uuid4()),
+                        str(self.org.pk),
+                        receipt_id,
+                        str(command.pk),
+                        str(self.admin.pk),
+                        json.dumps(created.actor_roles_at_time),
+                        sequence,
+                        json.dumps(snapshot),
+                        command.recorded_at.astimezone(datetime.UTC).replace(tzinfo=None),
+                    ],
+                )
+
+        def forged(change):
+            value = copy.deepcopy(good)
+            change(value)
+            return value
+
+        cases = {
+            "header field": (
+                forged(lambda s: s.update(reference="PO-forged")),
+                "does not match its receipt",
+            ),
+            "missing header key": (
+                forged(lambda s: s.pop("notes")),
+                "does not match its receipt",
+            ),
+            "line quantity": (
+                forged(lambda s: s["lines"][0].update(quantity=6)),
+                "lines do not match",
+            ),
+            "line cost": (
+                forged(lambda s: s["lines"][0].update(unit_cost="9.9900")),
+                "lines do not match",
+            ),
+            "hidden cost": (
+                forged(lambda s: s["lines"][0].update(unit_cost=None)),
+                "lines do not match",
+            ),
+            "missing line": (forged(lambda s: s["lines"].pop()), "lines do not match"),
+            "extra line": (
+                forged(lambda s: s["lines"].append({**s["lines"][1], "line_number": 3})),
+                "lines do not match",
+            ),
+            "lines out of order": (
+                forged(lambda s: s["lines"].reverse()),
+                "lines do not match",
+            ),
+        }
+        for label, (snapshot, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, message):
+                insert(snapshot)
+        self.assertEqual(len(self.events(receipt_id)), 1)
+        # The true snapshot is accepted, once: one command writes one event.
+        insert(good)
+        self.assertEqual(self.events(receipt_id)[1].snapshot, good)
+        # A second event of the same command passes the trigger and fails the unique key.
+        with self.assertRaisesRegex(DatabaseError, "inv_receipt_evt_command|Duplicate"):
+            insert(good, sequence=3)
+        self.assertEqual(len(self.events(receipt_id)), 2)
 
     def test_the_database_refuses_changing_or_deleting_an_event(self):
         receipt_id = self.create([self.line(self.shelf, 4, unit_cost="3")])

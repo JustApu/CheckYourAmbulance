@@ -422,8 +422,21 @@ def _run(context, command_type, request, build):
     )
 
 
+def instant(value):
+    """A stored instant as the snapshot writes it: UTC with microseconds, or None."""
+    if value is None:
+        return None
+    return value.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def snapshot(row, lines, *, costs):
-    """The header and all lines of a receipt; with ``costs`` only for the event history (CST-3)."""
+    """The header and all lines of a receipt; with ``costs`` only for the event history (CST-3).
+
+    The shape is fixed, and the database binds an event's snapshot to the live rows
+    (``cya_inv_receipt_evt_bi``): thirteen header keys, and ``lines`` ordered by line number,
+    each with ten keys (nine without costs). Ids are strings, dates ISO dates, ``posted_at`` an
+    UTC instant with microseconds, a cost its stored decimal as a string; absent values are null.
+    """
 
     def text(value):
         return None if value is None else str(value)
@@ -456,7 +469,7 @@ def snapshot(row, lines, *, costs):
         "notes": row.notes,
         "receiver_id": str(row.receiver_id),
         "posted_transaction_id": text(row.posted_transaction_id),
-        "posted_at": row.posted_at.isoformat() if row.posted_at else None,
+        "posted_at": instant(row.posted_at),
         "lines": [line_values(line) for line in lines],
     }
 

@@ -1305,6 +1305,8 @@ class InventoryReceiptEvent(models.Model):
             models.UniqueConstraint(
                 fields=["receipt", "sequence"], name="inv_receipt_evt_sequence"
             ),
+            # One command writes exactly one event.
+            models.UniqueConstraint(fields=["command"], name="inv_receipt_evt_command"),
             models.CheckConstraint(
                 condition=models.Q(sequence__gte=1), name="inv_receipt_evt_seq_min"
             ),
