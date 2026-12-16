@@ -468,6 +468,8 @@ class ReceivingPermissionTests(ReceivingCase):
         )
         [line] = self.lines_of(costed)
         self.assertEqual((line.quantity, line.unit_cost), (6, Decimal("3.0000")))
+        # The kept cost keeps its author but is stale: the quantity changed (issue #667).
+        self.assertEqual((line.cost_author_id, line.cost_stale), (self.admin.pk, True))
         for unit_cost in ("4", None):
             with self.subTest(unit_cost=unit_cost), self.assertRaises(CommandDenied):
                 self.update(
@@ -582,8 +584,13 @@ class ReceivingHistoryTests(ReceivingCase):
         self.assertEqual(line["location_id"], self.shelf)
         audit = self.audit("INVENTORY_RECEIPT_CREATE", receipt_id)
         self.assertIsNone(audit.prior_snapshot)
-        # The audit snapshot is the same receipt without costs (CST-3).
-        without = {**snapshot, "lines": [{k: v for k, v in line.items() if k != "unit_cost"}]}
+        self.assertEqual((line["cost_author"], line["cost_stale"]), (str(self.admin.pk), False))
+        # The audit snapshot is the same receipt without costs or their lineage (CST-3); it
+        # names the cost author (issue #667).
+        without = {
+            **snapshot,
+            "lines": [{k: v for k, v in line.items() if k not in ("unit_cost", "cost_stale")}],
+        }
         self.assertEqual(audit.new_snapshot, {"schema_version": 1, "values": without})
         self.assertNotIn("unit_cost", str(audit.new_snapshot))
 
