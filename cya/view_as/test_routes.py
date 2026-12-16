@@ -699,14 +699,13 @@ class ReadableRouteViewAsTests(ScopeCase):
         from cya.inventory.models import (
             CatalogItem,
             InventoryDiscrepancy,
-            InventoryReceipt,
-            InventoryWithdrawal,
             ReceiptType,
             Recipient,
             StorageLocation,
             Supplier,
         )
         from cya.inventory.receipt_types import ensure_default_receipt_types
+        from cya.testing.documents import record_draft_receipt, record_draft_withdrawal
         from cya.testing.property import record_asset
 
         catalog_item = CatalogItem.objects.create(
@@ -744,25 +743,19 @@ class ReadableRouteViewAsTests(ScopeCase):
         StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
         # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
         ensure_default_receipt_types(self.org.pk)
-        receipt = InventoryReceipt.objects.create(
+        # The database admits a header only from its create command (#684), so the drafts are
+        # recorded the way their create commands write them.
+        receipt = record_draft_receipt(
             organization=self.org,
-            source_type="OTHER",
-            source_text="Synthetic view-as donor",
-            receipt_type=ReceiptType.objects.get(organization=self.org, seed_key="DONATION"),
+            user=crew,
+            receipt_type_id=ReceiptType.objects.get(organization=self.org, seed_key="DONATION").pk,
             received_on=timezone.now().date(),
-            receiver_id=crew_id,
-            created_by_id=crew_id,
-            created_at=timezone.now(),
+            source_text="Synthetic view-as donor",
         )
 
         # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
         # withdraw at an active location, which a grant at the root covers.
-        withdrawal = InventoryWithdrawal.objects.create(
-            organization=self.org,
-            destination="TRAINING",
-            created_by_id=crew_id,
-            created_at=timezone.now(),
-        )
+        withdrawal = record_draft_withdrawal(organization=self.org, user=crew)
 
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
         discrepancy = InventoryDiscrepancy.objects.create(

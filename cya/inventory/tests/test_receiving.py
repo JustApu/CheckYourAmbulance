@@ -11,7 +11,9 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
+from django.utils import timezone
 
+from cya.accounts.fields import new_id
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
@@ -34,6 +36,7 @@ from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER, LedgerCase
 from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.documents import create_command_in_flight
 
 
 class ReceivingCase(LedgerCase):
@@ -820,6 +823,79 @@ class ReceivingDatabaseTests(ReceivingCase):
                 created_at=posted_at,
             )
         self.assertEqual(self.row(receipt_id).status, "DRAFT")
+
+    def test_a_receipt_is_inserted_only_by_its_create_command_its_creator_and_time(self):
+        # Issue #684: the header's creator and creation time are its create command's actor and
+        # recorded_at, and the update trigger keeps them.
+        refused = "a new receipt needs its create command"
+
+        def insert(receipt_id, created_by, created_at):
+            InventoryReceipt.objects.create(
+                id=receipt_id,
+                organization=self.org,
+                source_type="OTHER",
+                source_text="Synthetic donor",
+                receipt_type_id=self.type_ids["OTHER"],
+                received_on=self.today(),
+                receiver=self.admin,
+                created_by=created_by,
+                created_at=created_at,
+            )
+
+        def in_flight(user):
+            receipt_id = new_id()
+            command = create_command_in_flight(
+                organization=self.org,
+                user=user,
+                command_type="INVENTORY_RECEIPT_CREATE",
+                response_body={"receipt_id": receipt_id},
+            )
+            return receipt_id, command
+
+        # No command: the header is refused, after the draft and receipt type checks.
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            insert(new_id(), self.admin, timezone.now())
+        # Under a running create command, another creator of the same agency, another time,
+        # another id or another command type's receipt is refused.
+        for label, change in (
+            ("another creator", lambda r, c: (r, self.crew, c.recorded_at)),
+            (
+                "another time",
+                lambda r, c: (r, self.admin, c.recorded_at + datetime.timedelta(seconds=1)),
+            ),
+            ("another id", lambda r, c: (new_id(), self.admin, c.recorded_at)),
+        ):
+            with (
+                self.subTest(label),
+                self.assertRaisesMessage(DatabaseError, refused),
+                transaction.atomic(),
+            ):
+                receipt_id, command = in_flight(self.admin)
+                insert(*change(receipt_id, command))
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            receipt_id = new_id()
+            command = create_command_in_flight(
+                organization=self.org,
+                user=self.admin,
+                command_type="INVENTORY_RECEIPT_UPDATE",
+                response_body={"receipt_id": receipt_id},
+            )
+            insert(receipt_id, self.admin, command.recorded_at)
+        # The command's own id, actor and time are accepted.
+        with transaction.atomic():
+            receipt_id, command = in_flight(self.crew)
+            insert(receipt_id, self.crew, command.recorded_at)
+        row = self.row(receipt_id)
+        self.assertEqual((row.created_by_id, row.created_at), (self.crew.pk, command.recorded_at))
+        # The create command still writes its header.
+        created = self.create([self.line(self.shelf, 1)])
+        row = self.row(created)
+        command = CommandReceipt.objects.get(
+            command_type="INVENTORY_RECEIPT_CREATE", response_body__receipt_id=created
+        )
+        self.assertEqual(
+            (row.created_by_id, row.created_at), (command.actor_user_id, command.recorded_at)
+        )
 
     def test_draft_lines_change_only_while_draft(self):
         receipt_id = self.create([self.line(self.shelf, 2)])
