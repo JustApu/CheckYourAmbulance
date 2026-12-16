@@ -355,6 +355,7 @@ class AuditIntegrityTests(TestCase):
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
             "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
+            "inventory_discrepancy",  # issue #589: open/resolved discrepancies (SPEC 10.8)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
