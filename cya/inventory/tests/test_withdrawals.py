@@ -264,8 +264,13 @@ class WithdrawalCommandTests(WithdrawalCase):
         self.assertIsNone(InventoryWithdrawal.objects.get(pk=draft).posted_transaction_id)
 
     def test_a_retired_source_refuses_the_posting_even_when_nothing_would_be_removed(self):
+        # A saved pick whose group is then drained to zero and its location retired: posting
+        # would remove nothing, so only the all-lines location check can refuse it.
         retired = self.location("Synthetic old shelf")
-        draft = self.wdraft([self.wline(2, location_id=retired)])
+        group = self.stock(2, retired)
+        draft = self.wdraft([self.wline(2, [self.pick(group, 2)], location_id=retired)])
+        self.post("WITHDRAWAL", [self.line(retired, 2)])
+        self.assertEqual(self.balance(retired), 0)
         self.invoke(retire_location, location_id=retired)
         self.assertEqual(
             self.refusal(withdrawals.post_withdrawal, withdrawal_id=draft, revision=1),
