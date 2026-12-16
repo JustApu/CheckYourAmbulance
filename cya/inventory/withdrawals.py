@@ -74,6 +74,7 @@ from cya.inventory.models import (
 )
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 from cya.routing.modules import BOTH, VEHICLE_CHECKS, agency_modules, has_module
+from cya.shell import navigation
 
 HEADER_FIELDS = frozenset(
     {"destination", "custom_destination_id", "vehicle_id", "destination_text", "notes"}
@@ -129,13 +130,23 @@ def links_offered(organization_id):
     return has_module(agency_modules(organization_id), BOTH)
 
 
-def linkable_deficiency(organization_id, deficiency_id):
+def may_view_problems(user):
+    """Whether the user may open a problem's page: the rule the page itself applies
+    (``cya.inspections.views._authorized`` with the Problems section), a built-in role in that
+    section. Fails closed: an unknown role lookup gives no roles."""
+    return bool(navigation.section_by_key("deficiencies").roles & navigation.roles_for(user))
+
+
+def linkable_deficiency(organization_id, deficiency_id, user=None):
     """The agency's problem that a withdrawal may be linked to, or None (INT-2, INT-3).
 
     It must be a problem about an inspection item that has a current mapping, whatever its
-    status. None says nothing about why: another agency's problem, an unknown id and an unmapped
-    item look the same.
+    status, and, when ``user`` is given, one that user may view. None says nothing about why:
+    another agency's problem, an unknown id, an unmapped item and a problem the user may not
+    view look the same.
     """
+    if user is not None and not may_view_problems(user):
+        return None
     try:
         deficiency_id = canonical_id(deficiency_id)
     except (TypeError, ValueError):
@@ -253,13 +264,13 @@ def _require_drafting(actor, access, lines, existing):
         raise CommandDenied(actor)
 
 
-def _check_link(org_id, values, deficiency_id):
+def _check_link(user, org_id, values, deficiency_id):
     """A link named on create (INT-3): both modules, a linkable problem, and its vehicle as the
     ambulance. LINK_NOT_OFFERED with one module; DEFICIENCY_NOT_FOUND for anything else, without
     saying which."""
     if not links_offered(org_id):
         raise CommandRefused("LINK_NOT_OFFERED")
-    found = linkable_deficiency(org_id, deficiency_id)
+    found = linkable_deficiency(org_id, deficiency_id, user=user)
     if (
         found is None
         or values["destination"] != "AMBULANCE"
@@ -536,7 +547,11 @@ def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
         cleaned = _lines(lines)
         _require_drafting(actor, Access(actor.user), cleaned, [])
         # The link first: with one module it is refused as not offered, whatever the header.
-        linked = None if deficiency_id is None else _check_link(org_id, values, deficiency_id)
+        linked = (
+            None
+            if deficiency_id is None
+            else _check_link(actor.user, org_id, values, deficiency_id)
+        )
         _check_header(org_id, values)
         _select(actor.user, org_id, cleaned)
         audit = {}
@@ -963,6 +978,7 @@ __all__ = [
     "destinations",
     "discard_withdrawal",
     "linkable_deficiency",
+    "may_view_problems",
     "links_offered",
     "may_draft",
     "may_view",

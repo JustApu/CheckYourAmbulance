@@ -19,6 +19,7 @@ from cya.deficiencies.tests.support import DeficiencyCase
 from cya.inventory import catalog, item_catalog_map, ledger, restocking, stock, units, withdrawals
 from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
+from cya.inventory.models import InventoryWithdrawalLine
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
 BOTH_MODULES = frozenset({INVENTORY, VEHICLE_CHECKS})
@@ -367,3 +368,71 @@ class ProblemPageTests(RestockingCase):
         self.assertContains(response, "Stock unavailable")
         self.assertContains(response, deficiency.summary)
         self.assertNotIn("Synthetic failure", " ".join(logs.output))
+
+
+class OverlappingMappingTests(RestockingCase):
+    """A whole-item mapping and a mapping of one of its variants may both be current (issue #610
+    review): each variant and each stock group is offered once."""
+
+    def gowns(self, *variants):
+        gowns = self.catalog_item(GOWNS)
+        return gowns, [self.variant(gowns, internal_id) for internal_id in variants]
+
+    def test_the_panel_lists_each_variant_once(self):
+        gowns, (small, large) = self.gowns("GWN-1-S", "GWN-1-L")
+        self.receive(self.shelf, 2, item_id=gowns, variant_id=small)
+        self.receive(self.back_room, 7, item_id=gowns, variant_id=large)
+        self.map(gowns)
+        self.map(gowns, variant_id=small)
+        found = self.panel(self.problem())
+        self.assertEqual(
+            [(target.label, target.total, len(target.rows)) for target in found.targets],
+            [
+                ("Synthetic isolation gown — GWN-1-L", 7, 1),
+                ("Synthetic isolation gown — GWN-1-S", 2, 1),
+            ],
+        )
+
+    def test_several_variants_give_no_lines_and_one_choice_row(self):
+        gowns, (small, _large) = self.gowns("GWN-1-S", "GWN-1-L")
+        self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
+        self.map(gowns)
+        self.map(gowns, variant_id=small)
+        plan = restocking.link_plan(self.admin, self.problem())
+        self.assertEqual(plan.lines, [])
+        (seed,) = plan.seeds
+        self.assertEqual(seed["target"], "")
+        self.assertEqual(len(seed["choices"]), 2)
+        self.assertEqual(len({value for value, _label in seed["choices"]}), 2)
+
+    def test_one_active_variant_mapped_both_ways_is_one_target_and_one_line(self):
+        gowns, (small,) = self.gowns("GWN-1-S")
+        self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
+        self.map(gowns)
+        self.map(gowns, variant_id=small)
+        deficiency = self.problem(quantity=2)
+        plan = restocking.link_plan(self.admin, deficiency)
+        self.assertEqual(plan.seeds, [])
+        (line,) = plan.lines
+        self.assertEqual((line["item_id"], line["variant_id"], line["quantity"]), (gowns, small, 4))
+        withdrawal_id = self.invoke(
+            withdrawals.create_withdrawal,
+            header=plan.header,
+            lines=plan.lines,
+            deficiency_id=str(deficiency.pk),
+        ).body["withdrawal_id"]
+        self.assertEqual(
+            InventoryWithdrawalLine.objects.filter(withdrawal_id=withdrawal_id).count(), 1
+        )
+
+    def test_one_active_variant_reached_only_through_the_whole_item_is_chosen(self):
+        # Not named by any mapping, so it stays the user's choice (no line), as before.
+        gowns, (small,) = self.gowns("GWN-1-S")
+        self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
+        self.map(gowns)
+        plan = restocking.link_plan(self.admin, self.problem())
+        self.assertEqual(plan.lines, [])
+        (seed,) = plan.seeds
+        self.assertEqual(
+            seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown — GWN-1-S")]
+        )

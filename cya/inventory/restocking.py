@@ -7,7 +7,9 @@ INT-1, INT-3, INT-4, AC-55; LOT-4, MOV-2, MOV-4, MOV-5, CAT-3, CHK-11; issue #61
 items, only at active ordinary locations where they may draft a withdrawal: *withdraw* and
 *view stock* there, the check ``withdrawals.may_draft`` makes (MOV-5, IAZ-1). A mapping of a
 whole catalog item that has variants covers its active variants, each shown on its own row,
-because stock is held as a variant (CAT-2). The panel is shown on every problem status: a linked
+because stock is held as a variant (CAT-2). A whole-item mapping and a mapping of one of its
+variants may both be current; the targets are de-duplicated by (item, variant), so no row or
+stock group appears twice. The panel is shown on every problem status: a linked
 withdrawal never changes the problem (INT-4).
 
 **The suggestion (INT-3).** When the problem comes from a quantity check, the suggestion is the
@@ -18,13 +20,14 @@ is none without such evidence, for a target that is not a quantity, or when noth
 
 **The linked withdrawal (INT-3, MOV-4).** ``link_plan`` says what a linked draft starts with: the
 destination AMBULANCE and the problem's vehicle, and either one line or none. One line is made
-only for a single mapping that names a concrete target (a variant, or an item without variants),
-when there is a suggestion and a location the user may draft at holds usable stock of it:
+only when the mappings cover exactly one distinct concrete target after de-duplication and a
+mapping names it (a variant, or an item without variants), when there is a suggestion and a location the user may draft at holds usable stock of it:
 the line takes the suggestion in the base unit when the inspection unit is empty or the base
 unit's name, else in the item's active packaging unit of that name; its groups are the FEFO/FIFO
 suggestion there. Otherwise the draft has no lines, and the editor shows unsaved rows seeded
 with each mapped target (a whole item with variants offers a choice of its variants), an empty
-quantity and the suggestion beside them. Nothing is substituted (CAT-3) and nothing posts by
+quantity and the suggestion beside them, without duplicates: a variant already offered by its
+item's choice gets no row of its own. Nothing is substituted (CAT-3) and nothing posts by
 itself (INT-4).
 
 Nothing here writes, and nothing here reads beyond the problem, its evidence checks and stock.
@@ -183,6 +186,28 @@ def _mappings(user, deficiency):
     return item_catalog_map.current_mappings(user.organization_id, deficiency.item_id)
 
 
+def _distinct_targets(organization_id, mappings):
+    """The concrete targets the mappings cover, each once (issue #610 review): a whole-item
+    mapping of an item with variants and a mapping of one of its variants may both be current,
+    and that variant is then listed once, where it first appears."""
+    targets, seen = [], set()
+    for mapping in mappings:
+        for target in _targets(organization_id, mapping):
+            if _key(target) not in seen:
+                seen.add(_key(target))
+                targets.append(target)
+    return targets
+
+
+def _named(mappings):
+    """The keys of the targets a mapping names itself: a variant, or an item without variants.
+    A variant reached only through a whole-item mapping is not named, so it gets a choice."""
+    return {
+        (str(m.catalog_item.pk), str(m.catalog_variant.pk) if m.catalog_variant else None)
+        for m in mappings
+    }
+
+
 def panel(user, deficiency):
     """The restocking panel for ``deficiency`` as ``user`` may see it, or None when it is not
     shown: one module missing, no inspection item, or no current mapping (INT-1, INT-3)."""
@@ -191,11 +216,7 @@ def panel(user, deficiency):
         return None
     access = withdrawals.Access(user)
     locations = drafting_locations(access, user.organization_id)
-    targets = []
-    for mapping in mappings:
-        for target in _targets(user.organization_id, mapping):
-            if _key(target) not in {_key(t) for t in targets}:
-                targets.append(target)
+    targets = _distinct_targets(user.organization_id, mappings)
     usable = _usable(user, targets, locations)
     shown = []
     for target in targets:
@@ -218,7 +239,10 @@ def panel(user, deficiency):
         targets=shown,
         suggestion=found,
         suggestion_text=suggestion_text(found),
-        may_start=bool(locations) and deficiency.vehicle.active,
+        # The start link also needs the problem to be one the user may view (issue #610).
+        may_start=bool(locations)
+        and deficiency.vehicle.active
+        and withdrawals.may_view_problems(user),
         vehicle=deficiency.vehicle,
     )
 
@@ -282,6 +306,33 @@ def _line(user, target, location, quantity, unit_conversion_id):
     }
 
 
+def _seeds(user, mappings, locations, text):
+    """The unsaved editor rows for the mappings, without duplicates: one variant choice per item
+    mapped whole with variants, and one row per other target unless that choice covers it."""
+    org_id = user.organization_id
+    chosen = {
+        str(m.catalog_item.pk)
+        for m in mappings
+        if m.catalog_variant is None and _has_variants(org_id, m.catalog_item)
+    }
+    rows, seen = [], set()
+    for mapping in mappings:
+        item_id = str(mapping.catalog_item.pk)
+        whole = mapping.catalog_variant is None and item_id in chosen
+        if not whole and item_id in chosen:
+            continue  # the item's variant choice already offers this variant
+        key = (
+            (item_id, None)
+            if whole
+            else _key(Target(mapping.catalog_item, mapping.catalog_variant))
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(_seed(user, mapping, locations, text))
+    return rows
+
+
 def _seed(user, mapping, locations, text):
     """An unsaved editor row for one mapping: its target (or a choice of the item's variants),
     the best location, an empty quantity and the suggestion beside it. Never a saved line."""
@@ -332,14 +383,13 @@ def link_plan(user, deficiency):
     text = suggestion_text(found)
     locations = drafting_locations(withdrawals.Access(user), user.organization_id)
     lines, described = [], []
-    if len(mappings) == 1 and found is not None and found.quantity <= units.MAX_ENTERED_QUANTITY:
-        (mapping,) = mappings
-        item = mapping.catalog_item
-        concrete = mapping.catalog_variant is not None or not _has_variants(
-            user.organization_id, item
-        )
-        if concrete:
-            target = Target(item, mapping.catalog_variant)
+    # One line only for exactly one distinct concrete target, counted after removing overlaps,
+    # and only when a mapping names it (a variant reached only through a whole-item mapping is
+    # chosen by the user).
+    targets = _distinct_targets(user.organization_id, mappings)
+    if len(targets) == 1 and found is not None and found.quantity <= units.MAX_ENTERED_QUANTITY:
+        (target,) = targets
+        if _key(target) in _named(mappings):
             location = _best_location(user, target, locations)
             unit = _unit(target, found.unit)
             if location is not None and unit is not False:
@@ -354,7 +404,7 @@ def link_plan(user, deficiency):
                     described = [
                         f"{found.quantity} {shown_unit} of {_label(target)} from {location.name}"
                     ]
-    seeds = [] if lines else [_seed(user, mapping, locations, text) for mapping in mappings]
+    seeds = [] if lines else _seeds(user, mappings, locations, text)
     return LinkPlan(deficiency, header, lines, described, seeds, found, text)
 
 

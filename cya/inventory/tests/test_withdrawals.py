@@ -1196,3 +1196,52 @@ class LinkedUnmatchedUnitTests(LinkedCase):
         self.assertEqual(
             InventoryWithdrawal.objects.get(pk=withdrawal_id).deficiency_id, deficiency.pk
         )
+
+
+class LinkedVisibilityTests(LinkedCase):
+    """A problem the user may not view is not found for a link (issue #610 review): the problem
+    page's own rule, a built-in role in the Problems section, applies to the command, the linked
+    new page and the panel's start link."""
+
+    def hidden_from(self, user):
+        """The Problems section's role check sees no role for ``user``; others are unchanged."""
+        from cya.shell import navigation
+
+        real = navigation.roles_for
+        return mock.patch.object(
+            navigation,
+            "roles_for",
+            side_effect=lambda who: frozenset() if who.pk == user.pk else real(who),
+        )
+
+    def test_a_user_who_may_not_view_the_problem_cannot_link_it(self):
+        self.map()
+        self.receive(self.shelf, 10)
+        deficiency = self.problem()
+        self.allow("withdraw", self.shelf)
+        self.allow("view_stock", self.shelf)
+        plan = restocking.link_plan(self.supervisor, deficiency)
+        self.assertTrue(restocking.panel(self.supervisor, deficiency).may_start)
+        with self.hidden_from(self.supervisor):
+            self.assertFalse(withdrawals.may_view_problems(self.supervisor))
+            self.assertEqual(
+                self.refusal(
+                    withdrawals.create_withdrawal,
+                    self.supervisor,
+                    header=plan.header,
+                    lines=plan.lines,
+                    deficiency_id=str(deficiency.pk),
+                ),
+                "DEFICIENCY_NOT_FOUND",
+            )
+            for method, data in (
+                ("get", {"deficiency": str(deficiency.pk)}),
+                ("post", {"action": "link", "deficiency_id": str(deficiency.pk)}),
+            ):
+                with self.subTest(method=method), self.assertRaises(Http404):
+                    self.call(withdrawal_new, method, data, user=self.supervisor)
+            self.assertFalse(restocking.panel(self.supervisor, deficiency).may_start)
+        self.assertFalse(InventoryWithdrawal.objects.exists())
+        # The same user, able to view problems again, may link it.
+        self.linked(deficiency, self.supervisor)
+        self.assertEqual(InventoryWithdrawal.objects.get().deficiency_id, deficiency.pk)

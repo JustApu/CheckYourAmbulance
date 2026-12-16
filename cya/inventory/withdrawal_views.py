@@ -658,7 +658,7 @@ def _linked_new(request, user, link_id):
     """The new page for a draft linked to a problem (INT-3): it shows what the draft will start
     with and creates it on request; nothing posts (INT-4)."""
     try:
-        found = withdrawals.linkable_deficiency(user.organization_id, link_id)
+        found = withdrawals.linkable_deficiency(user.organization_id, link_id, user=user)
         plan = restocking.link_plan(user, found) if found is not None else None
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("linked withdrawal form unavailable (%s)", type(failure).__name__)
