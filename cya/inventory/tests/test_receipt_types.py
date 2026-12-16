@@ -815,6 +815,62 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
         self.assertEqual(str(self.row(receipt_id).receipt_type_id), self.type_ids["DONATION"])
 
 
+class ReceiptTypeReverseGuardTests(ReceiptTypeCase):
+    """Reversing 0027/0026 must not orphan history that names a receipt type by id (#674 review
+    7775279209, 7775334636)."""
+
+    def guard(self):
+        RULES_MIGRATION.refuse_reverse_with_receipt_type_changes(
+            apps, SimpleNamespace(connection=connection)
+        )
+
+    def test_seeded_types_without_receipts_may_reverse(self):
+        self.guard()
+
+    def test_a_receipt_written_since_0026_blocks_the_reverse(self):
+        receipt_id = self.create([self.line(self.shelf, 2)])
+        snapshots = {
+            "events": list(
+                InventoryReceiptEvent.objects.filter(receipt_id=receipt_id).values_list(
+                    "snapshot", flat=True
+                )
+            ),
+            "audit": list(
+                AuditEvent.objects.filter(target_id=receipt_id).values_list(
+                    "prior_snapshot", "new_snapshot"
+                )
+            ),
+        }
+        # The history really does name the type by id.
+        type_id = str(self.row(receipt_id).receipt_type_id)
+        self.assertIn(type_id, str(snapshots["events"]))
+        self.assertIn(type_id, str(snapshots["audit"]))
+        with self.assertRaisesRegex(RuntimeError, "history names a receipt type by id"):
+            self.guard()
+        # The refusal changes nothing.
+        self.assertEqual(
+            list(
+                InventoryReceiptEvent.objects.filter(receipt_id=receipt_id).values_list(
+                    "snapshot", flat=True
+                )
+            ),
+            snapshots["events"],
+        )
+        self.assertEqual(str(self.row(receipt_id).receipt_type_id), type_id)
+
+    def test_each_kind_of_history_is_checked(self):
+        """The guard reads every table and column that can carry a type id."""
+        self.assertEqual(
+            {table for table, _column in RULES_MIGRATION.HISTORY_NAMING_A_TYPE},
+            {"inventory_receipt_event", "audit_event", "command_receipt"},
+        )
+        self.assertRegex(
+            '{"receipt_type": "0123abcd-0000-4000-8000-000000000001"}',
+            RULES_MIGRATION.TYPE_ID_IN_JSON,
+        )
+        self.assertNotRegex('{"receipt_type": "DONATION"}', RULES_MIGRATION.TYPE_ID_IN_JSON)
+
+
 class ReceivingWithReceiptTypesTests(ReceiptTypeCase):
     def test_a_new_receipt_takes_an_active_type_of_its_agency(self):
         _other, foreign = self.foreign_type()

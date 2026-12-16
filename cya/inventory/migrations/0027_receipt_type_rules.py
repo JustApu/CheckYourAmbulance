@@ -329,8 +329,32 @@ AUDIT_REVERSE_SQL = [
 ]
 
 
+# Append-only history that names a receipt type by id: receipt event snapshots, audit
+# snapshots and command responses written since 0026. Before 0026 a receipt's type was a fixed
+# word (PURCHASE, DONATION, OTHER), so an id there means the history depends on receipt_type.
+HISTORY_NAMING_A_TYPE = (
+    ("inventory_receipt_event", "snapshot"),
+    ("audit_event", "prior_snapshot"),
+    ("audit_event", "new_snapshot"),
+    ("command_receipt", "response_body"),
+)
+TYPE_ID_IN_JSON = '"receipt_type(_id)?": ?"[0-9a-f]{8}-[0-9a-f]{4}-'
+
+
+def _history_names_a_receipt_type(connection):
+    with connection.cursor() as cursor:
+        for table, column in HISTORY_NAMING_A_TYPE:
+            cursor.execute(
+                f"SELECT 1 FROM `{table}` WHERE `{column}` REGEXP %s LIMIT 1", [TYPE_ID_IN_JSON]
+            )
+            if cursor.fetchone():
+                return table
+    return None
+
+
 def refuse_reverse_with_receipt_type_changes(apps, schema_editor):
-    """Refuse to reverse once an agency added a type, the list changed or was audited."""
+    """Refuse to reverse once an agency added a type, the list changed or was audited, or any
+    append-only history names a receipt type by id (reversing would orphan it)."""
     alias = schema_editor.connection.alias
     receipt_type = apps.get_model("cya_inventory", "ReceiptType")
     if receipt_type.objects.using(alias).filter(seed_key__isnull=True).exists():
@@ -347,6 +371,12 @@ def refuse_reverse_with_receipt_type_changes(apps, schema_editor):
     audit_event = apps.get_model("cya_core", "AuditEvent")
     if audit_event.objects.using(alias).filter(target_type="RECEIPT_TYPE").exists():
         raise RuntimeError("cannot remove RECEIPT_TYPE audit target while audit events refer to it")
+    table = _history_names_a_receipt_type(schema_editor.connection)
+    if table is not None:
+        raise RuntimeError(
+            f"cannot reverse receipt types while {table} history names a receipt type by id; "
+            "restore a backup or rebuild the database instead"
+        )
 
 
 class Migration(migrations.Migration):
