@@ -15,7 +15,7 @@ issue #667, cost option B; MariaDB 11.8).
   command (cya.inventory.receiving), as for every permission.
 
 The triggers' current text is taken from the migrations that last wrote them (0023 for the line
-update trigger, 0025 for the event trigger) and changed by exact, counted replacements; reversing
+update trigger, 0027_receipt_type_rules for the event trigger) and changed by exact, counted replacements; reversing
 restores that text.
 """
 

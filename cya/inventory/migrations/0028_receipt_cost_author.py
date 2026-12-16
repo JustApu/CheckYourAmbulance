@@ -5,7 +5,7 @@ issue #667, cost option B).
 manage at the line's location then; ``cost_stale`` turns on when a cost-affecting field changes
 after that, and only giving the cost again clears it. Lines saved before this migration have no
 cost author: their known costs are posted only by a user with financial manage, as before.
-``receipt_cost_author_rules`` (0027) adds the database rules and, last, the refuse-reverse guard.
+``receipt_cost_author_rules`` (0029) adds the database rules and, last, the refuse-reverse guard.
 """
 
 import django.db.models.deletion
