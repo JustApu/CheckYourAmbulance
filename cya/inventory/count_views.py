@@ -132,8 +132,11 @@ def _forbidden(request):
 
 
 def _may_count(user, access):
-    """Manage stock at one active location or more, or at the agency root (CNT-1)."""
-    return access.anywhere("manage_stock") or stock.allowed_at_root(user, "manage_stock")
+    """Manage stock and view stock at the same active location, one or more, or both at the
+    agency root (CNT-1, IAZ-1): the count sheet lists the location's stock groups."""
+    return counts.may_count_anywhere(access) or (
+        stock.allowed_at_root(user, "manage_stock") and stock.allowed_at_root(user, "view_stock")
+    )
 
 
 def _target_label(item, variant):
@@ -208,8 +211,8 @@ def count_list(request):
 
 
 def _countable_locations(user, access, within=None):
-    """Active locations that are not in transit where the user may manage stock (and, with
-    ``within``, inside that scope)."""
+    """Active locations that are not in transit where the user may manage stock and view stock
+    (CNT-1, IAZ-1), and, with ``within``, inside that scope."""
     return [
         (str(found.pk), found.name)
         for found in StorageLocation.objects.filter(
@@ -217,7 +220,7 @@ def _countable_locations(user, access, within=None):
         )
         .exclude(kind="IN_TRANSIT")
         .order_by("name", "id")
-        if access.may("manage_stock", found.pk)
+        if counts.may_count_at(access, found.pk)
         and (within is None or counts.within(access, found.pk, within))
     ]
 
@@ -307,7 +310,7 @@ def count_new(request):
         return sign_in_redirect(request)
     try:
         access = counts.Access(user)
-        if not access.anywhere("manage_stock"):
+        if not counts.may_count_anywhere(access):
             return _deny(request, user, "OPEN_INVENTORY_COUNT")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("count form unavailable (%s)", type(error).__name__)
@@ -368,7 +371,7 @@ def spot_new(request):
         return sign_in_redirect(request)
     try:
         access = counts.Access(user)
-        if not access.anywhere("manage_stock"):
+        if not counts.may_count_anywhere(access):
             return _deny(request, user, "RECORD_INVENTORY_SPOT_COUNT")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("spot count form unavailable (%s)", type(error).__name__)
@@ -474,7 +477,7 @@ def _sheet(user, access, row, lines):
         group.target_label = _target_label(group.item, group.variant)
         group.group_label = _group_text(group.lot, group.expiry)
         group.current = by_group.get(str(group.pk))
-        group.recordable = open_session and access.may("manage_stock", group.location_id)
+        group.recordable = open_session and counts.may_count_at(access, group.location_id)
         shown_groups.append(group)
     shown_lines = []
     for line in lines:
@@ -495,7 +498,7 @@ def _sheet(user, access, row, lines):
             open_session
             and line.is_current
             and line.group_id is None
-            and access.may("manage_stock", line.location_id)
+            and counts.may_count_at(access, line.location_id)
         )
         shown_lines.append(line)
     # IAZ-5: lines are numbered among those the user may see, never by their stored number.
@@ -711,7 +714,7 @@ def count_detail(request, count_id):
     try:
         open_session = row.kind == "SESSION" and row.status == "OPEN"
         may_record = open_session and any(
-            access.may("manage_stock", pk) and counts.within(access, pk, row.location_id)
+            counts.may_count_at(access, pk) and counts.within(access, pk, row.location_id)
             for pk in access.active
         )
         context = {
