@@ -1,0 +1,133 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'inventory-property' %}">Back to property</a></p>
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The asset was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<section aria-labelledby="asset-summary-heading" class="panel">
+  <h2 id="asset-summary-heading">{{ asset.asset_tag }}</h2>
+  <dl>
+    <dt>Item</dt><dd>{{ asset.item.name }}{% if asset.variant %}, {{ asset.variant.internal_id }}{% endif %}</dd>
+    <dt>Status</dt><dd>{{ asset.status_label }}</dd>
+    <dt>Home location</dt><dd>{{ asset.home_location.name }}</dd>
+    <dt>Where it is</dt><dd>{% if asset.location %}{{ asset.location.name }}{% else %}Not recorded{% endif %}</dd>
+    <dt>Custodian</dt><dd>{% if asset.custodian %}{{ asset.custodian.name }}{% if not asset.custodian.active %} (inactive){% endif %}{% else %}No one{% endif %}</dd>
+    <dt>Responsible party</dt><dd>{% if asset.responsible %}{{ asset.responsible.name }}{% if not asset.responsible.active %} (inactive){% endif %}{% else %}No one{% endif %}</dd>
+    <dt>Attached to</dt><dd>{% if asset.parent %}{% if parent_visible %}<a href="{% url 'inventory-property-asset' asset.parent.pk %}">{{ asset.parent.asset_tag }}</a>{% else %}An asset you may not view{% endif %}{% else %}Nothing{% endif %}</dd>
+    {% if asset.serial_number %}<dt>Serial number</dt><dd>{{ asset.serial_number }}</dd>{% endif %}
+    {% if asset.make %}<dt>Make</dt><dd>{{ asset.make }}</dd>{% endif %}
+    {% if asset.model_name %}<dt>Model</dt><dd>{{ asset.model_name }}</dd>{% endif %}
+    {% if asset.barcode %}<dt>Barcode</dt><dd>{{ asset.barcode }}</dd>{% endif %}
+    {% if asset.acquired_on %}<dt>Acquired on</dt><dd><time datetime="{{ asset.acquired_on.isoformat }}">{{ asset.acquired_on.isoformat }}</time></dd>{% endif %}
+    {% if asset.condition %}<dt>Condition</dt><dd>{{ asset.condition }}</dd>{% endif %}
+    {% if show_cost %}<dt>Acquisition cost</dt><dd>{% if asset.acquisition_cost is None %}Unknown{% else %}{{ asset.acquisition_cost|floatformat:4 }}{% endif %}</dd>{% endif %}
+  </dl>
+</section>
+{% if attached %}
+<section aria-labelledby="asset-attached-heading">
+  <h2 id="asset-attached-heading">Attached assets</h2>
+  <ul>{% for child in attached %}<li><a href="{% url 'inventory-property-asset' child.pk %}">{{ child.asset_tag }}</a>, {{ child.status_label }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if closed %}
+<p>This asset is {{ asset.status_label|lower }}. Only its home location{% if may_correct_cost %} and acquisition cost{% endif %} can still change.</p>
+{% else %}
+<section aria-labelledby="asset-place-heading">
+  <h2 id="asset-place-heading">Where it is, who has it and who is accountable</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="move"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="move-location">Where it is</label>
+    <select id="move-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if asset.location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Record where it is</button>
+  </form>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="custodian"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="custodian">Custodian</label>
+    <select id="custodian" name="recipient_id"><option value="">No one</option>{% for person in recipients %}<option value="{{ person.pk }}"{% if asset.custodian_id == person.pk %} selected{% endif %}>{{ person.name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Record the custodian</button>
+  </form>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="responsible"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="responsible">Responsible party</label>
+    <select id="responsible" name="recipient_id"><option value="">No one</option>{% for person in recipients %}<option value="{{ person.pk }}"{% if asset.responsible_id == person.pk %} selected{% endif %}>{{ person.name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Record the responsible party</button>
+  </form>
+</section>
+<section aria-labelledby="asset-status-heading">
+  <h2 id="asset-status-heading">Status</h2>
+  <p>Issuing permanently, or undoing it, needs a reason and a custodian. Retiring and writing off are not available here yet.</p>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="status"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="status">Status</label>
+    <select id="status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if asset.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="status-reason">Reason</label>
+    <input id="status-reason" name="reason" maxlength="2000"></p>
+    <button type="submit" class="button">Change the status</button>
+  </form>
+</section>
+<section aria-labelledby="asset-attach-heading">
+  <h2 id="asset-attach-heading">Attachment</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="attach"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="parent-tag">Attach to the asset with asset ID</label>
+    <input id="parent-tag" name="parent_tag" maxlength="64" required></p>
+    <button type="submit" class="button">Attach</button>
+  </form>
+  {% if asset.parent %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="detach"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <button type="submit" class="button">Detach</button>
+  </form>
+  {% endif %}
+</section>
+<section aria-labelledby="asset-edit-heading">
+  <h2 id="asset-edit-heading">Change the details</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    {% include "inventory/property_fields.html" with prefix="edit" values=asset %}
+    <button type="submit" class="button primary">Save changes</button>
+  </form>
+</section>
+{% endif %}
+<section aria-labelledby="asset-home-heading">
+  <h2 id="asset-home-heading">Home location</h2>
+  <p>The home location decides who may manage the asset and view its cost. Moving it needs property at both locations.</p>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="rehome"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="home">Home location</label>
+    <select id="home" name="home_location_id" required>{% for location in homes %}<option value="{{ location.pk }}"{% if asset.home_location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Change the home location</button>
+  </form>
+</section>
+{% if may_correct_cost %}
+<section aria-labelledby="asset-cost-heading">
+  <h2 id="asset-cost-heading">Correct the acquisition cost</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="cost"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="cost">Acquisition cost (empty if unknown)</label>
+    <input id="cost" name="acquisition_cost" inputmode="decimal"></p>
+    <p><label for="cost-reason">Reason</label>
+    <input id="cost-reason" name="reason" maxlength="2000" required></p>
+    <button type="submit" class="button">Correct the cost</button>
+  </form>
+</section>
+{% endif %}
+<section aria-labelledby="asset-history-heading">
+  <h2 id="asset-history-heading">History</h2>
+  {% if events %}
+  <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the asset as it was saved.</p>
+  <ol>
+  {% for event in events %}
+    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
+      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
+  {% endfor %}
+  </ol>
+  {% if newer_history is not None %}<a href="?history={{ newer_history }}#asset-history-heading">Newer changes</a>{% endif %}
+  {% if older_history is not None %}<a href="?history={{ older_history }}#asset-history-heading">Older changes</a>{% endif %}
+  {% else %}
+  <p>{% if history_offset %}No older changes. <a href="?#asset-history-heading">Newest changes</a>{% else %}No history.{% endif %}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

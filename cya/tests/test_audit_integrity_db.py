@@ -280,6 +280,7 @@ class AuditIntegrityTests(TestCase):
             "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
             "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
+            "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -356,6 +357,7 @@ class AuditIntegrityTests(TestCase):
             "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
+            "property_asset",  # issue #611: asset record, never deleted (SPEC 10.13 PROP-2, PROP-3)
             "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
@@ -509,6 +511,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "cost_correction",
                         "catalog_supplier_quote",
                         "scan_label",
+                        "property_asset_event",
                     },
                 )
             finally:
@@ -652,6 +655,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "cost_correction",
                     "catalog_supplier_quote",
                     "scan_label",
+                    "property_asset_event",
                 },
             )
             cursor.execute(

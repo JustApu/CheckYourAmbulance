@@ -62,13 +62,19 @@ VARIANT_FIELDS = ("internal_id", "attributes", "lot_policy", "expiry_policy", "n
 
 
 def has_posted_transactions(*, item_id=None, variant_id=None):
-    """Whether any posted ledger line names this record (CAT-7, PROP-1; ledger, issue #584).
+    """Whether any posted ledger line, or any asset, names this record (CAT-7, PROP-1; ledger,
+    issue #584; assets, issue #611).
 
-    The edit guards below call it under the item lock, which every posting also takes.
+    An individually tracked item's assets are its transactions: once one exists, its tracking
+    mode, kind and base unit are fixed and it cannot become a parent (CAT-2). The edit guards
+    below call it under the agency lock, which every posting and asset command also takes.
     """
     from cya.inventory.ledger import has_posted_lines
+    from cya.inventory.property import has_assets
 
-    return has_posted_lines(item_id=item_id, variant_id=variant_id)
+    return has_posted_lines(item_id=item_id, variant_id=variant_id) or has_assets(
+        item_id=item_id, variant_id=variant_id
+    )
 
 
 def effective_settings(item, variant=None):

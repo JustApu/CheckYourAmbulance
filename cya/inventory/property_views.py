@@ -1,0 +1,542 @@
+"""Accountable property pages (SPEC 10.13 PROP-1 to PROP-3, CST-3, CST-5, IAZ-2; issue #611).
+
+Both pages need the ``property`` grant somewhere (at the agency root or at a location); a user
+without it is refused, and the refusal is audited (section 3.4). Each page shows only the assets
+whose home location grants the user ``property``; another asset reads as not found. A cost is
+shown only with ``financial view`` at the asset's home location, and the outstanding value counts
+only those assets (CST-3, CST-4). Writes go through cya.inventory.property, which checks every
+grant again under its own lock.
+"""
+
+import logging
+import uuid
+
+from django.db import DatabaseError
+from django.db.models import Q
+from django.http import Http404, HttpResponseRedirect
+from django.shortcuts import render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from cya.accounts.returns import sign_in_redirect
+from cya.authorization.backend import AuthorizationUnavailable
+from cya.core.audit_commands import CommandRefused
+from cya.inventory import property as assets
+from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
+from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
+    PropertyAsset,
+    PropertyAssetEvent,
+    Recipient,
+    StorageLocation,
+)
+from cya.routing.modules import INVENTORY, require_module
+
+logger = logging.getLogger(__name__)
+PAGE_SIZE = 100
+CHOICE_LIMIT = 1000
+STATUS_LABELS = {
+    "IN_SERVICE": "In service",
+    "OUT_OF_SERVICE": "Out of service",
+    "PERMANENTLY_ISSUED": "Permanently issued",
+    "RETIRED": "Retired",
+    "WRITTEN_OFF": "Written off",
+}
+EVENT_LABELS = {
+    "CREATED": "Asset added",
+    "UPDATED": "Details changed",
+    "MOVED": "Physical location changed",
+    "CUSTODY_CHANGED": "Custodian changed",
+    "RESPONSIBILITY_CHANGED": "Responsible party changed",
+    "REHOMED": "Home location changed",
+    "ATTACHED": "Attached to another asset",
+    "DETACHED": "Detached",
+    "STATUS_CHANGED": "Status changed",
+    "COST_CORRECTED": "Acquisition cost corrected",
+}
+FIELD_LABELS = {
+    "asset_tag": "Asset ID",
+    "item_id": "Catalog item",
+    "variant_id": "Variant",
+    "serial_number": "Serial number",
+    "make": "Make",
+    "model_name": "Model",
+    "barcode": "Barcode",
+    "acquired_on": "Acquired on",
+    "condition": "Condition",
+    "revision": "Revision",
+}
+INVALID = "The request was not valid. Reload the page and try again."
+REFUSALS = {
+    "INVALID_ASSET_ASSET_TAG": "Enter an asset ID of up to 64 characters.",
+    "INVALID_ASSET_SERIAL_NUMBER": "Enter a serial number of up to 100 characters.",
+    "INVALID_ASSET_MAKE": "Enter a make of up to 100 characters.",
+    "INVALID_ASSET_MODEL_NAME": "Enter a model of up to 100 characters.",
+    "INVALID_ASSET_CONDITION": "Enter a condition of up to 100 characters.",
+    "INVALID_ASSET_BARCODE": "Enter a barcode of up to 128 printable characters without spaces.",
+    "INVALID_ASSET_ACQUIRED_ON": "Enter the acquisition date as a date, or leave it empty.",
+    "INVALID_ASSET": INVALID,
+    "ACQUIRED_IN_FUTURE": "The acquisition date cannot be in the future.",
+    "ASSET_TAG_EXISTS": "Another asset already has that asset ID.",
+    "BARCODE_ASSIGNED": "That barcode already belongs to another asset or a catalog item.",
+    "BARCODE_RESERVED": "That barcode has the form of a printed label. Use another barcode.",
+    "ITEM_NOT_FOUND": "That catalog item was not found.",
+    "ITEM_NOT_INDIVIDUAL": "Only an individually tracked inventory item can have assets.",
+    "ITEM_INACTIVE": "That catalog item is inactive.",
+    "VARIANT_NOT_FOUND": "That variant was not found.",
+    "VARIANT_INACTIVE": "That variant is inactive.",
+    "VARIANT_REQUIRED": "That item has variants. Choose one.",
+    "HOME_LOCATION_INVALID": "Choose an active storage location for the home location.",
+    "LOCATION_INVALID": "Choose an active storage location, or none.",
+    "INVALID_COST": "Enter a cost of zero or more, with up to 4 decimal places, or leave it empty.",
+    "REASON_REQUIRED": "Give a reason for this change.",
+    "INVALID_REASON": "Give a reason of up to 2,000 characters.",
+    "RECIPIENT_NOT_FOUND": "That recipient was not found.",
+    "RECIPIENT_INACTIVE": "That recipient is inactive. Choose an active recipient.",
+    "CUSTODIAN_REQUIRED": "A permanently issued asset must have a custodian.",
+    "ASSET_CLOSED": "This asset is retired or written off and cannot be changed that way.",
+    "PARENT_CLOSED": "That asset is retired or written off. Choose another.",
+    "ASSET_CYCLE": "That would make the asset part of itself. Choose another asset.",
+    "ASSET_NOT_FOUND": "That asset was not found.",
+    "STATUS_NOT_AVAILABLE": "Choose in service, out of service or permanently issued.",
+    "STALE_REVISION": "Someone else changed this asset. Reload the page and try again.",
+    "NO_CHANGE": "Nothing was changed.",
+}
+
+
+class _Unavailable(Exception):
+    pass
+
+
+def _unavailable(request, template):
+    return render(
+        request,
+        template,
+        {
+            "title": "Property unavailable",
+            "error": "Property could not be loaded. Reload the page to try again.",
+            "unavailable": True,
+        },
+        status=503,
+    )
+
+
+def _forbidden(request):
+    return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+
+
+def _require(request, template):
+    """The signed-in user and their access, or the response to send instead."""
+    user = request.cya_user
+    if user is None:
+        return None, None, sign_in_redirect(request)
+    try:
+        access = assets.Access(user)
+        allowed = access.anywhere("property")
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
+        logger.error("property access unavailable (%s)", type(error).__name__)
+        return None, None, _unavailable(request, template)
+    if not allowed:
+        from cya.shell import navigation
+        from cya.shell.views import deny_section
+
+        return (
+            None,
+            None,
+            deny_section(request, user, navigation.roles_for(user), "VIEW_INVENTORY_PROPERTY"),
+        )
+    return user, access, None
+
+
+def _optional(value):
+    """A posted id, or None when the field was left empty; a malformed id is a bad request."""
+    value = (value or "").strip()
+    return str(uuid.UUID(value)) if value else None
+
+
+def _values(post):
+    return {
+        "asset_tag": post.get("asset_tag", ""),
+        "serial_number": post.get("serial_number", ""),
+        "make": post.get("make", ""),
+        "model_name": post.get("model_name", ""),
+        "barcode": post.get("barcode", "").strip() or None,
+        "acquired_on": post.get("acquired_on", "").strip() or None,
+        "condition": post.get("condition", ""),
+    }
+
+
+def _locations(organization_id):
+    return list(
+        StorageLocation.objects.filter(organization_id=organization_id, state="ACTIVE").order_by(
+            "name", "id"
+        )[:CHOICE_LIMIT]
+    )
+
+
+def _homes(access, locations, permission="property"):
+    """The locations an asset may belong to where the user holds ``permission``."""
+    return [
+        row for row in locations if row.kind != "IN_TRANSIT" and access.allows(permission, row.pk)
+    ]
+
+
+def _item_choices(organization_id):
+    """Individually tracked items, each with its active variants (CAT-2)."""
+    items = list(
+        CatalogItem.objects.filter(
+            organization_id=organization_id,
+            kind="INVENTORY",
+            tracking_mode="INDIVIDUAL",
+            active=True,
+        ).order_by("name", "id")[:CHOICE_LIMIT]
+    )
+    variants = {}
+    for variant in CatalogVariant.objects.filter(
+        organization_id=organization_id, item__in=items
+    ).order_by("internal_id", "id"):
+        variants.setdefault(variant.item_id, []).append(variant)
+    choices = []
+    for item in items:
+        if item.pk in variants:
+            choices.extend(
+                (f"{item.pk}:{variant.pk}", f"{item.name}, {variant.internal_id}")
+                for variant in variants[item.pk]
+                if variant.active
+            )
+        else:
+            choices.append((str(item.pk), item.name))
+    return choices
+
+
+def _item_choice(value):
+    """The item and variant ids of a posted choice."""
+    item, _separator, variant = (value or "").partition(":")
+    return str(uuid.UUID(item)), (str(uuid.UUID(variant)) if variant else None)
+
+
+def _label(row):
+    row.status_label = STATUS_LABELS.get(row.status, row.status)
+    return row
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD", "POST"])
+def property_list(request):
+    template = "inventory/property.html"
+    user, access, response = _require(request, template)
+    if response is not None:
+        return response
+    error = status = None
+    form = {}
+    if request.method == "POST":
+        form = request.POST
+        try:
+            context = _context(user, _operation_id(request))
+            item_id, variant_id = _item_choice(request.POST.get("item", ""))
+            home_id = str(uuid.UUID(request.POST.get("home_location_id", "")))
+            location_id = _optional(request.POST.get("location_id"))
+            cost = request.POST.get("acquisition_cost", "").strip() or None
+        except (CommandRefused, ValueError):
+            error, status = INVALID, 400
+        else:
+            error, status, result = _run(
+                request,
+                user,
+                lambda: assets.create_asset(
+                    item_id=item_id,
+                    variant_id=variant_id,
+                    home_location_id=home_id,
+                    location_id=location_id,
+                    values=_values(request.POST),
+                    acquisition_cost=cost,
+                    **context,
+                ),
+                REFUSALS,
+            )
+            if status == 403:
+                return _forbidden(request)
+            if error is None:
+                target = reverse("inventory-property-asset", args=[result.body["asset_id"]])
+                return HttpResponseRedirect(target + "?saved=1")
+    query = request.GET.get("q", "").strip()[:100]
+    show_closed = request.GET.get("closed") == "1"
+    try:
+        offset = min(max(0, int(request.GET.get("offset", "0"))), 1000000)
+    except ValueError:
+        offset = 0
+    try:
+        rows = assets.visible_assets(user, access)
+        if not show_closed:
+            rows = rows.exclude(status__in=assets.CLOSED_STATUSES)
+        if query:
+            rows = rows.filter(
+                Q(asset_tag__icontains=query)
+                | Q(serial_number__icontains=query)
+                | Q(make__icontains=query)
+                | Q(model_name__icontains=query)
+                | Q(barcode=query)
+                | Q(item__name__icontains=query)
+            )
+        rows = [
+            _label(row)
+            for row in rows.select_related(
+                "item", "variant", "home_location", "location", "custodian"
+            ).order_by("asset_tag", "id")[offset : offset + PAGE_SIZE + 1]
+        ]
+        total = assets.outstanding(user, access)
+        locations = _locations(user.organization_id)
+        homes = _homes(access, locations)
+        cost_homes = {str(row.pk) for row in _homes(access, locations, "financial_manage")}
+        items = _item_choices(user.organization_id)
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("property list unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template)
+    return render(
+        request,
+        template,
+        {
+            "title": "Property",
+            "assets": rows[:PAGE_SIZE],
+            "more": len(rows) > PAGE_SIZE,
+            "offset": offset,
+            "next_offset": offset + PAGE_SIZE,
+            "previous_offset": max(0, offset - PAGE_SIZE),
+            "query": query,
+            "show_closed": show_closed,
+            "total": total,
+            "error": error,
+            "form": form,
+            "items": items,
+            "homes": homes,
+            "locations": locations,
+            "may_enter_cost": bool(cost_homes),
+            "operation_id": str(uuid.uuid4()),
+        },
+        status=status or 200,
+    )
+
+
+def _recorded(event, names, show_cost):
+    """What an event recorded, in readable words; the cost only with financial view (CST-3)."""
+    shown = [
+        ("Status", STATUS_LABELS.get(event.status, event.status)),
+        ("Home location", names.get(str(event.home_location_id), "(a location)")),
+        ("Physical location", _name(names, event.location_id)),
+        ("Custodian", _name(names, event.custodian_id)),
+        ("Responsible party", _name(names, event.responsible_id)),
+        ("Attached to", _name(names, event.parent_id)),
+    ]
+    if show_cost:
+        cost = event.acquisition_cost
+        shown.append(("Acquisition cost", "Unknown" if cost is None else f"{cost:.4f}"))
+    snapshot = event.snapshot if isinstance(event.snapshot, dict) else {}
+    for key, value in snapshot.items():
+        if key in {"item_id", "variant_id"}:
+            continue
+        shown.append(
+            (
+                FIELD_LABELS.get(key, key.replace("_", " ").capitalize()),
+                "(none)" if value in (None, "") else str(value),
+            )
+        )
+    if event.reason:
+        shown.append(("Reason", event.reason))
+    return shown
+
+
+def _name(names, pk):
+    if pk is None:
+        return "(none)"
+    return names.get(str(pk), "(not shown)")
+
+
+def _names(organization_id, events, access):
+    """Names for the locations, recipients and assets the events refer to."""
+    locations, recipients, parents = set(), set(), set()
+    for event in events:
+        locations.update(pk for pk in (event.home_location_id, event.location_id) if pk)
+        recipients.update(pk for pk in (event.custodian_id, event.responsible_id) if pk)
+        if event.parent_id:
+            parents.add(event.parent_id)
+    names = {
+        str(pk): name
+        for pk, name in StorageLocation.objects.filter(
+            organization_id=organization_id, pk__in=locations
+        ).values_list("pk", "name")
+    }
+    names.update(
+        (str(pk), name)
+        for pk, name in Recipient.objects.filter(
+            organization_id=organization_id, pk__in=recipients
+        ).values_list("pk", "name")
+    )
+    names.update(
+        (str(pk), tag)
+        for pk, tag, home in PropertyAsset.objects.filter(
+            organization_id=organization_id, pk__in=parents
+        ).values_list("pk", "asset_tag", "home_location_id")
+        if access.allows("property", home)
+    )
+    return names
+
+
+def _asset_command(request, user, access, row):
+    """The command a detail form posted, or raise ValueError/CommandRefused for a bad request."""
+    action = request.POST.get("action", "")
+    revision = int(request.POST.get("revision", ""))
+    context = _context(user, _operation_id(request))
+    common = {"asset_id": str(row.pk), "revision": revision, **context}
+    post = request.POST
+    if action == "update":
+        values = _values(post)
+        return lambda: assets.update_asset(values=values, **common)
+    if action == "move":
+        location_id = _optional(post.get("location_id"))
+        return lambda: assets.move_asset(location_id=location_id, **common)
+    if action in {"custodian", "responsible"}:
+        recipient_id = _optional(post.get("recipient_id"))
+        command = assets.set_custodian if action == "custodian" else assets.set_responsible
+        return lambda: command(recipient_id=recipient_id, **common)
+    if action == "rehome":
+        home_id = str(uuid.UUID(post.get("home_location_id", "")))
+        return lambda: assets.rehome_asset(home_location_id=home_id, **common)
+    if action == "attach":
+        tag = " ".join(post.get("parent_tag", "").split())
+        if not tag or len(tag) > 64:
+            raise CommandRefused("ASSET_NOT_FOUND")
+        parent = (
+            PropertyAsset.objects.filter(organization_id=user.organization_id, asset_tag=tag)
+            .values_list("pk", "home_location_id")
+            .first()
+        )
+        # An asset the user may not see reads as not found, as on its own page (IAZ-5).
+        if parent is None or not access.allows("property", parent[1]):
+            raise CommandRefused("ASSET_NOT_FOUND")
+        return lambda: assets.attach_asset(parent_id=str(parent[0]), **common)
+    if action == "detach":
+        return lambda: assets.attach_asset(parent_id=None, **common)
+    if action == "status":
+        status = post.get("status", "")
+        reason = post.get("reason", "")
+        return lambda: assets.set_status(status=status, reason=reason, **common)
+    if action == "cost":
+        cost = post.get("acquisition_cost", "").strip() or None
+        reason = post.get("reason", "")
+        return lambda: assets.correct_cost(acquisition_cost=cost, reason=reason, **common)
+    raise ValueError("unknown action")
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD", "POST"])
+def property_detail(request, asset_id):
+    template = "inventory/property_asset.html"
+    user, access, response = _require(request, template)
+    if response is not None:
+        return response
+    try:
+        uuid.UUID(asset_id)
+        row = (
+            PropertyAsset.objects.select_related(
+                "item",
+                "variant",
+                "home_location",
+                "location",
+                "custodian",
+                "responsible",
+                "parent",
+            )
+            .filter(organization_id=user.organization_id, pk=asset_id)
+            .first()
+        )
+        # An asset whose home location does not grant property reads as not found (IAZ-5).
+        if row is not None and not access.allows("property", row.home_location_id):
+            row = None
+    except ValueError:
+        row = None
+    except (DatabaseError, AuthorizationUnavailable):
+        logger.error("property asset unavailable")
+        return _unavailable(request, template)
+    if row is None:
+        raise Http404
+    error = status = None
+    if request.method == "POST":
+        try:
+            command = _asset_command(request, user, access, row)
+        except CommandRefused as refusal:
+            if refusal.reason_code == "ASSET_NOT_FOUND":
+                error, status = REFUSALS["ASSET_NOT_FOUND"], 409
+            else:
+                error, status = INVALID, 400
+        except ValueError:
+            error, status = INVALID, 400
+        except DatabaseError:
+            logger.error("property asset unavailable")
+            return _unavailable(request, template)
+        else:
+            error, status, _result = _run(request, user, command, REFUSALS)
+            if status == 403:
+                return _forbidden(request)
+            if error is None:
+                return HttpResponseRedirect(
+                    reverse("inventory-property-asset", args=[row.pk]) + "?saved=1"
+                )
+        row.refresh_from_db()
+    try:
+        show_cost = assets.may_view_cost(access, row)
+        may_correct_cost = access.allows("financial_manage", row.home_location_id)
+        events, history = history_page(
+            PropertyAssetEvent.objects.filter(organization_id=user.organization_id, asset=row)
+            .select_related("actor_user")
+            .order_by("-sequence"),
+            history_offset(request),
+        )
+        names = _names(user.organization_id, events, access)
+        locations = _locations(user.organization_id)
+        homes = _homes(access, locations)
+        recipients = list(
+            Recipient.objects.filter(organization_id=user.organization_id, active=True).order_by(
+                "name", "id"
+            )[:CHOICE_LIMIT]
+        )
+        attached = [
+            _label(child)
+            for child in assets.visible_assets(user, access)
+            .filter(parent=row)
+            .order_by("asset_tag", "id")[:PAGE_SIZE]
+        ]
+        parent_visible = row.parent is not None and access.allows(
+            "property", row.parent.home_location_id
+        )
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("property asset unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template)
+    for event in events:
+        event.label = EVENT_LABELS.get(event.event_type, event.event_type)
+        event.values = _recorded(event, names, show_cost)
+    return render(
+        request,
+        template,
+        {
+            "title": row.asset_tag,
+            "asset": _label(row),
+            "closed": row.status in assets.CLOSED_STATUSES,
+            "show_cost": show_cost,
+            "may_correct_cost": may_correct_cost,
+            "parent_visible": parent_visible,
+            "attached": attached,
+            "events": events,
+            **history,
+            "locations": locations,
+            "homes": homes,
+            "recipients": recipients,
+            "statuses": [(key, STATUS_LABELS[key]) for key in assets.SETTABLE_STATUSES],
+            "error": error,
+            "operation_id": str(uuid.uuid4()),
+        },
+        status=status or 200,
+    )

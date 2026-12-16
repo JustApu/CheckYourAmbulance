@@ -23,6 +23,8 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-property",
+        "inventory-property-asset",
         "contact",
         "web-manifest",
         "brand-icon",
@@ -235,6 +237,11 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        # Accountable property (SPEC 10.13 PROP-1 to PROP-3, issue #611) shows only the assets whose
+        # home location grants the target user property, and costs only with financial view; its
+        # changes are POSTs, refused under view-as by the middleware.
+        "inventory-property",
+        "inventory-property-asset",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -366,6 +373,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-property",
+        "inventory-property-asset",
         "inventory-stock",
         "inventory-value",
         "inventory-scan",

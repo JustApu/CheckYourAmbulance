@@ -408,6 +408,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "selection_id": self.agency_a_audit_selection(),
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
+            "asset_id": self.agency_a_asset(),
         }
 
     def agency_a_route_objects(self):
@@ -537,6 +538,29 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             email_key=email_key(email),
         ).pk
 
+    def agency_a_asset(self):
+        """One accountable asset of agency A (#611), for the property asset page route."""
+        from cya.inventory.models import CatalogItem, PropertyAsset, StorageLocation
+
+        item = CatalogItem.objects.create(
+            organization=self.org,
+            internal_id="ISO-AED-1",
+            name="Synthetic isolation monitor",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="INDIVIDUAL",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        )
+        home = StorageLocation.objects.create(organization=self.org, name="Synthetic isolation bay")
+        return PropertyAsset.objects.create(
+            organization=self.org,
+            asset_tag="ISO-ASSET-1",
+            serial_number="ISO-SERIAL-1",
+            item=item,
+            home_location=home,
+        ).pk
+
     def markers_of_a(self):
         """Strings that appear only in agency A's data: its object ids and its names."""
         return {
@@ -551,6 +575,10 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             # #581: the catalog item fixture's name and internal id.
             "Synthetic isolation catalog item",
             "ISO-CAT-1",
+            # #611: the agency-A asset's ids, serial number and item.
+            "ISO-ASSET-1",
+            "ISO-SERIAL-1",
+            "Synthetic isolation monitor",
         } - {""}
 
     # Tests -------------------------------------------------------------------------------------
