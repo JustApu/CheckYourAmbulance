@@ -427,25 +427,15 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
             with self.subTest(sql=sql[:40]):
                 self.execute_refused(sql, [type_id], "append-only")
 
-        # A change whose event is withheld, so its command can be given one by hand.
-        with mock.patch.object(receipt_types, "_write_event"):
-            self.rename(type_id, "Grant in kind")
-        command = CommandReceipt.objects.get(command_type="RECEIPT_TYPE_UPDATE")
+        command = self.withheld_rename(type_id, "Grant in kind")
         row = self.type_row(type_id)
+        self.assertEqual((row.name, row.revision), ("Grant", 1))
+        renamed = {**receipt_types.snapshot(row), "name": "Grant in kind", "revision": 2}
 
-        def insert(event_type="UPDATED", sequence=2, target=type_id, source=command):
-            with transaction.atomic():
-                ReceiptTypeEvent.objects.create(
-                    organization=self.org,
-                    receipt_type_id=target,
-                    command=source,
-                    actor_user=self.admin,
-                    actor_roles_at_time=created.actor_roles_at_time,
-                    sequence=sequence,
-                    event_type=event_type,
-                    snapshot=receipt_types.snapshot(row),
-                    recorded_at=source.recorded_at,
-                )
+        def insert(
+            event_type="UPDATED", sequence=2, target=type_id, source=command, snapshot=renamed
+        ):
+            self.insert_event(event_type, sequence, target, source, snapshot)
 
         for label, kwargs, message in (
             ("wrong event type", {"event_type": "DEACTIVATED"}, "attribution mismatch"),
@@ -456,14 +446,172 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
             ),
             ("another command", {"source": created.command}, "attribution mismatch"),
             ("sequence gap", {"sequence": 3}, "sequence mismatch"),
+            ("CREATED again", {"event_type": "CREATED"}, "attribution mismatch"),
         ):
             with self.subTest(label), self.assertRaisesRegex(DatabaseError, message):
                 insert(**kwargs)
         insert()
-        # One command writes one event: a second passes the trigger and fails the unique key.
+        # The row takes that event's snapshot (as the command would have), and then the same
+        # command cannot write a second event: it passes the trigger and fails the unique key.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE receipt_type SET name='Grant in kind', name_key='grant in kind', "
+                "revision=2 WHERE id=%s",
+                [type_id],
+            )
         with self.assertRaisesRegex(DatabaseError, "receipt_type_evt_command|Duplicate"):
-            insert(sequence=3)
+            insert(sequence=3, snapshot={**renamed, "revision": 3})
         self.assertEqual(ReceiptTypeEvent.objects.filter(receipt_type_id=type_id).count(), 2)
+
+    def withheld_rename(self, receipt_type_id, name):
+        """Run a rename with its event and row write withheld; returns its command receipt."""
+        known = set(CommandReceipt.objects.values_list("pk", flat=True))
+        with (
+            mock.patch.object(receipt_types, "_write_event"),
+            mock.patch.object(ReceiptType, "save"),
+        ):
+            self.rename(receipt_type_id, name)
+        return CommandReceipt.objects.exclude(pk__in=known).get(command_type="RECEIPT_TYPE_UPDATE")
+
+    def insert_event(self, event_type, sequence, target, source, snapshot):
+        with transaction.atomic():
+            ReceiptTypeEvent.objects.create(
+                organization=self.org,
+                receipt_type_id=target,
+                command=source,
+                actor_user=self.admin,
+                actor_roles_at_time=[],
+                sequence=sequence,
+                event_type=event_type,
+                snapshot=snapshot,
+                recorded_at=source.recorded_at,
+            )
+
+    def test_a_type_changes_only_to_its_latest_events_snapshot(self):
+        purchase = self.type_ids["PURCHASE"]
+        raw = (
+            "UPDATE receipt_type SET name='Bought', name_key='bought' WHERE id=%s",
+            "UPDATE receipt_type SET name='PURCHASE' WHERE id=%s",  # a change of case only
+            "UPDATE receipt_type SET name_key='bought' WHERE id=%s",
+            "UPDATE receipt_type SET sort_order=99 WHERE id=%s",
+            "UPDATE receipt_type SET active=0 WHERE id=%s",
+            "UPDATE receipt_type SET revision=revision+1 WHERE id=%s",
+            "UPDATE receipt_type SET sort_order=99, revision=revision+1 WHERE id=%s",
+            "UPDATE receipt_type SET active=0, revision=revision+1 WHERE id=%s",
+        )
+        for sql in raw:
+            with self.subTest(sql=sql[24:70]):
+                self.execute_refused(sql, [purchase], "needs its event")
+        row = self.type_row(purchase)
+        self.assertEqual(
+            (row.name, row.name_key, row.sort_order, row.active, row.revision),
+            ("Purchase", "purchase", 10, True, 1),
+        )
+
+        # The commands still change it, one event each, and the row is its latest snapshot.
+        self.rename(purchase, "Bought", 15)
+        self.set_active(purchase, False)
+        row = self.type_row(purchase)
+        events = list(row.events.order_by("sequence"))
+        self.assertEqual(
+            [(e.sequence, e.event_type, e.snapshot["revision"]) for e in events],
+            [(1, "UPDATED", 2), (2, "DEACTIVATED", 3)],
+        )
+        self.assertEqual(receipt_types.snapshot(row), events[-1].snapshot)
+        # An earlier event cannot be replayed, and the latest one is spent.
+        for sql in (
+            "UPDATE receipt_type SET active=1, revision=2 WHERE id=%s",
+            "UPDATE receipt_type SET active=1, revision=revision+1 WHERE id=%s",
+            "UPDATE receipt_type SET name='Purchase', name_key='purchase', revision=4 WHERE id=%s",
+        ):
+            with self.subTest(sql=sql[24:70]):
+                self.execute_refused(sql, [purchase], "needs its event")
+        self.assertEqual(self.type_row(purchase).revision, 3)
+
+    def test_a_forged_event_binds_the_row_to_its_snapshot(self):
+        type_id = self.create_type("Grant")
+        command = self.withheld_rename(type_id, "Grant in kind")
+        live = receipt_types.snapshot(self.type_row(type_id))
+        renamed = {**live, "name": "Grant in kind", "revision": 2}
+        without_active = {key: value for key, value in renamed.items() if key != "active"}
+        for label, snapshot in (
+            ("the live revision", {**renamed, "revision": 1}),
+            ("a skipped revision", {**renamed, "revision": 3}),
+            ("revision as text", {**renamed, "revision": "2"}),
+            ("an update that deactivates", {**renamed, "active": False}),
+            ("active as a number", {**renamed, "active": 1}),
+            ("name not text", {**renamed, "name": 5}),
+            ("sort order as text", {**renamed, "sort_order": "40"}),
+            ("a missing field", without_active),
+            ("an extra field", {**renamed, "seed_key": None}),
+        ):
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, "snapshot mismatch"):
+                self.insert_event("UPDATED", 2, type_id, command, snapshot)
+        self.insert_event("UPDATED", 2, type_id, command, renamed)
+        # The row may take that snapshot and nothing else: not another name, order or state.
+        for sql in (
+            "UPDATE receipt_type SET name='Grant in cash', name_key='grant in cash', "
+            "revision=2 WHERE id=%s",
+            "UPDATE receipt_type SET name='Grant in kind', name_key='grant in kind', "
+            "sort_order=1, revision=2 WHERE id=%s",
+            "UPDATE receipt_type SET name='Grant in kind', name_key='grant in kind', "
+            "active=0, revision=2 WHERE id=%s",
+            "UPDATE receipt_type SET name='Grant in kind', name_key='grant in kind', "
+            "revision=3 WHERE id=%s",
+            "UPDATE receipt_type SET name='Grant in kind', name_key='grant in kind' WHERE id=%s",
+        ):
+            with self.subTest(sql=sql[24:90]):
+                self.execute_refused(sql, [type_id], "needs its event")
+        self.assertEqual(self.type_row(type_id).name, "Grant")
+
+        # While the row has not taken that event, the type's next event is refused.
+        second = self.withheld_rename(type_id, "Grant in cash")
+        with self.assertRaisesRegex(DatabaseError, "never took"):
+            self.insert_event(
+                "UPDATED", 3, type_id, second, {**live, "name": "Grant in cash", "revision": 2}
+            )
+        self.assertEqual(ReceiptTypeEvent.objects.filter(receipt_type_id=type_id).count(), 2)
+
+    def test_a_created_event_is_the_row_as_inserted(self):
+        with mock.patch.object(receipt_types, "_write_event"):
+            type_id = self.create_type("Grant", sort_order=40)
+        command = CommandReceipt.objects.get(command_type="RECEIPT_TYPE_CREATE")
+        live = receipt_types.snapshot(self.type_row(type_id))
+        self.assertEqual(live, {"name": "Grant", "sort_order": 40, "active": True, "revision": 1})
+        for label, snapshot in (
+            ("another name", {**live, "name": "Gift"}),
+            ("another case", {**live, "name": "GRANT"}),
+            ("another sort order", {**live, "sort_order": 41}),
+            ("inactive", {**live, "active": False}),
+            ("the next revision", {**live, "revision": 2}),
+        ):
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, "snapshot mismatch"):
+                self.insert_event("CREATED", 1, type_id, command, snapshot)
+        self.insert_event("CREATED", 1, type_id, command, live)
+        self.assertEqual(ReceiptTypeEvent.objects.filter(receipt_type_id=type_id).count(), 1)
+
+    def test_a_seeded_types_first_change_is_event_one_at_revision_two(self):
+        donation = self.type_ids["DONATION"]
+        self.assertFalse(ReceiptTypeEvent.objects.filter(receipt_type_id=donation).exists())
+        self.rename(donation, "Gift")
+        [event] = ReceiptTypeEvent.objects.filter(receipt_type_id=donation)
+        self.assertEqual((event.sequence, event.event_type), (1, "UPDATED"))
+        self.assertEqual(
+            event.snapshot, {"name": "Gift", "sort_order": 20, "active": True, "revision": 2}
+        )
+        self.set_active(donation, False)
+        self.set_active(donation, True)
+        row = self.type_row(donation)
+        events = list(row.events.order_by("sequence"))
+        self.assertEqual(
+            [
+                (e.sequence, e.event_type, e.snapshot["revision"], e.snapshot["active"])
+                for e in events
+            ],
+            [(1, "UPDATED", 2, True), (2, "DEACTIVATED", 3, False), (3, "REACTIVATED", 4, True)],
+        )
+        self.assertEqual((row.name, row.seed_key, row.revision), ("Gift", "DONATION", 4))
+        self.assertEqual(receipt_types.snapshot(row), events[-1].snapshot)
 
     def test_a_receipt_names_an_active_type_of_its_own_agency(self):
         _other, foreign = self.foreign_type()

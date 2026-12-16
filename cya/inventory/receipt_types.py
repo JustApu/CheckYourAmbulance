@@ -11,7 +11,10 @@ suppliers) adds, renames, reorders, deactivates and reactivates types. Types are
 and a posted receipt keeps its type. A draft keeps a type deactivated after it was chosen and may
 be posted with it; a new receipt, or a draft whose type changes, takes an active type only
 (cya.inventory.receiving). Every change is an audited command (target ``RECEIPT_TYPE``) that
-appends one ReceiptTypeEvent with the complete record after the change.
+appends one ReceiptTypeEvent with the complete record after the change. Creating inserts the row
+and then its CREATED event; every other change writes its event first and then updates the row,
+because migration ``0025_receipt_type_rules`` lets a row change only to the snapshot of its
+type's latest event, at the next revision.
 """
 
 from django.db import transaction
@@ -231,8 +234,9 @@ def update_receipt_type(*, receipt_type_id, revision, values, **context):
             prior.update(snapshot(row))
             row.name, row.name_key, row.sort_order = name, key, sort_order
             row.revision += 1
-            row.save(update_fields=["name", "name_key", "sort_order", "revision"])
+            # The event comes first: the database lets the row change only to its latest event.
             _write_event(receipt, current, row, "UPDATED")
+            row.save(update_fields=["name", "name_key", "sort_order", "revision"])
             audit.update(snapshot(row))
 
         return _plan(receipt_type_id, apply, audit, prior)
@@ -266,8 +270,8 @@ def set_receipt_type_active(*, receipt_type_id, revision, active, **context):
             prior.update(snapshot(row))
             row.active = active
             row.revision += 1
-            row.save(update_fields=["active", "revision"])
             _write_event(receipt, current, row, "REACTIVATED" if active else "DEACTIVATED")
+            row.save(update_fields=["active", "revision"])
             audit.update(snapshot(row))
 
         return _plan(receipt_type_id, apply, audit, prior)

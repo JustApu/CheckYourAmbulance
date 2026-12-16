@@ -96,6 +96,135 @@ if any(
     raise RuntimeError("a receipt trigger still reads the old receipt_type column")
 
 
+# MOV-1, AUD-1: every change to a type is bound to its event. The update and set-active commands
+# write the event first, its snapshot (name, sort_order, active, revision) describing the row after
+# the change, then update the row; the create command inserts the row (at revision 1) and then its
+# CREATED event. ``cya_receipt_type_evt_bi`` binds the snapshot to the live row, and
+# ``cya_receipt_type_bu`` lets a row change only to the snapshot of its type's latest event, at the
+# next revision. Seeding inserts rows without events; a seeded row's first change is event 1.
+def _snapshot_text(doc, path, value):
+    j = f"json_extract({doc},'{path}')"
+    return f"IFNULL(json_type({j})='STRING' AND BINARY json_unquote({j}) = BINARY {value}, FALSE)"
+
+
+def _snapshot_integer(doc, path, value):
+    j = f"json_extract({doc},'{path}')"
+    return f"IFNULL(json_type({j})='INTEGER' AND {j} = {value}, FALSE)"
+
+
+def _snapshot_boolean(doc, path, value):
+    j = f"json_extract({doc},'{path}')"
+    # JSON true/false come back as the text 'true'/'false'; compared as bytes, as _snapshot_text.
+    return (
+        f"IFNULL(json_type({j})='BOOLEAN'"
+        f" AND BINARY json_unquote({j}) = BINARY IF({value},'true','false'), FALSE)"
+    )
+
+
+def _snapshot_is(doc, *, name, sort_order, active, revision):
+    """SQL that is true when the snapshot ``doc`` holds exactly these four values."""
+    return " AND ".join(
+        [
+            f"IFNULL(json_length({doc}) = 4, FALSE)",
+            _snapshot_text(doc, "$.name", name),
+            _snapshot_integer(doc, "$.sort_order", sort_order),
+            _snapshot_boolean(doc, "$.active", active),
+            _snapshot_integer(doc, "$.revision", revision),
+        ]
+    )
+
+
+TYPE_UPDATE_TRIGGER = rf"""CREATE TRIGGER `cya_receipt_type_bu` BEFORE UPDATE ON `receipt_type`
+FOR EACH ROW BEGIN
+IF NOT (NEW.id <=> OLD.id) OR NOT (NEW.organization_id <=> OLD.organization_id)
+ OR NOT (NEW.seed_key <=> OLD.seed_key)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type identity is fixed'; END IF;
+IF NOT (BINARY NEW.name <=> BINARY OLD.name) OR NOT (BINARY NEW.name_key <=> BINARY OLD.name_key)
+ OR NOT (NEW.sort_order <=> OLD.sort_order) OR NOT (NEW.active <=> OLD.active)
+ OR NOT (NEW.revision <=> OLD.revision) THEN
+ IF NOT (NEW.revision <=> OLD.revision + 1) OR NOT EXISTS (SELECT 1 FROM receipt_type_event e
+  WHERE e.receipt_type_id=NEW.id AND e.organization_id=NEW.organization_id
+  AND e.sequence=(SELECT MAX(m.sequence) FROM receipt_type_event m WHERE m.receipt_type_id=NEW.id)
+  AND {
+    _snapshot_is(
+        "e.snapshot",
+        name="NEW.name",
+        sort_order="NEW.sort_order",
+        active="NEW.active",
+        revision="NEW.revision",
+    )
+})
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type change needs its event'; END IF;
+END IF;
+END"""
+
+# AUD-1: the history is append-only; each event comes from the command that changed its type (the
+# command's response names the type), in sequence, and only a type's first event may be CREATED.
+# A CREATED snapshot equals the live row (inserted just before); any other snapshot is the row at
+# its next revision (updated just after, under cya_receipt_type_bu), keeps what its kind does not
+# change, and follows an event the row already took, so snapshot revisions run without gaps.
+TYPE_EVENT_TRIGGER = rf"""CREATE TRIGGER `cya_receipt_type_evt_bi` BEFORE INSERT ON `receipt_type_event`
+FOR EACH ROW BEGIN
+DECLARE live_revision INT UNSIGNED DEFAULT NULL;
+IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
+ AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
+ AND r.recorded_at=NEW.recorded_at
+ AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.receipt_type_id'))=NEW.receipt_type_id AND (
+  (NEW.event_type='CREATED' AND r.command_type='RECEIPT_TYPE_CREATE') OR
+  (NEW.event_type='UPDATED' AND r.command_type='RECEIPT_TYPE_UPDATE') OR
+  (NEW.event_type IN ('DEACTIVATED','REACTIVATED') AND r.command_type='RECEIPT_TYPE_SET_ACTIVE')))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type event receipt attribution mismatch';
+END IF;
+IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM receipt_type_event e
+ WHERE e.receipt_type_id=NEW.receipt_type_id)
+ OR (NEW.event_type = 'CREATED' AND NEW.sequence <> 1)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type event sequence mismatch'; END IF;
+SELECT t.revision INTO live_revision FROM receipt_type t
+ WHERE t.id=NEW.receipt_type_id AND t.organization_id=NEW.organization_id;
+IF EXISTS (SELECT 1 FROM receipt_type_event e
+ WHERE e.receipt_type_id=NEW.receipt_type_id AND e.sequence=NEW.sequence-1
+ AND NOT {_snapshot_integer("e.snapshot", "$.revision", "live_revision")})
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type has an event it never took';
+END IF;
+IF NOT EXISTS (SELECT 1 FROM receipt_type t
+ WHERE t.id=NEW.receipt_type_id AND t.organization_id=NEW.organization_id AND (CASE NEW.event_type
+ WHEN 'CREATED' THEN {
+    _snapshot_is(
+        "NEW.snapshot",
+        name="t.name",
+        sort_order="t.sort_order",
+        active="t.active",
+        revision="t.revision",
+    )
+}
+ WHEN 'UPDATED' THEN IFNULL(json_length(NEW.snapshot) = 4, FALSE)
+  AND IFNULL(json_type(json_extract(NEW.snapshot,'$.name'))='STRING', FALSE)
+  AND IFNULL(json_type(json_extract(NEW.snapshot,'$.sort_order'))='INTEGER', FALSE)
+  AND {_snapshot_boolean("NEW.snapshot", "$.active", "t.active")}
+  AND {_snapshot_integer("NEW.snapshot", "$.revision", "t.revision + 1")}
+ WHEN 'DEACTIVATED' THEN t.active AND {
+    _snapshot_is(
+        "NEW.snapshot",
+        name="t.name",
+        sort_order="t.sort_order",
+        active="FALSE",
+        revision="t.revision + 1",
+    )
+}
+ WHEN 'REACTIVATED' THEN NOT t.active AND {
+    _snapshot_is(
+        "NEW.snapshot",
+        name="t.name",
+        sort_order="t.sort_order",
+        active="TRUE",
+        revision="t.revision + 1",
+    )
+}
+ ELSE FALSE END))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type event snapshot mismatch'; END IF;
+END"""
+
+
 SQL = [
     f"ALTER TABLE `receipt_type` ADD CONSTRAINT `cya_receipt_type_uuid` CHECK "
     f"(cast(`id` as char charset binary) {UUID})",
@@ -133,33 +262,14 @@ SQL = [
     _tenant_fk(
         "inventory_receipt", "receipt_type_id", "receipt_type", "cya_inv_receipt_type_org_fk"
     ),
-    # Types are deactivated, never deleted, and a seeded row stays the seeded row.
+    # Types are deactivated, never deleted, a seeded row stays the seeded row, and every other
+    # change is bound to the type's latest event.
     (
         "CREATE TRIGGER `cya_receipt_type_bd` BEFORE DELETE ON `receipt_type` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt types are never deleted'"
     ),
-    r"""CREATE TRIGGER `cya_receipt_type_bu` BEFORE UPDATE ON `receipt_type`
-FOR EACH ROW BEGIN
-IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.seed_key <=> OLD.seed_key)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type identity is fixed'; END IF;
-END""",
-    # AUD-1: the history is append-only; each event comes from the command that changed its
-    # type (the command's response names the type), in sequence.
-    r"""CREATE TRIGGER `cya_receipt_type_evt_bi` BEFORE INSERT ON `receipt_type_event`
-FOR EACH ROW BEGIN
-IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
- AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
- AND r.recorded_at=NEW.recorded_at
- AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.receipt_type_id'))=NEW.receipt_type_id AND (
-  (NEW.event_type='CREATED' AND r.command_type='RECEIPT_TYPE_CREATE') OR
-  (NEW.event_type='UPDATED' AND r.command_type='RECEIPT_TYPE_UPDATE') OR
-  (NEW.event_type IN ('DEACTIVATED','REACTIVATED') AND r.command_type='RECEIPT_TYPE_SET_ACTIVE')))
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type event receipt attribution mismatch';
-END IF;
-IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM receipt_type_event e
- WHERE e.receipt_type_id=NEW.receipt_type_id)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type event sequence mismatch'; END IF;
-END""",
+    TYPE_UPDATE_TRIGGER,
+    TYPE_EVENT_TRIGGER,
     (
         "CREATE TRIGGER `cya_receipt_type_evt_update` BEFORE UPDATE ON `receipt_type_event` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
