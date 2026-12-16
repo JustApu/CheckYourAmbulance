@@ -1,0 +1,707 @@
+"""Spot counts and count sessions (SPEC 10.10 CNT-1 to CNT-3, STO-2, IAZ-5; issue #598).
+
+Expected quantities and count differences (CNT-4) are issue #599; nothing here computes them.
+"""
+
+import importlib
+from unittest import mock
+from uuid import uuid4
+
+from django.db import DatabaseError, connection, transaction
+from django.http import Http404
+from django.test import RequestFactory
+
+from cya.accounts.fields import new_id
+from cya.accounts.models import Organization
+from cya.core.audit_commands import CommandDenied
+from cya.core.audit_repository import append_receipt
+from cya.core.models import AuditEvent, CommandReceipt
+from cya.inventory import counts
+from cya.inventory.commands import create_location, retire_location
+from cya.inventory.count_views import count_detail, count_list, count_new, spot_new
+from cya.inventory.models import (
+    CatalogItem,
+    InventoryCount,
+    InventoryCountEvent,
+    InventoryCountGroup,
+    InventoryCountLine,
+    LedgerTransaction,
+    StockBalance,
+)
+from cya.inventory.tests.test_allocation import AllocationCase
+from cya.inventory.tests.test_ledger import LATER
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+BLIND = 4817293  # a quantity on hand no count page may show
+
+
+class CountCase(AllocationCase):
+    def stock(self, quantity, location_id=None, **extra):
+        self.post("RECEIPT", [self.line(location_id or self.shelf, quantity, **extra)])
+        return self.group(location_id=location_id, lot=extra.get("lot", "L1"))
+
+    def open(self, actor=None, **scope):
+        scope.setdefault("location_id", self.shelf)
+        return self.invoke(counts.open_count, actor, scope=scope).body
+
+    def record(self, count_id, lines, actor=None):
+        return self.invoke(counts.record_lines, actor, count_id=count_id, lines=lines).body
+
+    def finish(self, count_id, actor=None):
+        row = InventoryCount.objects.get(pk=count_id)
+        return self.invoke(
+            counts.finish_count, actor, count_id=count_id, revision=row.revision
+        ).body
+
+    def worklist(self, count_id):
+        return list(InventoryCountGroup.objects.filter(count_id=count_id).order_by("group_number"))
+
+    def lines_of(self, count_id):
+        return list(InventoryCountLine.objects.filter(count_id=count_id).order_by("line_number"))
+
+    def identity(self, quantity, location_id=None, lot="L1", expiry=LATER, **extra):
+        return {
+            "location_id": location_id or self.shelf,
+            "item_id": self.item_id,
+            "lot": lot,
+            "expiry": expiry,
+            "quantity": quantity,
+            **extra,
+        }
+
+    def assertRefused(self, sql, params):
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(sql, params)
+
+
+class OpeningTests(CountCase):
+    def test_opening_captures_a_blind_worklist_of_the_groups_in_scope(self):
+        bin_id = self.invoke(
+            create_location, name="Synthetic shelf bin", parent_id=self.shelf
+        ).body["location_id"]
+        first = self.stock(5)
+        second = self.stock(2, lot="L2")
+        below = self.stock(3, bin_id)
+        self.stock(4, self.cabinet)
+        self.post("WITHDRAWAL", [self.line(self.shelf, 2, lot="L2")])
+        body = self.open(title="Synthetic quarterly count")
+        groups = self.worklist(body["count_id"])
+        # The emptied group is not listed; the bin beneath the shelf is; the cabinet is not.
+        self.assertEqual({group.balance_id for group in groups}, {first.pk, below.pk})
+        self.assertNotIn(second.pk, {group.balance_id for group in groups})
+        self.assertEqual(body["group_count"], 2)
+        self.assertEqual([group.group_number for group in groups], [1, 2])
+        # No quantity is stored with the worklist (CNT-1, blind).
+        fields = {field.name for field in InventoryCountGroup._meta.get_fields()}
+        self.assertFalse({"quantity", "expected_quantity", "counted_quantity"} & fields)
+        row = InventoryCount.objects.get(pk=body["count_id"])
+        self.assertEqual((row.kind, row.status, row.revision), ("SESSION", "OPEN", 1))
+        (event,) = InventoryCountEvent.objects.filter(count=row)
+        self.assertEqual((event.event_type, event.sequence), ("OPENED", 1))
+        self.assertEqual(len(event.snapshot["groups"]), 2)
+        self.assertEqual(event.snapshot["lines"], [])
+        self.assertNotIn(str(BLIND), str(event.snapshot))
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="INVENTORY_COUNT", target_id=body["count_id"]
+            ).exists()
+        )
+
+    def test_the_scope_narrows_to_one_category_or_one_item(self):
+        self.stock(5)
+        masks = self.create_item(internal_id="MSK-1", name="Synthetic mask", category="Airway")
+        self.post("RECEIPT", [self.line(self.shelf, 3, item_id=masks)])
+        by_category = self.open(category="Airway")["count_id"]
+        self.assertEqual({str(group.item_id) for group in self.worklist(by_category)}, {str(masks)})
+        self.assertEqual(self.open(category="airway")["group_count"], 0)
+        by_item = self.open(item_id=self.item_id)["count_id"]
+        self.assertEqual(
+            {str(group.item_id) for group in self.worklist(by_item)}, {str(self.item_id)}
+        )
+        for scope, reason in (
+            ({"location_id": self.shelf, "category": "Airway", "item_id": masks}, "INVALID_SCOPE"),
+            ({"location_id": self.shelf, "variant_id": str(uuid4())}, "INVALID_SCOPE"),
+            ({"category": "Airway"}, "LOCATION_REQUIRED"),
+            ({"location_id": self.shelf, "bogus": 1}, "INVALID_COUNT"),
+            ({"location_id": self.shelf, "title": "x" * 201}, "INVALID_TITLE"),
+            ({"location_id": str(uuid4())}, "LOCATION_NOT_FOUND"),
+            ({"location_id": self.shelf, "item_id": str(uuid4())}, "CATALOG_ITEM_NOT_FOUND"),
+        ):
+            with self.subTest(scope=scope):
+                self.assertEqual(self.refusal(counts.open_count, scope=scope), reason)
+
+    def test_opening_needs_manage_stock_at_the_scope_location(self):
+        self.stock(5)
+        with self.assertRaises(CommandDenied):
+            self.open(self.supervisor)
+        self.allow("view_stock", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.open(self.supervisor)
+        self.allow("manage_stock", self.shelf)
+        body = self.open(self.supervisor)
+        self.assertEqual(body["group_count"], 1)
+
+    def test_another_agencys_location_item_and_count_are_not_found(self):
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        foreign = CatalogItem.objects.create(
+            organization=other,
+            internal_id="GLV-1",
+            name="Other glove",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="CONSUMABLE",
+            lot_policy="OPTIONAL",
+            expiry_policy="OPTIONAL",
+        )
+        self.assertEqual(
+            self.refusal(
+                counts.open_count, scope={"location_id": self.shelf, "item_id": str(foreign.pk)}
+            ),
+            "CATALOG_ITEM_NOT_FOUND",
+        )
+        self.assertEqual(
+            self.refusal(counts.spot_count, line=self.identity(1, item_id=str(foreign.pk))),
+            "CATALOG_ITEM_NOT_FOUND",
+        )
+        self.assertEqual(
+            self.refusal(counts.record_lines, count_id=str(uuid4()), lines=[self.identity(1)]),
+            "COUNT_NOT_FOUND",
+        )
+        self.assertFalse(InventoryCount.objects.exists())
+
+
+class RecordingTests(CountCase):
+    def setUp(self):
+        super().setUp()
+        self.first = self.stock(5)
+        self.second = self.stock(2, lot="L2")
+        self.count_id = self.open()["count_id"]
+        self.groups = self.worklist(self.count_id)
+
+    def test_counts_not_found_and_unexpected_stock_are_recorded_as_lines(self):
+        first, second = self.groups
+        body = self.record(
+            self.count_id,
+            [
+                {"group_id": str(first.pk), "quantity": 4},
+                {"group_id": str(second.pk), "not_found": True},
+                self.identity(7, lot="FOUND"),
+            ],
+        )
+        lines = self.lines_of(self.count_id)
+        self.assertEqual([str(line.pk) for line in lines], body["line_ids"])
+        self.assertEqual(
+            [(line.finding, line.counted_quantity, line.group_id) for line in lines],
+            [("COUNTED", 4, first.pk), ("NOT_FOUND", 0, second.pk), ("UNEXPECTED", 7, None)],
+        )
+        self.assertEqual(lines[0].balance_id, first.pk)
+        self.assertIsNone(lines[2].balance_id)
+        self.assertEqual({line.counter_id for line in lines}, {self.admin.pk})
+        # UNEXPECTED stock is a line and never joins the worklist.
+        self.assertEqual(self.worklist(self.count_id), self.groups)
+        events = list(
+            InventoryCountEvent.objects.filter(count_id=self.count_id).order_by("sequence")
+        )
+        self.assertEqual([event.event_type for event in events], ["OPENED", "LINES_RECORDED"])
+        self.assertEqual(len(events[1].snapshot["lines"]), 3)
+        self.assertEqual(events[1].snapshot["groups"], [])
+
+    def test_a_worklist_group_named_by_its_identity_is_counted_against_it(self):
+        self.record(self.count_id, [self.identity(5)])
+        (line,) = self.lines_of(self.count_id)
+        self.assertEqual((line.finding, line.group_id), ("COUNTED", self.groups[0].pk))
+
+    def test_invalid_lines_are_refused(self):
+        first = self.groups[0]
+        for lines, reason in (
+            ([], "NO_LINES"),
+            ([{"group_id": str(first.pk), "not_found": True, "quantity": 3}], "NOT_FOUND_QUANTITY"),
+            ([{"group_id": str(first.pk), "quantity": -1}], "INVALID_QUANTITY"),
+            ([{"group_id": str(first.pk), "quantity": True}], "INVALID_QUANTITY"),
+            ([{"group_id": str(first.pk)}], "INVALID_QUANTITY"),
+            ([{**self.identity(1), "not_found": True, "quantity": None}], "INVALID_LINE"),
+            ([{"group_id": str(first.pk), "quantity": 1, "lot": "L1"}], "INVALID_LINE"),
+            ([{"group_id": str(uuid4()), "quantity": 1}], "COUNT_GROUP_NOT_FOUND"),
+            ([self.identity(1, location_id=self.cabinet)], "OUT_OF_SCOPE_LOCATION"),
+            ([{"group_id": str(first.pk), "quantity": 1}] * 101, "INVALID_LINES"),
+        ):
+            with self.subTest(lines=lines[:1], reason=reason):
+                self.assertEqual(
+                    self.refusal(counts.record_lines, count_id=self.count_id, lines=lines), reason
+                )
+        self.assertFalse(InventoryCountLine.objects.exists())
+
+    def test_a_correction_replaces_a_line_once_and_lines_are_never_edited(self):
+        first = self.groups[0]
+        (original,) = self.record(self.count_id, [{"group_id": str(first.pk), "quantity": 4}])[
+            "line_ids"
+        ]
+        # A recount of a counted group must name the line it replaces.
+        self.assertEqual(
+            self.refusal(
+                counts.record_lines,
+                count_id=self.count_id,
+                lines=[{"group_id": str(first.pk), "quantity": 5}],
+            ),
+            "DUPLICATE_COUNT_LINE",
+        )
+        (correction,) = self.record(
+            self.count_id,
+            [{"group_id": str(first.pk), "quantity": 5, "replaces_line_id": original}],
+        )["line_ids"]
+        self.assertEqual(
+            self.refusal(
+                counts.record_lines,
+                count_id=self.count_id,
+                lines=[{"group_id": str(first.pk), "quantity": 6, "replaces_line_id": original}],
+            ),
+            "LINE_ALREADY_REPLACED",
+        )
+        self.assertEqual(
+            self.refusal(
+                counts.record_lines,
+                count_id=self.count_id,
+                lines=[
+                    {"group_id": str(first.pk), "quantity": 6, "replaces_line_id": str(uuid4())}
+                ],
+            ),
+            "LINE_NOT_FOUND",
+        )
+        lines = self.lines_of(self.count_id)
+        self.assertEqual([line.counted_quantity for line in lines], [4, 5])
+        self.assertEqual(str(lines[1].replaces_id), original)
+        self.assertEqual([str(line.pk) for line in counts.current_lines(lines)], [correction])
+
+    def test_two_people_count_the_same_session_without_a_revision(self):
+        self.allow("manage_stock", self.shelf)
+        first, second = self.groups
+        self.record(self.count_id, [{"group_id": str(first.pk), "quantity": 5}])
+        self.record(
+            self.count_id, [{"group_id": str(second.pk), "quantity": 2}], actor=self.supervisor
+        )
+        lines = self.lines_of(self.count_id)
+        self.assertEqual([line.counter_id for line in lines], [self.admin.pk, self.supervisor.pk])
+        self.assertEqual(InventoryCount.objects.get(pk=self.count_id).revision, 1)
+
+    def test_recording_needs_manage_stock_at_each_line_location(self):
+        self.allow("view_stock", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.record(
+                self.count_id,
+                [{"group_id": str(self.groups[0].pk), "quantity": 5}],
+                actor=self.supervisor,
+            )
+        self.assertFalse(InventoryCountLine.objects.exists())
+
+    def test_stock_keeps_moving_and_the_worklist_stays_as_opened(self):
+        before = [(group.pk, group.balance_id) for group in self.groups]
+        transactions = LedgerTransaction.objects.count()
+        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        self.post("RECEIPT", [self.line(self.shelf, 1, lot="LATE")])
+        self.post("WITHDRAWAL", [self.line(self.shelf, 2, lot="L2")])
+        self.assertEqual(LedgerTransaction.objects.count(), transactions + 3)
+        self.assertEqual(
+            [(group.pk, group.balance_id) for group in self.worklist(self.count_id)], before
+        )
+        # A group that arrived after opening is UNEXPECTED; one emptied is still on the sheet.
+        self.record(
+            self.count_id,
+            [
+                {"group_id": str(self.groups[0].pk), "quantity": 15},
+                {"group_id": str(self.groups[1].pk), "not_found": True},
+                self.identity(1, lot="LATE"),
+            ],
+        )
+        self.assertEqual(
+            [line.finding for line in self.lines_of(self.count_id)],
+            ["COUNTED", "NOT_FOUND", "UNEXPECTED"],
+        )
+        quantities = dict(StockBalance.objects.values_list("pk", "quantity"))
+        self.finish(self.count_id)
+        # Counting and finishing post nothing and move no balance (CNT-3).
+        self.assertEqual(LedgerTransaction.objects.count(), transactions + 3)
+        self.assertEqual(dict(StockBalance.objects.values_list("pk", "quantity")), quantities)
+        self.assertEqual(self.balance(self.shelf), 15)
+
+
+class ClosingTests(CountCase):
+    def setUp(self):
+        super().setUp()
+        self.first = self.stock(5)
+        self.count_id = self.open()["count_id"]
+
+    def test_finishing_needs_a_line_and_the_current_revision(self):
+        self.assertEqual(
+            self.refusal(counts.finish_count, count_id=self.count_id, revision=1),
+            "COUNT_HAS_NO_LINES",
+        )
+        self.record(self.count_id, [self.identity(5)])
+        self.assertEqual(
+            self.refusal(counts.finish_count, count_id=self.count_id, revision=2),
+            "STALE_REVISION",
+        )
+        self.finish(self.count_id)
+        row = InventoryCount.objects.get(pk=self.count_id)
+        self.assertEqual(
+            (row.status, row.revision, row.finished_by_id), ("FINISHED", 2, self.admin.pk)
+        )
+        for command, kwargs in (
+            (counts.record_lines, {"lines": [self.identity(1, lot="X")]}),
+            (counts.finish_count, {"revision": 2}),
+            (counts.cancel_count, {"revision": 2, "reason": "Too late"}),
+        ):
+            with self.subTest(command=command.__name__):
+                self.assertEqual(
+                    self.refusal(command, count_id=self.count_id, **kwargs), "COUNT_NOT_OPEN"
+                )
+
+    def test_cancelling_needs_a_reason_and_keeps_the_lines(self):
+        self.record(self.count_id, [self.identity(5)])
+        self.assertEqual(
+            self.refusal(counts.cancel_count, count_id=self.count_id, revision=1, reason=""),
+            "CANCEL_REASON_REQUIRED",
+        )
+        self.invoke(
+            counts.cancel_count, count_id=self.count_id, revision=1, reason="Synthetic recount"
+        )
+        row = InventoryCount.objects.get(pk=self.count_id)
+        self.assertEqual((row.status, row.cancel_reason), ("CANCELLED", "Synthetic recount"))
+        self.assertEqual(len(self.lines_of(self.count_id)), 1)
+        self.assertEqual(
+            list(
+                InventoryCountEvent.objects.filter(count=row)
+                .order_by("sequence")
+                .values_list("event_type", flat=True)
+            ),
+            ["OPENED", "LINES_RECORDED", "CANCELLED"],
+        )
+
+    def test_finishing_and_cancelling_need_manage_stock_at_the_scope(self):
+        self.record(self.count_id, [self.identity(5)])
+        self.allow("view_stock", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.invoke(counts.finish_count, self.supervisor, count_id=self.count_id, revision=1)
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                counts.cancel_count,
+                self.supervisor,
+                count_id=self.count_id,
+                revision=1,
+                reason="No",
+            )
+
+    def test_a_location_with_open_count_work_is_not_retired(self):
+        empty = self.location("Synthetic empty bay")
+        bay_count = self.open(location_id=empty)["count_id"]
+        self.assertEqual(
+            self.refusal(retire_location, location_id=empty), "LOCATION_HAS_OPEN_COUNT"
+        )
+        self.invoke(counts.cancel_count, count_id=bay_count, revision=1, reason="Synthetic")
+        self.invoke(retire_location, location_id=empty)
+
+
+class SpotCountTests(CountCase):
+    def test_a_spot_count_is_one_finished_line_and_moves_nothing(self):
+        group = self.stock(5)
+        transactions = LedgerTransaction.objects.count()
+        body = self.invoke(counts.spot_count, line=self.identity(3, note="Shelf check")).body
+        row = InventoryCount.objects.get(pk=body["count_id"])
+        self.assertEqual(
+            (row.kind, row.status, row.finished_by_id), ("SPOT", "FINISHED", self.admin.pk)
+        )
+        (line,) = self.lines_of(row.pk)
+        self.assertEqual(str(line.pk), body["line_id"])
+        self.assertEqual(
+            (line.finding, line.balance_id, line.counted_quantity), ("COUNTED", group.pk, 3)
+        )
+        (event,) = InventoryCountEvent.objects.filter(count=row)
+        self.assertEqual((event.event_type, event.sequence), ("FINISHED", 1))
+        self.assertFalse(InventoryCountGroup.objects.filter(count=row).exists())
+        self.assertEqual(self.balance(self.shelf), 5)
+        self.assertEqual(LedgerTransaction.objects.count(), transactions)
+
+    def test_a_spot_count_of_unknown_stock_is_unexpected(self):
+        body = self.invoke(counts.spot_count, line=self.identity(2, lot="NEW")).body
+        (line,) = self.lines_of(body["count_id"])
+        self.assertEqual((line.finding, line.balance_id), ("UNEXPECTED", None))
+
+    def test_a_spot_count_needs_manage_stock_and_a_valid_line(self):
+        with self.assertRaises(CommandDenied):
+            self.invoke(counts.spot_count, self.supervisor, line=self.identity(1))
+        for line, reason in (
+            (self.identity(None), "INVALID_QUANTITY"),
+            ({**self.identity(1), "group_id": str(uuid4())}, "INVALID_LINE"),
+            ({"item_id": self.item_id, "quantity": 1}, "INVALID_LINE"),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.refusal(counts.spot_count, line=line), reason)
+        self.assertFalse(InventoryCount.objects.exists())
+
+
+class CountDatabaseTests(CountCase):
+    def setUp(self):
+        super().setUp()
+        self.stock(5)
+        self.stock(2, lot="L2")
+        self.count_id = self.open()["count_id"]
+        self.groups = self.worklist(self.count_id)
+        self.record(self.count_id, [{"group_id": str(self.groups[0].pk), "quantity": 5}])
+
+    def test_the_worklist_is_inserted_only_by_its_open_command_and_never_changed(self):
+        group = self.groups[0]
+        # A direct insert has no in-flight open command.
+        copy = InventoryCountGroup(
+            id=new_id(),
+            organization=self.org,
+            count_id=self.count_id,
+            group_number=3,
+            balance_id=group.balance_id,
+            location_id=group.location_id,
+            item_id=group.item_id,
+            lot=group.lot,
+            expiry=group.expiry,
+        )
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            copy.save(force_insert=True)
+        for sql in (
+            "UPDATE inventory_count_group SET lot='X' WHERE id=%s",
+            "UPDATE inventory_count_group SET group_number=9 WHERE id=%s",
+            "DELETE FROM inventory_count_group WHERE id=%s",
+        ):
+            with self.subTest(sql=sql):
+                self.assertRefused(sql, [group.pk])
+        self.assertEqual(self.worklist(self.count_id), self.groups)
+
+    def test_lines_events_and_the_header_change_only_through_their_commands(self):
+        (line,) = self.lines_of(self.count_id)
+        event = InventoryCountEvent.objects.filter(count_id=self.count_id).first()
+        for sql, params in (
+            ("UPDATE inventory_count_line SET counted_quantity=9 WHERE id=%s", [line.pk]),
+            ("DELETE FROM inventory_count_line WHERE id=%s", [line.pk]),
+            ("UPDATE inventory_count_event SET sequence=9 WHERE id=%s", [event.pk]),
+            ("DELETE FROM inventory_count_event WHERE id=%s", [event.pk]),
+            (
+                "UPDATE inventory_count SET status='FINISHED', revision=revision+1 WHERE id=%s",
+                [self.count_id],
+            ),
+            ("UPDATE inventory_count SET title='x' WHERE id=%s", [self.count_id]),
+            ("DELETE FROM inventory_count WHERE id=%s", [self.count_id]),
+        ):
+            with self.subTest(sql=sql):
+                self.assertRefused(sql, params)
+        row = InventoryCount.objects.get(pk=self.count_id)
+        self.assertEqual((row.status, row.revision, row.title), ("OPEN", 1, ""))
+
+    def test_a_line_or_count_without_its_command_is_refused(self):
+        (line,) = self.lines_of(self.count_id)
+        line.pk = new_id()
+        line.line_number = 2
+        line.replaces = None
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            line.save(force_insert=True)
+        row = InventoryCount.objects.get(pk=self.count_id)
+        row.pk = new_id()
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            row.save(force_insert=True)
+        self.assertEqual(InventoryCount.objects.count(), 1)
+
+    def test_events_are_bound_to_their_command_and_the_live_count(self):
+        # A finish receipt naming the count, but the count was never finished: the event's
+        # header would not match the live row.
+        receipt = append_receipt(
+            organization=self.org,
+            operation_id=new_id(),
+            actor_user=self.admin,
+            command_type="INVENTORY_COUNT_FINISH",
+            request_digest="0" * 64,
+            response_status=200,
+            response_body={"count_id": self.count_id},
+            correlation_id=new_id(),
+        )
+        event = InventoryCountEvent.objects.get(count_id=self.count_id, sequence=2)
+        forged = InventoryCountEvent(
+            id=new_id(),
+            organization=self.org,
+            count_id=self.count_id,
+            command=receipt,
+            actor_user=self.admin,
+            actor_roles_at_time=event.actor_roles_at_time,
+            actor_custom_roles_at_time=event.actor_custom_roles_at_time,
+            sequence=3,
+            event_type="FINISHED",
+            snapshot={**event.snapshot, "lines": []},
+            recorded_at=receipt.recorded_at,
+        )
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            forged.save(force_insert=True)
+        # A recording event under the wrong command type is refused too.
+        forged.event_type = "LINES_RECORDED"
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            forged.save(force_insert=True)
+        self.assertEqual(InventoryCountEvent.objects.filter(count_id=self.count_id).count(), 2)
+
+
+class CountReverseGuardTests(CountCase):
+    def test_the_rules_migration_refuses_to_reverse_while_count_history_exists(self):
+        rules = importlib.import_module("cya.inventory.migrations.0034_count_rules")
+        from django.apps import apps as live_apps
+
+        editor = mock.Mock(connection=connection)
+        rules.refuse_reverse_with_count_rows(live_apps, editor)
+        self.open()
+        with self.assertRaises(RuntimeError):
+            rules.refuse_reverse_with_count_rows(live_apps, editor)
+        self.assertTrue(CommandReceipt.objects.filter(command_type="INVENTORY_COUNT_OPEN").exists())
+
+
+class CountPageTests(CountCase):
+    def call(self, view, user, method="get", data=None, **kwargs):
+        factory = RequestFactory()
+        path = "/inventory/counts/"
+        if method == "post":
+            request = factory.post(path, {"operation_id": str(uuid4()), **(data or {})})
+        else:
+            request = factory.get(path, data or {})
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return view(request, **kwargs)
+
+    def test_the_list_and_a_count_show_only_what_the_user_may_see(self):
+        response = self.call(count_list, self.supervisor)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="VIEW_INVENTORY_COUNTS", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+        self.assertEqual(self.call(count_new, self.supervisor).status_code, 403)
+        self.assertEqual(self.call(spot_new, self.supervisor).status_code, 403)
+        self.stock(5)
+        count_id = self.open(title="Synthetic visible count")["count_id"]
+        # IAZ-5: without view stock at the scope, the count is absent.
+        with self.assertRaises(Http404):
+            self.call(count_detail, self.supervisor, count_id=count_id)
+        with self.assertRaises(Http404):
+            self.call(count_detail, self.admin, count_id="not-an-id")
+        self.allow("view_stock", self.shelf)
+        listed = self.call(count_list, self.supervisor)
+        self.assertContains(listed, f"/inventory/counts/{count_id}/")
+        page = self.call(count_detail, self.supervisor, count_id=count_id)
+        self.assertContains(page, "Synthetic visible count")
+        # View stock alone gives no entry fields.
+        self.assertNotContains(page, "-quantity")
+        self.assertNotContains(page, "extra_count")
+
+    def test_the_count_sheet_is_blind(self):
+        self.stock(BLIND)
+        count_id = self.open()["count_id"]
+        page = self.call(count_detail, self.admin, count_id=count_id)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Synthetic exam glove")
+        self.assertNotContains(page, str(BLIND))
+        self.assertNotContains(page, f"{BLIND:,}")
+
+    def test_a_session_is_opened_counted_and_finished_from_the_pages(self):
+        self.stock(5)
+        self.assertEqual(self.call(count_new, self.admin).status_code, 200)
+        created = self.call(
+            count_new,
+            self.admin,
+            "post",
+            {"action": "open", "location_id": self.shelf, "scope": "all", "title": "Synthetic"},
+        )
+        self.assertEqual(created.status_code, 302)
+        row = InventoryCount.objects.get()
+        (group,) = self.worklist(row.pk)
+        recorded = self.call(
+            count_detail,
+            self.admin,
+            "post",
+            {
+                "action": "record",
+                f"group-{group.pk}-quantity": "4",
+                "extra_count": "1",
+                "extra-0-target": self.item_id,
+                "extra-0-location": self.shelf,
+                "extra-0-lot": "EXTRA",
+                "extra-0-expiry": LATER,
+                "extra-0-quantity": "2",
+            },
+            count_id=str(row.pk),
+        )
+        self.assertEqual(recorded.status_code, 302)
+        self.assertEqual(
+            [(line.finding, line.counted_quantity) for line in self.lines_of(row.pk)],
+            [("COUNTED", 4), ("UNEXPECTED", 2)],
+        )
+        first = self.lines_of(row.pk)[0]
+        corrected = self.call(
+            count_detail,
+            self.admin,
+            "post",
+            {
+                "action": "record",
+                f"group-{group.pk}-quantity": "5",
+                f"group-{group.pk}-replaces": str(first.pk),
+                "extra_count": "0",
+            },
+            count_id=str(row.pk),
+        )
+        self.assertEqual(corrected.status_code, 302)
+        self.assertEqual(self.lines_of(row.pk)[2].replaces_id, first.pk)
+        finished = self.call(
+            count_detail,
+            self.admin,
+            "post",
+            {"action": "finish", "revision": "1"},
+            count_id=str(row.pk),
+        )
+        self.assertEqual(finished.status_code, 302)
+        self.assertEqual(InventoryCount.objects.get(pk=row.pk).status, "FINISHED")
+        self.assertEqual(self.balance(self.shelf), 5)
+
+    def test_an_unknown_action_or_malformed_entry_changes_nothing(self):
+        self.stock(5)
+        count_id = self.open()["count_id"]
+        (group,) = self.worklist(count_id)
+        for data in (
+            {"action": "bogus"},
+            {"action": "record", f"group-{group.pk}-quantity": "four"},
+            {"action": "record", f"group-{group.pk}-quantity": "-1"},
+            {"action": "record", "extra_count": "many"},
+            {"action": "finish", "revision": "x"},
+        ):
+            with self.subTest(data=data):
+                response = self.call(count_detail, self.admin, "post", data, count_id=count_id)
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryCountLine.objects.exists())
+        refused = self.call(
+            count_detail,
+            self.admin,
+            "post",
+            {"action": "cancel", "revision": "1"},
+            count_id=count_id,
+        )
+        self.assertEqual(refused.status_code, 409)
+        self.assertContains(refused, "Give a reason", status_code=409)
+
+    def test_a_spot_count_is_recorded_from_its_page(self):
+        self.stock(5)
+        response = self.call(
+            spot_new,
+            self.admin,
+            "post",
+            {
+                "action": "record",
+                "location_id": self.shelf,
+                "target": self.item_id,
+                "lot": "L1",
+                "expiry": LATER,
+                "quantity": "5",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        row = InventoryCount.objects.get()
+        self.assertEqual((row.kind, row.status), ("SPOT", "FINISHED"))
+        page = self.call(count_detail, self.admin, count_id=str(row.pk))
+        self.assertContains(page, "Counted")

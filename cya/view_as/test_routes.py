@@ -757,6 +757,18 @@ class ReadableRouteViewAsTests(ScopeCase):
             opened_at=timezone.now(),
         )
 
+        # An open count session (#598) for the count page; a view_stock grant at the root covers
+        # its scope location.
+        from cya.testing.counts import record_session
+
+        count = record_session(
+            organization=self.org,
+            user=crew,
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as count room"
+            ),
+        )
+
         # Accountable property (#611): one asset at a storage location.
         asset = record_asset(
             organization=self.org,
@@ -780,6 +792,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         return {
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
+            "count_id": str(count.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

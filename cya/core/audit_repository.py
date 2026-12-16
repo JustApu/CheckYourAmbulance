@@ -252,6 +252,10 @@ def append_audit(
             from cya.inventory.models import PropertyAsset
 
             targets["PROPERTY_ASSET"] = PropertyAsset
+        if target_type == "INVENTORY_COUNT":
+            from cya.inventory.models import InventoryCount
+
+            targets["INVENTORY_COUNT"] = InventoryCount
         if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
             # Import these models only for their target types so core's audit writer stays
             # independent of the deficiencies app for all existing audit events.

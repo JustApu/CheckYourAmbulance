@@ -411,6 +411,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "asset_id": self.agency_a_asset(),
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
+            "count_id": self.agency_a_count(),
         }
 
     def agency_a_route_objects(self):
@@ -522,6 +523,21 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         for route, name, parameters in routes():
             if not set(parameters) - LITERAL_PARAMETERS and name not in NOT_ORGANIZATION_VIEWS:
                 yield route, name, parameters
+
+    def agency_a_count(self):
+        """One open count session of agency A (#598), for the count page route. The database
+        admits a count only from its open command, so a synthetic one is recorded."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.counts import record_session
+
+        return record_session(
+            organization=self.org,
+            user=self.crew,
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation count room"
+            ),
+            title="Synthetic isolation count",
+        ).pk
 
     def agency_a_receipt(self):
         """One draft receipt of agency A (#587), for the receipt page route."""

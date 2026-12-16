@@ -1,0 +1,183 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if saved == "opened" %}<p class="banner" role="status">The count session is open.</p>
+{% elif saved == "spot" %}<p class="banner" role="status">The spot count was recorded.</p>
+{% elif saved == "finished" %}<p class="banner" role="status">The count was finished. It awaits review; no balance was changed.</p>
+{% elif saved == "cancelled" %}<p class="banner" role="status">The count was cancelled.</p>
+{% elif saved %}<p class="banner" role="status">Counts saved.</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-counts' %}">All counts</a></p>
+<section class="panel" aria-labelledby="count-facts">
+  <h2 id="count-facts">{{ row.status_label }} {{ row.kind_label|lower }}</h2>
+  <dl>
+    {% if row.title %}<dt>Title</dt><dd>{{ row.title }}</dd>{% endif %}
+    <dt>Scope</dt><dd>{{ row.scope_label }}</dd>
+    <dt>Opened</dt><dd><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time> by {{ row.opened_by.display_name }}</dd>
+    {% if row.finished_at %}<dt>Finished</dt><dd><time datetime="{{ row.finished_at|utc_iso }}">{{ row.finished_at|station_time }}</time> by {{ row.finished_by.display_name }}</dd>{% endif %}
+    {% if row.cancelled_at %}<dt>Cancelled</dt><dd><time datetime="{{ row.cancelled_at|utc_iso }}">{{ row.cancelled_at|station_time }}</time> by {{ row.cancelled_by.display_name }}</dd><dt>Reason</dt><dd>{{ row.cancel_reason|linebreaksbr }}</dd>{% endif %}
+    {% if row.note %}<dt>Note</dt><dd>{{ row.note|linebreaksbr }}</dd>{% endif %}
+  </dl>
+  <p class="hint">Counting changes no balance, and stock keeps moving while a session is open. A finished count awaits review of its differences.</p>
+</section>
+{% if row.kind == "SESSION" %}
+<form method="post" aria-label="Count sheet">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="record">{% if may_record %}<input type="hidden" name="extra_count" value="{{ extra_count }}">{% endif %}
+  <section class="panel" aria-labelledby="count-sheet">
+    <h2 id="count-sheet">Count sheet</h2>
+    <p class="hint">The stock groups listed when the session opened. Quantities on record are not shown: count what is there.{% if may_record %} Enter the quantity found in the base unit, or mark a group not found. Entering a group that is already counted records a correction that replaces its count.{% endif %}</p>
+    {% if groups %}
+    <table>
+      <caption class="visually-hidden">Stock groups to count</caption>
+      <thead><tr><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Recorded count</th>{% if may_record %}<th scope="col">Quantity found</th><th scope="col">Not found</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for group in groups %}
+      <tr>
+        <th scope="row">{{ group.target_label }}</th>
+        <td>{{ group.location.name }}</td>
+        <td>{{ group.group_label }}</td>
+        <td>{% if group.current %}{% if group.current.finding == "NOT_FOUND" %}Not found{% else %}{{ group.current.counted_quantity }} {{ group.item.base_unit }}{% endif %} by {{ group.current.counter.display_name }}, <time datetime="{{ group.current.counted_at|utc_iso }}">{{ group.current.counted_at|station_time }}</time>{% else %}Not counted yet{% endif %}</td>
+        {% if may_record %}
+        {% if group.recordable %}
+        <td>{% if group.current %}<input type="hidden" name="group-{{ group.pk }}-replaces" value="{{ group.current.pk }}">{% endif %}<label class="visually-hidden" for="group-{{ group.pk }}-quantity">Quantity found, {{ group.target_label }}, {{ group.location.name }}, {{ group.group_label }}</label>
+          <input id="group-{{ group.pk }}-quantity" name="group-{{ group.pk }}-quantity" inputmode="numeric" size="6"></td>
+        <td><input type="checkbox" id="group-{{ group.pk }}-not_found" name="group-{{ group.pk }}-not_found" value="1"> <label for="group-{{ group.pk }}-not_found"><span class="visually-hidden">{{ group.target_label }}, {{ group.location.name }}, {{ group.group_label }}: </span>Not found</label></td>
+        {% else %}
+        <td colspan="2">—</td>
+        {% endif %}
+        {% endif %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No listed stock groups to show.</p>
+    {% endif %}
+  </section>
+  {% if may_record %}
+  <section class="panel" aria-labelledby="count-unexpected">
+    <h2 id="count-unexpected">Stock not on the sheet</h2>
+    <p class="hint">Record stock you found that is not listed above. Empty rows are ignored.</p>
+    <table>
+      <caption class="visually-hidden">Unexpected stock</caption>
+      <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expiration date</th><th scope="col">Quantity found</th></tr></thead>
+      <tbody>
+      {% for index in extra_rows %}
+      <tr>
+        <th scope="row">{{ forloop.counter }}</th>
+        <td><label class="visually-hidden" for="extra-{{ index }}-target">Item, row {{ forloop.counter }}</label>
+          <select id="extra-{{ index }}-target" name="extra-{{ index }}-target"><option value="">—</option>{% for value, label in extra_targets %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></td>
+        <td><label class="visually-hidden" for="extra-{{ index }}-location">Location, row {{ forloop.counter }}</label>
+          <select id="extra-{{ index }}-location" name="extra-{{ index }}-location"><option value="">—</option>{% for value, label in extra_locations %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></td>
+        <td><label class="visually-hidden" for="extra-{{ index }}-lot">Lot, row {{ forloop.counter }}</label>
+          <input id="extra-{{ index }}-lot" name="extra-{{ index }}-lot" maxlength="100" size="10"></td>
+        <td><label class="visually-hidden" for="extra-{{ index }}-expiry">Expiration date, row {{ forloop.counter }}</label>
+          <input id="extra-{{ index }}-expiry" name="extra-{{ index }}-expiry" type="date"></td>
+        <td><label class="visually-hidden" for="extra-{{ index }}-quantity">Quantity found, row {{ forloop.counter }}</label>
+          <input id="extra-{{ index }}-quantity" name="extra-{{ index }}-quantity" inputmode="numeric" size="6"></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+  {% if lines %}
+  <section class="panel" aria-labelledby="count-lines">
+    <h2 id="count-lines">Recorded counts</h2>
+    <table>
+      <caption class="visually-hidden">Recorded counts, oldest first</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th><th scope="col">Counted</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+      {% for line in lines %}
+      <tr>
+        <th scope="row">{{ line.line_number }}</th>
+        <td>{{ line.target_label }}</td>
+        <td>{{ line.location.name }}</td>
+        <td>{{ line.group_label }}</td>
+        <td>{{ line.counted_quantity }} {{ line.item.base_unit }}</td>
+        <td>{{ line.finding_label }}</td>
+        <td>by {{ line.counter.display_name }}, <time datetime="{{ line.counted_at|utc_iso }}">{{ line.counted_at|station_time }}</time></td>
+        <td>{% if line.replaced_by_line %}Replaced by line {{ line.replaced_by_line.line_number }}{% else %}Current{% endif %}{% if line.replaces_id %}; corrects an earlier line{% endif %}
+          {% if line.correctable %}<br><label for="line-{{ line.pk }}-quantity">Correct to<span class="visually-hidden"> (line {{ line.line_number }})</span></label> <input id="line-{{ line.pk }}-quantity" name="line-{{ line.pk }}-quantity" inputmode="numeric" size="6">{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+  {% if may_record %}<p><button type="submit" class="button">Save counts</button></p>{% endif %}
+</form>
+{% if may_close %}
+<section class="panel" aria-labelledby="count-close">
+  <h2 id="count-close">Finish or cancel</h2>
+  <p class="hint">Save your counts first. Finishing closes the session for review; it changes no balance. Cancelling keeps what was recorded but it is never reviewed.</p>
+  <form method="post" aria-label="Finish the count">
+    {% csrf_token %}<input type="hidden" name="action" value="finish"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">Finish the count</button></p>
+  </form>
+  <form method="post" aria-label="Cancel the count">
+    {% csrf_token %}<input type="hidden" name="action" value="cancel"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="count-cancel-reason">Reason for cancelling</label>
+    <textarea id="count-cancel-reason" name="reason" maxlength="2000" required></textarea></p>
+    <p><button type="submit" class="button">Cancel the count</button></p>
+  </form>
+</section>
+{% endif %}
+{% else %}
+<section class="panel" aria-labelledby="count-lines">
+  <h2 id="count-lines">Recorded count</h2>
+  {% if lines %}
+  <table>
+    <caption class="visually-hidden">Recorded count</caption>
+    <thead><tr><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th><th scope="col">Counted</th></tr></thead>
+    <tbody>
+    {% for line in lines %}
+    <tr>
+      <th scope="row">{{ line.target_label }}</th>
+      <td>{{ line.location.name }}</td>
+      <td>{{ line.group_label }}</td>
+      <td>{{ line.counted_quantity }} {{ line.item.base_unit }}</td>
+      <td>{{ line.finding_label }}</td>
+      <td>by {{ line.counter.display_name }}, <time datetime="{{ line.counted_at|utc_iso }}">{{ line.counted_at|station_time }}</time></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No lines to show.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% if history %}
+<section class="panel" aria-labelledby="count-history">
+  <h2 id="count-history">History</h2>
+  {% for event in history %}
+  <details>
+    <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    {% if event.group_count is not None %}<p>{{ event.group_count }} stock group{{ event.group_count|pluralize }} listed on the sheet.</p>{% endif %}
+    {% if event.reason %}<p>Reason: {{ event.reason|linebreaksbr }}</p>{% endif %}
+    {% if event.lines %}
+    <table>
+      <caption class="visually-hidden">Lines recorded by change {{ event.sequence }}</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th></tr></thead>
+      <tbody>
+      {% for line in event.lines %}
+      <tr>
+        <td>{{ line.number }}</td>
+        <td>{{ line.target }}</td>
+        <td>{{ line.location }}</td>
+        <td>{{ line.group }}</td>
+        <td>{{ line.quantity }} {{ line.base_unit }}</td>
+        <td>{{ line.finding }}{% if line.replaces %}; a correction{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -281,6 +281,9 @@ class AuditIntegrityTests(TestCase):
             "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
             "inventory_receipt_event",  # issue #587: receipt history (SPEC 10.8 MOV-1, AUD-1)
             "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
+            "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
+            "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
+            "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -366,6 +369,7 @@ class AuditIntegrityTests(TestCase):
             "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
             "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
             "inventory_discrepancy",  # issue #589: current discrepancy state (SPEC 10.10 DSC-1)
+            "inventory_count",  # issue #598: count header, closed once (SPEC 10.10 CNT-1, CNT-2)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -522,6 +526,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "property_asset_event",
                         "inventory_receipt_event",
                         "receipt_type_event",
+                        "inventory_count_group",
+                        "inventory_count_line",
+                        "inventory_count_event",
                     },
                 )
             finally:
@@ -669,6 +676,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "property_asset_event",
                     "inventory_receipt_event",
                     "receipt_type_event",
+                    "inventory_count_group",
+                    "inventory_count_line",
+                    "inventory_count_event",
                 },
             )
             cursor.execute(
