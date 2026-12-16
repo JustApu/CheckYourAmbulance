@@ -822,6 +822,7 @@ class LedgerLine(models.Model):
 
     A posting writes its lines first and then its transaction, which seals them and moves the
     stock balances; a line whose transaction was never written is not posted and counts nowhere.
+    Lines are never updated or deleted.
 
     ``base_quantity`` is signed: positive into the location, negative out of it. ``quantity``,
     ``unit``, ``unit_conversion`` and ``base_per_unit`` are what was entered (CAT-7), so a later

@@ -185,12 +185,11 @@ END""",
         "CREATE TRIGGER `cya_ledger_line_update` BEFORE UPDATE ON `ledger_line` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
     ),
-    # A posted line is never deleted; a line no transaction sealed was never posted.
-    r"""CREATE TRIGGER `cya_ledger_line_delete` BEFORE DELETE ON `ledger_line`
-FOR EACH ROW BEGIN
-IF EXISTS (SELECT 1 FROM ledger_transaction t WHERE t.id=OLD.ledger_transaction_id)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'; END IF;
-END""",
+    # Lines are never deleted; a line no transaction sealed was never posted and counts nowhere.
+    (
+        "CREATE TRIGGER `cya_ledger_line_delete` BEFORE DELETE ON `ledger_line` "
+        "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
+    ),
 ]
 
 AUDIT_SQL = [

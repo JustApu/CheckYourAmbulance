@@ -344,10 +344,15 @@ class LedgerCommandTests(LedgerCase):
         self.direct_line(wrong, 1, -1, posted)
         with transaction.atomic(), self.assertRaises(DatabaseError):
             self.direct_transaction(wrong, "RECEIPT", 1, posted)
-        # An unsealed line may be removed; nothing was posted.
-        with connection.cursor() as cursor:
+        # An unsealed line is kept like every line, but nothing was posted.
+        with (
+            transaction.atomic(),
+            connection.cursor() as cursor,
+            self.assertRaises(DatabaseError),
+        ):
             cursor.execute("DELETE FROM ledger_line WHERE ledger_transaction_id=%s", [wrong])
         self.assertEqual(self.balance(self.shelf), 10)
+        self.assertEqual(ledger.posted_lines().count(), 3)
 
     def test_a_transfer_moves_stock_and_never_creates_or_loses_it(self):
         """MOV-7: each transfer line has its opposite leg, and each group sums to zero."""
