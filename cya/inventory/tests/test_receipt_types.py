@@ -534,6 +534,7 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
             ("a later revision", {**purchase, "revision": 2}),
             ("another key's default", {**purchase, "seed_key": "DONATION"}),
             ("an unknown key", {**purchase, "seed_key": "LOAN"}),
+            ("a lowercase key", {**purchase, "seed_key": "purchase"}),
         ):
             with self.subTest(label):
                 self.execute_refused(

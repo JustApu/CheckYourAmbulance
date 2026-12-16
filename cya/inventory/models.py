@@ -1336,7 +1336,9 @@ class ReceiptType(models.Model):
     name_key = models.CharField(max_length=300, db_collation="utf8mb4_bin")
     sort_order = models.PositiveIntegerField(default=0)
     active = models.BooleanField(default=True)
-    seed_key = models.CharField(max_length=8, null=True)  # noqa: DJ001 (unique when seeded)
+    seed_key = models.CharField(  # noqa: DJ001 (unique when seeded)
+        max_length=8, null=True, db_collation="utf8mb4_bin"
+    )
     revision = models.PositiveIntegerField(default=1)
 
     class Meta:

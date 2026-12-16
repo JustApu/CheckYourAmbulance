@@ -142,7 +142,7 @@ def _snapshot_is(doc, *, name, sort_order, active, revision):
 # (seeding writes no command) must be exactly its key's default, as 0024 froze them in SEEDS;
 # the unique (organization, seed_key) allows one per agency.
 _SEEDED_DEFAULT = " OR ".join(
-    f"(NEW.seed_key = '{seed_key}' AND BINARY NEW.name = BINARY '{name}'"
+    f"(BINARY NEW.seed_key = BINARY '{seed_key}' AND BINARY NEW.name = BINARY '{name}'"
     f" AND BINARY NEW.name_key = BINARY '{key}' AND NEW.sort_order = {sort_order})"
     for seed_key, name, key, sort_order in _types.SEEDS
 )
