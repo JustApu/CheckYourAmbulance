@@ -124,7 +124,7 @@ class Migration(migrations.Migration):
                 ("name_key", models.CharField(db_collation="utf8mb4_bin", max_length=300)),
                 ("sort_order", models.PositiveIntegerField(default=0)),
                 ("active", models.BooleanField(default=True)),
-                ("seed_key", models.CharField(max_length=8, null=True)),
+                ("seed_key", models.CharField(db_collation="utf8mb4_bin", max_length=8, null=True)),
                 ("revision", models.PositiveIntegerField(default=1)),
                 (
                     "organization",
