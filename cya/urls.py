@@ -25,6 +25,7 @@ from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
+from cya.inventory import item_catalog_map_views as inventory_item_catalog_map_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
@@ -296,6 +297,12 @@ urlpatterns = [
         "administration/item-names/<str:item_id>/",
         item_alias_views.item_names,
         name="item-alternate-name-detail",
+    ),
+    # SPEC 10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
+    path(
+        "administration/item-names/<str:item_id>/catalog/",
+        inventory_item_catalog_map_views.item_catalog_map,
+        name="inspection-item-catalog-map",
     ),
     path(
         "administration/inspection-sessions/",

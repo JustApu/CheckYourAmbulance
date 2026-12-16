@@ -8,6 +8,11 @@ refused (cya.live_updates.auth), its actions are denied (cya.authorization.polic
 commands are refused (cya.core.audit_commands.run_command), and its recurring jobs skip the agency
 (for_agencies). The marks below are explicit: the required test (cya.routing.test_modules) fails
 if a route, action, command app or job is unmarked.
+
+A feature of SPEC §10.16 (INT-1, §3.3a) needs both Inventory and Ambulance checks: it is marked
+BOTH, a mark that is not a module of its own but is available only while the agency has every
+module of COMBINED[BOTH]. Every gate above treats it so (has_module), and with either module
+missing its routes answer 404, its actions are denied and its commands are refused (issue #610).
 """
 
 import logging
@@ -27,7 +32,11 @@ INVENTORY = MODULE_INVENTORY
 logger = logging.getLogger(__name__)
 # Before SPEC 16.0.0 the vehicle checks were "the vehicle checklist" (issue #367).
 VEHICLE_CHECKLIST = VEHICLE_CHECKS
-MARKS = frozenset({CORE, *MODULE_KEYS})
+# SPEC §10.16 INT-1, §3.3a (issue #610): features that need both modules. Not a subscribable
+# module (MODULE_KEYS): an agency never subscribes to it; it has it while it has both.
+BOTH = "inventory+vehicle_checks"
+COMBINED = MappingProxyType({BOTH: frozenset({INVENTORY, VEHICLE_CHECKS})})
+MARKS = frozenset({CORE, *MODULE_KEYS, *COMBINED})
 
 # Routes (URL names, and the one WebSocket route). The system-administration console and the
 # contact intake and the in-app contact form are core: they belong to no agency.
@@ -260,6 +269,8 @@ INVENTORY_ROUTES = frozenset(
         "inventory-property-asset",
     }
 )
+# SPEC §10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
+BOTH_ROUTES = frozenset({"inspection-item-catalog-map"})
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
 # Unknown event types fail closed so adding a producer requires an explicit module decision.
@@ -316,6 +327,8 @@ CORE_ACTIONS = frozenset(
 INVENTORY_ACTIONS = frozenset(
     {"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"}
 )
+# §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
+BOTH_ACTIONS = frozenset({"map_inspection_item_catalog_items"})
 VEHICLE_CHECKS_ACTIONS = frozenset(
     {
         "record_check",
@@ -384,6 +397,7 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
 )
 
 # Commands use an explicit owner when provided, otherwise their preparing application is marked.
+# The mapping commands of §10.16 live in cya.inventory and name BOTH as their owner (issue #610).
 COMMAND_APPS = MappingProxyType(
     {
         "cya.accounts": CORE,
@@ -444,6 +458,7 @@ def _route_marks():
         (CORE, CORE_ROUTES),
         (VEHICLE_CHECKS, VEHICLE_CHECKS_ROUTES),
         (INVENTORY, INVENTORY_ROUTES),
+        (BOTH, BOTH_ROUTES),
     ):
         for name in names:
             if name in marks:
@@ -468,6 +483,8 @@ def action_module(action):
         return INVENTORY
     if action in VEHICLE_CHECKS_ACTIONS:
         return VEHICLE_CHECKS
+    if action in BOTH_ACTIONS:
+        return BOTH
     return None
 
 
@@ -576,11 +593,23 @@ def current_resumed_at(module_key):
     return resumed_at(selection.agency_id, module_key)
 
 
+def has_module(modules, module_key):
+    """Whether a set of subscribed modules provides the mark: a module when it is in the set,
+    BOTH when every module it combines is (INT-1). Core and unknown keys are not modules here."""
+    if not isinstance(module_key, str):
+        return False
+    combined = COMBINED.get(module_key)
+    if combined is not None:
+        return combined <= frozenset(modules)
+    return module_key in MODULE_KEYS and module_key in modules
+
+
 def module_is_subscribed(module_key):
-    """Whether the selected agency has the module. Unknown keys fail closed."""
+    """Whether the selected agency has the module, or both modules for BOTH. Unknown keys fail
+    closed."""
     if module_key == CORE:
         return selected() is not None
-    return isinstance(module_key, str) and module_key in current_modules()
+    return has_module(current_modules(), module_key)
 
 
 def available(module_key):
@@ -667,8 +696,10 @@ class ModuleMiddleware:
         if module != CORE and not module_is_subscribed(module):
             return HttpResponseNotFound()
         selection = selected()
+        # A route needing both modules uses Inventory's access too (IAZ-2), so it waits for the
+        # same bootstrap (issue #610).
         if (
-            module == INVENTORY
+            module in (INVENTORY, BOTH)
             and selection is not None
             and selection.routed
             and selection.offboarding_id is None

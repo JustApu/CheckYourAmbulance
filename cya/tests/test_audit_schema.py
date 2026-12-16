@@ -126,6 +126,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "inventory_count_group",
                     "inventory_count_line",
                     "inventory_count_event",
+                    "inspection_item_catalog_map",
                 },
             )
 

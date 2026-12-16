@@ -286,6 +286,8 @@ class AuditIntegrityTests(TestCase):
             "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
             "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
             "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
+            # issue #610: inspection item to catalog item mapping revisions (SPEC 10.16 INT-2)
+            "inspection_item_catalog_map",
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -537,6 +539,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "inventory_count_group",
                         "inventory_count_line",
                         "inventory_count_event",
+                        "inspection_item_catalog_map",
                     },
                 )
             finally:
@@ -689,6 +692,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "inventory_count_group",
                     "inventory_count_line",
                     "inventory_count_event",
+                    "inspection_item_catalog_map",
                 },
             )
             cursor.execute(
