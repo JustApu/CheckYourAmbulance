@@ -698,6 +698,7 @@ class ReadableRouteViewAsTests(ScopeCase):
 
         from cya.inventory.models import (
             CatalogItem,
+            InventoryDiscrepancy,
             PropertyAsset,
             Recipient,
             StorageLocation,
@@ -726,6 +727,17 @@ class ReadableRouteViewAsTests(ScopeCase):
             name_key="synthetic view-as recipient",
         )
 
+        # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
+        discrepancy = InventoryDiscrepancy.objects.create(
+            organization=self.org,
+            kind="OVERDRAW",
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as shelf"
+            ),
+            summary="Synthetic view-as discrepancy",
+            opened_at=timezone.now(),
+        )
+
         # Accountable property (#611): one asset at a storage location.
         asset = PropertyAsset.objects.create(
             organization=self.org,
@@ -746,6 +758,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         )
 
         return {
+            "discrepancy_id": str(discrepancy.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

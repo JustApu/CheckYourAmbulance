@@ -1032,6 +1032,167 @@ class SupplierQuote(models.Model):
         return f"SupplierQuote #{self.sequence} ({self.pk})"
 
 
+# Inventory discrepancies (SPEC 10.10 DSC-1, DSC-2, issue #589). A discrepancy records a difference
+# to be looked into; it is not a deficiency and has no deadline. The header holds its current
+# state; every change appends an inventory_discrepancy_event.
+DISCREPANCY_KINDS = (
+    "OVERDRAW",  # MOV-6, issue #590
+    "TRANSFER_SHORT",  # MOV-8, issue #592
+    "COUNT_DIFFERENCE",  # CNT-4, issues #598 and #599
+    "REVERSAL_IMPOSSIBLE",  # LCR-2, issue #596
+    "PROPERTY_FINDING",  # PROP-11, issue #616
+)
+DISCREPANCY_STATUSES = ("OPEN", "INVESTIGATING", "RESOLVED", "DISMISSED")
+DISCREPANCY_EVENT_TYPES = (
+    "OPENED",
+    "STATUS_CHANGED",
+    "ASSIGNED",
+    "NOTE_ADDED",
+    "CORRECTION_LINKED",
+)
+MAX_DISCREPANCY_TEXT = 2000
+
+
+class InventoryDiscrepancy(models.Model):
+    """One difference to be looked into (DSC-1).
+
+    What it is about never changes once opened: its kind, location, the stock it concerns, the
+    quantity of the difference in base units and its source transaction. Its status, assignee and
+    dismissal reason change, each with an event. Discrepancies are never deleted.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=20)
+    status = models.CharField(max_length=13, default="OPEN")
+    # The location the discrepancy is about: viewing needs view stock there and managing needs
+    # adjust there (IAZ-2, DSC-1).
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    quantity = models.BigIntegerField(null=True)
+    summary = models.CharField(max_length=200)
+    source_transaction = models.ForeignKey(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    assignee = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    dismissal_reason = models.TextField(default="", blank=True)
+    opened_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "inventory_discrepancy"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_discrepancy_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=DISCREPANCY_KINDS), name="inv_discrepancy_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=DISCREPANCY_STATUSES), name="inv_discrepancy_status"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(variant__isnull=True) | models.Q(item__isnull=False),
+                name="inv_discrepancy_variant_item",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__isnull=True) | models.Q(quantity__gt=0),
+                name="inv_discrepancy_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(summary__regex=r"\S"), name="inv_discrepancy_summary"
+            ),
+            # DSC-1: a dismissal needs a reason, and only a dismissed discrepancy has one.
+            models.CheckConstraint(
+                condition=(models.Q(status="DISMISSED") & models.Q(dismissal_reason__regex=r"\S"))
+                | (~models.Q(status="DISMISSED") & models.Q(dismissal_reason="")),
+                name="inv_discrepancy_dismissal",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_discrepancy_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "opened_at"], name="inv_discrepancy_status_at"
+            ),
+            models.Index(fields=["location", "status"], name="inv_discrepancy_location"),
+        ]
+
+    def __str__(self):
+        return f"InventoryDiscrepancy {self.kind} {self.status} ({self.pk})"
+
+
+class InventoryDiscrepancyEvent(models.Model):
+    """One immutable change to a discrepancy, with its state after the change (DSC-1)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    discrepancy = models.ForeignKey(
+        InventoryDiscrepancy, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=17)
+    status = models.CharField(max_length=13)
+    assignee = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # A note (NOTE_ADDED), or the reason given with a status change (a dismissal needs one).
+    note = models.TextField(default="", blank=True)
+    correction_transaction = models.ForeignKey(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_discrepancy_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_disc_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["discrepancy", "sequence"], name="inv_disc_evt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_disc_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=DISCREPANCY_EVENT_TYPES),
+                name="inv_disc_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=DISCREPANCY_STATUSES), name="inv_disc_evt_status"
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(event_type="NOTE_ADDED") | models.Q(note__regex=r"\S"),
+                name="inv_disc_evt_note",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(event_type="CORRECTION_LINKED")
+                    & models.Q(correction_transaction__isnull=False)
+                )
+                | (
+                    ~models.Q(event_type="CORRECTION_LINKED")
+                    & models.Q(correction_transaction__isnull=True)
+                ),
+                name="inv_disc_evt_correction",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDiscrepancyEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
 SCAN_LABEL_KINDS = ("ITEM", "VARIANT", "PACKAGING", "LOCATION", "STOCK_GROUP")
 
 

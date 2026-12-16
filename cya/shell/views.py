@@ -320,13 +320,16 @@ def inventory(request):
 
         can_view_stock = bool(viewable_location_ids(user)) or allowed_at_root(user, "view_stock")
         can_view_value = bool(_financial_locations(user)) or allowed_at_root(user, "financial_view")
+        # Discrepancies are readable wherever stock is (IAZ-5).
+        can_view_discrepancies = can_view_stock
         can_scan = Viewer(user).may_scan()
         from cya.inventory.property import Access
 
         can_use_property = Access(user).anywhere("property")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
-        can_view_stock = can_view_value = can_scan = can_use_property = False
+        can_view_stock = can_view_value = can_view_discrepancies = can_scan = False
+        can_use_property = False
     return render(
         request,
         "shell/inventory.html",
@@ -337,6 +340,7 @@ def inventory(request):
             "can_use_directory": can_use_directory,
             "can_view_stock": can_view_stock,
             "can_view_value": can_view_value,
+            "can_view_discrepancies": can_view_discrepancies,
             "can_scan": can_scan,
             "can_use_property": can_use_property,
         },

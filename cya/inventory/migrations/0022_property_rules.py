@@ -7,26 +7,28 @@ import importlib
 from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
-_labels = importlib.import_module("cya.inventory.migrations.0016_scan_label_rules")
+# The latest migration that extends the audit target (INVENTORY_DISCREPANCY).
+_previous = importlib.import_module("cya.inventory.migrations.0020_discrepancy_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
 
-AUDIT_TARGET_CHECK = _labels.AUDIT_TARGET_CHECK.replace(
-    "'LEDGER_TRANSACTION','SCAN_LABEL')", "'LEDGER_TRANSACTION','SCAN_LABEL','PROPERTY_ASSET')"
+AUDIT_TARGET_CHECK = _previous.AUDIT_TARGET_CHECK.replace(
+    "'SCAN_LABEL','INVENTORY_DISCREPANCY')",
+    "'SCAN_LABEL','INVENTORY_DISCREPANCY','PROPERTY_ASSET')",
 )
-CREATE_AUDIT_TARGET_GUARD = _labels.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM scan_label l WHERE l.id=NEW.target_id AND "
-    "l.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM scan_label l WHERE l.id=NEW.target_id AND "
-    "l.organization_id=NEW.organization_id))\n"
+CREATE_AUDIT_TARGET_GUARD = _previous.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM inventory_discrepancy d WHERE d.id=NEW.target_id AND "
+    "d.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inventory_discrepancy d WHERE d.id=NEW.target_id AND "
+    "d.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'PROPERTY_ASSET' AND NOT EXISTS (\n"
     " SELECT 1 FROM property_asset a WHERE a.id=NEW.target_id AND "
     "a.organization_id=NEW.organization_id)) THEN",
 )
 if (
-    AUDIT_TARGET_CHECK == _labels.AUDIT_TARGET_CHECK
-    or CREATE_AUDIT_TARGET_GUARD == _labels.CREATE_AUDIT_TARGET_GUARD
+    AUDIT_TARGET_CHECK == _previous.AUDIT_TARGET_CHECK
+    or CREATE_AUDIT_TARGET_GUARD == _previous.CREATE_AUDIT_TARGET_GUARD
 ):
     raise RuntimeError("property asset audit target rewrite did not apply")
 
@@ -267,9 +269,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _labels.CREATE_AUDIT_TARGET_GUARD,
+    _previous.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_labels.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_previous.AUDIT_TARGET_CHECK})",
 ]
 
 
@@ -291,7 +293,7 @@ def refuse_reverse_with_property_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0019_property")]
+    dependencies = [("cya_inventory", "0021_property")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),

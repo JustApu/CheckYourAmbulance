@@ -5,7 +5,7 @@ SPEC 10.13 PROP-1 to PROP-3, 10.3 INVM-3, 10.7 CST-3 to CST-5, 10.4 STO-2 and 10
 Code:
 - `cya/inventory/property.py`: commands, the outstanding count and value, and access;
 - `cya/inventory/property_views.py`: the property list and asset pages;
-- migrations `0019_property` and `0020_property_rules`.
+- migrations `0021_property` and `0022_property_rules`.
 
 ## Tracking modes (PROP-1, INVM-3)
 
