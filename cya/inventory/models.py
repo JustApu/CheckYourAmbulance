@@ -1891,6 +1891,11 @@ class InventoryWithdrawalLine(models.Model):
     physical_override = models.BooleanField(default=False)
     removed = models.BigIntegerField(null=True)
     overdrawn = models.BigIntegerField(null=True)
+    # The OVERDRAW discrepancy posting opened for this line (MOV-6, DSC-1); set exactly when
+    # ``overdrawn`` is positive.
+    overdraw_discrepancy = models.OneToOneField(
+        InventoryDiscrepancy, null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "inventory_withdrawal_line"
@@ -1918,6 +1923,11 @@ class InventoryWithdrawalLine(models.Model):
                     )
                 ),
                 name="inv_withdrawal_line_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(overdrawn__gt=0, overdraw_discrepancy__isnull=False)
+                | (~models.Q(overdrawn__gt=0) & models.Q(overdraw_discrepancy__isnull=True)),
+                name="inv_withdrawal_line_overdraw",
             ),
         ]
 

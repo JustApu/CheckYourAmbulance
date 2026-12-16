@@ -25,7 +25,9 @@ and corrections. It enforces what every posting shares:
   receipt, return, opening balance or transfer, only when that location is a quarantine
   location;
 - balances never negative at any effective instant (LED-3, LCR-2): a posting larger than a
-  group's balance is refused here; overdraw (MOV-6) belongs to withdrawals (#590);
+  group's balance is refused here, except a withdrawal effective now posted with
+  ``floor_at_zero``, which removes only what each group holds (MOV-6: the withdrawal records the
+  overdraw and opens its discrepancy, #590);
 - the effective instant: now, or, with the *backdate beyond window* permission at every affected
   location and a reason, earlier (LCR-3; the agency backdating window, #597, is zero until set);
 - serialized postings (LED-4): every Inventory command holds the agency lock, and each posting
@@ -419,8 +421,12 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
     return movements
 
 
-def _balances(org_id, movements):
-    """Lock each named stock group in key order, creating a group that stock enters (LED-4)."""
+def _balances(org_id, movements, floor_at_zero=False):
+    """Lock each named stock group in key order, creating a group that stock enters (LED-4).
+
+    With ``floor_at_zero`` (a withdrawal effective now, MOV-6) a movement out of a group removes
+    at most what the group holds: its delta is reduced and the reduction kept as its shortfall.
+    """
     keys = {}
     for movement in movements:
         key = group_key(
@@ -455,6 +461,10 @@ def _balances(org_id, movements):
                 group_key=key,
             )
         movement["balance"] = balances[key]
+        movement["shortfall"] = 0
+        if floor_at_zero and balances[key].quantity + movement["delta"] < 0:
+            movement["shortfall"] = -movement["delta"] - balances[key].quantity
+            movement["delta"] = -balances[key].quantity
         if balances[key].quantity + movement["delta"] < 0:
             raise CommandRefused("INSUFFICIENT_STOCK")
 
@@ -498,6 +508,7 @@ def prepare_posting(
     destination=None,
     destination_text="",
     reason="",
+    floor_at_zero=False,
 ):
     """Validate one posting and check its permissions for ``actor``; return its apply.
 
@@ -508,10 +519,21 @@ def prepare_posting(
     command type must be one migration 0014's attribution rule, as extended, accepts). Raises
     CommandRefused or CommandDenied exactly as ``post_transaction`` does. ``apply`` revalidates
     the catalog, locations and balances under the locks (LED-4) and returns the ledger lines.
+
+    ``floor_at_zero`` is for a withdrawal effective now (MOV-6, #590): each line is one confirmed
+    stock group in base units, and a line larger than its group's balance by then removes only what
+    the group holds instead of being refused. ``apply`` then returns ``(lines, removed)``:
+    the ledger lines written, which leave out lines that removed nothing, and the quantity each
+    requested line removed, in request order. When no line removes anything, no transaction is
+    written and ``lines`` is empty.
     """
+    if floor_at_zero and (transaction_type != "WITHDRAWAL" or effective_at is not None):
+        raise ValueError("only a withdrawal effective now floors at zero")
     cleaned, effective, text, why = _request(
         transaction_type, lines, effective_at, destination, destination_text, reason
     )
+    if floor_at_zero and any(line["unit_conversion_id"] for line in cleaned):
+        raise ValueError("a floored withdrawal posts base units")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
     _require(actor, org_id, transaction_type, cleaned, effective is not None, quarantined)
 
@@ -523,11 +545,17 @@ def prepare_posting(
         targets = _targets(org_id, cleaned, transaction_type)
         rows = _locations(org_id, cleaned, transaction_type, quarantined)
         zone = ZoneInfo(current.user.organization.station_zone)
-        movements = _movements(cleaned, targets, rows, transaction_type, instant, zone)
-        _balances(org_id, movements)
+        requested = _movements(cleaned, targets, rows, transaction_type, instant, zone)
+        _balances(org_id, requested, floor_at_zero)
         if instant < recorded:
-            for movement in movements:
+            for movement in requested:
                 _never_negative(movement, instant)
+        # MOV-6: a floored movement that removes nothing writes no ledger line.
+        movements = [movement for movement in requested if movement["delta"]]
+        if floor_at_zero:
+            removed = [-movement["delta"] for movement in requested]
+            if not movements:
+                return [], removed
         # LED-1: the lines first, then the transaction, which seals them and moves the
         # balances (migration 0014).
         created = LedgerLine.objects.bulk_create(
@@ -543,7 +571,10 @@ def prepare_posting(
                 lot=movement["lot"],
                 expiry=movement["expiry"],
                 base_quantity=movement["delta"],
-                quantity=movement["entered"]["quantity"],
+                # A floored line (base units, MOV-6) records what it removed.
+                quantity=-movement["delta"]
+                if movement["shortfall"]
+                else movement["entered"]["quantity"],
                 unit=movement["entered"]["unit"],
                 unit_conversion_id=movement["entered"]["unit_conversion_id"],
                 base_per_unit=movement["entered"]["base_per_unit"],
@@ -574,6 +605,8 @@ def prepare_posting(
                 for line, movement in zip(created, movements, strict=True)
             ],
         )
+        if floor_at_zero:
+            return created, removed
         return created
 
     return apply
