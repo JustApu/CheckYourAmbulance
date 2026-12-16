@@ -210,6 +210,13 @@ def _reason_event_matches(alias, event_type, prefix):
     )
 
 
+REASON_DELETE_TRIGGER = (
+    "CREATE TRIGGER `cya_inv_disposition_reason_bd` BEFORE DELETE "
+    "ON `inventory_disposition_reason` FOR EACH ROW SIGNAL SQLSTATE '45000' "
+    "SET MESSAGE_TEXT = 'disposition reasons are never deleted'"
+)
+
+
 REASON_EVENT_TRIGGER = rf"""CREATE TRIGGER `cya_inv_disposition_reason_evt_bi`
 BEFORE INSERT ON `inventory_disposition_reason_event`
 FOR EACH ROW BEGIN
@@ -713,6 +720,7 @@ SQL = [
     ),
     REASON_INSERT_TRIGGER,
     REASON_UPDATE_TRIGGER,
+    REASON_DELETE_TRIGGER,
     REASON_EVENT_TRIGGER,
     *_append_only("inventory_disposition_reason_event", "cya_inv_disposition_reason_evt"),
     DISPOSITION_INSERT_TRIGGER,

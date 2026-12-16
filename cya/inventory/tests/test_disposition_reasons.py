@@ -3,6 +3,7 @@
 from io import StringIO
 
 from django.core.management import call_command
+from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase
 
 from cya.accounts.models import Organization
@@ -107,6 +108,16 @@ class DispositionReasonTests(DispositionReasonCase):
             ),
             ["CREATED", "UPDATED", "DEACTIVATED"],
         )
+
+    def test_a_reason_is_never_deleted_by_orm_or_sql(self):
+        seeded = self.reason("EXPIRED")
+        with self.assertRaisesRegex(DatabaseError, "disposition reasons are never deleted"):
+            with transaction.atomic():
+                InventoryDispositionReason.objects.filter(pk=seeded.pk).delete()
+        with self.assertRaisesRegex(DatabaseError, "disposition reasons are never deleted"):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("DELETE FROM inventory_disposition_reason WHERE id=%s", [seeded.pk])
+        self.assertTrue(InventoryDispositionReason.objects.filter(pk=seeded.pk).exists())
 
     def test_reason_management_needs_inventory_settings_and_unique_names(self):
         with self.assertRaises(CommandDenied):
