@@ -215,6 +215,8 @@ def _base_quantity(org_id, line):
 
 def _select(user, org_id, lines):
     """Each line's base quantity and exact picks, checked against current stock (MOV-2)."""
+    if sum(len(line["picks"]) for line in lines) > ledger.MAX_LINES:
+        raise CommandRefused("INVALID_PICKS")
     groups = set()
     for line in lines:
         base = _base_quantity(org_id, line)
@@ -409,9 +411,9 @@ def create_disposition(*, header, lines=(), **context):
     disposition_id = new_id()
 
     def build(actor):
-        values = _header(org_id, header)
         cleaned = _lines(lines)
         _require_drafting(actor, Access(actor.user), cleaned, [])
+        values = _header(org_id, header)
         _select(actor.user, org_id, cleaned)
         audit = {}
 
@@ -447,8 +449,8 @@ def update_disposition(*, disposition_id, revision, header, lines, **context):
         expected = _revision(revision)
         cleaned = _lines(lines)
         row, existing = _locked(org_id, disposition_id, expected)
-        values = _header(org_id, header, row)
         _require_drafting(actor, Access(actor.user), cleaned, existing)
+        values = _header(org_id, header, row)
         _select(actor.user, org_id, cleaned)
         prior = snapshot(row, existing)
         audit = {}
