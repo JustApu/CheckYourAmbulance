@@ -34,7 +34,9 @@ and corrections. It enforces what every posting shares:
 
 ``prepare_posting`` is the same validation and apply, for a command that posts a transaction as
 part of its own work: receiving (#587) posts a receipt's RECEIPT transaction and marks the receipt
-posted in one command.
+posted in one command. Only there may a known cost be posted without the poster's financial
+manage: when finance entered it on the draft and no cost-affecting field changed since (MOV-1,
+CST-3, issue #667, ``authored_costs``).
 
 Locations: a posting names active locations; an in-transit location is managed by two-stage
 transfers (#592) and is never named directly. Stock in a quarantine location (STO-3) is never
@@ -244,7 +246,16 @@ def _quarantine_sources(organization_id, lines, transaction_type):
     )
 
 
-def _require(actor, organization_id, transaction_type, lines, backdated, quarantined=()):
+def _require(
+    actor, organization_id, transaction_type, lines, backdated, quarantined=(), authored=()
+):
+    """IAZ-1 and CST-3 permissions for a posting.
+
+    ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
+    manage at the line's location entered or last changed, with no cost-affecting change since
+    (MOV-1, issue #667); posting those costs is not changing them, so they need no financial
+    manage from the poster. Every other known cost does.
+    """
     locations = set()
     for line in lines:
         locations.add(line["location_id"])
@@ -256,9 +267,14 @@ def _require(actor, organization_id, transaction_type, lines, backdated, quarant
             raise CommandDenied(actor)
         if backdated and not _decide(actor, organization_id, "backdate_beyond_window", location_id):
             raise CommandDenied(actor)
-    # CST-3: entering a cost needs financial manage at the line's location.
+    # CST-3: entering a cost needs financial manage at the line's location; posting a receipt
+    # cost finance authored does not (MOV-1, option B).
     for location_id in sorted(
-        {line["location_id"] for line in lines if line["unit_cost"] is not None}
+        {
+            line["location_id"]
+            for index, line in enumerate(lines)
+            if line["unit_cost"] is not None and index not in authored
+        }
     ):
         if not _decide(actor, organization_id, "financial_manage", location_id):
             raise CommandDenied(actor)
@@ -498,6 +514,7 @@ def prepare_posting(
     destination=None,
     destination_text="",
     reason="",
+    authored_costs=frozenset(),
 ):
     """Validate one posting and check its permissions for ``actor``; return its apply.
 
@@ -508,12 +525,33 @@ def prepare_posting(
     command type must be one migration 0014's attribution rule, as extended, accepts). Raises
     CommandRefused or CommandDenied exactly as ``post_transaction`` does. ``apply`` revalidates
     the catalog, locations and balances under the locks (LED-4) and returns the ledger lines.
+
+    ``authored_costs`` is for receiving only (MOV-1, CST-3, issue #667): the indexes of the
+    receipt lines whose known cost was entered or last changed by a user with financial manage
+    at the line's location and has not gone stale since, read by the posting command from the
+    locked draft's lines. Those costs need no financial manage from the poster; every other
+    known cost still does. ``post_transaction`` never passes it, and any other transaction type
+    is refused.
     """
+    authored_costs = frozenset(authored_costs)
+    if authored_costs and (
+        transaction_type != "RECEIPT"
+        or not all(type(index) is int and 0 <= index < len(lines) for index in authored_costs)
+    ):
+        raise ValueError("authored costs are a receipt's line indexes")
     cleaned, effective, text, why = _request(
         transaction_type, lines, effective_at, destination, destination_text, reason
     )
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
-    _require(actor, org_id, transaction_type, cleaned, effective is not None, quarantined)
+    _require(
+        actor,
+        org_id,
+        transaction_type,
+        cleaned,
+        effective is not None,
+        quarantined,
+        authored_costs,
+    )
 
     def apply(receipt, current):
         recorded = receipt.recorded_at
