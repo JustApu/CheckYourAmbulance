@@ -97,7 +97,7 @@ Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog
 
 Each receipt command appends exactly one `inventory_receipt_event` in the same transaction: `CREATED`, `UPDATED`, `DISCARDED` or `POSTED`, numbered from 1 per receipt. Its snapshot is the header after the change and all the lines, each with its cost, cost author and staleness (#667), so the before and after of every accepted change are consecutive events. Events written before #667 have no cost author or staleness.
 
-- **Audit snapshots.** The command's audit `new_snapshot` (and `prior_snapshot` for update, discard and post) carries the same header and lines **without** costs or staleness, but with each line's `cost_author`, which CST-3 requires the audit to record. Costs live only in the events.
+- **Audit snapshots.** The command's audit `new_snapshot` (and `prior_snapshot` for update, discard and post) carries the same header and lines **without** costs or staleness, but with each line's `cost_author`, which CST-3 requires the audit to record. Costs live only in the events. A `cost_author` shows that a line has a known cost, so it is financial data: the audit keeps it internally, and no page, API or export may show receipt audit snapshots to a user without *financial view* at that line's location. No such reader exists today; any future one must drop or gate `cost_author` (CST-3, IAZ-2; Codex review 7771470980).
 - **The page** shows the history, oldest first, to anyone who may see the receipt, with the same line visibility as the receipt. A line's cost, and who entered it, are shown only with *financial view* at that line's location; others see no cost and no sign of one.
 
 ## Pages
