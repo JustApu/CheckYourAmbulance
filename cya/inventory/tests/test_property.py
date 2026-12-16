@@ -6,7 +6,7 @@ from decimal import Decimal
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, transaction
 from django.db.models import F
 from django.http import Http404
 from django.test import RequestFactory
@@ -83,16 +83,18 @@ class PropertyCase(CatalogCase):
     def receipt_for(self, asset_id, command_type="PROPERTY_ASSET_MOVE", **response):
         """A synthetic receipt of ``command_type`` naming the asset, as a direct write would
         forge one."""
-        return append_receipt(
-            organization=self.org,
-            operation_id=new_id(),
-            actor_user=self.admin,
-            command_type=command_type,
-            request_digest="0" * 64,
-            response_status=200,
-            response_body={"asset_id": str(asset_id), **response},
-            correlation_id=new_id(),
-        ).pk
+        # Audit writes need an explicit transaction.
+        with transaction.atomic():
+            return append_receipt(
+                organization=self.org,
+                operation_id=new_id(),
+                actor_user=self.admin,
+                command_type=command_type,
+                request_digest="0" * 64,
+                response_status=200,
+                response_body={"asset_id": str(asset_id), **response},
+                correlation_id=new_id(),
+            ).pk
 
     def change(self, command, asset_id, actor=None, **kwargs):
         revision = kwargs.pop("revision", None) or self.row(asset_id).revision
