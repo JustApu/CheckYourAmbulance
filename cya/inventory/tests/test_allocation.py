@@ -330,10 +330,22 @@ class PermissionAndIsolationTests(AllocationCase):
         with self.assertRaises(CommandDenied):
             self.suggest(1, actor=self.supervisor)
         self.allow("withdraw", self.shelf)
-        self.assertEqual(len(self.suggest(1, actor=self.supervisor).lines), 1)
+        selection = self.suggest(1, actor=self.supervisor)
+        self.assertEqual(len(selection.lines), 1)
+        self.assertEqual(
+            len(self.validate(self.picks(selection), 1, actor=self.supervisor).lines), 1
+        )
 
     def test_transfer_needs_manage_stock_at_both_endpoints(self):
         self.allow("manage_stock", self.shelf)
+        with self.assertRaises(CommandRefused) as raised:
+            self.suggest(
+                1,
+                operation="TRANSFER",
+                actor=self.supervisor,
+                destination_location_id=self.cabinet,
+            )
+        self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_FOUND")
         self.allow("view_stock", self.shelf)
         self.allow("view_stock", self.cabinet)
         with self.assertRaises(CommandDenied):
