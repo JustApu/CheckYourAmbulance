@@ -1,0 +1,46 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Disposition reasons</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The reason was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<section class="panel" aria-labelledby="reason-add">
+  <h2 id="reason-add">Add a reason</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="add">
+    <p><label>Name <input name="name" value="{{ form.name }}" maxlength="100" required></label>
+       <label>Sort order <input name="sort_order" value="{{ form.sort_order }}" inputmode="numeric"></label></p>
+    <p><button type="submit">Add reason</button></p>
+  </form>
+</section>
+<section class="panel" aria-labelledby="reason-list">
+  <h2 id="reason-list">Reasons</h2>
+  {% for row in rows %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="update">
+    <input type="hidden" name="reason_id" value="{{ row.pk }}">
+    <input type="hidden" name="revision" value="{{ row.revision }}">
+    <p><label>Name <input name="name" value="{{ row.name }}" maxlength="100" required></label>
+       <label>Sort order <input name="sort_order" value="{{ row.sort_order }}" inputmode="numeric"></label>
+       <button type="submit">Save</button>
+       {% if row.seed_key %}<em>{{ row.seed_key }}</em>{% endif %}</p>
+  </form>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_active">
+    <input type="hidden" name="reason_id" value="{{ row.pk }}">
+    <input type="hidden" name="revision" value="{{ row.revision }}">
+    <button type="submit" name="active" value="{% if row.active %}0{% else %}1{% endif %}">{% if row.active %}Deactivate{% else %}Reactivate{% endif %}</button>
+  </form>
+  {% endfor %}
+</section>
+<section class="panel" aria-labelledby="reason-history">
+  <h2 id="reason-history">History</h2>
+  {% for event in events %}
+  <p>{{ event.recorded_at }} — {{ event.actor_user.display_name }}: {{ event.reason.name }} {{ event.label|lower }} ({{ event.snapshot.name }}, revision {{ event.snapshot.revision }})</p>
+  {% empty %}<p>No history.</p>{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

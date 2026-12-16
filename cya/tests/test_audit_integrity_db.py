@@ -283,6 +283,8 @@ class AuditIntegrityTests(TestCase):
             "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
             "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
             "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
+            "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
+            "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -372,6 +374,10 @@ class AuditIntegrityTests(TestCase):
             "inventory_withdrawal",  # issue #590: withdrawal header, frozen once posted (MOV-3)
             "inventory_withdrawal_line",  # issue #590: withdrawal lines, draft-only (MOV-3, MOV-6)
             "inventory_withdrawal_pick",  # issue #590: confirmed stock groups (MOV-2)
+            "inventory_disposition_reason",  # issue #594: agency disposition reasons (MOV-11)
+            "inventory_disposition",  # issue #594: disposition header, frozen once posted
+            "inventory_disposition_line",  # issue #594: disposition lines, draft-only
+            "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -530,6 +536,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "receipt_type_event",
                         "inventory_withdrawal_event",
                         "inventory_destination_event",
+                        "inventory_disposition_event",
+                        "inventory_disposition_reason_event",
                     },
                 )
             finally:
@@ -679,6 +687,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "receipt_type_event",
                     "inventory_withdrawal_event",
                     "inventory_destination_event",
+                    "inventory_disposition_event",
+                    "inventory_disposition_reason_event",
                 },
             )
             cursor.execute(

@@ -412,6 +412,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
             "withdrawal_id": self.agency_a_withdrawal(),
+            "disposition_id": self.agency_a_disposition(),
         }
 
     def agency_a_route_objects(self):
@@ -564,6 +565,23 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         return InventoryWithdrawal.objects.create(
             organization=self.org,
             destination="TRAINING",
+            created_by=self.crew,
+            created_at=timezone.now(),
+        ).pk
+
+    def agency_a_disposition(self):
+        """One empty draft disposition of agency A (#594), for the disposition page route."""
+        from django.utils import timezone
+
+        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
+        from cya.inventory.models import InventoryDisposition, InventoryDispositionReason
+
+        ensure_default_disposition_reasons(self.org.pk)
+        return InventoryDisposition.objects.create(
+            organization=self.org,
+            reason=InventoryDispositionReason.objects.get(
+                organization=self.org, seed_key="EXPIRED"
+            ),
             created_by=self.crew,
             created_at=timezone.now(),
         ).pk

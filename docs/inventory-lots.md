@@ -86,6 +86,7 @@ All of this belongs to Inventory (TEN-7). It covers what the ledger's posting ru
 - expiration warnings (EXW, #601);
 - holds and recall (#595);
 - allocation suggestions and physical picks (#588, [selection and allocation](inventory-selection.md));
+- dispositions of stock, including expired, held and quarantined physical stock (#594, [dispositions](inventory-dispositions.md));
 - counts (#598).
 
 Vehicle checklist items and kit contents still record no lot number (STK-E).

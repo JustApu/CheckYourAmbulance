@@ -291,6 +291,12 @@ class InventoryAuditCleanup:
             cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
             try:
                 for table in (
+                    "inventory_disposition_event",
+                    "inventory_disposition_pick",
+                    "inventory_disposition_line",
+                    "inventory_disposition",
+                    "inventory_disposition_reason_event",
+                    "inventory_disposition_reason",
                     "inventory_withdrawal_event",
                     "inventory_withdrawal_pick",
                     "inventory_withdrawal_line",

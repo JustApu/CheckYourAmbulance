@@ -1,0 +1,34 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Dispositions</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+<section class="panel" aria-labelledby="dispositions-title">
+  <h2 id="dispositions-title">Stock dispositions</h2>
+  <p>Dispose of expired, damaged, discarded or supplier-returned stock, with the groups actually removed.</p>
+  <nav aria-label="Disposition filters">
+    {% if shown == "drafts" %}<strong>Drafts</strong>{% else %}<a href="?show=drafts">Drafts</a>{% endif %}
+    {% if shown == "posted" %}<strong>Posted</strong>{% else %}<a href="?show=posted">Posted</a>{% endif %}
+    {% if shown == "discarded" %}<strong>Discarded</strong>{% else %}<a href="?show=discarded">Discarded</a>{% endif %}
+  </nav>
+  {% if may_adjust %}<p><a class="button" href="{% url 'inventory-disposition-new' %}">New disposition</a></p>{% endif %}
+  {% if may_manage_reasons %}<p><a class="button" href="{% url 'inventory-disposition-reasons' %}">Disposition reasons</a></p>{% endif %}
+  <table>
+    <caption>{{ shown|title }} dispositions</caption>
+    <thead><tr><th scope="col">Reason</th><th scope="col">Supplier</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">By</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td><a href="{% url 'inventory-disposition' row.pk %}">{{ row.reason_name }}</a></td>
+        <td>{{ row.supplier_name }}</td>
+        <td>{{ row.status_label }}</td>
+        <td>{{ row.created_at }}</td>
+        <td>{{ row.creator_name }}</td>
+      </tr>
+    {% empty %}
+      <tr><td>No {{ shown }} dispositions.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

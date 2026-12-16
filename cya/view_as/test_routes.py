@@ -696,9 +696,12 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
+        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
         from cya.inventory.models import (
             CatalogItem,
             InventoryDiscrepancy,
+            InventoryDisposition,
+            InventoryDispositionReason,
             InventoryReceipt,
             InventoryWithdrawal,
             ReceiptType,
@@ -734,8 +737,10 @@ class ReadableRouteViewAsTests(ScopeCase):
         # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
         # stock at an active location, which a grant at the root covers.
         StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
-        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
+        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page,
+        # and its disposition reasons (#594) for the disposition pages.
         ensure_default_receipt_types(self.org.pk)
+        ensure_default_disposition_reasons(self.org.pk)
         receipt = InventoryReceipt.objects.create(
             organization=self.org,
             source_type="OTHER",
@@ -752,6 +757,17 @@ class ReadableRouteViewAsTests(ScopeCase):
         withdrawal = InventoryWithdrawal.objects.create(
             organization=self.org,
             destination="TRAINING",
+            created_by_id=crew_id,
+            created_at=timezone.now(),
+        )
+
+        # A draft disposition (#594) for the disposition page: an empty draft is seen by those
+        # with adjust at an active location, which a grant at the root covers.
+        disposition = InventoryDisposition.objects.create(
+            organization=self.org,
+            reason=InventoryDispositionReason.objects.get(
+                organization=self.org, seed_key="EXPIRED"
+            ),
             created_by_id=crew_id,
             created_at=timezone.now(),
         )
@@ -791,6 +807,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "disposition_id": str(disposition.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),
