@@ -248,7 +248,7 @@ class WithdrawalCommandTests(WithdrawalCase):
         return (Deficiency.objects.count(),)
 
     def test_a_line_without_stock_posts_entirely_as_an_overdraw(self):
-        self.assertEqual(self.balance(self.shelf), 0)
+        self.assertIsNone(self.balance(self.shelf))
         draft = self.wdraft([self.wline(3)])
         self.submit(draft)
         (line,) = self.lines_of(draft)
@@ -322,16 +322,19 @@ class WithdrawalCommandTests(WithdrawalCase):
                 "VEHICLE_NOT_OFFERED",
             ),
         )
-        for header, reason in cases:
-            with self.subTest(header=header):
-                self.assertEqual(
-                    self.refusal(withdrawals.create_withdrawal, header=header, lines=[]), reason
-                )
-        draft = self.wdraft([], {"destination": "AMBULANCE", "destination_text": "Medic 7"})
+        # Without vehicle checks the ambulance is named in text (MOV-4).
+        with test_agency_modules({INVENTORY}, agency_id=self.org.pk):
+            for header, reason in cases:
+                with self.subTest(header=header):
+                    self.assertEqual(
+                        self.refusal(withdrawals.create_withdrawal, header=header, lines=[]),
+                        reason,
+                    )
+            draft = self.wdraft([], {"destination": "AMBULANCE", "destination_text": "Medic 7"})
         self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).destination_text, "Medic 7")
 
     def test_with_vehicle_checks_an_ambulance_is_one_of_the_agencys_vehicles(self):
-        with test_agency_modules({INVENTORY, VEHICLE_CHECKS}):
+        with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):
             self.assertEqual(
                 self.refusal(
                     withdrawals.create_withdrawal,
