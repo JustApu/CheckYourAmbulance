@@ -7,9 +7,9 @@ issue #675; MariaDB 11.8).
   create command inserts the row (at revision 1) and then its CREATED event.
 - ``cya_supplier_evt_bi`` also requires the command's response ``supplier_id`` to name the event's
   supplier, a CREATED event to be sequence 1, and the snapshot to be exactly the supplier's nine
-  fields, active and revision: a CREATED snapshot equals the live row; any other is the row at its
-  next revision, keeps what its event type does not change, and follows an event the row already
-  took, so snapshot revisions run without gaps.
+  fields, name_key, active and revision: a CREATED snapshot equals the live row; any other is the
+  row at its next revision, keeps what its event type does not change, and follows an event the
+  row already took, so snapshot revisions run without gaps.
 
 A supplier inserted without events (only test fixtures do this; the create command always writes
 CREATED) takes event 1 at its first change, at revision 2, as a seeded receipt type does (0027).
@@ -32,8 +32,7 @@ _snapshot_text = _types._snapshot_text
 _snapshot_integer = _types._snapshot_integer
 _snapshot_boolean = _types._snapshot_boolean
 
-# The supplier's own fields, in cya.inventory.suppliers.FIELDS order; with active and revision
-# they are the whole snapshot (cya.inventory.suppliers.snapshot).
+# The supplier's own fields, in cya.inventory.suppliers.FIELDS order.
 TEXT_FIELDS = (
     "name",
     "supplier_type",
@@ -45,16 +44,20 @@ TEXT_FIELDS = (
     "account_number",
     "notes",
 )
-SNAPSHOT_LENGTH = len(TEXT_FIELDS) + 2
+# The text a snapshot binds: the fields and name_key (the matching key the command derives from
+# the name), so a change cannot commit a key its history does not record. With active and revision
+# they are the whole snapshot (cya.inventory.suppliers.snapshot).
+BOUND_FIELDS = (*TEXT_FIELDS, "name_key")
+SNAPSHOT_LENGTH = len(BOUND_FIELDS) + 2
 
 
 def _snapshot_is(doc, row, *, active, revision):
-    """SQL that is true when the snapshot ``doc`` holds exactly the text fields of ``row`` (a
-    table alias or NEW), byte for byte, and these active and revision values."""
+    """SQL that is true when the snapshot ``doc`` holds exactly the bound text fields of ``row``
+    (a table alias or NEW), byte for byte, and these active and revision values."""
     return " AND ".join(
         [
             f"IFNULL(json_length({doc}) = {SNAPSHOT_LENGTH}, FALSE)",
-            *(_snapshot_text(doc, f"$.{field}", f"{row}.{field}") for field in TEXT_FIELDS),
+            *(_snapshot_text(doc, f"$.{field}", f"{row}.{field}") for field in BOUND_FIELDS),
             _snapshot_boolean(doc, "$.active", active),
             _snapshot_integer(doc, "$.revision", revision),
         ]
@@ -62,7 +65,7 @@ def _snapshot_is(doc, row, *, active, revision):
 
 
 _CHANGED = "\n OR ".join(
-    f"NOT (BINARY NEW.{field} <=> BINARY OLD.{field})" for field in (*TEXT_FIELDS, "name_key")
+    f"NOT (BINARY NEW.{field} <=> BINARY OLD.{field})" for field in BOUND_FIELDS
 )
 
 UPDATE_TRIGGER = rf"""CREATE TRIGGER `cya_supplier_bu` BEFORE UPDATE ON `supplier`
@@ -84,7 +87,7 @@ _UPDATED_SHAPE = "\n  AND ".join(
         f"IFNULL(json_length(NEW.snapshot) = {SNAPSHOT_LENGTH}, FALSE)",
         *(
             f"IFNULL(json_type(json_extract(NEW.snapshot,'$.{field}'))='STRING', FALSE)"
-            for field in TEXT_FIELDS
+            for field in BOUND_FIELDS
         ),
         _snapshot_boolean("NEW.snapshot", "$.active", "s.active"),
         _snapshot_integer("NEW.snapshot", "$.revision", "s.revision + 1"),

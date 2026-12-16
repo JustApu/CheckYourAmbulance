@@ -305,6 +305,9 @@ class SupplierPageTests(CatalogCase):
         page = self.call(supplier_detail, self.admin, path=path, supplier_id=str(supplier.pk))
         self.assertContains(page, "Supplier made inactive")
         self.assertContains(page, "Make supplier active")
+        # The history shows the recorded fields, not the derived matching key (#675).
+        self.assertContains(page, "<dd>Distributor</dd>", html=False)
+        self.assertNotContains(page, "Name key")
 
     def test_a_missing_or_malformed_active_state_is_a_bad_request(self):
         self.call(supplier_list, self.admin, "post", ACME)
@@ -696,7 +699,8 @@ class SupplierDatabaseTests(CatalogCase):
             with self.subTest(sql=sql[:40]):
                 self.execute_refused(sql, params, "identity is fixed")
         self.assertEqual(
-            suppliers.snapshot(self.row(supplier_id)), {**ACME, "active": True, "revision": 1}
+            suppliers.snapshot(self.row(supplier_id)),
+            {**ACME, "name_key": suppliers.name_key(ACME["name"]), "active": True, "revision": 1},
         )
 
         # The commands still change it, and an earlier event cannot be replayed.
@@ -746,6 +750,7 @@ class SupplierDatabaseTests(CatalogCase):
         live = suppliers.snapshot(self.row(supplier_id))
         changed = {**live, "phone": "555-0199", "revision": 2}
         without_notes = {key: value for key, value in changed.items() if key != "notes"}
+        without_key = {key: value for key, value in changed.items() if key != "name_key"}
         for label, snapshot in (
             ("the live revision", {**changed, "revision": 1}),
             ("a skipped revision", {**changed, "revision": 3}),
@@ -754,7 +759,9 @@ class SupplierDatabaseTests(CatalogCase):
             ("active as a number", {**changed, "active": 1}),
             ("phone not text", {**changed, "phone": 5550199}),
             ("a missing field", without_notes),
-            ("an extra field", {**changed, "name_key": "synthetic medical supply"}),
+            ("no name key", without_key),
+            ("name key not text", {**changed, "name_key": 1}),
+            ("an extra field", {**changed, "seed_key": None}),
         ):
             with self.subTest(label), self.assertRaisesRegex(DatabaseError, "snapshot mismatch"):
                 self.insert_event("UPDATED", 2, supplier_id, command, snapshot)
@@ -822,9 +829,14 @@ class SupplierDatabaseTests(CatalogCase):
             supplier_id = self.create()
         command = CommandReceipt.objects.get(command_type="SUPPLIER_CREATE")
         live = suppliers.snapshot(self.row(supplier_id))
-        self.assertEqual(live, {**ACME, "active": True, "revision": 1})
+        self.assertEqual(
+            live,
+            {**ACME, "name_key": suppliers.name_key(ACME["name"]), "active": True, "revision": 1},
+        )
         for label, snapshot in (
             ("another name", {**live, "name": "Other Supply"}),
+            ("another name key", {**live, "name_key": "other supply"}),
+            ("a name key of another case", {**live, "name_key": ACME["name"]}),
             ("another case", {**live, "name": ACME["name"].upper()}),
             ("another address", {**live, "address": "1 Example Way"}),
             ("inactive", {**live, "active": False}),
@@ -834,6 +846,43 @@ class SupplierDatabaseTests(CatalogCase):
                 self.insert_event("CREATED", 1, supplier_id, command, snapshot)
         self.insert_event("CREATED", 1, supplier_id, command, live)
         self.assertEqual(SupplierEvent.objects.filter(supplier_id=supplier_id).count(), 1)
+
+    def test_a_name_key_its_event_does_not_record_is_refused(self):
+        """Codex review on #678: a command-backed change cannot commit a matching key that its
+        event does not record."""
+        for label, forged in (
+            ("the old key with a new name", False),
+            ("the right name with another key", True),
+        ):
+            with self.subTest(label):
+                supplier_id = self.create(name=f"{label} supplier")
+                row_key = self.row(supplier_id).name_key
+                event_key = "forged key" if forged else row_key
+                command = self.withheld(
+                    "SUPPLIER_UPDATE",
+                    lambda sid=supplier_id: self.update(sid, name="Renamed Supply"),
+                )
+                live = suppliers.snapshot(self.row(supplier_id))
+                # Valid command, sequence and next revision: the event itself is accepted.
+                self.insert_event(
+                    "UPDATED",
+                    2,
+                    supplier_id,
+                    command,
+                    {**live, "name": "Renamed Supply", "name_key": event_key, "revision": 2},
+                )
+                # The row cannot take any key but the event's: not the right one, not another.
+                for key in ("renamed supply", "another key"):
+                    self.execute_refused(
+                        "UPDATE supplier SET name='Renamed Supply', name_key=%s, revision=2 "
+                        "WHERE id=%s",
+                        [key, supplier_id],
+                        "needs its event",
+                    )
+                row = self.row(supplier_id)
+                self.assertEqual(
+                    (row.name, row.name_key, row.revision), (f"{label} supplier", row_key, 1)
+                )
 
     def test_a_supplier_without_events_takes_event_one_at_its_first_change(self):
         # Only fixtures insert a supplier without its create command.

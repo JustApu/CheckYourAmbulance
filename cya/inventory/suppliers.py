@@ -122,7 +122,11 @@ def _run(context, command_type, request, build):
 
 
 def snapshot(row):
-    return {field: getattr(row, field) for field in (*FIELDS, "active", "revision")}
+    """The complete record after a change: the fields, name_key, active and revision. The database
+    binds every key to the row (``0032_supplier_rules``), name_key included, so a change cannot
+    commit a matching key its history does not record (issue #675). Events written before #675
+    have no name_key."""
+    return {field: getattr(row, field) for field in (*FIELDS, "name_key", "active", "revision")}
 
 
 def _write_event(receipt, actor, row, event_type):
