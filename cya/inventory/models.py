@@ -893,75 +893,52 @@ class LedgerLine(models.Model):
 
 # Acquisition cost (SPEC 10.7 CST-1 to CST-5, issue #586). Costs are financial data (IAZ-2): read
 # with financial view and entered or corrected with financial manage at the location.
-COST_LAYER_ORIGINS = ("RECEIPT", "OPENING_BALANCE", "RETURN", "TRANSFER", "UNRECORDED")
+COST_LAYER_ORIGINS = ("RECEIPT", "OPENING_BALANCE", "RETURN")
 MAX_COST = 1_000_000_000  # per entered unit, in the agency's currency
 COST_PLACES = 4  # the cost as entered
 BASE_COST_PLACES = 10  # the cost per base unit
 
 
 class CostLayer(models.Model):
-    """Stock that entered one stock group together, at one cost (CST-2).
+    """The stock one incoming line brought into its group, at one cost (CST-1, CST-2).
 
-    Each incoming ledger line creates layers in its group: a receipt or opening balance one layer
-    with the cost entered or unknown (CST-1), a return one layer of unknown cost [P], and a
-    transfer in one layer for each layer it took from the source, which keeps that layer's cost by
-    pointing at it (``source_layer``); stock transferred from a group that had no layer for it (posted
-    before costs were kept) arrives as an *unrecorded* layer of unknown cost. Only origin layers carry a cost, so a correction to one
-    (CostCorrection) follows its stock wherever it was transferred. Which layers are still held is
-    derived from the ledger: stock leaves a group first in, first out (cya.inventory.costs).
+    A receipt or opening-balance line has a layer at the cost entered or unknown; a return line a
+    layer of unknown cost [P]. Nothing else is stored: which layers a group holds, and which a
+    transfer carried, are derived from the ledger in effective order (cya.inventory.costs), so a
+    later backdated posting changes them as it changes the balances. A correction
+    (CostCorrection) changes a layer's cost wherever its stock went.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="layers")
-    ledger_line = models.ForeignKey(LedgerLine, on_delete=models.PROTECT, related_name="layers")
-    sequence = models.PositiveIntegerField()
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="layer")
     origin = models.CharField(max_length=15)
     quantity = models.BigIntegerField()
     # Per entered unit as entered, and per base unit; both NULL when the cost is unknown (CST-1).
     entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
     unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
-    source_layer = models.ForeignKey(
-        "self", null=True, on_delete=models.PROTECT, related_name="transferred"
-    )
 
     class Meta:
         db_table = "cost_layer"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="cost_layer_org_id"),
-            models.UniqueConstraint(
-                fields=["ledger_line", "sequence"], name="cost_layer_line_sequence"
-            ),
             models.CheckConstraint(
                 condition=models.Q(origin__in=COST_LAYER_ORIGINS), name="cost_layer_origin"
             ),
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name="cost_layer_quantity"),
-            models.CheckConstraint(condition=models.Q(sequence__gte=1), name="cost_layer_seq_min"),
-            # Known costs are not negative, and the two forms are known or unknown together.
+            # Known costs are not negative, and the two forms are known or unknown together; a
+            # return enters with an unknown cost [P].
             models.CheckConstraint(
                 condition=(
                     models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
                 )
-                | (models.Q(entered_unit_cost__gte=0) & models.Q(unit_cost__gte=0)),
-                name="cost_layer_cost",
-            ),
-            # A transferred layer takes its cost from its source; a return enters unknown [P].
-            models.CheckConstraint(
-                condition=(
-                    models.Q(origin="TRANSFER")
-                    & models.Q(source_layer__isnull=False)
-                    & models.Q(unit_cost__isnull=True)
-                )
                 | (
-                    models.Q(origin__in=("RETURN", "UNRECORDED"))
-                    & models.Q(source_layer__isnull=True)
-                    & models.Q(unit_cost__isnull=True)
-                )
-                | (
-                    models.Q(origin__in=("RECEIPT", "OPENING_BALANCE"))
-                    & models.Q(source_layer__isnull=True)
+                    models.Q(entered_unit_cost__gte=0)
+                    & models.Q(unit_cost__gte=0)
+                    & ~models.Q(origin="RETURN")
                 ),
-                name="cost_layer_shape",
+                name="cost_layer_cost",
             ),
         ]
 
@@ -970,7 +947,7 @@ class CostLayer(models.Model):
 
 
 class CostCorrection(models.Model):
-    """A corrected cost for an origin layer: an audited correction with a reason (CST-3, LCR-1).
+    """A corrected cost for a layer: an audited correction with a reason (CST-3, LCR-1).
 
     The layer keeps the cost it was entered with; its current cost is its latest correction.
     """

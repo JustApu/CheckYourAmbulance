@@ -30,14 +30,11 @@ ORIGIN_LABELS = {
     "RECEIPT": "Receipt",
     "OPENING_BALANCE": "Opening balance",
     "RETURN": "Return",
-    "TRANSFER": "Transfer",
-    "UNRECORDED": "No cost recorded",
 }
 REFUSALS = {
     "INVALID_COST": "Enter a cost of zero or more, with up to 4 decimal places, or leave it empty.",
     "COST_REASON_REQUIRED": "Give a reason of up to 2,000 characters for the correction.",
     "COST_LAYER_NOT_FOUND": "That cost layer was not found.",
-    "COST_LAYER_NOT_ORIGIN": "Correct the cost where this stock was received.",
     "NO_CHANGE": "That is already the cost.",
 }
 
@@ -66,22 +63,24 @@ def _unavailable(request):
     )
 
 
-def _layers(user, balance, manage_cache):
+def _layers(user, balance, manage_cache, replays):
     rows = []
-    for layer, quantity in costs.remaining_layers(balance):
-        origin = costs.origin_of(layer)
-        cost = costs.unit_cost(layer)
+    for entry in costs.held(balance, replays):
+        layer = entry.layer
+        origin = ORIGIN_LABELS[layer.origin] if layer else "No cost recorded"
+        if entry.transferred:
+            origin += ", transferred"
         rows.append(
             {
-                "id": origin.pk,
-                "received": layer.ledger_line.effective_at,
-                "origin": ORIGIN_LABELS[layer.origin],
-                "quantity": quantity,
-                "unit_cost": cost,
-                "correctable": origin.pk is not None
-                and origin.origin in costs.CORRECTABLE
+                "id": layer.pk if layer else None,
+                "received": entry.received_at,
+                "origin": origin,
+                "quantity": entry.quantity,
+                "unit_cost": costs.unit_cost(layer),
+                # Corrected where the stock was received (CST-3).
+                "correctable": layer is not None
                 and costs._allowed(
-                    user, "financial_manage", origin.balance.location_id, manage_cache
+                    user, "financial_manage", layer.balance.location_id, manage_cache
                 ),
             }
         )
@@ -98,7 +97,8 @@ def stock_value(request):
     error = None
     status = 200
     try:
-        if not _financial_locations(user):
+        # A grant at the agency root counts even before any location exists (IAZ-1).
+        if not _financial_locations(user) and not costs.allowed_at_root(user, "financial_view"):
             from cya.shell import navigation
             from cya.shell.views import deny_section
 
@@ -136,8 +136,13 @@ def stock_value(request):
     try:
         total = costs.valuation(user)
         manage_cache = {}
+        replays = {}
         groups = [
-            {"balance": balance, "value": value, "layers": _layers(user, balance, manage_cache)}
+            {
+                "balance": balance,
+                "value": value,
+                "layers": _layers(user, balance, manage_cache, replays),
+            }
             for balance, value in total.groups[:GROUP_LIMIT]
         ]
     except (DatabaseError, AuthorizationUnavailable, ValueError, CommandRefused) as failure:

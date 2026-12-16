@@ -1,11 +1,13 @@
 """Acquisition cost layers and valuation (SPEC 10.7 CST-1 to CST-4, IAZ-2; issue #586)."""
 
+import datetime
 from decimal import Decimal
 from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory
+from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
@@ -28,7 +30,7 @@ class CostCase(LedgerCase):
     def layers(self, transaction_id):
         return list(
             CostLayer.objects.filter(ledger_line__ledger_transaction_id=transaction_id).order_by(
-                "ledger_line__line_number", "sequence"
+                "ledger_line__line_number"
             )
         )
 
@@ -39,6 +41,16 @@ class CostCase(LedgerCase):
 
     def value(self, location_id):
         return costs.group_value(self.group(location_id))
+
+    def held(self, location_id):
+        return [
+            (
+                entry.layer.ledger_line.ledger_transaction_id if entry.layer else None,
+                entry.quantity,
+                entry.transferred,
+            )
+            for entry in costs.held(self.group(location_id))
+        ]
 
     def correct(self, layer, unit_cost, reason="Synthetic invoice checked", actor=None):
         return self.invoke(
@@ -80,8 +92,7 @@ class CostLayerTests(CostCase):
         self.post("RECEIPT", [self.line(self.shelf, 4, unit_cost="1")])
         self.post("WITHDRAWAL", [self.line(self.shelf, 12)])
         held = [
-            (layer.origin, quantity)
-            for layer, quantity in costs.remaining_layers(self.group(self.shelf))
+            (entry.layer.origin, entry.quantity) for entry in costs.held(self.group(self.shelf))
         ]
         self.assertEqual(held, [("RECEIPT", 3), ("RECEIPT", 4)])
         value = self.value(self.shelf)
@@ -93,24 +104,15 @@ class CostLayerTests(CostCase):
 
     def test_a_transfer_moves_layers_with_their_cost_and_a_correction_follows_them(self):
         first = self.post("RECEIPT", [self.line(self.shelf, 10, unit_cost="2.50")])
-        self.post("RECEIPT", [self.line(self.shelf, 5, unit_cost="4")])
-        moved = self.post(
-            "TRANSFER", [self.line(self.shelf, 12, destination_location_id=self.cabinet)]
-        )
-        arrived = self.layers(moved)
-        self.assertEqual(
-            [
-                (layer.origin, layer.quantity, layer.source_layer.ledger_line.ledger_transaction_id)
-                for layer in arrived
-            ],
-            [
-                ("TRANSFER", 10, first),
-                ("TRANSFER", 2, arrived[1].source_layer.ledger_line.ledger_transaction_id),
-            ],
-        )
+        second = self.post("RECEIPT", [self.line(self.shelf, 5, unit_cost="4")])
+        self.post("TRANSFER", [self.line(self.shelf, 12, destination_location_id=self.cabinet)])
+        # Only receipts store layers; a transfer is derived from the ledger.
+        self.assertEqual(CostLayer.objects.count(), 2)
+        self.assertEqual(self.held(self.cabinet), [(first, 10, True), (second, 2, True)])
+        self.assertEqual(self.held(self.shelf), [(second, 3, False)])
         self.assertEqual(self.value(self.cabinet).rounded, Decimal("33.00"))
         self.assertEqual(self.value(self.shelf).rounded, Decimal("12.00"))
-        # The shelf keeps the later layer; the cabinet sends its oldest first.
+        # The cabinet sends its oldest first; the shelf then holds them after its own.
         self.post("TRANSFER", [self.line(self.cabinet, 11, destination_location_id=self.shelf)])
         self.assertEqual(self.value(self.cabinet).rounded, Decimal("4.00"))
         self.assertEqual(self.value(self.shelf).rounded, Decimal("41.00"))
@@ -118,6 +120,39 @@ class CostLayerTests(CostCase):
         # CST-3: the corrected cost reaches every place the layer's stock went.
         self.assertEqual(self.value(self.shelf).rounded, Decimal("46.00"))
         self.assertEqual(self.layers(first)[0].entered_unit_cost, Decimal("2.5000"))
+
+    def test_a_backdated_posting_changes_which_layers_a_later_transfer_carried(self):
+        now = timezone.now()
+        early = self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 5, unit_cost="1")],
+            effective_at=now - datetime.timedelta(hours=4),
+            reason="Synthetic late entry",
+        )
+        later = self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 5, unit_cost="2")],
+            effective_at=now - datetime.timedelta(hours=3),
+            reason="Synthetic late entry",
+        )
+        self.post(
+            "TRANSFER",
+            [self.line(self.shelf, 5, destination_location_id=self.cabinet)],
+            effective_at=now - datetime.timedelta(hours=1),
+            reason="Synthetic late entry",
+        )
+        self.assertEqual(self.held(self.cabinet), [(early, 5, True)])
+        # A withdrawal recorded later but effective before the transfer took the early layer, so
+        # at the transfer's instant the shelf held only the later one (Codex review of #664).
+        self.post(
+            "WITHDRAWAL",
+            [self.line(self.shelf, 5)],
+            effective_at=now - datetime.timedelta(hours=2),
+            reason="Synthetic late entry",
+        )
+        self.assertEqual(self.held(self.cabinet), [(later, 5, True)])
+        self.assertEqual(self.held(self.shelf), [])
+        self.assertEqual(self.value(self.cabinet).rounded, Decimal("10.00"))
 
     def test_a_return_enters_with_unknown_cost(self):
         self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="5")])
@@ -134,20 +169,14 @@ class CostLayerTests(CostCase):
     def test_stock_without_layers_counts_as_unknown_and_moves_as_unrecorded(self):
         with mock.patch("cya.inventory.ledger.costs.record_layers"):
             self.post("RECEIPT", [self.line(self.shelf, 6)])
-        self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="7")])
+        costed = self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="7")])
         self.assertEqual(self.value(self.shelf).unknown_quantity, 6)
-        moved = self.post(
-            "TRANSFER", [self.line(self.shelf, 7, destination_location_id=self.cabinet)]
-        )
-        self.assertEqual(
-            [(layer.origin, layer.quantity) for layer in self.layers(moved)],
-            [("UNRECORDED", 6), ("TRANSFER", 1)],
-        )
+        self.post("TRANSFER", [self.line(self.shelf, 7, destination_location_id=self.cabinet)])
+        self.assertEqual(self.held(self.cabinet), [(None, 6, True), (costed, 1, True)])
         value = self.value(self.cabinet)
-        self.assertEqual((value.rounded, value.unknown_quantity), (Decimal("7.00"), 6))
-        self.correct(self.layers(moved)[0], "1.5")
-        self.assertEqual(self.value(self.cabinet).rounded, Decimal("16.00"))
-        self.assertTrue(self.value(self.cabinet).complete)
+        self.assertEqual(
+            (value.rounded, value.unknown_quantity, value.complete), (Decimal("7.00"), 6, False)
+        )
 
     def test_entering_a_cost_is_validated_and_needs_financial_manage(self):
         for value in ("-1", "1.23456", "abc", "NaN", "Infinity", "1000000000", True, 1.5, ["1"]):
@@ -213,13 +242,6 @@ class CostCorrectionTests(CostCase):
         self.assertEqual({row.target_type for row in audited}, {"LEDGER_TRANSACTION"})
         self.assertEqual({str(row.target_id) for row in audited}, {posted})
 
-    def test_a_transferred_layer_is_corrected_at_its_origin(self):
-        self.post("RECEIPT", [self.line(self.shelf, 4, unit_cost="2")])
-        moved = self.post(
-            "TRANSFER", [self.line(self.shelf, 4, destination_location_id=self.cabinet)]
-        )
-        self.assertEqual(self.correct_refusal(self.layers(moved)[0], "3"), "COST_LAYER_NOT_ORIGIN")
-
     def test_valuation_shows_only_locations_with_financial_view(self):
         self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="5")])
         self.post("RECEIPT", [self.line(self.cabinet, 3, unit_cost="1")])
@@ -251,10 +273,7 @@ class CostDatabaseTests(CostCase):
                     cursor.execute(sql, [str(layer.pk)])
 
     def test_the_database_keeps_layers_on_their_lines(self):
-        source = self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="5")])
-        [shelf_layer] = self.layers(source)
-        self.post("RECEIPT", [self.line(self.cabinet, 2, unit_cost="5")])
-        cabinet_layer = CostLayer.objects.get(balance=self.group(self.cabinet))
+        self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="5")])
         # Postings whose layers are left to this test, so each rule is checked on its own.
         with mock.patch("cya.inventory.ledger.costs.record_layers"):
             bare = self.post("RECEIPT", [self.line(self.shelf, 3)])
@@ -262,45 +281,43 @@ class CostDatabaseTests(CostCase):
                 "TRANSFER", [self.line(self.shelf, 1, destination_location_id=self.cabinet)]
             )
         received = moved_line(bare, 1)
-        arrival = moved_line(moved, 1)
 
         def layer(line, **fields):
-            return {"ledger_line": line, "balance_id": line.balance_id, "quantity": 1, **fields}
+            return {
+                "ledger_line": line,
+                "balance_id": line.balance_id,
+                "origin": "RECEIPT",
+                "quantity": line.base_quantity,
+                **fields,
+            }
 
         for name, fields in (
-            ("origin is not the line's type", layer(received, sequence=1, origin="RETURN")),
-            ("unrecorded on a receipt", layer(received, sequence=1, origin="UNRECORDED")),
-            ("sequence gap", layer(received, sequence=2, origin="RECEIPT")),
-            ("more than the line", layer(received, sequence=1, origin="RECEIPT", quantity=4)),
+            ("origin is not the line's type", layer(received, origin="RETURN")),
+            ("less than the line", layer(received, quantity=2)),
+            ("another group", layer(received, balance_id=moved_line(moved, 1).balance_id)),
+            ("outgoing end", layer(moved_line(moved, -1), quantity=1, origin="TRANSFER")),
+            ("incoming end of a transfer", layer(moved_line(moved, 1), origin="TRANSFER")),
             (
-                "outgoing end",
+                "a return with a cost",
                 layer(
-                    moved_line(moved, -1), sequence=1, origin="TRANSFER", source_layer=shelf_layer
+                    received,
+                    origin="RETURN",
+                    unit_cost=Decimal("1"),
+                    entered_unit_cost=Decimal("1"),
                 ),
-            ),
-            (
-                "source elsewhere",
-                layer(arrival, sequence=1, origin="TRANSFER", source_layer=cabinet_layer),
             ),
         ):
             with self.subTest(name), self.assertRaises(DatabaseError):
                 with transaction.atomic():
                     CostLayer.objects.create(organization=self.org, **fields)
-        # The same rows done right are accepted.
-        CostLayer.objects.create(
-            organization=self.org, **layer(received, sequence=1, origin="RECEIPT", quantity=3)
-        )
-        CostLayer.objects.create(
-            organization=self.org,
-            **layer(arrival, sequence=1, origin="TRANSFER", source_layer=shelf_layer),
-        )
-        self.assertEqual(CostLayer.objects.filter(ledger_line__in=[received, arrival]).count(), 2)
+        # The same line done right is accepted, once.
+        CostLayer.objects.create(organization=self.org, **layer(received))
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            CostLayer.objects.create(organization=self.org, **layer(received))
+        self.assertEqual(CostLayer.objects.filter(ledger_line=received).count(), 1)
 
     def test_the_database_attributes_corrections_to_their_command(self):
         posted = self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="5")])
-        moved = self.post(
-            "TRANSFER", [self.line(self.shelf, 1, destination_location_id=self.cabinet)]
-        )
         [layer] = self.layers(posted)
         self.correct(layer, "6")
         genuine = CostCorrection.objects.get(layer=layer)
@@ -312,13 +329,6 @@ class CostDatabaseTests(CostCase):
                 "sequence": 2,
                 "command": foreign.command,
                 "recorded_at": foreign.recorded_at,
-            },
-            # A transferred layer.
-            {
-                "layer": self.layers(moved)[0],
-                "sequence": 1,
-                "command": genuine.command,
-                "recorded_at": genuine.recorded_at,
             },
             # Out of sequence.
             {

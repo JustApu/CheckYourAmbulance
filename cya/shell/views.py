@@ -315,8 +315,9 @@ def inventory(request):
             entries=inventory_entries,
         ).allowed
         from cya.inventory.cost_views import _financial_locations
+        from cya.inventory.costs import allowed_at_root
 
-        can_view_value = bool(_financial_locations(user))
+        can_view_value = bool(_financial_locations(user)) or allowed_at_root(user, "financial_view")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = can_view_value = False
     return render(

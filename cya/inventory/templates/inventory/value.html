@@ -31,7 +31,7 @@
     <tbody>
     {% for layer in group.layers %}
     <tr>
-      <td><time datetime="{{ layer.received|utc_iso }}">{{ layer.received|station_time }}</time></td>
+      <td>{% if layer.received %}<time datetime="{{ layer.received|utc_iso }}">{{ layer.received|station_time }}</time>{% else %}—{% endif %}</td>
       <td>{{ layer.origin }}</td>
       <td>{{ layer.quantity }}</td>
       <td>{% if layer.unit_cost is None %}Unknown{% else %}{{ layer.unit_cost|floatformat:4 }}{% endif %}</td>

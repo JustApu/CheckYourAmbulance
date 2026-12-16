@@ -1,29 +1,25 @@
-"""Acquisition cost layers, valuation and cost corrections (SPEC 10.7 CST-1 to CST-5; issue #586).
+"""Acquisition cost layers, valuation and cost corrections (SPEC 10.7 CST-1 to CST-4; issue #586).
 
 **Entering a cost (CST-1).** A receipt or opening-balance line may carry a cost per entered unit;
 leaving it out records the cost as **unknown**, which is not zero. Entering one needs *financial
 manage* at the line's location (CST-3). The cost is stored as entered and per base unit.
 
-**Layers (CST-2).** Posting creates the layers of each incoming line (``record_layers``, called
-by the ledger inside the posting):
-- a receipt or opening balance: one layer, at the cost entered or unknown;
-- a return: one layer of unknown cost, since a return is not linked to its issue yet [P] (#593);
-- a transfer in: one layer for each source layer it takes, first in, first out, pointing at that
-  layer so it keeps its cost (MOV-7).
+**Layers (CST-2).** Posting stores one layer for each receipt, opening-balance or return line
+(``record_layers``, inside the posting): at the cost entered or unknown, and for a return always
+unknown, since a return is not linked to its issue yet [P] (#593). Nothing else is stored.
 
-Stock posted before costs were kept has no layer; it counts as *unrecorded* stock of unknown
-cost, oldest in its group, and a transfer of it arrives as an unrecorded layer that a correction
-may give a cost. Which layers a group still holds is derived from the ledger
-(``remaining_layers``). A transfer's
-picks are recorded by its layers; every other outgoing line takes from the oldest remaining
-layers, in the order the ledger lines are effective. The layers of a group always add up to the
-quantity that entered it, so what remains always equals its balance. Returnable assignments
-(PROP-5) and linked returns arrive with property (#613); their layers follow the same rules.
+Which layers each group holds is derived (``held``) by replaying the stock's ledger lines in
+effective order (effective instant, then recording, then transaction and line): every outgoing
+line takes its group's oldest layers first, and a transfer's incoming end receives exactly what
+its outgoing end took, keeping each layer and its cost (MOV-7). A backdated posting therefore
+changes which layers later withdrawals and transfers took, as it changes the balances (LCR-2).
+Stock with no layer (posted before costs were kept) is *unrecorded*: unknown cost, in ledger
+order. Returnable assignments (PROP-5) and linked returns arrive with property (#613) and follow
+the same replay.
 
-**Corrections (CST-3, LCR-1).** ``correct_cost`` changes the cost of an origin layer (a receipt,
-opening balance or return). It needs financial manage at that layer's location and a reason, and
-is audited. The layer keeps the cost it was entered with; its current cost is the latest
-correction, and the layers transferred from it follow.
+**Corrections (CST-3, LCR-1).** ``correct_cost`` changes a layer's cost. It needs financial manage
+at the layer's location and a reason, and is audited against the posting. The layer keeps the cost
+it was entered with; its current cost is the latest correction, wherever its stock went.
 
 **Valuation (CST-4).** A value states the quantity whose cost is unknown and is complete only when
 there is none. ``valuation`` shows only groups at locations where the user has *financial view*;
@@ -31,6 +27,7 @@ others are absent (IAZ-5).
 """
 
 import decimal
+from collections import deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -52,9 +49,6 @@ from cya.inventory.models import (
 
 CENT = Decimal("0.01")
 MAX_REASON = 2000
-
-
-CORRECTABLE = frozenset({"RECEIPT", "OPENING_BALANCE", "RETURN", "UNRECORDED"})
 
 
 # Values ---------------------------------------------------------------------------------------
@@ -117,150 +111,133 @@ def may_view_costs(user, location_id, cache=None):
 # Layers ---------------------------------------------------------------------------------------
 
 
-def _unrecorded(line, quantity):
-    """Stock of a line with no layer for it (posted before costs were kept): unknown cost."""
-    return CostLayer(
-        id=None,
-        organization_id=line.organization_id,
-        balance_id=line.balance_id,
-        ledger_line=line,
-        sequence=0,
-        origin="UNRECORDED",
-        quantity=quantity,
-    )
-
-
-def remaining_layers(balance, exclude_transaction_id=None):
-    """The layers a stock group still holds, oldest first, as (layer, quantity) pairs (CST-2).
-
-    Lines are taken in ledger order (effective instant, then recording). A transfer's picks are its
-    layers; every other outgoing quantity leaves the oldest layers first. ``exclude_transaction_id``
-    leaves out the posting being recorded.
-    """
-    lines = LedgerLine.objects.filter(
-        balance_id=balance.pk, ledger_transaction__recorded_at__isnull=False
-    )
-    if exclude_transaction_id is not None:
-        lines = lines.exclude(ledger_transaction_id=exclude_transaction_id)
-    inbound = list(
-        lines.filter(base_quantity__gt=0)
-        .select_related("ledger_transaction")
-        .order_by("effective_at", "ledger_transaction__recorded_at", "line_number")
-    )
-    by_line = {}
-    for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in inbound]).order_by(
-        "sequence"
-    ):
-        by_line.setdefault(layer.ledger_line_id, []).append(layer)
-    ordered = []
-    for line in inbound:
-        rows = by_line.get(line.pk, [])
-        for row in rows:
-            row.ledger_line = line
-        missing = line.base_quantity - sum(row.quantity for row in rows)
-        ordered.extend(rows)
-        if missing > 0:
-            ordered.append(_unrecorded(line, missing))
-    available = [layer.quantity for layer in ordered]
-    index = {layer.pk: number for number, layer in enumerate(ordered) if layer.pk is not None}
-    picks = CostLayer.objects.filter(source_layer__balance_id=balance.pk)
-    if exclude_transaction_id is not None:
-        picks = picks.exclude(ledger_line__ledger_transaction_id=exclude_transaction_id)
-    picked = 0
-    for source_id, quantity in picks.values_list("source_layer_id", "quantity"):
-        available[index[source_id]] -= quantity
-        picked += quantity
-    outgoing = -sum(lines.filter(base_quantity__lt=0).values_list("base_quantity", flat=True))
-    taken = outgoing - picked
-    remaining = []
-    for layer, quantity in zip(ordered, available, strict=True):
-        used = min(quantity, max(taken, 0))
-        taken -= used
-        if quantity - used > 0:
-            remaining.append((layer, quantity - used))
-    if taken > 0:
-        raise CommandRefused("COST_LAYERS_INCONSISTENT")
-    return remaining
-
-
-def _pick(balance, quantity, transaction_id):
-    """The source layers a transfer takes, first in, first out, as (layer, quantity) pairs."""
-    picks = []
-    for layer, held in remaining_layers(balance, exclude_transaction_id=transaction_id):
-        if quantity == 0:
-            break
-        used = min(held, quantity)
-        picks.append((layer, used))
-        quantity -= used
-    if quantity:
-        raise CommandRefused("COST_LAYERS_INCONSISTENT")
-    return picks
-
-
 def record_layers(transaction_type, entries):
-    """Create the cost layers of a posting's incoming lines (called inside the posting).
+    """Store the layers of a posting's receipt, opening-balance or return lines (CST-1, CST-2).
 
-    ``entries`` are (line, source balance or None, entered cost) for each line of the posting, in
-    line order; the source balance is the group the incoming end of a transfer comes from.
+    ``entries`` are (line, entered cost or None) for each line of the posting.
     """
-    layers = []
-    for line, source_balance, entered in entries:
-        if line.base_quantity <= 0:
-            continue
-        if transaction_type == "TRANSFER":
-            number = 0
-            for source, used in _pick(
-                source_balance, line.base_quantity, line.ledger_transaction_id
-            ):
-                number += 1
-                # Stock with no layer moves as unrecorded stock: its cost stays unknown.
-                layers.append(
-                    CostLayer(
-                        organization_id=line.organization_id,
-                        balance_id=line.balance_id,
-                        ledger_line=line,
-                        sequence=number,
-                        origin="TRANSFER" if source.pk is not None else "UNRECORDED",
-                        quantity=used,
-                        source_layer=source if source.pk is not None else None,
-                    )
-                )
-            continue
-        layers.append(
-            CostLayer(
-                organization_id=line.organization_id,
-                balance_id=line.balance_id,
-                ledger_line=line,
-                sequence=1,
-                origin=transaction_type,
-                quantity=line.base_quantity,
-                entered_unit_cost=entered,
-                unit_cost=base_cost(entered, line.base_per_unit),
-            )
+    if transaction_type not in ("RECEIPT", "OPENING_BALANCE", "RETURN"):
+        return
+    for line, entered in entries:
+        if transaction_type == "RETURN":
+            entered = None
+        CostLayer.objects.create(
+            organization_id=line.organization_id,
+            balance_id=line.balance_id,
+            ledger_line=line,
+            origin=transaction_type,
+            quantity=line.base_quantity,
+            entered_unit_cost=entered,
+            unit_cost=base_cost(entered, line.base_per_unit),
         )
-    # One at a time, so each layer's checks see the layers before it (migration 0016).
-    for layer in layers:
-        layer.save(force_insert=True)
 
 
-def origin_of(layer):
-    """The receipt, opening balance or return layer a layer's cost comes from."""
-    seen = set()
-    while layer.source_layer_id is not None:
-        if layer.pk in seen:
-            raise ValueError("cost layer cycle")
-        seen.add(layer.pk)
-        layer = layer.source_layer
-    return layer
+@dataclass
+class Held:
+    """Stock a group holds from one layer, or unrecorded stock (``layer`` None): unknown cost."""
+
+    layer: object
+    quantity: int
+    received_at: object
+    transferred: bool = False
+
+
+def _take(queue, quantity):
+    taken = []
+    while quantity > 0 and queue:
+        first = queue[0]
+        used = min(first.quantity, quantity)
+        taken.append(Held(first.layer, used, first.received_at, first.transferred))
+        first.quantity -= used
+        quantity -= used
+        if first.quantity == 0:
+            queue.popleft()
+    if quantity > 0:
+        # More left than the replay shows it held: the rest is of unknown cost.
+        taken.append(Held(None, quantity, None, False))
+    return taken
+
+
+def _replay(organization_id, item_id, variant_id, lot, expiry):
+    """What each group of one stock identity holds, oldest first: {balance id: [Held]}."""
+    lines = LedgerLine.objects.filter(
+        organization_id=organization_id,
+        item_id=item_id,
+        variant_id=variant_id,
+        lot=lot,
+        expiry=expiry,
+        ledger_transaction__recorded_at__isnull=False,
+    ).order_by(
+        "effective_at", "ledger_transaction__recorded_at", "ledger_transaction_id", "line_number"
+    )
+    if variant_id is None:
+        lines = lines.filter(variant_id__isnull=True)
+    if expiry is None:
+        lines = lines.filter(expiry__isnull=True)
+    lines = list(lines.select_related("ledger_transaction"))
+    layers = {
+        layer.ledger_line_id: layer
+        for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines])
+    }
+    queues = {}
+    index = 0
+    while index < len(lines):
+        # One transaction at a time: its outgoing ends first, so a transfer's incoming end
+        # receives what its outgoing end took.
+        end = index
+        while (
+            end < len(lines)
+            and lines[end].ledger_transaction_id == lines[index].ledger_transaction_id
+        ):
+            end += 1
+        batch = lines[index:end]
+        index = end
+        moving = {}
+        for line in batch:
+            if line.base_quantity < 0:
+                taken = _take(queues.setdefault(line.balance_id, deque()), -line.base_quantity)
+                if line.ledger_transaction.transaction_type == "TRANSFER":
+                    moving[(line.location_id, line.counterpart_location_id)] = taken
+        for line in batch:
+            if line.base_quantity <= 0:
+                continue
+            queue = queues.setdefault(line.balance_id, deque())
+            if line.ledger_transaction.transaction_type == "TRANSFER":
+                taken = moving.pop((line.counterpart_location_id, line.location_id), [])
+                for held in taken:
+                    queue.append(Held(held.layer, held.quantity, held.received_at, True))
+                missing = line.base_quantity - sum(held.quantity for held in taken)
+                if missing > 0:
+                    queue.append(Held(None, missing, line.effective_at, True))
+            else:
+                queue.append(Held(layers.get(line.pk), line.base_quantity, line.effective_at))
+    return {balance_id: list(queue) for balance_id, queue in queues.items()}
+
+
+def held(balance, cache=None):
+    """The layers a stock group holds, oldest first, as Held entries (CST-2)."""
+    key = (
+        balance.organization_id,
+        balance.item_id,
+        balance.variant_id,
+        balance.lot,
+        balance.expiry,
+    )
+    if cache is not None and key in cache:
+        groups = cache[key]
+    else:
+        groups = _replay(*key)
+        if cache is not None:
+            cache[key] = groups
+    return [entry for entry in groups.get(balance.pk, []) if entry.quantity > 0]
 
 
 def unit_cost(layer):
     """A layer's current cost per base unit, or None when unknown (CST-1, CST-3)."""
-    origin = origin_of(layer)
-    if origin.pk is None:
+    if layer is None:
         return None
-    corrected = CostCorrection.objects.filter(layer=origin).order_by("-sequence").first()
-    return corrected.unit_cost if corrected else origin.unit_cost
+    corrected = CostCorrection.objects.filter(layer=layer).order_by("-sequence").first()
+    return corrected.unit_cost if corrected else layer.unit_cost
 
 
 # Valuation ------------------------------------------------------------------------------------
@@ -289,16 +266,16 @@ class Value:
         self.unknown_quantity += other.unknown_quantity
 
 
-def group_value(balance):
+def group_value(balance, cache=None):
     """The value of one stock group from the layers it holds (CST-2, CST-4)."""
     value = Value()
-    for layer, quantity in remaining_layers(balance):
-        cost = unit_cost(layer)
+    for entry in held(balance, cache):
+        cost = unit_cost(entry.layer)
         if cost is None:
-            value.unknown_quantity += quantity
+            value.unknown_quantity += entry.quantity
         else:
-            value.known += cost * quantity
-            value.known_quantity += quantity
+            value.known += cost * entry.quantity
+            value.known_quantity += entry.quantity
     return value
 
 
@@ -314,12 +291,13 @@ def valuation(user, *, item_id=None, location_id=None):
         rows = rows.filter(location_id=location_id)
     total = Value()
     cache = {}
+    replays = {}
     for balance in rows.select_related("item", "variant", "location").order_by(
         "item__name", "location__name", "expiry", "lot", "id"
     ):
         if not may_view_costs(user, balance.location_id, cache):
             continue
-        value = group_value(balance)
+        value = group_value(balance, replays)
         total.add(value)
         total.groups.append((balance, value))
     return total
@@ -329,7 +307,7 @@ def valuation(user, *, item_id=None, location_id=None):
 
 
 def correct_cost(*, layer_id, unit_cost, reason, **context):
-    """Correct an origin layer's cost per entered unit; None records it as unknown (CST-3).
+    """Correct a layer's cost per entered unit; None records it as unknown (CST-3).
 
     Needs financial manage at the layer's location and a reason; audited against the posting.
     """
@@ -349,9 +327,6 @@ def correct_cost(*, layer_id, unit_cost, reason, **context):
         )
         if row is None:
             raise CommandRefused("COST_LAYER_NOT_FOUND")
-        if row.origin not in CORRECTABLE:
-            # The cost belongs to the layer it was transferred from; correct that one.
-            raise CommandRefused("COST_LAYER_NOT_ORIGIN")
         if not _allowed(actor.user, "financial_manage", row.balance.location_id):
             raise CommandDenied(actor)
 
@@ -394,3 +369,16 @@ def correct_cost(*, layer_id, unit_cost, reason, **context):
         authorize=authorizer(org_id, context["actor_id"]),
         prepare=build,
     )
+
+
+def allowed_at_root(user, permission):
+    """Whether ``user`` holds ``permission`` at the agency root, which covers every location."""
+    from cya.inventory.access import current_entries, current_role_ids, resolve_access
+
+    if not user.active or not user.organization.active:
+        return False
+    roles = current_role_ids(user)
+    entries = current_entries(organization_id=user.organization_id, role_ids=roles)
+    return resolve_access(
+        role_ids=roles, permission=permission, location_path=(None,), entries=entries
+    ).allowed

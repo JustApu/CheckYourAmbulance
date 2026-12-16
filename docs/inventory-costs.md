@@ -19,34 +19,29 @@ A receipt or opening-balance line may carry `unit_cost`: the cost of one entered
 
 ## Cost layers (CST-2)
 
-Posting creates the cost layers of each incoming line, in the same transaction:
+Posting stores one **cost layer** for each receipt, opening-balance or return line, in the same transaction. A layer:
+- covers the whole line;
+- has the cost entered, or unknown;
+- for a return, always has an unknown cost: a return is not linked to its issue yet **[P]** (#593).
 
-| Incoming line | Layers |
-|---|---|
-| Receipt or opening balance | One layer, at the cost entered or unknown |
-| Return | One layer of unknown cost: a return is not linked to its issue yet **[P]** (#593) |
-| Transfer, at its destination | One layer for each layer it takes from the source, first in, first out. Each keeps its source layer's cost by pointing at it (MOV-7) |
+**Opening balances** are "recorded like receipts" (MOV-10), so they take a cost the same way.
 
-**What a group still holds** is derived from the ledger, never stored:
-- incoming lines are taken in ledger order;
-- a transfer's picks are its layers;
-- every other outgoing quantity (withdrawals, dispositions) leaves the oldest layers first.
+**Nothing else is stored.** Which layers each group holds, and which a withdrawal, disposition or transfer took, are derived by replaying the stock's ledger lines in effective order (`held`). The order is effective instant, then recording, then transaction and line.
+- Every outgoing line takes its group's oldest layers first.
+- A transfer's incoming end receives exactly what its outgoing end took, keeping each layer and its cost (MOV-7).
+- A backdated posting (LCR-2) therefore also changes which layers later withdrawals and transfers took, just as it changes the balances. Example: a withdrawal backdated before a transfer takes the oldest layer, and the transfer then carried the next one.
 
-A group's layers always add up to what entered it, so what remains equals its balance.
+**Stock posted before costs were kept** has no layer. It counts as *unrecorded* stock of unknown cost, in ledger order.
 
-**Stock posted before costs were kept** has no layer. It counts as *unrecorded* stock of unknown cost, oldest in its group. Transferred, it arrives as an *unrecorded* layer, which a correction may then give a cost.
-
-**Not here yet:** returnable assignments (PROP-5), linked returns, write-offs and permanent issue (CST-5) arrive with property (#613 onward), and take and return layers by the same rules.
+**Not here yet:** returnable assignments (PROP-5), linked returns, write-offs and permanent issue (CST-5) arrive with property (#613 onward), and follow the same replay.
 
 ## Corrections (CST-3, LCR-1)
 
-`COST_CORRECT` changes the cost of a layer that carries its own cost: a receipt, opening balance, return or unrecorded layer. It:
-- needs **financial manage** at that layer's location and a reason of up to 2,000 characters;
+`COST_CORRECT` changes a layer's cost. It:
+- needs **financial manage** at that layer's location (where the stock was received) and a reason of up to 2,000 characters;
 - is audited against the posting's `LEDGER_TRANSACTION` target;
 - may record the cost as unknown again;
-- appends a `cost_correction` row. The layer keeps the cost it was entered with, and its current cost is the latest correction.
-
-A transferred layer takes its cost from its source, so a correction there is refused (`COST_LAYER_NOT_ORIGIN`). Correcting the origin changes the value wherever that stock went.
+- appends a `cost_correction` row. The layer keeps the cost it was entered with, and its current cost is the latest correction, wherever its stock went.
 
 ## Valuation (CST-3, CST-4)
 
@@ -68,16 +63,13 @@ It is **complete** only when no quantity has an unknown cost.
 
 - **Tenant references:** every reference stays in the agency.
 - **`cost_layer`:**
-  - belongs to a posted incoming line of its own stock group;
-  - its origin is the line's transaction type (transfer and unrecorded only on a transfer);
-  - is numbered per line;
-  - a line's layers never hold more than the line brought in;
-  - a transfer layer's source has the same item, variant, lot and expiry, at the location the stock came from;
-  - the origin determines which costs and sources a layer has (CHECK).
+  - is the whole of one posted receipt, opening-balance or return line of its own stock group;
+  - its origin is that line's transaction type;
+  - one per line (unique);
+  - a known cost is not negative, and a return has none (CHECK).
 - **`cost_correction`:**
   - is attributed to its `COST_CORRECT` receipt;
   - is numbered per layer;
-  - never corrects a transfer layer;
   - has a reason (CHECK).
 - **Both tables:** append-only.
 

@@ -353,7 +353,6 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
         ends = [(line["location_id"], base if transaction_type in INTO else -base, destination)]
         if transaction_type == "TRANSFER":
             ends.append((destination, base, line["location_id"]))
-        first = len(movements)
         for location_id, delta, counterpart in ends:
             movements.append(
                 {
@@ -366,8 +365,6 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
                     "delta": delta,
                     "entered": entered,
                     "unit_cost": line["unit_cost"],
-                    # The incoming end of a transfer takes its cost layers from the outgoing end.
-                    "source": movements[first] if location_id == destination else None,
                 }
             )
     return movements
@@ -534,11 +531,7 @@ def post_transaction(
             costs.record_layers(
                 transaction_type,
                 [
-                    (
-                        line,
-                        movement["source"]["balance"] if movement["source"] else None,
-                        movement["unit_cost"],
-                    )
+                    (line, movement["unit_cost"])
                     for line, movement in zip(created, movements, strict=True)
                 ],
             )

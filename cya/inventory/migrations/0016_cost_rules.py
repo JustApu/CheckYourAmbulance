@@ -45,7 +45,6 @@ SQL = [
     ),
     _tenant_fk("cost_layer", "balance_id", "stock_balance", "cya_cost_layer_balance_org_fk"),
     _tenant_fk("cost_layer", "ledger_line_id", "ledger_line", "cya_cost_layer_line_org_fk"),
-    _tenant_fk("cost_layer", "source_layer_id", "cost_layer", "cya_cost_layer_source_org_fk"),
     _tenant_fk("cost_correction", "layer_id", "cost_layer", "cya_cost_corr_layer_org_fk"),
     _tenant_fk("cost_correction", "command_id", "command_receipt", "cya_cost_corr_command_org_fk"),
     _tenant_fk("cost_correction", "actor_user_id", "user", "cya_cost_corr_actor_org_fk"),
@@ -64,34 +63,18 @@ SQL = [
     _tenant_fk(
         "catalog_supplier_quote", "actor_user_id", "user", "cya_supplier_quote_actor_org_fk"
     ),
-    # CST-2: a layer belongs to a posted, incoming line of its own stock group, its origin is the
-    # line's transaction type, layers are numbered per line and never hold more than the line
-    # brought in. A transfer's layer comes from a layer of the same item, variant, lot and expiry
-    # at the location the stock came from; an unrecorded layer only arrives by transfer.
+    # CST-1, CST-2: a layer is the whole of one posted receipt, opening-balance or return line of
+    # its own stock group, with the line's transaction type as its origin (one per line: unique).
+    # What later lines take from it is derived from the ledger, never stored.
     r"""CREATE TRIGGER `cya_cost_layer_bi` BEFORE INSERT ON `cost_layer`
 FOR EACH ROW BEGIN
 IF NOT EXISTS (SELECT 1 FROM ledger_line l JOIN ledger_transaction t
   ON t.id=l.ledger_transaction_id
  WHERE l.id=NEW.ledger_line_id AND l.organization_id=NEW.organization_id
- AND l.balance_id=NEW.balance_id AND l.base_quantity > 0
- AND (t.transaction_type=NEW.origin OR (t.transaction_type='TRANSFER'
-  AND NEW.origin IN ('TRANSFER','UNRECORDED'))))
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cost layer must belong to an incoming line';
+ AND l.balance_id=NEW.balance_id AND l.base_quantity=NEW.quantity
+ AND t.transaction_type=NEW.origin)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cost layer must be its incoming line';
 END IF;
-IF NEW.sequence <> (SELECT COALESCE(MAX(c.sequence),0)+1 FROM cost_layer c
- WHERE c.ledger_line_id=NEW.ledger_line_id)
- OR NEW.quantity + (SELECT COALESCE(SUM(c.quantity),0) FROM cost_layer c
- WHERE c.ledger_line_id=NEW.ledger_line_id)
- > (SELECT l.base_quantity FROM ledger_line l WHERE l.id=NEW.ledger_line_id)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cost layers exceed their line'; END IF;
-IF NEW.source_layer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cost_layer s
- JOIN stock_balance sb ON sb.id=s.balance_id
- JOIN stock_balance nb ON nb.id=NEW.balance_id
- JOIN ledger_line l ON l.id=NEW.ledger_line_id
- WHERE s.id=NEW.source_layer_id AND s.organization_id=NEW.organization_id
- AND sb.item_id=nb.item_id AND sb.variant_id <=> nb.variant_id AND sb.lot=nb.lot
- AND sb.expiry <=> nb.expiry AND sb.location_id=l.counterpart_location_id)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cost layer source mismatch'; END IF;
 END""",
     (
         "CREATE TRIGGER `cya_cost_layer_update` BEFORE UPDATE ON `cost_layer` "
@@ -101,18 +84,14 @@ END""",
         "CREATE TRIGGER `cya_cost_layer_delete` BEFORE DELETE ON `cost_layer` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
     ),
-    # CST-3, LCR-1: a cost correction comes from its command, by its actor and at its time, is
-    # numbered per layer and corrects a layer that carries its own cost (never a transferred one).
+    # CST-3, LCR-1: a cost correction comes from its command, by its actor and at its time, and is
+    # numbered per layer (the tenant FK keeps the layer in the agency).
     r"""CREATE TRIGGER `cya_cost_corr_bi` BEFORE INSERT ON `cost_correction`
 FOR EACH ROW BEGIN
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
  AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
  AND r.recorded_at=NEW.recorded_at AND r.command_type='COST_CORRECT')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cost correction receipt attribution mismatch';
-END IF;
-IF NOT EXISTS (SELECT 1 FROM cost_layer c WHERE c.id=NEW.layer_id
- AND c.organization_id=NEW.organization_id AND c.origin <> 'TRANSFER')
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'only an origin layer cost is corrected';
 END IF;
 IF NEW.sequence <> (SELECT COALESCE(MAX(c.sequence),0)+1 FROM cost_correction c
  WHERE c.layer_id=NEW.layer_id)
