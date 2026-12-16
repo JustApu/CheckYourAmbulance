@@ -228,7 +228,7 @@ class CatalogPageWarningTests(WarningCase):
         request.cya_user = self.admin
         with test_agency_modules({MODULE_INVENTORY}):
             page = catalog_item(request, item_id=self.item_id).content.decode()
-        self.assertIn("This item&#x27;s own: 60, 7 days before expiry", page)
+        self.assertIn("This item's own: 60, 7 days before expiry", page)
         self.submit(warning_source="inventory", warning_days="7, 60")
         self.assertIsNone(CatalogItem.objects.get(pk=self.item_id).expiry_warning_days)
 
