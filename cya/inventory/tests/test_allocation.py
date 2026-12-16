@@ -99,24 +99,60 @@ class SuggestionTests(AllocationCase):
         soon = self.dated(5, "SOON")
         first = self.dated(10, "FIRST")
         second = self.dated(10, "SECOND")
-        unknown = {"lot": "UNKNOWN", "expiry": None}
+        unknown_first = {"lot": "UNKNOWN-1", "expiry": None}
+        unknown_second = {"lot": "UNKNOWN-2", "expiry": None}
         self.post(
             "RECEIPT",
             [
                 self.line(self.shelf, 2, **soon),
                 self.line(self.shelf, 3, **first),
                 self.line(self.shelf, 3, **second),
-                self.line(self.shelf, 5, **unknown),
+                self.line(self.shelf, 2, **unknown_first),
+                self.line(self.shelf, 3, **unknown_second),
             ],
         )
-        selection = self.suggest(12)
+        selection = self.suggest(13)
         self.assertEqual(
             [(line.lot, line.quantity) for line in selection.lines],
-            [("SOON", 2), ("FIRST", 3), ("SECOND", 3), ("UNKNOWN", 4)],
+            [
+                ("SOON", 2),
+                ("FIRST", 3),
+                ("SECOND", 3),
+                ("UNKNOWN-1", 2),
+                ("UNKNOWN-2", 3),
+            ],
         )
         self.assertEqual(selection.shortfall, 0)
         self.assertTrue(selection.complete)
         self.assertFalse(selection.physical_override)
+
+    def test_fifo_uses_the_oldest_remaining_stock_not_the_groups_first_receipt(self):
+        self.post(
+            "RECEIPT",
+            [
+                self.line(self.shelf, 5, lot="A"),
+                self.line(self.shelf, 5, lot="B"),
+                self.line(self.shelf, 5, lot="A"),
+            ],
+        )
+        # A's first layer is gone; B arrived before A's remaining layer.
+        self.post("WITHDRAWAL", [self.line(self.shelf, 5, lot="A")])
+        selection = self.suggest(6)
+        self.assertEqual(
+            [(line.lot, line.quantity) for line in selection.lines],
+            [("B", 5), ("A", 1)],
+        )
+
+    def test_unrecorded_stock_falls_back_to_ledger_receipt_order(self):
+        with mock.patch("cya.inventory.ledger.costs.record_layers"):
+            self.post(
+                "RECEIPT",
+                [self.line(self.shelf, 2, lot="A"), self.line(self.shelf, 3, lot="B")],
+            )
+        selection = self.suggest(5)
+        self.assertEqual(
+            [(line.lot, line.quantity) for line in selection.lines], [("A", 2), ("B", 3)]
+        )
 
     def test_suggestion_is_short_when_usable_stock_is_short(self):
         self.post("RECEIPT", [self.line(self.shelf, 5)])

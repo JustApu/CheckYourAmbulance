@@ -309,7 +309,11 @@ def _fifo_keys(balances):
     fallback = {}
     if fallback_ids:
         for line in (
-            LedgerLine.objects.filter(balance_id__in=fallback_ids, base_quantity__gt=0)
+            LedgerLine.objects.filter(
+                balance_id__in=fallback_ids,
+                base_quantity__gt=0,
+                ledger_transaction__recorded_at__isnull=False,
+            )
             .select_related("ledger_transaction")
             .order_by(
                 "balance_id",
