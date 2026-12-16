@@ -207,8 +207,8 @@ class SupplierCommandTests(CatalogCase):
             )
         with self.assertRaises(CommandDenied):
             self.create(actor=self.supervisor, name="Dock supplier")
-        # There is no receiving path left to pass a location through.
-        with self.assertRaises(TypeError):
+        # The old receiving-location argument opens no path: it is still refused.
+        with self.assertRaises(CommandDenied):
             self.invoke(
                 suppliers.create_supplier,
                 self.supervisor,
