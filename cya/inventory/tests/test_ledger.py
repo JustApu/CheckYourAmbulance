@@ -2,6 +2,7 @@
 
 import datetime
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError, connection, transaction
@@ -73,6 +74,37 @@ class LedgerCase(UnitCase):
             expiry=datetime.date.fromisoformat(expiry) if expiry else None,
         ).first()
         return None if row is None else row.quantity
+
+    def direct_line(self, transaction_id, line_number, base_quantity, posted):
+        """Write a ledger line directly, as a posting does before its transaction."""
+        return LedgerLine.objects.create(
+            organization=self.org,
+            ledger_transaction_id=transaction_id,
+            line_number=line_number,
+            balance=StockBalance.objects.get(location_id=self.shelf, lot="L1"),
+            item_id=self.item_id,
+            location_id=self.shelf,
+            lot="L1",
+            expiry=datetime.date.fromisoformat(LATER),
+            base_quantity=base_quantity,
+            quantity=abs(base_quantity),
+            unit="each",
+            base_per_unit=1,
+            effective_at=posted.recorded_at,
+        )
+
+    def direct_transaction(self, transaction_id, transaction_type, line_count, posted):
+        """Write a transaction directly, attributed to an existing posting's receipt."""
+        return LedgerTransaction.objects.create(
+            id=transaction_id,
+            organization=self.org,
+            transaction_type=transaction_type,
+            effective_at=posted.recorded_at,
+            recorded_at=posted.recorded_at,
+            command=posted.command,
+            actor_user=self.admin,
+            line_count=line_count,
+        )
 
     def allow(self, permission, location_id=None, role="SUPERVISOR"):
         with test_agency_modules({INVENTORY}):
@@ -185,33 +217,12 @@ class LedgerCommandTests(LedgerCase):
         self.assertEqual(StockBalance.objects.count(), 1)
         self.assertEqual(self.balance(self.shelf), 5)
 
-        # The database refuses a line that would leave a group negative.
+        # The database refuses a posting that would leave a group negative.
         posted = LedgerTransaction.objects.get()
         with transaction.atomic(), self.assertRaises(DatabaseError):
-            row = LedgerTransaction.objects.create(
-                organization=self.org,
-                transaction_type="DISPOSITION",
-                effective_at=posted.recorded_at,
-                recorded_at=posted.recorded_at,
-                command=posted.command,
-                actor_user=self.admin,
-                line_count=1,
-            )
-            LedgerLine.objects.create(
-                organization=self.org,
-                ledger_transaction=row,
-                line_number=1,
-                balance=StockBalance.objects.get(),
-                item_id=self.item_id,
-                location_id=self.shelf,
-                lot="L1",
-                expiry=datetime.date.fromisoformat(LATER),
-                base_quantity=-6,
-                quantity=6,
-                unit="each",
-                base_per_unit=1,
-                effective_at=posted.recorded_at,
-            )
+            transaction_id = str(uuid4())
+            self.direct_line(transaction_id, 1, -6, posted)
+            self.direct_transaction(transaction_id, "DISPOSITION", 1, posted)
         self.assertEqual(self.balance(self.shelf), 5)
 
     def test_posted_transactions_and_lines_are_never_changed_or_deleted(self):
@@ -245,22 +256,49 @@ class LedgerCommandTests(LedgerCase):
                 cursor.execute(f"DELETE FROM {table} WHERE id=%s", [str(row_id)])  # noqa: S608
         # A posted transaction takes no further line.
         with transaction.atomic(), self.assertRaises(DatabaseError):
-            LedgerLine.objects.create(
-                organization=self.org,
-                ledger_transaction=posted,
-                line_number=2,
-                balance=balance,
-                item_id=self.item_id,
-                location_id=self.shelf,
-                lot="L1",
-                expiry=balance.expiry,
-                base_quantity=1,
-                quantity=1,
-                unit="each",
-                base_per_unit=1,
-                effective_at=posted.effective_at,
-            )
+            self.direct_line(str(posted.pk), 2, 1, posted)
         self.assertEqual(self.balance(self.shelf), 5)
+
+    def test_a_transaction_is_written_once_with_all_its_lines(self):
+        """LED-1: writing the transaction seals exactly its lines; it cannot be completed later."""
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        posted = LedgerTransaction.objects.get()
+        partial = str(uuid4())
+        # Two lines declared, one written: the transaction is refused.
+        self.direct_line(partial, 1, 2, posted)
+        for line_count in (2, 0):
+            with (
+                self.subTest(line_count=line_count),
+                transaction.atomic(),
+                self.assertRaises(DatabaseError),
+            ):
+                self.direct_transaction(partial, "RECEIPT", line_count, posted)
+        # A line no transaction sealed was never posted: it moves nothing and counts nowhere.
+        self.assertEqual(self.balance(self.shelf), 5)
+        balance = StockBalance.objects.get()
+        self.assertEqual(ledger.balance_at(balance, timezone.now()), 5)
+        self.assertEqual(ledger.posted_lines().count(), 1)
+        # Once sealed, the set is closed: no line is added and none removed.
+        self.direct_line(partial, 2, 3, posted)
+        self.direct_transaction(partial, "RECEIPT", 2, posted)
+        self.assertEqual(self.balance(self.shelf), 10)
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            self.direct_line(partial, 3, 1, posted)
+        with (
+            transaction.atomic(),
+            connection.cursor() as cursor,
+            self.assertRaises(DatabaseError),
+        ):
+            cursor.execute("DELETE FROM ledger_line WHERE ledger_transaction_id=%s", [partial])
+        # A line of a type's wrong direction is refused when its transaction seals it.
+        wrong = str(uuid4())
+        self.direct_line(wrong, 1, -1, posted)
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            self.direct_transaction(wrong, "RECEIPT", 1, posted)
+        # An unsealed line may be removed; nothing was posted.
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM ledger_line WHERE ledger_transaction_id=%s", [wrong])
+        self.assertEqual(self.balance(self.shelf), 10)
 
     def test_the_database_creates_groups_empty_for_stockable_targets_only(self):
         expiry = datetime.date.fromisoformat(LATER)

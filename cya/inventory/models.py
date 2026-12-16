@@ -7,6 +7,8 @@ records are written only by cya.inventory.catalog, which keeps CatalogEvent in s
 """
 
 from django.db import models
+from django.db.models.functions import Abs
+from django.db.models.lookups import Exact
 
 from cya.accounts.fields import IdentityIDField, new_id
 
@@ -764,7 +766,8 @@ class LedgerTransaction(models.Model):
     destination = models.CharField(max_length=12, null=True)  # noqa: DJ001 (withdrawals only)
     destination_text = models.CharField(max_length=200, default="", blank=True)
     reason = models.TextField(default="", blank=True)
-    # The number of lines, fixed when posted: no line can be added to a posted transaction.
+    # The number of lines. Inserting the transaction seals them: it is refused unless exactly
+    # these lines are present, and no line can be added once it exists.
     line_count = models.PositiveIntegerField()
     # The transaction a correction reverses (LCR-1, issue #596); nothing sets it yet.
     corrects = models.ForeignKey(
@@ -812,6 +815,9 @@ class LedgerTransaction(models.Model):
 class LedgerLine(models.Model):
     """One stock group's change in a transaction (LED-2).
 
+    A posting writes its lines first and then its transaction, which seals them and moves the
+    stock balances; a line whose transaction was never written is not posted and counts nowhere.
+
     ``base_quantity`` is signed: positive into the location, negative out of it. ``quantity``,
     ``unit``, ``unit_conversion`` and ``base_per_unit`` are what was entered (CAT-7), so a later
     unit change never alters a posted line. ``counterpart_location`` is the other end of a
@@ -820,8 +826,10 @@ class LedgerLine(models.Model):
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
+    # Lines are written before their transaction, which seals them (migration 0014), so the
+    # reference is checked by the transaction's trigger rather than a foreign key.
     ledger_transaction = models.ForeignKey(
-        LedgerTransaction, on_delete=models.PROTECT, related_name="lines"
+        LedgerTransaction, on_delete=models.PROTECT, related_name="lines", db_constraint=False
     )
     line_number = models.PositiveIntegerField()
     balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="lines")
@@ -858,10 +866,10 @@ class LedgerLine(models.Model):
                 condition=models.Q(quantity__gte=1) & models.Q(base_per_unit__gte=1),
                 name="ledger_line_entered",
             ),
+            # ABS of the signed column: negating the unsigned quantity would overflow.
             models.CheckConstraint(
-                condition=(
-                    models.Q(base_quantity=models.F("quantity") * models.F("base_per_unit"))
-                    | models.Q(base_quantity=-models.F("quantity") * models.F("base_per_unit"))
+                condition=Exact(
+                    Abs("base_quantity"), models.F("quantity") * models.F("base_per_unit")
                 ),
                 name="ledger_line_conversion",
             ),

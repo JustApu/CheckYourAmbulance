@@ -400,7 +400,9 @@ def _never_negative(movement, effective_at):
     after every line already recorded at its instant.
     """
     history = sorted(
-        LedgerLine.objects.filter(balance=movement["balance"]).values_list(
+        posted_lines()
+        .filter(balance=movement["balance"])
+        .values_list(
             "effective_at", "ledger_transaction__recorded_at", "line_number", "base_quantity"
         )
     )
@@ -469,25 +471,12 @@ def post_transaction(
             if instant < recorded:
                 for movement in movements:
                     _never_negative(movement, instant)
-            row = LedgerTransaction.objects.create(
-                id=transaction_id,
-                organization_id=org_id,
-                transaction_type=transaction_type,
-                effective_at=instant,
-                recorded_at=recorded,
-                command=receipt,
-                actor_user=current.user,
-                actor_roles_at_time=list(current.roles),
-                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
-                destination=destination if transaction_type == "WITHDRAWAL" else None,
-                destination_text=text,
-                reason=why,
-                line_count=len(movements),
-            )
+            # LED-1: the lines first, then the transaction, which seals them and moves the
+            # balances (migration 0014).
             LedgerLine.objects.bulk_create(
                 LedgerLine(
                     organization_id=org_id,
-                    ledger_transaction=row,
+                    ledger_transaction_id=transaction_id,
                     line_number=number,
                     balance=movement["balance"],
                     item=movement["item"],
@@ -504,6 +493,21 @@ def post_transaction(
                     effective_at=instant,
                 )
                 for number, movement in enumerate(movements, start=1)
+            )
+            LedgerTransaction.objects.create(
+                id=transaction_id,
+                organization_id=org_id,
+                transaction_type=transaction_type,
+                effective_at=instant,
+                recorded_at=recorded,
+                command=receipt,
+                actor_user=current.user,
+                actor_roles_at_time=list(current.roles),
+                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+                destination=destination if transaction_type == "WITHDRAWAL" else None,
+                destination_text=text,
+                reason=why,
+                line_count=len(movements),
             )
 
         return Plan(
@@ -536,9 +540,14 @@ def post_transaction(
 # Reading --------------------------------------------------------------------------------------
 
 
+def posted_lines():
+    """Ledger lines their transaction has sealed; a line without one was never posted."""
+    return LedgerLine.objects.filter(ledger_transaction__recorded_at__isnull=False)
+
+
 def has_posted_lines(*, item_id=None, variant_id=None):
     """Whether any posted ledger line names this item or variant (CAT-7, PROP-1)."""
-    lines = LedgerLine.objects.all()
+    lines = posted_lines()
     if item_id is not None:
         lines = lines.filter(item_id=item_id)
     if variant_id is not None:
@@ -548,5 +557,5 @@ def has_posted_lines(*, item_id=None, variant_id=None):
 
 def balance_at(balance, instant):
     """A stock group's balance at an effective instant, from its ledger lines (LED-3)."""
-    rows = LedgerLine.objects.filter(balance=balance, effective_at__lte=instant)
+    rows = posted_lines().filter(balance=balance, effective_at__lte=instant)
     return sum(rows.values_list("base_quantity", flat=True))

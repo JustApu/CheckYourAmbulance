@@ -71,9 +71,6 @@ SQL = [
     _tenant_fk(
         "ledger_transaction", "corrects_id", "ledger_transaction", "cya_ledger_txn_corrects_org_fk"
     ),
-    _tenant_fk(
-        "ledger_line", "ledger_transaction_id", "ledger_transaction", "cya_ledger_line_txn_org_fk"
-    ),
     _tenant_fk("ledger_line", "balance_id", "stock_balance", "cya_ledger_line_balance_org_fk"),
     _tenant_fk("ledger_line", "item_id", "catalog_item", "cya_ledger_line_item_org_fk"),
     _tenant_fk("ledger_line", "variant_id", "catalog_variant", "cya_ledger_line_variant_org_fk"),
@@ -105,7 +102,7 @@ IF NOT EXISTS (SELECT 1 FROM catalog_item c WHERE c.id=NEW.item_id
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'stock group must name a stockable target';
 END IF;
 END""",
-    # LED-3: the balance always equals the sum of its ledger lines; only a line insert moves it.
+    # LED-3: the balance always equals the sum of its posted lines; only sealing them moves it.
     r"""CREATE TRIGGER `cya_stock_balance_bu` BEFORE UPDATE ON `stock_balance`
 FOR EACH ROW BEGIN
 IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.item_id <=> OLD.item_id)
@@ -114,7 +111,7 @@ IF NOT (NEW.organization_id <=> OLD.organization_id) OR NOT (NEW.item_id <=> OLD
  OR NOT (NEW.group_key <=> OLD.group_key)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'stock group identity is fixed'; END IF;
 IF NEW.quantity <> (SELECT COALESCE(SUM(l.base_quantity),0) FROM ledger_line l
- WHERE l.balance_id=OLD.id)
+ JOIN ledger_transaction t ON t.id=l.ledger_transaction_id WHERE l.balance_id=OLD.id)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'stock balance is derived from the ledger';
 END IF;
 END""",
@@ -122,8 +119,11 @@ END""",
         "CREATE TRIGGER `cya_stock_balance_bd` BEFORE DELETE ON `stock_balance` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'stock groups are never deleted'"
     ),
-    # A posted transaction comes from the command that recorded it, by its actor and at its time.
-    # Stock operations that post through the ledger add their command types here.
+    # LED-1: a posting writes its lines, then its transaction. Inserting the transaction seals
+    # the lines: it is refused unless exactly line_count lines, numbered from 1, are present, each
+    # in its agency, at its instant and moving stock in the direction its type allows. It comes
+    # from the command that recorded it, by its actor and at its time; stock operations that post
+    # through the ledger add their command types here.
     r"""CREATE TRIGGER `cya_ledger_txn_bi` BEFORE INSERT ON `ledger_transaction`
 FOR EACH ROW BEGIN
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
@@ -131,7 +131,25 @@ IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
  AND r.recorded_at=NEW.recorded_at AND r.command_type='LEDGER_POST')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger transaction receipt attribution mismatch';
 END IF;
+IF (SELECT COUNT(*) FROM ledger_line l WHERE l.ledger_transaction_id=NEW.id) <> NEW.line_count
+ OR EXISTS (SELECT 1 FROM ledger_line l WHERE l.ledger_transaction_id=NEW.id AND (
+  l.organization_id <> NEW.organization_id OR l.effective_at <> NEW.effective_at
+  OR l.line_number > NEW.line_count
+  OR NOT (
+   (NEW.transaction_type IN ('RECEIPT','OPENING_BALANCE','RETURN') AND l.base_quantity > 0
+    AND l.counterpart_location_id IS NULL)
+   OR (NEW.transaction_type IN ('WITHDRAWAL','DISPOSITION') AND l.base_quantity < 0
+    AND l.counterpart_location_id IS NULL)
+   OR (NEW.transaction_type = 'TRANSFER' AND l.counterpart_location_id IS NOT NULL
+    AND l.counterpart_location_id <> l.location_id))))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger transaction lines are incomplete or do not fit';
+END IF;
 END""",
+    # LED-3: the sealed lines move their stock groups' balances; the CHECK refuses a negative one.
+    r"""CREATE TRIGGER `cya_ledger_txn_ai` AFTER INSERT ON `ledger_transaction`
+FOR EACH ROW UPDATE stock_balance b JOIN (SELECT l.balance_id, SUM(l.base_quantity) AS moved
+ FROM ledger_line l WHERE l.ledger_transaction_id=NEW.id GROUP BY l.balance_id) m
+ ON m.balance_id=b.id SET b.quantity = b.quantity + m.moved""",
     (
         "CREATE TRIGGER `cya_ledger_txn_update` BEFORE UPDATE ON `ledger_transaction` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
@@ -140,18 +158,11 @@ END""",
         "CREATE TRIGGER `cya_ledger_txn_delete` BEFORE DELETE ON `ledger_transaction` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
     ),
-    # A line belongs to its transaction's instant and line count, repeats its stock group's
-    # identity, and moves stock in the direction its transaction type allows.
+    # A line is written only before its transaction exists, and repeats its stock group's identity.
     r"""CREATE TRIGGER `cya_ledger_line_bi` BEFORE INSERT ON `ledger_line`
 FOR EACH ROW BEGIN
-DECLARE txn_type VARCHAR(20);
-DECLARE txn_effective DATETIME(6);
-DECLARE txn_lines INT;
-SELECT t.transaction_type, t.effective_at, t.line_count INTO txn_type, txn_effective, txn_lines
- FROM ledger_transaction t WHERE t.id=NEW.ledger_transaction_id
- AND t.organization_id=NEW.organization_id;
-IF txn_type IS NULL OR NEW.effective_at <> txn_effective OR NEW.line_number > txn_lines
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger line does not fit its transaction';
+IF EXISTS (SELECT 1 FROM ledger_transaction t WHERE t.id=NEW.ledger_transaction_id)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger transaction is already posted';
 END IF;
 IF NOT EXISTS (SELECT 1 FROM stock_balance b WHERE b.id=NEW.balance_id
  AND b.organization_id=NEW.organization_id AND b.item_id=NEW.item_id
@@ -159,28 +170,17 @@ IF NOT EXISTS (SELECT 1 FROM stock_balance b WHERE b.id=NEW.balance_id
  AND b.lot=NEW.lot AND b.expiry <=> NEW.expiry)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger line does not match its stock group';
 END IF;
-IF NOT (
- (txn_type IN ('RECEIPT','OPENING_BALANCE','RETURN') AND NEW.base_quantity > 0
-  AND NEW.counterpart_location_id IS NULL)
- OR (txn_type IN ('WITHDRAWAL','DISPOSITION') AND NEW.base_quantity < 0
-  AND NEW.counterpart_location_id IS NULL)
- OR (txn_type = 'TRANSFER' AND NEW.counterpart_location_id IS NOT NULL
-  AND NEW.counterpart_location_id <> NEW.location_id))
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger line direction does not fit its type';
-END IF;
 END""",
-    # LED-3: the stock group's balance moves with the line; its CHECK refuses a negative result.
-    r"""CREATE TRIGGER `cya_ledger_line_ai` AFTER INSERT ON `ledger_line`
-FOR EACH ROW UPDATE stock_balance SET quantity = quantity + NEW.base_quantity
- WHERE id=NEW.balance_id""",
     (
         "CREATE TRIGGER `cya_ledger_line_update` BEFORE UPDATE ON `ledger_line` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
     ),
-    (
-        "CREATE TRIGGER `cya_ledger_line_delete` BEFORE DELETE ON `ledger_line` "
-        "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
-    ),
+    # A posted line is never deleted; a line no transaction sealed was never posted.
+    r"""CREATE TRIGGER `cya_ledger_line_delete` BEFORE DELETE ON `ledger_line`
+FOR EACH ROW BEGIN
+IF EXISTS (SELECT 1 FROM ledger_transaction t WHERE t.id=OLD.ledger_transaction_id)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'; END IF;
+END""",
 ]
 
 AUDIT_SQL = [
