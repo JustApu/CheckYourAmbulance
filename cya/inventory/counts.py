@@ -41,6 +41,7 @@ worklist rows and lines only where the viewer may view stock. Others find it abs
 import datetime
 
 from django.db.models import Q
+from django.db.models.functions import Collate
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -421,7 +422,11 @@ def _capture(org_id, access, scope):
         if scope["variant_id"] is not None:
             rows = rows.filter(variant_id=scope["variant_id"])
     if scope["category"]:
-        rows = rows.filter(item__category=scope["category"])
+        # Compared byte for byte in SQL, before the cap: the column's collation ignores case, and
+        # a case variant must neither fill the bounded slice nor hide an exact match.
+        rows = rows.alias(scope_category=Collate("item__category", "utf8mb4_bin")).filter(
+            scope_category=scope["category"]
+        )
     rows = list(
         rows.select_related("item", "variant", "location").order_by(
             "location__name",
@@ -434,9 +439,6 @@ def _capture(org_id, access, scope):
             "id",
         )[: MAX_GROUPS + 1]
     )
-    # The database collation may compare categories without case; the scope matches exactly.
-    if scope["category"]:
-        rows = [row for row in rows if row.item.category == scope["category"]]
     if len(rows) > MAX_GROUPS:
         raise CommandRefused("COUNT_SCOPE_TOO_LARGE")
     return rows

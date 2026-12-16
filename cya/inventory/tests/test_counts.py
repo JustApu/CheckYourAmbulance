@@ -141,6 +141,28 @@ class OpeningTests(CountCase):
             with self.subTest(scope=scope):
                 self.assertEqual(self.refusal(counts.open_count, scope=scope), reason)
 
+    def test_a_category_scope_is_exact_before_the_worklist_cap(self):
+        # Codex finding on #679: case variants of the category, ordered first, must neither fill
+        # the bounded query nor hide an exact match (the column's collation ignores case).
+        variant = self.create_item(internal_id="AWY-1", name="Synthetic airway", category="airway")
+        for lot in ("L1", "L2", "L3"):
+            self.post("RECEIPT", [self.line(self.shelf, 2, item_id=variant, lot=lot)])
+        masks = self.create_item(internal_id="MSK-1", name="Synthetic mask", category="Airway")
+        self.post("RECEIPT", [self.line(self.shelf, 3, item_id=masks)])
+        with mock.patch.object(counts, "MAX_GROUPS", 2):
+            body = self.open(category="Airway")
+            self.assertEqual(body["group_count"], 1)
+            self.assertEqual(
+                {str(group.item_id) for group in self.worklist(body["count_id"])}, {str(masks)}
+            )
+            # Three exact groups of the other spelling are over the cap and refused.
+            self.assertEqual(
+                self.refusal(
+                    counts.open_count, scope={"location_id": self.shelf, "category": "airway"}
+                ),
+                "COUNT_SCOPE_TOO_LARGE",
+            )
+
     def test_opening_needs_manage_stock_at_the_scope_location(self):
         self.stock(5)
         with self.assertRaises(CommandDenied):
