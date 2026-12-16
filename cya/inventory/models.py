@@ -1308,10 +1308,102 @@ class ScanLabel(models.Model):
 # change to it or its lines.
 RECEIPT_STATUSES = ("DRAFT", "POSTED", "DISCARDED")
 RECEIPT_SOURCE_TYPES = ("SUPPLIER", "OTHER")
-RECEIPT_TYPES = ("PURCHASE", "DONATION", "OTHER")  # [P] provisional values
 MAX_RECEIPT_SOURCE_TEXT = 200
 MAX_RECEIPT_REFERENCE = 100
 MAX_RECEIPT_NOTES = 2000
+
+# Agency receipt types (SPEC 10.8 MOV-1, 10.5 IAZ-2, AC-50 item 8; issue #668). Each agency keeps
+# its own list, seeded with Purchase, Donation and Other (``seed_key`` names a seeded row, so
+# seeding again matches by key, never by name). Catalog management at the agency root changes it
+# through cya.inventory.receipt_types. Types are deactivated, never deleted: every receipt keeps
+# its type.
+RECEIPT_TYPE_SEED_KEYS = ("PURCHASE", "DONATION", "OTHER")
+RECEIPT_TYPE_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+MAX_RECEIPT_TYPE_NAME = 100
+MAX_RECEIPT_TYPE_SORT_ORDER = 1000000
+
+
+class ReceiptType(models.Model):
+    """One receipt type of an agency (MOV-1): its name, place in the list and active flag.
+
+    ``name_key`` is the whitespace-collapsed, NFC-normalized, case-folded name, unique in the
+    agency. ``seed_key`` is set only on the three seeded rows and never changes.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=MAX_RECEIPT_TYPE_NAME)
+    name_key = models.CharField(max_length=300, db_collation="utf8mb4_bin")
+    sort_order = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    seed_key = models.CharField(max_length=8, null=True)  # noqa: DJ001 (unique when seeded)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "receipt_type"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="receipt_type_org_id"),
+            models.UniqueConstraint(fields=["organization", "name_key"], name="receipt_type_name"),
+            # NULL seed keys are distinct, so only the seeded rows are unique per agency.
+            models.UniqueConstraint(fields=["organization", "seed_key"], name="receipt_type_seed"),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="receipt_type_name_text"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(seed_key__isnull=True)
+                | models.Q(seed_key__in=RECEIPT_TYPE_SEED_KEYS),
+                name="receipt_type_seed_key",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sort_order__lte=MAX_RECEIPT_TYPE_SORT_ORDER),
+                name="receipt_type_sort_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="receipt_type_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"ReceiptType {self.name} ({self.pk})"
+
+
+class ReceiptTypeEvent(models.Model):
+    """One immutable change to a receipt type, with the complete record after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    receipt_type = models.ForeignKey(ReceiptType, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=11)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "receipt_type_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="receipt_type_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["receipt_type", "sequence"], name="receipt_type_evt_sequence"
+            ),
+            # One command writes exactly one event.
+            models.UniqueConstraint(fields=["command"], name="receipt_type_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="receipt_type_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=RECEIPT_TYPE_EVENT_TYPES),
+                name="receipt_type_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ReceiptTypeEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
 class InventoryReceipt(models.Model):
@@ -1329,7 +1421,8 @@ class InventoryReceipt(models.Model):
     source_type = models.CharField(max_length=8)
     supplier = models.ForeignKey(Supplier, null=True, on_delete=models.PROTECT, related_name="+")
     source_text = models.CharField(max_length=MAX_RECEIPT_SOURCE_TEXT, default="", blank=True)
-    receipt_type = models.CharField(max_length=8)
+    # The agency's type (issue #668); a draft may keep a type deactivated after it was chosen.
+    receipt_type = models.ForeignKey(ReceiptType, on_delete=models.PROTECT, related_name="+")
     received_on = models.DateField()
     reference = models.CharField(max_length=MAX_RECEIPT_REFERENCE, default="", blank=True)
     notes = models.TextField(default="", blank=True)
@@ -1348,9 +1441,6 @@ class InventoryReceipt(models.Model):
             models.UniqueConstraint(fields=["organization", "id"], name="inv_receipt_org_id"),
             models.CheckConstraint(
                 condition=models.Q(status__in=RECEIPT_STATUSES), name="inv_receipt_status"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(receipt_type__in=RECEIPT_TYPES), name="inv_receipt_type"
             ),
             # MOV-1: a supplier, or another source named in text; never both.
             models.CheckConstraint(
