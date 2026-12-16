@@ -134,14 +134,14 @@ class SuggestionTests(AllocationCase):
         self.assertFalse(selection.physical_override)
 
     def test_fifo_uses_the_oldest_remaining_stock_not_the_groups_first_receipt(self):
-        self.post(
-            "RECEIPT",
-            [
-                self.line(self.shelf, 5, lot="A"),
-                self.line(self.shelf, 5, lot="B"),
-                self.line(self.shelf, 5, lot="A"),
-            ],
-        )
+        now = timezone.now()
+        for hours, lot in ((3, "A"), (2, "B"), (1, "A")):
+            self.post(
+                "RECEIPT",
+                [self.line(self.shelf, 5, lot=lot)],
+                effective_at=now - datetime.timedelta(hours=hours),
+                reason="Synthetic layer order",
+            )
         # A's first layer is gone; B arrived before A's remaining layer.
         self.post("WITHDRAWAL", [self.line(self.shelf, 5, lot="A")])
         selection = self.suggest(6)

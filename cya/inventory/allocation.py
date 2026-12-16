@@ -70,6 +70,9 @@ class Allocation:
     quantity: int
     unusable_reasons: tuple[str, ...]
 
+    def __post_init__(self):
+        object.__setattr__(self, "unusable_reasons", tuple(self.unusable_reasons))
+
     def as_ledger_line(self):
         """The common ``prepare_posting`` fields; callers add their own fields."""
         return {
@@ -78,7 +81,7 @@ class Allocation:
             "location_id": self.location_id,
             "quantity": self.quantity,
             "lot": self.lot,
-            "expiry": self.expiry,
+            "expiry": self.expiry.isoformat() if self.expiry else None,
         }
 
 
@@ -90,6 +93,9 @@ class Selection:
     lines: tuple[Allocation, ...]
     shortfall: int
     physical_override: bool
+
+    def __post_init__(self):
+        object.__setattr__(self, "lines", tuple(self.lines))
 
     @property
     def complete(self):
