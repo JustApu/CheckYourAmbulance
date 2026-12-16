@@ -1,6 +1,6 @@
 # Inventory acquisition costs
 
-SPEC 10.7 CST-1 to CST-4, and IAZ-2; [issue #586](https://github.com/JustApu/CheckYourAmbulance/issues/586).
+SPEC 10.7 CST-1 to CST-4, 10.6 CAT-8 (quoted prices) and IAZ-2; [issue #586](https://github.com/JustApu/CheckYourAmbulance/issues/586).
 
 Code:
 - `cya/inventory/costs.py`: layers, valuation and corrections;
@@ -81,8 +81,20 @@ It is **complete** only when no quantity has an unknown cost.
   - has a reason (CHECK).
 - **Both tables:** append-only.
 
+## Quoted supplier prices (CAT-8)
+
+A catalog item's supplier link may carry **quoted prices**: a price per base unit with the date it was quoted. Code: `add_quoted_price` in `cya/inventory/suppliers.py`.
+- **Storage:** a new quote is a new `catalog_supplier_quote` entry; earlier ones are kept (append-only, numbered per link).
+- **Adding (`CATALOG_QUOTE_ADD`):**
+  - needs **financial manage at the agency root**;
+  - is audited against the item (`CATALOG_ITEM`) without the price;
+  - refuses a price that is missing, negative or has more than 4 places (`INVALID_PRICE`), a date that is not a date (`INVALID_QUOTE_DATE`), and a date after the agency's today (`QUOTE_DATE_IN_FUTURE`).
+- **Reading:** needs **financial view at the agency root**. Without it, the catalog item page shows no price and no sign of one.
+- **History:** quotes are not catalog events, so the catalog history shows no price.
+- **Not here yet:** catalog imports and exports (#605, #604) must apply the same rule when they are built.
+- **Prices paid** are the receipt costs above (CST-1).
+
 ## Boundaries
 
-- **Quoted supplier prices** (CAT-8) are not part of this issue's acceptance criteria, and are left to their own issue.
 - **Cost columns** in reports and exports (IRP-3) come with those features, which must apply the same financial view rule (CST-3).
 - **The receiving page** (MOV-1, #587) will enter costs through `post_transaction`.

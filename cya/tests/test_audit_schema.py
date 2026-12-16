@@ -115,6 +115,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "ledger_line",
                     "cost_layer",
                     "cost_correction",
+                    "catalog_supplier_quote",
                 },
             )
 

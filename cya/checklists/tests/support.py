@@ -291,6 +291,7 @@ class InventoryAuditCleanup:
             cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
             try:
                 for table in (
+                    "catalog_supplier_quote",
                     "cost_correction",
                     "cost_layer",
                     "ledger_line",

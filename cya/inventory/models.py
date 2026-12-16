@@ -496,8 +496,8 @@ class SupplierEvent(models.Model):
 class CatalogSupplierItem(models.Model):
     """One supplier of a catalog item or variant, with the supplier's item code (CAT-8).
 
-    Quoted prices are financial data (IAZ-2) and are not stored here: their own issue adds them as
-    dated, append-only rows on this link. A link is never deleted; ``variant_key`` is the variant
+    Quoted prices are financial data (IAZ-2) and are not stored here: they are dated, append-only
+    SupplierQuote rows on this link. A link is never deleted; ``variant_key`` is the variant
     id or empty, so each supplier is listed once per item or variant. Its history is the item's
     catalog_event rows (``SOURCE_*``).
     """
@@ -1012,3 +1012,44 @@ class CostCorrection(models.Model):
 
     def __str__(self):
         return f"CostCorrection #{self.sequence} ({self.pk})"
+
+
+class SupplierQuote(models.Model):
+    """A supplier's quoted price for an item or variant, per base unit, with its date (CAT-8).
+
+    A new quote is a new entry; earlier ones are kept. Quotes are financial data (IAZ-2): read with
+    financial view and added with financial manage, both at the agency root. They are not catalog
+    events, so the catalog history shows no price.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    supplier_item = models.ForeignKey(
+        CatalogSupplierItem, on_delete=models.PROTECT, related_name="quotes"
+    )
+    sequence = models.PositiveIntegerField()
+    price = models.DecimalField(max_digits=14, decimal_places=COST_PLACES)
+    quoted_on = models.DateField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "catalog_supplier_quote"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="supplier_quote_org_id"),
+            models.UniqueConstraint(
+                fields=["supplier_item", "sequence"], name="supplier_quote_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="supplier_quote_seq_min"
+            ),
+            models.CheckConstraint(condition=models.Q(price__gte=0), name="supplier_quote_price"),
+        ]
+
+    def __str__(self):
+        return f"SupplierQuote #{self.sequence} ({self.pk})"

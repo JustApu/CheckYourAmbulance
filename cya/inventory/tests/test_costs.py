@@ -9,10 +9,18 @@ from django.test import RequestFactory
 
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
-from cya.inventory import costs
+from cya.inventory import costs, suppliers
+from cya.inventory.catalog_views import catalog_item
 from cya.inventory.cost_views import stock_value
-from cya.inventory.models import CostCorrection, CostLayer, StockBalance
+from cya.inventory.models import (
+    CatalogEvent,
+    CostCorrection,
+    CostLayer,
+    StockBalance,
+    SupplierQuote,
+)
 from cya.inventory.tests.test_ledger import LATER, LedgerCase
+from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
@@ -395,3 +403,171 @@ class CostPageTests(CostCase):
         self.assertEqual(done.status_code, 302)
         self.assertEqual(costs.unit_cost(layer), Decimal("6"))
         self.assertEqual(self.call(self.admin, "post", {"action": "other"}).status_code, 400)
+
+
+class QuotedPriceTests(LedgerCase):
+    """CAT-8: dated quoted prices, behind the financial grants at the agency root (IAZ-2)."""
+
+    def setUp(self):
+        super().setUp()
+        supplier_id = self.invoke(suppliers.create_supplier, values=ACME).body["supplier_id"]
+        self.link_id = self.invoke(
+            suppliers.add_supplier_item,
+            item_id=self.item_id,
+            supplier_id=supplier_id,
+            supplier_item_code="SYN-1",
+        ).body["supplier_item_id"]
+
+    def quote(self, price="2.5", quoted_on="2026-12-01", actor=None):
+        return self.invoke(
+            suppliers.add_quoted_price,
+            actor,
+            item_id=self.item_id,
+            supplier_item_id=self.link_id,
+            price=price,
+            quoted_on=quoted_on,
+        )
+
+    def quote_refusal(self, price="2.5", quoted_on="2026-12-01", supplier_item_id=None):
+        return self.refusal(
+            suppliers.add_quoted_price,
+            item_id=self.item_id,
+            supplier_item_id=supplier_item_id or self.link_id,
+            price=price,
+            quoted_on=quoted_on,
+        )
+
+    def page(self, user, method="get", data=None):
+        path = f"/inventory/catalog/{self.item_id}/"
+        factory = RequestFactory()
+        if method == "post":
+            request = factory.post(path, {"operation_id": str(uuid4()), **(data or {})})
+        else:
+            request = factory.get(path)
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return catalog_item(request, item_id=self.item_id)
+
+    def test_a_new_quote_is_a_new_entry_and_earlier_ones_are_kept(self):
+        events = CatalogEvent.objects.count()
+        self.quote("2.5", "2026-12-01")
+        self.quote("3", "2026-12-10")
+        rows = list(
+            SupplierQuote.objects.filter(supplier_item_id=self.link_id).order_by("sequence")
+        )
+        self.assertEqual(
+            [(row.sequence, row.price, row.quoted_on.isoformat()) for row in rows],
+            [(1, Decimal("2.5"), "2026-12-01"), (2, Decimal("3"), "2026-12-10")],
+        )
+        # The catalog history, which catalog users read, records no price.
+        self.assertEqual(CatalogEvent.objects.count(), events)
+        audited = AuditEvent.objects.filter(action="CATALOG_QUOTE_ADD", outcome="SUCCEEDED")
+        self.assertEqual(audited.count(), 2)
+        self.assertEqual({row.target_type for row in audited}, {"CATALOG_ITEM"})
+
+    def test_invalid_quotes_are_refused(self):
+        for price, quoted_on, code in (
+            ("", "2026-12-01", "INVALID_PRICE"),
+            (None, "2026-12-01", "INVALID_PRICE"),
+            ("-1", "2026-12-01", "INVALID_PRICE"),
+            ("1.23456", "2026-12-01", "INVALID_PRICE"),
+            ("abc", "2026-12-01", "INVALID_PRICE"),
+            ("1", "", "INVALID_QUOTE_DATE"),
+            ("1", "2026-13-01", "INVALID_QUOTE_DATE"),
+            ("1", 20261201, "INVALID_QUOTE_DATE"),
+            ("1", "2999-01-01", "QUOTE_DATE_IN_FUTURE"),
+        ):
+            with self.subTest(price=price, quoted_on=quoted_on):
+                self.assertEqual(self.quote_refusal(price, quoted_on), code)
+        self.assertEqual(
+            self.quote_refusal(supplier_item_id=str(uuid4())), "SUPPLIER_ITEM_NOT_FOUND"
+        )
+        self.assertFalse(SupplierQuote.objects.exists())
+
+    def test_adding_a_quote_needs_financial_manage_at_the_agency_root(self):
+        self.allow("catalog")
+        self.allow("financial_manage", self.shelf)
+        # Financial manage at a location is not enough, nor is financial view at the root.
+        with self.assertRaises(CommandDenied):
+            self.quote(actor=self.supervisor)
+        self.allow("financial_view")
+        with self.assertRaises(CommandDenied):
+            self.quote(actor=self.supervisor)
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                action="CATALOG_QUOTE_ADD", outcome="DENIED", actor_user=self.supervisor
+            ).count(),
+            2,
+        )
+        self.allow("financial_manage")
+        self.quote(actor=self.supervisor)
+        self.assertEqual(SupplierQuote.objects.count(), 1)
+
+    def test_the_catalog_page_shows_quotes_only_with_financial_view_at_the_root(self):
+        self.quote("2.5", "2026-12-01")
+        self.allow("catalog")
+        self.allow("financial_view", self.shelf)
+        page = self.page(self.supervisor)
+        self.assertContains(page, "SYN-1")
+        self.assertNotContains(page, "2.5000")
+        self.assertNotContains(page, "Quoted price")
+        self.assertNotContains(page, "quoted price")
+        self.allow("financial_view")
+        page = self.page(self.supervisor)
+        self.assertContains(page, "2.5000, quoted 2026-12-01")
+        self.assertNotContains(page, "Add quoted price")
+        admin = self.page(self.admin)
+        self.assertContains(admin, "Add quoted price")
+        done = self.page(
+            self.admin,
+            "post",
+            {
+                "action": "add_quoted_price",
+                "supplier_item_id": self.link_id,
+                "price": "4",
+                "quoted_on": "2026-12-05",
+            },
+        )
+        self.assertEqual(done.status_code, 302)
+        refused = self.page(
+            self.admin,
+            "post",
+            {
+                "action": "add_quoted_price",
+                "supplier_item_id": self.link_id,
+                "price": "x",
+                "quoted_on": "2026-12-05",
+            },
+        )
+        self.assertContains(refused, "Enter a price", status_code=409)
+        self.assertEqual(SupplierQuote.objects.count(), 2)
+
+    def test_the_database_keeps_quotes_attributed_numbered_and_append_only(self):
+        self.quote()
+        genuine = SupplierQuote.objects.get()
+        posted = self.post("RECEIPT", [self.line(self.shelf, 1)])
+        from cya.inventory.models import LedgerTransaction
+
+        foreign = LedgerTransaction.objects.get(pk=posted)
+        for fields in (
+            {"sequence": 2, "command": foreign.command, "recorded_at": foreign.recorded_at},
+            {"sequence": 3, "command": genuine.command, "recorded_at": genuine.recorded_at},
+        ):
+            with self.subTest(sequence=fields["sequence"]), self.assertRaises(DatabaseError):
+                with transaction.atomic():
+                    SupplierQuote.objects.create(
+                        organization=self.org,
+                        supplier_item_id=self.link_id,
+                        actor_user=self.admin,
+                        price=Decimal("1"),
+                        quoted_on=genuine.quoted_on,
+                        **fields,
+                    )
+        for sql in (
+            "UPDATE catalog_supplier_quote SET price=1 WHERE id=%s",
+            "DELETE FROM catalog_supplier_quote WHERE id=%s",
+        ):
+            with self.subTest(sql=sql[:30]), self.assertRaises(DatabaseError):
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(sql, [str(genuine.pk)])
+        self.assertEqual(SupplierQuote.objects.count(), 1)
