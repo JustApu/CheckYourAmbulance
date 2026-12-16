@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if saved %}<p class="banner" role="status">The cost was corrected.</p>{% endif %}
@@ -16,7 +17,7 @@
 {% if groups %}
 {% for group in groups %}
 <section aria-labelledby="group-{{ group.balance.pk }}">
-  <h2 id="group-{{ group.balance.pk }}">{{ group.balance.item.name }}{% if group.balance.variant %} — {{ group.balance.variant.internal_id }}{% endif %}, {{ group.balance.location.name }}{% if group.balance.lot %}, lot {{ group.balance.lot }}{% endif %}{% if group.balance.expiry %}, expires {{ group.balance.expiry|date:"Y-m-d" }}{% endif %}</h2>
+  <h2 id="group-{{ group.balance.pk }}">{{ group.balance.item.name }}{% if group.balance.variant %} — {{ group.balance.variant.internal_id }}{% endif %}, {{ group.balance.location.name }}{% if group.balance.lot %}, lot {{ group.balance.lot }}{% endif %}{% if group.balance.expiry %}, expires {{ group.balance.expiry.isoformat }}{% endif %}</h2>
   <p>
     {% if group.value.complete %}
     {{ group.balance.quantity }} {{ group.balance.item.base_unit }}, value {{ group.value.rounded }}.
@@ -30,7 +31,7 @@
     <tbody>
     {% for layer in group.layers %}
     <tr>
-      <td>{{ layer.received|date:"Y-m-d H:i" }}</td>
+      <td><time datetime="{{ layer.received|utc_iso }}">{{ layer.received|station_time }}</time></td>
       <td>{{ layer.origin }}</td>
       <td>{{ layer.quantity }}</td>
       <td>{% if layer.unit_cost is None %}Unknown{% else %}{{ layer.unit_cost|floatformat:4 }}{% endif %}</td>
