@@ -102,7 +102,10 @@ def discrepancy_list(request):
     if user is None:
         return sign_in_redirect(request)
     try:
-        if not discrepancies.viewable_location_ids(user):
+        # A grant at the agency root counts even before any location exists (IAZ-1).
+        if not discrepancies.viewable_location_ids(user) and not discrepancies.allowed_at_root(
+            user, "view_stock"
+        ):
             return _deny(request, user)
         shown = request.GET.get("show", "active")
         if shown not in FILTERS:
