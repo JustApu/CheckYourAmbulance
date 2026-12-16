@@ -1,9 +1,8 @@
 """Audited supplier-directory commands (SPEC 10.6 CAT-8, issue #582).
 
 Suppliers are shared records (INVM-2): managing them needs the agency-wide ``catalog`` grant at
-the agency root (IAZ-2). While receiving (MOV-1), a user with ``manage_stock`` at the receiving
-location may also add one when the agency allows it (CAT-8 [P]); see
-``receiving_may_add_suppliers``. Suppliers are never deleted: an inactive supplier stays
+the agency root (IAZ-2), from any page, the receiving page included: manage stock alone never
+adds one (CAT-8, owner decision 2026-12-16, issue #670). Suppliers are never deleted: an inactive supplier stays
 readable and every reference to it is kept. Each change appends a SupplierEvent with the
 complete post-change record.
 """
@@ -19,11 +18,10 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
 from cya.inventory import catalog, costs
-from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
+from cya.inventory.access import current_entries, current_role_ids, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
     CatalogSupplierItem,
-    StorageLocation,
     Supplier,
     SupplierEvent,
     SupplierQuote,
@@ -44,17 +42,6 @@ FIELDS = {
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 WEBSITE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
-
-
-def receiving_may_add_suppliers(organization_id):
-    """Whether this agency lets users who receive stock add a supplier (CAT-8 [P]).
-
-    Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog managers
-    do, so this stays off and the receiving page (issue #587) offers to add a supplier only to
-    catalog managers, without a receiving location.
-    """
-    del organization_id
-    return False
 
 
 def name_key(name):
@@ -117,24 +104,6 @@ def _require_catalog(actor, context):
         raise CommandDenied(actor)
 
 
-def _require_create(actor, context, receiving_location_id):
-    """Catalog managers may add a supplier; so may a receiver, where the agency allows it."""
-    org_id = context["organization_id"]
-    if _decide(actor, org_id, "catalog", (None,)):
-        return
-    if receiving_location_id is None or not receiving_may_add_suppliers(org_id):
-        raise CommandDenied(actor)
-    try:
-        path = location_path(receiving_location_id, organization_id=org_id)
-    except ValueError:
-        raise CommandDenied(actor) from None
-    active = StorageLocation.objects.filter(
-        organization_id=org_id, pk=receiving_location_id, state="ACTIVE"
-    ).exists()
-    if not active or not _decide(actor, org_id, "manage_stock", path):
-        raise CommandDenied(actor)
-
-
 def _run(context, command_type, request, build):
     canonical_id(context["actor_id"])
     return run_command(
@@ -188,14 +157,12 @@ def _plan(supplier_id, apply, values):
     )
 
 
-def create_supplier(*, values, receiving_location_id=None, **context):
-    if receiving_location_id is not None:
-        canonical_id(receiving_location_id)
+def create_supplier(*, values, **context):
     org_id = context["organization_id"]
     supplier_id = new_id()
 
     def build(actor):
-        _require_create(actor, context, receiving_location_id)
+        _require_catalog(actor, context)
         cleaned = _values(values)
 
         def apply(receipt, current):
@@ -211,13 +178,13 @@ def create_supplier(*, values, receiving_location_id=None, **context):
         return _plan(
             supplier_id,
             apply,
-            {"supplier_created": True, "while_receiving": receiving_location_id is not None},
+            {"supplier_created": True},
         )
 
     return _run(
         context,
         "SUPPLIER_CREATE",
-        {"values": values, "receiving_location_id": receiving_location_id},
+        {"values": values},
         build,
     )
 
