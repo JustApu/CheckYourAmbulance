@@ -80,7 +80,7 @@ class PropertyCase(CatalogCase):
     def row(self, asset_id):
         return PropertyAsset.objects.get(pk=asset_id)
 
-    def receipt_for(self, asset_id, command_type="PROPERTY_ASSET_MOVE"):
+    def receipt_for(self, asset_id, command_type="PROPERTY_ASSET_MOVE", **response):
         """A synthetic receipt of ``command_type`` naming the asset, as a direct write would
         forge one."""
         return append_receipt(
@@ -90,7 +90,7 @@ class PropertyCase(CatalogCase):
             command_type=command_type,
             request_digest="0" * 64,
             response_status=200,
-            response_body={"asset_id": str(asset_id)},
+            response_body={"asset_id": str(asset_id), **response},
             correlation_id=new_id(),
         ).pk
 
@@ -560,12 +560,18 @@ class PropertyCommandTests(PropertyCase):
         self.change(assets.attach_asset, a, parent_id=b)
         before = {asset: self.history(asset) for asset in (a, c)}
 
-        def forge(asset_id, event_type, parent_id):
+        def forge(asset_id, event_type, parent_id, named=None):
+            """An attachment event whose receipt names ``named`` as the parent (by default the
+            event's own parent, so only the direction is wrong)."""
             latest = (
                 PropertyAssetEvent.objects.filter(asset_id=asset_id).order_by("-sequence").first()
             )
             receipt = CommandReceipt.objects.get(
-                pk=self.receipt_for(asset_id, "PROPERTY_ASSET_ATTACH")
+                pk=self.receipt_for(
+                    asset_id,
+                    "PROPERTY_ASSET_ATTACH",
+                    parent_id=parent_id if named is None else named,
+                )
             )
             fields = {
                 field.attname: getattr(latest, field.attname)
@@ -582,21 +588,28 @@ class PropertyCommandTests(PropertyCase):
             )
             PropertyAssetEvent.objects.create(**fields)
 
-        for asset_id, event_type, parent_id in (
+        for asset_id, event_type, parent_id, named in (
             # Labelled as a detachment, but it attaches (the review's case) or moves the asset.
-            (c, "DETACHED", a),
-            (a, "DETACHED", c),
+            (c, "DETACHED", a, None),
+            (a, "DETACHED", c, None),
             # Labelled as an attachment, but it detaches or changes nothing.
-            (a, "ATTACHED", None),
-            (a, "ATTACHED", b),
-            (c, "ATTACHED", None),
+            (a, "ATTACHED", None, None),
+            (a, "ATTACHED", b, None),
+            (c, "ATTACHED", None, None),
             # A detachment of an asset that is not attached.
-            (c, "DETACHED", None),
+            (c, "DETACHED", None, None),
+            # The right direction, but not the parent its command names.
+            (c, "ATTACHED", a, b),
+            (a, "DETACHED", None, c),
         ):
             with self.subTest(asset=asset_id, event_type=event_type, parent=parent_id):
                 with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
-                    forge(asset_id, event_type, parent_id)
+                    forge(asset_id, event_type, parent_id, named)
         self.assertEqual({asset: self.history(asset) for asset in (a, c)}, before)
+        # The same forgery with the direction and the parent right is accepted, so each refusal
+        # above is the direction or the parent.
+        forge(c, "ATTACHED", a)
+        self.assertEqual(self.events(c), ["CREATED", "ATTACHED"])
 
     def test_a_direct_write_cannot_change_an_asset_without_its_event(self):
         asset_id = self.add(acquisition_cost="100")

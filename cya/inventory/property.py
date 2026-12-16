@@ -279,9 +279,9 @@ def _run(context, command_type, request, build):
     )
 
 
-def _plan(asset_id, apply, values):
+def _plan(asset_id, apply, values, response=None):
     return Plan(
-        response_body={"asset_id": asset_id},
+        response_body={"asset_id": asset_id, **(response or {})},
         apply=apply,
         target_type="PROPERTY_ASSET",
         target_id=asset_id,
@@ -453,9 +453,12 @@ def create_asset(
     return _run(context, "PROPERTY_ASSET_CREATE", request, build)
 
 
-def _change(context, command_type, asset_id, revision, request, check, change, flags):
+def _change(
+    context, command_type, asset_id, revision, request, check, change, flags, response=None
+):
     """One change to an existing asset: ``check(actor, row)`` authorizes it before the lock,
-    and ``change(receipt, actor, row)`` makes it under the lock."""
+    and ``change(receipt, actor, row)`` makes it under the lock. ``response`` adds to the
+    receipt's response, which the database reads (``cya_property_asset_evt_bi``)."""
     canonical_id(asset_id)
     org_id = context["organization_id"]
 
@@ -471,7 +474,7 @@ def _change(context, command_type, asset_id, revision, request, check, change, f
             _stale(row, expected)
             change(receipt, current, row)
 
-        return _plan(asset_id, apply, flags)
+        return _plan(asset_id, apply, flags, response)
 
     return _run(
         context, command_type, {"asset_id": asset_id, "revision": revision, **request}, build
@@ -673,6 +676,8 @@ def attach_asset(*, asset_id, revision, parent_id, **context):
         check,
         change,
         {"attached": parent_id is not None},
+        # The receipt names the parent, so the database binds the event to it (PROP-3).
+        {"parent_id": parent_id},
     )
 
 
