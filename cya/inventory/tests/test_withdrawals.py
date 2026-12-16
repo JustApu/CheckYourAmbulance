@@ -525,6 +525,25 @@ class WithdrawalDatabaseTests(WithdrawalCase):
             [str(self.stock(1, self.cabinet).pk), line.pk],
         )
 
+    def test_an_overdrawn_line_needs_its_overdraw_discrepancy_and_only_then(self):
+        # MOV-6, DSC-1: inv_withdrawal_line_overdraw; the trigger alone would accept the
+        # results, since the line has no picks and removes nothing.
+        draft = self.wdraft([self.wline(3)])
+        (line,) = self.lines_of(draft)
+        self.assertRefused(
+            "UPDATE inventory_withdrawal_line SET removed=0, overdrawn=3 WHERE id=%s", [line.pk]
+        )
+        self.submit(draft)
+        (posted,) = self.lines_of(draft)
+        self.assertEqual((posted.overdrawn, posted.overdraw_discrepancy.quantity), (3, 3))
+        other = self.wdraft([self.wline(2)])
+        (line,) = self.lines_of(other)
+        self.assertRefused(
+            "UPDATE inventory_withdrawal_line SET removed=2, overdrawn=0, "
+            "overdraw_discrepancy_id=%s WHERE id=%s",
+            [str(posted.overdraw_discrepancy_id), line.pk],
+        )
+
     def test_a_pick_must_be_a_group_of_its_lines_item_and_location(self):
         self.stock(4)
         cabinet = self.stock(3, self.cabinet)
