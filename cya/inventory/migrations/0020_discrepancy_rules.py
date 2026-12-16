@@ -186,7 +186,7 @@ def refuse_reverse_with_discrepancy_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0017_discrepancies")]
+    dependencies = [("cya_inventory", "0019_discrepancies")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),

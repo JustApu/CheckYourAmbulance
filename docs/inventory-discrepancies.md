@@ -5,7 +5,7 @@ SPEC 10.10 DSC-1 and DSC-2, and IAZ-2; [issue #589](https://github.com/JustApu/C
 Code:
 - `cya/inventory/discrepancies.py`: rules and commands;
 - `cya/inventory/discrepancy_views.py`: pages;
-- migrations `0017_discrepancies` and `0018_discrepancy_rules`.
+- migrations `0019_discrepancies` and `0020_discrepancy_rules`.
 
 ## What a discrepancy is
 
@@ -60,7 +60,7 @@ Each change is an audited command. Each one:
 - **Auditing:** reading is not audited.
 - **View-as and offboarding:** both pages are readable as the target user, and while the agency is offboarding. Changes are POSTs, which are refused there.
 
-## Database rules (`0018_discrepancy_rules`)
+## Database rules (`0020_discrepancy_rules`)
 
 - **Tenant references:** every reference stays in the agency. A variant belongs to its item.
 - **Opening state:** a discrepancy opens *open*, unassigned and at revision 1.

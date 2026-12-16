@@ -276,6 +276,9 @@ class AuditIntegrityTests(TestCase):
             "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
             "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
             "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
+            "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
+            "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
+            "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
@@ -504,6 +507,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "recipient_event",
                         "ledger_transaction",
                         "ledger_line",
+                        "cost_layer",
+                        "cost_correction",
+                        "catalog_supplier_quote",
                         "inventory_discrepancy_event",
                         "scan_label",
                     },
@@ -645,6 +651,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "recipient_event",
                     "ledger_transaction",
                     "ledger_line",
+                    "cost_layer",
+                    "cost_correction",
+                    "catalog_supplier_quote",
                     "inventory_discrepancy_event",
                     "scan_label",
                 },

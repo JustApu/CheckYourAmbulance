@@ -8,18 +8,26 @@ readable and every reference to it is kept. Each change appends a SupplierEvent 
 complete post-change record.
 """
 
+import datetime
 import re
 import unicodedata
+from zoneinfo import ZoneInfo
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import catalog
+from cya.inventory import catalog, costs
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
-from cya.inventory.models import CatalogSupplierItem, StorageLocation, Supplier, SupplierEvent
+from cya.inventory.models import (
+    CatalogSupplierItem,
+    StorageLocation,
+    Supplier,
+    SupplierEvent,
+    SupplierQuote,
+)
 
 FIELDS = {
     # field: (limit, multi-line)
@@ -290,7 +298,7 @@ def set_supplier_active(*, supplier_id, revision, active, **context):
 # An item's suppliers (CAT-8). Each link names a catalog item or one of its variants, an active
 # supplier and the supplier's item code. These are catalog changes: they need the catalog grant,
 # are audited against the CATALOG_ITEM target and appear in the item's history. Quoted prices
-# are not part of the link (issue #586 adds them behind the financial grants).
+# are not part of the link: they are dated SupplierQuote entries behind the financial grants.
 ITEM_CODE_LIMIT = 100
 
 
@@ -481,6 +489,98 @@ def set_supplier_item_active(*, item_id, supplier_item_id, revision, active, **c
             "supplier_item_id": supplier_item_id,
             "revision": revision,
             "active": active,
+        },
+        build,
+    )
+
+
+# Quoted prices (CAT-8). A quote is a price per base unit with the date it was quoted; a new quote
+# is a new entry and earlier ones are kept. Quotes are financial data (IAZ-2): adding one needs
+# financial manage at the agency root and reading them needs financial view there. They are not
+# catalog events, so the catalog history, which catalog users read, shows no price.
+
+
+def may_at_root(user, permission):
+    """Whether ``user`` holds an Inventory ``permission`` at the agency root."""
+    if not user.active or not user.organization.active:
+        return False
+    roles = current_role_ids(user)
+    entries = current_entries(organization_id=user.organization_id, role_ids=roles)
+    return resolve_access(
+        role_ids=roles, permission=permission, location_path=(None,), entries=entries
+    ).allowed
+
+
+def _price(value):
+    try:
+        price = costs.parse_cost(value)
+    except CommandRefused:
+        raise CommandRefused("INVALID_PRICE") from None
+    if price is None:
+        raise CommandRefused("INVALID_PRICE")
+    return price
+
+
+def _quote_date(value):
+    if isinstance(value, datetime.datetime):
+        raise CommandRefused("INVALID_QUOTE_DATE")
+    if isinstance(value, datetime.date):
+        return value
+    if not isinstance(value, str):
+        raise CommandRefused("INVALID_QUOTE_DATE")
+    try:
+        return datetime.date.fromisoformat(value.strip())
+    except ValueError:
+        raise CommandRefused("INVALID_QUOTE_DATE") from None
+
+
+def add_quoted_price(*, item_id, supplier_item_id, price, quoted_on, **context):
+    """Add a supplier's quoted price per base unit, dated ``quoted_on`` (CAT-8, IAZ-2)."""
+    canonical_id(item_id)
+    canonical_id(supplier_item_id)
+    org_id = context["organization_id"]
+
+    def build(actor):
+        if not _decide(actor, org_id, "financial_manage", (None,)):
+            raise CommandDenied(actor)
+        amount = _price(price)
+        day = _quote_date(quoted_on)
+
+        def apply(receipt, current):
+            catalog._lock_agency(org_id)
+            row = _locked_supplier_item(org_id, item_id, supplier_item_id)
+            zone = ZoneInfo(current.user.organization.station_zone)
+            if day > receipt.recorded_at.astimezone(zone).date():
+                raise CommandRefused("QUOTE_DATE_IN_FUTURE")
+            previous = SupplierQuote.objects.filter(supplier_item=row).order_by("-sequence").first()
+            SupplierQuote.objects.create(
+                organization_id=org_id,
+                supplier_item=row,
+                sequence=(previous.sequence if previous else 0) + 1,
+                price=amount,
+                quoted_on=day,
+                command=receipt,
+                actor_user=current.user,
+                actor_roles_at_time=list(current.roles),
+                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+                recorded_at=receipt.recorded_at,
+            )
+
+        # The audit records that a price was added, not the price.
+        return catalog._plan(
+            item_id, apply, {"quoted_price_added": True}, supplier_item_id=supplier_item_id
+        )
+
+    return _run(
+        context,
+        "CATALOG_QUOTE_ADD",
+        {
+            "item_id": item_id,
+            "supplier_item_id": supplier_item_id,
+            "price": None if price is None else str(price),
+            "quoted_on": quoted_on.isoformat()
+            if isinstance(quoted_on, datetime.date)
+            else quoted_on,
         },
         build,
     )

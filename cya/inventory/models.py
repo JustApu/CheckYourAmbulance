@@ -496,8 +496,8 @@ class SupplierEvent(models.Model):
 class CatalogSupplierItem(models.Model):
     """One supplier of a catalog item or variant, with the supplier's item code (CAT-8).
 
-    Quoted prices are financial data (IAZ-2) and are not stored here: issue #586 adds them as
-    dated, append-only rows on this link. A link is never deleted; ``variant_key`` is the variant
+    Quoted prices are financial data (IAZ-2) and are not stored here: they are dated, append-only
+    SupplierQuote rows on this link. A link is never deleted; ``variant_key`` is the variant
     id or empty, so each supplier is listed once per item or variant. Its history is the item's
     catalog_event rows (``SOURCE_*``).
     """
@@ -889,6 +889,147 @@ class LedgerLine(models.Model):
 
     def __str__(self):
         return f"LedgerLine {self.base_quantity} ({self.pk})"
+
+
+# Acquisition cost (SPEC 10.7 CST-1 to CST-5, issue #586). Costs are financial data (IAZ-2): read
+# with financial view and entered or corrected with financial manage at the location.
+COST_LAYER_ORIGINS = ("RECEIPT", "OPENING_BALANCE", "RETURN")
+MAX_COST = 1_000_000_000  # per entered unit, in the agency's currency
+COST_PLACES = 4  # the cost as entered
+BASE_COST_PLACES = 10  # the cost per base unit
+
+
+class CostLayer(models.Model):
+    """The stock one incoming line brought into its group, at one cost (CST-1, CST-2).
+
+    A receipt or opening-balance line has a layer at the cost entered or unknown; a return line a
+    layer of unknown cost [P]. Nothing else is stored: which layers a group holds, and which a
+    transfer carried, are derived from the ledger in effective order (cya.inventory.costs), so a
+    later backdated posting changes them as it changes the balances. A correction
+    (CostCorrection) changes a layer's cost wherever its stock went.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="layers")
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="layer")
+    origin = models.CharField(max_length=15)
+    quantity = models.BigIntegerField()
+    # Per entered unit as entered, and per base unit; both NULL when the cost is unknown (CST-1).
+    entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
+
+    class Meta:
+        db_table = "cost_layer"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="cost_layer_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(origin__in=COST_LAYER_ORIGINS), name="cost_layer_origin"
+            ),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="cost_layer_quantity"),
+            # Known costs are not negative, and the two forms are known or unknown together; a
+            # return enters with an unknown cost [P].
+            models.CheckConstraint(
+                condition=(
+                    models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
+                )
+                | (
+                    models.Q(entered_unit_cost__gte=0)
+                    & models.Q(unit_cost__gte=0)
+                    & ~models.Q(origin="RETURN")
+                ),
+                name="cost_layer_cost",
+            ),
+        ]
+
+    def __str__(self):
+        return f"CostLayer {self.origin} {self.quantity} ({self.pk})"
+
+
+class CostCorrection(models.Model):
+    """A corrected cost for a layer: an audited correction with a reason (CST-3, LCR-1).
+
+    The layer keeps the cost it was entered with; its current cost is its latest correction.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    layer = models.ForeignKey(CostLayer, on_delete=models.PROTECT, related_name="corrections")
+    sequence = models.PositiveIntegerField()
+    entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
+    reason = models.TextField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "cost_correction"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="cost_correction_org_id"),
+            models.UniqueConstraint(fields=["layer", "sequence"], name="cost_correction_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="cost_correction_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
+                )
+                | (models.Q(entered_unit_cost__gte=0) & models.Q(unit_cost__gte=0)),
+                name="cost_correction_cost",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="cost_correction_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CostCorrection #{self.sequence} ({self.pk})"
+
+
+class SupplierQuote(models.Model):
+    """A supplier's quoted price for an item or variant, per base unit, with its date (CAT-8).
+
+    A new quote is a new entry; earlier ones are kept. Quotes are financial data (IAZ-2): read with
+    financial view and added with financial manage, both at the agency root. They are not catalog
+    events, so the catalog history shows no price.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    supplier_item = models.ForeignKey(
+        CatalogSupplierItem, on_delete=models.PROTECT, related_name="quotes"
+    )
+    sequence = models.PositiveIntegerField()
+    price = models.DecimalField(max_digits=14, decimal_places=COST_PLACES)
+    quoted_on = models.DateField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "catalog_supplier_quote"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="supplier_quote_org_id"),
+            models.UniqueConstraint(
+                fields=["supplier_item", "sequence"], name="supplier_quote_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="supplier_quote_seq_min"
+            ),
+            models.CheckConstraint(condition=models.Q(price__gte=0), name="supplier_quote_price"),
+        ]
+
+    def __str__(self):
+        return f"SupplierQuote #{self.sequence} ({self.pk})"
 
 
 # Inventory discrepancies (SPEC 10.10 DSC-1, DSC-2, issue #589). A discrepancy records a difference

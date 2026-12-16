@@ -59,6 +59,14 @@
     if (text !== undefined) { e.textContent = text; }
     return e;
   }
+  // A problem's report page: a constant path, not text read from the page, so nothing in the DOM
+  // can shape where the link goes. test_workflow_scripts.py pins it to the server's route.
+  var PROBLEM_PATH = "/problems/";
+  function problemUrl(id) {
+    var segment = typeof id === "string" ? encodeURIComponent(id) : "";
+    if (segment === "" || segment === "." || segment === "..") { return null; }
+    return PROBLEM_PATH + segment + "/";
+  }
   // "Sign in again" as an action (issue #317): sign-in returns to this page (?next=, issue #52).
   // The person follows it when ready; the page never requests /auth/login/ by itself.
   function signInLink() {
@@ -935,9 +943,12 @@
       var status = d.status.replace(/_/g, " ").toLowerCase().replace(/^./, function (c) { return c.toUpperCase(); });
       box.appendChild(el("strong", "", "Problem status: " + status + ". Severity: " + d.severity_label + ". "));
       box.appendChild(document.createTextNode(d.summary));
-      var historyLink = el("a", "", " View report and history");
-      historyLink.href = config.urls.deficiency_detail.replace("DEFICIENCY", encodeURIComponent(d.id));
-      box.appendChild(historyLink);
+      var historyUrl = problemUrl(d.id);
+      if (historyUrl) {
+        var historyLink = el("a", "", " View report and history");
+        historyLink.href = historyUrl;
+        box.appendChild(historyLink);
+      }
       li.appendChild(box);
     });
     if (row.latest_check_id && row.latest_check_paper) {
