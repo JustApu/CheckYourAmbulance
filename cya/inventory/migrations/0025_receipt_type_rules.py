@@ -163,7 +163,7 @@ END"""
 TYPE_UPDATE_TRIGGER = rf"""CREATE TRIGGER `cya_receipt_type_bu` BEFORE UPDATE ON `receipt_type`
 FOR EACH ROW BEGIN
 IF NOT (NEW.id <=> OLD.id) OR NOT (NEW.organization_id <=> OLD.organization_id)
- OR NOT (NEW.seed_key <=> OLD.seed_key)
+ OR NOT (BINARY NEW.seed_key <=> BINARY OLD.seed_key)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt type identity is fixed'; END IF;
 IF NOT (BINARY NEW.name <=> BINARY OLD.name) OR NOT (BINARY NEW.name_key <=> BINARY OLD.name_key)
  OR NOT (NEW.sort_order <=> OLD.sort_order) OR NOT (NEW.active <=> OLD.active)
