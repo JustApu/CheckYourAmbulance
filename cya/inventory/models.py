@@ -1942,6 +1942,7 @@ class InventoryWithdrawal(models.Model):
                         destination__in=("TRAINING", "STATION", "EVENT", "DONATION"),
                         custom_destination__isnull=True,
                         vehicle__isnull=True,
+                        destination_text="",
                     )
                 ),
                 name="inv_withdrawal_dest_detail",

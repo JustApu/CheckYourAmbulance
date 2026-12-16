@@ -543,6 +543,7 @@ class Migration(migrations.Migration):
                     models.Q(
                         ("custom_destination__isnull", True),
                         ("destination__in", ("TRAINING", "STATION", "EVENT", "DONATION")),
+                        ("destination_text", ""),
                         ("vehicle__isnull", True),
                     ),
                     _connector="OR",

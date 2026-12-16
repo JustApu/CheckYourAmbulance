@@ -512,6 +512,28 @@ class WithdrawalDatabaseTests(WithdrawalCase):
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(sql, params)
 
+    def test_a_named_destination_carries_no_free_text(self):
+        # Codex finding on a563cb73: an empty draft header may be inserted directly (as the
+        # view-as seed does), so the database itself must refuse text on a destination whose
+        # kind uses none; posting would otherwise carry it into the ledger.
+        draft = self.wdraft([self.wline(1)])
+        header = InventoryWithdrawal.objects.get(pk=draft)
+        for destination in ("TRAINING", "STATION", "EVENT", "DONATION"):
+            with self.subTest(destination):
+                self.assertRefused(
+                    "INSERT INTO inventory_withdrawal (id, organization_id, status, destination,"
+                    " destination_text, notes, revision, created_by_id, created_at)"
+                    " VALUES (%s, %s, 'DRAFT', %s, 'Synthetic unsupported text', '', 1, %s, %s)",
+                    [new_id(), self.org.pk, destination, header.created_by_id, header.created_at],
+                )
+        # The same header without text is accepted.
+        InventoryWithdrawal.objects.create(
+            organization=self.org,
+            destination="TRAINING",
+            created_by_id=header.created_by_id,
+            created_at=header.created_at,
+        )
+
     def test_the_database_keeps_posted_withdrawals_lines_picks_and_history_unchanged(self):
         group = self.stock(4)
         draft = self.wdraft([self.wline(1, [self.pick(group, 1)])])
