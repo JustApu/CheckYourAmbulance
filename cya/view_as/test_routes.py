@@ -700,6 +700,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             CatalogItem,
             InventoryDiscrepancy,
             InventoryReceipt,
+            InventoryTransfer,
             InventoryWithdrawal,
             ReceiptType,
             Recipient,
@@ -733,7 +734,7 @@ class ReadableRouteViewAsTests(ScopeCase):
 
         # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
         # stock at an active location, which a grant at the root covers.
-        StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
+        dock = StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
         # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
         ensure_default_receipt_types(self.org.pk)
         receipt = InventoryReceipt.objects.create(
@@ -752,6 +753,18 @@ class ReadableRouteViewAsTests(ScopeCase):
         withdrawal = InventoryWithdrawal.objects.create(
             organization=self.org,
             destination="TRAINING",
+            created_by_id=crew_id,
+            created_at=timezone.now(),
+        )
+
+        # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
+        # and view stock at both ends, which a grant at the root covers.
+        transfer = InventoryTransfer.objects.create(
+            organization=self.org,
+            source_location=dock,
+            destination_location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as cabinet"
+            ),
             created_by_id=crew_id,
             created_at=timezone.now(),
         )
@@ -791,6 +804,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "transfer_id": str(transfer.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

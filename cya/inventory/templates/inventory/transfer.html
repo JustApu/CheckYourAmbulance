@@ -1,0 +1,166 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if message %}<p class="banner" role="status">{{ message }}</p>{% endif %}
+{% if saved == "posted" %}<p class="banner" role="status">The transfer was posted.</p>
+{% elif saved == "discarded" %}<p class="banner" role="status">The draft was discarded.</p>
+{% elif saved %}<p class="banner" role="status">Saved.</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-transfers' %}">All transfers</a></p>
+{% if row %}
+<section class="panel" aria-labelledby="transfer-facts">
+  <h2 id="transfer-facts">{{ row.status_label }} transfer</h2>
+  <dl>
+    <dt>From</dt><dd>{{ row.source_location.name }}</dd>
+    <dt>To</dt><dd>{{ row.destination_location.name }}</dd>
+    <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
+    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <code>{{ row.posted_transaction_id }}</code></dd>{% endif %}
+    {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
+  </dl>
+  {% if row.status == "POSTED" %}<p class="hint">A posted transfer is never changed. Its stock left the source and arrived at the destination at the same instant, with the same lots and expiration dates.</p>{% endif %}
+  {% if row.status == "DRAFT" %}<p class="hint">A draft changes no stock and holds none until it is posted, and is checked again when posted.</p>{% endif %}
+</section>
+{% if not editing %}
+<section class="panel" aria-labelledby="transfer-lines">
+  <h2 id="transfer-lines">Lines</h2>
+  {% if lines %}
+  <table>
+    <caption class="visually-hidden">Transfer lines</caption>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Moved</th><th scope="col">Stock groups</th></tr></thead>
+    <tbody>
+    {% for line in lines %}
+    <tr>
+      <td>{{ line.line_number }}</td>
+      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
+      <td>{% if line.ordered_picks %}<ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.item.base_unit }}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.physical_override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No lines to show.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
+{% if editing %}
+<form method="post" aria-label="{% if new %}New transfer{% else %}Edit the draft{% endif %}">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
+  <section class="panel" aria-labelledby="transfer-header">
+    <h2 id="transfer-header">Locations</h2>
+    <p><label for="transfer-source">From</label>
+    <select id="transfer-source" name="source_location_id"><option value="">Choose a location</option>{% for value, label in sources %}<option value="{{ value }}"{% if header.source_location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="transfer-destination">To</label>
+    <select id="transfer-destination" name="destination_location_id" aria-describedby="transfer-destination-hint"><option value="">Choose a location</option>{% for value, label in destinations %}<option value="{{ value }}"{% if header.destination_location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p id="transfer-destination-hint" class="hint">Expired stock moves only into a quarantine location. Changing where the stock comes from chooses its stock groups again.</p>
+    <p><label for="transfer-notes">Notes (optional)</label>
+    <textarea id="transfer-notes" name="notes" maxlength="2000">{{ header.notes|default:'' }}</textarea></p>
+  </section>
+  <section class="panel" aria-labelledby="transfer-editor">
+    <h2 id="transfer-editor">Lines</h2>
+    <p><label for="transfer-scan">Scan or enter a code</label>
+    <input id="transfer-scan" name="scan_code" maxlength="200" autocomplete="off" aria-describedby="transfer-scan-hint">
+    <button type="submit" class="button" name="action" value="scan">Add by code</button></p>
+    <p id="transfer-scan-hint" class="hint">An item code fills the next empty row; a location code fills From, then To, when it is empty. Nothing is saved until you save the draft.</p>
+    <p class="hint">Fill one row per item with the quantity moved. Empty rows are ignored. When a row is saved for the first time, or its item, quantity, unit or the From location changes, its stock groups are filled from the suggestion: first expiring first, then first received first. Change them to match what was physically moved; together they must make up the whole quantity.</p>
+    <table>
+      <caption class="visually-hidden">Transfer lines</caption>
+      <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Unit</th></tr></thead>
+      <tbody>
+      {% for line in rows %}
+      {% with index=forloop.counter0 number=forloop.counter %}
+      <tr>
+        <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-basis" value="{{ line.basis }}"><input type="hidden" name="line-{{ index }}-pick_count" value="{{ line.picks|length }}"></th>
+        <td><label class="visually-hidden" for="line-{{ index }}-target">Item, row {{ number }}</label>
+          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity moved, row {{ number }}</label>
+          <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>
+          <select id="line-{{ index }}-unit" name="line-{{ index }}-unit"><option value="">Base unit</option>{% for value, label in units %}<option value="{{ value }}"{% if line.unit == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+      </tr>
+      {% if line.basis %}
+      <tr>
+        <td></td>
+        <td colspan="3">
+          <fieldset><legend>Stock groups moved, row {{ number }}</legend>
+            {% if line.override %}<p class="hint">Differs from the suggestion.</p>{% endif %}
+            {% for pick in line.picks %}
+            <p><input type="hidden" name="line-{{ index }}-pick-{{ forloop.counter0 }}-balance" value="{{ pick.balance }}">
+            <label for="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity">{{ pick.label }}{% if line.base_unit %}, {{ line.base_unit }}{% endif %}</label>
+            <input id="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity" name="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity" inputmode="numeric" size="6" value="{{ pick.quantity }}" aria-describedby="line-{{ index }}-picks-hint">{% if pick.held is not None %} <span class="hint">{{ pick.held }} recorded now</span>{% endif %}</p>
+            {% empty %}
+            <p>No stock group is confirmed.</p>
+            {% endfor %}
+            <p id="line-{{ index }}-picks-hint" class="hint">Quantities are in the base unit. Enter 0 to remove a group.</p>
+            {% if line.candidates %}
+            <p><label for="line-{{ index }}-add_group">Add another group</label>
+            <select id="line-{{ index }}-add_group" name="line-{{ index }}-add_group"><option value="">—</option>{% for value, label in line.candidates %}<option value="{{ value }}"{% if line.add_group == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            <label for="line-{{ index }}-add_quantity">Quantity from it{% if line.base_unit %}, {{ line.base_unit }}{% endif %}</label>
+            <input id="line-{{ index }}-add_quantity" name="line-{{ index }}-add_quantity" inputmode="numeric" size="6" value="{{ line.add_quantity|default:'' }}"></p>
+            {% endif %}
+            <p><input id="line-{{ index }}-resuggest" name="line-{{ index }}-resuggest" type="checkbox" value="1"{% if line.resuggest %} checked{% endif %}> <label for="line-{{ index }}-resuggest">Use the suggestion again when saving</label></p>
+          </fieldset>
+        </td>
+      </tr>
+      {% endif %}
+      {% endwith %}
+      {% endfor %}
+      </tbody>
+    </table>
+    <p><button type="submit" class="button" name="action" value="more">Add 5 more rows</button></p>
+  </section>
+  <p><button type="submit" class="button" name="action" value="save">{% if new %}Create the draft{% else %}Save the draft{% endif %}</button></p>
+</form>
+{% if row %}
+<section class="panel" aria-labelledby="transfer-finish">
+  <h2 id="transfer-finish">Post or discard</h2>
+  <p class="hint">Save your changes first. Posting moves the saved groups from the source to the destination as one transaction, effective now, and cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it never posts.</p>
+  <form method="post" aria-label="Post the transfer">
+    {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">Post the transfer</button></p>
+  </form>
+  <form method="post" aria-label="Discard the draft">
+    {% csrf_token %}<input type="hidden" name="action" value="discard"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">Discard the draft</button></p>
+  </form>
+</section>
+{% endif %}
+{% endif %}
+{% if history %}
+<section class="panel" aria-labelledby="transfer-history">
+  <h2 id="transfer-history">History</h2>
+  {% for event in history %}
+  <details>
+    <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    <dl>
+      <dt>Status</dt><dd>{{ event.status }}</dd>
+      <dt>From</dt><dd>{{ event.source }}</dd>
+      <dt>To</dt><dd>{{ event.destination }}</dd>
+      {% if event.notes %}<dt>Notes</dt><dd>{{ event.notes|linebreaksbr }}</dd>{% endif %}
+    </dl>
+    {% if event.lines %}
+    <table>
+      <caption class="visually-hidden">Lines after change {{ event.sequence }}</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Moved</th><th scope="col">Stock groups</th></tr></thead>
+      <tbody>
+      {% for line in event.lines %}
+      <tr>
+        <td>{{ line.number }}</td>
+        <td>{{ line.item }}{% if line.variant %} — {{ line.variant }}{% endif %}</td>
+        <td>{{ line.quantity }} {{ line.unit }}{% if line.unit != line.base_unit %} ({{ line.base_quantity }} {{ line.base_unit }}){% endif %}</td>
+        <td>{% if line.picks %}<ul>{% for pick in line.picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.base_unit }}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No lines to show.</p>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

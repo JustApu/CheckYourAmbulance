@@ -409,6 +409,10 @@ class RoutingAuditCleanup:
                     cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
                     try:
                         for table in (
+                            "inventory_transfer_event",
+                            "inventory_transfer_pick",
+                            "inventory_transfer_line",
+                            "inventory_transfer",
                             "inventory_withdrawal_event",
                             "inventory_withdrawal_pick",
                             "inventory_withdrawal_line",

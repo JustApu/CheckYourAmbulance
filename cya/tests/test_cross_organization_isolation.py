@@ -412,6 +412,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
             "withdrawal_id": self.agency_a_withdrawal(),
+            "transfer_id": self.agency_a_transfer(),
         }
 
     def agency_a_route_objects(self):
@@ -564,6 +565,25 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         return InventoryWithdrawal.objects.create(
             organization=self.org,
             destination="TRAINING",
+            created_by=self.crew,
+            created_at=timezone.now(),
+        ).pk
+
+    def agency_a_transfer(self):
+        """One empty draft transfer of agency A (#591), for the transfer page route, between two
+        locations of agency A. The database admits an empty draft header without its command."""
+        from django.utils import timezone
+
+        from cya.inventory.models import InventoryTransfer, StorageLocation
+
+        return InventoryTransfer.objects.create(
+            organization=self.org,
+            source_location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer source"
+            ),
+            destination_location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer destination"
+            ),
             created_by=self.crew,
             created_at=timezone.now(),
         ).pk
