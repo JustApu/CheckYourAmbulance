@@ -87,10 +87,12 @@ class ReceiptTypeCase(ReceivingCase):
 
     def foreign_added_type(self, name):
         """A type another agency added with its own create command (the database refuses a
-        raw insert); catalog access is not what these tests are about, so it is skipped."""
+        raw insert); catalog access and the selected agency's modules are not what these tests
+        are about, so both checks are skipped."""
         other, user = other_agency()
         with (
             test_agency_modules({INVENTORY}, agency_id=str(other.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
             mock.patch.object(receipt_types, "_require_catalog"),
         ):
             body = receipt_types.create_receipt_type(
@@ -195,7 +197,7 @@ class ReceiptTypeMigrationTextTests(SimpleTestCase):
         for key, name, name_key, order in TYPES_MIGRATION.SEEDS:
             with self.subTest(key=key):
                 self.assertIn(
-                    f"(NEW.seed_key = '{key}' AND BINARY NEW.name = BINARY '{name}'"
+                    f"(BINARY NEW.seed_key = BINARY '{key}' AND BINARY NEW.name = BINARY '{name}'"
                     f" AND BINARY NEW.name_key = BINARY '{name_key}'"
                     f" AND NEW.sort_order = {order})",
                     trigger,
