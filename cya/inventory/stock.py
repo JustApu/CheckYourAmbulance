@@ -1,0 +1,197 @@
+"""Stock groups, their usability and the stock view (SPEC 10.7 LOT-2 to LOT-4, issue #585).
+
+Stock is grouped by item or variant, location, lot and expiry (LED-3, LOT-2); two lots or two
+dates are never merged. A group is **usable** unless it is expired, held, in a quarantine location
+or in transit (LOT-4). Expired stock is still physical stock and is still counted (LOT-3).
+
+- Expired: the agency's date, in its time zone (TIME-5), is after the expiration date (LOT-3).
+  Stock without an expiration date never expires.
+- Quarantine and in transit: the kind of the group's location (STO-3, MOV-8).
+- Held: holds arrive with #595, which adds them to ``unusable_reasons``.
+
+Reading stock is not audited, because it changes nothing. ``stock_groups`` shows a user only the
+groups at locations where they have *view stock* (IAZ-1); other groups are absent, not redacted
+(IAZ-5). ``usable_quantity`` is the agency-wide figure that thresholds (#600) and allocation
+(#588) use; it is not filtered by user.
+"""
+
+import datetime
+from dataclasses import dataclass
+from zoneinfo import ZoneInfo
+
+from django.db.models import F
+from django.utils import timezone
+
+from cya.inventory.access import current_entries, current_role_ids, resolve_access
+from cya.inventory.models import StockBalance, StorageLocation
+
+EXPIRED = "EXPIRED"
+QUARANTINED = "QUARANTINED"
+IN_TRANSIT = "IN_TRANSIT"
+REASON_LABELS = {EXPIRED: "Expired", QUARANTINED: "In quarantine", IN_TRANSIT: "In transit"}
+MAX_GROUPS = 2000
+
+
+def agency_today(organization, at=None):
+    """The agency's date at an instant (now by default), in its time zone (TIME-5)."""
+    return (at or timezone.now()).astimezone(ZoneInfo(organization.station_zone)).date()
+
+
+def is_expired(expiry, today):
+    """LOT-3: usable through the expiration date, expired from the next day."""
+    return expiry is not None and today > expiry
+
+
+def unusable_reasons(*, expiry, location_kind, today):
+    """Why a stock group is not usable (LOT-4), in a fixed order; empty when it is usable."""
+    reasons = []
+    if is_expired(expiry, today):
+        reasons.append(EXPIRED)
+    if location_kind == "QUARANTINE":
+        reasons.append(QUARANTINED)
+    elif location_kind == "IN_TRANSIT":
+        reasons.append(IN_TRANSIT)
+    return tuple(reasons)
+
+
+@dataclass(frozen=True)
+class StockGroup:
+    balance_id: str
+    item: object
+    variant: object
+    location: StorageLocation
+    lot: str
+    expiry: datetime.date | None
+    quantity: int
+    reasons: tuple
+
+    @property
+    def usable(self):
+        return not self.reasons
+
+    @property
+    def reason_labels(self):
+        return tuple(REASON_LABELS[reason] for reason in self.reasons)
+
+
+class _Locations:
+    """Each location's path and whether a user may view stock there (IAZ-1), loaded once."""
+
+    def __init__(self, user):
+        self.organization_id = user.organization_id
+        self.parents = dict(
+            StorageLocation.objects.filter(organization_id=user.organization_id).values_list(
+                "pk", "parent_id"
+            )
+        )
+        if user.active and user.organization.active:
+            self.roles = current_role_ids(user)
+            self.entries = current_entries(
+                organization_id=user.organization_id, role_ids=self.roles
+            )
+        else:
+            self.roles, self.entries = frozenset(), ()
+        self.decisions = {}
+
+    def path(self, location_id):
+        path, seen, current = [], set(), location_id
+        while current is not None:
+            if current in seen or current not in self.parents:
+                raise ValueError("invalid location hierarchy")
+            seen.add(current)
+            path.append(str(current))
+            current = self.parents[current]
+        return (*path, None)
+
+    def may_view(self, location_id):
+        if location_id not in self.decisions:
+            self.decisions[location_id] = resolve_access(
+                role_ids=self.roles,
+                permission="view_stock",
+                location_path=self.path(location_id),
+                entries=self.entries,
+            ).allowed
+        return self.decisions[location_id]
+
+    def viewable(self):
+        return [pk for pk in self.parents if self.may_view(pk)]
+
+
+def viewable_location_ids(user):
+    """The locations where a user may view stock (IAZ-1)."""
+    return _Locations(user).viewable()
+
+
+def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_GROUPS):
+    """The stock groups a user may see, with stock, in display order (IAZ-5).
+
+    Ordered by item, variant, location name, expiration date (soonest first, none last) and lot.
+    Returns at most ``limit`` groups and whether more exist.
+    """
+    locations = _Locations(user)
+    allowed = locations.viewable()
+    if location_id is not None:
+        allowed = [pk for pk in allowed if str(pk) == str(location_id)]
+    today = today or agency_today(user.organization)
+    rows = StockBalance.objects.filter(
+        organization_id=user.organization_id, quantity__gt=0, location_id__in=allowed
+    )
+    if item_id is not None:
+        rows = rows.filter(item_id=item_id)
+    rows = list(
+        rows.select_related("item", "variant", "location").order_by(
+            "item__name",
+            "item__internal_id",
+            "variant__internal_id",
+            "location__name",
+            "location_id",
+            F("expiry").asc(nulls_last=True),
+            "lot",
+        )[: limit + 1]
+    )
+    groups = [
+        StockGroup(
+            balance_id=str(row.pk),
+            item=row.item,
+            variant=row.variant,
+            location=row.location,
+            lot=row.lot,
+            expiry=row.expiry,
+            quantity=row.quantity,
+            reasons=unusable_reasons(
+                expiry=row.expiry, location_kind=row.location.kind, today=today
+            ),
+        )
+        for row in rows[:limit]
+    ]
+    return groups, len(rows) > limit
+
+
+def usable_quantity(organization, *, item_id, variant_id=None, today=None):
+    """The agency's usable stock of one target in base units (LOT-4).
+
+    Counts groups that are not expired and are in ordinary locations. Thresholds (RPL-1) and
+    allocation (MOV-2) compare against this, never against total stock.
+    """
+    today = today or agency_today(organization)
+    rows = StockBalance.objects.filter(
+        organization_id=organization.pk,
+        item_id=item_id,
+        variant_id=variant_id,
+        quantity__gt=0,
+        location__kind="ORDINARY",
+    ).exclude(expiry__lt=today)
+    return sum(rows.values_list("quantity", flat=True))
+
+
+def allowed_at_root(user, permission):
+    """Whether ``user`` holds ``permission`` at the agency root, which covers every location."""
+    from cya.inventory.access import current_entries, current_role_ids, resolve_access
+
+    if not user.active or not user.organization.active:
+        return False
+    roles = current_role_ids(user)
+    entries = current_entries(organization_id=user.organization_id, role_ids=roles)
+    return resolve_access(
+        role_ids=roles, permission=permission, location_path=(None,), entries=entries
+    ).allowed

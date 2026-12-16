@@ -600,11 +600,12 @@ class LedgerCommandTests(LedgerCase):
         self.assertEqual(
             self.refused("WITHDRAWAL", [self.line(quarantine, 1, **old)]), "LOCATION_QUARANTINED"
         )
+        # LOT-3: expired stock leaves quarantine only by disposition (issue #585).
         self.assertEqual(
             self.refused(
                 "TRANSFER", [self.line(quarantine, 1, destination_location_id=self.shelf, **old)]
             ),
-            "LOCATION_QUARANTINED",
+            "STOCK_EXPIRED",
         )
         self.post("DISPOSITION", [self.line(quarantine, 5, **old)])
         self.assertEqual(self.balance(quarantine, "OLD", yesterday), 0)

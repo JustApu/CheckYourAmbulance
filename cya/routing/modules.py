@@ -232,6 +232,7 @@ VEHICLE_CHECKS_ROUTES = frozenset(
 INVENTORY_ROUTES = frozenset(
     {
         "inventory-home",
+        "inventory-stock",
         "inventory-scan",
         "inventory-labels",
         "inventory-catalog",
