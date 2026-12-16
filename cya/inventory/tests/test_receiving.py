@@ -707,6 +707,32 @@ class ReceivingHistoryTests(ReceivingCase):
             insert(good, sequence=3)
         self.assertEqual(len(self.events(receipt_id)), 2)
 
+    def test_the_database_binds_a_receipt_transaction_to_its_posting_command(self):
+        receipt_id = self.create([self.line(self.shelf, 4)])
+        self.post_receipt(receipt_id)
+        posted = self.row(receipt_id)
+        command = CommandReceipt.objects.get(command_type="INVENTORY_RECEIPT_POST")
+        self.assertEqual(
+            str(command.response_body["transaction_id"]), str(posted.posted_transaction_id)
+        )
+        # A copy of the posted transaction under a new id carries the posting command's
+        # actor, time and command id, but is not the transaction that command reported.
+        columns = ", ".join(
+            f"`{field.column}`"
+            for field in LedgerTransaction._meta.concrete_fields
+            if field.column != "id"
+        )
+        with self.assertRaisesRegex(
+            DatabaseError, "ledger transaction receipt attribution mismatch"
+        ):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    f"INSERT INTO ledger_transaction (`id`, {columns}) "  # noqa: S608 (model columns)
+                    f"SELECT %s, {columns} FROM ledger_transaction WHERE id=%s",
+                    [str(uuid4()), str(posted.posted_transaction_id)],
+                )
+        self.assertEqual(LedgerTransaction.objects.filter(command=command).count(), 1)
+
     def test_the_database_refuses_changing_or_deleting_an_event(self):
         receipt_id = self.create([self.line(self.shelf, 4, unit_cost="3")])
         for sql in (

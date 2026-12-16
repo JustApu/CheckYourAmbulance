@@ -643,7 +643,7 @@ references a command receipt with an authorized `command_type`:
 | `inventory_grant` | `cya_inventory_grant_bi` | `'INVENTORY_GRANT_SET'`; `'INVENTORY_ACCESS_BOOTSTRAP'` from service identity `inventory.access.bootstrap` |
 | `catalog_event` | `cya_catalog_evt_bi` | `'CATALOG_ITEM_CREATE'`, `'CATALOG_ITEM_UPDATE'`, `'CATALOG_ITEM_SET_ACTIVE'`, `'CATALOG_VARIANT_CREATE'`, `'CATALOG_VARIANT_UPDATE'`, `'CATALOG_VARIANT_SET_ACTIVE'`, `'CATALOG_BARCODE_ADD'`, `'CATALOG_BARCODE_RETIRE'`, `'CATALOG_SOURCE_ADD'`, `'CATALOG_SOURCE_UPDATE'`, `'CATALOG_SOURCE_SET_ACTIVE'` (issue #582), each matched to its event type |
 | `supplier_event` | `cya_supplier_evt_bi` | `'SUPPLIER_CREATE'`, `'SUPPLIER_UPDATE'`, `'SUPPLIER_SET_ACTIVE'`, each matched to its event type |
-| `ledger_transaction` | `cya_ledger_txn_bi` | `'LEDGER_POST'` (issue #584), or `'INVENTORY_RECEIPT_POST'` for a `RECEIPT` transaction (issue #587), matched to the transaction's actor and recorded_at |
+| `ledger_transaction` | `cya_ledger_txn_bi` | `'LEDGER_POST'` (issue #584), or `'INVENTORY_RECEIPT_POST'` for a `RECEIPT` transaction whose id is the command's response `transaction_id` (issue #587), matched to the transaction's actor and recorded_at |
 | `cost_correction` | `cya_cost_corr_bi` | `'COST_CORRECT'` (issue #586) |
 | `catalog_supplier_quote` | `cya_supplier_quote_bi` | `'CATALOG_QUOTE_ADD'` (issue #586) |
 | `inventory_receipt_event` | `cya_inv_receipt_evt_bi` | `'INVENTORY_RECEIPT_CREATE'`, `'INVENTORY_RECEIPT_UPDATE'`, `'INVENTORY_RECEIPT_DISCARD'`, `'INVENTORY_RECEIPT_POST'`, each matched to its event type; the snapshot must equal the live receipt and its lines (issue #587) |

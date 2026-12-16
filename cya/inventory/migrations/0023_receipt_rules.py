@@ -39,13 +39,16 @@ if (
 # MOV-1, LED-5: posting a receipt writes its RECEIPT transaction from the posting command itself,
 # so the ledger's attribution rule learns that command type (0014 asks stock operations to add
 # theirs here).
+# The command's response names its one transaction, so another RECEIPT transaction cannot borrow
+# the posting command's attribution (no unique key ties a transaction to its command).
 (_PREVIOUS_LEDGER_TRIGGER,) = [
     sql for sql in _ledger.SQL if sql.startswith("CREATE TRIGGER `cya_ledger_txn_bi`")
 ]
 LEDGER_TRIGGER = _PREVIOUS_LEDGER_TRIGGER.replace(
     " AND r.recorded_at=NEW.recorded_at AND r.command_type='LEDGER_POST')",
     " AND r.recorded_at=NEW.recorded_at AND (r.command_type='LEDGER_POST'\n"
-    "  OR (r.command_type='INVENTORY_RECEIPT_POST' AND NEW.transaction_type='RECEIPT')))",
+    "  OR (r.command_type='INVENTORY_RECEIPT_POST' AND NEW.transaction_type='RECEIPT'\n"
+    "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)))",
 )
 if LEDGER_TRIGGER.count("INVENTORY_RECEIPT_POST") != 1:
     raise RuntimeError("ledger transaction trigger rewrite did not apply")
