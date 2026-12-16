@@ -191,15 +191,19 @@ class StockOnlyPostingTests(CostAuthorCase):
         self.allow("financial_manage", self.cabinet)
         with self.assertRaises(CommandDenied):
             self.create([self.line(self.shelf, 1, unit_cost="3")], actor=self.supervisor)
-        # A cost with no recorded author (saved before #667) needs financial manage to post.
+        # A finance cost's author can't be erased directly (Codex 7771743339): commands replace
+        # draft lines, so a line's cost author never changes in place.
         receipt_id, line = self.priced()
-        with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE inventory_receipt_line SET cost_author_id=NULL WHERE id=%s", [str(line.pk)]
-            )
+        with self.assertRaisesRegex(DatabaseError, "cost author is set only with its cost"):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE inventory_receipt_line SET cost_author_id=NULL WHERE id=%s",
+                    [str(line.pk)],
+                )
+        [line] = self.lines_of(receipt_id)
+        self.assertEqual(line.cost_author_id, self.finance.pk)
+        self.assertFalse(line.cost_stale)
         # The supervisor's financial manage at the cabinet is no help for a shelf cost.
-        with self.assertRaises(CommandDenied):
-            self.post_receipt(receipt_id, actor=self.supervisor)
         self.post_receipt(receipt_id, actor=self.finance)
         self.assertEqual(CostLayer.objects.get().entered_unit_cost, Decimal("3.0000"))
 

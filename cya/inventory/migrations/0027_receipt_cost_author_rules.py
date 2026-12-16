@@ -2,8 +2,8 @@
 issue #667, cost option B; MariaDB 11.8).
 
 - ``cost_author_id`` is a user of the line's agency.
-- A direct change to a line (``cya_inv_receipt_line_bu``) never sets a cost author or clears a
-  stale cost; a change to a costed line's cost-affecting fields or cost marks its cost stale.
+- A direct change to a line (``cya_inv_receipt_line_bu``) never sets, changes or clears a cost
+  author and never clears a stale cost; a change to a costed line's cost-affecting fields or cost marks its cost stale.
   Receipt commands never update a line: they replace the draft's lines.
 - A receipt event (``cya_inv_receipt_evt_bi``) binds each line's ``cost_author`` and
   ``cost_stale`` to the live row, like every other field, and a current (not stale) cost whose
@@ -34,7 +34,7 @@ _rewrite = _types._rewrite
 (PREVIOUS_LINE_TRIGGER,) = [
     sql for sql in _receipts.SQL if sql.startswith("CREATE TRIGGER `cya_inv_receipt_line_bu`")
 ]
-_LINE_RULES = r"""IF NOT (NEW.cost_author_id <=> OLD.cost_author_id) AND NEW.cost_author_id IS NOT NULL
+_LINE_RULES = r"""IF NOT (NEW.cost_author_id <=> OLD.cost_author_id)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a receipt line cost author is set only with its cost';
 END IF;
 IF OLD.cost_stale AND NOT NEW.cost_stale AND NEW.unit_cost IS NOT NULL
