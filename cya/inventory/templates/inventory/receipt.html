@@ -40,7 +40,7 @@
       <td>{{ line.location.name }}</td>
       <td>{{ line.lot|default:"—" }}</td>
       <td>{% if line.expiry %}{{ line.expiry.isoformat }}{% else %}—{% endif %}</td>
-      {% if any_cost_visible %}<td>{% if not line.cost_visible %}—{% elif line.unit_cost is None %}Unknown{% else %}{{ line.unit_cost }}{% endif %}</td>{% endif %}
+      {% if any_cost_visible %}<td>{% if not line.cost_visible %}—{% elif line.unit_cost is None %}Unknown{% else %}{{ line.unit_cost }}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}{% endif %}</td>{% endif %}
     </tr>
     {% endfor %}
     </tbody>
@@ -99,7 +99,7 @@
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-expiry">Expiration date, row {{ forloop.counter }}</label>
           <input id="line-{{ forloop.counter0 }}-expiry" name="line-{{ forloop.counter0 }}-expiry" type="date" value="{{ line.expiry }}"></td>
         {% if cost_rows %}<td>{% if line.cost_shown == "1" %}<label class="visually-hidden" for="line-{{ forloop.counter0 }}-cost">Cost per unit, row {{ forloop.counter }}</label>
-          <input type="hidden" name="line-{{ forloop.counter0 }}-cost_shown" value="1">{% if line.cost_was == "1" %}<input type="hidden" name="line-{{ forloop.counter0 }}-cost_was" value="1">{% endif %}<input id="line-{{ forloop.counter0 }}-cost" name="line-{{ forloop.counter0 }}-cost" inputmode="decimal" size="8" value="{{ line.cost }}">{% elif line.cost_text %}{{ line.cost_text }}{% else %}—{% endif %}</td>{% endif %}
+          <input type="hidden" name="line-{{ forloop.counter0 }}-cost_shown" value="1">{% if line.cost_was == "1" %}<input type="hidden" name="line-{{ forloop.counter0 }}-cost_was" value="1">{% endif %}<input id="line-{{ forloop.counter0 }}-cost" name="line-{{ forloop.counter0 }}-cost" inputmode="decimal" size="8" value="{{ line.cost }}">{% elif line.cost_text %}{{ line.cost_text }}{% else %}—{% endif %}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
       </tbody>
@@ -161,7 +161,7 @@
         <td>{{ line.location }}</td>
         <td>{{ line.lot|default:"—" }}</td>
         <td>{{ line.expiry|default:"—" }}</td>
-        {% if event.any_cost_visible %}<td>{% if line.cost_visible %}{{ line.cost }}{% else %}—{% endif %}</td>{% endif %}
+        {% if event.any_cost_visible %}<td>{% if line.cost_visible %}{{ line.cost }}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}{% else %}—{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
       </tbody>

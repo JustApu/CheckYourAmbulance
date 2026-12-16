@@ -1506,6 +1506,17 @@ class InventoryReceiptLine(models.Model):
     lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
     expiry = models.DateField(null=True)
     unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    # MOV-1, CST-3 (issue #667, option B): who entered or last changed the known cost, set only
+    # when a user with financial manage at the line's location gives the cost; NULL for an
+    # unknown cost and for costs saved before #667. ``cost_stale`` turns on when any
+    # cost-affecting field (item or variant, unit, quantity, location, lot, expiry) changes
+    # after the cost was given, by anyone, even back to its old value; only giving the cost
+    # again clears it. A user without financial manage may post a known cost only when it has
+    # an author and is not stale.
+    cost_author = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    cost_stale = models.BooleanField(default=False)
 
     class Meta:
         db_table = "inventory_receipt_line"
@@ -1523,6 +1534,12 @@ class InventoryReceiptLine(models.Model):
             models.CheckConstraint(
                 condition=models.Q(unit_cost__isnull=True) | models.Q(unit_cost__gte=0),
                 name="inv_receipt_line_cost",
+            ),
+            # An unknown cost has no author and no lineage (issue #667).
+            models.CheckConstraint(
+                condition=models.Q(unit_cost__isnull=False)
+                | models.Q(cost_author__isnull=True, cost_stale=False),
+                name="inv_receipt_line_cost_author",
             ),
         ]
 

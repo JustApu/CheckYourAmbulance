@@ -1,13 +1,13 @@
 # Inventory receiving
 
-SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, 10.6 CAT-8, 10.5 IAZ-1, IAZ-2 and IAZ-5; [issue #587](https://github.com/JustApu/CheckYourAmbulance/issues/587); receipt types [issue #668](https://github.com/JustApu/CheckYourAmbulance/issues/668) (AC-50 item 8).
+SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, 10.6 CAT-8, 10.5 IAZ-1, IAZ-2 and IAZ-5; [issue #587](https://github.com/JustApu/CheckYourAmbulance/issues/587); receipt types [issue #668](https://github.com/JustApu/CheckYourAmbulance/issues/668) (AC-50 item 8); posting finance-entered costs without financial manage, cost option B, [issue #667](https://github.com/JustApu/CheckYourAmbulance/issues/667) (AC-49 item 7).
 
 Code:
 - `cya/inventory/receiving.py`: the receipt commands and who may see a receipt;
 - `cya/inventory/receipt_types.py`, `receipt_type_views.py` and `templates/inventory/receipt_types.html`: the agency's receipt types and their page (#668);
 - `cya/inventory/ledger.py`: `prepare_posting`, the posting core that `post_transaction` and receipt posting share;
 - `cya/inventory/receiving_views.py` and `templates/inventory/receipt*.html`: the pages;
-- the cya_inventory migrations `receipts` (the tables) and `receipt_rules` (the database rules), which follow the discrepancy migrations (#589), then `receipt_types` and `receipt_type_rules` (#668).
+- the cya_inventory migrations `receipts` (the tables) and `receipt_rules` (the database rules), which follow the discrepancy migrations (#589), then `receipt_types` and `receipt_type_rules` (#668), then `receipt_cost_author` and `receipt_cost_author_rules` (#667).
 
 ## A receipt (MOV-1)
 
@@ -73,9 +73,21 @@ All four have the audit target `INVENTORY_RECEIPT`.
 
 - **Drafting, editing and discarding** need *manage stock* at every location the draft names, before and after the change. Removing a line therefore needs it at that line's location too. An empty draft needs *manage stock* at one active location or more.
 - **Costs on a draft.** Any request that gives a line's `unit_cost`, even null or equal to the saved cost, needs *financial manage* at that line's location, so the outcome never reveals a saved cost. A line sent without `unit_cost` that names an existing draft line (`line_id`) keeps that line's cost when its item, variant, unit and location are unchanged. Changing those on a costed line needs *financial manage* at its old and new locations, and removing a costed line needs it at that line's location; otherwise the change is denied. So a user without financial rights can edit a costed draft but never change or clear its costs.
-- **Posting** needs *manage stock* at every line's location (MOV-1). It also needs everything a ledger posting enforces, including *financial manage* at the location of every line that carries a cost (CST-3; owner decision 2026-12-16, option A): a user without it cannot post a costed draft. The page then says only "You can't post this receipt.", with no mention of costs.
-- Posting a draft that finance has costed, by staff without financial manage: a later issue.
+- **Posting** needs *manage stock* at every line's location (MOV-1). It also needs everything a ledger posting enforces, including *financial manage* at the location of every line whose known cost is not finance-authored (see Cost authorship; CST-3, owner decisions 2026-12-16, options A and B). A user without it cannot post that draft. The page then says only "You can't post this receipt.", with no mention of costs, exactly as for any other denied post, so the refusal does not tell whether the draft has costs.
 - Every denial is audited as a denied command.
+
+## Cost authorship (MOV-1, CST-3, AC-49 item 7; #667, option B)
+
+The owner chose "cost option B" on 2026-12-16: a user with *manage stock* but without *financial manage* may post a draft whose known costs finance entered, when nothing that affects those costs changed since. Option A still holds for every other cost.
+
+- **Cost author.** Each line with a known cost records `cost_author`: the user who entered or last changed the cost. Only a user with *financial manage* at the line's location can give a cost, so the author had it there when the cost was given. An unknown cost has no author.
+- **Entering a cost.** A command line that carries `unit_cost` enters the cost, even with the saved value: its actor becomes the author and the cost is current. On the page that is a financial manager saving the form, whose cost field sends the line's cost (a saved cost is in the field), so saving the page is entering the costs again.
+- **Cost-affecting fields.** Item or variant, unit, quantity, location, lot and expiry (MOV-1). A changed item, variant, unit or location drops the cost, as before, and needs *financial manage* at the old and new locations. A changed quantity, lot or expiry keeps the cost but makes it **stale** (`cost_stale`), whoever makes the change, financial managers included, unless that same command gives the cost again.
+- **Lineage, not values.** A stale cost stays stale even when the field is changed back to its old value, until a command gives the cost again. It is a flag on the line, carried forward by every save, so a restore cannot clear it.
+- **Finance-authored.** A known cost with an author that is not stale. A user without *financial manage* at a line's location may post the draft only when every known cost at such locations is finance-authored; one stale cost, or one with no author (saved before #667), refuses the whole posting until a financial manager gives it again or posts it. Posting a finance-authored cost is not changing it.
+- **Where it is enforced.** `post_receipt` reads the locked draft's lines and passes the indexes of the finance-authored lines to `ledger.prepare_posting` as `authored_costs`. The ledger's CST-3 check then skips those lines and still requires *financial manage* for every other known cost. Only a `RECEIPT` posting accepts `authored_costs`; `post_transaction` never passes it, so a direct ledger posting of a cost still needs *financial manage*.
+- **History and audit.** Every receipt event's snapshot keeps each line's `cost_author` and `cost_stale` with its cost. The command's audit snapshot names each line's `cost_author` but carries no cost and no staleness, and the audit's actor is the poster, so the audit of a posting names both.
+- **What a poster without financial view sees.** Nothing about costs: no cost, no cost field, no cost author and no note. With *financial view* at the line's location, the receipt page and its history show each known cost with "Entered by" its author (the display name, else the email), or "Entered before cost authors were recorded" only for a cost saved before issue #667 with no author, and "the line changed since" when it is stale.
 
 ## Adding a supplier while receiving (CAT-8)
 
@@ -83,10 +95,10 @@ Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog
 
 ## History (AUD-1)
 
-Each receipt command appends exactly one `inventory_receipt_event` in the same transaction: `CREATED`, `UPDATED`, `DISCARDED` or `POSTED`, numbered from 1 per receipt. Its snapshot is the header after the change and all the lines, each with its cost, so the before and after of every accepted change are consecutive events.
+Each receipt command appends exactly one `inventory_receipt_event` in the same transaction: `CREATED`, `UPDATED`, `DISCARDED` or `POSTED`, numbered from 1 per receipt. Its snapshot is the header after the change and all the lines, each with its cost, cost author and staleness (#667), so the before and after of every accepted change are consecutive events. Events written before #667 have no cost author or staleness.
 
-- **Audit snapshots.** The command's audit `new_snapshot` (and `prior_snapshot` for update, discard and post) carries the same header and lines **without** costs: audit records are visible without financial rights. Costs live only in the events.
-- **The page** shows the history, oldest first, to anyone who may see the receipt, with the same line visibility as the receipt. A line's cost is shown only with *financial view* at that line's location; others see no cost and no sign of one.
+- **Audit snapshots.** The command's audit `new_snapshot` (and `prior_snapshot` for update, discard and post) carries the same header and lines **without** costs or staleness, but with each line's `cost_author`, which CST-3 requires the audit to record. Costs live only in the events. A `cost_author` shows that a line has a known cost, so it is financial data: the audit keeps it internally, and no page, API or export may show receipt audit snapshots to a user without *financial view* at that line's location. No such reader exists today; any future one must drop or gate `cost_author` (CST-3, IAZ-2; Codex review 7771470980).
+- **The page** shows the history, oldest first, to anyone who may see the receipt, with the same line visibility as the receipt. A line's cost, and who entered it, are shown only with *financial view* at that line's location; others see no cost and no sign of one.
 
 ## Pages
 
@@ -119,7 +131,7 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
   - its source, posted fields and revision are checked by CHECK constraints;
   - is never deleted.
 - **`inventory_receipt_line`:** is written, changed and removed only while its receipt is a draft. A variant is of its item, and a packaging unit is of that item or variant.
-- **`inventory_receipt_event`:** append-only (update and delete refused); one event per command (`command_id` is unique); each event comes from its receipt command, matched to its event type, actor and time (`cya_inv_receipt_evt_bi`); its sequence is the next for the receipt, and 1 exactly for `CREATED`. Its snapshot is bound to the live rows when inserted: thirteen header keys, each equal to the receipt (dates as ISO dates, `posted_at` as a UTC instant with microseconds), and `lines` ordered by line number, as many as the receipt has, each with ten keys equal to that line (the cost compared as a decimal, null for null). So a command writes its event after its receipt and line changes.
+- **`inventory_receipt_event`:** append-only (update and delete refused); one event per command (`command_id` is unique); each event comes from its receipt command, matched to its event type, actor and time (`cya_inv_receipt_evt_bi`); its sequence is the next for the receipt, and 1 exactly for `CREATED`. Its snapshot is bound to the live rows when inserted: thirteen header keys, each equal to the receipt (dates as ISO dates, `posted_at` as a UTC instant with microseconds), and `lines` ordered by line number, as many as the receipt has, each with ten keys equal to that line (the cost compared as a decimal, null for null); twelve keys since #667 (see below). So a command writes its event after its receipt and line changes.
 - **`cya_ledger_txn_bi`** accepts a `RECEIPT` transaction from an `INVENTORY_RECEIPT_POST` command only when its id is the `transaction_id` in that command's response, so a posting command attributes exactly one transaction. It still accepts `LEDGER_POST` as before.
 - **Audit:** `INVENTORY_RECEIPT` is added to the audit target check and guard.
 - **`receipt_type_rules` (#668):**
@@ -133,6 +145,11 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
   - `cya_inv_receipt_bi` refuses a new receipt without an active type, and `cya_inv_receipt_bu` refuses changing a draft's type to an inactive one, each under a share lock on the type row; posting or keeping a deactivated type is allowed;
   - `cya_inv_receipt_evt_bi` compares the snapshot's `receipt_type` with `receipt_type_id`;
   - `RECEIPT_TYPE` is added to the audit target check and guard.
+- **`receipt_cost_author` and `receipt_cost_author_rules` (#667):**
+  - `inventory_receipt_line.cost_author_id` is a user of the line's agency (a tenant foreign key); a CHECK keeps an unknown cost without an author and not stale;
+  - a direct change to a line (`cya_inv_receipt_line_bu`) never sets, changes or clears a cost author and never clears a stale cost unless the cost is cleared too; a change to a costed line's item, variant, unit, quantity, location, lot, expiry or cost marks the cost stale. Receipt commands never update a line: they replace the draft's lines;
+  - `cya_inv_receipt_evt_bi` binds each snapshot line's `cost_author` and `cost_stale` (a JSON boolean) to the live row, so lines have twelve keys; and a current (not stale) cost whose author is not the event's actor must appear unchanged in the receipt's previous event: same item, variant, unit, quantity, location, lot, expiry, cost and author, not stale. So a command names itself as a cost's author or carries a cost exactly as the previous command left it, and a `CREATED` event names only its own actor. Whether that actor had *financial manage* is checked by the command, as for every permission;
+  - reversing `receipt_cost_author_rules` restores the line update trigger of `receipt_rules` and the event trigger of `receipt_type_rules` exactly. `receipt_cost_author_rules` ends with a guard, so reversing it refuses, before any trigger is dropped, while any line records a cost author or a stale cost, or any receipt event or audit snapshot records them (since 0028 every snapshot line carries `cost_author` and `cost_stale`, and commands replace a draft's lines, so history can name an author no current line has).
 - **Reversing:** `receipt_type_rules` (0027) refuses to reverse once an agency added a type, a type changed, a `RECEIPT_TYPE` audit target exists, or any append-only history names a receipt type by id: a receipt event snapshot, an audit snapshot or a command response written since 0026. Reversing would orphan those ids, so in practice it is possible only before any receipt is written under 0026. Reversing restores the audit target check and guard of `0025_property_rules`. Reversing `receipt_types` (0026) then maps every receipt back to its type's old value and restores the receipt triggers of `receipt_rules` exactly. `receipt_rules` refuses to reverse (for example `migrate cya_inventory 0020_discrepancy_rules`) while receipts, receipt events, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `receipts` is reversed only with empty tables. Reversing restores the audit target check and guard of `0020_discrepancy_rules` (with `INVENTORY_DISCREPANCY`) and the ledger trigger of `0014_ledger_rules`.
 
 ## Boundaries
