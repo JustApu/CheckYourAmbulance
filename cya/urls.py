@@ -23,6 +23,7 @@ from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
+from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
 from cya.inventory import scan_views as inventory_scan_views
@@ -75,6 +76,16 @@ urlpatterns = [
         "inventory/receipts/<str:receipt_id>/",
         inventory_receiving_views.receipt_detail,
         name="inventory-receipt",
+    ),
+    path(
+        "inventory/discrepancies/",
+        inventory_discrepancy_views.discrepancy_list,
+        name="inventory-discrepancies",
+    ),
+    path(
+        "inventory/discrepancies/<str:discrepancy_id>/",
+        inventory_discrepancy_views.discrepancy_detail,
+        name="inventory-discrepancy",
     ),
     path("inventory/catalog/", inventory_catalog_views.catalog_list, name="inventory-catalog"),
     path(

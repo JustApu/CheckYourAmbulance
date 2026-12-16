@@ -6,7 +6,7 @@ Code:
 - `cya/inventory/receiving.py`: the receipt commands and who may see a receipt;
 - `cya/inventory/ledger.py`: `prepare_posting`, the posting core that `post_transaction` and receipt posting share;
 - `cya/inventory/receiving_views.py` and `templates/inventory/receipt*.html`: the pages;
-- migrations `0019_receipts` and `0020_receipt_rules`.
+- the cya_inventory migrations `receipts` (the tables) and `receipt_rules` (the database rules), which follow the discrepancy migrations (#589).
 
 ## A receipt (MOV-1)
 
@@ -87,7 +87,7 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
 - **Shell:** the inventory home links to Receiving for users with *view stock* or *manage stock* somewhere, or at the agency root.
 - **View-as and offboarding:** the three pages are readable; saving, posting and discarding are POSTs, which are refused there.
 
-## Database rules (`0020_receipt_rules`)
+## Database rules (`receipt_rules`)
 
 - **Tenant references:** every reference stays in the agency.
 - **`inventory_receipt`:**
@@ -100,7 +100,7 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
 - **`inventory_receipt_event`:** append-only (update and delete refused); one event per command (`command_id` is unique); each event comes from its receipt command, matched to its event type, actor and time (`cya_inv_receipt_evt_bi`); its sequence is the next for the receipt, and 1 exactly for `CREATED`. Its snapshot is bound to the live rows when inserted: thirteen header keys, each equal to the receipt (dates as ISO dates, `posted_at` as a UTC instant with microseconds), and `lines` ordered by line number, as many as the receipt has, each with ten keys equal to that line (the cost compared as a decimal, null for null). So a command writes its event after its receipt and line changes.
 - **`cya_ledger_txn_bi`** accepts a `RECEIPT` transaction from an `INVENTORY_RECEIPT_POST` command, as well as `LEDGER_POST`.
 - **Audit:** `INVENTORY_RECEIPT` is added to the audit target check and guard.
-- **Reversing:** `0020_receipt_rules` refuses to reverse while receipts, receipt events, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `0019_receipts` is reversed only with empty tables.
+- **Reversing:** `receipt_rules` refuses to reverse (for example `migrate cya_inventory 0020_discrepancy_rules`) while receipts, receipt events, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `receipts` is reversed only with empty tables. Reversing restores the audit target check and guard of `0020_discrepancy_rules` (with `INVENTORY_DISCREPANCY`) and the ledger trigger of `0014_ledger_rules`.
 
 ## Boundaries
 

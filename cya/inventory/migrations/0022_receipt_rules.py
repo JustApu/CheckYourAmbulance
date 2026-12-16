@@ -8,30 +8,34 @@ from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _ledger = importlib.import_module("cya.inventory.migrations.0014_ledger_rules")
-_scan = importlib.import_module("cya.inventory.migrations.0016_scan_label_rules")
+# The audit target check and guard as the latest inventory migration left them (#589).
+_audit = importlib.import_module("cya.inventory.migrations.0020_discrepancy_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
 
-AUDIT_TARGET_CHECK = _scan.AUDIT_TARGET_CHECK.replace(
-    "'LEDGER_TRANSACTION','SCAN_LABEL')",
-    "'LEDGER_TRANSACTION','SCAN_LABEL','INVENTORY_RECEIPT')",
+AUDIT_TARGET_CHECK = _audit.AUDIT_TARGET_CHECK.replace(
+    "'SCAN_LABEL','INVENTORY_DISCREPANCY')",
+    "'SCAN_LABEL','INVENTORY_DISCREPANCY','INVENTORY_RECEIPT')",
 )
-CREATE_AUDIT_TARGET_GUARD = _scan.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM scan_label l WHERE l.id=NEW.target_id AND "
-    "l.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM scan_label l WHERE l.id=NEW.target_id AND "
-    "l.organization_id=NEW.organization_id))\n"
+CREATE_AUDIT_TARGET_GUARD = _audit.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM inventory_discrepancy d WHERE d.id=NEW.target_id AND "
+    "d.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inventory_discrepancy d WHERE d.id=NEW.target_id AND "
+    "d.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'INVENTORY_RECEIPT' AND NOT EXISTS (\n"
     " SELECT 1 FROM inventory_receipt r WHERE r.id=NEW.target_id AND "
     "r.organization_id=NEW.organization_id)) THEN",
 )
 if (
-    AUDIT_TARGET_CHECK == _scan.AUDIT_TARGET_CHECK
-    or CREATE_AUDIT_TARGET_GUARD == _scan.CREATE_AUDIT_TARGET_GUARD
+    AUDIT_TARGET_CHECK.count("'INVENTORY_RECEIPT'") != 1
+    or CREATE_AUDIT_TARGET_GUARD.count("'INVENTORY_RECEIPT'") != 1
+    or "'INVENTORY_DISCREPANCY'" not in AUDIT_TARGET_CHECK
+    or "'INVENTORY_DISCREPANCY'" not in CREATE_AUDIT_TARGET_GUARD
 ):
     raise RuntimeError("receipt audit target rewrite did not apply")
 
+# The ledger trigger's latest definition is 0014's: no later migration rewrites it.
 # MOV-1, LED-5: posting a receipt writes its RECEIPT transaction from the posting command itself,
 # so the ledger's attribution rule learns that command type (0014 asks stock operations to add
 # theirs here).
@@ -345,9 +349,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _scan.CREATE_AUDIT_TARGET_GUARD,
+    _audit.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_scan.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_audit.AUDIT_TARGET_CHECK})",
 ]
 
 
@@ -376,7 +380,7 @@ def refuse_reverse_with_receipt_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0019_receipts")]
+    dependencies = [("cya_inventory", "0021_receipts")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=LEDGER_TRIGGER_SQL, reverse_sql=LEDGER_TRIGGER_REVERSE_SQL),

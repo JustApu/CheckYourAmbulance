@@ -409,6 +409,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
             "receipt_id": self.agency_a_receipt(),
+            "discrepancy_id": self.agency_a_discrepancy(),
         }
 
     def agency_a_route_objects(self):
@@ -536,6 +537,22 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             receiver=self.crew,
             created_by=self.crew,
             created_at=timezone.now(),
+        ).pk
+
+    def agency_a_discrepancy(self):
+        """One discrepancy of agency A (#589), for the discrepancy page route."""
+        from django.utils import timezone
+
+        from cya.inventory.models import InventoryDiscrepancy, StorageLocation
+
+        return InventoryDiscrepancy.objects.create(
+            organization=self.org,
+            kind="OVERDRAW",
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation shelf"
+            ),
+            summary="Synthetic isolation discrepancy",
+            opened_at=timezone.now(),
         ).pk
 
     def agency_a_recipient(self):

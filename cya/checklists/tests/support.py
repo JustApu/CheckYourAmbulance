@@ -297,6 +297,8 @@ class InventoryAuditCleanup:
                     "catalog_supplier_quote",
                     "cost_correction",
                     "cost_layer",
+                    "inventory_discrepancy_event",
+                    "inventory_discrepancy",
                     "ledger_line",
                     "ledger_transaction",
                     "stock_balance",

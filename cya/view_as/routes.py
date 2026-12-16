@@ -18,6 +18,8 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-receipts",
         "inventory-receipt-new",
         "inventory-receipt",
+        "inventory-discrepancies",
+        "inventory-discrepancy",
         "inventory-scan",
         "inventory-labels",
         "inventory-catalog",
@@ -250,6 +252,10 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-receipts",
         "inventory-receipt-new",
         "inventory-receipt",
+        # Discrepancies (SPEC 10.10 DSC-1, issue #589): readable where the target user may view
+        # stock; their changes are POSTs, refused under view-as by the middleware.
+        "inventory-discrepancies",
+        "inventory-discrepancy",
         # Scanning and labels (SPEC 10.6 CAT-9, issue #583): looking a code up and issuing a
         # label are POSTs, refused under view-as by the middleware; the pages themselves only
         # show what the target user may see.
@@ -380,6 +386,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-receipts",
         "inventory-receipt-new",
         "inventory-receipt",
+        "inventory-discrepancies",
+        "inventory-discrepancy",
         "inventory-scan",
         "inventory-labels",
         "web-manifest",
