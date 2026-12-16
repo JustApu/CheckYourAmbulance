@@ -7,8 +7,10 @@ import importlib
 
 from django.db import migrations
 
-# The latest definitions of the ledger trigger and the audit target, and the shared helpers.
+# The shared helpers (#590).
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
+# The latest definitions of the ledger trigger and the audit target (INVENTORY_RETURN, #593).
+_latest = importlib.import_module("cya.inventory.migrations.0036_return_rules")
 _reverse = _withdrawals._reverse
 _tenant_fk = _withdrawals._tenant_fk
 UUID = _withdrawals.UUID
@@ -22,15 +24,26 @@ _in_flight = _withdrawals._in_flight
 _append_only = _withdrawals._append_only
 _event_checks = _withdrawals._event_checks
 
-AUDIT_TARGET_CHECK = _withdrawals.AUDIT_TARGET_CHECK.replace(
-    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION')",
-    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION','INVENTORY_TRANSFER')",
+KEPT_TARGETS = (
+    "INVENTORY_DISCREPANCY",
+    "INVENTORY_RECEIPT",
+    "PROPERTY_ASSET",
+    "RECEIPT_TYPE",
+    "INVENTORY_WITHDRAWAL",
+    "INVENTORY_DESTINATION",
+    "INVENTORY_COUNT",
+    "INVENTORY_RETURN",
 )
-CREATE_AUDIT_TARGET_GUARD = _withdrawals.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
-    "g.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
-    "g.organization_id=NEW.organization_id))\n"
+
+AUDIT_TARGET_CHECK = _latest.AUDIT_TARGET_CHECK.replace(
+    "'INVENTORY_COUNT','INVENTORY_RETURN')",
+    "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER')",
+)
+CREATE_AUDIT_TARGET_GUARD = _latest.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM inventory_return n WHERE n.id=NEW.target_id AND "
+    "n.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inventory_return n WHERE n.id=NEW.target_id AND "
+    "n.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'INVENTORY_TRANSFER' AND NOT EXISTS (\n"
     " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
     "t.organization_id=NEW.organization_id)) THEN",
@@ -40,33 +53,35 @@ if (
     or CREATE_AUDIT_TARGET_GUARD.count("'INVENTORY_TRANSFER'") != 1
     or any(
         f"'{kept}'" not in text
-        for kept in (
-            "INVENTORY_DISCREPANCY",
-            "INVENTORY_RECEIPT",
-            "PROPERTY_ASSET",
-            "RECEIPT_TYPE",
-            "INVENTORY_WITHDRAWAL",
-            "INVENTORY_DESTINATION",
-        )
+        for kept in KEPT_TARGETS
         for text in (AUDIT_TARGET_CHECK, CREATE_AUDIT_TARGET_GUARD)
     )
 ):
     raise RuntimeError("transfer audit target rewrite did not apply")
 
 # MOV-7, LED-5: posting a transfer writes its TRANSFER transaction from the posting command
-# itself, named in the command's response, as receipts (0023) and withdrawals (0031) do.
-LEDGER_TRIGGER = _withdrawals.LEDGER_TRIGGER.replace(
-    "  OR (r.command_type='INVENTORY_WITHDRAWAL_POST' AND NEW.transaction_type='WITHDRAWAL'\n"
+# itself, named in the command's response, as receipts (0023), withdrawals (0031) and returns
+# (0036) do.
+LEDGER_TRIGGER = _latest.LEDGER_TRIGGER.replace(
+    "  OR (r.command_type='INVENTORY_RETURN_POST' AND NEW.transaction_type='RETURN'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)))",
-    "  OR (r.command_type='INVENTORY_WITHDRAWAL_POST' AND NEW.transaction_type='WITHDRAWAL'\n"
+    "  OR (r.command_type='INVENTORY_RETURN_POST' AND NEW.transaction_type='RETURN'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)\n"
     "  OR (r.command_type='INVENTORY_TRANSFER_POST' AND NEW.transaction_type='TRANSFER'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)))",
 )
-if LEDGER_TRIGGER.count("INVENTORY_TRANSFER_POST") != 1:
+if any(
+    LEDGER_TRIGGER.count(command) != 1
+    for command in (
+        "INVENTORY_TRANSFER_POST",
+        "INVENTORY_RETURN_POST",
+        "INVENTORY_WITHDRAWAL_POST",
+        "INVENTORY_RECEIPT_POST",
+    )
+):
     raise RuntimeError("ledger transaction trigger rewrite did not apply")
 LEDGER_TRIGGER_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", LEDGER_TRIGGER]
-LEDGER_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", _withdrawals.LEDGER_TRIGGER]
+LEDGER_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", _latest.LEDGER_TRIGGER]
 
 _HEADER = [
     _text("'$.status'", "h.status"),
@@ -442,10 +457,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _withdrawals.CREATE_AUDIT_TARGET_GUARD,
+    _latest.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    "ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` "
-    f"CHECK ({_withdrawals.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_latest.AUDIT_TARGET_CHECK})",
 ]
 
 COMMAND_TYPES = (

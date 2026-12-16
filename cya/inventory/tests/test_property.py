@@ -30,6 +30,7 @@ from cya.inventory.property_views import property_detail, property_list
 from cya.inventory.tests.test_catalog import GLOVES, CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.shell.views import inventory as inventory_home
+from cya.testing.pages import page_text
 from cya.testing.property import record_asset
 
 MONITOR = {
@@ -136,7 +137,7 @@ class PropertyCommandTests(PropertyCase):
         self.assertNotIn("acquisition_cost", event.snapshot)
         audit = AuditEvent.objects.get(action="PROPERTY_ASSET_CREATE", outcome="SUCCEEDED")
         self.assertEqual((audit.target_type, str(audit.target_id)), ("PROPERTY_ASSET", asset_id))
-        self.assertNotIn("1250", str(audit.new_snapshot))
+        self.assertNotIn("1250", page_text(audit.new_snapshot))
 
         self.change(assets.update_asset, asset_id, values={**ASSET, "serial_number": "SN-101"})
         self.assertEqual(self.row(asset_id).serial_number, "SN-101")

@@ -1,0 +1,35 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Physical counts of stock. A count records what was found; it never changes a balance. Differences are reviewed separately.</p>
+{% if may_count %}<p><a class="button" href="{% url 'inventory-count-new' %}">Open a count session</a> <a class="button" href="{% url 'inventory-count-spot' %}">Record a spot count</a></p>{% endif %}
+<nav aria-label="Filter counts"><p>
+  {% if shown == "open" %}<strong aria-current="page">Open</strong>{% else %}<a href="?show=open">Open</a>{% endif %} ·
+  {% if shown == "finished" %}<strong aria-current="page">Finished</strong>{% else %}<a href="?show=finished">Finished</a>{% endif %} ·
+  {% if shown == "cancelled" %}<strong aria-current="page">Cancelled</strong>{% else %}<a href="?show=cancelled">Cancelled</a>{% endif %}
+</p></nav>
+{% if rows %}
+<table>
+  <caption class="visually-hidden">Counts</caption>
+  <thead><tr><th scope="col">Opened</th><th scope="col">Kind</th><th scope="col">Title</th><th scope="col">Scope</th><th scope="col">Opened by</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td><a href="{% url 'inventory-count' row.pk %}"><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time></a></td>
+    <td>{{ row.kind_label }}</td>
+    <td>{{ row.title|default:"—" }}</td>
+    <td>{{ row.scope_label }}</td>
+    <td>{{ row.opened_by.display_name }}</td>
+    <td>{{ row.status_label }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if more %}<p role="status">Only the newest counts are listed.</p>{% endif %}
+{% else %}
+<p>No counts to show.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

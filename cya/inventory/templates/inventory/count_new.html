@@ -1,0 +1,31 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-counts' %}">All counts</a></p>
+<form method="post" aria-label="Open a count session">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="open">
+  <section class="panel" aria-labelledby="count-scope">
+    <h2 id="count-scope">What to count</h2>
+    <p class="hint">The scope is fixed once the session is open. The sheet lists the stock groups in scope at that moment, without their quantities. Stock keeps moving while you count.</p>
+    <p><label for="count-location">Location</label>
+    <select id="count-location" name="location_id" aria-describedby="count-location-hint"><option value="">Choose a location</option>{% for value, label in locations %}<option value="{{ value }}"{% if form.location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p id="count-location-hint" class="hint">The location and every location beneath it are counted.</p>
+    <fieldset><legend>Narrow the count (optional)</legend>
+      <p><input type="radio" id="count-scope-all" name="scope" value="all"{% if form.scope == "all" or not form.scope %} checked{% endif %}> <label for="count-scope-all">Everything at the location</label></p>
+      <p><input type="radio" id="count-scope-category" name="scope" value="category"{% if form.scope == "category" %} checked{% endif %}> <label for="count-scope-category">One category</label>
+      <label class="visually-hidden" for="count-category">Category</label>
+      <select id="count-category" name="category"><option value="">Choose a category</option>{% for value in categories %}<option value="{{ value }}"{% if form.category == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></p>
+      <p><input type="radio" id="count-scope-item" name="scope" value="item"{% if form.scope == "item" %} checked{% endif %}> <label for="count-scope-item">One item or variant</label>
+      <label class="visually-hidden" for="count-target">Item</label>
+      <select id="count-target" name="target"><option value="">Choose an item</option>{% for value, label in targets %}<option value="{{ value }}"{% if form.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    </fieldset>
+    <p><label for="count-title">Title (optional)</label>
+    <input id="count-title" name="title" maxlength="200" value="{{ form.title|default:'' }}"></p>
+    <p><label for="count-note">Note (optional)</label>
+    <textarea id="count-note" name="note" maxlength="2000">{{ form.note|default:'' }}</textarea></p>
+  </section>
+  <p><button type="submit" class="button">Open the count session</button></p>
+</form>
+{% endif %}
+{% endblock %}

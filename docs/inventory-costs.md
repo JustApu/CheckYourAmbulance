@@ -22,7 +22,7 @@ A receipt or opening-balance line may carry `unit_cost`: the cost of one entered
 Posting stores one **cost layer** for each receipt, opening-balance or return line, in the same transaction. A layer:
 - covers the whole line;
 - has the cost entered, or unknown;
-- for a return, always has an unknown cost: a return is not linked to its issue yet **[P]** (#593).
+- for a return, always has an unknown cost, also when the return is linked to its withdrawal ([returns](inventory-returns.md), #593): the withdrawal's layers are not traced back. A cost may be given later with `COST_CORRECT`. A returned layer is the newest of its group, so later withdrawals take it last.
 
 **Opening balances** are "recorded like receipts" (MOV-10), so they take a cost the same way.
 
@@ -33,7 +33,7 @@ Posting stores one **cost layer** for each receipt, opening-balance or return li
 
 **Stock posted before costs were kept** has no layer. It counts as *unrecorded* stock of unknown cost, in ledger order.
 
-**Not here yet:** returnable assignments (PROP-5), linked returns and write-offs arrive with property (#613 onward), and follow the same replay. Individually tracked assets and their outstanding value are in [accountable property](inventory-property.md).
+**Not here yet:** returnable assignments (PROP-5) and write-offs arrive with property (#613 onward), and follow the same replay. Individually tracked assets and their outstanding value are in [accountable property](inventory-property.md).
 
 ## Corrections (CST-3, LCR-1)
 

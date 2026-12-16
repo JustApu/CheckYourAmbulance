@@ -284,6 +284,12 @@ class AuditIntegrityTests(TestCase):
             "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
             "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
             "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
+            "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
+            "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
+            "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
+            "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
+            "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
+            "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -376,6 +382,7 @@ class AuditIntegrityTests(TestCase):
             "inventory_transfer",  # issue #591: transfer header, frozen once posted (MOV-7)
             "inventory_transfer_line",  # issue #591: transfer lines, draft-only (MOV-3)
             "inventory_transfer_pick",  # issue #591: confirmed stock groups (MOV-2)
+            "inventory_count",  # issue #598: count header, closed once (SPEC 10.10 CNT-1, CNT-2)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -535,6 +542,12 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "inventory_withdrawal_event",
                         "inventory_destination_event",
                         "inventory_transfer_event",
+                        "inventory_count_group",
+                        "inventory_count_line",
+                        "inventory_count_event",
+                        "inventory_return",
+                        "inventory_return_line",
+                        "inventory_return_event",
                     },
                 )
             finally:
@@ -685,6 +698,12 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "inventory_withdrawal_event",
                     "inventory_destination_event",
                     "inventory_transfer_event",
+                    "inventory_count_group",
+                    "inventory_count_line",
+                    "inventory_count_event",
+                    "inventory_return",
+                    "inventory_return_line",
+                    "inventory_return_event",
                 },
             )
             cursor.execute(
