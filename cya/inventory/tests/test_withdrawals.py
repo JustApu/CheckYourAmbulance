@@ -14,6 +14,7 @@ from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import withdrawals
+from cya.inventory.commands import retire_location
 from cya.inventory.models import (
     CatalogItem,
     InventoryDestination,
@@ -261,6 +262,17 @@ class WithdrawalCommandTests(WithdrawalCase):
         self.assertEqual((line.removed, line.overdrawn), (0, 3))
         self.assertEqual(line.overdraw_discrepancy.quantity, 3)
         self.assertIsNone(InventoryWithdrawal.objects.get(pk=draft).posted_transaction_id)
+
+    def test_a_retired_source_refuses_the_posting_even_when_nothing_would_be_removed(self):
+        retired = self.location("Synthetic old shelf")
+        draft = self.wdraft([self.wline(2, location_id=retired)])
+        self.invoke(retire_location, location_id=retired)
+        self.assertEqual(
+            self.refusal(withdrawals.post_withdrawal, withdrawal_id=draft, revision=1),
+            "LOCATION_RETIRED",
+        )
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).status, "DRAFT")
+        self.assertFalse(InventoryDiscrepancy.objects.exists())
 
     def test_a_line_that_confirmed_no_group_is_refused_once_stock_arrives(self):
         draft = self.wdraft([self.wline(3)])

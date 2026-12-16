@@ -581,6 +581,20 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
                 and _suggestion(actor.user, values, line.base_quantity).lines
             ):
                 raise CommandRefused("SELECTION_REQUIRED")
+        # LED-6, STO-3: every line's target and source location are checked as a withdrawal
+        # posting checks them, also for a line that will remove nothing and so never reaches the
+        # ledger: a retired, in-transit or quarantined source refuses the posting.
+        checked = [
+            {
+                "item_id": str(line.item_id),
+                "variant_id": str(line.variant_id) if line.variant_id else None,
+                "location_id": str(line.location_id),
+                "destination_location_id": None,
+            }
+            for line in existing
+        ]
+        ledger._targets(org_id, checked, "WITHDRAWAL")
+        ledger._locations(org_id, checked, "WITHDRAWAL")
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
         # LOT-4, MOV-6: a group that is no longer usable is refused, not floored; there is no
         # override that issues expired stock. The ledger checks expiry and quarantine again.
