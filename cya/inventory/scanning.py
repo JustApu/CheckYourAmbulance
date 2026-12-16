@@ -429,11 +429,13 @@ def resolve(user, raw, *, today=None):
         if gs1.gtin is None:
             return None
         return _barcode(viewer, gtin_forms(gs1.gtin), source="GS1", code=value, gs1=gs1)
+    # A valid GTIN is looked up in all its equivalent forms at once (the code itself is one), so
+    # two records holding equivalent forms are refused as ambiguous, never chosen between.
+    if gtin_valid(value):
+        return _barcode(viewer, gtin_forms(value), source="BARCODE", code=value)
     found = _barcode(viewer, [value], source="BARCODE", code=value)
     if found is not None:
         return found
-    if gtin_valid(value):
-        return _barcode(viewer, gtin_forms(value), source="BARCODE", code=value)
     # A keyboard scanner may drop the GS1 symbology identifier and separators; a code that
     # starts with AI 01 and a valid GTIN is then read as GS1. Without separators the end of a
     # variable-length field (such as the lot, AI 10) is unknown, so it and everything after it
