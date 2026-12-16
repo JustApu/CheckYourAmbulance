@@ -700,6 +700,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             CatalogItem,
             InventoryDiscrepancy,
             InventoryReceipt,
+            InventoryWithdrawal,
             ReceiptType,
             Recipient,
             StorageLocation,
@@ -716,11 +717,19 @@ class ReadableRouteViewAsTests(ScopeCase):
             kind="SERVICE",
         )
 
-        supplier = Supplier.objects.create(
-            organization=self.org,
-            name="Synthetic view-as supplier",
-            name_key="synthetic view-as supplier",
-        )
+        # The database admits a supplier only from its create command (#675); catalog access and
+        # module availability are not what this test is about, so both checks are skipped.
+        from cya.inventory import suppliers
+
+        with (
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            supplier = Supplier.objects.get(
+                pk=suppliers.create_supplier(
+                    values={"name": "Synthetic view-as supplier"}, **context(admin_id)
+                ).body["supplier_id"]
+            )
 
         recipient = Recipient.objects.create(
             organization=self.org,
@@ -742,6 +751,15 @@ class ReadableRouteViewAsTests(ScopeCase):
             receipt_type=ReceiptType.objects.get(organization=self.org, seed_key="DONATION"),
             received_on=timezone.now().date(),
             receiver_id=crew_id,
+            created_by_id=crew_id,
+            created_at=timezone.now(),
+        )
+
+        # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
+        # withdraw at an active location, which a grant at the root covers.
+        withdrawal = InventoryWithdrawal.objects.create(
+            organization=self.org,
+            destination="TRAINING",
             created_by_id=crew_id,
             created_at=timezone.now(),
         )
@@ -794,6 +812,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         return {
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
+            "withdrawal_id": str(withdrawal.pk),
             "count_id": str(count.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),

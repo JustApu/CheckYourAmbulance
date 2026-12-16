@@ -281,6 +281,8 @@ class AuditIntegrityTests(TestCase):
             "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
             "inventory_receipt_event",  # issue #587: receipt history (SPEC 10.8 MOV-1, AUD-1)
             "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
+            "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
+            "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
             "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
             "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
             "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
@@ -369,6 +371,10 @@ class AuditIntegrityTests(TestCase):
             "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
             "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
             "inventory_discrepancy",  # issue #589: current discrepancy state (SPEC 10.10 DSC-1)
+            "inventory_destination",  # issue #590: custom destinations, never deleted (MOV-4)
+            "inventory_withdrawal",  # issue #590: withdrawal header, frozen once posted (MOV-3)
+            "inventory_withdrawal_line",  # issue #590: withdrawal lines, draft-only (MOV-3, MOV-6)
+            "inventory_withdrawal_pick",  # issue #590: confirmed stock groups (MOV-2)
             "inventory_count",  # issue #598: count header, closed once (SPEC 10.10 CNT-1, CNT-2)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
@@ -526,6 +532,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "property_asset_event",
                         "inventory_receipt_event",
                         "receipt_type_event",
+                        "inventory_withdrawal_event",
+                        "inventory_destination_event",
                         "inventory_count_group",
                         "inventory_count_line",
                         "inventory_count_event",
@@ -676,6 +684,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "property_asset_event",
                     "inventory_receipt_event",
                     "receipt_type_event",
+                    "inventory_withdrawal_event",
+                    "inventory_destination_event",
                     "inventory_count_group",
                     "inventory_count_line",
                     "inventory_count_event",

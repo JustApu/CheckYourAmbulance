@@ -7,9 +7,9 @@ Counting never writes the ledger or a balance (CNT-2, CNT-3). The worklist
 quantity and is not a reconciliation baseline. Issue #599 computes each line's expected quantity
 from the ledger at that line's ``counted_at`` (CNT-4).
 
-Renumbering note (#598): this migration and 0033_counts depend on 0029_receipt_cost_author_rules
-for now; after #590 (0030/0031) and #675 (0032) merge, the audit rewrite below must start from the
-latest audit-target writer (0031_withdrawal_rules then), and the kept-target assert gains its
+Renumbering note (#598): this migration and 0033_counts now follow 0032_supplier_rules (#675). The
+audit rewrite below starts from 0031_withdrawal_rules (#590), the latest audit-target writer
+(0032 changes no audit text), and the kept-target assert includes its withdrawal and destination
 targets.
 """
 
@@ -20,25 +20,34 @@ from django.db import migrations
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 # The snapshot helpers (#587).
 _receipts = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
-# The latest migration that extends the audit target (RECEIPT_TYPE, #668).
-_audit = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
+# The latest migration that extends the audit target (INVENTORY_WITHDRAWAL and
+# INVENTORY_DESTINATION, #590).
+_audit = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
-# The CHECK on attribution roles (#611); 0027_receipt_type_rules does not redefine it.
+# The CHECK on attribution roles (#611); no later migration through 0032 redefines it.
 ROLES = importlib.import_module("cya.inventory.migrations.0025_property_rules").ROLES
 
-KEPT_TARGETS = ("INVENTORY_DISCREPANCY", "INVENTORY_RECEIPT", "PROPERTY_ASSET", "RECEIPT_TYPE")
+KEPT_TARGETS = (
+    "INVENTORY_DISCREPANCY",
+    "INVENTORY_RECEIPT",
+    "PROPERTY_ASSET",
+    "RECEIPT_TYPE",
+    "INVENTORY_WITHDRAWAL",
+    "INVENTORY_DESTINATION",
+)
 
 AUDIT_TARGET_CHECK = _audit.AUDIT_TARGET_CHECK.replace(
-    "'PROPERTY_ASSET','RECEIPT_TYPE')",
-    "'PROPERTY_ASSET','RECEIPT_TYPE','INVENTORY_COUNT')",
+    "'PROPERTY_ASSET','RECEIPT_TYPE','INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION')",
+    "'PROPERTY_ASSET','RECEIPT_TYPE','INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION',"
+    "'INVENTORY_COUNT')",
 )
 CREATE_AUDIT_TARGET_GUARD = _audit.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM receipt_type t WHERE t.id=NEW.target_id AND "
-    "t.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM receipt_type t WHERE t.id=NEW.target_id AND "
-    "t.organization_id=NEW.organization_id))\n"
+    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
+    "g.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
+    "g.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'INVENTORY_COUNT' AND NOT EXISTS (\n"
     " SELECT 1 FROM inventory_count c WHERE c.id=NEW.target_id AND "
     "c.organization_id=NEW.organization_id)) THEN",
@@ -678,7 +687,7 @@ def refuse_reverse_with_count_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#598): depends on 0033_counts; renumber both after #590 and #675 merge.
+    # Renumbering note (#598): follows 0033_counts, which follows 0032_supplier_rules (#675).
     dependencies = [("cya_inventory", "0033_counts")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),

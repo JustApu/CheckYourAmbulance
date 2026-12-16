@@ -252,6 +252,14 @@ def append_audit(
             from cya.inventory.models import PropertyAsset
 
             targets["PROPERTY_ASSET"] = PropertyAsset
+        if target_type == "INVENTORY_WITHDRAWAL":
+            from cya.inventory.models import InventoryWithdrawal
+
+            targets["INVENTORY_WITHDRAWAL"] = InventoryWithdrawal
+        if target_type == "INVENTORY_DESTINATION":
+            from cya.inventory.models import InventoryDestination
+
+            targets["INVENTORY_DESTINATION"] = InventoryDestination
         if target_type == "INVENTORY_COUNT":
             from cya.inventory.models import InventoryCount
 

@@ -32,6 +32,7 @@ from cya.inventory import recipient_views as inventory_recipient_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
+from cya.inventory import withdrawal_views as inventory_withdrawal_views
 from cya.kits import (
     definition_admin_views,
     inventory_views,
@@ -96,6 +97,26 @@ urlpatterns = [
         "inventory/counts/<str:count_id>/",
         inventory_count_views.count_detail,
         name="inventory-count",
+    ),
+    path(
+        "inventory/withdrawals/",
+        inventory_withdrawal_views.withdrawal_list,
+        name="inventory-withdrawals",
+    ),
+    path(
+        "inventory/withdrawals/new/",
+        inventory_withdrawal_views.withdrawal_new,
+        name="inventory-withdrawal-new",
+    ),
+    path(
+        "inventory/withdrawals/<str:withdrawal_id>/",
+        inventory_withdrawal_views.withdrawal_detail,
+        name="inventory-withdrawal",
+    ),
+    path(
+        "inventory/destinations/",
+        inventory_withdrawal_views.destination_list,
+        name="inventory-destinations",
     ),
     path(
         "inventory/discrepancies/",

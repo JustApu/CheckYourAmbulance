@@ -411,6 +411,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "asset_id": self.agency_a_asset(),
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
+            "withdrawal_id": self.agency_a_withdrawal(),
             "count_id": self.agency_a_count(),
         }
 
@@ -433,11 +434,20 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
 
     def agency_a_supplier(self):
         """One supplier of agency A (#582), for the supplier page route."""
-        from cya.inventory.models import Supplier
-        from cya.inventory.suppliers import name_key
+        from cya.inventory import suppliers
+        from cya.routing.modules import INVENTORY, test_agency_modules
 
-        name = "Synthetic isolation supplier"
-        return Supplier.objects.create(organization=self.org, name=name, name_key=name_key(name)).pk
+        # The database admits a supplier only from its create command (#675); catalog access and
+        # the selected agency's modules are not what this test is about, so both checks are
+        # skipped.
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            return suppliers.create_supplier(
+                values={"name": "Synthetic isolation supplier"}, **self.context()
+            ).body["supplier_id"]
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -567,6 +577,20 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             receipt_type_id=receipt_type_id,
             received_on=timezone.now().date(),
             receiver=self.crew,
+            created_by=self.crew,
+            created_at=timezone.now(),
+        ).pk
+
+    def agency_a_withdrawal(self):
+        """One empty draft withdrawal of agency A (#590), for the withdrawal page route. The
+        database admits an empty draft header without its command, as the view-as seed does."""
+        from django.utils import timezone
+
+        from cya.inventory.models import InventoryWithdrawal
+
+        return InventoryWithdrawal.objects.create(
+            organization=self.org,
+            destination="TRAINING",
             created_by=self.crew,
             created_at=timezone.now(),
         ).pk

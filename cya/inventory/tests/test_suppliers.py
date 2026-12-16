@@ -1,7 +1,8 @@
-"""Shared supplier directory and an item's suppliers (SPEC 10.6 CAT-8; issue #582)."""
+"""Shared supplier directory and an item's suppliers (SPEC 10.6 CAT-8; issues #582, #675)."""
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -9,8 +10,9 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization
+from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied
-from cya.core.models import AuditEvent
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import suppliers
 from cya.inventory.catalog_views import catalog_item as catalog_item_page
 from cya.inventory.commands import create_location
@@ -19,6 +21,7 @@ from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, Su
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.tests.test_cross_organization_isolation import other_agency
 
 ACME = {
     "name": "Synthetic Medical Supply",
@@ -31,6 +34,33 @@ ACME = {
     "account_number": "ACCT-1",
     "notes": "Synthetic notes",
 }
+
+# The columns of a raw supplier insert: id, agency, name, name_key, active and revision; the
+# optional fields are empty.
+INSERT = (
+    "INSERT INTO supplier (id, organization_id, name, name_key, supplier_type, contact_person,"
+    " email, phone, address, website, account_number, notes, active, revision)"
+    " VALUES (%s, %s, %s, %s, '', '', '', '', '', '', '', '', %s, %s)"
+)
+
+
+def foreign_supplier(name=ACME["name"]):
+    """A supplier another agency added with its own create command (the database refuses a raw
+    insert); catalog access and the selected agency's modules are not what these tests are about,
+    so both checks are skipped. Returns (organization, supplier)."""
+    other, user = other_agency()
+    with (
+        test_agency_modules({INVENTORY}, agency_id=str(other.pk)),
+        mock.patch("cya.routing.modules.available", return_value=True),
+        mock.patch.object(suppliers, "_require_catalog"),
+    ):
+        body = suppliers.create_supplier(
+            values={**ACME, "name": name},
+            organization_id=str(other.pk),
+            actor_id=str(user.pk),
+            **ids(),
+        ).body
+    return other, Supplier.objects.get(pk=body["supplier_id"])
 
 
 class SupplierCommandTests(CatalogCase):
@@ -234,10 +264,7 @@ class SupplierCommandTests(CatalogCase):
         self.assertFalse(Supplier.objects.exists())
 
     def test_another_agencys_supplier_is_not_found_and_names_are_per_agency(self):
-        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
-        foreign = Supplier.objects.create(
-            organization=other, name=ACME["name"], name_key=suppliers.name_key(ACME["name"])
-        )
+        _other, foreign = foreign_supplier()
         self.create()
         self.assertEqual(
             self.refusal(
@@ -304,6 +331,9 @@ class SupplierPageTests(CatalogCase):
         page = self.call(supplier_detail, self.admin, path=path, supplier_id=str(supplier.pk))
         self.assertContains(page, "Supplier made inactive")
         self.assertContains(page, "Make supplier active")
+        # The history shows the recorded fields, not the derived matching key (#675).
+        self.assertContains(page, "<dd>Distributor</dd>", html=False)
+        self.assertNotContains(page, "Name key")
 
     def test_a_missing_or_malformed_active_state_is_a_bad_request(self):
         self.call(supplier_list, self.admin, "post", ACME)
@@ -367,8 +397,7 @@ class SupplierPageTests(CatalogCase):
         )
 
     def test_another_agencys_supplier_page_is_not_found(self):
-        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
-        foreign = Supplier.objects.create(organization=other, name="Other", name_key="other")
+        _other, foreign = foreign_supplier("Other")
         with self.assertRaises(Http404):
             self.call(
                 supplier_detail,
@@ -582,3 +611,354 @@ class SupplierItemTests(CatalogCase):
             self.assertContains(
                 supplier_detail(request, supplier_id=supplier_id), "Synthetic exam glove"
             )
+
+
+class SupplierDatabaseTests(CatalogCase):
+    """Every supplier change is bound to its command and event at the database (issue #675)."""
+
+    def create(self, **overrides):
+        return self.invoke(suppliers.create_supplier, values={**ACME, **overrides}).body[
+            "supplier_id"
+        ]
+
+    def row(self, supplier_id):
+        return Supplier.objects.get(pk=supplier_id)
+
+    def update(self, supplier_id, **changes):
+        return self.invoke(
+            suppliers.update_supplier,
+            supplier_id=supplier_id,
+            revision=self.row(supplier_id).revision,
+            values={**ACME, **changes},
+        )
+
+    def set_active(self, supplier_id, active):
+        return self.invoke(
+            suppliers.set_supplier_active,
+            supplier_id=supplier_id,
+            revision=self.row(supplier_id).revision,
+            active=active,
+        )
+
+    def execute_refused(self, sql, params, message):
+        with (
+            self.assertRaisesRegex(DatabaseError, message),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(sql, params)
+
+    def withheld(self, command_type, run):
+        """Run a supplier command with its event and row write withheld; returns its receipt."""
+        known = set(CommandReceipt.objects.values_list("pk", flat=True))
+        with (
+            mock.patch.object(suppliers, "_write_event"),
+            mock.patch.object(Supplier, "save"),
+        ):
+            run()
+        return CommandReceipt.objects.exclude(pk__in=known).get(command_type=command_type)
+
+    def insert_event(self, event_type, sequence, supplier_id, command, snapshot):
+        with transaction.atomic():
+            SupplierEvent.objects.create(
+                organization=self.org,
+                supplier_id=supplier_id,
+                command=command,
+                actor_user=self.admin,
+                actor_roles_at_time=[],
+                sequence=sequence,
+                event_type=event_type,
+                snapshot=snapshot,
+                recorded_at=command.recorded_at,
+            )
+
+    def test_each_command_writes_one_event_and_the_row_is_its_latest_snapshot(self):
+        supplier_id = self.create()
+        # Text the database compares byte for byte: accents, case, an emoji and line breaks.
+        self.update(
+            supplier_id,
+            name="Synthetic Médical Supply",
+            address="2 Exämple Way\nSample Town\nSY1 2AB",
+            notes="Synthetic notes \U0001f691",
+        )
+        self.set_active(supplier_id, False)
+        self.set_active(supplier_id, True)
+
+        row = self.row(supplier_id)
+        events = list(row.events.order_by("sequence"))
+        self.assertEqual(
+            [(e.sequence, e.event_type, e.snapshot["revision"]) for e in events],
+            [(1, "CREATED", 1), (2, "UPDATED", 2), (3, "DEACTIVATED", 3), (4, "REACTIVATED", 4)],
+        )
+        self.assertEqual(suppliers.snapshot(row), events[-1].snapshot)
+        self.assertEqual(row.notes, "Synthetic notes \U0001f691")
+        commands = CommandReceipt.objects.filter(command_type__startswith="SUPPLIER_")
+        self.assertEqual(commands.count(), 4)
+        for command in commands:
+            with self.subTest(command=command.command_type):
+                self.assertEqual(SupplierEvent.objects.filter(command=command).count(), 1)
+
+    def test_a_direct_update_of_any_field_is_refused(self):
+        supplier_id = self.create()
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        changes = [
+            "name='Other Supply', name_key='other supply'",
+            "name='SYNTHETIC MEDICAL SUPPLY'",  # a change of case only
+            "name_key='other supply'",
+            *(f"{field}='Changed'" for field in suppliers.FIELDS if field not in ("name", "notes")),
+            "notes='Synthetic notés'",  # an accent only
+            "active=0",
+            "revision=revision+1",
+            "phone='555-0199', revision=revision+1",
+            "active=0, revision=revision+1",
+        ]
+        for change in changes:
+            with self.subTest(change=change):
+                self.execute_refused(
+                    f"UPDATE supplier SET {change} WHERE id=%s", [supplier_id], "needs its event"
+                )
+        for sql, params in (
+            ("UPDATE supplier SET organization_id=%s WHERE id=%s", [str(other.pk), supplier_id]),
+            ("UPDATE supplier SET id=%s WHERE id=%s", [str(uuid4()), supplier_id]),
+        ):
+            with self.subTest(sql=sql[:40]):
+                self.execute_refused(sql, params, "identity is fixed")
+        self.assertEqual(
+            suppliers.snapshot(self.row(supplier_id)),
+            {**ACME, "name_key": suppliers.name_key(ACME["name"]), "active": True, "revision": 1},
+        )
+
+        # The commands still change it, and an earlier event cannot be replayed.
+        self.update(supplier_id, phone="555-0199")
+        self.set_active(supplier_id, False)
+        for change in (
+            "active=1, revision=2",
+            "active=1, revision=revision+1",
+            "phone='555-0100', revision=revision+1",
+        ):
+            with self.subTest(replay=change):
+                self.execute_refused(
+                    f"UPDATE supplier SET {change} WHERE id=%s", [supplier_id], "needs its event"
+                )
+        self.assertEqual(self.row(supplier_id).revision, 3)
+
+    def test_events_are_bound_to_their_supplier_and_command(self):
+        supplier_id = self.create()
+        other_id = self.create(name="Other Supply")
+        [created] = SupplierEvent.objects.filter(supplier_id=supplier_id)
+        command = self.withheld(
+            "SUPPLIER_UPDATE", lambda: self.update(supplier_id, phone="555-0199")
+        )
+        changed = {**suppliers.snapshot(self.row(supplier_id)), "phone": "555-0199", "revision": 2}
+        other_changed = {**suppliers.snapshot(self.row(other_id)), "revision": 2}
+        for label, args, message in (
+            ("another supplier", ("UPDATED", 2, other_id, command, other_changed), "attribution"),
+            ("wrong event type", ("DEACTIVATED", 2, supplier_id, command, changed), "attribution"),
+            (
+                "another command",
+                ("UPDATED", 2, supplier_id, created.command, changed),
+                "attribution",
+            ),
+            ("CREATED again", ("CREATED", 2, supplier_id, command, changed), "attribution"),
+            ("sequence gap", ("UPDATED", 3, supplier_id, command, changed), "sequence mismatch"),
+        ):
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, message):
+                self.insert_event(*args)
+        self.insert_event("UPDATED", 2, supplier_id, command, changed)
+        self.assertEqual(SupplierEvent.objects.filter(supplier_id=other_id).count(), 1)
+
+    def test_a_forged_or_mismatched_snapshot_is_refused(self):
+        supplier_id = self.create()
+        command = self.withheld(
+            "SUPPLIER_UPDATE", lambda: self.update(supplier_id, phone="555-0199")
+        )
+        live = suppliers.snapshot(self.row(supplier_id))
+        changed = {**live, "phone": "555-0199", "revision": 2}
+        without_notes = {key: value for key, value in changed.items() if key != "notes"}
+        without_key = {key: value for key, value in changed.items() if key != "name_key"}
+        for label, snapshot in (
+            ("the live revision", {**changed, "revision": 1}),
+            ("a skipped revision", {**changed, "revision": 3}),
+            ("revision as text", {**changed, "revision": "2"}),
+            ("an update that deactivates", {**changed, "active": False}),
+            ("active as a number", {**changed, "active": 1}),
+            ("phone not text", {**changed, "phone": 5550199}),
+            ("a missing field", without_notes),
+            ("no name key", without_key),
+            ("name key not text", {**changed, "name_key": 1}),
+            ("an extra field", {**changed, "seed_key": None}),
+        ):
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, "snapshot mismatch"):
+                self.insert_event("UPDATED", 2, supplier_id, command, snapshot)
+        self.insert_event("UPDATED", 2, supplier_id, command, changed)
+        # The row may take that snapshot and nothing else.
+        for change in (
+            "phone='555-0198', revision=2",
+            "phone='555-0199', notes='Other', revision=2",
+            "phone='555-0199', active=0, revision=2",
+            "phone='555-0199', revision=3",
+            "phone='555-0199'",
+        ):
+            with self.subTest(change=change):
+                self.execute_refused(
+                    f"UPDATE supplier SET {change} WHERE id=%s", [supplier_id], "needs its event"
+                )
+        self.assertEqual(self.row(supplier_id).phone, ACME["phone"])
+
+        # While the row has not taken that event, the supplier's next event is refused.
+        second = self.withheld(
+            "SUPPLIER_SET_ACTIVE",
+            lambda: self.invoke(
+                suppliers.set_supplier_active, supplier_id=supplier_id, revision=1, active=False
+            ),
+        )
+        with self.assertRaisesRegex(DatabaseError, "never took"):
+            self.insert_event(
+                "DEACTIVATED", 3, supplier_id, second, {**live, "active": False, "revision": 2}
+            )
+        # Once it takes it, the commands go on from there.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE supplier SET phone='555-0199', revision=2 WHERE id=%s", [supplier_id]
+            )
+        self.set_active(supplier_id, False)
+        self.assertEqual(
+            list(
+                self.row(supplier_id)
+                .events.order_by("sequence")
+                .values_list("event_type", flat=True)
+            ),
+            ["CREATED", "UPDATED", "DEACTIVATED"],
+        )
+
+    def test_a_deactivation_snapshot_keeps_the_rest_of_the_row(self):
+        supplier_id = self.create()
+        command = self.withheld(
+            "SUPPLIER_SET_ACTIVE",
+            lambda: self.invoke(
+                suppliers.set_supplier_active, supplier_id=supplier_id, revision=1, active=False
+            ),
+        )
+        closed = {**suppliers.snapshot(self.row(supplier_id)), "active": False, "revision": 2}
+        for label, event_type, snapshot in (
+            ("a renamed supplier", "DEACTIVATED", {**closed, "name": "Renamed"}),
+            ("still active", "DEACTIVATED", {**closed, "active": True}),
+            ("an active supplier reactivated", "REACTIVATED", {**closed, "active": True}),
+        ):
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, "snapshot mismatch"):
+                self.insert_event(event_type, 2, supplier_id, command, snapshot)
+        self.insert_event("DEACTIVATED", 2, supplier_id, command, closed)
+
+    def test_a_created_event_is_the_row_as_inserted(self):
+        with mock.patch.object(suppliers, "_write_event"):
+            supplier_id = self.create()
+        command = CommandReceipt.objects.get(command_type="SUPPLIER_CREATE")
+        live = suppliers.snapshot(self.row(supplier_id))
+        self.assertEqual(
+            live,
+            {**ACME, "name_key": suppliers.name_key(ACME["name"]), "active": True, "revision": 1},
+        )
+        for label, snapshot in (
+            ("another name", {**live, "name": "Other Supply"}),
+            ("another name key", {**live, "name_key": "other supply"}),
+            ("a name key of another case", {**live, "name_key": ACME["name"]}),
+            ("another case", {**live, "name": ACME["name"].upper()}),
+            ("another address", {**live, "address": "1 Example Way"}),
+            ("inactive", {**live, "active": False}),
+            ("the next revision", {**live, "revision": 2}),
+        ):
+            with self.subTest(label), self.assertRaisesRegex(DatabaseError, "snapshot mismatch"):
+                self.insert_event("CREATED", 1, supplier_id, command, snapshot)
+        self.insert_event("CREATED", 1, supplier_id, command, live)
+        self.assertEqual(SupplierEvent.objects.filter(supplier_id=supplier_id).count(), 1)
+
+    def test_a_name_key_its_event_does_not_record_is_refused(self):
+        """Codex review on #678: a command-backed change cannot commit a matching key that its
+        event does not record."""
+        for label, forged in (
+            ("the old key with a new name", False),
+            ("the right name with another key", True),
+        ):
+            with self.subTest(label):
+                supplier_id = self.create(name=f"{label} supplier")
+                row_key = self.row(supplier_id).name_key
+                event_key = "forged key" if forged else row_key
+                command = self.withheld(
+                    "SUPPLIER_UPDATE",
+                    lambda sid=supplier_id: self.update(sid, name="Renamed Supply"),
+                )
+                live = suppliers.snapshot(self.row(supplier_id))
+                # Valid command, sequence and next revision: the event itself is accepted.
+                self.insert_event(
+                    "UPDATED",
+                    2,
+                    supplier_id,
+                    command,
+                    {**live, "name": "Renamed Supply", "name_key": event_key, "revision": 2},
+                )
+                # The row cannot take any key but the event's: not the right one, not another.
+                for key in ("renamed supply", "another key"):
+                    self.execute_refused(
+                        "UPDATE supplier SET name='Renamed Supply', name_key=%s, revision=2 "
+                        "WHERE id=%s",
+                        [key, supplier_id],
+                        "needs its event",
+                    )
+                row = self.row(supplier_id)
+                self.assertEqual(
+                    (row.name, row.name_key, row.revision), (f"{label} supplier", row_key, 1)
+                )
+
+    def test_a_supplier_is_inserted_only_by_its_running_create_command(self):
+        refused = "a new supplier needs its create command"
+        key = suppliers.name_key(ACME["name"])
+
+        def insert_refused(params):
+            with (
+                self.assertRaisesMessage(DatabaseError, refused),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(INSERT, params)
+
+        # No command: neither the ORM nor raw SQL inserts a supplier.
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            Supplier.objects.create(organization=self.org, name=ACME["name"], name_key=key)
+        insert_refused([str(uuid4()), str(self.org.pk), ACME["name"], key, True, 1])
+
+        # A create command whose row, event and audit (whose guard needs the row) are withheld
+        # leaves its receipt in flight: it admits only its own id, in its agency, active at
+        # revision 1.
+        with mock.patch("cya.core.audit_commands.append_audit"):
+            command = self.withheld("SUPPLIER_CREATE", self.create)
+        supplier_id = command.response_body["supplier_id"]
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        for label, params in (
+            ("another id", [str(uuid4()), str(self.org.pk), ACME["name"], key, True, 1]),
+            ("another agency", [supplier_id, str(other.pk), ACME["name"], key, True, 1]),
+            ("a later revision", [supplier_id, str(self.org.pk), ACME["name"], key, True, 2]),
+            ("inactive", [supplier_id, str(self.org.pk), ACME["name"], key, False, 1]),
+        ):
+            with self.subTest(label):
+                insert_refused(params)
+        self.assertFalse(Supplier.objects.filter(pk=supplier_id).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(INSERT, [supplier_id, str(self.org.pk), ACME["name"], key, True, 1])
+
+        # Its first event is CREATED: an update cannot be the supplier's first event.
+        update = self.withheld(
+            "SUPPLIER_UPDATE", lambda: self.update(supplier_id, phone="555-0199")
+        )
+        live = suppliers.snapshot(self.row(supplier_id))
+        changed = {**live, **ACME, "phone": "555-0199", "revision": 2}
+        with self.assertRaisesRegex(DatabaseError, "sequence mismatch"):
+            self.insert_event("UPDATED", 1, supplier_id, update, changed)
+        self.insert_event(
+            "CREATED", 1, supplier_id, command, suppliers.snapshot(self.row(supplier_id))
+        )
+
+        # The command itself still adds a supplier, with its CREATED event.
+        added = self.create(name="Synthetic Second Supply")
+        self.assertEqual(
+            list(self.row(added).events.values_list("sequence", "event_type")), [(1, "CREATED")]
+        )

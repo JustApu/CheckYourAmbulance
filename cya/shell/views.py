@@ -330,6 +330,17 @@ def inventory(request):
             or Access(user).anywhere("manage_stock")
             or allowed_at_root(user, "manage_stock")
         )
+        # Withdrawals (#590): with withdraw or view stock somewhere, or at the agency root.
+        can_withdraw = (
+            can_view_stock or Access(user).anywhere("withdraw") or allowed_at_root(user, "withdraw")
+        )
+        # Custom withdrawal destinations are inventory settings at the agency root (MOV-4).
+        can_manage_destinations = resolve_access(
+            role_ids=inventory_roles,
+            permission="inventory_settings",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed
         # Counts (#598): with view stock somewhere (receiving covers that) or manage stock.
         can_count = can_receive
         from cya.inventory.property import Access as PropertyAccess
@@ -338,7 +349,7 @@ def inventory(request):
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
-        can_use_property = can_count = False
+        can_use_property = can_withdraw = can_manage_destinations = can_count = False
     return render(
         request,
         "shell/inventory.html",
@@ -350,6 +361,8 @@ def inventory(request):
             "can_view_stock": can_view_stock,
             "can_view_value": can_view_value,
             "can_receive": can_receive,
+            "can_withdraw": can_withdraw,
+            "can_manage_destinations": can_manage_destinations,
             "can_count": can_count,
             "can_view_discrepancies": can_view_discrepancies,
             "can_scan": can_scan,
