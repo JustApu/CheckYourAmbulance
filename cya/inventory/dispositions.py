@@ -97,7 +97,11 @@ def _header(org_id, values, current=None):
     reason_id = _optional_id(values.get("reason_id"), "DISPOSITION_REASON_NOT_FOUND")
     if reason_id is None:
         raise CommandRefused("DISPOSITION_REASON_REQUIRED")
-    reason = InventoryDispositionReason.objects.filter(organization_id=org_id, pk=reason_id).first()
+    reason = (
+        InventoryDispositionReason.objects.select_for_update()
+        .filter(organization_id=org_id, pk=reason_id)
+        .first()
+    )
     if reason is None:
         raise CommandRefused("DISPOSITION_REASON_NOT_FOUND")
     kept_reason = current is not None and str(current.reason_id) == str(reason.pk)
