@@ -204,14 +204,28 @@ class TransferCommandTests(TransferCase):
             "RECEIPT",
             [self.line(self.shelf, 1, lot="A"), self.line(self.shelf, 1, lot="B")],
         )
-        picks = [self.pick(self.group(lot="A"), 1), self.pick(self.group(lot="B"), 1)]
+        first = [self.pick(self.group(lot="A"), 1)]
+        second = [self.pick(self.group(lot="B"), 1)]
         with mock.patch("cya.inventory.ledger.MAX_LINES", 1):
+            # One line may confirm at most the ledger's limit of groups; that is a form check.
             self.assertEqual(
                 self.refusal(
-                    transfers.create_transfer, header=self.header(), lines=[self.tline(2, picks)]
+                    transfers.create_transfer,
+                    header=self.header(),
+                    lines=[self.tline(2, first + second)],
+                ),
+                "INVALID_PICKS",
+            )
+            # Lines within the limit that together exceed it would post too many request lines.
+            self.assertEqual(
+                self.refusal(
+                    transfers.create_transfer,
+                    header=self.header(),
+                    lines=[self.tline(1, first), self.tline(1, second)],
                 ),
                 "TOO_MANY_STOCK_GROUPS",
             )
+        self.assertFalse(InventoryTransfer.objects.exists())
 
     def test_the_two_ends_follow_their_rules(self):
         unknown = str(uuid4())
