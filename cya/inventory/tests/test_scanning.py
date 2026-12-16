@@ -212,6 +212,7 @@ class LabelTests(ScanCase):
             lot_policy=None,
             expiry_policy=None,
         )
+        lot_required = self.create_item(internal_id="SYN-LOT", lot_policy="REQUIRED")
         untracked = self.create_item(
             internal_id="SYN-PLAIN", lot_policy="NOT_TRACKED", expiry_policy="NOT_TRACKED"
         )
@@ -227,6 +228,17 @@ class LabelTests(ScanCase):
             ("LOCATION", {"location_id": str(uuid4())}, "LOCATION_NOT_FOUND"),
             ("LOCATION", {"location_id": self.shelf, "lot": "L1"}, "INVALID_LABEL"),
             ("STOCK_GROUP", {"item_id": parent, "location_id": self.shelf}, "VARIANT_REQUIRED"),
+            # GLOVES require an expiry; a lot-required item requires a lot (LOT-1).
+            (
+                "STOCK_GROUP",
+                {"item_id": self.item_id, "location_id": self.shelf, "lot": "L1"},
+                "EXPIRY_REQUIRED",
+            ),
+            (
+                "STOCK_GROUP",
+                {"item_id": lot_required, "location_id": self.shelf, "expiry": "2030-01-31"},
+                "LOT_REQUIRED",
+            ),
             ("STOCK_GROUP", {"item_id": service, "location_id": self.shelf}, "ITEM_NOT_STOCKED"),
             (
                 "STOCK_GROUP",
@@ -278,7 +290,11 @@ class LabelTests(ScanCase):
         self.issue("ITEM", actor=self.supervisor, item_id=self.item_id)
         self.issue("LOCATION", actor=self.supervisor, location_id=self.shelf)
         self.issue(
-            "STOCK_GROUP", actor=self.supervisor, item_id=self.item_id, location_id=self.cabinet
+            "STOCK_GROUP",
+            actor=self.supervisor,
+            item_id=self.item_id,
+            location_id=self.cabinet,
+            expiry="2030-01-31",
         )
         # The permission is at the location: not where it is not granted.
         with self.assertRaises(CommandDenied):
@@ -395,8 +411,20 @@ class ResolveTests(ScanCase):
             ("VARIANT", "GS1", small, "AB-12", datetime.date(2027, 12, 31)),
         )
         # A keyboard scanner that drops the identifier: read as GS1 when it parses as GS1.
-        dropped = self.resolve(f"01{GTIN}17271231" + "10AB-12")
-        self.assertEqual((dropped.source, dropped.lot), ("GS1", "AB-12"))
+        # Without separators the lot's end is unknown: fixed fields before it are read, the lot
+        # and anything after it are not, and the result says so.
+        expiry = datetime.date(2027, 12, 31)
+        for raw, read, incomplete in (
+            (f"01{GTIN}17271231" + "10AB-12", expiry, True),
+            (f"01{GTIN}10AB-12" + "17271231", None, True),
+            (f"01{GTIN}17271231", expiry, False),
+        ):
+            with self.subTest(raw=raw):
+                dropped = self.resolve(raw)
+                self.assertEqual(
+                    (dropped.source, dropped.kind, dropped.lot, dropped.expiry, dropped.incomplete),
+                    ("GS1", "VARIANT", "", read, incomplete),
+                )
         # A GS1 code whose GTIN no record has is unknown, never matched to something else.
         self.assertIsNone(self.resolve(f"(01){'4006381333931'.zfill(14)}(10)L1"))
         # A retired barcode no longer reads.
@@ -426,10 +454,15 @@ class ResolveTests(ScanCase):
         with self.assertRaises(scanning.ScanError) as raised:
             self.resolve(UPC)
         self.assertEqual(raised.exception.reason_code, "AMBIGUOUS_CODE")
+        # A user who may not see catalog items learns nothing about it: the code is unknown.
+        self.allow("manage_storage", self.shelf)
+        self.assertIsNone(self.resolve(UPC, self.supervisor))
 
     def test_a_user_reads_only_what_they_may_see(self):
         location_code = self.issue("LOCATION", location_id=self.shelf)
-        group_code = self.issue("STOCK_GROUP", item_id=self.item_id, location_id=self.shelf)
+        group_code = self.issue(
+            "STOCK_GROUP", item_id=self.item_id, location_id=self.shelf, expiry="2030-01-31"
+        )
         item_code = self.issue("ITEM", item_id=self.item_id)
         self.barcode(self.item_id, UPC)
         # No grant: nothing reads.

@@ -204,6 +204,8 @@ class Gs1Data:
     gtin: str | None
     lot: str
     expiry: datetime.date | None
+    # True when data after a variable-length field could not be read reliably (see resolve).
+    incomplete: bool = False
 
 
 def parse_gs1(raw, *, today=None):
@@ -332,6 +334,8 @@ class ScanResult:
     lot: str = ""
     expiry: datetime.date | None = None
     gtin: str | None = None
+    # GS1 data whose lot (and anything after it) was not read: enter it by hand.
+    incomplete: bool = False
 
 
 def _clean(raw):
@@ -353,6 +357,10 @@ def _catalog_kind(barcode):
 
 def _barcode(viewer, codes, *, source, code, gs1=None):
     """The single record the catalog assigns one of ``codes`` to; None if none does."""
+    # A user who may not see catalog items learns nothing about catalog codes, not even that
+    # one is ambiguous (IAZ-5).
+    if not viewer.sees_items():
+        return None
     rows = list(
         CatalogBarcode.objects.filter(
             organization_id=viewer.organization_id, active_code__in=codes
@@ -362,8 +370,6 @@ def _barcode(viewer, codes, *, source, code, gs1=None):
     if len(targets) > 1:
         raise ScanError("AMBIGUOUS_CODE")
     if not rows:
-        return None
-    if not viewer.sees_items():
         return None
     row = rows[0]
     return ScanResult(
@@ -376,6 +382,7 @@ def _barcode(viewer, codes, *, source, code, gs1=None):
         lot=gs1.lot if gs1 else "",
         expiry=gs1.expiry if gs1 else None,
         gtin=gs1.gtin if gs1 else None,
+        incomplete=bool(gs1 and gs1.incomplete),
     )
 
 
@@ -428,14 +435,38 @@ def resolve(user, raw, *, today=None):
     if gtin_valid(value):
         return _barcode(viewer, gtin_forms(value), source="BARCODE", code=value)
     # A keyboard scanner may drop the GS1 symbology identifier and separators; a code that
-    # starts with AI 01 and a valid GTIN is then read as GS1, when it parses as such.
+    # starts with AI 01 and a valid GTIN is then read as GS1. Without separators the end of a
+    # variable-length field (such as the lot, AI 10) is unknown, so it and everything after it
+    # are not read: the result says so and the lot is entered by hand. Fixed-length fields
+    # before it (such as the expiry, AI 17) are read. Nothing is guessed.
     if value.startswith("01") and len(value) > 16 and gtin_valid(value[2:16]):
-        try:
-            gs1 = _gs1_values(_element_string(value), today or timezone.now().date())
-        except ScanError:
+        gs1 = _undelimited(value, today or timezone.now().date())
+        if gs1 is None:
             return None
         return _barcode(viewer, gtin_forms(gs1.gtin), source="GS1", code=value, gs1=gs1)
     return None
+
+
+def _undelimited(value, today):
+    """GTIN and the fixed-length fields before any variable-length one, or None if unreadable."""
+    fixed = []
+    position = 0
+    while position < len(value):
+        ai = value[position : position + 2]
+        if ai not in GS1_FIXED:
+            break
+        length = GS1_FIXED[ai]
+        field = value[position + 2 : position + 2 + length]
+        if len(field) != length:
+            return None
+        fixed.append((ai, field))
+        position += 2 + length
+    try:
+        data = _gs1_values(fixed, today)
+    except ScanError:
+        return None
+    rest = value[position:]
+    return Gs1Data(gtin=data.gtin, lot="", expiry=data.expiry, incomplete=bool(rest))
 
 
 def reserved(code):
@@ -571,6 +602,11 @@ def _stock_target(org_id, item_id, variant_id, lot, expiry):
         raise CommandRefused("LOT_NOT_TRACKED")
     if expiry and settings["expiry_policy"] == "NOT_TRACKED":
         raise CommandRefused("EXPIRY_NOT_TRACKED")
+    # A stock group of a required lot or expiry always has one (LOT-1).
+    if not lot and settings["lot_policy"] == "REQUIRED":
+        raise CommandRefused("LOT_REQUIRED")
+    if not expiry and settings["expiry_policy"] == "REQUIRED":
+        raise CommandRefused("EXPIRY_REQUIRED")
     return item, variant
 
 

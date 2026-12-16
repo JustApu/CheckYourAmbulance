@@ -12,14 +12,14 @@ A scan arrives as a string. A camera, a keyboard-emulating scanner and typing al
    - The lot (AI 10) and the expiration date (AI 17) are returned with the result. Day `00` means the last day of the month, and the century follows GS1's sliding window.
    - Other common AIs are recognized, so a code that carries them still parses, but they are not used.
 3. **A catalog barcode.** The string is matched exactly, case included, against the active barcodes of the agency's catalog. A valid GTIN also matches its 8-, 12-, 13- and 14-digit equivalent forms.
-4. **A GS1 code without its separators.** Some keyboard scanners drop the symbology identifier. A string that starts with AI 01 and a valid GTIN is then read as GS1, if it parses as GS1.
+4. **A GS1 code without its separators.** Some keyboard scanners drop the symbology identifier and the GS separators. A string that starts with AI 01 and a valid GTIN is then read as GS1, but only partly. Without separators, the end of a variable-length field such as the lot (AI 10) cannot be known. So the GTIN and the fixed-length fields before it, such as the expiry (AI 17), are read. The lot and everything after it are not read: the result says so, and the lot is entered by hand.
 
 ## Failure behavior
 
 | Situation | Result |
 |---|---|
 | No record the user may see has the code | Reported as unknown; nothing is guessed, and there is no partial or fuzzy match (CAT-9) |
-| The code names two records (equivalent GTIN forms assigned before this rule) | `AMBIGUOUS_CODE`; nothing is chosen |
+| The code names two records (equivalent GTIN forms assigned before this rule) | `AMBIGUOUS_CODE`; nothing is chosen. A user who may not see catalog items gets "unknown" instead, so they learn nothing about catalog codes |
 | Malformed GS1 data: unknown AI, bad GTIN check digit, invalid date, oversized field, one AI with two values | `INVALID_GS1`; nothing is looked up |
 | Empty, longer than 512 characters, or containing control characters other than GS | `INVALID_CODE` |
 | Retired catalog barcode | No longer matches |
@@ -45,7 +45,7 @@ Reading a code is not audited, because it changes nothing. What a result shows f
 | Storage location | Manage storage at that location |
 | Stock group | View stock at that location |
 
-A stock-group label needs an inventory item that is consumable or returnable. If the item has variants, it must name a variant. Its lot and expiration date must be allowed by the item's policies (LOT-1).
+A stock-group label needs an inventory item that is consumable or returnable. If the item has variants, it must name a variant. Its lot and expiration date must follow the item's policies (LOT-1): each is given when required, and left blank when not tracked.
 
 `scan_label` rules, enforced by the database:
 

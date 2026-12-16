@@ -66,6 +66,8 @@ LABEL_REFUSALS = {
     "VARIANT_REQUIRED": "This item is stocked as its variants. Choose the variant.",
     "LOT_NOT_TRACKED": "This item does not track lot numbers. Leave the lot blank.",
     "EXPIRY_NOT_TRACKED": "This item does not track expiration dates. Leave the date blank.",
+    "LOT_REQUIRED": "This item requires a lot number. Enter the lot.",
+    "EXPIRY_REQUIRED": "This item requires an expiration date. Enter the date.",
     "INVALID_LOT": "Enter a lot of up to 100 characters, or leave it blank.",
     "INVALID_EXPIRY": "Enter the expiration date as a date, or leave it blank.",
     "INVALID_LABEL": "The request was not valid. Reload the page and try again.",
@@ -141,6 +143,14 @@ def describe(result):
         facts.append(("Lot", result.lot))
     if result.expiry:
         facts.append(("Expires", result.expiry.isoformat()))
+    if getattr(result, "incomplete", False):
+        facts.append(
+            (
+                "Not read",
+                "This scanner sent the code without GS1 separators, so the lot and anything "
+                "after it could not be read reliably. Enter the lot by hand.",
+            )
+        )
     return facts
 
 
