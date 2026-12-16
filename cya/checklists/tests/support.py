@@ -300,6 +300,8 @@ class InventoryAuditCleanup:
                     "inventory_receipt_event",
                     "inventory_receipt_line",
                     "inventory_receipt",
+                    "receipt_type_event",
+                    "receipt_type",
                     "catalog_supplier_quote",
                     "cost_correction",
                     "cost_layer",

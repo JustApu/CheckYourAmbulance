@@ -15,6 +15,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization
 from cya.deficiencies.categories import ensure_default_categories
 from cya.deficiencies.severity import ensure_default_severities
+from cya.inventory.receipt_types import ensure_default_receipt_types
 
 
 class Command(BaseCommand):
@@ -46,4 +47,6 @@ class Command(BaseCommand):
             now = timezone.now()
             ensure_default_severities(organization.pk, now)
             ensure_default_categories(organization.pk, now)
+            # Receiving needs a receipt type: Purchase, Donation and Other (#668).
+            ensure_default_receipt_types(organization.pk)
         self.stdout.write(f"Created organization {organization.name!r} ({organization.id}).")

@@ -619,7 +619,7 @@ class WithdrawalDatabaseTests(WithdrawalCase):
 
 class WithdrawalReverseGuardTests(WithdrawalCase):
     def test_the_rules_migration_refuses_to_reverse_while_withdrawal_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0027_withdrawal_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

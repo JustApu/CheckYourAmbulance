@@ -30,6 +30,7 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
         "inventory-property",
@@ -244,6 +245,7 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
         # Accountable property (SPEC 10.13 PROP-1 to PROP-3, issue #611) shows only the assets whose
@@ -399,6 +401,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
         "inventory-property",

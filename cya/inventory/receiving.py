@@ -1,7 +1,7 @@
 """Multi-item receiving (SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, CAT-8; issue #587).
 
 A receipt has a header (the source: a supplier or another source named in text; the receipt
-type [P]; the date on the document; an optional reference and notes; the receiver) and lines
+type, one of the agency's own types (issue #668); the date on the document; an optional reference and notes; the receiver) and lines
 (item or variant, unit, quantity, location, lot and expiry as LOT-1 requires, optional cost per
 entered unit). It is **drafted**, then **posted** as one RECEIPT ledger transaction (MOV-1), or
 discarded. Every change is an audited command with an operation id (AUD-1, REC-4).
@@ -20,15 +20,33 @@ against the state at that moment.
   costed line, or removing a costed line, needs *financial manage* at the old location and the
   new one. So a user without financial rights can edit a costed draft but never change its costs.
 - Posting needs *manage stock* at every line's location (MOV-1), and everything ledger posting
-  enforces: *financial manage* where a line carries a cost (CST-3, owner decision 2026-12-16,
-  option A), active items, variants, units and locations, the lot and expiry policies and the
-  usable-through date (LOT-1, LOT-3). A user without it is denied without any mention of costs.
+  enforces: active items, variants, units and locations, the lot and expiry policies and the
+  usable-through date (LOT-1, LOT-3), and *financial manage* where a line carries a known cost,
+  unless that cost is finance-authored (CST-3; owner decisions 2026-12-16, options A and B).
+  A user without it is denied without any mention of costs.
+
+**Cost authorship (MOV-1, CST-3, option B, issue #667).** Each line with a known cost records its
+*cost author*: the user who gave the cost, who needs financial manage at the line's location to
+give it. Giving the cost (``unit_cost`` present, even with the saved value; on the page, a
+financial manager saving the cost field) is entering it, and makes it current. Any later change to
+the line's quantity, lot or expiry, by anyone, financial managers included, and even back to the
+old value, makes the cost *stale* until it is given again (a changed item, variant, unit or
+location drops the cost). A known cost is *finance-authored* when it has an author and is not
+stale; a user with manage stock but without financial manage may post a draft whose every known
+cost is finance-authored. Posting it is not changing it. Lines saved before #667 have no author.
 - Receivers never add suppliers: only catalog managers do (owner decision 2026-12-16; CAT-8).
 
+**Receipt types (MOV-1, issue #668).** The type is one of the agency's receipt types
+(cya.inventory.receipt_types). A new receipt, and a draft whose type changes, take an active type
+only. A draft keeps a type deactivated after it was chosen: it may be saved with that type
+unchanged and posted with it. An unknown id, or a type of another agency, is
+``INVALID_RECEIPT_TYPE``; an inactive type is ``RECEIPT_TYPE_INACTIVE``.
+
 **History.** Each command appends one ``inventory_receipt_event`` with the header and all lines
-after the change, costs included, so every accepted change is recoverable from consecutive
-events. The command's audit snapshots carry the same header and lines without costs, which are
-financial data (CST-3).
+after the change, costs, cost authors and staleness included, so every accepted change is
+recoverable from consecutive events. The command's audit snapshots carry the same header and
+lines with each line's cost author but without costs, which are financial data (CST-3); the
+audit's actor is the poster.
 
 **Posting.** ``post_receipt`` writes exactly one RECEIPT ledger transaction, whose lines are the
 receipt's lines in order, with one cost layer per line (CST-2), and marks the receipt posted, in
@@ -58,10 +76,10 @@ from cya.inventory.models import (
     MAX_RECEIPT_REFERENCE,
     MAX_RECEIPT_SOURCE_TEXT,
     RECEIPT_SOURCE_TYPES,
-    RECEIPT_TYPES,
     InventoryReceipt,
     InventoryReceiptEvent,
     InventoryReceiptLine,
+    ReceiptType,
     StorageLocation,
     Supplier,
 )
@@ -227,8 +245,9 @@ def _header(values):
         if not source_text:
             raise CommandRefused("SOURCE_TEXT_REQUIRED")
     receipt_type = values.get("receipt_type")
-    if receipt_type not in RECEIPT_TYPES:
+    if receipt_type is None:
         raise CommandRefused("INVALID_RECEIPT_TYPE")
+    receipt_type = ledger._id(receipt_type, "INVALID_RECEIPT_TYPE")
     return {
         "source_type": source_type,
         "supplier_id": supplier_id,
@@ -280,8 +299,16 @@ def _identity(line):
     return (line["item_id"], line["variant_id"], line["unit_conversion_id"], line["location_id"])
 
 
-def _resolve_costs(lines, existing):
-    """Each line's cost (CST-1), and the locations where a cost is entered or changed (CST-3).
+def _cost_affecting(line):
+    """The fields whose change makes a finance-entered cost stale (MOV-1, issue #667)."""
+    if isinstance(line, InventoryReceiptLine):
+        return (*_identity(line), line.quantity, line.lot, line.expiry)
+    return (*_identity(line), line["quantity"], line["lot"], line["expiry"])
+
+
+def _resolve_costs(lines, existing, actor_id):
+    """Each line's cost (CST-1) and its authorship, and the locations where a cost is entered or
+    changed (CST-3).
 
     A line without ``unit_cost`` keeps the cost of the draft line it names when the goods and
     location are unchanged. Anything else that touches a cost needs financial manage:
@@ -291,6 +318,14 @@ def _resolve_costs(lines, existing):
       its new one (its cost would otherwise be lost);
     - removing a costed line, at its location.
     A saved line keeps its cost once; a second line naming it starts with an unknown cost.
+
+    Authorship (MOV-1, option B, issue #667). Giving a known cost (``unit_cost`` present, even
+    equal to the saved one) is entering it: the actor, whom ``_require_drafting`` then requires
+    to have financial manage there, becomes the cost author and the cost is current. A kept
+    cost keeps its author, and becomes stale when its quantity, lot or expiry differs from the
+    saved line's (a changed item, variant, unit or location drops the cost altogether), whoever
+    makes the change; a stale cost stays stale, even when the values are later restored, until
+    the cost is given again. An unknown cost has no author.
     """
     previous = {str(row.pk): row for row in existing}
     kept = set()
@@ -304,17 +339,41 @@ def _resolve_costs(lines, existing):
             if line["line_id"] not in kept:
                 kept.add(line["line_id"])
                 if _identity(row) == _identity(line):
-                    before = row.unit_cost
+                    before = row
                 elif row.unit_cost is not None:
                     changed.update({str(row.location_id), line["location_id"]})
         if line["cost_given"]:
             changed.add(line["location_id"])
+            known = line["unit_cost"] is not None
+            line["cost_author_id"] = actor_id if known else None
+            line["cost_stale"] = False
+        elif before is not None and before.unit_cost is not None:
+            line["unit_cost"] = before.unit_cost
+            line["cost_author_id"] = (
+                str(before.cost_author_id) if before.cost_author_id is not None else None
+            )
+            line["cost_stale"] = before.cost_stale or _cost_affecting(before) != _cost_affecting(
+                line
+            )
         else:
-            line["unit_cost"] = before
+            line["unit_cost"] = None
+            line["cost_author_id"] = None
+            line["cost_stale"] = False
     for row in existing:
         if row.unit_cost is not None and str(row.pk) not in kept:
             changed.add(str(row.location_id))
     return changed
+
+
+def authored_costs(lines):
+    """The indexes of the lines whose known cost a user without financial manage may post:
+    entered or last changed by a user with financial manage at the line's location, and not
+    stale since (MOV-1, CST-3, issue #667). Lines are a draft's saved lines, in order."""
+    return frozenset(
+        index
+        for index, line in enumerate(lines)
+        if line.unit_cost is not None and line.cost_author_id is not None and not line.cost_stale
+    )
 
 
 def _require_drafting(actor, access, lines, existing, cost_locations):
@@ -340,11 +399,24 @@ def _check_supplier(org_id, supplier_id):
         raise CommandRefused("SUPPLIER_INACTIVE")
 
 
-def _check_header(org_id, organization, header, receiver_id):
-    """References and dates against the agency: not after its today (TIME-5)."""
+def _check_receipt_type(org_id, receipt_type_id, kept=None):
+    """A type of this agency (MOV-1); active, unless it is the draft's own type ``kept``."""
+    row = ReceiptType.objects.filter(organization_id=org_id, pk=receipt_type_id).first()
+    if row is None:
+        raise CommandRefused("INVALID_RECEIPT_TYPE")
+    if not row.active and str(row.pk) != kept:
+        raise CommandRefused("RECEIPT_TYPE_INACTIVE")
+
+
+def _check_header(org_id, organization, header, receiver_id, kept_type=None):
+    """References and dates against the agency: not after its today (TIME-5).
+
+    ``kept_type`` is the draft's saved type, which it may keep after the type is deactivated.
+    """
     if header["received_on"] > stock.agency_today(organization):
         raise CommandRefused("RECEIVED_ON_IN_FUTURE")
     _check_supplier(org_id, header["supplier_id"])
+    _check_receipt_type(org_id, header["receipt_type"], kept_type)
     if not User.objects.filter(organization_id=org_id, pk=receiver_id, active=True).exists():
         raise CommandRefused("RECEIVER_NOT_FOUND")
 
@@ -383,6 +455,8 @@ def _write_lines(org_id, receipt_id, lines):
             lot=line["lot"],
             expiry=line["expiry"],
             unit_cost=line["unit_cost"],
+            cost_author_id=line["cost_author_id"],
+            cost_stale=line["cost_stale"],
         )
         for number, line in enumerate(lines, start=1)
     )
@@ -434,8 +508,13 @@ def snapshot(row, lines, *, costs):
 
     The shape is fixed, and the database binds an event's snapshot to the live rows
     (``cya_inv_receipt_evt_bi``): thirteen header keys, and ``lines`` ordered by line number,
-    each with ten keys (nine without costs). Ids are strings, dates ISO dates, ``posted_at`` an
-    UTC instant with microseconds, a cost its stored decimal as a string; absent values are null.
+    each with twelve keys (ten without costs: no ``unit_cost`` and no ``cost_stale``).
+    ``receipt_type`` is the type's id (issue #668; events written before it hold the old fixed
+    value). ``cost_author`` is the user who entered or last changed the line's known cost and
+    ``cost_stale`` whether a cost-affecting field changed since (issue #667; events written
+    before it have neither). The audit snapshot names the cost author, as CST-3 requires, but no
+    cost. Ids are strings, dates ISO dates, ``posted_at`` an UTC instant with microseconds, a
+    cost its stored decimal as a string; absent values are null.
     """
 
     def text(value):
@@ -452,9 +531,11 @@ def snapshot(row, lines, *, costs):
             "location_id": str(line.location_id),
             "lot": line.lot,
             "expiry": line.expiry.isoformat() if line.expiry else None,
+            "cost_author": text(line.cost_author_id),
         }
         if costs:
             values["unit_cost"] = text(line.unit_cost)
+            values["cost_stale"] = line.cost_stale
         return values
 
     return {
@@ -463,7 +544,7 @@ def snapshot(row, lines, *, costs):
         "source_type": row.source_type,
         "supplier_id": text(row.supplier_id),
         "source_text": row.source_text,
-        "receipt_type": row.receipt_type,
+        "receipt_type": str(row.receipt_type_id),
         "received_on": row.received_on.isoformat(),
         "reference": row.reference,
         "notes": row.notes,
@@ -520,7 +601,7 @@ def create_receipt(*, header, lines=(), **context):
         values = _header(header)
         cleaned = _lines(lines)
         access = Access(actor.user)
-        cost_locations = _resolve_costs(cleaned, [])
+        cost_locations = _resolve_costs(cleaned, [], str(actor.user.pk))
         _require_drafting(actor, access, cleaned, [], cost_locations)
         receiver_id = values["receiver_id"] or str(actor.user.pk)
         _check_header(org_id, actor.user.organization, values, receiver_id)
@@ -535,7 +616,7 @@ def create_receipt(*, header, lines=(), **context):
                 source_type=values["source_type"],
                 supplier_id=values["supplier_id"],
                 source_text=values["source_text"],
-                receipt_type=values["receipt_type"],
+                receipt_type_id=values["receipt_type"],
                 received_on=values["received_on"],
                 reference=values["reference"],
                 notes=values["notes"],
@@ -562,10 +643,12 @@ def update_receipt(*, receipt_id, revision, header, lines, **context):
         cleaned = _lines(lines)
         row, existing = _locked(org_id, receipt_id, expected)
         access = Access(actor.user)
-        cost_locations = _resolve_costs(cleaned, existing)
+        cost_locations = _resolve_costs(cleaned, existing, str(actor.user.pk))
         _require_drafting(actor, access, cleaned, existing, cost_locations)
         receiver_id = values["receiver_id"] or str(row.receiver_id)
-        _check_header(org_id, actor.user.organization, values, receiver_id)
+        _check_header(
+            org_id, actor.user.organization, values, receiver_id, str(row.receipt_type_id)
+        )
         prior = snapshot(row, existing, costs=False)
         audit = {}
 
@@ -573,8 +656,9 @@ def update_receipt(*, receipt_id, revision, header, lines, **context):
             _validate_lines(org_id, cleaned, receipt.recorded_at, _zone(current))
             InventoryReceiptLine.objects.filter(receipt=row).delete()
             _write_lines(org_id, receipt_id, cleaned)
-            for field in ("source_type", "source_text", "receipt_type", "received_on"):
+            for field in ("source_type", "source_text", "received_on"):
                 setattr(row, field, values[field])
+            row.receipt_type_id = values["receipt_type"]
             row.supplier_id = values["supplier_id"]
             row.reference = values["reference"]
             row.notes = values["notes"]
@@ -649,7 +733,9 @@ def post_receipt(*, receipt_id, revision, **context):
         if not existing:
             raise CommandRefused("RECEIPT_HAS_NO_LINES")
         # MOV-1: manage stock at every line's location; the ledger checks it again, with
-        # financial manage wherever a line carries a cost (CST-3).
+        # financial manage wherever a line carries a cost that finance did not author or that
+        # went stale since (CST-3, option B, issue #667). A refusal is the same denial either
+        # way, so it reveals nothing about costs.
         _require_drafting(actor, Access(actor.user), [], existing, set())
         _check_supplier(org_id, row.supplier_id)
         post = ledger.prepare_posting(
@@ -672,6 +758,7 @@ def post_receipt(*, receipt_id, revision, **context):
                 }
                 for line in existing
             ],
+            authored_costs=authored_costs(existing),
         )
         prior = snapshot(row, existing, costs=False)
         audit = {}
@@ -705,7 +792,7 @@ def visible_receipts(user, status, *, limit=200):
     access = Access(user)
     rows = list(
         InventoryReceipt.objects.filter(organization_id=user.organization_id, status=status)
-        .select_related("supplier", "receiver")
+        .select_related("supplier", "receiver", "receipt_type")
         .order_by("-created_at", "-id")[:LIST_SCAN]
     )
     locations = line_locations([row.pk for row in rows])

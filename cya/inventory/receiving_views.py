@@ -5,9 +5,14 @@ location where they may view stock. A receipt the user may not see is not found 
 change goes through cya.inventory.receiving, which checks the grants again. Costs appear only
 where the user has *financial view* at the line's location, and are entered only where they also
 have *financial manage* (CST-3); others see no cost and no sign of one (IAZ-2), and the forms send
-no cost field for them. A refused post says only that the user can't post the receipt. Receivers
-never add suppliers here: only catalog managers do (CAT-8, owner decision 2026-12-16). A refused
-list or new-receipt page is audited (section 3.4); reading is not.
+no cost field for them. With financial view, a known cost also shows who entered it and whether
+the line changed since (MOV-1, issue #667). A user with manage stock but without financial manage
+may post a draft whose known costs finance entered (option B), from a page that shows no cost. A
+refused post says only that the user can't post the receipt. Receivers
+never add suppliers here: only catalog managers do (CAT-8, owner decision 2026-12-16). The receipt
+type select offers the agency's active types, plus a draft's own type when it was deactivated
+since (MOV-1, issue #668). A refused list or new-receipt page is audited (section 3.4); reading
+is not.
 """
 
 import logging
@@ -25,7 +30,7 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import receiving, stock, suppliers
+from cya.inventory import receipt_types, receiving, stock, suppliers
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     CatalogItem,
@@ -33,6 +38,7 @@ from cya.inventory.models import (
     InventoryReceipt,
     InventoryReceiptEvent,
     InventoryReceiptLine,
+    ReceiptType,
     StorageLocation,
     Supplier,
     UnitConversion,
@@ -43,7 +49,8 @@ logger = logging.getLogger(__name__)
 EMPTY_ROWS = 5
 MORE_ROWS = 5
 SOURCE_LABELS = {"SUPPLIER": "Supplier", "OTHER": "Other source"}
-TYPE_LABELS = {"PURCHASE": "Purchase", "DONATION": "Donation", "OTHER": "Other"}
+# Receipt events written before agency receipt types (issue #668) hold the old fixed value.
+LEGACY_TYPE_LABELS = {"PURCHASE": "Purchase", "DONATION": "Donation", "OTHER": "Other"}
 STATUS_LABELS = {"DRAFT": "Draft", "POSTED": "Posted", "DISCARDED": "Discarded"}
 EVENT_LABELS = {
     "CREATED": "Created",
@@ -70,6 +77,7 @@ REFUSALS = {
     "SOURCE_TEXT_REQUIRED": "Name the source of the stock.",
     "INVALID_SOURCE_TEXT": "Enter a source of up to 200 characters on one line.",
     "INVALID_RECEIPT_TYPE": "Choose a receipt type.",
+    "RECEIPT_TYPE_INACTIVE": "That receipt type is inactive. Choose an active receipt type.",
     "INVALID_RECEIVED_ON": "Enter the date received.",
     "RECEIVED_ON_IN_FUTURE": "The date received cannot be after today.",
     "INVALID_REFERENCE": "Enter a reference of up to 100 characters on one line.",
@@ -127,7 +135,7 @@ def _unavailable(request, template):
 
 def _label(row):
     row.source_label = row.supplier.name if row.supplier_id else row.source_text
-    row.type_label = TYPE_LABELS[row.receipt_type]
+    row.type_label = row.receipt_type.name
     row.status_label = STATUS_LABELS[row.status]
     return row
 
@@ -173,8 +181,20 @@ def receipt_list(request):
 # Forms ----------------------------------------------------------------------------------------
 
 
-def _choices(user, access, lines=()):
-    """What the editor offers: active stockable targets, units, locations, suppliers, users."""
+def _type_choices(org_id, kept_type_id=None):
+    """The receipt type select: active types in list order, then the draft's own type when it
+    was deactivated since it was chosen (MOV-1, issue #668)."""
+    choices = [(str(row.pk), row.name) for row in receipt_types.active_types(org_id)]
+    if kept_type_id is not None and kept_type_id not in {value for value, _ in choices}:
+        kept = ReceiptType.objects.filter(organization_id=org_id, pk=kept_type_id).first()
+        if kept is not None:
+            choices.append((str(kept.pk), f"{kept.name} (inactive)"))
+    return tuple(choices)
+
+
+def _choices(user, access, lines=(), kept_type_id=None):
+    """What the editor offers: active stockable targets, units, locations, suppliers, users,
+    receipt types."""
     org_id = user.organization_id
     named_units = {str(line.unit_conversion_id) for line in lines if line.unit_conversion_id}
     named_locations = {str(line.location_id) for line in lines}
@@ -219,7 +239,7 @@ def _choices(user, access, lines=()):
             User.objects.filter(organization_id=org_id, active=True).order_by("display_name", "id")
         ),
         "source_types": tuple(SOURCE_LABELS.items()),
-        "receipt_types": tuple(TYPE_LABELS.items()),
+        "receipt_types": _type_choices(org_id, kept_type_id),
     }
 
 
@@ -303,6 +323,25 @@ def _cost_text(value):
     return "Unknown" if value is None else str(value)
 
 
+def _author_label(user):
+    """How a cost author is named: the display name, else the email (an account may have no
+    display name, as the provisioned first administrator does)."""
+    return user.display_name or user.email
+
+
+def _cost_note(unit_cost, author, stale):
+    """Who entered a known cost, and whether it went stale (MOV-1, issue #667); shown only with
+    financial view at the line's location (CST-3), so it is no sign of a cost to anyone else.
+    ``author`` is None only for a cost saved before cost authors were recorded."""
+    if unit_cost is None:
+        return ""
+    if author is None:
+        note = "Entered before cost authors were recorded"
+    else:
+        note = f"Entered by {author or 'a user without a name'}"
+    return note + ("; the line changed since" if stale else "")
+
+
 def _saved_rows(lines, access):
     """A draft's lines as editor rows (CST-3).
 
@@ -327,6 +366,15 @@ def _saved_rows(lines, access):
                 "cost_shown": "1" if editable else "",
                 "cost_was": "1" if editable and line.unit_cost is not None else "",
                 "cost_text": _cost_text(line.unit_cost) if viewable and not editable else "",
+                "cost_note": (
+                    _cost_note(
+                        line.unit_cost,
+                        _author_label(line.cost_author) if line.cost_author_id else None,
+                        line.cost_stale,
+                    )
+                    if viewable
+                    else ""
+                ),
             }
         )
     return rows
@@ -340,13 +388,13 @@ def _blank_rows(rows, count, access):
     return [*rows, *({**blank, "cost_shown": costs} for _ in range(count))]
 
 
-def _editor(user, access, header, rows, lines=()):
+def _editor(user, access, header, rows, lines=(), kept_type_id=None):
     return {
         "header": header,
         "rows": rows,
         "row_count": len(rows),
         "cost_rows": any(row["cost_shown"] == "1" or row.get("cost_text") for row in rows),
-        **_choices(user, access, lines),
+        **_choices(user, access, lines, kept_type_id),
     }
 
 
@@ -402,13 +450,15 @@ def receipt_new(request):
     else:
         header = {
             "source_type": "SUPPLIER",
-            "receipt_type": "PURCHASE",
             "received_on": stock.agency_today(user.organization).isoformat(),
             "receiver_id": str(user.pk),
         }
         rows = _blank_rows([], EMPTY_ROWS, access)
     try:
         editor = _editor(user, access, header, rows)
+        if not header.get("receipt_type") and editor["receipt_types"]:
+            # A new receipt starts with the first active type of the agency's list.
+            header["receipt_type"] = editor["receipt_types"][0][0]
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("receipt form unavailable")
         return _unavailable(request, "inventory/receipt.html")
@@ -438,14 +488,14 @@ def _visible(user, access, receipt_id):
         raise Http404 from None
     row = (
         InventoryReceipt.objects.filter(organization_id=user.organization_id, pk=receipt_id)
-        .select_related("supplier", "receiver", "created_by")
+        .select_related("supplier", "receiver", "created_by", "receipt_type")
         .first()
     )
     if row is None:
         raise Http404
     lines = list(
         InventoryReceiptLine.objects.filter(receipt=row)
-        .select_related("item", "variant", "unit_conversion", "location")
+        .select_related("item", "variant", "unit_conversion", "location", "cost_author")
         .order_by("line_number")
     )
     if not receiving.may_view(access, row.status, {str(line.location_id) for line in lines}):
@@ -461,6 +511,15 @@ def _shown_lines(access, row, lines):
         shown = [line for line in lines if access.may("view_stock", line.location_id)]
     for line in shown:
         line.cost_visible = access.may("financial_view", line.location_id)
+        line.cost_note = (
+            _cost_note(
+                line.unit_cost,
+                _author_label(line.cost_author) if line.cost_author_id else None,
+                line.cost_stale,
+            )
+            if line.cost_visible
+            else ""
+        )
     return shown
 
 
@@ -469,7 +528,7 @@ def _header_of(row):
         "source_type": row.source_type,
         "supplier_id": str(row.supplier_id or ""),
         "source_text": row.source_text,
-        "receipt_type": row.receipt_type,
+        "receipt_type": str(row.receipt_type_id),
         "received_on": row.received_on.isoformat(),
         "reference": row.reference,
         "notes": row.notes,
@@ -496,9 +555,12 @@ def _history(access, row):
     org_id = row.organization_id
     ids = {"item": set(), "variant": set(), "unit": set(), "location": set(), "user": set()}
     supplier_ids = set()
+    type_ids = set()
     for event in events:
         values = event.snapshot
         ids["user"].add(values["receiver_id"])
+        if values["receipt_type"] not in LEGACY_TYPE_LABELS:
+            type_ids.add(values["receipt_type"])
         if values["supplier_id"]:
             supplier_ids.add(values["supplier_id"])
         for line in values["lines"]:
@@ -508,6 +570,9 @@ def _history(access, row):
                 ids["variant"].add(line["variant_id"])
             if line["unit_conversion_id"]:
                 ids["unit"].add(line["unit_conversion_id"])
+            # Events written before issue #667 have no cost author.
+            if line.get("cost_author"):
+                ids["user"].add(line["cost_author"])
 
     def names(model, key, label):
         rows = model.objects.filter(organization_id=org_id, pk__in=ids[key])
@@ -521,10 +586,14 @@ def _history(access, row):
     variants = names(CatalogVariant, "variant", lambda found: found.internal_id)
     units = names(UnitConversion, "unit", lambda found: found.unit)
     locations = names(StorageLocation, "location", lambda found: found.name)
-    people = names(User, "user", lambda found: found.display_name)
+    people = names(User, "user", _author_label)
     supplier_names = {
         str(found.pk): found.name
         for found in Supplier.objects.filter(organization_id=org_id, pk__in=supplier_ids)
+    }
+    type_names = {
+        str(found.pk): found.name
+        for found in ReceiptType.objects.filter(organization_id=org_id, pk__in=type_ids)
     }
     shown = []
     for event in events:
@@ -548,6 +617,18 @@ def _history(access, row):
                     "expiry": line["expiry"] or "",
                     "cost_visible": cost_visible,
                     "cost": _cost_text(line.get("unit_cost")) if cost_visible else "",
+                    # MOV-1, CST-3: who entered the cost, only with financial view there.
+                    "cost_note": (
+                        _cost_note(
+                            line.get("unit_cost"),
+                            people.get(line["cost_author"], "")
+                            if line.get("cost_author")
+                            else None,
+                            line.get("cost_stale", False),
+                        )
+                        if cost_visible
+                        else ""
+                    ),
                 }
             )
         shown.append(
@@ -562,7 +643,8 @@ def _history(access, row):
                     if values["supplier_id"]
                     else values["source_text"]
                 ),
-                "type": TYPE_LABELS[values["receipt_type"]],
+                "type": LEGACY_TYPE_LABELS.get(values["receipt_type"])
+                or type_names.get(values["receipt_type"], ""),
                 "received_on": values["received_on"],
                 "reference": values["reference"],
                 "notes": values["notes"],
@@ -633,8 +715,9 @@ def receipt_detail(request, receipt_id):
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
                 if refused == 403 and action == "post":
-                    # Option A (owner, 2026-12-16): a costed draft needs financial manage to
-                    # post. The refusal names no reason, so it reveals nothing about costs.
+                    # Options A and B (owner, 2026-12-16): a known cost that finance did not
+                    # author, or that went stale, needs financial manage to post. The refusal
+                    # names no reason, so it reveals nothing about costs.
                     error = POST_DENIED
                 elif refused == 403:
                     return render(
@@ -669,7 +752,11 @@ def receipt_detail(request, receipt_id):
         if can_edit:
             if rows is None:
                 rows = _blank_rows(_saved_rows(lines, access), EMPTY_ROWS, access)
-            context.update(_editor(user, access, header or _header_of(row), rows, lines))
+            context.update(
+                _editor(
+                    user, access, header or _header_of(row), rows, lines, str(row.receipt_type_id)
+                )
+            )
             context["may_add_supplier"] = _may_add_supplier(user)
         context["any_cost_visible"] = any(line.cost_visible for line in context["lines"])
         context["history"] = _history(access, row)

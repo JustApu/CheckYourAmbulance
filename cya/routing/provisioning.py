@@ -442,6 +442,7 @@ def write_organization(the_plan, name, time_zone, admin_email):
     from cya.authorization.roles import grant_initial_crew
     from cya.deficiencies.categories import ensure_default_categories
     from cya.deficiencies.severity import ensure_default_severities
+    from cya.inventory.receipt_types import ensure_default_receipt_types
 
     with use_agency(the_plan.agency_id, the_plan.database_name):
         with transaction.atomic():
@@ -452,6 +453,8 @@ def write_organization(the_plan, name, time_zone, admin_email):
             ensure_default_severities(organization.pk, now)
             # Reporting needs a category; without one no Failed check could be recorded (#523).
             ensure_default_categories(organization.pk, now)
+            # Receiving needs a receipt type: Purchase, Donation and Other (#668).
+            ensure_default_receipt_types(organization.pk)
             administrator = User.objects.create(
                 organization=organization, email=admin_email, display_name=""
             )

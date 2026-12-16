@@ -10,22 +10,23 @@ from django.db import migrations
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 # The ledger trigger's latest definition and the snapshot helpers (#587).
 _receipts = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
-# The latest migration that extends the audit target (PROPERTY_ASSET, #611).
-_audit = importlib.import_module("cya.inventory.migrations.0025_property_rules")
+# The latest migration that extends the audit target (RECEIPT_TYPE, #668).
+_audit = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
-ROLES = _audit.ROLES
+# The CHECK on attribution roles (#611); 0027_receipt_type_rules does not redefine it.
+ROLES = importlib.import_module("cya.inventory.migrations.0025_property_rules").ROLES
 
 AUDIT_TARGET_CHECK = _audit.AUDIT_TARGET_CHECK.replace(
-    "'INVENTORY_RECEIPT','PROPERTY_ASSET')",
-    "'INVENTORY_RECEIPT','PROPERTY_ASSET','INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION')",
+    "'PROPERTY_ASSET','RECEIPT_TYPE')",
+    "'PROPERTY_ASSET','RECEIPT_TYPE','INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION')",
 )
 CREATE_AUDIT_TARGET_GUARD = _audit.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM property_asset a WHERE a.id=NEW.target_id AND "
-    "a.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM property_asset a WHERE a.id=NEW.target_id AND "
-    "a.organization_id=NEW.organization_id))\n"
+    " SELECT 1 FROM receipt_type t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM receipt_type t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'INVENTORY_WITHDRAWAL' AND NOT EXISTS (\n"
     " SELECT 1 FROM inventory_withdrawal w WHERE w.id=NEW.target_id AND "
     "w.organization_id=NEW.organization_id))\n"
@@ -40,7 +41,7 @@ if (
     or CREATE_AUDIT_TARGET_GUARD.count("'INVENTORY_DESTINATION'") != 1
     or any(
         f"'{kept}'" not in text
-        for kept in ("INVENTORY_DISCREPANCY", "INVENTORY_RECEIPT", "PROPERTY_ASSET")
+        for kept in ("INVENTORY_DISCREPANCY", "INVENTORY_RECEIPT", "PROPERTY_ASSET", "RECEIPT_TYPE")
         for text in (AUDIT_TARGET_CHECK, CREATE_AUDIT_TARGET_GUARD)
     )
 ):
@@ -691,7 +692,7 @@ def refuse_reverse_with_withdrawal_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0026_withdrawals")]
+    dependencies = [("cya_inventory", "0030_withdrawals")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=LEDGER_TRIGGER_SQL, reverse_sql=LEDGER_TRIGGER_REVERSE_SQL),

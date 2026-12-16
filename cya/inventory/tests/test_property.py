@@ -742,6 +742,40 @@ class PropertyCommandTests(PropertyCase):
         self.assertEqual(self.row(asset_id).revision, 1)
 
 
+class PropertyAndReceiptTypeAuditTargetTests(PropertyCase):
+    """0027_receipt_type_rules rebuilt the audit target list and guard from 0025_property_rules
+    (#611), so both new targets stay valid together."""
+
+    def test_an_asset_and_a_receipt_type_are_both_audit_targets(self):
+        from cya.inventory import receipt_types
+
+        asset_id = self.add()
+        type_id = self.invoke(
+            receipt_types.create_receipt_type, values={"name": "Synthetic grant"}
+        ).body["receipt_type_id"]
+        self.assertTrue(
+            AuditEvent.objects.filter(target_type="PROPERTY_ASSET", target_id=asset_id).exists()
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(target_type="RECEIPT_TYPE", target_id=type_id).exists()
+        )
+        # The guard still refuses an unknown target of either type.
+        for target_type in ("PROPERTY_ASSET", "RECEIPT_TYPE"):
+            with self.subTest(target_type=target_type):
+                event = AuditEvent.objects.filter(target_type=target_type).first()
+                fields = {
+                    f.attname: getattr(event, f.attname)
+                    for f in AuditEvent._meta.concrete_fields
+                    if f.attname != "id"
+                }
+                fields["target_id"] = str(uuid4())
+                with (
+                    self.assertRaisesRegex(DatabaseError, "audit target scope mismatch"),
+                    transaction.atomic(),
+                ):
+                    AuditEvent.objects.create(**fields)
+
+
 class PropertyPermissionTests(PropertyCase):
     def test_property_at_the_home_location_is_needed_and_denials_are_audited(self):
         asset_id = self.add()

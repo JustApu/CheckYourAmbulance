@@ -15,7 +15,7 @@ from django.test import RequestFactory
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import catalog, receiving, stock, suppliers
+from cya.inventory import catalog, receipt_types, receiving, stock, suppliers
 from cya.inventory.commands import retire_location
 from cya.inventory.models import (
     CatalogItem,
@@ -25,6 +25,7 @@ from cya.inventory.models import (
     InventoryReceiptLine,
     LedgerLine,
     LedgerTransaction,
+    ReceiptType,
     StockBalance,
     Supplier,
 )
@@ -39,6 +40,12 @@ class ReceivingCase(LedgerCase):
     def setUp(self):
         super().setUp()
         self.supplier_id = self.invoke(suppliers.create_supplier, values=ACME).body["supplier_id"]
+        # The agency's seeded receipt types (#668), by seed key.
+        receipt_types.ensure_default_receipt_types(self.org.pk)
+        self.type_ids = {
+            row.seed_key: str(row.pk)
+            for row in ReceiptType.objects.filter(organization=self.org).exclude(seed_key=None)
+        }
 
     def today(self):
         return stock.agency_today(self.org)
@@ -47,7 +54,7 @@ class ReceivingCase(LedgerCase):
         return {
             "source_type": "SUPPLIER",
             "supplier_id": self.supplier_id,
-            "receipt_type": "PURCHASE",
+            "receipt_type": self.type_ids["PURCHASE"],
             "received_on": self.today().isoformat(),
             "reference": "PO-1",
             **overrides,
@@ -319,7 +326,7 @@ class ReceivingValidationTests(ReceivingCase):
             source_type="OTHER",
             supplier_id=None,
             source_text="Synthetic county donation",
-            receipt_type="DONATION",
+            receipt_type=self.type_ids["DONATION"],
         )
         self.assertEqual(self.row(donated).source_text, "Synthetic county donation")
 
@@ -461,6 +468,8 @@ class ReceivingPermissionTests(ReceivingCase):
         )
         [line] = self.lines_of(costed)
         self.assertEqual((line.quantity, line.unit_cost), (6, Decimal("3.0000")))
+        # The kept cost keeps its author but is stale: the quantity changed (issue #667).
+        self.assertEqual((line.cost_author_id, line.cost_stale), (self.admin.pk, True))
         for unit_cost in ("4", None):
             with self.subTest(unit_cost=unit_cost), self.assertRaises(CommandDenied):
                 self.update(
@@ -569,8 +578,13 @@ class ReceivingHistoryTests(ReceivingCase):
         self.assertEqual(line["location_id"], self.shelf)
         audit = self.audit("INVENTORY_RECEIPT_CREATE", receipt_id)
         self.assertIsNone(audit.prior_snapshot)
-        # The audit snapshot is the same receipt without costs (CST-3).
-        without = {**snapshot, "lines": [{k: v for k, v in line.items() if k != "unit_cost"}]}
+        self.assertEqual((line["cost_author"], line["cost_stale"]), (str(self.admin.pk), False))
+        # The audit snapshot is the same receipt without costs or their lineage (CST-3); it
+        # names the cost author (issue #667).
+        without = {
+            **snapshot,
+            "lines": [{k: v for k, v in line.items() if k not in ("unit_cost", "cost_stale")}],
+        }
         self.assertEqual(audit.new_snapshot, {"schema_version": 1, "values": without})
         self.assertNotIn("unit_cost", str(audit.new_snapshot))
 
@@ -799,7 +813,7 @@ class ReceivingDatabaseTests(ReceivingCase):
                 status="DISCARDED",
                 source_type="OTHER",
                 source_text="Synthetic",
-                receipt_type="OTHER",
+                receipt_type_id=self.type_ids["OTHER"],
                 received_on=self.today(),
                 receiver=self.admin,
                 created_by=self.admin,
@@ -989,11 +1003,19 @@ class ReceivingPageTests(ReceivingCase):
     def test_a_denied_post_of_a_costed_draft_says_nothing_about_costs(self):
         self.allow("manage_stock", self.shelf)
         draft = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
+        # Finance's cost alone would let a stock-only receiver post (#667, option B); a changed
+        # quantity makes it stale, so posting needs financial manage again.
+        [line] = self.lines_of(draft)
+        self.update(
+            draft,
+            [{**self.line(self.shelf, 3), "line_id": str(line.pk)}],
+            actor=self.supervisor,
+        )
         response = self.call(
             receipt_detail,
             self.supervisor,
             "post",
-            {"action": "post", "revision": "1"},
+            {"action": "post", "revision": str(self.row(draft).revision)},
             receipt_id=draft,
         )
         self.assertContains(response, "post this receipt", status_code=403)
