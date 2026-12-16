@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if saved %}<p class="banner" role="status">Saved.</p>{% endif %}
@@ -12,10 +13,10 @@
     <dt>Location</dt><dd>{{ row.location.name }}</dd>
     {% if row.item %}<dt>Item</dt><dd>{{ row.item.name }} ({{ row.item.internal_id }}){% if row.variant %} — {{ row.variant.internal_id }}{% endif %}</dd>{% endif %}
     {% if row.lot %}<dt>Lot</dt><dd>{{ row.lot }}</dd>{% endif %}
-    {% if row.expiry %}<dt>Expires</dt><dd>{{ row.expiry|date:"Y-m-d" }}</dd>{% endif %}
+    {% if row.expiry %}<dt>Expires</dt><dd>{{ row.expiry.isoformat }}</dd>{% endif %}
     {% if row.quantity %}<dt>Difference</dt><dd>{{ row.quantity }}{% if row.item %} {{ row.item.base_unit }}{% endif %}</dd>{% endif %}
     {% if row.source_transaction %}<dt>Source transaction</dt><dd><code>{{ row.source_transaction.pk }}</code></dd>{% endif %}
-    <dt>Opened</dt><dd>{{ row.opened_at|date:"Y-m-d H:i" }}</dd>
+    <dt>Opened</dt><dd><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time></dd>
     <dt>Assigned to</dt><dd>{% if row.assignee %}{{ row.assignee.display_name }}{% else %}Unassigned{% endif %}</dd>
   </dl>
   <p class="hint">A discrepancy has no deadline and is never escalated. It is not a problem report.</p>
@@ -56,7 +57,7 @@
   <h2 id="discrepancy-history">History</h2>
   <ol>
   {% for event in events %}
-    <li><strong>{{ event.label }}</strong>, {{ event.recorded_at|date:"Y-m-d H:i" }}, by {{ event.actor_user.display_name }}. Status: {{ event.status_label }}{% if event.event_type == "ASSIGNED" %}; assigned to {% if event.assignee %}{{ event.assignee.display_name }}{% else %}nobody{% endif %}{% endif %}{% if event.correction_transaction %}; correction <code>{{ event.correction_transaction.pk }}</code>{% endif %}.{% if event.note %}<br>{{ event.note|linebreaksbr }}{% endif %}</li>
+    <li><strong>{{ event.label }}</strong>, <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>, by {{ event.actor_user.display_name }}. Status: {{ event.status_label }}{% if event.event_type == "ASSIGNED" %}; assigned to {% if event.assignee %}{{ event.assignee.display_name }}{% else %}nobody{% endif %}{% endif %}{% if event.correction_transaction %}; correction <code>{{ event.correction_transaction.pk }}</code>{% endif %}.{% if event.note %}<br>{{ event.note|linebreaksbr }}{% endif %}</li>
   {% endfor %}
   </ol>
 </section>

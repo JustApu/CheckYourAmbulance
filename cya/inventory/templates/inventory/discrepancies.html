@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
@@ -15,7 +16,7 @@
   <tbody>
   {% for row in rows %}
   <tr>
-    <td><a href="{% url 'inventory-discrepancy' row.pk %}">{{ row.opened_at|date:"Y-m-d H:i" }}</a></td>
+    <td><a href="{% url 'inventory-discrepancy' row.pk %}"><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time></a></td>
     <td>{{ row.kind_label }}</td>
     <td>{{ row.location.name }}</td>
     <td>{% if row.item %}{{ row.item.name }}{% if row.variant %} — {{ row.variant.internal_id }}{% endif %}{% else %}—{% endif %}</td>
