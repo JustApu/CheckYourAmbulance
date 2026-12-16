@@ -38,6 +38,7 @@ from cya.inventory.models import (
     MAX_BASE_QUANTITY,
     CatalogItem,
     CatalogVariant,
+    CostLayer,
     LedgerLine,
     StockBalance,
     StorageLocation,
@@ -299,9 +300,11 @@ def _fifo_keys(balances):
             layer_ids.add(entry.layer.pk)
         else:
             fallback_ids.append(balance.pk)
-    lines = {
-        line.pk: line
-        for line in LedgerLine.objects.filter(pk__in=layer_ids).select_related("ledger_transaction")
+    layers = {
+        layer.pk: layer
+        for layer in CostLayer.objects.filter(pk__in=layer_ids).select_related(
+            "ledger_line__ledger_transaction"
+        )
     }
     fallback = {}
     if fallback_ids:
@@ -324,7 +327,8 @@ def _fifo_keys(balances):
         received = entry.received_at if entry is not None else None
         line = None
         if entry is not None and entry.layer is not None:
-            line = lines.get(entry.layer.pk)
+            layer = layers.get(entry.layer.pk)
+            line = layer.ledger_line if layer is not None else None
         else:
             line = fallback.get(balance_id)
         if received is None and line is not None:
