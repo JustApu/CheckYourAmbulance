@@ -110,7 +110,11 @@ def _header(org_id, values, current=None):
         raise CommandRefused("SUPPLIER_NOT_ALLOWED")
     supplier = None
     if supplier_id is not None:
-        supplier = Supplier.objects.filter(organization_id=org_id, pk=supplier_id).first()
+        supplier = (
+            Supplier.objects.select_for_update()
+            .filter(organization_id=org_id, pk=supplier_id)
+            .first()
+        )
         if supplier is None:
             raise CommandRefused("SUPPLIER_NOT_FOUND")
         kept_supplier = current is not None and str(current.supplier_id) == str(supplier.pk)
