@@ -24,10 +24,12 @@ from cya.inventory.models import (
     InventoryTransferPick,
     LedgerLine,
     LedgerTransaction,
+    StorageLocation,
 )
 from cya.inventory.tests.test_allocation import AllocationCase
 from cya.inventory.transfer_views import transfer_detail, transfer_list, transfer_new
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.transfers import record_transfer
 
 
 class TransferCase(AllocationCase):
@@ -160,6 +162,22 @@ class TransferCommandTests(TransferCase):
         transfer_id = self.tdraft([self.tline(2, [self.pick(self.group(**later), 2)])])
         (line,) = self.lines_of(transfer_id)
         self.assertTrue(line.physical_override)
+        # An override is only recorded: the chosen groups must still cover the line exactly.
+        self.assertEqual(
+            self.refusal(
+                transfers.create_transfer,
+                header=self.header(),
+                lines=[self.tline(3, [self.pick(self.group(**later), 2)])],
+            ),
+            "SELECTION_SHORT",
+        )
+        # And posting still revalidates the overriding pick against the stock now.
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4, **later)])
+        self.assertEqual(
+            self.refusal(transfers.post_transfer, transfer_id=transfer_id, revision=1),
+            "INSUFFICIENT_STOCK",
+        )
+        self.assertEqual(InventoryTransfer.objects.get(pk=transfer_id).status, "DRAFT")
 
     def test_picks_must_cover_the_line_and_never_name_a_group_twice(self):
         group = self.stock(10)
@@ -493,14 +511,20 @@ class TransferDatabaseTests(TransferCase):
         row = InventoryTransfer.objects.get(pk=draft)
         self.assertEqual((row.status, row.revision, row.notes), ("DRAFT", 1, ""))
 
-    def test_a_new_header_starts_as_a_draft_between_two_locations(self):
+    def test_a_transfer_is_inserted_only_by_its_create_command(self):
+        # INVM-4 (Codex finding on 22b843b8): a raw insert, even of an empty draft between two
+        # locations, is refused, so no transfer exists without its CREATED event.
         draft = InventoryTransfer.objects.get(pk=self.tdraft([]))
         insert = (
             "INSERT INTO inventory_transfer (id, organization_id, status, source_location_id,"
             " destination_location_id, notes, revision, created_by_id, created_at)"
             " VALUES (%s, %s, %s, %s, %s, '', 1, %s, %s)"
         )
-        for status, destination in (("POSTED", self.cabinet), ("DRAFT", self.shelf)):
+        for status, destination in (
+            ("DRAFT", self.cabinet),
+            ("POSTED", self.cabinet),
+            ("DRAFT", self.shelf),
+        ):
             with self.subTest(status=status, destination=destination):
                 self.assertRefused(
                     insert,
@@ -514,14 +538,40 @@ class TransferDatabaseTests(TransferCase):
                         draft.created_at,
                     ],
                 )
-        # The same draft between two locations is accepted, as the view-as seed writes it.
-        InventoryTransfer.objects.create(
+        with self.assertRaisesMessage(DatabaseError, "a new transfer needs its create command"):
+            with transaction.atomic():
+                InventoryTransfer.objects.create(
+                    organization=self.org,
+                    source_location_id=self.shelf,
+                    destination_location_id=self.cabinet,
+                    created_by_id=draft.created_by_id,
+                    created_at=draft.created_at,
+                )
+        # A receipt that already has its event admits nothing either.
+        with self.assertRaisesMessage(DatabaseError, "a new transfer needs its create command"):
+            with transaction.atomic():
+                InventoryTransfer.objects.create(
+                    id=draft.pk,
+                    organization=self.org,
+                    source_location_id=self.shelf,
+                    destination_location_id=self.cabinet,
+                    created_by_id=draft.created_by_id,
+                    created_at=draft.created_at,
+                )
+        self.assertEqual(InventoryTransfer.objects.count(), 1)
+
+    def test_the_route_fixture_records_a_transfer_as_its_command_does(self):
+        row = record_transfer(
             organization=self.org,
-            source_location_id=self.shelf,
-            destination_location_id=self.cabinet,
-            created_by_id=draft.created_by_id,
-            created_at=draft.created_at,
+            user=self.admin,
+            source=StorageLocation.objects.get(pk=self.shelf),
+            destination=StorageLocation.objects.get(pk=self.cabinet),
         )
+        self.assertEqual((row.status, row.revision), ("DRAFT", 1))
+        self.assertEqual(self.events(row.pk), ["CREATED"])
+        # The draft it records is an ordinary draft: its command can discard it.
+        self.invoke(transfers.discard_transfer, transfer_id=str(row.pk), revision=1)
+        self.assertEqual(self.events(row.pk), ["CREATED", "DISCARDED"])
 
     def test_a_pick_must_be_a_group_of_its_lines_item_at_the_source(self):
         group = self.stock(4)
@@ -567,7 +617,7 @@ class TransferDatabaseTests(TransferCase):
 
 class TransferReverseGuardTests(TransferCase):
     def test_the_rules_migration_refuses_to_reverse_while_transfer_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0036_transfer_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

@@ -571,21 +571,19 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
 
     def agency_a_transfer(self):
         """One empty draft transfer of agency A (#591), for the transfer page route, between two
-        locations of agency A. The database admits an empty draft header without its command."""
-        from django.utils import timezone
+        locations of agency A, recorded with its create command's receipt and event."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.transfers import record_transfer
 
-        from cya.inventory.models import InventoryTransfer, StorageLocation
-
-        return InventoryTransfer.objects.create(
+        return record_transfer(
             organization=self.org,
-            source_location=StorageLocation.objects.create(
+            user=self.crew,
+            source=StorageLocation.objects.create(
                 organization=self.org, name="Synthetic isolation transfer source"
             ),
-            destination_location=StorageLocation.objects.create(
+            destination=StorageLocation.objects.create(
                 organization=self.org, name="Synthetic isolation transfer destination"
             ),
-            created_by=self.crew,
-            created_at=timezone.now(),
         ).pk
 
     def agency_a_discrepancy(self):

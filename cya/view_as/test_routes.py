@@ -63,6 +63,7 @@ from cya.seals.models import KitAuditSelection
 from cya.seals.tests.audit_support import append_synthetic_reseal
 from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
+from cya.testing.transfers import record_transfer
 from cya.view_as.context import ViewAsContext, from_access
 from cya.view_as.middleware import ViewAsASGIMiddleware, ViewAsMiddleware
 from cya.view_as.routes import (
@@ -700,7 +701,6 @@ class ReadableRouteViewAsTests(ScopeCase):
             CatalogItem,
             InventoryDiscrepancy,
             InventoryReceipt,
-            InventoryTransfer,
             InventoryWithdrawal,
             ReceiptType,
             Recipient,
@@ -758,15 +758,15 @@ class ReadableRouteViewAsTests(ScopeCase):
         )
 
         # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
-        # and view stock at both ends, which a grant at the root covers.
-        transfer = InventoryTransfer.objects.create(
+        # and view stock at both ends, which a grant at the root covers. The database admits a
+        # transfer only with its create command's receipt and event, which the fixture records.
+        transfer = record_transfer(
             organization=self.org,
-            source_location=dock,
-            destination_location=StorageLocation.objects.create(
+            user=crew,
+            source=dock,
+            destination=StorageLocation.objects.create(
                 organization=self.org, name="Synthetic view-as cabinet"
             ),
-            created_by_id=crew_id,
-            created_at=timezone.now(),
         )
 
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.

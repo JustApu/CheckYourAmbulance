@@ -237,10 +237,21 @@ SQL = [
         "stock_balance",
         "cya_inv_transfer_pick_balance_org_fk",
     ),
-    # LED-5: a transfer starts as a draft that holds nothing.
+    # INVM-4, LED-5: a transfer is inserted only by its running create command (the agency's
+    # receipt whose response names the row's id and that has no event yet), as a draft that holds
+    # nothing; the command then writes its CREATED event, so no transfer lacks its history.
     r"""CREATE TRIGGER `cya_inv_transfer_bi` BEFORE INSERT ON `inventory_transfer`
 FOR EACH ROW BEGIN
-IF NEW.status <> 'DRAFT' OR NEW.revision <> 1 OR NEW.posted_transaction_id IS NOT NULL
+"""
+    + _in_flight(
+        "NEW.organization_id",
+        "transfer_id",
+        "NEW.id",
+        "inventory_transfer_event",
+        ("INVENTORY_TRANSFER_CREATE",),
+        "a new transfer needs its create command",
+    )
+    + r"""IF NEW.status <> 'DRAFT' OR NEW.revision <> 1 OR NEW.posted_transaction_id IS NOT NULL
  OR NEW.posted_at IS NOT NULL
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a transfer starts as a draft'; END IF;
 END""",
@@ -471,7 +482,7 @@ def refuse_reverse_with_transfer_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0035_transfers")]
+    dependencies = [("cya_inventory", "0037_transfers")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=LEDGER_TRIGGER_SQL, reverse_sql=LEDGER_TRIGGER_REVERSE_SQL),
