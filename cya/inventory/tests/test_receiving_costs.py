@@ -123,7 +123,7 @@ class StockOnlyPostingTests(CostAuthorCase):
         self.assertEqual(line["cost_author"], str(self.finance.pk))
         self.assertNotIn("unit_cost", str(audit.new_snapshot))
         self.assertNotIn("cost_stale", str(audit.new_snapshot))
-        self.assertNotIn("3.0000", str(audit.new_snapshot))
+        self.assertNotIn("3.0000", page_text(audit.new_snapshot))
 
     def test_a_changed_cost_affecting_field_needs_the_cost_again_even_when_restored(self):
         for field, change in COST_CHANGES.items():
@@ -534,7 +534,7 @@ class CostAuthorPageTests(CostAuthorCase):
         # The same neutral refusal as any denied post (option A).
         self.assertContains(refused, "post this receipt", status_code=403)
         self.assertNotIn("cost", refused.content.decode().lower())
-        self.assertNotIn("7.25", refused.content.decode())
+        self.assertNotIn("7.25", page_text(refused))
         self.assertEqual(self.row(receipt_id).status, "DRAFT")
 
     def test_an_author_without_a_display_name_is_named_by_email_never_as_legacy(self):

@@ -14,6 +14,6 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}
 
 
 def page_text(response):
-    """The response body with every UUID and ISO date or timestamp replaced by a placeholder."""
+    """The response body (or any text, such as a snapshot) with every UUID and ISO date or timestamp replaced by a placeholder."""
     body = response.content.decode() if hasattr(response, "content") else str(response)
     return _TIMESTAMP.sub("<timestamp>", _UUID.sub("<uuid>", body))

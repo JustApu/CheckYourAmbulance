@@ -112,7 +112,7 @@ class OpeningTests(CountCase):
         self.assertEqual((event.event_type, event.sequence), ("OPENED", 1))
         self.assertEqual(len(event.snapshot["groups"]), 2)
         self.assertEqual(event.snapshot["lines"], [])
-        self.assertNotIn(str(BLIND), str(event.snapshot))
+        self.assertNotIn(str(BLIND), page_text(event.snapshot))
         self.assertTrue(
             AuditEvent.objects.filter(
                 target_type="INVENTORY_COUNT", target_id=body["count_id"]
