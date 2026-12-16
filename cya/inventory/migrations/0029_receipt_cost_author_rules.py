@@ -156,14 +156,45 @@ TRIGGER_REVERSE_SQL = [
 ]
 
 
+# Since 0028 every receipt event snapshot line carries ``cost_author`` and ``cost_stale``, and
+# receipt audit snapshots carry ``cost_author``. Commands replace a draft's lines, so this
+# history can name a cost author that no current line has; reversing would leave keys the
+# earlier triggers and readers do not know in append-only history.
+HISTORY_WITH_COST_AUTHORSHIP = (
+    ("inventory_receipt_event", "snapshot"),
+    ("audit_event", "prior_snapshot"),
+    ("audit_event", "new_snapshot"),
+)
+COST_AUTHORSHIP_IN_JSON = '"(cost_author|cost_stale)":'
+
+
+def _history_records_cost_authorship(connection):
+    with connection.cursor() as cursor:
+        for table, column in HISTORY_WITH_COST_AUTHORSHIP:
+            cursor.execute(
+                f"SELECT 1 FROM `{table}` WHERE `{column}` REGEXP %s LIMIT 1",
+                [COST_AUTHORSHIP_IN_JSON],
+            )
+            if cursor.fetchone():
+                return table
+    return None
+
+
 def refuse_reverse_with_cost_authorship(apps, schema_editor):
-    """Refuse to drop the columns while any line records a cost author or a stale cost."""
+    """Refuse to drop the columns while any line, or any append-only history, records a cost
+    author or a stale cost."""
     alias = schema_editor.connection.alias
     line = apps.get_model("cya_inventory", "InventoryReceiptLine")
     rows = line._default_manager.using(alias)
     if rows.filter(cost_author__isnull=False).exists() or rows.filter(cost_stale=True).exists():
         raise RuntimeError(
             "cannot reverse receipt cost authorship while inventory_receipt_line records it; "
+            "restore a backup or rebuild the database instead"
+        )
+    table = _history_records_cost_authorship(schema_editor.connection)
+    if table is not None:
+        raise RuntimeError(
+            f"cannot reverse receipt cost authorship while {table} history records it; "
             "restore a backup or rebuild the database instead"
         )
 

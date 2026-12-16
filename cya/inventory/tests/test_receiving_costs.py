@@ -3,6 +3,7 @@ AC-49 item 7; issue #667, cost option B)."""
 
 import copy
 import datetime
+import importlib
 import json
 from decimal import Decimal
 from unittest import mock
@@ -411,6 +412,47 @@ class CostAuthorDatabaseTests(CostAuthorCase):
         with self.assertRaisesRegex(DatabaseError, "cost author does not match its cost"):
             self.insert_event(receipt_id, command, self.supervisor, snapshot, 1)
         self.assertEqual(len(self.events(receipt_id)), 0)
+
+
+class CostAuthorReverseGuardTests(CostAuthorCase):
+    """Reversing 0029/0028 must not leave cost authorship in append-only history, even when no
+    current line records it (commands replace a draft's lines)."""
+
+    def guard(self):
+        from types import SimpleNamespace
+
+        from django.apps import apps
+
+        migration = importlib.import_module(
+            "cya.inventory.migrations.0029_receipt_cost_author_rules"
+        )
+        migration.refuse_reverse_with_cost_authorship(apps, SimpleNamespace(connection=connection))
+
+    def test_no_receipts_may_reverse(self):
+        self.guard()
+
+    def test_history_of_a_replaced_costed_line_blocks_the_reverse(self):
+        receipt_id, _line = self.priced()
+        # Replace the costed line with a new, costless one: no current line records authorship.
+        self.update(receipt_id, [self.line(self.shelf, 4)], actor=self.finance)
+        [line] = self.lines_of(receipt_id)
+        self.assertEqual((line.cost_author_id, line.cost_stale), (None, False))
+        events = list(
+            InventoryReceiptEvent.objects.filter(receipt_id=receipt_id)
+            .order_by("sequence")
+            .values_list("snapshot", flat=True)
+        )
+        self.assertIn("cost_author", json.dumps(events))
+        with self.assertRaisesRegex(RuntimeError, "inventory_receipt_event history records it"):
+            self.guard()
+        self.assertEqual(
+            list(
+                InventoryReceiptEvent.objects.filter(receipt_id=receipt_id)
+                .order_by("sequence")
+                .values_list("snapshot", flat=True)
+            ),
+            events,
+        )
 
 
 class CostAuthorPageTests(CostAuthorCase):
