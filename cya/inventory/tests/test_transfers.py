@@ -229,6 +229,27 @@ class TransferCommandTests(TransferCase):
             )
         self.assertFalse(InventoryTransfer.objects.exists())
 
+    def test_a_draft_at_the_group_limit_posts_two_ledger_lines_per_group(self):
+        # The ledger's limit counts request lines, one per group; a TRANSFER request line then
+        # writes two ledger lines (out of the source, into the destination). So a draft with as
+        # many groups as the ledger takes still posts, with twice that many ledger lines.
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 1, lot="A"), self.line(self.shelf, 1, lot="B")],
+        )
+        picks = [self.pick(self.group(lot="A"), 1), self.pick(self.group(lot="B"), 1)]
+        with mock.patch("cya.inventory.ledger.MAX_LINES", 2):
+            transfer_id = self.tdraft([self.tline(2, picks)])
+            self.submit(transfer_id)
+        txn = InventoryTransfer.objects.get(pk=transfer_id).posted_transaction
+        self.assertEqual((txn.transaction_type, txn.line_count), ("TRANSFER", 4))
+        self.assertEqual(LedgerLine.objects.filter(ledger_transaction=txn).count(), 4)
+        for lot in ("A", "B"):
+            with self.subTest(lot=lot):
+                self.assertEqual(
+                    (self.balance(self.shelf, lot=lot), self.balance(self.cabinet, lot=lot)), (0, 1)
+                )
+
     def test_the_two_ends_follow_their_rules(self):
         unknown = str(uuid4())
         cases = (

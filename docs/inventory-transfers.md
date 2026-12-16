@@ -15,7 +15,7 @@ The service is `cya.inventory.transfers`; the pages are in `cya.inventory.transf
 
 - **Suggested first.** The page pre-fills each new line with the groups the stock selection suggests (`allocation.suggest` with the `TRANSFER` operation, FEFO then FIFO among groups usable for this move). The user may keep them or choose other groups at the source; a choice that differs from the suggestion is recorded as `physical_override`. Changing the source chooses the groups again.
 - **Checked when saved.** Saving checks the picks against current stock (`allocation.validate`): each group is of the line's item or variant at the source, usable for this move, holds what is picked, and appears once in the whole transfer (`DUPLICATE_STOCK_GROUP`).
-- **The whole quantity.** A transfer never moves less than it says: a line needs picks (`SELECTION_REQUIRED`) that add up to its base quantity exactly (`SELECTION_SHORT`, `SELECTION_EXCEEDS_REQUEST`). A transfer names at most 200 groups in all, one ledger request line each (`TOO_MANY_STOCK_GROUPS`).
+- **The whole quantity.** A transfer never moves less than it says: a line needs picks (`SELECTION_REQUIRED`) that add up to its base quantity exactly (`SELECTION_SHORT`, `SELECTION_EXCEEDS_REQUEST`). A transfer names at most 200 groups in all, one ledger request line each (`TOO_MANY_STOCK_GROUPS`). The ledger's 200 limit counts request lines, so a transfer at the limit still posts, with two ledger lines per group (400).
 
 ## Expired and quarantined stock (LOT-3)
 
