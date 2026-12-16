@@ -1,7 +1,7 @@
 """Multi-item receiving (SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, CAT-8; issue #587).
 
 A receipt has a header (the source: a supplier or another source named in text; the receipt
-type [P]; the date on the document; an optional reference and notes; the receiver) and lines
+type, one of the agency's own types (issue #668); the date on the document; an optional reference and notes; the receiver) and lines
 (item or variant, unit, quantity, location, lot and expiry as LOT-1 requires, optional cost per
 entered unit). It is **drafted**, then **posted** as one RECEIPT ledger transaction (MOV-1), or
 discarded. Every change is an audited command with an operation id (AUD-1, REC-4).
@@ -24,6 +24,12 @@ against the state at that moment.
   option A), active items, variants, units and locations, the lot and expiry policies and the
   usable-through date (LOT-1, LOT-3). A user without it is denied without any mention of costs.
 - Receivers never add suppliers: only catalog managers do (owner decision 2026-12-16; CAT-8).
+
+**Receipt types (MOV-1, issue #668).** The type is one of the agency's receipt types
+(cya.inventory.receipt_types). A new receipt, and a draft whose type changes, take an active type
+only. A draft keeps a type deactivated after it was chosen: it may be saved with that type
+unchanged and posted with it. An unknown id, or a type of another agency, is
+``INVALID_RECEIPT_TYPE``; an inactive type is ``RECEIPT_TYPE_INACTIVE``.
 
 **History.** Each command appends one ``inventory_receipt_event`` with the header and all lines
 after the change, costs included, so every accepted change is recoverable from consecutive
@@ -58,10 +64,10 @@ from cya.inventory.models import (
     MAX_RECEIPT_REFERENCE,
     MAX_RECEIPT_SOURCE_TEXT,
     RECEIPT_SOURCE_TYPES,
-    RECEIPT_TYPES,
     InventoryReceipt,
     InventoryReceiptEvent,
     InventoryReceiptLine,
+    ReceiptType,
     StorageLocation,
     Supplier,
 )
@@ -227,8 +233,9 @@ def _header(values):
         if not source_text:
             raise CommandRefused("SOURCE_TEXT_REQUIRED")
     receipt_type = values.get("receipt_type")
-    if receipt_type not in RECEIPT_TYPES:
+    if receipt_type is None:
         raise CommandRefused("INVALID_RECEIPT_TYPE")
+    receipt_type = ledger._id(receipt_type, "INVALID_RECEIPT_TYPE")
     return {
         "source_type": source_type,
         "supplier_id": supplier_id,
@@ -340,11 +347,24 @@ def _check_supplier(org_id, supplier_id):
         raise CommandRefused("SUPPLIER_INACTIVE")
 
 
-def _check_header(org_id, organization, header, receiver_id):
-    """References and dates against the agency: not after its today (TIME-5)."""
+def _check_receipt_type(org_id, receipt_type_id, kept=None):
+    """A type of this agency (MOV-1); active, unless it is the draft's own type ``kept``."""
+    row = ReceiptType.objects.filter(organization_id=org_id, pk=receipt_type_id).first()
+    if row is None:
+        raise CommandRefused("INVALID_RECEIPT_TYPE")
+    if not row.active and str(row.pk) != kept:
+        raise CommandRefused("RECEIPT_TYPE_INACTIVE")
+
+
+def _check_header(org_id, organization, header, receiver_id, kept_type=None):
+    """References and dates against the agency: not after its today (TIME-5).
+
+    ``kept_type`` is the draft's saved type, which it may keep after the type is deactivated.
+    """
     if header["received_on"] > stock.agency_today(organization):
         raise CommandRefused("RECEIVED_ON_IN_FUTURE")
     _check_supplier(org_id, header["supplier_id"])
+    _check_receipt_type(org_id, header["receipt_type"], kept_type)
     if not User.objects.filter(organization_id=org_id, pk=receiver_id, active=True).exists():
         raise CommandRefused("RECEIVER_NOT_FOUND")
 
@@ -434,7 +454,8 @@ def snapshot(row, lines, *, costs):
 
     The shape is fixed, and the database binds an event's snapshot to the live rows
     (``cya_inv_receipt_evt_bi``): thirteen header keys, and ``lines`` ordered by line number,
-    each with ten keys (nine without costs). Ids are strings, dates ISO dates, ``posted_at`` an
+    each with ten keys (nine without costs). ``receipt_type`` is the type's id (issue #668;
+    events written before it hold the old fixed value). Ids are strings, dates ISO dates, ``posted_at`` an
     UTC instant with microseconds, a cost its stored decimal as a string; absent values are null.
     """
 
@@ -463,7 +484,7 @@ def snapshot(row, lines, *, costs):
         "source_type": row.source_type,
         "supplier_id": text(row.supplier_id),
         "source_text": row.source_text,
-        "receipt_type": row.receipt_type,
+        "receipt_type": str(row.receipt_type_id),
         "received_on": row.received_on.isoformat(),
         "reference": row.reference,
         "notes": row.notes,
@@ -535,7 +556,7 @@ def create_receipt(*, header, lines=(), **context):
                 source_type=values["source_type"],
                 supplier_id=values["supplier_id"],
                 source_text=values["source_text"],
-                receipt_type=values["receipt_type"],
+                receipt_type_id=values["receipt_type"],
                 received_on=values["received_on"],
                 reference=values["reference"],
                 notes=values["notes"],
@@ -565,7 +586,9 @@ def update_receipt(*, receipt_id, revision, header, lines, **context):
         cost_locations = _resolve_costs(cleaned, existing)
         _require_drafting(actor, access, cleaned, existing, cost_locations)
         receiver_id = values["receiver_id"] or str(row.receiver_id)
-        _check_header(org_id, actor.user.organization, values, receiver_id)
+        _check_header(
+            org_id, actor.user.organization, values, receiver_id, str(row.receipt_type_id)
+        )
         prior = snapshot(row, existing, costs=False)
         audit = {}
 
@@ -573,8 +596,9 @@ def update_receipt(*, receipt_id, revision, header, lines, **context):
             _validate_lines(org_id, cleaned, receipt.recorded_at, _zone(current))
             InventoryReceiptLine.objects.filter(receipt=row).delete()
             _write_lines(org_id, receipt_id, cleaned)
-            for field in ("source_type", "source_text", "receipt_type", "received_on"):
+            for field in ("source_type", "source_text", "received_on"):
                 setattr(row, field, values[field])
+            row.receipt_type_id = values["receipt_type"]
             row.supplier_id = values["supplier_id"]
             row.reference = values["reference"]
             row.notes = values["notes"]
@@ -705,7 +729,7 @@ def visible_receipts(user, status, *, limit=200):
     access = Access(user)
     rows = list(
         InventoryReceipt.objects.filter(organization_id=user.organization_id, status=status)
-        .select_related("supplier", "receiver")
+        .select_related("supplier", "receiver", "receipt_type")
         .order_by("-created_at", "-id")[:LIST_SCAN]
     )
     locations = line_locations([row.pk for row in rows])
