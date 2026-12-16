@@ -148,7 +148,7 @@ EVENT_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_supplier_evt_bi`", PREVIOUS_EVEN
 
 class Migration(migrations.Migration):
     # Rebased onto the latest inventory migration when the PR before it merges.
-    dependencies = [("cya_inventory", "0029_receipt_cost_author_rules")]
+    dependencies = [("cya_inventory", "0031_withdrawal_rules")]
     operations = [
         migrations.RunSQL(UPDATE_TRIGGER, reverse_sql=_reverse(UPDATE_TRIGGER)),
         migrations.RunSQL(sql=EVENT_TRIGGER_SQL, reverse_sql=EVENT_TRIGGER_REVERSE_SQL),

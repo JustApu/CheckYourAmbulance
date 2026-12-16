@@ -706,9 +706,18 @@ LEDGER_TRANSACTION_TYPES = (
     "TRANSFER",
     "DISPOSITION",
 )
-# MOV-4 destinations of a withdrawal; agency-defined destinations and the vehicle selector
-# arrive with withdrawals (issue #590).
-LEDGER_DESTINATIONS = ("AMBULANCE", "TRAINING", "STATION", "EVENT", "DONATION", "OTHER")
+# MOV-4 destinations of a withdrawal. CUSTOM is one of the agency's own destinations
+# (inventory_destination); the withdrawal document names which, and the vehicle of an AMBULANCE
+# destination when the agency has vehicle checks (issue #590).
+LEDGER_DESTINATIONS = (
+    "AMBULANCE",
+    "TRAINING",
+    "STATION",
+    "EVENT",
+    "DONATION",
+    "CUSTOM",
+    "OTHER",
+)
 MAX_LOT = 100
 
 
@@ -1767,3 +1776,356 @@ class PropertyAssetEvent(models.Model):
 
     def __str__(self):
         return f"PropertyAssetEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Agency-defined withdrawal destinations (SPEC 10.8 MOV-4, issue #590). They are inventory
+# settings (IAZ-2): managed with inventory settings at the agency root, deactivated and never
+# deleted; a withdrawal keeps the destination it named.
+MAX_DESTINATION_NAME = 100
+DESTINATION_EVENT_TYPES = ("CREATED", "UPDATED")
+
+
+class InventoryDestination(models.Model):
+    """One of an agency's own withdrawal destinations (MOV-4)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=MAX_DESTINATION_NAME)
+    # The name folded for the case-insensitive uniqueness check (MOV-4).
+    name_key = models.CharField(max_length=MAX_DESTINATION_NAME, db_collation="utf8mb4_bin")
+    active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "inventory_destination"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_destination_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "name_key"], name="inv_destination_name"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="inv_destination_named"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_destination_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDestination {self.name} ({self.pk})"
+
+
+class InventoryDestinationEvent(models.Model):
+    """One immutable change to a custom destination, with its values after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    destination = models.ForeignKey(
+        InventoryDestination, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=7)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_destination_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_destination_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["destination", "sequence"], name="inv_destination_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_destination_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_destination_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=DESTINATION_EVENT_TYPES),
+                name="inv_destination_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDestinationEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Withdrawals (SPEC 10.8 MOV-2 to MOV-6, 10.7 LED-5, issue #590). A withdrawal is drafted, then
+# posted as one WITHDRAWAL ledger transaction; a draft holds nothing. Each line records the
+# quantity actually taken and the stock groups the user confirmed; posting records what the
+# ledger removed and the overdraw, for which an OVERDRAW discrepancy is opened (MOV-6).
+WITHDRAWAL_STATUSES = ("DRAFT", "POSTED", "DISCARDED")
+WITHDRAWAL_EVENT_TYPES = ("CREATED", "UPDATED", "DISCARDED", "POSTED")
+MAX_WITHDRAWAL_DESTINATION_TEXT = 200
+MAX_WITHDRAWAL_NOTES = 2000
+
+
+class InventoryWithdrawal(models.Model):
+    """One withdrawal document (MOV-3, MOV-4): its destination and, once posted, its transaction.
+
+    ``destination`` is a MOV-4 destination. CUSTOM names ``custom_destination``; AMBULANCE names
+    ``vehicle`` when the agency had vehicle checks when it was saved, otherwise the ambulance in
+    ``destination_text``; OTHER explains itself in ``destination_text``. A posted withdrawal names
+    its transaction when anything was removed (a withdrawal whose lines were all overdrawn
+    removes nothing and has none) and is never changed; a discarded draft is kept.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    status = models.CharField(max_length=9, default="DRAFT")
+    destination = models.CharField(max_length=9)
+    custom_destination = models.ForeignKey(
+        InventoryDestination, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    destination_text = models.CharField(
+        max_length=MAX_WITHDRAWAL_DESTINATION_TEXT, default="", blank=True
+    )
+    notes = models.TextField(default="", blank=True)
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "inventory_withdrawal"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_withdrawal_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=WITHDRAWAL_STATUSES), name="inv_withdrawal_status"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(destination__in=LEDGER_DESTINATIONS),
+                name="inv_withdrawal_destination",
+            ),
+            # MOV-4: the destination's detail, and only the detail its kind uses.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        destination="CUSTOM",
+                        custom_destination__isnull=False,
+                        vehicle__isnull=True,
+                        destination_text="",
+                    )
+                    | models.Q(
+                        destination="AMBULANCE",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=False,
+                        destination_text="",
+                    )
+                    | models.Q(
+                        destination="AMBULANCE",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        destination_text__regex=r"\S",
+                    )
+                    | models.Q(
+                        destination="OTHER",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        destination_text__regex=r"\S",
+                    )
+                    | models.Q(
+                        destination__in=("TRAINING", "STATION", "EVENT", "DONATION"),
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        destination_text="",
+                    )
+                ),
+                name="inv_withdrawal_dest_detail",
+            ),
+            # Only a posted withdrawal has a posting instant; its transaction is optional (above).
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status="POSTED", posted_at__isnull=False)
+                    | (
+                        ~models.Q(status="POSTED")
+                        & models.Q(posted_transaction__isnull=True, posted_at__isnull=True)
+                    )
+                ),
+                name="inv_withdrawal_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_withdrawal_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "created_at"], name="inv_withdrawal_status_at"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryWithdrawal {self.status} ({self.pk})"
+
+
+class InventoryWithdrawalLine(models.Model):
+    """One line of a withdrawal: what was taken, from where, and, once posted, how it posted.
+
+    ``quantity`` is the quantity actually taken in the entered unit (``unit_conversion``; NULL is
+    the base unit) and ``base_quantity`` the same in base units. ``removed`` is what the ledger
+    removed from the confirmed groups and ``overdrawn`` the rest (MOV-6); both are set once, on
+    posting, and ``removed + overdrawn = base_quantity``. ``physical_override`` records that the
+    confirmed groups differ from the suggestion (MOV-2).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    withdrawal = models.ForeignKey(
+        InventoryWithdrawal, on_delete=models.PROTECT, related_name="lines"
+    )
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    base_quantity = models.BigIntegerField()
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    physical_override = models.BooleanField(default=False)
+    removed = models.BigIntegerField(null=True)
+    overdrawn = models.BigIntegerField(null=True)
+    # The OVERDRAW discrepancy posting opened for this line (MOV-6, DSC-1); set exactly when
+    # ``overdrawn`` is positive.
+    overdraw_discrepancy = models.OneToOneField(
+        InventoryDiscrepancy, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_withdrawal_line"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_withdrawal_line_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["withdrawal", "line_number"], name="inv_withdrawal_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_withdrawal_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, base_quantity__gte=1),
+                name="inv_withdrawal_line_quantity",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(removed__isnull=True, overdrawn__isnull=True)
+                    | models.Q(
+                        removed__gte=0,
+                        overdrawn__gte=0,
+                        base_quantity=models.F("removed") + models.F("overdrawn"),
+                    )
+                ),
+                name="inv_withdrawal_line_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(overdrawn__gt=0, overdraw_discrepancy__isnull=False)
+                | (~models.Q(overdrawn__gt=0) & models.Q(overdraw_discrepancy__isnull=True)),
+                name="inv_withdrawal_line_overdraw",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryWithdrawalLine #{self.line_number} ({self.pk})"
+
+
+class InventoryWithdrawalPick(models.Model):
+    """One stock group the user confirmed for a withdrawal line, and how much from it (MOV-2).
+
+    ``quantity`` is in base units. ``removed`` is set on posting: the pick, or less when the group
+    held less by then (the balance floors at zero, MOV-6).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    line = models.ForeignKey(
+        InventoryWithdrawalLine, on_delete=models.PROTECT, related_name="picks"
+    )
+    pick_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="+")
+    quantity = models.BigIntegerField()
+    removed = models.BigIntegerField(null=True)
+
+    class Meta:
+        db_table = "inventory_withdrawal_pick"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_withdrawal_pick_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["line", "pick_number"], name="inv_withdrawal_pick_number"
+            ),
+            models.UniqueConstraint(fields=["line", "balance"], name="inv_withdrawal_pick_group"),
+            models.CheckConstraint(
+                condition=models.Q(pick_number__gte=1), name="inv_withdrawal_pick_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_withdrawal_pick_quantity"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(removed__isnull=True)
+                | models.Q(removed__gte=0, removed__lte=models.F("quantity")),
+                name="inv_withdrawal_pick_removed",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryWithdrawalPick #{self.pick_number} ({self.pk})"
+
+
+class InventoryWithdrawalEvent(models.Model):
+    """One immutable change to a withdrawal, with the header, lines and picks after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    withdrawal = models.ForeignKey(
+        InventoryWithdrawal, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=9)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_withdrawal_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_withdrawal_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["withdrawal", "sequence"], name="inv_withdrawal_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_withdrawal_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_withdrawal_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=WITHDRAWAL_EVENT_TYPES),
+                name="inv_withdrawal_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryWithdrawalEvent {self.event_type} #{self.sequence} ({self.pk})"
