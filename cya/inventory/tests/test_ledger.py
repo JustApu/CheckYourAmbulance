@@ -55,6 +55,8 @@ class LedgerCase(UnitCase):
     def _kwargs(self, transaction_type, lines, extra):
         if transaction_type == "WITHDRAWAL":
             extra.setdefault("destination", "TRAINING")
+        if transaction_type == "DISPOSITION":
+            extra.setdefault("reason", "Synthetic damaged stock")
         return {"transaction_type": transaction_type, "lines": lines, **extra}
 
     def post(self, transaction_type, lines, actor=None, **extra):
@@ -120,6 +122,7 @@ class LedgerCase(UnitCase):
             command=posted.command,
             actor_user=self.admin,
             line_count=line_count,
+            reason="Synthetic direct write",
         )
 
     def allow(self, permission, location_id=None, role="SUPERVISOR"):
@@ -218,6 +221,36 @@ class LedgerCommandTests(LedgerCase):
         for balance in StockBalance.objects.all():
             self.assertEqual(balance.quantity, ledger.balance_at(balance, timezone.now()))
         self.assertEqual(sum(StockBalance.objects.values_list("quantity", flat=True)), 5)
+
+    def test_a_disposal_needs_a_reason(self):
+        """MOV-11: refused without one, in the command and in the database."""
+        self.post("RECEIPT", [self.line(self.shelf, 3)])
+        for reason in ("", "   ", None):
+            with self.subTest(reason=reason):
+                self.assertEqual(
+                    self.refused("DISPOSITION", [self.line(self.shelf, 1)], reason=reason),
+                    "DISPOSITION_REASON_REQUIRED",
+                )
+        self.assertEqual(LedgerTransaction.objects.count(), 1)
+        self.assertEqual(self.balance(self.shelf), 3)
+        posted = LedgerTransaction.objects.get()
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            transaction_id = str(uuid4())
+            self.direct_line(transaction_id, 1, -1, posted)
+            LedgerTransaction.objects.create(
+                id=transaction_id,
+                organization=self.org,
+                transaction_type="DISPOSITION",
+                effective_at=posted.recorded_at,
+                recorded_at=posted.recorded_at,
+                command=posted.command,
+                actor_user=self.admin,
+                line_count=1,
+                reason=" ",
+            )
+        transaction_id = self.post("DISPOSITION", [self.line(self.shelf, 1)], reason=" Broken ")
+        self.assertEqual(LedgerTransaction.objects.get(pk=transaction_id).reason, "Broken")
+        self.assertEqual(self.balance(self.shelf), 2)
 
     def test_no_posting_takes_a_group_below_zero(self):
         self.post("RECEIPT", [self.line(self.shelf, 5)])

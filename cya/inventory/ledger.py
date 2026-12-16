@@ -14,7 +14,7 @@ and corrections. It enforces what every posting shares:
 
 - IAZ-1 permission at every affected location: manage stock to receive, enter opening balances
   or take a return and at both ends of a transfer (MOV-1, MOV-7, MOV-9, MOV-10), withdraw at the
-  source (MOV-5), adjust to dispose of stock (MOV-11);
+  source (MOV-5), adjust and a reason to dispose of stock (MOV-11);
 - the stock target (CAT-2): a variant when the item has variants, else the item; never a
   non-inventory item or an individually tracked asset, which is not a stock group (PROP-5); a
   withdrawal issues consumables only, because issuing returnable property is an assignment
@@ -190,6 +190,9 @@ def _request(transaction_type, lines, effective_at, destination, destination_tex
     effective_at = _effective_at(effective_at)
     if effective_at is not None and not reason:
         raise CommandRefused("BACKDATING_REASON_REQUIRED")
+    if transaction_type == "DISPOSITION" and not reason:
+        # MOV-11: a disposal needs a reason; #594 adds its categories and supplier attribution.
+        raise CommandRefused("DISPOSITION_REASON_REQUIRED")
     return cleaned, effective_at, text, reason
 
 

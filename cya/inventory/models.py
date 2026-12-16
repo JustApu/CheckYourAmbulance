@@ -803,6 +803,11 @@ class LedgerTransaction(models.Model):
             models.CheckConstraint(
                 condition=models.Q(line_count__gte=1), name="ledger_txn_line_count"
             ),
+            # MOV-11: a disposal carries its reason (its categories arrive with #594).
+            models.CheckConstraint(
+                condition=~models.Q(transaction_type="DISPOSITION") | models.Q(reason__regex=r"\S"),
+                name="ledger_txn_disposal_reason",
+            ),
         ]
         indexes = [
             models.Index(fields=["organization", "recorded_at"], name="ledger_txn_recorded"),
