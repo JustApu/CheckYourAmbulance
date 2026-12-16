@@ -35,6 +35,7 @@ from cya.inventory.models import (
     CatalogItem,
     CatalogSupplierItem,
     Supplier,
+    SupplierQuote,
     UnitConversion,
 )
 from cya.routing.modules import INVENTORY, require_module
@@ -90,6 +91,9 @@ REFUSALS = {
     "SUPPLIER_ITEM_EXISTS": "That supplier is already listed for this item or variant.",
     "SUPPLIER_ITEM_NOT_FOUND": "That supplier is not listed for this item.",
     "INVALID_SUPPLIER_ITEM_CODE": "Enter a supplier item code of up to 100 characters.",
+    "INVALID_PRICE": "Enter a price of zero or more, with up to 4 decimal places.",
+    "INVALID_QUOTE_DATE": "Enter the date of the quote.",
+    "QUOTE_DATE_IN_FUTURE": "The date of the quote cannot be in the future.",
     "INTERNAL_ID_EXISTS": "That internal ID is already used by another item or variant.",
     "INVALID_INTERNAL_ID": "Enter an internal ID of up to 64 characters, without spaces.",
     "INVALID_CATALOG_NAME": "Enter a name of up to 200 characters.",
@@ -529,6 +533,14 @@ def _item_command(request, user, item):
             active=active,
             **context,
         )
+    if action == "add_quoted_price":
+        return lambda: suppliers.add_quoted_price(
+            item_id=item_id,
+            supplier_item_id=post.get("supplier_item_id", ""),
+            price=post.get("price", "").strip(),
+            quoted_on=post.get("quoted_on", ""),
+            **context,
+        )
     if action == "retire_barcode":
         return lambda: catalog.retire_barcode(
             item_id=item_id, barcode_id=post.get("barcode_id", ""), **context
@@ -602,6 +614,17 @@ def catalog_item(request, item_id):
                 "name", "id"
             )
         )
+        # CAT-8, IAZ-2: quoted prices only with financial view at the agency root.
+        can_view_quotes = suppliers.may_at_root(user, "financial_view")
+        can_add_quotes = suppliers.may_at_root(user, "financial_manage")
+        quotes = {}
+        if can_view_quotes:
+            for quote in SupplierQuote.objects.filter(
+                organization_id=user.organization_id, supplier_item__item=item
+            ).order_by("-quoted_on", "-sequence"):
+                quotes.setdefault(quote.supplier_item_id, []).append(quote)
+        for link in supplier_items:
+            link.quote_list = quotes.get(link.pk, [])
         events, history = history_page(
             CatalogEvent.objects.filter(organization_id=user.organization_id, item=item)
             .select_related(
@@ -635,6 +658,8 @@ def catalog_item(request, item_id):
             "active_units": [row for row in unit_conversions if row.state == "ACTIVE"],
             "supplier_items": supplier_items,
             "supplier_choices": supplier_choices,
+            "can_view_quotes": can_view_quotes,
+            "can_add_quotes": can_add_quotes,
             "events": events,
             **history,
             "error": error,

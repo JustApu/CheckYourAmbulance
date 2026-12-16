@@ -22,7 +22,7 @@ def refuse_reverse_with_overrides(apps, schema_editor):
         .exists()
     ):
         raise RuntimeError(
-            "cannot reverse cya_inventory 0017 while catalog items have their own expiration "
+            "cannot reverse cya_inventory 0021 while catalog items have their own expiration "
             "warning intervals (issue #601)"
         )
 
@@ -30,7 +30,7 @@ def refuse_reverse_with_overrides(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
-        ("cya_inventory", "0016_scan_label_rules"),
+        ("cya_inventory", "0020_discrepancy_rules"),
     ]
 
     operations = [

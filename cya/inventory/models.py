@@ -500,8 +500,8 @@ class SupplierEvent(models.Model):
 class CatalogSupplierItem(models.Model):
     """One supplier of a catalog item or variant, with the supplier's item code (CAT-8).
 
-    Quoted prices are financial data (IAZ-2) and are not stored here: issue #586 adds them as
-    dated, append-only rows on this link. A link is never deleted; ``variant_key`` is the variant
+    Quoted prices are financial data (IAZ-2) and are not stored here: they are dated, append-only
+    SupplierQuote rows on this link. A link is never deleted; ``variant_key`` is the variant
     id or empty, so each supplier is listed once per item or variant. Its history is the item's
     catalog_event rows (``SOURCE_*``).
     """
@@ -893,6 +893,308 @@ class LedgerLine(models.Model):
 
     def __str__(self):
         return f"LedgerLine {self.base_quantity} ({self.pk})"
+
+
+# Acquisition cost (SPEC 10.7 CST-1 to CST-5, issue #586). Costs are financial data (IAZ-2): read
+# with financial view and entered or corrected with financial manage at the location.
+COST_LAYER_ORIGINS = ("RECEIPT", "OPENING_BALANCE", "RETURN")
+MAX_COST = 1_000_000_000  # per entered unit, in the agency's currency
+COST_PLACES = 4  # the cost as entered
+BASE_COST_PLACES = 10  # the cost per base unit
+
+
+class CostLayer(models.Model):
+    """The stock one incoming line brought into its group, at one cost (CST-1, CST-2).
+
+    A receipt or opening-balance line has a layer at the cost entered or unknown; a return line a
+    layer of unknown cost [P]. Nothing else is stored: which layers a group holds, and which a
+    transfer carried, are derived from the ledger in effective order (cya.inventory.costs), so a
+    later backdated posting changes them as it changes the balances. A correction
+    (CostCorrection) changes a layer's cost wherever its stock went.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="layers")
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="layer")
+    origin = models.CharField(max_length=15)
+    quantity = models.BigIntegerField()
+    # Per entered unit as entered, and per base unit; both NULL when the cost is unknown (CST-1).
+    entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
+
+    class Meta:
+        db_table = "cost_layer"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="cost_layer_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(origin__in=COST_LAYER_ORIGINS), name="cost_layer_origin"
+            ),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="cost_layer_quantity"),
+            # Known costs are not negative, and the two forms are known or unknown together; a
+            # return enters with an unknown cost [P].
+            models.CheckConstraint(
+                condition=(
+                    models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
+                )
+                | (
+                    models.Q(entered_unit_cost__gte=0)
+                    & models.Q(unit_cost__gte=0)
+                    & ~models.Q(origin="RETURN")
+                ),
+                name="cost_layer_cost",
+            ),
+        ]
+
+    def __str__(self):
+        return f"CostLayer {self.origin} {self.quantity} ({self.pk})"
+
+
+class CostCorrection(models.Model):
+    """A corrected cost for a layer: an audited correction with a reason (CST-3, LCR-1).
+
+    The layer keeps the cost it was entered with; its current cost is its latest correction.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    layer = models.ForeignKey(CostLayer, on_delete=models.PROTECT, related_name="corrections")
+    sequence = models.PositiveIntegerField()
+    entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
+    reason = models.TextField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "cost_correction"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="cost_correction_org_id"),
+            models.UniqueConstraint(fields=["layer", "sequence"], name="cost_correction_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="cost_correction_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
+                )
+                | (models.Q(entered_unit_cost__gte=0) & models.Q(unit_cost__gte=0)),
+                name="cost_correction_cost",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="cost_correction_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CostCorrection #{self.sequence} ({self.pk})"
+
+
+class SupplierQuote(models.Model):
+    """A supplier's quoted price for an item or variant, per base unit, with its date (CAT-8).
+
+    A new quote is a new entry; earlier ones are kept. Quotes are financial data (IAZ-2): read with
+    financial view and added with financial manage, both at the agency root. They are not catalog
+    events, so the catalog history shows no price.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    supplier_item = models.ForeignKey(
+        CatalogSupplierItem, on_delete=models.PROTECT, related_name="quotes"
+    )
+    sequence = models.PositiveIntegerField()
+    price = models.DecimalField(max_digits=14, decimal_places=COST_PLACES)
+    quoted_on = models.DateField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "catalog_supplier_quote"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="supplier_quote_org_id"),
+            models.UniqueConstraint(
+                fields=["supplier_item", "sequence"], name="supplier_quote_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="supplier_quote_seq_min"
+            ),
+            models.CheckConstraint(condition=models.Q(price__gte=0), name="supplier_quote_price"),
+        ]
+
+    def __str__(self):
+        return f"SupplierQuote #{self.sequence} ({self.pk})"
+
+
+# Inventory discrepancies (SPEC 10.10 DSC-1, DSC-2, issue #589). A discrepancy records a difference
+# to be looked into; it is not a deficiency and has no deadline. The header holds its current
+# state; every change appends an inventory_discrepancy_event.
+DISCREPANCY_KINDS = (
+    "OVERDRAW",  # MOV-6, issue #590
+    "TRANSFER_SHORT",  # MOV-8, issue #592
+    "COUNT_DIFFERENCE",  # CNT-4, issues #598 and #599
+    "REVERSAL_IMPOSSIBLE",  # LCR-2, issue #596
+    "PROPERTY_FINDING",  # PROP-11, issue #616
+)
+DISCREPANCY_STATUSES = ("OPEN", "INVESTIGATING", "RESOLVED", "DISMISSED")
+DISCREPANCY_EVENT_TYPES = (
+    "OPENED",
+    "STATUS_CHANGED",
+    "ASSIGNED",
+    "NOTE_ADDED",
+    "CORRECTION_LINKED",
+)
+MAX_DISCREPANCY_TEXT = 2000
+
+
+class InventoryDiscrepancy(models.Model):
+    """One difference to be looked into (DSC-1).
+
+    What it is about never changes once opened: its kind, location, the stock it concerns, the
+    quantity of the difference in base units and its source transaction. Its status, assignee and
+    dismissal reason change, each with an event. Discrepancies are never deleted.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=20)
+    status = models.CharField(max_length=13, default="OPEN")
+    # The location the discrepancy is about: viewing needs view stock there and managing needs
+    # adjust there (IAZ-2, DSC-1).
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    quantity = models.BigIntegerField(null=True)
+    summary = models.CharField(max_length=200)
+    source_transaction = models.ForeignKey(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    assignee = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    dismissal_reason = models.TextField(default="", blank=True)
+    opened_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "inventory_discrepancy"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_discrepancy_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=DISCREPANCY_KINDS), name="inv_discrepancy_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=DISCREPANCY_STATUSES), name="inv_discrepancy_status"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(variant__isnull=True) | models.Q(item__isnull=False),
+                name="inv_discrepancy_variant_item",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__isnull=True) | models.Q(quantity__gt=0),
+                name="inv_discrepancy_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(summary__regex=r"\S"), name="inv_discrepancy_summary"
+            ),
+            # DSC-1: a dismissal needs a reason, and only a dismissed discrepancy has one.
+            models.CheckConstraint(
+                condition=(models.Q(status="DISMISSED") & models.Q(dismissal_reason__regex=r"\S"))
+                | (~models.Q(status="DISMISSED") & models.Q(dismissal_reason="")),
+                name="inv_discrepancy_dismissal",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_discrepancy_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "opened_at"], name="inv_discrepancy_status_at"
+            ),
+            models.Index(fields=["location", "status"], name="inv_discrepancy_location"),
+        ]
+
+    def __str__(self):
+        return f"InventoryDiscrepancy {self.kind} {self.status} ({self.pk})"
+
+
+class InventoryDiscrepancyEvent(models.Model):
+    """One immutable change to a discrepancy, with its state after the change (DSC-1)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    discrepancy = models.ForeignKey(
+        InventoryDiscrepancy, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=17)
+    status = models.CharField(max_length=13)
+    assignee = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # A note (NOTE_ADDED), or the reason given with a status change (a dismissal needs one).
+    note = models.TextField(default="", blank=True)
+    correction_transaction = models.ForeignKey(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_discrepancy_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_disc_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["discrepancy", "sequence"], name="inv_disc_evt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_disc_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=DISCREPANCY_EVENT_TYPES),
+                name="inv_disc_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=DISCREPANCY_STATUSES), name="inv_disc_evt_status"
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(event_type="NOTE_ADDED") | models.Q(note__regex=r"\S"),
+                name="inv_disc_evt_note",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(event_type="CORRECTION_LINKED")
+                    & models.Q(correction_transaction__isnull=False)
+                )
+                | (
+                    ~models.Q(event_type="CORRECTION_LINKED")
+                    & models.Q(correction_transaction__isnull=True)
+                ),
+                name="inv_disc_evt_correction",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDiscrepancyEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
 SCAN_LABEL_KINDS = ("ITEM", "VARIANT", "PACKAGING", "LOCATION", "STOCK_GROUP")
