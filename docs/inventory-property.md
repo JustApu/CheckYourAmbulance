@@ -1,0 +1,103 @@
+# Accountable property
+
+SPEC 10.13 PROP-1 to PROP-3, 10.3 INVM-3, 10.7 CST-3 to CST-5, 10.4 STO-2 and 10.5 IAZ-2; [issue #611](https://github.com/JustApu/CheckYourAmbulance/issues/611).
+
+Code:
+- `cya/inventory/property.py`: commands, the outstanding count and value, and access;
+- `cya/inventory/property_views.py`: the property list and asset pages;
+- migrations `0024_property` and `0025_property_rules`.
+
+## Tracking modes (PROP-1, INVM-3)
+
+A catalog inventory item is **consumable**, **returnable quantity** or **individually tracked** (its `tracking_mode`).
+- **Consumable and returnable quantity** items are ledger stock. Assigning returnable quantities to recipients arrives with issue #613.
+- **Individually tracked** items are never ledger stock: the ledger refuses them with `ITEM_IS_ASSET`. Each unit is an **asset**.
+
+**The mode is fixed** once the item, or one of its variants, has posted transactions or an asset (`catalog.has_posted_transactions`). An item with assets also cannot gain variants, because its units would then be held by a parent (CAT-2).
+
+## The asset (PROP-2, PROP-3)
+
+An asset records:
+- an **asset id** (`asset_tag`): required and unique in the agency;
+- its catalog **item** and, when the item has variants, its **variant**; neither changes later;
+- an optional **serial number**, **make** and **model**;
+- an optional **barcode**, unique among the agency's assets. It cannot be an active catalog barcode (in any GTIN form) or have the form of a printed label (CAT-9). A catalog barcode cannot be added that an asset already has;
+- an optional **acquisition cost** (unknown when empty) and **acquisition date** (not in the future);
+- a **condition**: free text for now; configured values arrive with property incidents (issue #617);
+- a **status**;
+- its **history**: one event per change, with the asset as the change left it.
+
+The asset's identity is a shared record (TEN-7): the asset work of milestone M11 attaches to it, not to a copy.
+
+**Three things are separate** (PROP-2). Each has its own command and history event, and changing one leaves the others as they are:
+- **where it is**: a storage location, or not recorded (`PROPERTY_ASSET_MOVE`);
+- **its custodian**: the recipient who has it, or no one (`PROPERTY_ASSET_CUSTODY`);
+- **its responsible party**: the recipient accountable for it, or no one (`PROPERTY_ASSET_RESPONSIBILITY`).
+
+A newly chosen custodian or responsible party must be an active recipient. A recipient made inactive later keeps what they have (PROP-4).
+
+**Home location.** Every asset belongs to one active storage location (not the in-transit place). The home location scopes the property grant wherever the asset is (IAZ-2), and the financial grants for its cost (CST-3). `PROPERTY_ASSET_REHOME` changes it and needs property at both locations. A location that is the home of an asset, or holds an asset that is not retired or written off, cannot be retired (`LOCATION_HAS_PROPERTY`, STO-2).
+
+**Attachment** (PROP-3). `PROPERTY_ASSET_ATTACH` attaches an asset to another asset, moves an attached asset to another parent, or detaches it. Attaching and moving are both recorded as `ATTACHED`. It needs property at both assets' home locations. A chain that would make an asset part of itself is refused with `ASSET_CYCLE`; the database refuses it again (`cya_property_asset_bu`). An asset cannot be attached to a retired or written-off asset (`PARENT_CLOSED`).
+
+## Status and outstanding property (INVM-3, CST-5)
+
+| Status | Outstanding | Set by |
+|---|---|---|
+| In service | Yes | `PROPERTY_ASSET_STATUS` |
+| Out of service | Yes | `PROPERTY_ASSET_STATUS` |
+| Permanently issued | No | `PROPERTY_ASSET_STATUS`, with a reason and a custodian (PROP-6) |
+| Retired | No | Property incidents (PROP-12, issue #617) |
+| Written off | No | Property incidents (PROP-12, issue #617) |
+
+- **Outstanding** assets are counted as accountable and valued. Permanently issued, retired and written-off assets are not, though they keep their records and history.
+- **Issuing permanently**, and converting it back, needs a reason. The asset needs an active custodian (`CUSTODIAN_REQUIRED`, `RECIPIENT_INACTIVE`), and keeps one while permanently issued: clearing it is refused (`CUSTODIAN_REQUIRED`).
+- **Retiring and writing off** are refused here (`STATUS_NOT_AVAILABLE`); they are decisions on property incidents.
+- **A retired or written-off asset** changes no further, except its home location and cost (`ASSET_CLOSED`).
+
+The assignment workflow (issue #613) will drive custody, responsibility and permanent issue through assignments. It may then restrict the direct commands; their events and contracts stay as they are.
+
+## Permissions and costs (IAZ-2, CST-3, CST-4)
+
+- **Every command** needs **property** at the asset's home location. Re-homing needs it at both homes, and attaching at both assets' homes. A denial is audited.
+- **Re-homing** may not give the user cost access to the asset that they lack at its current home: when they hold financial view or financial manage at the new home but not at the current one, it is refused (`REHOME_WOULD_SHOW_COST`).
+- **Entering a cost** when adding an asset, and **correcting** it (`PROPERTY_ASSET_COST_CORRECT`), need **financial manage** at the home location. A correction needs a reason (LCR-1).
+- **Reading a cost** needs **financial view** at the home location. Property alone shows no cost: the pages hide it, and neither the audit snapshot nor the event snapshot records it. The cost is kept in the event's own column, shown only with financial view; so is the reason given for a cost correction.
+- **The outstanding value** counts only the assets whose cost the user may view. Unknown costs are not counted as zero: the value says how many assets have one, and is not shown as complete (CST-4).
+
+## Pages
+
+- **Property** (`/inventory/property/`): needs property somewhere; a user without it is refused, audited as `VIEW_INVENTORY_PROPERTY`. It lists the assets whose home location grants the user property (retired and written-off ones only when asked), searches them, shows the outstanding count and value, and adds an asset.
+- **An asset** (`/inventory/property/<asset id>/`): its record, attached assets, the forms for each change, and its history. An asset whose home location does not grant the user property reads as not found.
+
+Both pages are readable under view-as and while an agency offboards. Their changes are POSTs, refused there.
+
+## Failure behavior
+
+Every change runs as one audited command under the agency row lock. It:
+- checks the grants under the agency lock;
+- refuses a stale revision (`STALE_REVISION`) and a change that changes nothing (`NO_CHANGE`);
+- writes the event and then the asset in one transaction, or nothing.
+
+A replayed operation id returns the first result and writes nothing more.
+
+The database repeats the rules that do not depend on grants:
+- every reference stays in the agency;
+- the item is individually tracked, the variant belongs to the item, and the barcode is not the exact code of a catalog barcode;
+- the asset tag and barcode are unique, and an attachment never forms a cycle;
+- id, agency, item and variant never change, and the revision rises by one per change;
+- an event records the asset as its command leaves it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), changes only what its kind of change changes (an attachment attaches, and a detachment detaches, as its command names), follows the previous event in sequence and an event the asset already took, and is never changed or deleted;
+- an event comes from the matching command on the same asset, and a command writes one event;
+- every change writes its event first, recording the asset as the change leaves it at the next revision, and the asset row may then change only to its latest event. A new asset needs the receipt of its create command. So a direct insert or update without its event is refused;
+- assets are never deleted.
+
+Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `INVALID_REVISION`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `REHOME_WOULD_SHOW_COST`, `STALE_REVISION`, `NO_CHANGE`.
+
+## Not here yet
+
+- Assignments, custody, returns and permanent issue through assignments (PROP-5, PROP-6): issue #613.
+- Acknowledgment and possession verification: issue #614.
+- Personnel separation and property recovery: issue #615.
+- Property incidents, conditions, retirement and write-off (PROP-12): issue #617.
+- Issuance policies and entitlements: issue #618.
+- Scanning an asset's barcode to open the asset: a later issue.

@@ -248,6 +248,8 @@ INVENTORY_ROUTES = frozenset(
         "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-property",
+        "inventory-property-asset",
     }
 )
 
