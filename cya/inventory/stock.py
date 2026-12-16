@@ -182,3 +182,16 @@ def usable_quantity(organization, *, item_id, variant_id=None, today=None):
         location__kind="ORDINARY",
     ).exclude(expiry__lt=today)
     return sum(rows.values_list("quantity", flat=True))
+
+
+def allowed_at_root(user, permission):
+    """Whether ``user`` holds ``permission`` at the agency root, which covers every location."""
+    from cya.inventory.access import current_entries, current_role_ids, resolve_access
+
+    if not user.active or not user.organization.active:
+        return False
+    roles = current_role_ids(user)
+    entries = current_entries(organization_id=user.organization_id, role_ids=roles)
+    return resolve_access(
+        role_ids=roles, permission=permission, location_path=(None,), entries=entries
+    ).allowed

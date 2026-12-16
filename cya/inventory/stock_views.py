@@ -85,7 +85,8 @@ def stock_list(request):
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("stock access unavailable (%s)", type(error).__name__)
         return _unavailable(request)
-    if not viewable:
+    # A grant at the agency root counts even before any location exists (IAZ-1).
+    if not viewable and not stock.allowed_at_root(user, "view_stock"):
         return _deny(request, user)
     item_id = _id(request.GET.get("item"))
     location_id = _id(request.GET.get("location"))

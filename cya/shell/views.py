@@ -314,9 +314,9 @@ def inventory(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
-        from cya.inventory.stock import viewable_location_ids
+        from cya.inventory.stock import allowed_at_root, viewable_location_ids
 
-        can_view_stock = bool(viewable_location_ids(user))
+        can_view_stock = bool(viewable_location_ids(user)) or allowed_at_root(user, "view_stock")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = can_view_stock = False
     return render(
