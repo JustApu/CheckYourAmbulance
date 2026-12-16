@@ -1,0 +1,34 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Stock taken from a location to an ambulance, training, an event or another destination. A draft changes no stock and holds none until it is posted.</p>
+{% if may_withdraw %}<p><a class="button" href="{% url 'inventory-withdrawal-new' %}">New withdrawal</a></p>{% endif %}
+<nav aria-label="Filter withdrawals"><p>
+  {% if shown == "drafts" %}<strong aria-current="page">Drafts</strong>{% else %}<a href="?show=drafts">Drafts</a>{% endif %} ·
+  {% if shown == "posted" %}<strong aria-current="page">Posted</strong>{% else %}<a href="?show=posted">Posted</a>{% endif %} ·
+  {% if shown == "discarded" %}<strong aria-current="page">Discarded</strong>{% else %}<a href="?show=discarded">Discarded</a>{% endif %}
+</p></nav>
+{% if rows %}
+<table>
+  <caption class="visually-hidden">Withdrawals</caption>
+  <thead><tr><th scope="col">Created</th><th scope="col">Destination</th><th scope="col">Created by</th><th scope="col">Posted</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td><a href="{% url 'inventory-withdrawal' row.pk %}"><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time></a></td>
+    <td>{{ row.destination_label }}</td>
+    <td>{{ row.creator_name }}</td>
+    <td>{% if row.posted_at %}<time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% else %}—{% endif %}</td>
+    <td>{{ row.status_label }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if more %}<p role="status">Only the newest withdrawals are listed.</p>{% endif %}
+{% else %}
+<p>No withdrawals to show.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

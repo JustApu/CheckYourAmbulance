@@ -18,6 +18,10 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-receipts",
         "inventory-receipt-new",
         "inventory-receipt",
+        "inventory-withdrawals",
+        "inventory-withdrawal-new",
+        "inventory-withdrawal",
+        "inventory-destinations",
         "inventory-discrepancies",
         "inventory-discrepancy",
         "inventory-scan",
@@ -259,6 +263,15 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-receipts",
         "inventory-receipt-new",
         "inventory-receipt",
+        # Withdrawals (SPEC 10.8 MOV-2 to MOV-6, issue #590): the list and a withdrawal show only
+        # what the target user may see, and the new-withdrawal form only to a target who may
+        # withdraw; the agency's destinations (MOV-4) only to a target with inventory settings at
+        # the root. Saving, posting, discarding and destination changes are POSTs, refused under
+        # view-as by the middleware.
+        "inventory-withdrawals",
+        "inventory-withdrawal-new",
+        "inventory-withdrawal",
+        "inventory-destinations",
         # Discrepancies (SPEC 10.10 DSC-1, issue #589): readable where the target user may view
         # stock; their changes are POSTs, refused under view-as by the middleware.
         "inventory-discrepancies",
@@ -395,6 +408,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-receipts",
         "inventory-receipt-new",
         "inventory-receipt",
+        "inventory-withdrawals",
+        "inventory-withdrawal-new",
+        "inventory-withdrawal",
+        "inventory-destinations",
         "inventory-discrepancies",
         "inventory-discrepancy",
         "inventory-scan",

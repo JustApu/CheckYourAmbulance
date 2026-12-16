@@ -6,6 +6,8 @@ from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
+from django.http import Http404
+from django.test import RequestFactory
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -26,6 +28,12 @@ from cya.inventory.models import (
     LedgerTransaction,
 )
 from cya.inventory.tests.test_allocation import AllocationCase
+from cya.inventory.withdrawal_views import (
+    destination_list,
+    withdrawal_detail,
+    withdrawal_list,
+    withdrawal_new,
+)
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
 TRAINING = {"destination": "TRAINING"}
@@ -544,3 +552,125 @@ class WithdrawalReverseGuardTests(WithdrawalCase):
         self.wdraft([])
         with self.assertRaises(RuntimeError):
             rules.refuse_reverse_with_withdrawal_rows(live_apps, editor)
+
+
+class WithdrawalPageTests(WithdrawalCase):
+    def call(self, view, user, method="get", data=None, **kwargs):
+        factory = RequestFactory()
+        path = "/inventory/withdrawals/"
+        if method == "post":
+            request = factory.post(path, {"operation_id": str(uuid4()), **(data or {})})
+        else:
+            request = factory.get(path, data or {})
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return view(request, **kwargs)
+
+    def test_the_list_and_pages_show_only_what_the_user_may_see(self):
+        response = self.call(withdrawal_list, self.supervisor)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="VIEW_INVENTORY_WITHDRAWALS", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+        self.assertEqual(self.call(withdrawal_new, self.supervisor).status_code, 403)
+        group = self.stock(4)
+        draft = self.wdraft([self.wline(1, [self.pick(group, 1)])])
+        posted = self.wdraft([self.wline(1, [self.pick(group, 1)])])
+        self.submit(posted)
+        # IAZ-5: without a right the withdrawal is absent, not redacted.
+        for withdrawal_id in (draft, posted):
+            with self.subTest(withdrawal_id=withdrawal_id), self.assertRaises(Http404):
+                self.call(withdrawal_detail, self.supervisor, withdrawal_id=withdrawal_id)
+        self.allow("view_stock", self.shelf)
+        listed = self.call(withdrawal_list, self.supervisor, data={"show": "posted"})
+        self.assertContains(listed, f"/inventory/withdrawals/{posted}/")
+        self.assertEqual(
+            self.call(withdrawal_detail, self.supervisor, withdrawal_id=posted).status_code, 200
+        )
+        # A draft is seen only by those who may edit it.
+        with self.assertRaises(Http404):
+            self.call(withdrawal_detail, self.supervisor, withdrawal_id=draft)
+        self.allow("withdraw", self.shelf)
+        page = self.call(withdrawal_detail, self.supervisor, withdrawal_id=draft)
+        self.assertEqual(page.status_code, 200)
+
+    def test_a_user_drafts_with_the_suggested_groups_and_posts_from_the_pages(self):
+        group = self.stock(6)
+        self.assertEqual(self.call(withdrawal_new, self.admin).status_code, 200)
+        data = {
+            "destination": "TRAINING",
+            "row_count": "1",
+            "line-0-target": self.item_id,
+            "line-0-quantity": "4",
+            "line-0-location": self.shelf,
+            "action": "save",
+        }
+        created = self.call(withdrawal_new, self.admin, "post", data)
+        self.assertEqual(created.status_code, 302)
+        row = InventoryWithdrawal.objects.get()
+        (line,) = self.lines_of(row.pk)
+        (pick,) = InventoryWithdrawalPick.objects.filter(line=line)
+        self.assertEqual((pick.balance_id, pick.quantity), (group.pk, 4))
+        self.assertFalse(line.physical_override)
+        page = self.call(withdrawal_detail, self.admin, withdrawal_id=str(row.pk))
+        self.assertContains(page, "L1")
+        posted = self.call(
+            withdrawal_detail,
+            self.admin,
+            "post",
+            {"action": "post", "revision": "1"},
+            withdrawal_id=str(row.pk),
+        )
+        self.assertEqual(posted.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual(row.status, "POSTED")
+        self.assertEqual(self.balance(self.shelf), 2)
+        again = self.call(
+            withdrawal_detail,
+            self.admin,
+            "post",
+            {"action": "discard", "revision": "2"},
+            withdrawal_id=str(row.pk),
+        )
+        self.assertEqual(again.status_code, 403)
+
+    def test_an_unknown_action_or_malformed_revision_changes_nothing(self):
+        draft = self.wdraft([])
+        for data in ({"action": "explode"}, {"action": "post", "revision": "x"}):
+            with self.subTest(data=data):
+                response = self.call(
+                    withdrawal_detail, self.admin, "post", data, withdrawal_id=draft
+                )
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).status, "DRAFT")
+
+    def test_destinations_are_managed_from_their_page_with_inventory_settings(self):
+        self.assertEqual(self.call(destination_list, self.supervisor).status_code, 403)
+        created = self.call(
+            destination_list,
+            self.admin,
+            "post",
+            {"action": "create", "name": "Synthetic fair", "sort_order": "2"},
+        )
+        self.assertIn(created.status_code, (200, 302))
+        row = InventoryDestination.objects.get()
+        self.assertEqual((row.name, row.sort_order, row.active), ("Synthetic fair", 2, True))
+        malformed = self.call(
+            destination_list,
+            self.admin,
+            "post",
+            {
+                "action": "update",
+                "destination_id": str(row.pk),
+                "revision": "1",
+                "name": "Synthetic fair",
+                "sort_order": "2",
+                "active": "",
+            },
+        )
+        self.assertEqual(malformed.status_code, 400)
+        row.refresh_from_db()
+        self.assertTrue(row.active)
+        self.assertContains(self.call(destination_list, self.admin), "Synthetic fair")

@@ -42,7 +42,8 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 ## Permissions (MOV-5, IAZ-1, IAZ-2)
 
 - **Drafting, editing, discarding and posting** need *withdraw* and *view stock* at every location the draft names, before and after the change.
-- **Seeing a withdrawal** needs *view stock* at every location it names; otherwise it is absent (404), not denied.
+- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations, and lines and history at other locations are left out. Others find it absent (404), not denied (IAZ-5).
+- **Custom destinations** are managed with *inventory settings* at the agency root.
 
 ## History (AUD-1)
 
@@ -51,7 +52,9 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 
 ## Pages
 
+- **Shell:** the inventory home links to Withdrawals for users with *view stock* or *withdraw* somewhere or at the root, and to Withdrawal destinations for users with *inventory settings* at the root.
 - **`/inventory/withdrawals/`** lists the withdrawals the user may see, with filters for drafts, posted and discarded.
+- **Scanning:** the editor's scan field fills the next empty row from an item, variant, packaging or stock-group label, and sets the location of the first row that has none from a location label.
 - **`/inventory/withdrawals/new/`** and **`/inventory/withdrawals/<id>/`** are the editor and the detail page: destination, lines with their suggested or chosen groups, and save, post and discard as separate forms, each with its own operation id. A posted withdrawal shows per line what was taken, removed and overdrawn, with a link to the overdraw discrepancy.
 - **`/inventory/destinations/`** lists and manages the custom destinations for users with *inventory settings* at the root.
 - **View-as and offboarding:** the pages are readable; every change is a POST, which is refused there.
