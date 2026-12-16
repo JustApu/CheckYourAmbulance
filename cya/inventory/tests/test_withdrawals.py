@@ -218,7 +218,13 @@ class WithdrawalCommandTests(WithdrawalCase):
         transactions = LedgerTransaction.objects.count()
         checklist_rows = self.checklist_row_counts()
 
-        self.submit(draft)
+        context = self.context(self.admin)
+        with test_agency_modules({INVENTORY}):
+            body = withdrawals.post_withdrawal(withdrawal_id=draft, revision=1, **context).body
+            replayed = withdrawals.post_withdrawal(withdrawal_id=draft, revision=1, **context)
+        # The response names no transaction, since none was written, and a replay says the same.
+        self.assertIsNone(body["transaction_id"])
+        self.assertEqual(replayed.body, body)
         row = InventoryWithdrawal.objects.get(pk=draft)
         self.assertEqual(row.status, "POSTED")
         self.assertIsNone(row.posted_transaction_id)

@@ -62,6 +62,7 @@ from cya.inventory.models import (
     InventoryWithdrawalLine,
     InventoryWithdrawalPick,
     LedgerTransaction,
+    StockBalance,
 )
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 from cya.routing.modules import VEHICLE_CHECKS, agency_modules
@@ -592,8 +593,17 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             )
             if reasons:
                 raise CommandRefused(allocation._reason_refusal(reasons))
+        # Under the agency lock no other posting moves these groups, so whether anything will be
+        # removed is known now, and the command's response names a transaction only when one is
+        # written (MOV-6).
+        held = dict(
+            StockBalance.objects.select_for_update()
+            .filter(organization_id=org_id, pk__in=[pick.balance_id for _line, pick in picks])
+            .values_list("pk", "quantity")
+        )
+        removes = any(min(pick.quantity, held.get(pick.balance_id, 0)) > 0 for _line, pick in picks)
         post = None
-        if picks:
+        if removes:
             post = ledger.prepare_posting(
                 actor,
                 org_id,
@@ -622,8 +632,9 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             removed = [0] * len(picks)
             if post is not None:
                 created, removed = post(receipt, current)
-                if created:
-                    transaction = LedgerTransaction.objects.get(pk=transaction_id)
+                if not created:
+                    raise RuntimeError("withdrawal stock moved under the agency lock")
+                transaction = LedgerTransaction.objects.get(pk=transaction_id)
             for (_line, pick), quantity in zip(picks, removed, strict=True):
                 pick.removed = quantity
                 pick.save(update_fields=["removed"])
@@ -659,7 +670,7 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             apply,
             audit,
             prior,
-            {"transaction_id": transaction_id if picks else None},
+            {"transaction_id": transaction_id if removes else None},
         )
 
     return _run(
