@@ -11,7 +11,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
-from cya.inventory import disposition_reasons, dispositions, suppliers
+from cya.inventory import disposition_reasons, dispositions, ledger, suppliers
 from cya.inventory.disposition_views import (
     disposition_detail,
     disposition_list,
@@ -533,6 +533,34 @@ class DispositionPermissionTests(DispositionCase):
                             else receipt.recorded_at - datetime.timedelta(seconds=1)
                         ),
                     )
+
+    def test_access_is_checked_before_reason_and_supplier_lookup(self):
+        self.stock(1)
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                dispositions.create_disposition,
+                self.supervisor,
+                header={
+                    "reason_id": str(uuid4()),
+                    "supplier_id": str(uuid4()),
+                    "notes": "",
+                },
+                lines=[self.dline(1, self.suggested(1))],
+            )
+
+    def test_a_documents_picks_are_bounded_by_the_ledger_line_limit(self):
+        picks = [{"balance_id": str(uuid4()), "quantity": 1} for _ in range(ledger.MAX_LINES + 1)]
+        self.assertEqual(
+            self.refusal(
+                dispositions.create_disposition,
+                header={
+                    "reason_id": str(self.reasons["DAMAGED"].pk),
+                    "supplier_id": None,
+                },
+                lines=[self.dline(1, picks[:101]), self.dline(1, picks[101:])],
+            ),
+            "INVALID_PICKS",
+        )
 
     def test_a_post_needs_a_line(self):
         draft = self.ddraft([])
