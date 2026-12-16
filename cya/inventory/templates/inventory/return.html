@@ -29,7 +29,7 @@
       <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
       <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
-      <td>Lot {{ line.lot|default:"none" }}, expires {% if line.expiry %}{{ line.expiry|date:"Y-m-d" }}{% else %}unknown{% endif %}</td>
+      <td>Lot {{ line.lot|default:"none" }}, expires {% if line.expiry %}{{ line.expiry|stringformat:"s" }}{% else %}unknown{% endif %}</td>
       <td>{% if line.withdrawal_pick_id %}Stock it removed{% elif line.withdrawal_line_id %}Taken beyond the recorded stock{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}
