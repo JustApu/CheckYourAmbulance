@@ -25,6 +25,7 @@ from cya.inventory.models import (
     InventoryWithdrawalLine,
     InventoryWithdrawalPick,
     LedgerTransaction,
+    StockBalance,
 )
 from cya.inventory.return_views import return_detail, return_list, return_new
 from cya.inventory.tests.test_ledger import LATER, NO_POLICIES
@@ -570,6 +571,54 @@ class ReturnPageTests(ReturnCase):
         self.assertEqual((returned.withdrawal_pick_id, returned.base_quantity), (pick.pk, 2))
         with self.assertRaises(Http404):
             self.call(return_new, self.admin, data={"withdrawal": str(uuid4())})
+
+    def test_a_return_shows_and_links_only_the_withdrawal_lines_the_user_may_see(self):
+        # IAZ-5: a line at a location without view stock, with its picks and overdraw, is absent
+        # from the form and cannot be linked; the withdrawal itself is seen through the other line.
+        splint = self.create_item(internal_id="SPL-1", name="Synthetic hidden splint")
+        shelf_group = self.stock(4)
+        self.post(
+            "RECEIPT",
+            [self.line(self.cabinet, 2, item_id=splint, lot="HIDDENLOT")],
+        )
+        hidden_group = StockBalance.objects.get(item_id=splint, location_id=self.cabinet)
+        withdrawal_id = self.wdraft(
+            [
+                self.wline(2, [self.pick(shelf_group, 2)]),
+                self.wline(3, [self.pick(hidden_group, 2)], self.cabinet, item_id=splint),
+            ]
+        )
+        self.submit(withdrawal_id)
+        visible, hidden = self.lines_of(withdrawal_id)
+        visible_pick, hidden_pick = visible.picks.get(), hidden.picks.get()
+        self.assertEqual(hidden.overdrawn, 1)
+        self.allow("view_stock", self.shelf)
+        self.allow("manage_stock", self.shelf)
+
+        page = self.call(return_new, self.supervisor, data={"withdrawal": withdrawal_id})
+        self.assertContains(page, str(visible_pick.pk))
+        for secret in (str(hidden.pk), str(hidden_pick.pk), "HIDDENLOT", "Synthetic cabinet"):
+            with self.subTest(secret=secret):
+                self.assertNotContains(page, secret)
+        # Only the visible line's pick is proposed; the hidden line's overdraw is not.
+        self.assertNotContains(page, "taken beyond the recorded stock")
+
+        header = self.linked(withdrawal_id)
+        for link in ({"pick": None}, {"pick": hidden_pick}):
+            with self.subTest(link=link):
+                self.assertEqual(
+                    self.refusal(
+                        returns.post_return,
+                        self.supervisor,
+                        header=header,
+                        lines=[
+                            self.rline(1, hidden, link["pick"], item_id=splint, lot="HIDDENLOT")
+                        ],
+                    ),
+                    "WITHDRAWAL_LINE_NOT_FOUND",
+                )
+        self.give_back([self.rline(1, visible, visible_pick)], header, actor=self.supervisor)
+        self.assertEqual(InventoryReturnLine.objects.get().withdrawal_line_id, visible.pk)
 
     def test_an_unknown_action_changes_nothing(self):
         data = {

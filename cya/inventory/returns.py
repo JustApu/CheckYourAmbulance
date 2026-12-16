@@ -206,7 +206,8 @@ def _require(actor, access, lines):
 
 
 def _withdrawal(org_id, access, withdrawal_id):
-    """The linked withdrawal with its lines and picks, if the user may see it (IAZ-5)."""
+    """The linked withdrawal, if the user may see it, with the lines (and their picks) the user
+    may see (IAZ-5)."""
     row = InventoryWithdrawal.objects.filter(organization_id=org_id, pk=withdrawal_id).first()
     if row is None:
         raise CommandRefused("WITHDRAWAL_NOT_FOUND")
@@ -217,7 +218,9 @@ def _withdrawal(org_id, access, withdrawal_id):
         raise CommandRefused("WITHDRAWAL_NOT_FOUND")
     if row.status != "POSTED":
         raise CommandRefused("WITHDRAWAL_NOT_POSTED")
-    return row, {str(line.pk): line for line in lines}
+    # IAZ-5: a line, and so its picks, at a location where the user may not view stock is
+    # absent, as on the withdrawal page; naming one is WITHDRAWAL_LINE_NOT_FOUND.
+    return row, {str(line.pk): line for line in lines if access.may("view_stock", line.location_id)}
 
 
 def _base_quantities(org_id, lines):

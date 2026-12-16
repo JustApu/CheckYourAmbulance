@@ -32,6 +32,7 @@ from cya.inventory.withdrawal_views import (
     _choices,
     _count,
     _destination_text,
+    _shown_lines,
     _whole,
 )
 from cya.routing.modules import INVENTORY, require_module
@@ -171,7 +172,8 @@ def return_list(request):
 
 
 def _linked(user, access, withdrawal_id):
-    """A posted withdrawal the user may see, with its lines; otherwise None (IAZ-5)."""
+    """A posted withdrawal the user may see, with the lines they may see; otherwise None
+    (IAZ-5)."""
     try:
         withdrawal_id = canonical_id(withdrawal_id)
     except (TypeError, ValueError):
@@ -191,7 +193,9 @@ def _linked(user, access, withdrawal_id):
     )
     if not withdrawals.may_view(access, row.status, {str(line.location_id) for line in lines}):
         return None, []
-    return row, lines
+    # IAZ-5: only the lines the user may see, as the withdrawal page shows them; a line at a
+    # location without view stock, its picks and its overdraw are absent, not redacted.
+    return row, _shown_lines(access, row, lines)
 
 
 def _choices_for(user, access, withdrawal):
