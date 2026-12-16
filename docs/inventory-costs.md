@@ -90,3 +90,4 @@ A catalog item's supplier link may carry **quoted prices**: a price per base uni
 
 - **Cost columns** in reports and exports (IRP-3) come with those features, which must apply the same financial view rule (CST-3).
 - **Receiving** (MOV-1, #587) enters costs on draft receipt lines and records their layers when the receipt is posted, through the same posting core (`prepare_posting`); see [inventory-receiving.md](inventory-receiving.md).
+- **Withdrawals** (MOV-6, #590) post through the same core in floor-at-zero mode and record any overdraw as a discrepancy; see [inventory-withdrawals.md](inventory-withdrawals.md).
