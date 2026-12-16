@@ -361,19 +361,21 @@ class DispositionCommandTests(DispositionCase):
             header={"reason_id": reason_id, "supplier_id": None, "notes": ""},
             lines=[self.dline(1, self.suggested(1))],
         )
-        disposition_reasons.set_disposition_reason_active(
-            reason_id=reason_id,
-            revision=InventoryDispositionReason.objects.get(pk=reason_id).revision,
-            active=False,
-            **self.context(self.admin),
-        )
+        with test_agency_modules({INVENTORY}):
+            disposition_reasons.set_disposition_reason_active(
+                reason_id=reason_id,
+                revision=InventoryDispositionReason.objects.get(pk=reason_id).revision,
+                active=False,
+                **self.context(self.admin),
+            )
         self.submit(draft)
         self.assertEqual(InventoryDisposition.objects.get(pk=draft).status, "POSTED")
 
     def add_reason(self, name):
-        return disposition_reasons.create_disposition_reason(
-            values={"name": name, "sort_order": ""}, **self.context(self.admin)
-        ).body["reason_id"]
+        with test_agency_modules({INVENTORY}):
+            return disposition_reasons.create_disposition_reason(
+                values={"name": name, "sort_order": ""}, **self.context(self.admin)
+            ).body["reason_id"]
 
 
 class DispositionPermissionTests(DispositionCase):

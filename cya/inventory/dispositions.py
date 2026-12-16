@@ -437,9 +437,9 @@ def update_disposition(*, disposition_id, revision, header, lines, **context):
 
     def build(actor):
         expected = _revision(revision)
-        values = _header(org_id, header)
         cleaned = _lines(lines)
         row, existing = _locked(org_id, disposition_id, expected)
+        values = _header(org_id, header, row)
         _require_drafting(actor, Access(actor.user), cleaned, existing)
         _select(actor.user, org_id, cleaned)
         prior = snapshot(row, existing)

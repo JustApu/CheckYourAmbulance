@@ -190,11 +190,10 @@ def _reason_event_matches(alias, event_type, prefix):
         return (
             f"IFNULL(json_length({prefix}.snapshot) = 5, FALSE)"
             f" AND IFNULL(json_type(json_extract({prefix}.snapshot,'$.name'))='STRING', FALSE)"
-            f" AND {_snapshot_text(prefix + '.snapshot', '$.name', name)}"
             f" AND IFNULL(IF({seed} IS NULL, json_type(json_extract({prefix}.snapshot,'$.seed_key'))='NULL',"
             f" json_type(json_extract({prefix}.snapshot,'$.seed_key'))='STRING'"
             f" AND BINARY json_unquote(json_extract({prefix}.snapshot,'$.seed_key')) = BINARY {seed}), FALSE)"
-            f" AND {_snapshot_integer(prefix + '.snapshot', '$.sort_order', sort)}"
+            f" AND IFNULL(json_type(json_extract({prefix}.snapshot,'$.sort_order'))='INTEGER', FALSE)"
             f" AND {_snapshot_boolean(prefix + '.snapshot', '$.active', active)}"
             f" AND {_snapshot_integer(prefix + '.snapshot', '$.revision', f'{revision} + 1')}"
         )
@@ -227,7 +226,7 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'disposition reason event attrib
 END IF;
 IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1
  FROM inventory_disposition_reason_event e WHERE e.reason_id=NEW.reason_id)
- OR (NEW.event_type = 'CREATED' AND NEW.sequence <> 1)
+ OR (NEW.sequence = 1) <> (NEW.event_type = 'CREATED')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'disposition reason event sequence mismatch';
 END IF;
 SELECT r.revision INTO live_revision FROM inventory_disposition_reason r
