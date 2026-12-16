@@ -223,6 +223,24 @@ END IF;
 END"""
 )
 
+
+def _in_flight(organization, key, target, event_table, commands, message):
+    """SQL refusing a write unless a command of ``commands`` naming ``target`` in its response is
+    running now: its receipt is appended before its rows change and its event is written last, so
+    a receipt without its event is the current command's (a refused command rolls back both, and
+    every committed command has its event). A raw write outside a command finds none."""
+    types = ",".join(f"'{command}'" for command in commands)
+    return (
+        f"IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.organization_id={organization}\n"
+        f" AND r.command_type IN ({types})\n"
+        f" AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.{key}'))={target}\n"
+        f" AND NOT EXISTS (SELECT 1 FROM {event_table} e WHERE e.command_id=r.id))\n"
+        f"THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '{message}'; END IF;\n"
+    )
+
+
+_LINE_WITHDRAWAL = "(SELECT x.withdrawal_id FROM inventory_withdrawal_line x WHERE x.id={line})"
+
 # Lines, picks and their posting results change only while their withdrawal is a draft.
 _DRAFT_OF_LINE = (
     "SELECT 1 FROM inventory_withdrawal w JOIN inventory_withdrawal_line x"
@@ -263,12 +281,30 @@ SQL = [
     f"(cast(`id` as char charset binary) {UUID})",
     r"""CREATE TRIGGER `cya_inv_destination_bi` BEFORE INSERT ON `inventory_destination`
 FOR EACH ROW BEGIN
-IF NEW.revision <> 1 OR NOT NEW.active
+"""
+    + _in_flight(
+        "NEW.organization_id",
+        "destination_id",
+        "NEW.id",
+        "inventory_destination_event",
+        ("INVENTORY_DESTINATION_CREATE",),
+        "a destination is written by its command",
+    )
+    + r"""IF NEW.revision <> 1 OR NOT NEW.active
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a destination starts active'; END IF;
 END""",
     r"""CREATE TRIGGER `cya_inv_destination_bu` BEFORE UPDATE ON `inventory_destination`
 FOR EACH ROW BEGIN
-IF NOT (NEW.organization_id <=> OLD.organization_id) OR NEW.revision <> OLD.revision + 1
+"""
+    + _in_flight(
+        "NEW.organization_id",
+        "destination_id",
+        "NEW.id",
+        "inventory_destination_event",
+        ("INVENTORY_DESTINATION_UPDATE",),
+        "a destination changes only by its command",
+    )
+    + r"""IF NOT (NEW.organization_id <=> OLD.organization_id) OR NEW.revision <> OLD.revision + 1
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'destination revision mismatch'; END IF;
 END""",
     (
@@ -372,7 +408,20 @@ END""",
     # quantity from that group; when it names none, no pick removed anything (MOV-6).
     r"""CREATE TRIGGER `cya_inv_withdrawal_bu` BEFORE UPDATE ON `inventory_withdrawal`
 FOR EACH ROW BEGIN
-IF OLD.status <> 'DRAFT'
+"""
+    + _in_flight(
+        "NEW.organization_id",
+        "withdrawal_id",
+        "NEW.id",
+        "inventory_withdrawal_event",
+        (
+            "INVENTORY_WITHDRAWAL_UPDATE",
+            "INVENTORY_WITHDRAWAL_DISCARD",
+            "INVENTORY_WITHDRAWAL_POST",
+        ),
+        "a withdrawal changes only by its command",
+    )
+    + r"""IF OLD.status <> 'DRAFT'
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a posted or discarded withdrawal never changes';
 END IF;
 IF NOT (NEW.organization_id <=> OLD.organization_id)
@@ -419,7 +468,16 @@ END""",
     # records once what its picks removed and the overdraw, with the OVERDRAW discrepancy for it.
     r"""CREATE TRIGGER `cya_inv_withdrawal_line_bi` BEFORE INSERT ON `inventory_withdrawal_line`
 FOR EACH ROW BEGIN
-IF NOT EXISTS (SELECT 1 FROM inventory_withdrawal w WHERE w.id=NEW.withdrawal_id
+"""
+    + _in_flight(
+        "NEW.organization_id",
+        "withdrawal_id",
+        "NEW.withdrawal_id",
+        "inventory_withdrawal_event",
+        ("INVENTORY_WITHDRAWAL_CREATE", "INVENTORY_WITHDRAWAL_UPDATE"),
+        "withdrawal lines change only by their command",
+    )
+    + r"""IF NOT EXISTS (SELECT 1 FROM inventory_withdrawal w WHERE w.id=NEW.withdrawal_id
  AND w.organization_id=NEW.organization_id AND w.status='DRAFT')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'withdrawal lines change only in a draft';
 END IF;
@@ -438,7 +496,16 @@ END IF;
 END""",
     r"""CREATE TRIGGER `cya_inv_withdrawal_line_bu` BEFORE UPDATE ON `inventory_withdrawal_line`
 FOR EACH ROW BEGIN
-IF NOT EXISTS ("""
+"""
+    + _in_flight(
+        "OLD.organization_id",
+        "withdrawal_id",
+        "OLD.withdrawal_id",
+        "inventory_withdrawal_event",
+        ("INVENTORY_WITHDRAWAL_POST",),
+        "withdrawal lines change only by their command",
+    )
+    + r"""IF NOT EXISTS ("""
     + _DRAFT_OF_LINE.format(line="OLD.id")
     + r""")
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'withdrawal lines change only in a draft';
@@ -468,7 +535,16 @@ END IF;
 END""",
     r"""CREATE TRIGGER `cya_inv_withdrawal_line_bd` BEFORE DELETE ON `inventory_withdrawal_line`
 FOR EACH ROW BEGIN
-IF NOT EXISTS ("""
+"""
+    + _in_flight(
+        "OLD.organization_id",
+        "withdrawal_id",
+        "OLD.withdrawal_id",
+        "inventory_withdrawal_event",
+        ("INVENTORY_WITHDRAWAL_UPDATE",),
+        "withdrawal lines change only by their command",
+    )
+    + r"""IF NOT EXISTS ("""
     + _DRAFT_OF_LINE.format(line="OLD.id")
     + r""")
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'withdrawal lines change only in a draft';
@@ -477,7 +553,16 @@ END""",
     # A pick names a stock group of its line's item or variant at its line's location (MOV-2).
     r"""CREATE TRIGGER `cya_inv_withdrawal_pick_bi` BEFORE INSERT ON `inventory_withdrawal_pick`
 FOR EACH ROW BEGIN
-IF NOT EXISTS ("""
+"""
+    + _in_flight(
+        "NEW.organization_id",
+        "withdrawal_id",
+        _LINE_WITHDRAWAL.format(line="NEW.line_id"),
+        "inventory_withdrawal_event",
+        ("INVENTORY_WITHDRAWAL_CREATE", "INVENTORY_WITHDRAWAL_UPDATE"),
+        "withdrawal picks change only by their command",
+    )
+    + r"""IF NOT EXISTS ("""
     + _DRAFT_OF_LINE.format(line="NEW.line_id")
     + r""" AND x.removed IS NULL)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'withdrawal picks change only in a draft';
@@ -490,7 +575,16 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a pick is a group of its line';
 END""",
     r"""CREATE TRIGGER `cya_inv_withdrawal_pick_bu` BEFORE UPDATE ON `inventory_withdrawal_pick`
 FOR EACH ROW BEGIN
-IF NOT EXISTS ("""
+"""
+    + _in_flight(
+        "OLD.organization_id",
+        "withdrawal_id",
+        _LINE_WITHDRAWAL.format(line="OLD.line_id"),
+        "inventory_withdrawal_event",
+        ("INVENTORY_WITHDRAWAL_POST",),
+        "withdrawal picks change only by their command",
+    )
+    + r"""IF NOT EXISTS ("""
     + _DRAFT_OF_LINE.format(line="OLD.line_id")
     + r""")
  OR OLD.removed IS NOT NULL OR NEW.removed IS NULL
@@ -502,7 +596,16 @@ END IF;
 END""",
     r"""CREATE TRIGGER `cya_inv_withdrawal_pick_bd` BEFORE DELETE ON `inventory_withdrawal_pick`
 FOR EACH ROW BEGIN
-IF NOT EXISTS ("""
+"""
+    + _in_flight(
+        "OLD.organization_id",
+        "withdrawal_id",
+        _LINE_WITHDRAWAL.format(line="OLD.line_id"),
+        "inventory_withdrawal_event",
+        ("INVENTORY_WITHDRAWAL_UPDATE",),
+        "withdrawal picks change only by their command",
+    )
+    + r"""IF NOT EXISTS ("""
     + _DRAFT_OF_LINE.format(line="OLD.line_id")
     + r""")
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'withdrawal picks change only in a draft';

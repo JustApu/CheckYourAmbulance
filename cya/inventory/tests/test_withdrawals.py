@@ -531,24 +531,54 @@ class WithdrawalDatabaseTests(WithdrawalCase):
             [str(self.stock(1, self.cabinet).pk), line.pk],
         )
 
-    def test_an_overdrawn_line_needs_its_overdraw_discrepancy_and_only_then(self):
-        # MOV-6, DSC-1: inv_withdrawal_line_overdraw; the trigger alone would accept the
-        # results, since the line has no picks and removes nothing.
+    def test_an_overdrawn_line_needs_its_overdraw_discrepancy(self):
+        # MOV-6, DSC-1: inv_withdrawal_line_overdraw. Inside the real posting command (so the
+        # command guards admit the write), a line saved overdrawn without its discrepancy is
+        # refused and the whole posting rolls back.
         draft = self.wdraft([self.wline(3)])
-        (line,) = self.lines_of(draft)
-        self.assertRefused(
-            "UPDATE inventory_withdrawal_line SET removed=0, overdrawn=3 WHERE id=%s", [line.pk]
-        )
+        with (
+            mock.patch(
+                "cya.inventory.withdrawals.discrepancies.open_discrepancy", return_value=None
+            ),
+            self.assertRaises(DatabaseError),
+        ):
+            self.submit(draft)
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).status, "DRAFT")
+        self.assertFalse(InventoryDiscrepancy.objects.exists())
         self.submit(draft)
         (posted,) = self.lines_of(draft)
         self.assertEqual((posted.overdrawn, posted.overdraw_discrepancy.quantity), (3, 3))
-        other = self.wdraft([self.wline(2)])
-        (line,) = self.lines_of(other)
-        self.assertRefused(
-            "UPDATE inventory_withdrawal_line SET removed=2, overdrawn=0, "
-            "overdraw_discrepancy_id=%s WHERE id=%s",
-            [str(posted.overdraw_discrepancy_id), line.pk],
-        )
+
+    def test_rows_change_only_through_their_commands(self):
+        destination_id = self.invoke(withdrawals.create_destination, name="Synthetic fair").body[
+            "destination_id"
+        ]
+        group = self.stock(4)
+        draft = self.wdraft([self.wline(1, [self.pick(group, 1)])])
+        (line,) = self.lines_of(draft)
+        for sql, params in (
+            (
+                "UPDATE inventory_destination SET name='Renamed', active=FALSE, "
+                "revision=revision+1 WHERE id=%s",
+                [destination_id],
+            ),
+            (
+                "UPDATE inventory_withdrawal SET notes='x', revision=revision+1 WHERE id=%s",
+                [draft],
+            ),
+            (
+                "UPDATE inventory_withdrawal SET status='DISCARDED', revision=revision+1 "
+                "WHERE id=%s",
+                [draft],
+            ),
+            ("DELETE FROM inventory_withdrawal_pick WHERE line_id=%s", [line.pk]),
+            ("DELETE FROM inventory_withdrawal_line WHERE id=%s", [line.pk]),
+        ):
+            with self.subTest(sql=sql):
+                self.assertRefused(sql, params)
+        self.assertEqual(InventoryDestination.objects.get(pk=destination_id).name, "Synthetic fair")
+        row = InventoryWithdrawal.objects.get(pk=draft)
+        self.assertEqual((row.status, row.revision, row.notes), ("DRAFT", 1, ""))
 
     def test_a_pick_must_be_a_group_of_its_lines_item_and_location(self):
         self.stock(4)
