@@ -40,6 +40,7 @@ from cya.inventory.tests.test_allocation import AllocationCase
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.shell.views import inventory as inventory_home
 from cya.testing.pages import page_text
 
 # A quantity on hand no count page may show: valid to receive (at most 1,000,000), and six
@@ -164,10 +165,16 @@ class OpeningTests(CountCase):
                 "COUNT_SCOPE_TOO_LARGE",
             )
 
-    def test_opening_needs_manage_stock_at_the_scope_location(self):
+    def test_opening_needs_manage_stock_and_view_stock_at_the_scope_location(self):
         self.stock(5)
         with self.assertRaises(CommandDenied):
             self.open(self.supervisor)
+        # Manage stock alone is not enough: the sheet lists the location's stock groups, which
+        # only view stock shows (CNT-1, IAZ-1).
+        self.allow("manage_stock", self.cabinet)
+        with self.assertRaises(CommandDenied):
+            self.open(self.supervisor, location_id=self.cabinet)
+        self.assertFalse(InventoryCount.objects.exists())
         self.allow("view_stock", self.shelf)
         with self.assertRaises(CommandDenied):
             self.open(self.supervisor)
@@ -348,6 +355,7 @@ class RecordingTests(CountCase):
 
     def test_two_people_count_the_same_session_without_a_revision(self):
         self.allow("manage_stock", self.shelf)
+        self.allow("view_stock", self.shelf)
         first, second = self.groups
         self.record(self.count_id, [{"group_id": str(first.pk), "quantity": 5}])
         self.record(
@@ -535,6 +543,10 @@ class SpotCountTests(CountCase):
         self.assertEqual((line.finding, line.balance_id), ("UNEXPECTED", None))
 
     def test_a_spot_count_needs_manage_stock_and_a_valid_line(self):
+        with self.assertRaises(CommandDenied):
+            self.invoke(counts.spot_count, self.supervisor, line=self.identity(1))
+        # Manage stock without view stock at the location is refused too (CNT-1, IAZ-1).
+        self.allow("manage_stock", self.shelf)
         with self.assertRaises(CommandDenied):
             self.invoke(counts.spot_count, self.supervisor, line=self.identity(1))
         for line, reason in (
@@ -1248,6 +1260,127 @@ class CountPageTests(CountCase):
         self.assertEqual(finished.status_code, 302)
         self.assertEqual(InventoryCount.objects.get(pk=row.pk).status, "FINISHED")
         self.assertEqual(self.balance(self.shelf), 5)
+
+    def home(self, user):
+        request = RequestFactory().get("/inventory/")
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return inventory_home(request)
+
+    def test_a_manager_without_view_stock_gets_no_count_entry_point_and_cannot_open_one(self):
+        # Codex finding on #679: manage stock alone once opened a count its opener could not
+        # see (the detail page needs view stock), so it could never be recorded or finished.
+        # Every count action needs manage stock and view stock at its location (CNT-1, IAZ-1).
+        self.stock(5)
+        self.allow("manage_stock", self.shelf)
+        self.assertNotContains(self.home(self.supervisor), "/inventory/counts/")
+        self.assertEqual(self.call(count_list, self.supervisor).status_code, 403)
+        self.assertEqual(self.call(count_new, self.supervisor).status_code, 403)
+        self.assertEqual(self.call(spot_new, self.supervisor).status_code, 403)
+        opening = {"action": "open", "location_id": self.shelf, "scope": "all"}
+        refused = self.call(count_new, self.supervisor, "post", opening)
+        self.assertEqual(refused.status_code, 403)
+        with self.assertRaises(CommandDenied):
+            self.open(self.supervisor)
+        with self.assertRaises(CommandDenied):
+            self.invoke(counts.spot_count, self.supervisor, line=self.identity(1))
+        self.assertFalse(InventoryCount.objects.exists())
+        # A session someone else opened is neither seen nor worked by the manager.
+        other = self.open()["count_id"]
+        (group,) = self.worklist(other)
+        with self.assertRaises(Http404):
+            self.call(count_detail, self.supervisor, count_id=other)
+        with self.assertRaises(CommandDenied):
+            self.record(other, [{"group_id": str(group.pk), "quantity": 5}], self.supervisor)
+        for command, kwargs in (
+            (counts.finish_count, {}),
+            (counts.cancel_count, {"reason": "Synthetic"}),
+        ):
+            with self.subTest(command=command.__name__), self.assertRaises(CommandDenied):
+                self.invoke(command, self.supervisor, count_id=other, revision=1, **kwargs)
+        self.assertFalse(InventoryCountLine.objects.exists())
+        self.invoke(counts.cancel_count, count_id=other, revision=1, reason="Synthetic")
+        # With view stock as well, the whole session works from the pages.
+        self.allow("view_stock", self.shelf)
+        self.assertContains(self.home(self.supervisor), "/inventory/counts/")
+        self.assertContains(self.call(count_list, self.supervisor), "/inventory/counts/new/")
+        self.assertContains(self.call(count_new, self.supervisor), f'value="{self.shelf}"')
+        created = self.call(count_new, self.supervisor, "post", opening)
+        self.assertEqual(created.status_code, 302)
+        row = InventoryCount.objects.get(opened_by=self.supervisor)
+        self.assertEqual(
+            self.call(count_detail, self.supervisor, count_id=str(row.pk)).status_code, 200
+        )
+        (group,) = self.worklist(row.pk)
+        recorded = self.call(
+            count_detail,
+            self.supervisor,
+            "post",
+            {"action": "record", f"group-{group.pk}-quantity": "5", "extra_count": "0"},
+            count_id=str(row.pk),
+        )
+        self.assertEqual(recorded.status_code, 302)
+        self.assertEqual(
+            [(line.finding, line.counter_id) for line in self.lines_of(row.pk)],
+            [("COUNTED", self.supervisor.pk)],
+        )
+        finished = self.call(
+            count_detail,
+            self.supervisor,
+            "post",
+            {"action": "finish", "revision": "1"},
+            count_id=str(row.pk),
+        )
+        self.assertEqual(finished.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.finished_by_id), ("FINISHED", self.supervisor.pk))
+
+    def test_no_line_is_offered_or_written_where_the_counter_may_not_view_stock(self):
+        # Codex finding on #679: view stock and manage stock at the scope, view stock DENIED at a
+        # child bin where manage stock is still inherited. The bin's stock is hidden (IAZ-5), so
+        # it is not offered for unexpected stock and no line is written there (CNT-1, IAZ-1).
+        from cya.inventory.grants import set_inventory_grant
+
+        hidden_bin = self.invoke(
+            create_location, name="Synthetic locked bin", parent_id=self.shelf
+        ).body["location_id"]
+        self.stock(5)
+        self.allow("manage_stock", self.shelf)
+        self.allow("view_stock", self.shelf)
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=hidden_bin,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+        count_id = self.open()["count_id"]
+        page = self.call(count_detail, self.supervisor, count_id=count_id)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "extra_count")
+        self.assertContains(page, f'<option value="{self.shelf}">', html=False)
+        self.assertNotContains(page, hidden_bin)
+        self.assertNotContains(page, "Synthetic locked bin")
+        with self.assertRaises(CommandDenied):
+            self.record(count_id, [self.identity(2, hidden_bin, lot="FOUND")], self.supervisor)
+        posted = self.call(
+            count_detail,
+            self.supervisor,
+            "post",
+            {
+                "action": "record",
+                "extra_count": "1",
+                "extra-0-target": self.item_id,
+                "extra-0-location": hidden_bin,
+                "extra-0-lot": "FOUND",
+                "extra-0-expiry": LATER,
+                "extra-0-quantity": "2",
+            },
+            count_id=count_id,
+        )
+        self.assertEqual(posted.status_code, 403)
+        self.assertFalse(InventoryCountLine.objects.exists())
 
     def test_an_unknown_action_or_malformed_entry_changes_nothing(self):
         self.stock(5)

@@ -343,8 +343,9 @@ def inventory(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
-        # Counts (#598): with view stock somewhere (receiving covers that) or manage stock.
-        can_count = can_receive
+        # Counts (#598): with view stock somewhere. Counting needs manage stock and view stock
+        # at the same location (CNT-1, IAZ-1), so manage stock alone gives no entry point.
+        can_count = can_view_stock
         from cya.inventory.property import Access as PropertyAccess
 
         can_use_property = PropertyAccess(user).anywhere("property")

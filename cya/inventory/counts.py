@@ -32,9 +32,11 @@ and adjusts.
 command takes, but no balance or stock-group lock, and never writes the ledger or a balance, so
 movements continue while counting. Finishing changes no balance: a finished count awaits review.
 
-**Permissions (IAZ-1, IAZ-5).** Opening, finishing and cancelling need *manage stock* at the
-scope location; recording a line needs *manage stock* at the line's location (and at the location
-of the line it replaces). A count is seen with *view stock* at its scope location, and its
+**Permissions (IAZ-1, IAZ-5).** Opening, finishing and cancelling need *manage stock* and *view
+stock* at the scope location; recording a line, a listed group or unexpected stock, needs both at
+the line's location (and at the location of the line it replaces); a spot count needs both at the
+location counted. View stock is needed as withdrawals need it: the count sheet lists the
+location's stock groups (CNT-1, IAZ-1). A count is seen with *view stock* at its scope location, and its
 worklist rows and lines only where the viewer may view stock. Others find it absent.
 """
 
@@ -105,9 +107,21 @@ def may_view(access, row):
     return access.may("view_stock", row.location_id)
 
 
+def may_count_at(access, location_id):
+    """Count work at a location: manage stock and view stock there (CNT-1, IAZ-1). View stock,
+    as withdrawals need it, because the count sheet lists the location's stock groups."""
+    return access.may("manage_stock", location_id) and access.may("view_stock", location_id)
+
+
+def may_count_anywhere(access):
+    """Manage stock and view stock at the same active location, one or more (CNT-1, IAZ-1)."""
+    return any(may_count_at(access, pk) for pk in access.active)
+
+
 def may_manage(access, row):
-    """Open, finish and cancel: manage stock at the scope location (CNT-1)."""
-    return access.may("manage_stock", row.location_id)
+    """Open, finish and cancel: manage stock and view stock at the scope location (CNT-1,
+    IAZ-1)."""
+    return may_count_at(access, row.location_id)
 
 
 def _self_and_ancestors(organization_id, location_id):
@@ -598,7 +612,8 @@ def _write_line(org_id, row, receipt, current, number, line_id, values):
 
 
 def open_count(*, scope, **context):
-    """Open a count session over ``scope`` and capture its worklist (CNT-1, CNT-2)."""
+    """Open a count session over ``scope`` and capture its worklist (CNT-1, CNT-2). Needs manage
+    stock and view stock at the scope location (IAZ-1)."""
     org_id = context["organization_id"]
     count_id = new_id()
 
@@ -610,7 +625,7 @@ def open_count(*, scope, **context):
         access = Access(actor.user)
         if not access.known(values["location_id"]):
             raise CommandRefused("LOCATION_NOT_FOUND")
-        if not access.may("manage_stock", values["location_id"]):
+        if not may_count_at(access, values["location_id"]):
             raise CommandDenied(actor)
         _location(org_id, values["location_id"])
         if values["item_id"] is not None:
@@ -695,8 +710,10 @@ def _resolve_lines(org_id, access, actor, row, cleaned):
                 raise CommandRefused("CORRECTION_IDENTITY_MISMATCH")
             replaced.add(line["replaces_line_id"])
             locations.add(str(old.location_id))
+    # Every line, a listed group or unexpected stock, and every line it replaces: manage stock
+    # and view stock at its location (CNT-1, IAZ-1).
     for location_id in sorted(locations):
-        if not access.may("manage_stock", location_id):
+        if not may_count_at(access, location_id):
             raise CommandDenied(actor)
     # At most one current line per stock-group identity: a recount replaces the earlier line.
     current = [_row_identity(line) for key, line in existing.items() if key not in replaced] + [
@@ -707,8 +724,9 @@ def _resolve_lines(org_id, access, actor, row, cleaned):
 
 
 def record_lines(*, count_id, lines, **context):
-    """Record one or more lines in an open session (CNT-1). No revision: counters work together,
-    and each save is kept as it is made."""
+    """Record one or more lines in an open session (CNT-1). Needs manage stock and view stock at
+    each line's location (IAZ-1). No revision: counters work together, and each save is kept as
+    it is made."""
     count_id = canonical_id(count_id)
     org_id = context["organization_id"]
     line_ids = [new_id() for _ in range(len(lines))] if isinstance(lines, list | tuple) else []
@@ -819,7 +837,8 @@ def cancel_count(*, count_id, revision, reason, **context):
 def spot_count(*, line, **context):
     """Record one direct observation as a finished spot count (CNT-1): its scope is the
     observed location and item or variant; the line is COUNTED when that stock group exists,
-    otherwise UNEXPECTED. No balance changes (CNT-3)."""
+    otherwise UNEXPECTED. Needs manage stock and view stock at the location (IAZ-1). No balance
+    changes (CNT-3)."""
     org_id = context["organization_id"]
     count_id = new_id()
     line_id = new_id()
@@ -835,7 +854,7 @@ def spot_count(*, line, **context):
         access = Access(actor.user)
         if not access.known(values["location_id"]):
             raise CommandRefused("LOCATION_NOT_FOUND")
-        if not access.may("manage_stock", values["location_id"]):
+        if not may_count_at(access, values["location_id"]):
             raise CommandDenied(actor)
         _location(org_id, values["location_id"])
         _item(org_id, values["item_id"], values["variant_id"])

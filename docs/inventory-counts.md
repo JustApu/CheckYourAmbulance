@@ -60,11 +60,13 @@ Each line keeps its counter and `counted_at` (the server instant of the command 
 
 | Command | What it does | Permission |
 |---|---|---|
-| `INVENTORY_COUNT_OPEN` | Opens a session with its scope and worklist | *manage stock* at the scope location |
-| `INVENTORY_COUNT_RECORD` | Records up to 100 lines (counts, not found, unexpected, corrections) | *manage stock* at each line's location, and at the location of each line it replaces |
-| `INVENTORY_COUNT_FINISH` | Finishes an open session that has a line (`COUNT_HAS_NO_LINES`) | *manage stock* at the scope location |
-| `INVENTORY_COUNT_CANCEL` | Cancels an open session, with a required reason | *manage stock* at the scope location |
-| `INVENTORY_SPOT_COUNT` | Records one spot count, finished at once | *manage stock* at the location counted |
+| `INVENTORY_COUNT_OPEN` | Opens a session with its scope and worklist | *manage stock* and *view stock* at the scope location |
+| `INVENTORY_COUNT_RECORD` | Records up to 100 lines (counts, not found, unexpected, corrections) | *manage stock* and *view stock* at each line's location (unexpected stock included), and at the location of each line it replaces |
+| `INVENTORY_COUNT_FINISH` | Finishes an open session that has a line (`COUNT_HAS_NO_LINES`) | *manage stock* and *view stock* at the scope location |
+| `INVENTORY_COUNT_CANCEL` | Cancels an open session, with a required reason | *manage stock* and *view stock* at the scope location |
+| `INVENTORY_SPOT_COUNT` | Records one spot count, finished at once | *manage stock* and *view stock* at the location counted |
+
+Every count command needs *view stock* as well as *manage stock* at the location it acts on, as withdrawals do: the count sheet lists the location's stock groups, and seeing them is what *view stock* grants (CNT-1, IAZ-1). A user with *manage stock* alone at a location is offered no count there and is refused if they try, rather than opening a count they could not then see.
 
 Finish and cancel take the count's revision (`STALE_REVISION`). Recording takes none, so people counting together do not refuse each other; a correction of a line someone else already replaced is refused (`LINE_ALREADY_REPLACED`). Each command is audited against the `INVENTORY_COUNT` target and writes one `inventory_count_event`.
 
@@ -79,7 +81,7 @@ A count is visible to users with *view stock* at its scope location (IAZ-1); to 
 - **Record a spot count** (`/inventory/counts/spot/`): location, item, lot, expiry and quantity found.
 - **A count** (`/inventory/counts/<id>/`): the facts, and for an open session the **count sheet**: the worklist groups without quantities, each with its recorded count if any, a quantity field and a not-found box; rows for stock not on the sheet; corrections of unexpected lines; finish and cancel. Then the recorded lines and the history.
 
-The Inventory page links to Counts for users with *view stock* or *manage stock* somewhere.
+The Inventory page links to Counts for users with *view stock* somewhere. The buttons to open a session or record a spot count, and the locations offered, need *manage stock* and *view stock* at the same location (or both at the agency root).
 
 ## Locations (STO-2)
 
