@@ -1,5 +1,6 @@
 """Immediate transfers between locations (SPEC 10.8 MOV-2, MOV-3, MOV-7, LED-4, LED-5; issue #591)."""
 
+import datetime
 import importlib
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -13,6 +14,7 @@ from django.test import RequestFactory
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
 from cya.inventory import costs, transfers
 from cya.inventory.commands import retire_location
@@ -573,6 +575,54 @@ class TransferDatabaseTests(TransferCase):
                     created_at=draft.created_at,
                 )
         self.assertEqual(InventoryTransfer.objects.count(), 1)
+
+    def test_a_transfer_names_its_create_commands_actor_and_time(self):
+        # Codex finding on 0065e646: under a running create receipt, the header must still record
+        # that command's actor and recorded time, which never change afterwards.
+        other = self.supervisor
+
+        class RolledBack(Exception):
+            pass
+
+        def insert(transfer_id, created_by, created_at):
+            InventoryTransfer.objects.create(
+                id=transfer_id,
+                organization=self.org,
+                source_location_id=self.shelf,
+                destination_location_id=self.cabinet,
+                created_by=created_by,
+                created_at=created_at,
+            )
+
+        with self.assertRaises(RolledBack), transaction.atomic():
+            transfer_id = new_id()
+            receipt = append_receipt(
+                organization=self.org,
+                operation_id=new_id(),
+                actor_user=self.admin,
+                command_type="INVENTORY_TRANSFER_CREATE",
+                request_digest="0" * 64,
+                response_status=200,
+                response_body={"transfer_id": transfer_id},
+                correlation_id=new_id(),
+            )
+            later = receipt.recorded_at + datetime.timedelta(seconds=1)
+            for created_by, created_at in (
+                (other, receipt.recorded_at),
+                (self.admin, later),
+            ):
+                with (
+                    self.subTest(created_by=created_by.pk, created_at=created_at),
+                    self.assertRaisesMessage(
+                        DatabaseError, "a transfer is created by its command actor at its time"
+                    ),
+                    transaction.atomic(),
+                ):
+                    insert(transfer_id, created_by, created_at)
+            # The command's own actor and time are admitted.
+            insert(transfer_id, self.admin, receipt.recorded_at)
+            raise RolledBack
+        self.assertFalse(InventoryTransfer.objects.exists())
 
     def test_the_route_fixture_records_a_transfer_as_its_command_does(self):
         row = record_transfer(

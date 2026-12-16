@@ -239,19 +239,24 @@ SQL = [
     ),
     # INVM-4, LED-5: a transfer is inserted only by its running create command (the agency's
     # receipt whose response names the row's id and that has no event yet), as a draft that holds
-    # nothing; the command then writes its CREATED event, so no transfer lacks its history.
+    # nothing, created by that command's actor at its recorded time, which never change after;
+    # the command then writes its CREATED event, so no transfer lacks its history.
     r"""CREATE TRIGGER `cya_inv_transfer_bi` BEFORE INSERT ON `inventory_transfer`
 FOR EACH ROW BEGIN
-"""
-    + _in_flight(
-        "NEW.organization_id",
-        "transfer_id",
-        "NEW.id",
-        "inventory_transfer_event",
-        ("INVENTORY_TRANSFER_CREATE",),
-        "a new transfer needs its create command",
-    )
-    + r"""IF NEW.status <> 'DRAFT' OR NEW.revision <> 1 OR NEW.posted_transaction_id IS NOT NULL
+IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
+ AND r.command_type='INVENTORY_TRANSFER_CREATE'
+ AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transfer_id'))=NEW.id
+ AND NOT EXISTS (SELECT 1 FROM inventory_transfer_event e WHERE e.command_id=r.id))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new transfer needs its create command';
+END IF;
+IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
+ AND r.command_type='INVENTORY_TRANSFER_CREATE'
+ AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transfer_id'))=NEW.id
+ AND r.actor_user_id <=> NEW.created_by_id AND r.recorded_at <=> NEW.created_at)
+THEN SIGNAL SQLSTATE '45000'
+ SET MESSAGE_TEXT = 'a transfer is created by its command actor at its time';
+END IF;
+IF NEW.status <> 'DRAFT' OR NEW.revision <> 1 OR NEW.posted_transaction_id IS NOT NULL
  OR NEW.posted_at IS NOT NULL
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a transfer starts as a draft'; END IF;
 END""",
