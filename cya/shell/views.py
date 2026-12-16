@@ -315,12 +315,15 @@ def inventory(request):
             entries=inventory_entries,
         ).allowed
         from cya.inventory.discrepancies import allowed_at_root, viewable_location_ids
+        from cya.inventory.scanning import Viewer
 
         can_view_discrepancies = bool(viewable_location_ids(user)) or allowed_at_root(
             user, "view_stock"
         )
+        can_scan = Viewer(user).may_scan()
     except (DatabaseError, ValueError):
-        can_manage_access = can_use_catalog = can_use_directory = can_view_discrepancies = False
+        can_manage_access = can_use_catalog = can_use_directory = False
+        can_view_discrepancies = can_scan = False
     return render(
         request,
         "shell/inventory.html",
@@ -330,5 +333,6 @@ def inventory(request):
             "can_use_catalog": can_use_catalog,
             "can_use_directory": can_use_directory,
             "can_view_discrepancies": can_view_discrepancies,
+            "can_scan": can_scan,
         },
     )

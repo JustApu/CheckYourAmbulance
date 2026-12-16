@@ -234,6 +234,8 @@ INVENTORY_ROUTES = frozenset(
         "inventory-home",
         "inventory-discrepancies",
         "inventory-discrepancy",
+        "inventory-scan",
+        "inventory-labels",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",

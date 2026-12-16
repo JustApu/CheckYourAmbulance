@@ -114,6 +114,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "ledger_transaction",
                     "ledger_line",
                     "inventory_discrepancy_event",
+                    "scan_label",
                 },
             )
 

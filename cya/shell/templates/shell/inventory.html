@@ -7,6 +7,7 @@
   <p>Inventory tools will appear here as they are added.</p>
   {% if can_view_discrepancies %}<p><a class="button" href="{% url 'inventory-discrepancies' %}">Discrepancies</a></p>{% endif %}
   {% if can_use_catalog %}<p><a class="button" href="{% url 'inventory-catalog' %}">Catalog</a> <a class="button" href="{% url 'inventory-suppliers' %}">Suppliers</a></p>{% endif %}
+  {% if can_scan %}<p><a class="button" href="{% url 'inventory-scan' %}">Scan a code</a> <a class="button" href="{% url 'inventory-labels' %}">Labels</a></p>{% endif %}
   {% if can_use_directory %}<p><a class="button" href="{% url 'inventory-recipients' %}">Recipients</a></p>{% endif %}
   {% if can_manage_inventory_access %}<p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory access</a></p>{% endif %}
 </section>

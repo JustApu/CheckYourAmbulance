@@ -1,0 +1,76 @@
+{% extends "shell/base.html" %}
+{% block head %}<style>
+.scan-label { display: inline-block; padding: 8px; border: 1px dashed currentColor; background: #fff; color: #000; }
+.scan-label svg { display: block; max-width: 100%; height: auto; }
+.scan-label-code { font-family: monospace; font-size: 1.2em; letter-spacing: 0.1em; margin: 4px 0 0; }
+.scan-label-name { margin: 2px 0 0; }
+@media print {
+  body * { visibility: hidden; }
+  .scan-label, .scan-label * { visibility: visible; }
+  .scan-label { position: absolute; left: 0; top: 0; border: 0; }
+}
+</style>{% endblock %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>A label carries a short code that names one item, variant, packaging unit, storage location or stock group. Labels are optional; a code is never reassigned, so a printed label always names the same record.</p>
+{% if kind %}
+<section aria-labelledby="label-heading" class="panel">
+  <h2 id="label-heading">{{ kind_label }} label</h2>
+  {% if label %}
+  <div class="scan-label">
+    {{ barcode }}
+    <p class="scan-label-code">{{ label.code }}</p>
+    {% for name, value in facts %}{% if forloop.counter <= 3 %}<p class="scan-label-name">{{ value }}</p>{% endif %}{% endfor %}
+  </div>
+  <dl>{% for name, value in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+  <p><button type="button" class="button primary" data-print>Print this label</button></p>
+  {% else %}
+  <dl>{% for name, value in describe_target %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    {% if target.item_id %}<input type="hidden" name="item" value="{{ target.item_id }}">{% endif %}
+    {% if target.variant_id %}<input type="hidden" name="variant" value="{{ target.variant_id }}">{% endif %}
+    {% if target.unit_conversion_id %}<input type="hidden" name="unit" value="{{ target.unit_conversion_id }}">{% endif %}
+    {% if target.location_id %}<input type="hidden" name="location" value="{{ target.location_id }}">{% endif %}
+    {% if kind == "STOCK_GROUP" %}<input type="hidden" name="lot" value="{{ extra.lot }}"><input type="hidden" name="expiry" value="{{ extra.expiry|default_if_none:'' }}">{% endif %}
+    <button type="submit" class="button primary">Create the label</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% if storage_locations %}
+<section aria-labelledby="location-label-heading">
+  <h2 id="location-label-heading">Label a storage location</h2>
+  <form method="get">
+    <input type="hidden" name="kind" value="LOCATION">
+    <p><label for="location-label-choice">Location</label><select id="location-label-choice" name="location" required>{% for id, name in storage_locations %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Show its label</button>
+  </form>
+</section>
+{% endif %}
+{% if stock_locations %}
+<section aria-labelledby="stock-label-heading">
+  <h2 id="stock-label-heading">Label a stock group</h2>
+  <p>A stock group is one item or variant at one location, with its lot and expiration date.</p>
+  <form method="get">
+    <input type="hidden" name="kind" value="STOCK_GROUP">
+    <p><label for="stock-label-item">Internal ID of the item or variant</label><input id="stock-label-item" name="internal_id" maxlength="64" required></p>
+    <p><label for="stock-label-location">Location</label><select id="stock-label-location" name="location" required>{% for id, name in stock_locations %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></p>
+    <p><label for="stock-label-lot">Lot (optional)</label><input id="stock-label-lot" name="lot" maxlength="100"></p>
+    <p><label for="stock-label-expiry">Expiration date (optional)</label><input id="stock-label-expiry" name="expiry" type="date"></p>
+    <button type="submit" class="button">Show its label</button>
+  </form>
+</section>
+{% endif %}
+<p>Labels for catalog items, variants and packaging units are on each item's catalog page. <a href="{% url 'inventory-scan' %}">Scan a code</a></p>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>
+(function () {
+  "use strict";
+  var button = document.querySelector("[data-print]");
+  if (button) button.addEventListener("click", function () { window.print(); });
+})();
+</script>{% endblock %}

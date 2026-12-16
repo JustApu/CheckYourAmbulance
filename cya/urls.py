@@ -24,6 +24,7 @@ from cya.inventory import access_views as inventory_access_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import supplier_views as inventory_supplier_views
 from cya.kits import (
     definition_admin_views,
@@ -94,6 +95,8 @@ urlpatterns = [
         inventory_recipient_views.recipient_detail,
         name="inventory-recipient",
     ),
+    path("inventory/scan/", inventory_scan_views.scan, name="inventory-scan"),
+    path("inventory/labels/", inventory_scan_views.labels, name="inventory-labels"),
     path("manifest.webmanifest", brand_views.manifest, name="web-manifest"),
     path("icons/<str:name>", brand_views.icon, name="brand-icon"),
     path("fleet/readiness/", readiness_views.screen, name="fleet-readiness"),
