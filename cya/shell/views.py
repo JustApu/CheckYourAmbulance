@@ -314,8 +314,11 @@ def inventory(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
+        from cya.inventory.scanning import Viewer
+
+        can_scan = Viewer(user).may_scan()
     except (DatabaseError, ValueError):
-        can_manage_access = can_use_catalog = can_use_directory = False
+        can_manage_access = can_use_catalog = can_use_directory = can_scan = False
     return render(
         request,
         "shell/inventory.html",
@@ -324,5 +327,6 @@ def inventory(request):
             "can_manage_inventory_access": can_manage_access,
             "can_use_catalog": can_use_catalog,
             "can_use_directory": can_use_directory,
+            "can_scan": can_scan,
         },
     )
