@@ -23,6 +23,7 @@ from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
+from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
@@ -79,6 +80,23 @@ urlpatterns = [
         "inventory/receipts/<str:receipt_id>/",
         inventory_receiving_views.receipt_detail,
         name="inventory-receipt",
+    ),
+    path("inventory/counts/", inventory_count_views.count_list, name="inventory-counts"),
+    path(
+        "inventory/counts/new/",
+        inventory_count_views.count_new,
+        name="inventory-count-new",
+    ),
+    # Before the count route, which would otherwise take ``spot`` as a count id.
+    path(
+        "inventory/counts/spot/",
+        inventory_count_views.spot_new,
+        name="inventory-count-spot",
+    ),
+    path(
+        "inventory/counts/<str:count_id>/",
+        inventory_count_views.count_detail,
+        name="inventory-count",
     ),
     path(
         "inventory/withdrawals/",

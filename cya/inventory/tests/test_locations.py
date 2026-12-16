@@ -251,6 +251,31 @@ class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
         with self.assertRaises(CommandRefused):
             self.invoke(retire_location, location_id=parent, **self.context(self.admin))
 
+    def test_a_location_within_an_open_count_scope_is_not_retired(self):
+        # Issue #598 (STO-2, CNT-1): an empty location beneath an open count session's scope
+        # location keeps its state until the session finishes or is cancelled.
+        from cya.inventory import counts
+        from cya.testing.counts import record_session
+
+        station = self.create("Station").body["location_id"]
+        cabinet = self.create("Cabinet", station).body["location_id"]
+        session = record_session(
+            organization=self.org,
+            user=self.admin,
+            location=StorageLocation.objects.get(pk=station),
+        )
+        with self.assertRaises(CommandRefused) as raised:
+            self.invoke(retire_location, location_id=cabinet, **self.context(self.admin))
+        self.assertEqual(raised.exception.reason_code, "LOCATION_HAS_OPEN_COUNT")
+        self.invoke(
+            counts.cancel_count,
+            count_id=str(session.pk),
+            revision=1,
+            reason="Synthetic",
+            **self.context(self.admin),
+        )
+        self.invoke(retire_location, location_id=cabinet, **self.context(self.admin))
+
     def test_location_events_are_append_only_in_the_database(self):
         location = self.create("Station").body["location_id"]
         event = StorageLocationEvent.objects.get(location_id=location)

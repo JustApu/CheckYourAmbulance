@@ -1,0 +1,28 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-counts' %}">All counts</a></p>
+<form method="post" aria-label="Record a spot count">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="record">
+  <section class="panel" aria-labelledby="spot-what">
+    <h2 id="spot-what">What you counted</h2>
+    <p class="hint">A spot count records one observation of one stock group and is finished at once. It changes no balance; a difference is reviewed separately.</p>
+    <p><label for="spot-location">Location</label>
+    <select id="spot-location" name="location_id"><option value="">Choose a location</option>{% for value, label in locations %}<option value="{{ value }}"{% if form.location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="spot-target">Item</label>
+    <select id="spot-target" name="target"><option value="">Choose an item</option>{% for value, label in targets %}<option value="{{ value }}"{% if form.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="spot-lot">Lot (optional)</label>
+    <input id="spot-lot" name="lot" maxlength="100" value="{{ form.lot|default:'' }}"></p>
+    <p><label for="spot-expiry">Expiration date (optional)</label>
+    <input id="spot-expiry" name="expiry" type="date" value="{{ form.expiry|default:'' }}"></p>
+    <p><label for="spot-quantity">Quantity counted, in the base unit</label>
+    <input id="spot-quantity" name="quantity" inputmode="numeric" size="8" value="{{ form.quantity|default:'' }}" aria-describedby="spot-quantity-hint"></p>
+    <p id="spot-quantity-hint" class="hint">A whole number, 0 or more.</p>
+    <p><label for="spot-note">Note (optional)</label>
+    <textarea id="spot-note" name="note" maxlength="2000">{{ form.note|default:'' }}</textarea></p>
+  </section>
+  <p><button type="submit" class="button">Record the spot count</button></p>
+</form>
+{% endif %}
+{% endblock %}

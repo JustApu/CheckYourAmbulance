@@ -22,6 +22,10 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-withdrawal-new",
         "inventory-withdrawal",
         "inventory-destinations",
+        "inventory-counts",
+        "inventory-count-new",
+        "inventory-count-spot",
+        "inventory-count",
         "inventory-discrepancies",
         "inventory-discrepancy",
         "inventory-scan",
@@ -274,6 +278,14 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-withdrawal-new",
         "inventory-withdrawal",
         "inventory-destinations",
+        # Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598): the list and a count show only what
+        # the target user may view stock at, and the count forms only to a target who may manage
+        # stock somewhere. Opening, recording, finishing and cancelling are POSTs, refused under
+        # view-as by the middleware.
+        "inventory-counts",
+        "inventory-count-new",
+        "inventory-count-spot",
+        "inventory-count",
         # Discrepancies (SPEC 10.10 DSC-1, issue #589): readable where the target user may view
         # stock; their changes are POSTs, refused under view-as by the middleware.
         "inventory-discrepancies",
@@ -415,6 +427,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-withdrawal-new",
         "inventory-withdrawal",
         "inventory-destinations",
+        "inventory-counts",
+        "inventory-count-new",
+        "inventory-count-spot",
+        "inventory-count",
         "inventory-discrepancies",
         "inventory-discrepancy",
         "inventory-scan",
