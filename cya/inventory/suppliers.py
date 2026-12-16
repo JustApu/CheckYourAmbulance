@@ -4,7 +4,10 @@ Suppliers are shared records (INVM-2): managing them needs the agency-wide ``cat
 the agency root (IAZ-2), from any page, the receiving page included: manage stock alone never
 adds one (CAT-8, owner decision 2026-12-16, issue #670). Suppliers are never deleted: an inactive supplier stays
 readable and every reference to it is kept. Each change appends a SupplierEvent with the
-complete post-change record.
+complete post-change record. Creating inserts the row and then its CREATED event; every other
+change writes its event first and then updates the row, because migration
+``0032_supplier_rules`` lets a row change only to the snapshot of its supplier's latest event, at
+the next revision (issue #675).
 """
 
 import datetime
@@ -216,8 +219,8 @@ def update_supplier(*, supplier_id, revision, values, **context):
                 setattr(row, field, value)
             row.name_key = key
             row.revision += 1
-            row.save(update_fields=[*cleaned, "name_key", "revision"])
             _write_event(receipt, current, row, "UPDATED")
+            row.save(update_fields=[*cleaned, "name_key", "revision"])
 
         return _plan(supplier_id, apply, {"supplier_updated": True})
 
@@ -249,8 +252,8 @@ def set_supplier_active(*, supplier_id, revision, active, **context):
                 raise CommandRefused("NO_CHANGE")
             row.active = active
             row.revision += 1
-            row.save(update_fields=["active", "revision"])
             _write_event(receipt, current, row, "REACTIVATED" if active else "DEACTIVATED")
+            row.save(update_fields=["active", "revision"])
 
         return _plan(supplier_id, apply, {"active": active})
 
