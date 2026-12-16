@@ -439,7 +439,11 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
         for sql, params, message in (
             ("DELETE FROM receipt_type WHERE id=%s", [purchase], "never deleted"),
             ("UPDATE receipt_type SET seed_key=NULL WHERE id=%s", [purchase], "identity is fixed"),
-            ("UPDATE receipt_type SET seed_key='purchase' WHERE id=%s", [purchase], "identity is fixed"),
+            (
+                "UPDATE receipt_type SET seed_key='purchase' WHERE id=%s",
+                [purchase],
+                "identity is fixed",
+            ),
             (
                 "UPDATE receipt_type SET seed_key='OTHER' WHERE id=%s",
                 [purchase],
