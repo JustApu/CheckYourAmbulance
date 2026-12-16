@@ -250,9 +250,11 @@ def _choices(user, lines=()):
     named_locations = {str(line["location_id"]) for line in lines}
     items = [
         item
-        for item in CatalogItem.objects.filter(organization_id=org_id, kind="INVENTORY").order_by(
-            "name", "internal_id"
-        )
+        for item in CatalogItem.objects.filter(
+            organization_id=org_id,
+            kind="INVENTORY",
+            tracking_mode__in=("CONSUMABLE", "RETURNABLE"),
+        ).order_by("name", "internal_id")
         if item.active or str(item.pk) in named_items
     ]
     variants = {}
