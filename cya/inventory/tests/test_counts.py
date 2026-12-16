@@ -535,12 +535,16 @@ class CountDatabaseTests(CountCase):
         ]
         # An item without stock, created before the session opens (none joins it after).
         self.masks = self.create_item(internal_id="MSK-1", name="Synthetic mask")
+        # An item with a variant, created before the session opens (no variant joins it after).
+        self.sized = self.create_item(internal_id="SZD-1", name="Synthetic sized item")
+        self.small = self.add_variant(self.sized, "SZD-1-S", {"Size": "S"})
         self.count_id = self.open()["count_id"]
         self.groups = self.worklist(self.count_id)
         self.record(self.count_id, [{"group_id": str(self.groups[0].pk), "quantity": 5}])
 
     def test_a_correction_for_another_stock_group_is_refused(self):
-        (original,) = self.lines_of(self.count_id)
+        self.record(self.count_id, [self.identity(1, item_id=self.sized, variant_id=self.small)])
+        original, sized = self.lines_of(self.count_id)
         bin_id = self.bin
         masks = self.masks
         later = datetime.date(2031, 1, 31)
@@ -555,44 +559,49 @@ class CountDatabaseTests(CountCase):
                 response_body={"count_id": self.count_id},
                 correlation_id=new_id(),
             )
+            keeps = "a correction keeps the stock group of the line it replaces"
+            # An item has variants or none, and no variant is created while the session is open,
+            # so a correction that adds or drops a variant is not countable stock; that rule runs
+            # before the correction rule and refuses it first.
+            countable = "a count line is countable stock in scope"
             # Each differs from the replaced line in one field; none names a worklist group or
             # an existing stock group, so each is otherwise a valid UNEXPECTED line.
-            for field, changes in (
-                ("item", {"item_id": masks}),
-                ("lot", {"lot": "OTHER"}),
-                ("location", {"location_id": bin_id}),
-                ("expiry", {"expiry": later}),
+            for field, replaced, changes, message in (
+                ("item", original, {"item_id": masks}, keeps),
+                ("lot", original, {"lot": "OTHER"}, keeps),
+                ("location", original, {"location_id": bin_id}, keeps),
+                ("expiry", original, {"expiry": later}, keeps),
+                ("variant added", original, {"variant_id": self.small}, countable),
+                ("variant dropped", sized, {"variant_id": None}, countable),
             ):
                 values = {
-                    "location_id": original.location_id,
-                    "item_id": original.item_id,
-                    "variant_id": original.variant_id,
-                    "lot": original.lot,
-                    "expiry": original.expiry,
+                    "location_id": replaced.location_id,
+                    "item_id": replaced.item_id,
+                    "variant_id": replaced.variant_id,
+                    "lot": replaced.lot,
+                    "expiry": replaced.expiry,
                     **changes,
                 }
                 line = InventoryCountLine(
                     id=new_id(),
                     organization=self.org,
                     count_id=self.count_id,
-                    line_number=2,
+                    line_number=3,
                     command=receipt,
                     counted_quantity=1,
                     finding="UNEXPECTED",
                     counter=self.admin,
                     counted_at=receipt.recorded_at,
-                    replaces=original,
+                    replaces=replaced,
                     **values,
                 )
                 with (
                     self.subTest(field=field),
-                    self.assertRaisesMessage(
-                        DatabaseError, "a correction keeps the stock group of the line it replaces"
-                    ),
+                    self.assertRaisesMessage(DatabaseError, message),
                     transaction.atomic(),
                 ):
                     line.save(force_insert=True)
-        self.assertEqual(len(self.lines_of(self.count_id)), 1)
+        self.assertEqual(len(self.lines_of(self.count_id)), 2)
 
     def test_the_worklist_is_inserted_only_by_its_open_command_and_never_changed(self):
         group = self.groups[0]
