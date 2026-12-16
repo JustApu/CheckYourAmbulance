@@ -717,11 +717,19 @@ class ReadableRouteViewAsTests(ScopeCase):
             kind="SERVICE",
         )
 
-        supplier = Supplier.objects.create(
-            organization=self.org,
-            name="Synthetic view-as supplier",
-            name_key="synthetic view-as supplier",
-        )
+        # The database admits a supplier only from its create command (#675); catalog access and
+        # module availability are not what this test is about, so both checks are skipped.
+        from cya.inventory import suppliers
+
+        with (
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            supplier = Supplier.objects.get(
+                pk=suppliers.create_supplier(
+                    values={"name": "Synthetic view-as supplier"}, **context(admin_id)
+                ).body["supplier_id"]
+            )
 
         recipient = Recipient.objects.create(
             organization=self.org,

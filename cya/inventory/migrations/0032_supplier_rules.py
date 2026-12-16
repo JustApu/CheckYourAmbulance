@@ -1,23 +1,26 @@
 """Bind every supplier change to its command and event at the database (SPEC 10.6 CAT-8, AUD-1;
 issue #675; MariaDB 11.8).
 
+- ``cya_supplier_bi``: a supplier is inserted only by its running SUPPLIER_CREATE command (the
+  agency's receipt whose response names the row's id and that has no event yet), active at
+  revision 1, so its first fields are the CREATED event's snapshot.
 - ``cya_supplier_bu``: a supplier's id and agency never change, and any other change must move the
   revision by one and leave the row equal to the snapshot of the supplier's latest
   ``supplier_event``. The update and set-active commands write the event first, then the row; the
   create command inserts the row (at revision 1) and then its CREATED event.
 - ``cya_supplier_evt_bi`` also requires the command's response ``supplier_id`` to name the event's
-  supplier, a CREATED event to be sequence 1, and the snapshot to be exactly the supplier's nine
+  supplier, a supplier's first event, and only it, to be CREATED, and the snapshot to be exactly the supplier's nine
   fields, name_key, active and revision: a CREATED snapshot equals the live row; any other is the
   row at its next revision, keeps what its event type does not change, and follows an event the
   row already took, so snapshot revisions run without gaps.
 
-A supplier inserted without events (only test fixtures do this; the create command always writes
-CREATED) takes event 1 at its first change, at revision 2, as a seeded receipt type does (0027).
+The create command has always written its CREATED event with the row, so every supplier has one
+and no supplier needs a first event of another type.
 
 The event trigger's current text is 0008's (no later migration rewrote it), changed by exact,
-counted replacements; reversing restores that text and drops the update trigger. Reversing loses
-no data and orphans no history (events written under these rules also satisfy 0008's), so no
-reverse guard is needed.
+counted replacements; reversing restores that text and drops the insert and update triggers
+(0031 had neither). Reversing loses no data and orphans no history (rows and events written under
+these rules also satisfy 0008's), so no reverse guard is needed.
 """
 
 import importlib
@@ -63,6 +66,24 @@ def _snapshot_is(doc, row, *, active, revision):
         ]
     )
 
+
+# CAT-8, AUD-1: a supplier is inserted only by its create command, while it runs. The command
+# decides the id before it runs and puts it in its response; run_command appends the receipt, in
+# the same transaction, before the command inserts the row; and the command writes its CREATED
+# event last, so a receipt without its event is the running command's (a refused command rolls
+# back all three). The id is the primary key, so a receipt admits one row. The row starts active
+# at revision 1. name_key is derived by the command (NFC normalization and case folding, which SQL
+# cannot repeat); the CREATED snapshot, bound to the live row, records it.
+INSERT_TRIGGER = r"""CREATE TRIGGER `cya_supplier_bi` BEFORE INSERT ON `supplier`
+FOR EACH ROW BEGIN
+IF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT EXISTS (
+ SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
+ AND r.command_type='SUPPLIER_CREATE'
+ AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.supplier_id'))=NEW.id
+ AND NOT EXISTS (SELECT 1 FROM supplier_event e WHERE e.command_id=r.id))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new supplier needs its create command';
+END IF;
+END"""
 
 _CHANGED = "\n OR ".join(
     f"NOT (BINARY NEW.{field} <=> BINARY OLD.{field})" for field in BOUND_FIELDS
@@ -133,8 +154,8 @@ EVENT_TRIGGER = _rewrite(
         ),
         (
             " WHERE e.supplier_id=NEW.supplier_id)\nTHEN",
-            " WHERE e.supplier_id=NEW.supplier_id)\n OR (NEW.event_type = 'CREATED' AND "
-            "NEW.sequence <> 1)\nTHEN",
+            " WHERE e.supplier_id=NEW.supplier_id)\n OR ((NEW.event_type = 'CREATED') <> "
+            "(NEW.sequence = 1))\nTHEN",
         ),
         (
             "'supplier event sequence mismatch'; END IF;\nEND",
@@ -150,6 +171,7 @@ class Migration(migrations.Migration):
     # Rebased onto the latest inventory migration when the PR before it merges.
     dependencies = [("cya_inventory", "0031_withdrawal_rules")]
     operations = [
+        migrations.RunSQL(INSERT_TRIGGER, reverse_sql=_reverse(INSERT_TRIGGER)),
         migrations.RunSQL(UPDATE_TRIGGER, reverse_sql=_reverse(UPDATE_TRIGGER)),
         migrations.RunSQL(sql=EVENT_TRIGGER_SQL, reverse_sql=EVENT_TRIGGER_REVERSE_SQL),
     ]

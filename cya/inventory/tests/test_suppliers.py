@@ -10,6 +10,7 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization
+from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import suppliers
@@ -20,6 +21,7 @@ from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, Su
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.tests.test_cross_organization_isolation import other_agency
 
 ACME = {
     "name": "Synthetic Medical Supply",
@@ -32,6 +34,33 @@ ACME = {
     "account_number": "ACCT-1",
     "notes": "Synthetic notes",
 }
+
+# The columns of a raw supplier insert: id, agency, name, name_key, active and revision; the
+# optional fields are empty.
+INSERT = (
+    "INSERT INTO supplier (id, organization_id, name, name_key, supplier_type, contact_person,"
+    " email, phone, address, website, account_number, notes, active, revision)"
+    " VALUES (%s, %s, %s, %s, '', '', '', '', '', '', '', '', %s, %s)"
+)
+
+
+def foreign_supplier(name=ACME["name"]):
+    """A supplier another agency added with its own create command (the database refuses a raw
+    insert); catalog access and the selected agency's modules are not what these tests are about,
+    so both checks are skipped. Returns (organization, supplier)."""
+    other, user = other_agency()
+    with (
+        test_agency_modules({INVENTORY}, agency_id=str(other.pk)),
+        mock.patch("cya.routing.modules.available", return_value=True),
+        mock.patch.object(suppliers, "_require_catalog"),
+    ):
+        body = suppliers.create_supplier(
+            values={**ACME, "name": name},
+            organization_id=str(other.pk),
+            actor_id=str(user.pk),
+            **ids(),
+        ).body
+    return other, Supplier.objects.get(pk=body["supplier_id"])
 
 
 class SupplierCommandTests(CatalogCase):
@@ -235,10 +264,7 @@ class SupplierCommandTests(CatalogCase):
         self.assertFalse(Supplier.objects.exists())
 
     def test_another_agencys_supplier_is_not_found_and_names_are_per_agency(self):
-        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
-        foreign = Supplier.objects.create(
-            organization=other, name=ACME["name"], name_key=suppliers.name_key(ACME["name"])
-        )
+        _other, foreign = foreign_supplier()
         self.create()
         self.assertEqual(
             self.refusal(
@@ -371,8 +397,7 @@ class SupplierPageTests(CatalogCase):
         )
 
     def test_another_agencys_supplier_page_is_not_found(self):
-        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
-        foreign = Supplier.objects.create(organization=other, name="Other", name_key="other")
+        _other, foreign = foreign_supplier("Other")
         with self.assertRaises(Http404):
             self.call(
                 supplier_detail,
@@ -884,24 +909,56 @@ class SupplierDatabaseTests(CatalogCase):
                     (row.name, row.name_key, row.revision), (f"{label} supplier", row_key, 1)
                 )
 
-    def test_a_supplier_without_events_takes_event_one_at_its_first_change(self):
-        # Only fixtures insert a supplier without its create command.
-        supplier_id = str(
-            Supplier.objects.create(
-                organization=self.org, name=ACME["name"], name_key=suppliers.name_key(ACME["name"])
-            ).pk
+    def test_a_supplier_is_inserted_only_by_its_running_create_command(self):
+        refused = "a new supplier needs its create command"
+        key = suppliers.name_key(ACME["name"])
+
+        def insert_refused(params):
+            with (
+                self.assertRaisesMessage(DatabaseError, refused),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(INSERT, params)
+
+        # No command: neither the ORM nor raw SQL inserts a supplier.
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            Supplier.objects.create(organization=self.org, name=ACME["name"], name_key=key)
+        insert_refused([str(uuid4()), str(self.org.pk), ACME["name"], key, True, 1])
+
+        # A create command whose row, event and audit (whose guard needs the row) are withheld
+        # leaves its receipt in flight: it admits only its own id, in its agency, active at
+        # revision 1.
+        with mock.patch("cya.core.audit_commands.append_audit"):
+            command = self.withheld("SUPPLIER_CREATE", self.create)
+        supplier_id = command.response_body["supplier_id"]
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        for label, params in (
+            ("another id", [str(uuid4()), str(self.org.pk), ACME["name"], key, True, 1]),
+            ("another agency", [supplier_id, str(other.pk), ACME["name"], key, True, 1]),
+            ("a later revision", [supplier_id, str(self.org.pk), ACME["name"], key, True, 2]),
+            ("inactive", [supplier_id, str(self.org.pk), ACME["name"], key, False, 1]),
+        ):
+            with self.subTest(label):
+                insert_refused(params)
+        self.assertFalse(Supplier.objects.filter(pk=supplier_id).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(INSERT, [supplier_id, str(self.org.pk), ACME["name"], key, True, 1])
+
+        # Its first event is CREATED: an update cannot be the supplier's first event.
+        update = self.withheld(
+            "SUPPLIER_UPDATE", lambda: self.update(supplier_id, phone="555-0199")
         )
-        self.execute_refused(
-            "UPDATE supplier SET phone='555-0199', revision=2 WHERE id=%s",
-            [supplier_id],
-            "needs its event",
+        live = suppliers.snapshot(self.row(supplier_id))
+        changed = {**live, **ACME, "phone": "555-0199", "revision": 2}
+        with self.assertRaisesRegex(DatabaseError, "sequence mismatch"):
+            self.insert_event("UPDATED", 1, supplier_id, update, changed)
+        self.insert_event(
+            "CREATED", 1, supplier_id, command, suppliers.snapshot(self.row(supplier_id))
         )
-        self.update(supplier_id, phone="555-0199")
-        self.set_active(supplier_id, False)
-        row = self.row(supplier_id)
-        events = list(row.events.order_by("sequence"))
+
+        # The command itself still adds a supplier, with its CREATED event.
+        added = self.create(name="Synthetic Second Supply")
         self.assertEqual(
-            [(e.sequence, e.event_type, e.snapshot["revision"]) for e in events],
-            [(1, "UPDATED", 2), (2, "DEACTIVATED", 3)],
+            list(self.row(added).events.values_list("sequence", "event_type")), [(1, "CREATED")]
         )
-        self.assertEqual(suppliers.snapshot(row), events[-1].snapshot)

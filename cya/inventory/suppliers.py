@@ -4,7 +4,8 @@ Suppliers are shared records (INVM-2): managing them needs the agency-wide ``cat
 the agency root (IAZ-2), from any page, the receiving page included: manage stock alone never
 adds one (CAT-8, owner decision 2026-12-16, issue #670). Suppliers are never deleted: an inactive supplier stays
 readable and every reference to it is kept. Each change appends a SupplierEvent with the
-complete post-change record. Creating inserts the row and then its CREATED event; every other
+complete post-change record. Creating inserts the row (the database admits it only while its
+create command runs) and then its CREATED event; every other
 change writes its event first and then updates the row, because migration
 ``0032_supplier_rules`` lets a row change only to the snapshot of its supplier's latest event, at
 the next revision (issue #675).
