@@ -85,7 +85,7 @@ A stock group is **usable** unless it is in one of these states:
 All of this belongs to Inventory (TEN-7). It covers what the ledger's posting rules and the stock view need. These belong to other issues:
 - expiration warnings (EXW, #601);
 - holds and recall (#595);
-- allocation suggestions (#588);
+- allocation suggestions and physical picks (#588, [selection and allocation](inventory-selection.md));
 - counts (#598).
 
 Vehicle checklist items and kit contents still record no lot number (STK-E).
