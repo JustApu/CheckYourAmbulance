@@ -55,7 +55,7 @@
   </form>
   {% endif %}
   {% if explanation %}<div class="panel" role="status"><h3>Decision: {% if explanation.allowed %}Allowed{% else %}Denied{% endif %}</h3>
-    {% if explanation.roles %}<ul>{% for item in explanation.roles %}<li>{{ item.role_label }}: {{ item.effect }} at {{ item.location_label }} (entry {{ item.entry_id }})</li>{% endfor %}</ul>{% else %}<p>No role on the user's account has a grant along this path.</p>{% endif %}
+    {% if explanation.roles %}<ul>{% for item in explanation.roles %}<li>{{ item.role_label }}: {{ item.effect }} at {{ item.location_label }} (entry {{ item.entry_id }}){% if item.reason %}, {{ item.reason }}{% endif %}</li>{% endfor %}</ul>{% else %}<p>No role on the user's account has a grant along this path.</p>{% endif %}
     {% if explanation.allowing_roles %}<p>Access is allowed by: {{ explanation.allowing_roles|join:", " }}.</p>{% endif %}
   </div>{% endif %}
 </section>
