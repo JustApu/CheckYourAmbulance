@@ -198,6 +198,10 @@ CHANGE_MATCH = "\n AND ".join(
         )
         + "))",
         _kept_columns("NEW.", "a."),
+        # An attachment attaches (to a parent it did not have) and a detachment detaches.
+        "(NEW.event_type<>'ATTACHED'"
+        " OR (NEW.parent_id IS NOT NULL AND NOT (NEW.parent_id <=> a.parent_id)))",
+        "(NEW.event_type<>'DETACHED' OR (NEW.parent_id IS NULL AND a.parent_id IS NOT NULL))",
     ]
 )
 # The command that wrote the event was a command on this asset (its receipt names it).

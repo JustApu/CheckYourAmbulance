@@ -553,6 +553,51 @@ class PropertyCommandTests(PropertyCase):
         PropertyAsset.objects.filter(pk=a).update(serial_number="SN-3", revision=F("revision") + 1)
         self.assertEqual(assets.snapshot(self.row(a)), {**following, "serial_number": "SN-3"})
 
+    def test_an_attachment_event_says_which_way_it_went(self):
+        a = self.add()
+        b = self.add(values={"asset_tag": "B-1"})
+        c = self.add(values={"asset_tag": "C-1"})
+        self.change(assets.attach_asset, a, parent_id=b)
+        before = {asset: self.history(asset) for asset in (a, c)}
+
+        def forge(asset_id, event_type, parent_id):
+            latest = (
+                PropertyAssetEvent.objects.filter(asset_id=asset_id).order_by("-sequence").first()
+            )
+            receipt = CommandReceipt.objects.get(
+                pk=self.receipt_for(asset_id, "PROPERTY_ASSET_ATTACH")
+            )
+            fields = {
+                field.attname: getattr(latest, field.attname)
+                for field in PropertyAssetEvent._meta.concrete_fields
+                if field.attname != "id"
+            }
+            fields.update(
+                command_id=receipt.pk,
+                recorded_at=receipt.recorded_at,
+                sequence=latest.sequence + 1,
+                event_type=event_type,
+                parent_id=parent_id,
+                snapshot={**latest.snapshot, "revision": latest.snapshot["revision"] + 1},
+            )
+            PropertyAssetEvent.objects.create(**fields)
+
+        for asset_id, event_type, parent_id in (
+            # Labelled as a detachment, but it attaches (the review's case) or moves the asset.
+            (c, "DETACHED", a),
+            (a, "DETACHED", c),
+            # Labelled as an attachment, but it detaches or changes nothing.
+            (a, "ATTACHED", None),
+            (a, "ATTACHED", b),
+            (c, "ATTACHED", None),
+            # A detachment of an asset that is not attached.
+            (c, "DETACHED", None),
+        ):
+            with self.subTest(asset=asset_id, event_type=event_type, parent=parent_id):
+                with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
+                    forge(asset_id, event_type, parent_id)
+        self.assertEqual({asset: self.history(asset) for asset in (a, c)}, before)
+
     def test_a_direct_write_cannot_change_an_asset_without_its_event(self):
         asset_id = self.add(acquisition_cost="100")
         other = self.add(values={"asset_tag": "B-1"})

@@ -86,7 +86,7 @@ The database repeats the rules that do not depend on grants:
 - the item is individually tracked, the variant belongs to the item, and the barcode is not the exact code of a catalog barcode;
 - the asset tag and barcode are unique, and an attachment never forms a cycle;
 - id, agency, item and variant never change, and the revision rises by one per change;
-- an event records the asset as its command leaves it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), changes only what its kind of change changes, follows the previous event in sequence and an event the asset already took, and is never changed or deleted;
+- an event records the asset as its command leaves it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), changes only what its kind of change changes (an attachment attaches and a detachment detaches), follows the previous event in sequence and an event the asset already took, and is never changed or deleted;
 - an event comes from the matching command on the same asset, and a command writes one event;
 - every change writes its event first, recording the asset as the change leaves it at the next revision, and the asset row may then change only to its latest event. A new asset needs the receipt of its create command. So a direct insert or update without its event is refused;
 - assets are never deleted.
