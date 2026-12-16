@@ -357,6 +357,8 @@ class AuditIntegrityTests(TestCase):
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
             "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
+            "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
+            "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {

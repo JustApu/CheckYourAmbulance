@@ -1135,3 +1135,139 @@ class ScanLabel(models.Model):
 
     def __str__(self):
         return f"ScanLabel {self.code} {self.kind} ({self.pk})"
+
+
+# Multi-item receiving (SPEC 10.8 MOV-1, 10.7 LED-5, issue #587). A receipt is drafted, then
+# posted as one RECEIPT ledger transaction; a draft holds nothing and changes no balance. The
+# header holds the receipt's current state; once posted or discarded, the database refuses any
+# change to it or its lines.
+RECEIPT_STATUSES = ("DRAFT", "POSTED", "DISCARDED")
+RECEIPT_SOURCE_TYPES = ("SUPPLIER", "OTHER")
+RECEIPT_TYPES = ("PURCHASE", "DONATION", "OTHER")  # [P] provisional values
+MAX_RECEIPT_SOURCE_TEXT = 200
+MAX_RECEIPT_REFERENCE = 100
+MAX_RECEIPT_NOTES = 2000
+
+
+class InventoryReceipt(models.Model):
+    """One receipt document (MOV-1): its header and, once posted, its ledger transaction.
+
+    The source is a supplier (``supplier``) or another source named in ``source_text``.
+    ``received_on`` is the document date, informational only: the posting is effective when it
+    is posted (backdating is issue #597). A posted receipt names its transaction and is never
+    changed (a correction is issue #596); a discarded draft is kept. Receipts are never deleted.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    status = models.CharField(max_length=9, default="DRAFT")
+    source_type = models.CharField(max_length=8)
+    supplier = models.ForeignKey(Supplier, null=True, on_delete=models.PROTECT, related_name="+")
+    source_text = models.CharField(max_length=MAX_RECEIPT_SOURCE_TEXT, default="", blank=True)
+    receipt_type = models.CharField(max_length=8)
+    received_on = models.DateField()
+    reference = models.CharField(max_length=MAX_RECEIPT_REFERENCE, default="", blank=True)
+    notes = models.TextField(default="", blank=True)
+    receiver = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "inventory_receipt"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_receipt_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=RECEIPT_STATUSES), name="inv_receipt_status"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(receipt_type__in=RECEIPT_TYPES), name="inv_receipt_type"
+            ),
+            # MOV-1: a supplier, or another source named in text; never both.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(source_type="SUPPLIER", supplier__isnull=False, source_text="")
+                    | models.Q(source_type="OTHER", supplier__isnull=True, source_text__regex=r"\S")
+                ),
+                name="inv_receipt_source",
+            ),
+            # A posted receipt names its transaction and when it was posted; nothing else does.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="POSTED",
+                        posted_transaction__isnull=False,
+                        posted_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(status="POSTED")
+                        & models.Q(posted_transaction__isnull=True, posted_at__isnull=True)
+                    )
+                ),
+                name="inv_receipt_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_receipt_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "created_at"], name="inv_receipt_status_at"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReceipt {self.status} ({self.pk})"
+
+
+class InventoryReceiptLine(models.Model):
+    """One line of a receipt (MOV-1): what is received, where, and its optional cost.
+
+    ``quantity`` is in the entered unit (``unit_conversion``; NULL is the base unit) and
+    ``unit_cost`` is per entered unit, NULL when unknown (CST-1). Lines change only while their
+    receipt is a draft; posting makes them the transaction's ledger lines, in line order.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    receipt = models.ForeignKey(InventoryReceipt, on_delete=models.PROTECT, related_name="lines")
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    # LOT-1: a lot is matched exactly (L1 and l1 are different lots), as the ledger does.
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+
+    class Meta:
+        db_table = "inventory_receipt_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_receipt_line_org_id"),
+            models.UniqueConstraint(
+                fields=["receipt", "line_number"], name="inv_receipt_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_receipt_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_receipt_line_quantity"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_cost__isnull=True) | models.Q(unit_cost__gte=0),
+                name="inv_receipt_line_cost",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReceiptLine #{self.line_number} ({self.pk})"

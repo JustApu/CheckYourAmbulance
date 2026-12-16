@@ -13,7 +13,7 @@ VERSIONED = frozenset(
     """compartment vehicle_system checklist_version checklist_item_def vehicle_override_version vehicle_override_item schedule_rule conditional_rule na_rule shared_satisfaction_rule stocking_deviation deficiency_category deficiency_severity kit_definition_version kit_definition_item checklist_kit_placement vehicle_kit_list_version vehicle_kit_requirement kit_audit_program""".split()
 )
 MUTABLE = frozenset(
-    """organization user user_preference custom_role vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection storage_location catalog_item catalog_variant catalog_barcode supplier catalog_supplier_item unit_conversion recipient stock_balance""".split()
+    """organization user user_preference custom_role vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection storage_location catalog_item catalog_variant catalog_barcode supplier catalog_supplier_item unit_conversion recipient stock_balance inventory_receipt inventory_receipt_line""".split()
 )
 
 # The routing database (SPEC 9.0.0 TEN-2) is classified separately: its tables never appear in an
