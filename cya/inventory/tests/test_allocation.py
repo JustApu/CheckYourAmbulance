@@ -312,7 +312,17 @@ class PermissionAndIsolationTests(AllocationCase):
         super().setUp()
         self.post("RECEIPT", [self.line(self.shelf, 5)])
 
-    def test_view_only_cannot_suggest_and_operation_permission_does_not_need_view(self):
+    def test_withdraw_only_without_view_stock_cannot_see_groups(self):
+        self.allow("withdraw", self.shelf)
+        picks = self.picks(self.suggest(1))
+        with self.assertRaises(CommandRefused) as raised:
+            self.suggest(1, actor=self.supervisor)
+        self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_FOUND")
+        with self.assertRaises(CommandRefused) as raised:
+            self.validate(picks, 1, actor=self.supervisor)
+        self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_FOUND")
+
+    def test_view_only_cannot_use_the_operation_but_both_permissions_work(self):
         with self.assertRaises(CommandRefused) as raised:
             self.suggest(1, actor=self.supervisor)
         self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_FOUND")
@@ -324,6 +334,7 @@ class PermissionAndIsolationTests(AllocationCase):
 
     def test_transfer_needs_manage_stock_at_both_endpoints(self):
         self.allow("manage_stock", self.shelf)
+        self.allow("view_stock", self.shelf)
         self.allow("view_stock", self.cabinet)
         with self.assertRaises(CommandDenied):
             self.suggest(

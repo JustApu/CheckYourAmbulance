@@ -22,9 +22,10 @@ quarantine, and may leave quarantine only with non-expired, non-held stock plus 
 ledger rechecks all of this when the caller posts.
 
 Permission is derived from the operation (``withdraw``, ``manage_stock`` or ``adjust``), never
-taken from request input. Every query is scoped to the user's agency; an inaccessible location is
-not found, and a visible location without the operation permission is denied. There is no table,
-migration, command, audit target or route here.
+taken from request input. Both reads also require ``view_stock`` at the source because they return
+balance ids, quantities, lots and expiries (IAZ-1, IAZ-5). Every query is scoped to the user's
+agency; an inaccessible location is not found, and a visible location without the operation
+permission is denied. There is no table, migration, command, audit target or route here.
 """
 
 import datetime
@@ -140,7 +141,7 @@ def _allowed(user, permission, location_id):
         return False
 
 
-def _location(user, location_id, permission):
+def _location(user, location_id, permission, *, require_view=False):
     """An active, postable location the user may operate at (IAZ-1, IAZ-5)."""
     location_id = _identifier(location_id, "LOCATION_NOT_FOUND")
     location = StorageLocation.objects.filter(
@@ -151,6 +152,8 @@ def _location(user, location_id, permission):
     if not _allowed(user, permission, location.pk):
         if _allowed(user, "view_stock", location.pk):
             raise CommandDenied(Actor(user=user))
+        raise CommandRefused("LOCATION_NOT_FOUND")
+    if require_view and not _allowed(user, "view_stock", location.pk):
         raise CommandRefused("LOCATION_NOT_FOUND")
     if location.state != "ACTIVE":
         raise CommandRefused("LOCATION_RETIRED")
@@ -199,7 +202,7 @@ def _prepare(
     permission = OPERATION_PERMISSIONS[operation]
     quantity = _quantity(quantity)
     item, variant = _target(user, item_id, variant_id, operation)
-    source = _location(user, location_id, permission)
+    source = _location(user, location_id, permission, require_view=True)
     destination = None
     if operation == "TRANSFER":
         if destination_location_id is None:

@@ -8,7 +8,7 @@ SPEC 10.8 MOV-2, 10.7 LOT-3/LOT-4 and CST-2; [issue #588](https://github.com/Jus
 
 The caller (#590 withdrawal, #591 transfer, #594 disposition) stores the returned groups and base-unit quantities on its own draft/document lines. At posting it passes the common line fields to `ledger.prepare_posting`, which serializes the posting under the agency and stock-group locks and rechecks permission, usability and balances. The posted `ledger_line` rows are the durable record of the groups and quantities chosen. The caller's audit snapshot records `selection_mode=CONFIRMED|PHYSICAL_OVERRIDE` and the picks; the service computes the mode by comparing the unordered `(balance_id, quantity)` set with a fresh suggestion, so a caller cannot assert it.
 
-All selection queries are tenant-scoped. The operation fixes the required permission (`withdraw`, `manage_stock` or `adjust`); an inaccessible location is not found, and a visible location without the operation permission is denied. Suggestion needs the operation permission, not merely `view_stock`.
+All selection queries are tenant-scoped. The operation fixes the required permission (`withdraw`, `manage_stock` or `adjust`). Because `suggest` and `validate` return balance ids, quantities, lots and expiries, both also require `view_stock` at the source (IAZ-1, IAZ-5). An inaccessible source is not found, and a visible source without the operation permission is denied. A transfer still needs `manage_stock` at both ends; only the source read needs `view_stock` there.
 
 ## Interface
 
@@ -52,7 +52,7 @@ Held stock has no table yet: #595 owns holds and must extend `stock.unusable_rea
 
 Nothing is written, so a refusal leaves no selection, ledger, command or audit rows. Input failures include `INVALID_OPERATION`, `INVALID_QUANTITY`, `INVALID_PICKS`, `INVALID_DESTINATION`, `DESTINATION_REQUIRED`, `TRANSFER_SAME_LOCATION`, `CATALOG_ITEM_NOT_FOUND`, `CATALOG_VARIANT_NOT_FOUND`, `VARIANT_REQUIRED`, `LOCATION_NOT_FOUND`, `LOCATION_RETIRED`, `LOCATION_NOT_POSTABLE`, `STOCK_GROUP_NOT_FOUND`, `DUPLICATE_STOCK_GROUP`, `INSUFFICIENT_STOCK`, `SELECTION_EXCEEDS_REQUEST` and `TOO_MANY_STOCK_GROUPS`.
 
-Unusable physical picks are refused with the ledger's matching reason where one exists: `STOCK_EXPIRED`, `LOCATION_QUARANTINED`, `LOCATION_NOT_POSTABLE`, or `STOCK_HELD` for #595's reason. A user without the operation permission is denied; a user without visibility does not learn that the location exists.
+Unusable physical picks are refused with the ledger's matching reason where one exists: `STOCK_EXPIRED`, `LOCATION_QUARANTINED`, `LOCATION_NOT_POSTABLE`, or `STOCK_HELD` for #595's reason. A user without `view_stock` at the source is treated as not able to see that location; a user with visibility but without the operation permission is denied.
 
 A pick may be at most the group's current quantity and the picks together may not exceed the requested quantity. This is checked when the user chooses. Between selection and posting there is no reservation: a group may shrink or become unusable, in which case the posting is refused rather than silently reallocated. #590 applies MOV-6 overdraw to concurrent depletion; #591 and #594 refuse a short group. The ledger's `INSUFFICIENT_STOCK` and non-negative balance guards prevent two postings from allocating the same stock.
 
