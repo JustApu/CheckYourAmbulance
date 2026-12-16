@@ -423,9 +423,8 @@ class DiscrepancyDatabaseTests(DiscrepancyCase):
                         discrepancy_id=discrepancy_id,
                         command=opened.command,
                         actor_user=opened.actor_user,
-                        status="OPEN",
                         recorded_at=opened.recorded_at,
-                        **changes,
+                        **{"status": "OPEN", **changes},
                     )
         self.assertEqual(
             InventoryDiscrepancyEvent.objects.filter(discrepancy_id=discrepancy_id).count(), 1
