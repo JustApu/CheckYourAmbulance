@@ -19,7 +19,7 @@
     {% if asset.make %}<dt>Make</dt><dd>{{ asset.make }}</dd>{% endif %}
     {% if asset.model_name %}<dt>Model</dt><dd>{{ asset.model_name }}</dd>{% endif %}
     {% if asset.barcode %}<dt>Barcode</dt><dd>{{ asset.barcode }}</dd>{% endif %}
-    {% if asset.acquired_on %}<dt>Acquired on</dt><dd><time datetime="{{ asset.acquired_on.isoformat }}">{{ asset.acquired_on.isoformat }}</time></dd>{% endif %}
+    {% if asset.acquired_on %}<dt>Acquired on</dt><dd><time>{{ asset.acquired_on.isoformat }}</time></dd>{% endif %}
     {% if asset.condition %}<dt>Condition</dt><dd>{{ asset.condition }}</dd>{% endif %}
     {% if show_cost %}<dt>Acquisition cost</dt><dd>{% if asset.acquisition_cost is None %}Unknown{% else %}{{ asset.acquisition_cost|floatformat:4 }}{% endif %}</dd>{% endif %}
   </dl>
