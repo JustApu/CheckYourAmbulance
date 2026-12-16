@@ -315,15 +315,22 @@ def inventory(request):
             entries=inventory_entries,
         ).allowed
         from cya.inventory.cost_views import _financial_locations
+        from cya.inventory.receiving import Access
         from cya.inventory.scanning import Viewer
         from cya.inventory.stock import allowed_at_root, viewable_location_ids
 
         can_view_stock = bool(viewable_location_ids(user)) or allowed_at_root(user, "view_stock")
         can_view_value = bool(_financial_locations(user)) or allowed_at_root(user, "financial_view")
         can_scan = Viewer(user).may_scan()
+        # Receiving (#587): with manage stock or view stock somewhere, or at the agency root.
+        can_receive = (
+            can_view_stock
+            or Access(user).anywhere("manage_stock")
+            or allowed_at_root(user, "manage_stock")
+        )
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
-        can_view_stock = can_view_value = can_scan = False
+        can_view_stock = can_view_value = can_scan = can_receive = False
     return render(
         request,
         "shell/inventory.html",
@@ -334,6 +341,7 @@ def inventory(request):
             "can_use_directory": can_use_directory,
             "can_view_stock": can_view_stock,
             "can_view_value": can_view_value,
+            "can_receive": can_receive,
             "can_scan": can_scan,
         },
     )

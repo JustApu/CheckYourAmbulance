@@ -694,7 +694,13 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
-        from cya.inventory.models import CatalogItem, Recipient, Supplier
+        from cya.inventory.models import (
+            CatalogItem,
+            InventoryReceipt,
+            Recipient,
+            StorageLocation,
+            Supplier,
+        )
 
         catalog_item = CatalogItem.objects.create(
             organization=self.org,
@@ -718,7 +724,22 @@ class ReadableRouteViewAsTests(ScopeCase):
             name_key="synthetic view-as recipient",
         )
 
+        # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
+        # stock at an active location, which a grant at the root covers.
+        StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
+        receipt = InventoryReceipt.objects.create(
+            organization=self.org,
+            source_type="OTHER",
+            source_text="Synthetic view-as donor",
+            receipt_type="DONATION",
+            received_on=timezone.now().date(),
+            receiver_id=crew_id,
+            created_by_id=crew_id,
+            created_at=timezone.now(),
+        )
+
         return {
+            "receipt_id": str(receipt.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),
