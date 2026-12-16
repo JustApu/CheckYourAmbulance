@@ -1,0 +1,32 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Scan a label or a product barcode with a camera or a scanner, or type the code. Scanning is never required: every record can also be found by name.</p>
+<form id="scan-form" method="post" aria-label="Scan a code">
+  {% csrf_token %}
+  <p><label for="scan-code">Code</label>
+  <input id="scan-code" name="code" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus required aria-describedby="scan-code-hint"></p>
+  <p id="scan-code-hint" class="hint">A keyboard-style scanner types the code and presses Enter for you.</p>
+  <p><button type="submit" class="button primary">Look up</button>
+  <button type="button" id="scan-camera" class="button" hidden aria-controls="scan-camera-panel" aria-expanded="false">Use the camera</button></p>
+  <p id="scan-camera-status" role="status"></p>
+  <div id="scan-camera-panel" hidden><video id="scan-video" muted playsinline aria-label="Camera view"></video></div>
+</form>
+{% if code %}
+<section aria-labelledby="scan-result-heading" class="panel" tabindex="-1" id="scan-result">
+  <h2 id="scan-result-heading">{% if result %}{{ kind_label }}{% elif unknown %}Unknown code{% else %}Not read{% endif %}</h2>
+  <p>Code: <code>{{ code }}</code></p>
+  {% if result %}
+  <p>Read from {{ source_label }}.</p>
+  <dl>{% for name, value in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+  {% if result.item and can_use_catalog %}<p><a href="{% url 'inventory-catalog-item' result.item.pk %}">Open {{ result.item.name }} in the catalog</a></p>{% endif %}
+  {% elif unknown %}
+  <p>No record you can see has this code. Nothing was guessed. Find the record by name{% if can_use_catalog %} in the <a href="{% url 'inventory-catalog' %}">catalog</a>{% endif %}, or ask someone with catalog access to add the barcode.</p>
+  {% endif %}
+</section>
+{% endif %}
+<p><a href="{% url 'inventory-labels' %}">Print labels</a></p>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>{% include "inventory/scan.js" %}</script>{% endblock %}

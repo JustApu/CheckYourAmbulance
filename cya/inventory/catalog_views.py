@@ -110,7 +110,14 @@ REFUSALS = {
     ),
     "VARIANT_ATTRIBUTES_EXIST": "Another variant of this item already has those attributes.",
     "INVALID_BARCODE": "Enter a barcode of up to 128 printable characters, without spaces.",
-    "BARCODE_ASSIGNED": "That barcode is already assigned to an active item or variant.",
+    "BARCODE_ASSIGNED": (
+        "That barcode, or the same GTIN written with more or fewer leading zeros, is already "
+        "assigned to an active item or variant."
+    ),
+    "BARCODE_RESERVED": (
+        "That code has the form of a CheckYour label code (CYA and eight letters or digits). "
+        "Use the label instead."
+    ),
     "BARCODE_NOT_FOUND": "That barcode was not found on this item.",
     "STALE_REVISION": "Someone else changed this record. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",

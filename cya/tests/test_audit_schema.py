@@ -111,6 +111,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "catalog_event",
                     "supplier_event",
                     "recipient_event",
+                    "scan_label",
                 },
             )
 
