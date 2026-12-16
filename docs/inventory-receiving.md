@@ -1,12 +1,13 @@
 # Inventory receiving
 
-SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, 10.6 CAT-8, 10.5 IAZ-1, IAZ-2 and IAZ-5; [issue #587](https://github.com/JustApu/CheckYourAmbulance/issues/587).
+SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, 10.6 CAT-8, 10.5 IAZ-1, IAZ-2 and IAZ-5; [issue #587](https://github.com/JustApu/CheckYourAmbulance/issues/587); receipt types [issue #668](https://github.com/JustApu/CheckYourAmbulance/issues/668) (AC-50 item 8).
 
 Code:
 - `cya/inventory/receiving.py`: the receipt commands and who may see a receipt;
+- `cya/inventory/receipt_types.py`, `receipt_type_views.py` and `templates/inventory/receipt_types.html`: the agency's receipt types and their page (#668);
 - `cya/inventory/ledger.py`: `prepare_posting`, the posting core that `post_transaction` and receipt posting share;
 - `cya/inventory/receiving_views.py` and `templates/inventory/receipt*.html`: the pages;
-- the cya_inventory migrations `receipts` (the tables) and `receipt_rules` (the database rules), which follow the discrepancy migrations (#589).
+- the cya_inventory migrations `receipts` (the tables) and `receipt_rules` (the database rules), which follow the discrepancy migrations (#589), then `receipt_types` and `receipt_type_rules` (#668).
 
 ## A receipt (MOV-1)
 
@@ -14,7 +15,7 @@ A receipt has a header and lines.
 
 The **header**:
 - **source:** a supplier (`source_type` `SUPPLIER`, an active supplier of the agency), or another source named in text (`OTHER`, up to 200 characters on one line). Never both.
-- **receipt type [P]:** `PURCHASE`, `DONATION` or `OTHER`. These values are provisional.
+- **receipt type:** one of the agency's receipt types (see Receipt types). A new receipt, or a draft whose type changes, needs an active type of the agency.
 - **received on:** the date on the delivery document, not after the agency's today. It is informational only: the stock counts from when the receipt is posted (see Boundaries).
 - **reference** (optional, up to 100 characters on one line) and **notes** (optional, up to 2,000 characters).
 - **receiver:** an active user of the agency; it defaults to the user who creates the draft.
@@ -27,6 +28,25 @@ Each **line** names:
 - optionally a cost per entered unit (CST-1). Leaving it out records it as **unknown**, which is not zero.
 
 Two lines of one stock group (item or variant, location, lot and expiry) are refused with `DUPLICATE_STOCK_GROUP`: combine them. A receipt has at most 200 lines.
+
+## Receipt types (MOV-1, IAZ-2, AC-50 item 8)
+
+Each agency has its own list of receipt types: a name (up to 100 characters, unique in the agency ignoring case and spacing), a sort order (0 to 1,000,000; the list is ordered by sort order, then name) and an active flag.
+
+- **Seeded.** Every agency starts with Purchase, Donation and Other (sort orders 10, 20, 30). Provisioning and `create_organization` call `receipt_types.ensure_default_receipt_types`, and migration `receipt_types` seeded the agencies that existed before. Each seeded row has a `seed_key` (`PURCHASE`, `DONATION`, `OTHER`) that never changes, so seeding again matches by key, never by name: it neither duplicates a type nor overwrites one the agency renamed or deactivated. Seeding is part of creating the agency and writes no command or history. The database admits a seeded row only as its exact default, and an added type only from its create command.
+- **Managed by catalog management.** Only a user with the *catalog* grant at the agency root adds, renames, reorders, deactivates and reactivates types; *manage stock* alone does not permit it.
+
+  | Command | Audited as | What it does |
+  | --- | --- | --- |
+  | `create_receipt_type` | `RECEIPT_TYPE_CREATE` | adds an active type; without a sort order it goes 10 after the last type |
+  | `update_receipt_type` | `RECEIPT_TYPE_UPDATE` | renames a type or changes its sort order, at its current revision |
+  | `set_receipt_type_active` | `RECEIPT_TYPE_SET_ACTIVE` | deactivates or reactivates a type, at its current revision |
+
+  All three have the audit target `RECEIPT_TYPE`, record the type before (update and active changes) and after, and append one `receipt_type_event` whose snapshot is the type after the change. The database binds each change of a type to that event (see Database rules), so a type cannot change without its command.
+- **Never deleted.** A type is deactivated instead. A posted receipt keeps its type, whatever later happens to the type.
+- **Inactive types on receipts.** A new receipt takes an active type only (`RECEIPT_TYPE_INACTIVE` otherwise). A draft whose type is deactivated later keeps and displays that type, may be saved with it unchanged and may be posted with it. When the draft is edited the user may keep that type or switch to an active one; switching to another inactive type is refused. Once the draft switches away, the deactivated type is no longer its own.
+- **Other agencies.** An unknown id, or a type of another agency, is refused with `INVALID_RECEIPT_TYPE`; the database refuses it too.
+- **Existing receipts.** Migration `receipt_types` pointed every receipt at its agency's seeded row for its old `PURCHASE`, `DONATION` or `OTHER` value. Receipt events written before keep the old value in their snapshot; the history shows it with its old label.
 
 ## Lifecycle (LED-5)
 
@@ -84,8 +104,10 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
 - **The editor** has a header form and five empty line rows, with **Add 5 more rows**. Empty rows are ignored. Save, post and discard are separate forms, each with its own operation id.
 - **Costs** are shown only where the user has *financial view* at the line's location: read-only, or as a field where they also have *financial manage*. Others see no cost and no sign of one (IAZ-2). The forms send a cost only from a cost field, and only when one is entered or a saved one is cleared, so users without *financial manage* never send one.
 - **Actions.** The new-receipt form accepts only `save` and `more`; the receipt page only `save`, `more`, `post`, `discard` and `supplier`. Anything else is refused with 400 and changes nothing.
-- **Shell:** the inventory home links to Receiving for users with *view stock* or *manage stock* somewhere, or at the agency root.
-- **View-as and offboarding:** the three pages are readable; saving, posting and discarding are POSTs, which are refused there.
+- **The receipt type** select lists the agency's active types in list order. On a draft whose type was deactivated since, it also lists that type, labelled "(inactive)". A new receipt starts with the first active type.
+- **`/inventory/receipt-types/`** lists the agency's types, active first, with forms to add, rename and reorder them and to make them inactive or active, and the newest 50 changes, with older pages. It needs the *catalog* grant at the agency root; a refusal is audited as `MANAGE_INVENTORY_RECEIPT_TYPES`. A malformed request is refused with 400 and changes nothing.
+- **Shell:** the inventory home links to Receiving for users with *view stock* or *manage stock* somewhere, or at the agency root, and to Receipt types beside Suppliers for catalog managers.
+- **View-as and offboarding:** the four pages are readable; saving, posting, discarding and receipt-type changes are POSTs, which are refused there.
 
 ## Database rules (`receipt_rules`)
 
@@ -100,7 +122,18 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
 - **`inventory_receipt_event`:** append-only (update and delete refused); one event per command (`command_id` is unique); each event comes from its receipt command, matched to its event type, actor and time (`cya_inv_receipt_evt_bi`); its sequence is the next for the receipt, and 1 exactly for `CREATED`. Its snapshot is bound to the live rows when inserted: thirteen header keys, each equal to the receipt (dates as ISO dates, `posted_at` as a UTC instant with microseconds), and `lines` ordered by line number, as many as the receipt has, each with ten keys equal to that line (the cost compared as a decimal, null for null). So a command writes its event after its receipt and line changes.
 - **`cya_ledger_txn_bi`** accepts a `RECEIPT` transaction from an `INVENTORY_RECEIPT_POST` command only when its id is the `transaction_id` in that command's response, so a posting command attributes exactly one transaction. It still accepts `LEDGER_POST` as before.
 - **Audit:** `INVENTORY_RECEIPT` is added to the audit target check and guard.
-- **Reversing:** `receipt_rules` refuses to reverse (for example `migrate cya_inventory 0020_discrepancy_rules`) while receipts, receipt events, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `receipts` is reversed only with empty tables. Reversing restores the audit target check and guard of `0020_discrepancy_rules` (with `INVENTORY_DISCREPANCY`) and the ledger trigger of `0014_ledger_rules`.
+- **`receipt_type_rules` (#668):**
+  - a `receipt_type` row is inserted only by its create command or as a seeded default (`cya_receipt_type_bi`): a row without `seed_key` needs the `RECEIPT_TYPE_CREATE` command receipt of its agency whose response `receipt_type_id` is the row's id (the command appends its receipt before it inserts the row), and must start active at revision 1 ("a new receipt type needs its create command"); a seeded row must be exactly its key's default (Purchase/purchase/10, Donation/donation/20 or Other/other/30, compared byte for byte), active, at revision 1 ("a seeded receipt type must be its default"), and the unique key allows one per agency. The defaults are the frozen copy in migration `receipt_types`, which a test compares with `DEFAULT_RECEIPT_TYPES`;
+  - `receipt_type` is never deleted, and its id, agency and `seed_key` never change (`cya_receipt_type_bd`, `cya_receipt_type_bu`);
+  - every other change to a `receipt_type` row (name, name_key, sort_order, active or revision) must move the revision by exactly one and leave the row equal to the snapshot (name byte for byte, sort_order, active, revision) of the type's latest event; otherwise `cya_receipt_type_bu` refuses it ("receipt type change needs its event"). So a raw update, or a replay of an earlier event, is refused, and each event allows one change;
+  - `receipt_type_event` is append-only (update and delete refused); one event per command (`command_id` is unique); each event comes from its receipt-type command, matched to its event type, actor and time, and the command's response `receipt_type_id` names the event's type (`cya_receipt_type_evt_bi`); its sequence is the next for the type, and only sequence 1 may be `CREATED`;
+  - the event's snapshot has exactly name (text), sort_order (integer), active (boolean) and revision (integer). A `CREATED` snapshot must equal the live row, inserted just before at revision 1. Any other snapshot must be at the live revision plus one (the row is updated just after); `UPDATED` keeps the live active flag, and `DEACTIVATED`/`REACTIVATED` keep the live name and sort order and flip the live active flag. The type's previous event, if any, must carry the live revision, so an event the row never took blocks the next one and snapshot revisions run without gaps;
+  - so the create command inserts the row and then its event, while the update and set-active commands write the event first and then update the row. Seeded rows are inserted at revision 1 with no event; their first change is event 1, at revision 2;
+  - `inventory_receipt.receipt_type_id` is a type of the receipt's agency (a tenant foreign key);
+  - `cya_inv_receipt_bi` refuses a new receipt without an active type, and `cya_inv_receipt_bu` refuses changing a draft's type to an inactive one, each under a share lock on the type row; posting or keeping a deactivated type is allowed;
+  - `cya_inv_receipt_evt_bi` compares the snapshot's `receipt_type` with `receipt_type_id`;
+  - `RECEIPT_TYPE` is added to the audit target check and guard.
+- **Reversing:** `receipt_type_rules` (0027) refuses to reverse once an agency added a type, a type changed, a `RECEIPT_TYPE` audit target exists, or any append-only history names a receipt type by id: a receipt event snapshot, an audit snapshot or a command response written since 0026. Reversing would orphan those ids, so in practice it is possible only before any receipt is written under 0026. Reversing restores the audit target check and guard of `0025_property_rules`. Reversing `receipt_types` (0026) then maps every receipt back to its type's old value and restores the receipt triggers of `receipt_rules` exactly. `receipt_rules` refuses to reverse (for example `migrate cya_inventory 0020_discrepancy_rules`) while receipts, receipt events, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `receipts` is reversed only with empty tables. Reversing restores the audit target check and guard of `0020_discrepancy_rules` (with `INVENTORY_DISCREPANCY`) and the ledger trigger of `0014_ledger_rules`.
 
 ## Boundaries
 

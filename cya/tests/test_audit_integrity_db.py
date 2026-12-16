@@ -280,6 +280,7 @@ class AuditIntegrityTests(TestCase):
             "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
             "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
             "inventory_receipt_event",  # issue #587: receipt history (SPEC 10.8 MOV-1, AUD-1)
+            "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -361,6 +362,7 @@ class AuditIntegrityTests(TestCase):
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
             "property_asset",  # issue #611: asset record, never deleted (SPEC 10.13 PROP-2, PROP-3)
             "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
+            "receipt_type",  # issue #668: agency receipt types, never deleted (SPEC 10.8 MOV-1)
             "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
             "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
             "inventory_discrepancy",  # issue #589: current discrepancy state (SPEC 10.10 DSC-1)
@@ -519,6 +521,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "scan_label",
                         "property_asset_event",
                         "inventory_receipt_event",
+                        "receipt_type_event",
                     },
                 )
             finally:
@@ -665,6 +668,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "scan_label",
                     "property_asset_event",
                     "inventory_receipt_event",
+                    "receipt_type_event",
                 },
             )
             cursor.execute(

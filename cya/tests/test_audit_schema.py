@@ -120,6 +120,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "scan_label",
                     "property_asset_event",
                     "inventory_receipt_event",
+                    "receipt_type_event",
                 },
             )
 
