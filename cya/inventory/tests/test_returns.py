@@ -463,11 +463,13 @@ class ReturnDatabaseTests(ReturnCase):
         withdrawal_id, line, _pick = self.withdrawn(4, stock=10)
         with self.unchecked(), self.assertRaises(DatabaseError):
             self.give_back([self.rline(1, line)], self.linked(withdrawal_id))
-        group = self.stock(5)
-        draft = self.wdraft([self.wline(5, [self.pick(group, 5)])])
-        self.post("WITHDRAWAL", [self.line(self.shelf, 5)])
+        # A fresh group at the cabinet, emptied before posting, so its pick removes nothing.
+        group = self.stock(5, self.cabinet)
+        draft = self.wdraft([self.wline(5, [self.pick(group, 5)], self.cabinet)])
+        self.post("WITHDRAWAL", [self.line(self.cabinet, 5)])
         self.submit(draft)
         (overdrawn,) = self.lines_of(draft)
+        self.assertEqual((overdrawn.picks.get().removed, overdrawn.overdrawn), (0, 5))
         with self.unchecked(), self.assertRaises(DatabaseError):
             # A pick that removed nothing cannot be returned against.
             self.give_back([self.rline(1, overdrawn, overdrawn.picks.get())], self.linked(draft))

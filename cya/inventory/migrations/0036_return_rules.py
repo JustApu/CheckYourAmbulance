@@ -290,17 +290,17 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a return line links a line of i
 END IF;
 IF NEW.withdrawal_pick_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_withdrawal_pick k
  JOIN stock_balance b ON b.id=k.balance_id
- WHERE k.id=NEW.withdrawal_pick_id AND k.line_id=NEW.withdrawal_line_id AND k.removed > 0
+ WHERE k.id=NEW.withdrawal_pick_id AND k.line_id=NEW.withdrawal_line_id AND COALESCE(k.removed,0) > 0
  AND BINARY b.lot = BINARY NEW.lot AND b.expiry <=> NEW.expiry
  AND NEW.base_quantity + (SELECT COALESCE(SUM(y.base_quantity),0) FROM inventory_return_line y
-  WHERE y.withdrawal_pick_id=NEW.withdrawal_pick_id) <= k.removed)
+  WHERE y.withdrawal_pick_id=NEW.withdrawal_pick_id) <= COALESCE(k.removed,0))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a return of a pick is its stock, at most what it removed';
 END IF;
 IF NEW.withdrawal_line_id IS NOT NULL AND NEW.withdrawal_pick_id IS NULL
  AND NOT EXISTS (SELECT 1 FROM inventory_withdrawal_line x WHERE x.id=NEW.withdrawal_line_id
  AND NEW.base_quantity + (SELECT COALESCE(SUM(y.base_quantity),0) FROM inventory_return_line y
   WHERE y.withdrawal_line_id=NEW.withdrawal_line_id AND y.withdrawal_pick_id IS NULL)
-  <= x.overdrawn)
+  <= COALESCE(x.overdrawn,0))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a return of an overdraw is at most what was overdrawn';
 END IF;
 END""",
