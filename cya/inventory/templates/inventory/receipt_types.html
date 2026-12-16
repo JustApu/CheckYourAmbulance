@@ -1,0 +1,71 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The receipt type was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>The agency's receipt types, offered on receipts in this order. Types are never deleted: an inactive type is not offered on new receipts, and every receipt that names it keeps it.</p>
+<section aria-labelledby="receipt-types-heading">
+  <h2 id="receipt-types-heading">Receipt types</h2>
+  {% if types %}
+  <table>
+    <caption class="visually-hidden">Receipt types</caption>
+    <thead><tr><th scope="col">Name and order</th><th scope="col">Status</th><th scope="col">Active</th></tr></thead>
+    <tbody>
+    {% for type in types %}
+      <tr>
+        <td>
+          <form method="post" aria-label="Change {{ type.name }}">
+            {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="receipt_type_id" value="{{ type.pk }}"><input type="hidden" name="revision" value="{{ type.revision }}">
+            <label for="type-{{ type.pk }}-name">Name</label>
+            <input id="type-{{ type.pk }}-name" name="name" maxlength="100" required value="{{ type.name }}">
+            <label for="type-{{ type.pk }}-order">Order</label>
+            <input id="type-{{ type.pk }}-order" name="sort_order" type="number" min="0" max="1000000" step="1" required value="{{ type.sort_order }}">
+            <button type="submit" class="button">Save</button>
+          </form>
+        </td>
+        <td>{% if type.active %}Active{% else %}Inactive{% endif %}</td>
+        <td>
+          <form method="post">
+            {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_active"><input type="hidden" name="receipt_type_id" value="{{ type.pk }}"><input type="hidden" name="revision" value="{{ type.revision }}">
+            <input type="hidden" name="active" value="{% if type.active %}0{% else %}1{% endif %}">
+            <button type="submit" class="button">{% if type.active %}Make {{ type.name }} inactive{% else %}Make {{ type.name }} active{% endif %}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p role="status">This agency has no receipt types.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="receipt-type-add-heading">
+  <h2 id="receipt-type-add-heading">Add a receipt type</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add">
+    <p><label for="receipt-type-new-name">Name</label>
+    <input id="receipt-type-new-name" name="name" maxlength="100" required value="{{ form.name|default:'' }}"></p>
+    <p><label for="receipt-type-new-order">Order (optional)</label>
+    <input id="receipt-type-new-order" name="sort_order" type="number" min="0" max="1000000" step="1" value="{{ form.sort_order|default:'' }}" aria-describedby="receipt-type-order-hint"></p>
+    <p id="receipt-type-order-hint" class="hint">Lower numbers come first. Leave it empty to add the type at the end of the list.</p>
+    <button type="submit" class="button primary">Add receipt type</button>
+  </form>
+</section>
+<section aria-labelledby="receipt-type-history-heading">
+  <h2 id="receipt-type-history-heading">History</h2>
+  {% if events %}
+  <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the type as it was saved.</p>
+  <ol>
+  {% for event in events %}
+    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}: {{ event.snapshot.name }}, order {{ event.snapshot.sort_order }}, {% if event.snapshot.active %}active{% else %}inactive{% endif %}</li>
+  {% endfor %}
+  </ol>
+  {% if newer_history is not None %}<a href="?history={{ newer_history }}#receipt-type-history-heading">Newer changes</a>{% endif %}
+  {% if older_history is not None %}<a href="?history={{ older_history }}#receipt-type-history-heading">Older changes</a>{% endif %}
+  {% else %}
+  <p>{% if history_offset %}No older changes. <a href="?#receipt-type-history-heading">Newest changes</a>{% else %}No changes yet. The starting types were added with the agency.{% endif %}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

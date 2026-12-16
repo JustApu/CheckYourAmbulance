@@ -26,6 +26,7 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
         "contact",
@@ -238,6 +239,7 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
@@ -379,6 +381,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
         "inventory-stock",
