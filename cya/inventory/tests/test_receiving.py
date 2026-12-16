@@ -542,14 +542,8 @@ class ReceivingPermissionTests(ReceivingCase):
         # Owner decision 2026-12-16: only catalog managers add suppliers (CAT-8).
         self.allow("manage_stock", self.shelf)
         values = {"name": "Synthetic dock supplier"}
-        for location in (None, self.shelf):
-            with self.subTest(location=location), self.assertRaises(CommandDenied):
-                self.invoke(
-                    suppliers.create_supplier,
-                    self.supervisor,
-                    values=values,
-                    receiving_location_id=location,
-                )
+        with self.assertRaises(CommandDenied):
+            self.invoke(suppliers.create_supplier, self.supervisor, values=values)
         self.assertFalse(Supplier.objects.filter(name=values["name"]).exists())
 
 

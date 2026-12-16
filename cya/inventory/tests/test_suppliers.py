@@ -2,7 +2,6 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -193,7 +192,8 @@ class SupplierCommandTests(CatalogCase):
             active=False,
         )
 
-    def test_a_receiver_may_add_a_supplier_only_where_the_agency_allows_it(self):
+    def test_only_catalog_management_adds_a_supplier(self):
+        # CAT-8, owner decision 2026-12-16 (issue #670): manage stock never adds a supplier.
         with test_agency_modules({INVENTORY}):
             dock = create_location(name="Receiving dock", **self.context(self.admin)).body[
                 "location_id"
@@ -205,35 +205,27 @@ class SupplierCommandTests(CatalogCase):
                 effect="ALLOW",
                 **self.context(self.admin),
             )
-        # The agency setting defaults to no: a receiver without catalog access is refused.
         with self.assertRaises(CommandDenied):
             self.create(actor=self.supervisor, name="Dock supplier")
-        with patch.object(suppliers, "receiving_may_add_suppliers", return_value=True):
-            with self.assertRaises(CommandDenied):
-                # Not at a location where they manage stock.
-                self.invoke(
-                    suppliers.create_supplier,
-                    self.crew,
-                    values={**ACME, "name": "Crew supplier"},
-                    receiving_location_id=dock,
-                )
-            supplier_id = self.invoke(
+        # There is no receiving path left to pass a location through.
+        with self.assertRaises(TypeError):
+            self.invoke(
                 suppliers.create_supplier,
                 self.supervisor,
                 values={**ACME, "name": "Dock supplier"},
                 receiving_location_id=dock,
-            ).body["supplier_id"]
-            with self.assertRaises(CommandDenied):
-                # Receiving grants creation only, never directory management.
-                self.invoke(
-                    suppliers.set_supplier_active,
-                    self.supervisor,
-                    supplier_id=supplier_id,
-                    revision=1,
-                    active=False,
-                )
+            )
+        self.assertFalse(Supplier.objects.filter(name="Dock supplier").exists())
+        self.assertFalse(hasattr(suppliers, "receiving_may_add_suppliers"))
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="SUPPLIER_CREATE", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+        # A catalog manager adds one, with no receiving flag recorded.
+        self.create(name="Catalog supplier")
         audit = AuditEvent.objects.get(action="SUPPLIER_CREATE", outcome="SUCCEEDED")
-        self.assertEqual(audit.new_snapshot["values"]["while_receiving"], True)
+        self.assertNotIn("while_receiving", audit.new_snapshot["values"])
 
     def test_supplier_commands_are_refused_without_inventory(self):
         with test_agency_modules(set()):
