@@ -121,7 +121,10 @@ END""",
     ),
     # LED-1: a posting writes its lines, then its transaction. Inserting the transaction seals
     # the lines: it is refused unless exactly line_count lines, numbered from 1, are present, each
-    # in its agency, at its instant and moving stock in the direction its type allows. It comes
+    # in its agency, at its instant and moving stock in the direction its type allows. A transfer
+    # (MOV-7) moves stock and never creates or loses it: each line has its opposite leg, the same
+    # item, variant, lot and expiry with the ends swapped and the opposite quantity, and each
+    # item, variant, lot and expiry sums to zero. It comes
     # from the command that recorded it, by its actor and at its time; stock operations that post
     # through the ledger add their command types here.
     r"""CREATE TRIGGER `cya_ledger_txn_bi` BEFORE INSERT ON `ledger_transaction`
@@ -141,7 +144,14 @@ IF (SELECT COUNT(*) FROM ledger_line l WHERE l.ledger_transaction_id=NEW.id) <> 
    OR (NEW.transaction_type IN ('WITHDRAWAL','DISPOSITION') AND l.base_quantity < 0
     AND l.counterpart_location_id IS NULL)
    OR (NEW.transaction_type = 'TRANSFER' AND l.counterpart_location_id IS NOT NULL
-    AND l.counterpart_location_id <> l.location_id))))
+    AND l.counterpart_location_id <> l.location_id AND EXISTS (SELECT 1 FROM ledger_line m
+     WHERE m.ledger_transaction_id=NEW.id AND m.location_id=l.counterpart_location_id
+     AND m.counterpart_location_id=l.location_id AND m.base_quantity=-l.base_quantity
+     AND m.item_id=l.item_id AND m.variant_id <=> l.variant_id AND m.lot=l.lot
+     AND m.expiry <=> l.expiry)))))
+ OR (NEW.transaction_type = 'TRANSFER' AND EXISTS (SELECT 1 FROM ledger_line l
+  WHERE l.ledger_transaction_id=NEW.id
+  GROUP BY l.item_id, l.variant_id, l.lot, l.expiry HAVING SUM(l.base_quantity) <> 0))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger transaction lines are incomplete or do not fit';
 END IF;
 END""",

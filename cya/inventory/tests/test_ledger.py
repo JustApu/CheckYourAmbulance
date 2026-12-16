@@ -75,16 +75,32 @@ class LedgerCase(UnitCase):
         ).first()
         return None if row is None else row.quantity
 
-    def direct_line(self, transaction_id, line_number, base_quantity, posted):
+    def direct_line(
+        self, transaction_id, line_number, base_quantity, posted, *, at=None, other=None, lot="L1"
+    ):
         """Write a ledger line directly, as a posting does before its transaction."""
+        at = at or self.shelf
+        expiry = datetime.date.fromisoformat(LATER)
+        key = ledger.group_key(
+            item_id=self.item_id, variant_id=None, location_id=at, lot=lot, expiry=expiry
+        )
+        balance = StockBalance.objects.filter(group_key=key).first() or StockBalance.objects.create(
+            organization=self.org,
+            item_id=self.item_id,
+            location_id=at,
+            lot=lot,
+            expiry=expiry,
+            group_key=key,
+        )
         return LedgerLine.objects.create(
             organization=self.org,
             ledger_transaction_id=transaction_id,
             line_number=line_number,
-            balance=StockBalance.objects.get(location_id=self.shelf, lot="L1"),
+            balance=balance,
             item_id=self.item_id,
-            location_id=self.shelf,
-            lot="L1",
+            location_id=at,
+            counterpart_location_id=other,
+            lot=lot,
             expiry=datetime.date.fromisoformat(LATER),
             base_quantity=base_quantity,
             quantity=abs(base_quantity),
@@ -299,6 +315,35 @@ class LedgerCommandTests(LedgerCase):
         with connection.cursor() as cursor:
             cursor.execute("DELETE FROM ledger_line WHERE ledger_transaction_id=%s", [wrong])
         self.assertEqual(self.balance(self.shelf), 10)
+
+    def test_a_transfer_moves_stock_and_never_creates_or_loses_it(self):
+        """MOV-7: each transfer line has its opposite leg, and each group sums to zero."""
+        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        posted = LedgerTransaction.objects.get()
+        shelf, cabinet = self.shelf, self.cabinet
+        for label, legs in (
+            ("unequal legs", [(shelf, cabinet, -5, "L1"), (cabinet, shelf, 3, "L1")]),
+            ("one leg", [(shelf, cabinet, -5, "L1")]),
+            ("another lot", [(shelf, cabinet, -5, "L1"), (cabinet, shelf, 5, "L2")]),
+            ("not swapped", [(shelf, cabinet, -5, "L1"), (cabinet, cabinet, 5, "L1")]),
+            (
+                "two outs, one in",
+                [(shelf, cabinet, -2, "L1"), (shelf, cabinet, -2, "L1"), (cabinet, shelf, 2, "L1")],
+            ),
+        ):
+            transaction_id = str(uuid4())
+            with self.subTest(label), transaction.atomic(), self.assertRaises(DatabaseError):
+                for number, (at, other, quantity, lot) in enumerate(legs, start=1):
+                    self.direct_line(
+                        transaction_id, number, quantity, posted, at=at, other=other, lot=lot
+                    )
+                self.direct_transaction(transaction_id, "TRANSFER", len(legs), posted)
+        transaction_id = str(uuid4())
+        self.direct_line(transaction_id, 1, -4, posted, at=shelf, other=cabinet)
+        self.direct_line(transaction_id, 2, 4, posted, at=cabinet, other=shelf)
+        self.direct_transaction(transaction_id, "TRANSFER", 2, posted)
+        self.assertEqual((self.balance(shelf), self.balance(cabinet)), (6, 4))
+        self.assertEqual(sum(StockBalance.objects.values_list("quantity", flat=True)), 10)
 
     def test_the_database_creates_groups_empty_for_stockable_targets_only(self):
         expiry = datetime.date.fromisoformat(LATER)
