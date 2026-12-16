@@ -1,0 +1,104 @@
+# Inventory receiving
+
+SPEC 10.8 MOV-1, 10.7 LED-5, CST-1 to CST-3, 10.6 CAT-8, 10.5 IAZ-1, IAZ-2 and IAZ-5; [issue #587](https://github.com/JustApu/CheckYourAmbulance/issues/587).
+
+Code:
+- `cya/inventory/receiving.py`: the receipt commands and who may see a receipt;
+- `cya/inventory/ledger.py`: `prepare_posting`, the posting core that `post_transaction` and receipt posting share;
+- `cya/inventory/receiving_views.py` and `templates/inventory/receipt*.html`: the pages;
+- migrations `0019_receipts` and `0020_receipt_rules`.
+
+## A receipt (MOV-1)
+
+A receipt has a header and lines.
+
+The **header**:
+- **source:** a supplier (`source_type` `SUPPLIER`, an active supplier of the agency), or another source named in text (`OTHER`, up to 200 characters on one line). Never both.
+- **receipt type [P]:** `PURCHASE`, `DONATION` or `OTHER`. These values are provisional.
+- **received on:** the date on the delivery document, not after the agency's today. It is informational only: the stock counts from when the receipt is posted (see Boundaries).
+- **reference** (optional, up to 100 characters on one line) and **notes** (optional, up to 2,000 characters).
+- **receiver:** an active user of the agency; it defaults to the user who creates the draft.
+
+Each **line** names:
+- an item, or a variant when the item has variants (CAT-2);
+- a whole quantity, from 1 to 1,000,000, in the base unit or an active packaging unit (CAT-6);
+- an active storage location (not an in-transit location);
+- lot and expiry as the item's policies require (LOT-1); expired stock is received only into a quarantine location (LOT-3);
+- optionally a cost per entered unit (CST-1). Leaving it out records it as **unknown**, which is not zero.
+
+Two lines of one stock group (item or variant, location, lot and expiry) are refused with `DUPLICATE_STOCK_GROUP`: combine them. A receipt has at most 200 lines.
+
+## Lifecycle (LED-5)
+
+| Command | Audited as | What it does |
+| --- | --- | --- |
+| `create_receipt` | `INVENTORY_RECEIPT_CREATE` | creates a draft with its header and any lines |
+| `update_receipt` | `INVENTORY_RECEIPT_UPDATE` | replaces a draft's header and all its lines, at the draft's current revision |
+| `discard_receipt` | `INVENTORY_RECEIPT_DISCARD` | discards a draft; it is kept and never posts |
+| `post_receipt` | `INVENTORY_RECEIPT_POST` | posts a draft, at its current revision |
+
+All four have the audit target `INVENTORY_RECEIPT`.
+
+- **Drafts hold nothing.** A draft or a discarded receipt changes no balance, reserves no stock and writes nothing to the ledger.
+- **Saving validates.** Saving checks the header and every line as a posting made then would (catalog, units, locations, policies, the usable-through date, duplicate groups), so mistakes show early.
+- **Posting validates again.** Everything is checked again when posting, against the state at that moment: an item, variant, unit or location made inactive or retired since, a changed lot or expiry policy, or a supplier made inactive, refuses the posting with its reason. Nothing changes.
+- **One transaction.** Posting writes exactly one `RECEIPT` ledger transaction, whose lines are the receipt's lines in order, with one cost layer per line (CST-2), and marks the receipt posted with that transaction and the posting time. It is one command and one database transaction: the receipt is posted and the stock moves together, or neither happens.
+- **Effective now.** The transaction is effective when it is posted (its recorded instant).
+- **No empty posting.** A draft with no lines is refused with `RECEIPT_HAS_NO_LINES`.
+- **Concurrency.** Every command holds the agency lock and checks the revision: a stale revision is refused with `STALE_REVISION`, and only a draft changes (`RECEIPT_NOT_DRAFT`).
+- **Replay (REC-4).** Sending a command again with the same operation id returns the original result and changes nothing.
+- **Posted is final.** A posted receipt and its lines are never changed or deleted.
+
+## Permissions (IAZ-1, IAZ-2, CST-3)
+
+- **Drafting, editing and discarding** need *manage stock* at every location the draft names, before and after the change. Removing a line therefore needs it at that line's location too. An empty draft needs *manage stock* at one active location or more.
+- **Costs on a draft.** Entering or changing a line's cost needs *financial manage* at that line's location. A line sent without `unit_cost` that names an existing draft line (`line_id`) keeps that line's cost when its item, variant, unit and location are unchanged; otherwise its cost is unknown. So a user without financial rights can edit a costed draft without seeing or changing its costs.
+- **Posting** needs *manage stock* at every line's location (MOV-1). It also needs everything a ledger posting enforces, including *financial manage* at the location of every line that carries a cost (CST-3): a user without it cannot post a costed draft.
+- Every denial is audited as a denied command.
+
+## Adding a supplier while receiving (CAT-8 [P])
+
+The receipt page offers **Add a supplier** to:
+- users with the *catalog* grant at the agency root;
+- receivers with *manage stock* at the draft's first line's location, when the agency allows receivers to add suppliers.
+
+The agency setting (`suppliers.receiving_may_add_suppliers`) is not configurable yet: the agency's Inventory settings (IAZ-2 *inventory settings*) do not exist, so it answers no and only catalog managers add suppliers. The new supplier is then chosen in the header and saved.
+
+## Pages
+
+- **`/inventory/receipts/`** lists:
+  - drafts the user may edit;
+  - posted or discarded receipts with a line at a location where the user may *view stock*.
+
+  It needs *view stock* or *manage stock* somewhere (or at the agency root). A refusal is audited as `VIEW_INVENTORY_RECEIPTS`.
+- **`/inventory/receipts/new/`** needs *manage stock* at an active location. A refusal is audited as `CREATE_INVENTORY_RECEIPT`.
+- **`/inventory/receipts/<id>/`** shows:
+  - a draft, with the editor, to users who may edit it;
+  - a posted or discarded receipt to users who may view stock at one of its lines' locations. It lists only the lines at locations where they may view stock.
+
+  Anyone else gets *not found*, not a redacted page (IAZ-5).
+- **The editor** has a header form and five empty line rows, with **Add 5 more rows**. Empty rows are ignored. Save, post and discard are separate forms, each with its own operation id.
+- **Costs** are shown only where the user has *financial view* at the line's location, and entered only where they also have *financial manage*. Others see no cost and no sign of one (IAZ-2).
+- **Shell:** the inventory home links to Receiving for users with *view stock* or *manage stock* somewhere, or at the agency root.
+- **View-as and offboarding:** the three pages are readable; saving, posting and discarding are POSTs, which are refused there.
+
+## Database rules (`0020_receipt_rules`)
+
+- **Tenant references:** every reference stays in the agency.
+- **`inventory_receipt`:**
+  - starts as a draft at revision 1 (`cya_inv_receipt_bi`);
+  - changes only while it is a draft: edited, posted or discarded, each moving the revision by one; posting and discarding change no other detail (`cya_inv_receipt_bu`);
+  - is posted only with a `RECEIPT` transaction of an `INVENTORY_RECEIPT_POST` command, recorded at `posted_at`, whose ledger lines and cost layers match its lines exactly, in order (`cya_inv_receipt_bu`);
+  - its source, posted fields and revision are checked by CHECK constraints;
+  - is never deleted.
+- **`inventory_receipt_line`:** is written, changed and removed only while its receipt is a draft. A variant is of its item, and a packaging unit is of that item or variant.
+- **`cya_ledger_txn_bi`** accepts a `RECEIPT` transaction from an `INVENTORY_RECEIPT_POST` command, as well as `LEDGER_POST`.
+- **Audit:** `INVENTORY_RECEIPT` is added to the audit target check and guard.
+- **Reversing:** `0020_receipt_rules` refuses to reverse while receipts, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `0019_receipts` is reversed only with empty tables.
+
+## Boundaries
+
+- **Corrections (#596):** a posted receipt is corrected by a linked ledger transaction (LCR-1, `LedgerTransaction.corrects`). That includes a cost: a layer's cost is corrected with `COST_CORRECT` (see [inventory-costs.md](inventory-costs.md)).
+- **Backdating (#597):** posting is effective now. `received_on` does not backdate the posting; posting effective at an earlier instant within the agency's backdating window belongs to #597.
+- **Imports (#605):** receipts are not imported yet. An import must apply the same validation and permissions.
+- **Scanning (CAT-9):** filling lines by scanning is not part of this page yet.

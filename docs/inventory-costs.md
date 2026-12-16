@@ -89,4 +89,4 @@ A catalog item's supplier link may carry **quoted prices**: a price per base uni
 ## Boundaries
 
 - **Cost columns** in reports and exports (IRP-3) come with those features, which must apply the same financial view rule (CST-3).
-- **The receiving page** (MOV-1, #587) will enter costs through `post_transaction`.
+- **Receiving** (MOV-1, #587) enters costs on draft receipt lines and records their layers when the receipt is posted, through the same posting core (`prepare_posting`); see [inventory-receiving.md](inventory-receiving.md).
