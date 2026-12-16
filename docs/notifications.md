@@ -150,15 +150,24 @@ is logged and counted and never blocks the others.
 
 SPEC 18.0.0 AEX-1 to AEX-4 and EXW-4 ([issue #609](https://github.com/JustApu/CheckYourAmbulance/issues/609)).
 
-**Intervals.** An Administrator sets them on *Administration → Expiration warnings*. Two scopes
+**Intervals.** An Administrator sets them on *Administration → Expiration warnings*. Three scopes
 are stored as revisions in `expiry_warning_setting`:
 - the agency default (core, permission `configure_notifications`);
 - the Ambulance checks override (permission `configure_schedules_thresholds_notifications`). It
   can also be set to use the default.
+- the Inventory override (permission `configure_inventory_expiry_warnings`, issue #601). Its
+  cells are the Administrator-only cells of the schedules and notifications row, and the
+  Inventory module must be subscribed. It can also be set to use the default.
 
-The override replaces the default set for Ambulance checks. Each scope holds up to five whole
-days from 1 to 365. With no default set, nothing is warned. Inventory adds its own override with
-issue #601.
+An override replaces the default set for its module. Each scope holds up to five whole days from
+1 to 365. With no default set, nothing is warned.
+
+**Inventory items** ([issue #601](https://github.com/JustApu/CheckYourAmbulance/issues/601)).
+An inventory catalog item may carry its own intervals (`catalog_item.expiry_warning_days`, up to
+five days, or an empty list for no warnings), set on the item page; otherwise it uses
+Inventory's effective intervals. The *Stock* page marks each lot or group with a known
+expiration "expiring within N days" by the same rule as below. An unknown expiration is never
+warned. Stock warnings are shown only; they send no notice.
 
 **What is warned** (`cya/seals/expiry.py`):
 - the marked earliest expiration of each current seal that still counts (SEALED or

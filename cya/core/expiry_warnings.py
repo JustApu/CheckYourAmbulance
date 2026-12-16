@@ -2,13 +2,15 @@
 
 The agency's default intervals are a core setting; a module may override them for itself, and an
 override replaces the default set for that module (EXW-4). Ambulance checks' override is the
-VEHICLE_CHECKS scope; Inventory's arrives with issue #601. Each revision is an append-only
+VEHICLE_CHECKS scope and Inventory's the INVENTORY scope (issue #601); in Inventory an item may
+also override them (catalog_item.expiry_warning_days, cya.inventory.stock). Each revision is an append-only
 `expiry_warning_setting` row and the latest per (organization, scope) applies. An agency that
 never set a default has no intervals, so nothing is classified until an Administrator sets them.
 
 Only an Administrator changes them (§3.3): the default under the core notifications action, the
-override under the Ambulance checks thresholds action, which the module gate refuses while the
-agency does not have Ambulance checks. The organization row lock serializes revision numbers.
+Ambulance checks override under that module's thresholds action, and the Inventory override
+under configure_inventory_expiry_warnings, the same row's Inventory part (§3.3a). The module gate
+refuses a module's override while the agency does not have that module. The organization row lock serializes revision numbers.
 The authorizer comes from cya.kits.definitions (a lazy import), as other core Administration
 commands' do (cya.accounts.administration).
 """
@@ -26,9 +28,11 @@ from cya.core.models import (
 COMMAND = "EXPIRY_WARNING_SET"
 DEFAULT = "DEFAULT"
 VEHICLE_CHECKS = "VEHICLE_CHECKS"
+INVENTORY = "INVENTORY"
 ACTIONS = {
     DEFAULT: "configure_notifications",
     VEHICLE_CHECKS: "configure_schedules_thresholds_notifications",
+    INVENTORY: "configure_inventory_expiry_warnings",
 }
 
 

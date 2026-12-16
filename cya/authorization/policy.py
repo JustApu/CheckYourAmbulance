@@ -121,7 +121,12 @@ POLICY = MappingProxyType(
 # SPEC 16.0.0 §3.3a (issue #541): a part of a §3.3 row that belongs to another module than the
 # rest of the row. It has the row's cells; only its module differs.
 ROW_PARTS = MappingProxyType(
-    {"configure_notifications": "configure_schedules_thresholds_notifications"}
+    {
+        "configure_notifications": "configure_schedules_thresholds_notifications",
+        # SPEC 18.0.0 EXW-4, §3.3 (issue #601): Inventory's own expiration warning intervals,
+        # an Administrator setting like the Ambulance checks override, but of Inventory.
+        "configure_inventory_expiry_warnings": "configure_schedules_thresholds_notifications",
+    }
 )
 
 # SPEC 16.0.0 §3.3a: set once by the routing application when Django starts (a callable taking

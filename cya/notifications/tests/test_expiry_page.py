@@ -5,9 +5,18 @@ from uuid import uuid4
 
 from django.urls import reverse
 
-from cya.core.expiry_warnings import DEFAULT, VEHICLE_CHECKS, default_days, effective_days
+from cya.core.expiry_warnings import (
+    DEFAULT,
+    INVENTORY,
+    VEHICLE_CHECKS,
+    default_days,
+    effective_days,
+)
 from cya.core.models import ExpiryWarningSetting
 from cya.inspections.tests.test_crew_ui import CrewUiCase
+from cya.routing.modules import INVENTORY as MODULE_INVENTORY
+from cya.routing.modules import VEHICLE_CHECKS as MODULE_VEHICLE_CHECKS
+from cya.routing.modules import test_agency_modules
 
 TOKEN = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
 
@@ -61,3 +70,20 @@ class ExpiryWarningPageTests(CrewUiCase):
             self.post(scope="nowhere", days="7"), "Nothing was changed.", status_code=400
         )
         self.assertFalse(ExpiryWarningSetting.objects.exists())
+
+    def test_the_inventory_override_needs_the_inventory_module(self):
+        """Issue #601: the Inventory scope is saved like the Ambulance one, only with Inventory."""
+        org = str(self.org.pk)
+        self.post(scope="default", days="30")
+        with test_agency_modules({MODULE_VEHICLE_CHECKS}):
+            self.assertNotContains(self.admin_client.get(self.url), "Save Inventory")
+            refused = self.post(scope="inventory", source="own", days="10")
+            self.assertContains(refused, "The agency does not have Inventory.", status_code=400)
+        self.assertEqual(effective_days(org, INVENTORY), [30])
+        with test_agency_modules({MODULE_VEHICLE_CHECKS, MODULE_INVENTORY}):
+            self.assertContains(self.admin_client.get(self.url), "Save Inventory")
+            self.post(scope="inventory", source="own", days="10, 60")
+            self.assertEqual(effective_days(org, INVENTORY), [60, 10])
+            self.assertEqual(effective_days(org, VEHICLE_CHECKS), [30])
+            self.post(scope="inventory", source="default", days="")
+            self.assertEqual(effective_days(org, INVENTORY), [30])
