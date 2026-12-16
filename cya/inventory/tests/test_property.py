@@ -308,6 +308,18 @@ class PropertyCommandTests(PropertyCase):
         self.change(assets.attach_asset, a, parent_id=c)
         self.assertEqual(str(self.row(a).parent_id), c)
 
+    def test_moving_an_attached_asset_to_another_parent_records_an_attachment(self):
+        a = self.add()
+        b = self.add(values={"asset_tag": "B-1"})
+        c = self.add(values={"asset_tag": "C-1"})
+        self.change(assets.attach_asset, a, parent_id=b)
+        self.change(assets.attach_asset, a, parent_id=c)
+        self.assertEqual(self.events(a), ["CREATED", "ATTACHED", "ATTACHED"])
+        self.assertEqual(str(self.row(a).parent_id), c)
+        moved = PropertyAssetEvent.objects.get(asset_id=a, sequence=3)
+        self.assertEqual(str(moved.parent_id), c)
+        self.assertEqual(moved.snapshot["revision"], self.row(a).revision)
+
     def test_permanent_issue_needs_a_custodian_and_a_reason_and_is_not_outstanding(self):
         asset_id = self.add(acquisition_cost="100")
         self.add(values={"asset_tag": "A-2"}, acquisition_cost="40")
@@ -606,10 +618,19 @@ class PropertyCommandTests(PropertyCase):
                 with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
                     forge(asset_id, event_type, parent_id, named)
         self.assertEqual({asset: self.history(asset) for asset in (a, c)}, before)
-        # The same forgery with the direction and the parent right is accepted, so each refusal
-        # above is the direction or the parent.
-        forge(c, "ATTACHED", a)
+        # The same forgeries with the direction and the parent right are accepted, so each refusal
+        # above is the direction or the parent: moving an attached asset to another parent, and
+        # attaching an unattached one. Each asset can then take its event.
+        forge(a, "ATTACHED", c)
+        forge(c, "ATTACHED", b)
+        for asset_id, parent_id in ((a, c), (c, b)):
+            PropertyAsset.objects.filter(pk=asset_id).update(
+                parent_id=parent_id, revision=F("revision") + 1
+            )
+        self.assertEqual(self.events(a), ["CREATED", "ATTACHED", "ATTACHED"])
         self.assertEqual(self.events(c), ["CREATED", "ATTACHED"])
+        self.assertEqual(str(self.row(a).parent_id), c)
+        self.assertEqual(str(self.row(c).parent_id), b)
 
     def test_a_direct_write_cannot_change_an_asset_without_its_event(self):
         asset_id = self.add(acquisition_cost="100")

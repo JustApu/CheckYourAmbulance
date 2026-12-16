@@ -38,7 +38,7 @@ A newly chosen custodian or responsible party must be an active recipient. A rec
 
 **Home location.** Every asset belongs to one active storage location (not the in-transit place). The home location scopes the property grant wherever the asset is (IAZ-2), and the financial grants for its cost (CST-3). `PROPERTY_ASSET_REHOME` changes it and needs property at both locations. A location that is the home of an asset, or holds an asset that is not retired or written off, cannot be retired (`LOCATION_HAS_PROPERTY`, STO-2).
 
-**Attachment** (PROP-3). `PROPERTY_ASSET_ATTACH` attaches an asset to another asset, or detaches it. It needs property at both assets' home locations. A chain that would make an asset part of itself is refused with `ASSET_CYCLE`; the database refuses it again (`cya_property_asset_bu`). An asset cannot be attached to a retired or written-off asset (`PARENT_CLOSED`).
+**Attachment** (PROP-3). `PROPERTY_ASSET_ATTACH` attaches an asset to another asset, moves an attached asset to another parent, or detaches it. Attaching and moving are both recorded as `ATTACHED`. It needs property at both assets' home locations. A chain that would make an asset part of itself is refused with `ASSET_CYCLE`; the database refuses it again (`cya_property_asset_bu`). An asset cannot be attached to a retired or written-off asset (`PARENT_CLOSED`).
 
 ## Status and outstanding property (INVM-3, CST-5)
 
