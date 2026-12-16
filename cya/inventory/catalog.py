@@ -61,13 +61,13 @@ VARIANT_FIELDS = ("internal_id", "attributes", "lot_policy", "expiry_policy", "n
 
 
 def has_posted_transactions(*, item_id=None, variant_id=None):
-    """Whether any posted ledger transaction names this record (CAT-7, PROP-1).
+    """Whether any posted ledger line names this record (CAT-7, PROP-1; ledger, issue #584).
 
-    The ledger (issue #584) does not exist yet, so nothing is posted. The ledger issue replaces
-    this with a query on its posted lines; the edit guards below already call it.
+    The edit guards below call it under the item lock, which every posting also takes.
     """
-    del item_id, variant_id
-    return False
+    from cya.inventory.ledger import has_posted_lines
+
+    return has_posted_lines(item_id=item_id, variant_id=variant_id)
 
 
 def effective_settings(item, variant=None):
