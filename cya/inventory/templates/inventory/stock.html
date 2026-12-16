@@ -1,0 +1,41 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Stock at the locations where you may view it, grouped by location, lot and expiration date. Stock is usable through its expiration date ({{ today.isoformat }} is today, agency time) and expired from the next day. Expired and quarantined stock is still counted, but it is not usable.</p>
+<form method="get" aria-label="Filter stock">
+  <p><label for="stock-location">Location</label>
+  <select id="stock-location" name="location">
+    <option value="">All locations you may view</option>
+    {% for location in locations %}<option value="{{ location.pk }}"{% if location_id == location.pk|stringformat:"s" %} selected{% endif %}>{{ location.name }}{% if location.kind == "QUARANTINE" %} (quarantine){% endif %}</option>{% endfor %}
+  </select>
+  {% if item %}<input type="hidden" name="item" value="{{ item.pk }}">{% endif %}
+  <button type="submit" class="button">Show</button></p>
+</form>
+{% if item %}<p>Showing {{ item.name }} ({{ item.internal_id }}) only. <a href="{% url 'inventory-stock' %}{% if location_id %}?location={{ location_id }}{% endif %}">Show all items</a></p>{% endif %}
+{% for summary in summaries %}
+<section class="panel" aria-labelledby="stock-{{ forloop.counter }}">
+  <h2 id="stock-{{ forloop.counter }}">{{ summary.item.name }}{% if summary.variant %} — {{ summary.variant.internal_id }}{% else %} ({{ summary.item.internal_id }}){% endif %}</h2>
+  <p>{{ summary.usable }} {{ summary.item.base_unit }} usable of {{ summary.total }} {{ summary.item.base_unit }} shown.</p>
+  <table>
+    <caption class="visually-hidden">Stock groups of {{ summary.item.name }}{% if summary.variant %} {{ summary.variant.internal_id }}{% endif %}</caption>
+    <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    {% for group in summary.groups %}
+    <tr>
+      <td>{{ group.location.name }}</td>
+      <td>{% if group.lot %}{{ group.lot }}{% else %}No lot{% endif %}</td>
+      <td>{% if group.expiry %}{{ group.expiry.isoformat }}{% else %}No date{% endif %}</td>
+      <td>{{ group.quantity }} {{ summary.item.base_unit }}</td>
+      <td>{% if group.usable %}Usable{% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% empty %}
+<p>No stock to show{% if item or location_id %} for this filter{% endif %}.</p>
+{% endfor %}
+{% if more %}<p role="status">More stock groups exist than this page shows. Choose a location to narrow the list.</p>{% endif %}
+{% endif %}
+{% endblock %}

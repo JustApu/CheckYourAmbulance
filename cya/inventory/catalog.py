@@ -7,9 +7,10 @@ checks. Each change appends a CatalogEvent with the complete post-change record 
 
 Packaging units and their conversions are in cya.inventory.units (CAT-6, CAT-7, issue #581).
 
-Edits that the ledger will later constrain (the base unit, CAT-7, and the tracking mode,
-PROP-1) consult ``has_posted_transactions``; until the ledger exists (issue #584) no catalog
-record has posted transactions, so both may still be changed.
+Edits the ledger constrains (the base unit, CAT-7, and the tracking mode and kind, PROP-1)
+consult ``has_posted_transactions`` (issue #584). Lot and expiry policies may change at any time:
+they apply to stock entering Inventory, and stock already held keeps its lot and expiry
+(LOT-1, issue #585).
 """
 
 import re
