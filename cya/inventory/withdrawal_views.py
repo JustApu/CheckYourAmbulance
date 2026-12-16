@@ -1053,8 +1053,13 @@ def withdrawal_detail(request, withdrawal_id):
             "message": message,
             "saved": request.GET.get("saved") if error is None and message is None else None,
         }
-        # INT-3, TEN-7: the problem link is shown only while the agency has both modules.
-        linked = row.deficiency_id is not None and withdrawals.links_offered(user.organization_id)
+        # INT-3, TEN-7: the problem link is shown only while the agency has both modules, and
+        # only to a user who may view problems (IAZ-5, the problem page's own rule).
+        linked = (
+            row.deficiency_id is not None
+            and withdrawals.links_offered(user.organization_id)
+            and withdrawals.may_view_problems(user)
+        )
         if linked:
             context["linked_problem"] = {
                 "summary": row.deficiency.summary,

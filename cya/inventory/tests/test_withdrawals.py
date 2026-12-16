@@ -8,6 +8,7 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
+from django.urls import reverse
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -1245,3 +1246,20 @@ class LinkedVisibilityTests(LinkedCase):
         # The same user, able to view problems again, may link it.
         self.linked(deficiency, self.supervisor)
         self.assertEqual(InventoryWithdrawal.objects.get().deficiency_id, deficiency.pk)
+
+    def test_a_linked_withdrawal_hides_its_problem_from_a_user_who_may_not_view_problems(self):
+        self.map()
+        self.receive(self.shelf, 10)
+        deficiency = self.problem()
+        self.allow("withdraw", self.shelf)
+        self.allow("view_stock", self.shelf)
+        withdrawal_id = self.linked(deficiency, self.supervisor)
+        url = reverse("deficiencies-detail", args=[deficiency.pk])
+        shown = self.call(withdrawal_detail, user=self.supervisor, withdrawal_id=withdrawal_id)
+        self.assertContains(shown, url)
+        with self.hidden_from(self.supervisor):
+            page = self.call(withdrawal_detail, user=self.supervisor, withdrawal_id=withdrawal_id)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, url)
+        self.assertNotContains(page, deficiency.summary)
+        self.assertNotContains(page, "Restocks problem")

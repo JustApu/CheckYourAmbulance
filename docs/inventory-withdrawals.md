@@ -61,7 +61,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 
 ## Linked to a problem (INT-3, INT-4)
 
-While an agency has Inventory and Ambulance checks, a withdrawal may be created from a problem's restocking panel and name that problem (`deficiency_id`). The link is set only on create, never changed or cleared, and keeps the withdrawal going to the problem's ambulance. Posting is unchanged and leaves the problem, its obligations and checks alone. The detail page shows "Restocks problem" with a link while both modules are on. See [Inventory and Ambulance checks together](inventory-ambulance-integration.md) for the panel, the starting line and its unit, and the failure behavior.
+While an agency has Inventory and Ambulance checks, a withdrawal may be created from a problem's restocking panel and name that problem (`deficiency_id`). The link is set only on create, never changed or cleared, and keeps the withdrawal going to the problem's ambulance. Posting is unchanged and leaves the problem, its obligations and checks alone. The detail page shows "Restocks problem" with a link while both modules are on, and only to a user who may view problems (the Problems section role the problem page requires). See [Inventory and Ambulance checks together](inventory-ambulance-integration.md) for the panel, the starting line and its unit, and the failure behavior.
 
 ## Database rules (`withdrawal_rules`)
 
