@@ -87,7 +87,7 @@ class ExpirySettingTests(KitCase):
             {"scope": DEFAULT, "days": [True]},
             {"scope": DEFAULT, "use_default": True},
             {"scope": VEHICLE_CHECKS, "use_default": True, "days": [7]},
-            {"scope": "INVENTORY", "days": [7]},
+            {"scope": "NOT_A_SCOPE", "days": [7]},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ExpiryWarningError):
                 self.set(**kwargs)
