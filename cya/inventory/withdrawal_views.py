@@ -13,6 +13,14 @@ service accepts only while there is none. On a saved draft each group's quantity
 
 Custom destinations are inventory settings at the agency root (IAZ-2). A refused list, new
 withdrawal or destinations page is audited (section 3.4); reading is not.
+
+**Linked withdrawals (INT-3, INT-4; issue #610).** While the agency has both modules, the new
+withdrawal page with ``?deficiency=<id>`` offers a draft linked to that problem: destination
+AMBULANCE to its vehicle, with the lines ``restocking.link_plan`` gives (one valid line, or
+none). Creating it is a command like any other; nothing posts by itself. A linked draft keeps its
+destination, and while it has no lines its editor shows the plan's unsaved seeded rows with the
+suggestion beside them. With either module missing the parameter is ignored and no problem link
+is shown (TEN-7).
 """
 
 import logging
@@ -31,7 +39,16 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.inventory import allocation, discrepancies, ledger, scanning, stock, units, withdrawals
+from cya.inventory import (
+    allocation,
+    discrepancies,
+    ledger,
+    restocking,
+    scanning,
+    stock,
+    units,
+    withdrawals,
+)
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     CatalogItem,
@@ -119,6 +136,11 @@ REFUSALS = {
     "STOCK_HELD": "A stock group is held and cannot be withdrawn.",
     "STOCK_NOT_USABLE": "A stock group is not usable and cannot be withdrawn.",
     "TOO_MANY_STOCK_GROUPS": "There are too many stock groups at that location to choose from.",
+    "LINK_NOT_OFFERED": "A withdrawal can be linked to a problem only with Ambulance checks.",
+    "DEFICIENCY_NOT_FOUND": "That problem was not found, or its item is not mapped to stock.",
+    "LINKED_DESTINATION_FIXED": (
+        "A withdrawal linked to a problem goes to that problem's ambulance."
+    ),
 }
 DESTINATION_REFUSALS = {
     "INVALID_DESTINATION_NAME": "Enter a destination name of up to 100 characters on one line.",
@@ -632,6 +654,64 @@ def _scan(user, rows, raw):
     return rows, f"Row {number}: {name} added. Check the quantity and location.", None
 
 
+def _linked_new(request, user, link_id):
+    """The new page for a draft linked to a problem (INT-3): it shows what the draft will start
+    with and creates it on request; nothing posts (INT-4)."""
+    try:
+        found = withdrawals.linkable_deficiency(user.organization_id, link_id)
+        plan = restocking.link_plan(user, found) if found is not None else None
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("linked withdrawal form unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, "inventory/withdrawal.html")
+    if plan is None:
+        raise Http404
+    error, status = None, 200
+    if request.method == "POST":
+        if request.POST.get("action", "") != "link":
+            error, status = INVALID_REQUEST, 400
+        else:
+            try:
+                context = _context(user, _operation_id(request))
+            except (CommandRefused, ValueError):
+                error, status = INVALID_REQUEST, 400
+            else:
+                error, refused, result = _run(
+                    request,
+                    user,
+                    lambda: withdrawals.create_withdrawal(
+                        header=plan.header,
+                        lines=plan.lines,
+                        deficiency_id=str(found.pk),
+                        **context,
+                    ),
+                    REFUSALS,
+                )
+                if refused == 403:
+                    return _forbidden(request)
+                if error is None:
+                    target = reverse("inventory-withdrawal", args=[result.body["withdrawal_id"]])
+                    return HttpResponseRedirect(target + "?saved=1")
+                status = refused
+    return render(
+        request,
+        "inventory/withdrawal.html",
+        {
+            "title": "New linked withdrawal",
+            "link": {
+                "deficiency": found,
+                "problem_url": reverse("deficiencies-detail", args=[found.pk]),
+                "vehicle": found.vehicle.display_name,
+                "described": plan.described,
+                "seeds": [seed["mapped"] for seed in plan.seeds],
+                "suggestion": plan.suggestion_text,
+            },
+            "operation_id": str(uuid.uuid4()),
+            "error": error,
+        },
+        status=status,
+    )
+
+
 @never_cache
 @require_module(INVENTORY)
 @require_http_methods(["GET", "HEAD", "POST"])
@@ -644,9 +724,18 @@ def withdrawal_new(request):
         if not withdrawals.may_draft(access, set()):
             return _deny(request, user, "CREATE_INVENTORY_WITHDRAWAL")
         offered = withdrawals.vehicles_offered(user.organization_id)
+        link_id = (
+            request.POST.get("deficiency_id", "")
+            if request.method == "POST"
+            else request.GET.get("deficiency", "")
+        )
+        # TEN-7: with either module missing the link parameter is ignored (INT-1).
+        linking = bool(link_id) and withdrawals.links_offered(user.organization_id)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("withdrawal form unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/withdrawal.html")
+    if linking:
+        return _linked_new(request, user, link_id)
     error, status, message = None, 200, None
     if request.method == "POST":
         action = request.POST.get("action", "")
@@ -725,7 +814,7 @@ def _visible(user, access, withdrawal_id):
         raise Http404 from None
     row = (
         InventoryWithdrawal.objects.filter(organization_id=user.organization_id, pk=withdrawal_id)
-        .select_related("custom_destination", "vehicle", "created_by")
+        .select_related("custom_destination", "vehicle", "created_by", "deficiency")
         .first()
     )
     if row is None:
@@ -964,11 +1053,24 @@ def withdrawal_detail(request, withdrawal_id):
             "message": message,
             "saved": request.GET.get("saved") if error is None and message is None else None,
         }
+        # INT-3, TEN-7: the problem link is shown only while the agency has both modules.
+        linked = row.deficiency_id is not None and withdrawals.links_offered(user.organization_id)
+        if linked:
+            context["linked_problem"] = {
+                "summary": row.deficiency.summary,
+                "url": reverse("deficiencies-detail", args=[row.deficiency_id]),
+            }
         if can_edit:
             if rows is None:
-                rows = _blank_rows(_saved_rows(lines), EMPTY_ROWS)
+                seeds = []
+                if linked and not lines:
+                    plan = restocking.link_plan(user, row.deficiency)
+                    seeds = plan.seeds if plan is not None else []
+                rows = _blank_rows([*seeds, *_saved_rows(lines)], EMPTY_ROWS)
             context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
             context["may_manage_destinations"] = _may_manage_destinations(user)
+            # A linked draft keeps its problem's ambulance (INT-3).
+            context["destination_fixed"] = row.deficiency_id is not None
         context["history"] = _history(access, row)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("withdrawal page unavailable")

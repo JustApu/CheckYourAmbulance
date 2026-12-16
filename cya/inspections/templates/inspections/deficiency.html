@@ -22,6 +22,22 @@
 {% if dependency %}<p>Work waiting on: {{ dependency.explanation }}</p><p>Follow-up: {% if dependency.follow_up_at %}{{ dependency.follow_up_at|station_time }}{% else %}Not set{% endif %}. The app will not send a reminder.</p>{% endif %}
 </section>
 {% include "inspections/photos_panel.html" %}
+{% if restocking %}
+<section class="panel deficiency-restocking" aria-labelledby="restocking-title">
+<h2 id="restocking-title">Restocking</h2>
+{% if restocking.unavailable %}
+<p role="status">Stock unavailable. The problem can still be worked as usual; reload the page to try again.</p>
+{% else %}
+{% with panel=restocking.panel %}
+{% if panel.suggestion %}<p><strong>{{ panel.suggestion_text }}</strong></p>{% endif %}
+<p>Usable stock of the items mapped to {{ deficiency.item.label }}, at locations where you may withdraw:</p>
+<ul>{% for target in panel.targets %}<li>{{ target.label }}: {% if target.rows %}{{ target.total }} {{ target.base_unit }}<ul>{% for row in target.rows %}<li>{{ row.location }}: {{ row.quantity }} {{ target.base_unit }} · Lot {{ row.lot|default:"none" }} · expires {% if row.expiry %}{{ row.expiry|date:"Y-m-d" }}{% else %}unknown{% endif %}</li>{% endfor %}</ul>{% else %}none usable{% endif %}</li>{% endfor %}</ul>
+{% if panel.may_start %}<p><a class="button" href="{{ restocking.start_url }}">Start a linked withdrawal</a></p>{% endif %}
+<p class="hint">A linked withdrawal is a draft until you post it. It never closes or changes this problem, satisfies an obligation or records a check; the ambulance is checked as usual.</p>
+{% endwith %}
+{% endif %}
+</section>
+{% endif %}
 <section class="panel deficiency-next-action" aria-labelledby="next-action-title">
 <h2 id="next-action-title">Next action</h2>
 {% if empty_scope_available %}

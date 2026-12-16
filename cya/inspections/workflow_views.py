@@ -619,6 +619,30 @@ def _deficiency_place(found):
     return _version_place(version)
 
 
+def _restocking(user, found):
+    """The INT-3 restocking panel for a problem page, or None when it is not shown (issue #610).
+
+    Shown only while the agency has both modules (INT-1), for a problem about an inspection item
+    with a current mapping, whatever the problem's status. It is read-only Inventory data: when
+    Inventory fails, the panel says so and the problem page still renders.
+    """
+    from cya.inventory import restocking, withdrawals
+
+    if found.item_id is None or not withdrawals.links_offered(user.organization_id):
+        return None
+    try:
+        panel = restocking.panel(user, found)
+    except Exception as error:  # noqa: BLE001 - any Inventory failure leaves the page usable
+        logger.error("restocking panel unavailable (%s)", type(error).__name__)
+        return {"unavailable": True}
+    if panel is None:
+        return None
+    return {
+        "panel": panel,
+        "start_url": reverse("inventory-withdrawal-new") + f"?deficiency={found.pk}",
+    }
+
+
 # SPEC §16.5 PHO-5: shown before a photo file is chosen, and the file input is described by it.
 PHOTO_WARNING = (
     "Do not photograph patients, patient information or anything that identifies a person."
@@ -698,6 +722,8 @@ def deficiency(request, user, deficiency_id):
             "photo_warning": PHOTO_WARNING,
             "photo_config": {"deficiency_id": str(found.pk), "closed": not active},
             "place": _deficiency_place(found),
+            # Issue #610 (INT-3): stock to restock the mapped item; read-only.
+            "restocking": _restocking(user, found),
             "status": STATUS_LABELS[status.status],
             "severity": status.severity_version,
             "events": events,

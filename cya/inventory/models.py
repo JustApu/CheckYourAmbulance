@@ -1899,6 +1899,12 @@ class InventoryWithdrawal(models.Model):
         LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
     )
     posted_at = models.DateTimeField(null=True)
+    # SPEC 10.16 INT-3 (issue #610): the problem a restocking withdrawal was started from, set
+    # only when it is created and never changed. It goes to that problem's vehicle. Nothing here
+    # changes the problem (INT-4); migration 0038 holds the link, its tenant and its vehicle.
+    deficiency = models.ForeignKey(
+        "cya_deficiencies.Deficiency", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "inventory_withdrawal"
@@ -1960,6 +1966,13 @@ class InventoryWithdrawal(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(revision__gte=1), name="inv_withdrawal_revision"
+            ),
+            # INT-3: a withdrawal linked to a problem goes to an ambulance chosen from the
+            # vehicles; the rules migration checks that it is the problem's vehicle.
+            models.CheckConstraint(
+                condition=models.Q(deficiency__isnull=True)
+                | models.Q(destination="AMBULANCE", vehicle__isnull=False),
+                name="inv_withdrawal_link_vehicle",
             ),
         ]
         indexes = [

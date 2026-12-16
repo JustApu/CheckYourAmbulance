@@ -2,7 +2,7 @@
 
 Some features join the two modules. They exist only while an agency has both Inventory and Ambulance checks, and each module works fully without them (SPEC 10.16 INT-1 to INT-4, §3.3a, TEN-7; issue #610).
 
-This document covers part 1 of issue #610: the module gate and the mapping of inspection items to catalog items. Part 2 adds the restocking panel on a problem and the linked withdrawal (INT-3, INT-4).
+This document covers issue #610: the module gate, the mapping of inspection items to catalog items (part 1), and the restocking panel on a problem with the linked withdrawal (part 2, INT-3, INT-4).
 
 ## Module boundaries (INT-1, §3.3a, TEN-7)
 
@@ -56,8 +56,56 @@ The table is §18 kind V. It is kept as append-only revisions, as `inventory_gra
 - **Reversing.** The migration refuses to reverse while mappings, their audit events or their receipts exist.
 - **Numbering.** Migrations `0035` and `0036` are placeholders after `0034_count_rules`. They are renumbered at the final rebase after issues #680 to #688.
 
-## Failure behavior
+## Failure behavior of the mapping
 
 - **One module missing.** The page answers 404, the command is refused as a denied action, and the alternate names page shows no link. Mappings already recorded are kept and hidden: they show again when the agency has both modules (TEN-7).
 - **The database fails.** The page answers 503 and nothing is changed. A change whose outcome is unknown says so and asks for a reload before trying again.
 - **Records change in between.** Catalog items, variants and inspection items are never deleted, so a mapping keeps naming them. An inactive or no longer stocked catalog item stays mapped until an Administrator removes it. The page offers only active stocked items to map to.
+
+## The restocking panel (INT-3)
+
+A problem's page (`/problems/<id>/`, `cya/inspections/workflow_views.py` `deficiency()`) shows a read-only **Restocking** section, built by `cya.inventory.restocking.panel(user, deficiency)`.
+
+- **When.** Only while the agency has both modules, and only for a problem about an inspection item with at least one current mapping. It is shown on every status, closed ones included. A problem without an item, or about an unmapped item, shows none.
+- **Which stock.** Each mapping is expanded to concrete targets:
+  - a mapping to a variant: that variant;
+  - a whole-item mapping of an item without variants: the item;
+  - a whole-item mapping of an item with variants: each active variant, on its own row labeled with the variant.
+- For each target the panel lists the usable stock groups (LOT-4: not expired, not at a quarantine or other unusable location, quantity above zero), by location, lot and expiry, with a total in the base unit. Only locations where the user may draft a withdrawal are counted: active ordinary locations with both *withdraw* and *view stock* (MOV-5, IAZ-1). Stock elsewhere is neither listed nor hinted at.
+- **The suggestion.** When the problem is supported by a quantity check of its own item on its own vehicle, the panel shows the newest such count as "Suggested: N unit (target T, counted O)", where N = target − observed and the unit is the inspection item's own unit (CHK-11). The target is the requirement's expected quantity (not a stock-deviation alternate). There is no suggestion without such a count or when N ≤ 0.
+- **The start.** "Start a linked withdrawal" links to `/inventory/withdrawals/new/?deficiency=<id>`. It is shown only when the user may draft somewhere and the problem's vehicle is active.
+- **Nothing changes.** The panel only reads; it changes no problem, obligation, check or stock.
+
+## Linked withdrawals (INT-3, INT-4)
+
+A withdrawal may name the problem it restocks (`inventory_withdrawal.deficiency_id`). See also [Inventory withdrawals](inventory-withdrawals.md).
+
+- **Creating.** `/inventory/withdrawals/new/?deficiency=<id>` shows what the draft will start with. Its button posts `action=link`, which runs `create_withdrawal(header, lines, deficiency_id)`. Nothing is written on GET, and nothing is posted: the result is a draft at revision 1. An unknown problem, one of another agency, or one whose item has no current mapping answers 404.
+- **The command.** `create_withdrawal(..., deficiency_id=...)` accepts the link only on create:
+  - `LINK_NOT_OFFERED`: the agency lacks either module;
+  - `DEFICIENCY_NOT_FOUND`: no such problem in the agency, its item has no current mapping, the destination is not `AMBULANCE`, or the vehicle is not the problem's.
+  - `update_withdrawal` keeps the link. A header naming `deficiency_id` is refused `INVALID_WITHDRAWAL`, and a linked draft whose header leaves the problem's ambulance is refused `LINKED_DESTINATION_FIXED`. An unlinked draft cannot be linked later.
+- **What the draft starts with.** The header is `AMBULANCE` to the problem's vehicle; the editor shows it fixed. One line is created only when there is exactly one mapping, a suggestion, a concrete target (a variant, or an item without variants), and a drafting location with usable stock (the one with the most; ties by name). Its unit follows the inspection item's unit:
+  - empty, or equal to the catalog base unit ignoring case: the suggestion in the base unit;
+  - equal, ignoring case, to one of the target's packaging units: the suggestion in that unit;
+  - anything else: no line.
+- Its groups are the usual suggestion (MOV-2). Otherwise the draft starts with **no lines**, and its editor shows an unsaved row per mapping, with the item, an empty quantity and the suggestion beside it. For a whole-item mapping of an item with variants, the row's item choice lists only that item's variants and starts empty. The user chooses and saves through the ordinary update. An invalid line is never saved, and nothing posts by itself.
+- **INT-4.** Posting is unchanged. No withdrawal or panel code path writes a problem, its events, projection or evidence, an obligation or a check (the panel and the starting line only read the problem and its evidence); posting a linked withdrawal leaves the problem as it was, and a later check of the vehicle is still needed.
+- **History.** The event snapshot header has eleven keys, with `deficiency_id`, and the audit snapshot records it too.
+
+## Data (`inventory_withdrawal.deficiency_id`)
+
+- Migration `0037_withdrawal_deficiency_link` adds the nullable column and the check `inv_withdrawal_link_vehicle` (a linked row is `AMBULANCE` with a vehicle).
+- Migration `0038_withdrawal_deficiency_link_rules`:
+  - the tenant foreign key `cya_inv_withdrawal_deficiency_org_fk`;
+  - `cya_inv_withdrawal_bi`: a linked row is `AMBULANCE` to its problem's vehicle in the same agency;
+  - `cya_inv_withdrawal_bu`: the link never changes, and stays on its problem's vehicle;
+  - `cya_inv_withdrawal_evt_bi`: the snapshot has eleven keys and its `deficiency_id` equals the row's.
+  - Each trigger is rewritten from its `0031_withdrawal_rules` text by counted replacements; reversing restores that text. The migration refuses to reverse while any withdrawal is linked or any withdrawal event or audit snapshot holds the `deficiency_id` key.
+- **Numbering.** `0037` and `0038` follow the part 1 placeholders and are renumbered with them at the final rebase.
+
+## Failure behavior of the panel and the link
+
+- **One module missing.** No panel, no start link and no "Restocks problem" line on a withdrawal; `?deficiency=` is ignored, the link action is refused, and the command refuses `LINK_NOT_OFFERED`. A link already recorded is kept and hidden (TEN-7). A linked draft cannot be saved then (its fixed destination needs the link offered), but it can still be posted or discarded.
+- **Inventory fails.** Any error while building the panel is logged, and the problem page still renders with "Stock unavailable" in place of the panel.
+- **Records change in between.** Posting revalidates as usual (MOV-6). If the mapping is removed after the draft is created, the draft keeps its link and its lines.
