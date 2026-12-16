@@ -142,7 +142,7 @@ class Held:
     transferred: bool = False
 
 
-def _take(queue, quantity):
+def _take(queue, quantity, pad=True):
     taken = []
     while quantity > 0 and queue:
         first = queue[0]
@@ -152,7 +152,7 @@ def _take(queue, quantity):
         quantity -= used
         if first.quantity == 0:
             queue.popleft()
-    if quantity > 0:
+    if quantity > 0 and pad:
         # More left than the replay shows it held: the rest is of unknown cost.
         taken.append(Held(None, quantity, None, False))
     return taken
@@ -197,13 +197,18 @@ def _replay(organization_id, item_id, variant_id, lot, expiry):
             if line.base_quantity < 0:
                 taken = _take(queues.setdefault(line.balance_id, deque()), -line.base_quantity)
                 if line.ledger_transaction.transaction_type == "TRANSFER":
-                    moving[(line.location_id, line.counterpart_location_id)] = taken
+                    # A queue per pair of locations, so nothing taken is ever overwritten (the
+                    # ledger also refuses two lines of one stock group in a posting).
+                    moving.setdefault(
+                        (line.location_id, line.counterpart_location_id), deque()
+                    ).extend(taken)
         for line in batch:
             if line.base_quantity <= 0:
                 continue
             queue = queues.setdefault(line.balance_id, deque())
             if line.ledger_transaction.transaction_type == "TRANSFER":
-                taken = moving.pop((line.counterpart_location_id, line.location_id), [])
+                source = moving.get((line.counterpart_location_id, line.location_id), deque())
+                taken = _take(source, line.base_quantity, pad=False)
                 for held in taken:
                     queue.append(Held(held.layer, held.quantity, held.received_at, True))
                 missing = line.base_quantity - sum(held.quantity for held in taken)

@@ -154,6 +154,41 @@ class CostLayerTests(CostCase):
         self.assertEqual(self.held(self.shelf), [])
         self.assertEqual(self.value(self.cabinet).rounded, Decimal("10.00"))
 
+    def test_one_transfer_moves_each_group_once_and_keeps_each_groups_layers(self):
+        shelf_first = self.post("RECEIPT", [self.line(self.shelf, 3, unit_cost="1")])
+        other_lot = self.post("RECEIPT", [self.line(self.shelf, 4, lot="L2", unit_cost="5")])
+        # Two lines of one stock group in a posting are refused, so their chunks never mix.
+        self.assertEqual(
+            self.refused(
+                "TRANSFER",
+                [
+                    self.line(self.shelf, 1, destination_location_id=self.cabinet),
+                    self.line(self.shelf, 2, destination_location_id=self.cabinet),
+                ],
+            ),
+            "DUPLICATE_STOCK_GROUP",
+        )
+        # Two groups between the same locations in one posting each keep their own layers.
+        self.post(
+            "TRANSFER",
+            [
+                self.line(self.shelf, 2, destination_location_id=self.cabinet),
+                self.line(self.shelf, 3, lot="L2", destination_location_id=self.cabinet),
+            ],
+        )
+        self.assertEqual(self.held(self.cabinet), [(shelf_first, 2, True)])
+        cabinet_l2 = StockBalance.objects.get(
+            item_id=self.item_id, location_id=self.cabinet, lot="L2", expiry=LATER
+        )
+        self.assertEqual(
+            [
+                (entry.layer.ledger_line.ledger_transaction_id, entry.quantity)
+                for entry in costs.held(cabinet_l2)
+            ],
+            [(other_lot, 3)],
+        )
+        self.assertEqual(costs.group_value(cabinet_l2).rounded, Decimal("15.00"))
+
     def test_a_return_enters_with_unknown_cost(self):
         self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="5")])
         returned = self.post("RETURN", [self.line(self.shelf, 1)])
