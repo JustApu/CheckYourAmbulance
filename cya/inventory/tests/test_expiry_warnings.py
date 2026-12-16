@@ -122,7 +122,7 @@ class ItemOverrideTests(WarningCase):
                     "SETTINGS_NEED_INVENTORY_KIND",
                 )
 
-    def test_the_database_keeps_item_intervals_to_inventory_items_and_a_short_list(self):
+    def test_the_database_keeps_item_intervals_to_inventory_items_and_valid_lists(self):
         service_id = self.create_item(
             internal_id="SVC-2",
             kind="SERVICE",
@@ -132,15 +132,26 @@ class ItemOverrideTests(WarningCase):
         )
         for item_id, days in (
             (self.item_id, {"days": 7}),
-            (self.item_id, [1, 2, 3, 4, 5, 6]),
+            (self.item_id, [6, 5, 4, 3, 2, 1]),
             (self.item_id, "7"),
+            (self.item_id, [0]),
+            (self.item_id, [366]),
+            (self.item_id, [-7]),
+            (self.item_id, ["7"]),
+            (self.item_id, [7.5]),
+            (self.item_id, [None]),
+            (self.item_id, [[7]]),
+            (self.item_id, [7, 7]),
+            (self.item_id, [7, 30]),
+            (self.item_id, [60, 30, 7, 14]),
             (service_id, [7]),
         ):
             with self.subTest(days=days), self.assertRaises(DatabaseError):
                 with transaction.atomic():
                     CatalogItem.objects.filter(pk=item_id).update(expiry_warning_days=days)
-        CatalogItem.objects.filter(pk=self.item_id).update(expiry_warning_days=[30])
-        self.assertEqual(CatalogItem.objects.get(pk=self.item_id).expiry_warning_days, [30])
+        for days in ([], [30], [365, 180, 60, 7, 1]):
+            CatalogItem.objects.filter(pk=self.item_id).update(expiry_warning_days=days)
+            self.assertEqual(CatalogItem.objects.get(pk=self.item_id).expiry_warning_days, days)
 
 
 class ClassificationTests(WarningCase):

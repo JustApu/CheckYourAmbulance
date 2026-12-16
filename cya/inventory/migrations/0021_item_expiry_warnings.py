@@ -1,15 +1,37 @@
 """An item's own expiration warning intervals (SPEC 18.0.0 EXW-1, EXW-4; issue #601).
 
-catalog_item.expiry_warning_days: None uses Inventory's intervals; otherwise 0 to 5 days, which
-the catalog commands keep distinct, whole, 1 to 365 and largest first. Only Inventory items have
-one. Reversing refuses while any item has its own intervals.
+catalog_item.expiry_warning_days: None uses Inventory's intervals; otherwise 0 to 5 days, distinct,
+whole, 1 to 365 and largest first. The catalog commands keep that and the CHECK enforces it for any
+write. Only Inventory items have one. Reversing refuses while any item has its own intervals.
 """
 
 from django.db import migrations, models
 
+COLUMN = "`expiry_warning_days`"
+MAX_INTERVALS = 5
+
+
+def _day(index):
+    return f"cast(json_value({COLUMN}, '$[{index}]') as signed)"
+
+
+def _position(index):
+    """Element ``index``, when present: a whole number of days from 1 to 365, and below the one
+    before it, so the list is distinct and largest first (EXW-1)."""
+    rule = (
+        f"json_type(json_extract({COLUMN}, '$[{index}]')) = 'INTEGER' "
+        f"and {_day(index)} between 1 and 365"
+    )
+    if index:
+        rule += f" and {_day(index)} < {_day(index - 1)}"
+    return f"(json_length({COLUMN}) <= {index} or ({rule}))"
+
+
 WARNING_DAYS = (
-    "`expiry_warning_days` is null or (json_type(`expiry_warning_days`) = 'ARRAY' "
-    "and json_length(`expiry_warning_days`) <= 5)"
+    f"{COLUMN} is null or (json_type({COLUMN}) = 'ARRAY' "
+    f"and json_length({COLUMN}) <= {MAX_INTERVALS} and "
+    + " and ".join(_position(index) for index in range(MAX_INTERVALS))
+    + ")"
 )
 
 
