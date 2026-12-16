@@ -7,11 +7,13 @@ import cya.accounts.fields
 
 
 class Migration(migrations.Migration):
+    # Renumbering note (#593): follows 0034_count_rules (#598), which follows 0032_supplier_rules
+    # (#675).
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
         ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0031_withdrawal_rules"),
+        ("cya_inventory", "0034_count_rules"),
     ]
 
     operations = [

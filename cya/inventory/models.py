@@ -2131,6 +2131,280 @@ class InventoryWithdrawalEvent(models.Model):
         return f"InventoryWithdrawalEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
+# Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598). A **spot count** is one direct observation,
+# recorded and finished by one command. A **count session** is opened over a scope (a location and
+# everything beneath it, optionally narrowed to a category or to an item or variant), counted by
+# several people whose progress is saved as they go, and finished or cancelled. Counting takes no
+# stock lock and never writes the ledger, so movements continue (CNT-2); finishing changes no
+# balance (CNT-3). Expected quantities, reconciliation and adjustments are CNT-4 (issue #599),
+# which computes each line's expected quantity from the ledger at that line's counted_at.
+COUNT_KINDS = ("SPOT", "SESSION")
+COUNT_STATUSES = ("OPEN", "FINISHED", "CANCELLED")
+COUNT_FINDINGS = ("COUNTED", "UNEXPECTED", "NOT_FOUND")
+COUNT_EVENT_TYPES = ("OPENED", "LINES_RECORDED", "FINISHED", "CANCELLED")
+MAX_COUNT_TITLE = 200
+MAX_COUNT_NOTE = 2000
+MAX_COUNT_CANCEL_REASON = 2000
+MAX_COUNT_CATEGORY = 100  # as catalog_item.category
+MAX_COUNTED_QUANTITY = 10_000_000  # base units
+
+
+class InventoryCount(models.Model):
+    """One spot count or count session (CNT-1) and its fixed scope.
+
+    ``location`` is the scope: it and every location beneath it. ``category`` (a catalog item
+    category, matched exactly) or ``item`` (with an optional ``variant``) narrows it; the scope
+    never changes once opened. A spot count is created ``FINISHED`` by its one command; a session
+    starts ``OPEN`` and is finished or cancelled (with a reason). It holds no quantity of its own.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=7)
+    status = models.CharField(max_length=9, default="OPEN")
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    category = models.CharField(
+        max_length=MAX_COUNT_CATEGORY, default="", blank=True, db_collation="utf8mb4_bin"
+    )
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    title = models.CharField(max_length=MAX_COUNT_TITLE, default="", blank=True)
+    note = models.TextField(default="", blank=True)
+    opened_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    opened_at = models.DateTimeField()
+    finished_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    finished_at = models.DateTimeField(null=True)
+    cancelled_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    cancelled_at = models.DateTimeField(null=True)
+    cancel_reason = models.TextField(default="", blank=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "inventory_count"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_org_id"),
+            models.CheckConstraint(condition=models.Q(kind__in=COUNT_KINDS), name="inv_count_kind"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=COUNT_STATUSES), name="inv_count_status"
+            ),
+            # A spot count is finished by the command that records it.
+            models.CheckConstraint(
+                condition=~models.Q(kind="SPOT") | models.Q(status="FINISHED"),
+                name="inv_count_spot_finished",
+            ),
+            # The scope narrows by a category or by an item (and variant), never both.
+            models.CheckConstraint(
+                condition=models.Q(category="") | models.Q(item__isnull=True),
+                name="inv_count_scope_one",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(variant__isnull=True) | models.Q(item__isnull=False),
+                name="inv_count_scope_variant",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="OPEN",
+                        finished_by__isnull=True,
+                        finished_at__isnull=True,
+                        cancelled_by__isnull=True,
+                        cancelled_at__isnull=True,
+                        cancel_reason="",
+                    )
+                    | models.Q(
+                        status="FINISHED",
+                        finished_by__isnull=False,
+                        finished_at__isnull=False,
+                        cancelled_by__isnull=True,
+                        cancelled_at__isnull=True,
+                        cancel_reason="",
+                    )
+                    | models.Q(
+                        status="CANCELLED",
+                        finished_by__isnull=True,
+                        finished_at__isnull=True,
+                        cancelled_by__isnull=False,
+                        cancelled_at__isnull=False,
+                        cancel_reason__regex=r"\S",
+                    )
+                ),
+                name="inv_count_closed",
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="inv_count_revision"),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "opened_at"], name="inv_count_status_at"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCount {self.kind} {self.status} ({self.pk})"
+
+
+class InventoryCountGroup(models.Model):
+    """One stock group on a session's opening worklist (CNT-1, CNT-2).
+
+    The worklist is captured when the session is opened, so the sheet stays stable while
+    movements continue, and never changes. It is only the blind worklist, a membership
+    snapshot: it holds no quantity and is not a reconciliation baseline. Issue #599 computes each
+    count line's expected quantity from the ledger at that line's ``counted_at`` (CNT-4).
+    Stock found that is not on it is recorded as an ``UNEXPECTED`` line, never added here.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="groups")
+    group_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="+")
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+
+    class Meta:
+        db_table = "inventory_count_group"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_group_org_id"),
+            models.UniqueConstraint(
+                fields=["count", "group_number"], name="inv_count_group_number"
+            ),
+            models.UniqueConstraint(fields=["count", "balance"], name="inv_count_group_balance"),
+            models.CheckConstraint(
+                condition=models.Q(group_number__gte=1), name="inv_count_group_num_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountGroup #{self.group_number} ({self.pk})"
+
+
+class InventoryCountLine(models.Model):
+    """One counted line (CNT-1): who counted what, where, when, and how many, in base units.
+
+    ``finding`` is ``COUNTED`` (a worklist group, or for a spot count an existing stock group),
+    ``UNEXPECTED`` (stock not on the worklist, or not an existing group) or ``NOT_FOUND`` (a
+    worklist group marked missing, at quantity 0). ``counter`` and ``counted_at`` are the
+    recording command's actor and instant; ``command`` is that command's receipt. A line is never
+    edited or deleted: a correction is a new line naming the line it ``replaces``, and a line is
+    replaced at most once. Expected quantities are not recorded here (CNT-4, issue #599).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="lines")
+    line_number = models.PositiveIntegerField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    counted_quantity = models.BigIntegerField()
+    finding = models.CharField(max_length=10)
+    group = models.ForeignKey(
+        InventoryCountGroup, null=True, on_delete=models.PROTECT, related_name="lines"
+    )
+    balance = models.ForeignKey(StockBalance, null=True, on_delete=models.PROTECT, related_name="+")
+    # The columns carry the standard receipt-attribution names, so the uniform command-receipt
+    # guard check (cya.core.audit_schema) covers this table like every other command table.
+    counter = models.ForeignKey(
+        "cya_accounts.User",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_column="actor_user_id",
+    )
+    counted_at = models.DateTimeField(db_column="recorded_at")
+    replaces = models.OneToOneField(
+        "self", null=True, on_delete=models.PROTECT, related_name="replaced_by"
+    )
+
+    class Meta:
+        db_table = "inventory_count_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_line_org_id"),
+            models.UniqueConstraint(fields=["count", "line_number"], name="inv_count_line_number"),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_count_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    counted_quantity__gte=0, counted_quantity__lte=MAX_COUNTED_QUANTITY
+                ),
+                name="inv_count_line_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(finding__in=COUNT_FINDINGS), name="inv_count_line_finding"
+            ),
+            # NOT_FOUND is a worklist group at zero; UNEXPECTED is never a worklist group.
+            models.CheckConstraint(
+                condition=~models.Q(finding="NOT_FOUND")
+                | models.Q(counted_quantity=0, group__isnull=False),
+                name="inv_count_line_not_found",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(finding="UNEXPECTED") | models.Q(group__isnull=True),
+                name="inv_count_line_unexpected",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(replaces__isnull=True) | ~models.Q(replaces=models.F("id")),
+                name="inv_count_line_not_self",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountLine #{self.line_number} ({self.pk})"
+
+
+class InventoryCountEvent(models.Model):
+    """One immutable command on a count, with its header after the command, the worklist it
+    captured (``OPENED`` only) and the lines it recorded."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=14)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_count_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_evt_org_id"),
+            models.UniqueConstraint(fields=["count", "sequence"], name="inv_count_evt_sequence"),
+            models.UniqueConstraint(fields=["command"], name="inv_count_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_count_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=COUNT_EVENT_TYPES), name="inv_count_evt_type"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
 # Returns (SPEC 10.8 MOV-9, 10.7 CST-2, LOT-1, issue #593). A return brings stock back into a
 # location in one command: it is posted as one RETURN ledger transaction when it is recorded, has
 # no draft (MOV-3, LED-5 list none), and is never changed. It may link to the posted withdrawal

@@ -33,6 +33,16 @@ from cya.inventory.models import CatalogSupplierItem, Supplier, SupplierEvent
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
+
+
+def _shown_snapshot(snapshot):
+    """An event's record as the history shows it: the matching key is derived from the name and
+    is not shown (snapshots from issue #675 on carry it; older ones do not)."""
+    if not isinstance(snapshot, dict):
+        return snapshot
+    return {key: value for key, value in snapshot.items() if key != "name_key"}
+
+
 PAGE_SIZE = 100
 EVENT_LABELS = {
     "CREATED": "Supplier added",
@@ -233,7 +243,7 @@ def supplier_detail(request, supplier_id):
         return _unavailable(request)
     for event in events:
         event.label = EVENT_LABELS.get(event.event_type, event.event_type)
-        event.values = recorded_values(event.snapshot)
+        event.values = recorded_values(_shown_snapshot(event.snapshot))
     return render(
         request,
         "inventory/supplier.html",

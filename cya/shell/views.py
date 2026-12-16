@@ -343,13 +343,15 @@ def inventory(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
+        # Counts (#598): with view stock somewhere (receiving covers that) or manage stock.
+        can_count = can_receive
         from cya.inventory.property import Access as PropertyAccess
 
         can_use_property = PropertyAccess(user).anywhere("property")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
-        can_use_property = can_withdraw = can_manage_destinations = can_return = False
+        can_use_property = can_withdraw = can_manage_destinations = can_count = can_return = False
     return render(
         request,
         "shell/inventory.html",
@@ -364,6 +366,7 @@ def inventory(request):
             "can_withdraw": can_withdraw,
             "can_return": can_return,
             "can_manage_destinations": can_manage_destinations,
+            "can_count": can_count,
             "can_view_discrepancies": can_view_discrepancies,
             "can_scan": can_scan,
             "can_use_property": can_use_property,

@@ -717,11 +717,19 @@ class ReadableRouteViewAsTests(ScopeCase):
             kind="SERVICE",
         )
 
-        supplier = Supplier.objects.create(
-            organization=self.org,
-            name="Synthetic view-as supplier",
-            name_key="synthetic view-as supplier",
-        )
+        # The database admits a supplier only from its create command (#675); catalog access and
+        # module availability are not what this test is about, so both checks are skipped.
+        from cya.inventory import suppliers
+
+        with (
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            supplier = Supplier.objects.get(
+                pk=suppliers.create_supplier(
+                    values={"name": "Synthetic view-as supplier"}, **context(admin_id)
+                ).body["supplier_id"]
+            )
 
         recipient = Recipient.objects.create(
             organization=self.org,
@@ -788,6 +796,20 @@ class ReadableRouteViewAsTests(ScopeCase):
             opened_at=timezone.now(),
         )
 
+        # An open count session (#598) for the count page; a view_stock grant at the root covers
+        # its scope location.
+        from cya.testing.counts import record_session
+
+        count = record_session(
+            organization=self.org,
+            user=crew,
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as count room"
+            ),
+            # Its own category, so the open scope blocks no other fixture's catalog writes.
+            category="Synthetic view-as count category",
+        )
+
         # Accountable property (#611): one asset at a storage location.
         asset = record_asset(
             organization=self.org,
@@ -812,6 +834,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "count_id": str(count.pk),
             "return_id": str(returned.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),

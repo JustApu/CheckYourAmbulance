@@ -1,28 +1,47 @@
 """Tenant references, one-shot posting and append-only rows of returns, their lines and history,
 the links to the withdrawal and pick a returned line came from and the caps on them, the return
 posting command in the ledger's attribution rule, and the INVENTORY_RETURN audit target (SPEC 10.8
-MOV-9, 10.7 LED-1, LED-2, CST-2, LOT-1, AUD-1, issue #593; MariaDB 11.8)."""
+MOV-9, 10.7 LED-1, LED-2, CST-2, LOT-1, AUD-1, issue #593; MariaDB 11.8).
+
+Renumbering note (#593): this migration and 0035_returns now follow 0034_count_rules (#598). The
+audit rewrite below starts from 0034_count_rules, the latest audit-target writer (it added
+INVENTORY_COUNT over 0031_withdrawal_rules), and the kept-target assert includes INVENTORY_COUNT.
+The ledger trigger still starts from 0031_withdrawal_rules: neither 0032 nor 0034 redefines
+``cya_ledger_txn_bi``.
+"""
 
 import importlib
 
 from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
-# The ledger trigger's and the audit target's latest definitions, and the shared helpers (#590).
+# The ledger trigger's latest definition and the shared helpers (#590).
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
+# The latest migration that extends the audit target (INVENTORY_COUNT, #598).
+_audit = importlib.import_module("cya.inventory.migrations.0034_count_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
 
-AUDIT_TARGET_CHECK = _withdrawals.AUDIT_TARGET_CHECK.replace(
-    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION')",
-    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION','INVENTORY_RETURN')",
+KEPT_TARGETS = (
+    "INVENTORY_DISCREPANCY",
+    "INVENTORY_RECEIPT",
+    "PROPERTY_ASSET",
+    "RECEIPT_TYPE",
+    "INVENTORY_WITHDRAWAL",
+    "INVENTORY_DESTINATION",
+    "INVENTORY_COUNT",
 )
-CREATE_AUDIT_TARGET_GUARD = _withdrawals.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
-    "g.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
-    "g.organization_id=NEW.organization_id))\n"
+
+AUDIT_TARGET_CHECK = _audit.AUDIT_TARGET_CHECK.replace(
+    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION','INVENTORY_COUNT')",
+    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION','INVENTORY_COUNT','INVENTORY_RETURN')",
+)
+CREATE_AUDIT_TARGET_GUARD = _audit.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM inventory_count c WHERE c.id=NEW.target_id AND "
+    "c.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inventory_count c WHERE c.id=NEW.target_id AND "
+    "c.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'INVENTORY_RETURN' AND NOT EXISTS (\n"
     " SELECT 1 FROM inventory_return n WHERE n.id=NEW.target_id AND "
     "n.organization_id=NEW.organization_id)) THEN",
@@ -32,14 +51,7 @@ if (
     or CREATE_AUDIT_TARGET_GUARD.count("'INVENTORY_RETURN'") != 1
     or any(
         f"'{kept}'" not in text
-        for kept in (
-            "INVENTORY_DISCREPANCY",
-            "INVENTORY_RECEIPT",
-            "PROPERTY_ASSET",
-            "RECEIPT_TYPE",
-            "INVENTORY_WITHDRAWAL",
-            "INVENTORY_DESTINATION",
-        )
+        for kept in KEPT_TARGETS
         for text in (AUDIT_TARGET_CHECK, CREATE_AUDIT_TARGET_GUARD)
     )
 ):
@@ -325,10 +337,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _withdrawals.CREATE_AUDIT_TARGET_GUARD,
+    _audit.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    "ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` "
-    f"CHECK ({_withdrawals.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_audit.AUDIT_TARGET_CHECK})",
 ]
 
 
@@ -358,6 +369,7 @@ def refuse_reverse_with_return_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # Renumbering note (#593): follows 0035_returns, which follows 0034_count_rules (#598).
     dependencies = [("cya_inventory", "0035_returns")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
