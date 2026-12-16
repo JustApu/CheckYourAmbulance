@@ -107,13 +107,30 @@ def may_manage(access, row):
     return access.may("manage_stock", row.location_id)
 
 
+def _self_and_ancestors(organization_id, location_id):
+    """The location and every location above it."""
+    chain, current, depth = set(), str(location_id), 0
+    while current is not None and current not in chain and depth < 1000:
+        chain.add(current)
+        parent = (
+            StorageLocation.objects.filter(organization_id=organization_id, pk=current)
+            .values_list("parent_id", flat=True)
+            .first()
+        )
+        current = str(parent) if parent else None
+        depth += 1
+    return chain
+
+
 def location_has_open_count(organization_id, location_id):
-    """STO-2: open count work at a location: an open session scoped to it, or whose worklist
-    names a stock group there."""
+    """STO-2, CNT-1: open count work covers a location: it lies within an open session's scope
+    (the location or one of its ancestors is the scope location), or an open session's worklist
+    names a stock group there. Such a location is neither retired nor restored, so the countable
+    part of the scope stays as opened. The caller holds the agency lock, as counting does."""
     location_id = str(location_id)
-    if InventoryCount.objects.filter(
-        organization_id=organization_id, status="OPEN", location_id=location_id
-    ).exists():
+    if move_changes_open_scope(
+        organization_id, _self_and_ancestors(organization_id, location_id), ()
+    ):
         return True
     return InventoryCountGroup.objects.filter(
         organization_id=organization_id, count__status="OPEN", location_id=location_id

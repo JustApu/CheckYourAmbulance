@@ -516,7 +516,9 @@ END""",
     # STO-2, CNT-1: an open session's scope is fixed. A location's parent changes only when no
     # open session's scope location is an ancestor of it before the move and not after, or after
     # and not before (the symmetric difference of the two ancestor chains): a session scoped at
-    # the location, beneath it or at a common ancestor keeps the same subtree.
+    # the location, beneath it or at a common ancestor keeps the same subtree. Nor is a location
+    # within an open session's scope (itself or an ancestor is the scope location) retired or
+    # restored.
     r"""CREATE TRIGGER `cya_storage_location_count_bu` BEFORE UPDATE ON `storage_location`
 FOR EACH ROW BEGIN
 DECLARE a CHAR(36);
@@ -549,6 +551,18 @@ IF NOT (OLD.parent_id <=> NEW.parent_id) AND EXISTS (SELECT 1 FROM inventory_cou
    SET d1 = d1 + 1;
   END WHILE;
   SET pass = pass + 1;
+ END WHILE;
+END IF;
+IF NOT (OLD.state <=> NEW.state) THEN
+ SET a = NEW.id;
+ SET d1 = 0;
+ WHILE a IS NOT NULL AND d1 < 1000 DO
+  IF EXISTS (SELECT 1 FROM inventory_count c WHERE c.organization_id=NEW.organization_id
+   AND c.kind='SESSION' AND c.status='OPEN' AND c.location_id=a) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a location in an open count scope keeps its state';
+  END IF;
+  SET a = IF(d1 = 0, NEW.parent_id, (SELECT l.parent_id FROM storage_location l WHERE l.id=a));
+  SET d1 = d1 + 1;
  END WHILE;
 END IF;
 END""",

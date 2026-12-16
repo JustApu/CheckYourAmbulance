@@ -17,7 +17,12 @@ from cya.core.audit_commands import CommandDenied
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, counts
-from cya.inventory.commands import create_location, move_location, retire_location
+from cya.inventory.commands import (
+    create_location,
+    move_location,
+    restore_location,
+    retire_location,
+)
 from cya.inventory.count_views import count_detail, count_list, count_new, spot_new
 from cya.inventory.models import (
     CatalogItem,
@@ -402,6 +407,40 @@ class ClosingTests(CountCase):
         )
         self.invoke(counts.cancel_count, count_id=bay_count, revision=1, reason="Synthetic")
         self.invoke(retire_location, location_id=empty)
+
+    def test_an_empty_location_within_an_open_scope_is_neither_retired_nor_restored(self):
+        bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
+            "location_id"
+        ]
+        drawer = self.invoke(create_location, name="Synthetic drawer", parent_id=bin_id).body[
+            "location_id"
+        ]
+        spare = self.invoke(create_location, name="Synthetic spare", parent_id=bin_id).body[
+            "location_id"
+        ]
+        # The spare is retired before any session covers it; then a session opens over the shelf.
+        self.invoke(counts.cancel_count, count_id=self.count_id, revision=1, reason="Synthetic")
+        self.invoke(retire_location, location_id=spare)
+        self.count_id = self.open()["count_id"]
+        self.record(self.count_id, [self.identity(5)])
+        # Both are empty and beneath the open session's scope location (the shelf).
+        self.assertEqual(
+            self.refusal(retire_location, location_id=drawer), "LOCATION_HAS_OPEN_COUNT"
+        )
+        self.assertEqual(
+            self.refusal(restore_location, location_id=spare), "LOCATION_HAS_OPEN_COUNT"
+        )
+        with connection.cursor() as cursor:
+            for sql in (
+                "UPDATE storage_location SET state='RETIRED' WHERE id=%s",
+                "UPDATE storage_location SET state='ACTIVE' WHERE id=%s",
+            ):
+                target = drawer if "RETIRED" in sql else spare
+                with self.subTest(sql=sql), self.assertRaises(DatabaseError), transaction.atomic():
+                    cursor.execute(sql, [target])
+        self.finish(self.count_id)
+        self.invoke(retire_location, location_id=drawer)
+        self.invoke(restore_location, location_id=spare)
 
 
 class SpotCountTests(CountCase):

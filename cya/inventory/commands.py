@@ -330,7 +330,8 @@ def retire_location(*, location_id, **context):
 
             if location_has_property(org_id, row.pk):
                 raise CommandRefused("LOCATION_HAS_PROPERTY")
-            # STO-2: nor while an open count session is scoped to it or lists stock there (#598).
+            # STO-2: nor while it lies within an open count session's scope, or that session's
+            # worklist lists stock there (#598).
             from cya.inventory.counts import location_has_open_count
 
             if location_has_open_count(org_id, row.pk):
@@ -376,6 +377,11 @@ def restore_location(*, location_id, **context):
                 .exists()
             ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
+            # STO-2, CNT-1: nor restored into an open count session's scope (#598).
+            from cya.inventory.counts import location_has_open_count
+
+            if location_has_open_count(org_id, row.pk):
+                raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row.state = "ACTIVE"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RESTORE")

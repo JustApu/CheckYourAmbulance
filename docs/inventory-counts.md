@@ -80,7 +80,7 @@ The Inventory page links to Counts for users with *view stock* or *manage stock*
 
 ## Locations (STO-2)
 
-A location is not retired while open count work covers it: an open session scoped to it, or whose worklist lists stock there (`LOCATION_HAS_OPEN_COUNT`). Nor is it moved into or out of an open session's scope (see [Scope](#scope)).
+A location is not retired while open count work covers it: an open session scoped to it, or whose worklist lists stock there (`LOCATION_HAS_OPEN_COUNT`). More generally, a location within an open session's scope (the location or one of its ancestors is the scope location) is neither retired nor restored, even when it is empty, so the countable part of the scope stays as opened. Nor is a location moved into or out of an open session's scope (see [Scope](#scope)). The database enforces both (`cya_storage_location_count_bu`).
 
 ## Database rules (`0034_count_rules`)
 
@@ -89,7 +89,7 @@ A location is not retired while open count work covers it: an open session scope
 - `inventory_count_group` rows are inserted only by the open command of their open session, numbered from 1, inside the scope, matching their stock group; update and delete are refused.
 - `inventory_count_line` rows are inserted only by `INVENTORY_COUNT_RECORD` of an open session, or as the one line of a spot count by `INVENTORY_SPOT_COUNT`, attributed to the command's actor and instant, numbered next, of countable stock in scope. A worklist line has its group's identity; a line without a group is `UNEXPECTED` and names no worklist group of that identity; a correction replaces an earlier line of the same count. Update and delete are refused.
 - `inventory_count_event` rows are bound to their command (type, actor, instant and count), numbered from 1 (`OPENED`, or `FINISHED` for a spot count), and their snapshot must equal the live header, the worklist (on `OPENED`) and the lines that command recorded. Update and delete are refused.
-- `storage_location` changes its parent only when no open session's scope location is in the symmetric difference of the old and new ancestor chains (`cya_storage_location_count_bu`).
+- `storage_location` changes its parent only when no open session's scope location is in the symmetric difference of the old and new ancestor chains, and changes its state (retired or restored) only when neither it nor an ancestor is an open session's scope location (`cya_storage_location_count_bu`).
 - `catalog_item` changes its category only when no open session is scoped to the old or new category (`cya_catalog_item_count_bu`).
 - The audit target CHECK and guard admit `INVENTORY_COUNT` for an existing count.
 - Reversing the migration is refused once any count, worklist row, line, event, count audit event or count command receipt exists.
