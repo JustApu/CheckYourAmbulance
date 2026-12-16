@@ -15,6 +15,9 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-access",
         "inventory-stock",
         "inventory-value",
+        "inventory-receipts",
+        "inventory-receipt-new",
+        "inventory-receipt",
         "inventory-discrepancies",
         "inventory-discrepancy",
         "inventory-scan",
@@ -243,6 +246,12 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         # Stock value (SPEC 10.7 CST-3, issue #586): readable where the target user has financial
         # view; corrections are POSTs, refused under view-as by the middleware.
         "inventory-value",
+        # Receiving (SPEC 10.8 MOV-1, issue #587): the list and a receipt show only what the target
+        # user may see, and the new-receipt form is shown only to a target who may receive;
+        # saving, posting and discarding are POSTs, refused under view-as by the middleware.
+        "inventory-receipts",
+        "inventory-receipt-new",
+        "inventory-receipt",
         # Discrepancies (SPEC 10.10 DSC-1, issue #589): readable where the target user may view
         # stock; their changes are POSTs, refused under view-as by the middleware.
         "inventory-discrepancies",
@@ -374,6 +383,9 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipient",
         "inventory-stock",
         "inventory-value",
+        "inventory-receipts",
+        "inventory-receipt-new",
+        "inventory-receipt",
         "inventory-discrepancies",
         "inventory-discrepancy",
         "inventory-scan",

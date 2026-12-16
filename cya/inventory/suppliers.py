@@ -49,9 +49,9 @@ WEBSITE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 def receiving_may_add_suppliers(organization_id):
     """Whether this agency lets users who receive stock add a supplier (CAT-8 [P]).
 
-    The agency's Inventory settings (IAZ-2 inventory settings) do not exist yet. Issue #587
-    (receiving) owns this setting and the receiving page that calls ``create_supplier`` with a
-    receiving location; until then the answer is no, so only catalog managers add suppliers.
+    Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog managers
+    do, so this stays off and the receiving page (issue #587) offers to add a supplier only to
+    catalog managers, without a receiving location.
     """
     del organization_id
     return False
