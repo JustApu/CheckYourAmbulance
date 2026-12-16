@@ -8,7 +8,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import allocation, costs, ledger
+from cya.inventory import allocation, catalog, costs, ledger
 from cya.inventory.models import (
     CatalogItem,
     LedgerLine,
@@ -16,6 +16,7 @@ from cya.inventory.models import (
     StockBalance,
     StorageLocation,
 )
+from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_lots import LotCase
 
@@ -96,6 +97,12 @@ class AllocationCase(LotCase):
 
 class SuggestionTests(AllocationCase):
     def test_fefo_then_fifo_splits_across_groups_and_unknown_expiry_comes_last(self):
+        self.invoke(
+            catalog.update_item,
+            item_id=self.item_id,
+            revision=1,
+            values={**GLOVES, "expiry_policy": "OPTIONAL"},
+        )
         soon = self.dated(5, "SOON")
         first = self.dated(10, "FIRST")
         second = self.dated(10, "SECOND")
