@@ -279,6 +279,7 @@ class AuditIntegrityTests(TestCase):
             "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
             "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
             "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
+            "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
@@ -357,6 +358,7 @@ class AuditIntegrityTests(TestCase):
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
             "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
+            "inventory_discrepancy",  # issue #589: current discrepancy state (SPEC 10.10 DSC-1)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -508,6 +510,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "cost_layer",
                         "cost_correction",
                         "catalog_supplier_quote",
+                        "inventory_discrepancy_event",
                         "scan_label",
                     },
                 )
@@ -651,6 +654,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "cost_layer",
                     "cost_correction",
                     "catalog_supplier_quote",
+                    "inventory_discrepancy_event",
                     "scan_label",
                 },
             )
