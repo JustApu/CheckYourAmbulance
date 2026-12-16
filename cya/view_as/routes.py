@@ -13,6 +13,7 @@ URL_ROUTE_NAMES = frozenset(
         "home",
         "inventory-home",
         "inventory-access",
+        "inventory-stock",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -231,6 +232,9 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
+        # locations where the target user may view stock.
+        "inventory-stock",
         # The in-app contact page (SPEC 15.7.0 TEN-16, issue #539) shows the target user's own
         # sender details; sending is a POST, refused under view-as by the middleware and the view.
         "contact",
@@ -351,6 +355,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-stock",
         "web-manifest",
         "brand-icon",
         "fleet-readiness",

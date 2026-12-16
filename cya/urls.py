@@ -23,6 +23,7 @@ from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
 from cya.kits import (
     definition_admin_views,
@@ -59,6 +60,7 @@ urlpatterns = [
     path("", shell.home, name="home"),
     path("inventory/", shell.inventory, name="inventory-home"),
     path("inventory/access/", inventory_access_views.access, name="inventory-access"),
+    path("inventory/stock/", inventory_stock_views.stock_list, name="inventory-stock"),
     path("inventory/catalog/", inventory_catalog_views.catalog_list, name="inventory-catalog"),
     path(
         "inventory/catalog/<str:item_id>/",

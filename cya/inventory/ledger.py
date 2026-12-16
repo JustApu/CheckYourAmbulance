@@ -19,9 +19,11 @@ and corrections. It enforces what every posting shares:
   non-inventory item or an individually tracked asset, which is not a stock group (PROP-5); a
   withdrawal issues consumables only, because issuing returnable property is an assignment
   (PROP-5) and a consumable issued leaves the ledger's balances (LED-6, INVM-3);
-- lot and expiry policies at entry (LOT-1) and the usable-through date (LOT-3): expired stock is
-  never withdrawn, and enters a location, by receipt, return, opening balance or transfer, only
-  when that location is a quarantine location;
+- lot and expiry policies when stock enters (LOT-1): stock already held keeps its lot and expiry,
+  so a policy changed later never strands it (issue #585);
+- the usable-through date (LOT-3): expired stock is never withdrawn, and enters a location, by
+  receipt, return, opening balance or transfer, only when that location is a quarantine
+  location;
 - balances never negative at any effective instant (LED-3, LCR-2): a posting larger than a
   group's balance is refused here; overdraw (MOV-6) belongs to withdrawals (#590);
 - the effective instant: now, or, with the *backdate beyond window* permission at every affected
@@ -32,8 +34,11 @@ and corrections. It enforces what every posting shares:
 
 Locations: a posting names active locations; an in-transit location is managed by two-stage
 transfers (#592) and is never named directly. Stock in a quarantine location (STO-3) is never
-withdrawn and leaves only by disposition here; leaving quarantine by transfer, holds and recall
-arrive with #595.
+withdrawn. It leaves by disposition, or, when it is not expired, by a transfer made by a user
+who also has adjust at the quarantine location (LOT-3, issue #585). Holds, which also keep stock
+in quarantine, and recall arrive with #595.
+
+Which stock is usable (LOT-4), and the stock view, are in cya.inventory.stock.
 """
 
 import datetime
@@ -211,7 +216,24 @@ def _decide(actor, organization_id, permission, location_id):
     ).allowed
 
 
-def _require(actor, organization_id, transaction_type, lines, backdated):
+def _quarantine_sources(organization_id, lines, transaction_type):
+    """The quarantine locations a transfer takes stock out of (LOT-3).
+
+    A location's kind is fixed when it is created, so this is read before the lock; the posting
+    checks the kinds again under it.
+    """
+    if transaction_type != "TRANSFER":
+        return frozenset()
+    sources = {line["location_id"] for line in lines}
+    return frozenset(
+        str(pk)
+        for pk in StorageLocation.objects.filter(
+            organization_id=organization_id, pk__in=sources, kind="QUARANTINE"
+        ).values_list("pk", flat=True)
+    )
+
+
+def _require(actor, organization_id, transaction_type, lines, backdated, quarantined=()):
     locations = set()
     for line in lines:
         locations.add(line["location_id"])
@@ -222,6 +244,10 @@ def _require(actor, organization_id, transaction_type, lines, backdated):
         if not _decide(actor, organization_id, permission, location_id):
             raise CommandDenied(actor)
         if backdated and not _decide(actor, organization_id, "backdate_beyond_window", location_id):
+            raise CommandDenied(actor)
+    # LOT-3: stock leaves a quarantine location by transfer only for a user with adjust there.
+    for location_id in sorted(quarantined):
+        if not _decide(actor, organization_id, "adjust", location_id):
             raise CommandDenied(actor)
 
 
@@ -270,7 +296,7 @@ def _targets(org_id, lines, transaction_type):
     return targets
 
 
-def _locations(org_id, lines, transaction_type):
+def _locations(org_id, lines, transaction_type, quarantined=frozenset()):
     ids = set()
     for line in lines:
         ids.add(line["location_id"])
@@ -287,24 +313,36 @@ def _locations(org_id, lines, transaction_type):
             raise CommandRefused("LOCATION_RETIRED")
         if row.kind == "IN_TRANSIT":
             raise CommandRefused("LOCATION_NOT_POSTABLE")
-    # STO-3, LOT-3: stock in quarantine is not usable. It is not withdrawn, and it leaves by
-    # transfer only with #595; receipts, returns, opening balances, transfers in and disposals
-    # are allowed there.
-    if transaction_type in {"WITHDRAWAL", "TRANSFER"}:
-        for line in lines:
-            if rows[line["location_id"]].kind == "QUARANTINE":
-                raise CommandRefused("LOCATION_QUARANTINED")
+    # STO-3, LOT-3: stock in quarantine is not usable, so it is never withdrawn. Receipts,
+    # returns, opening balances, transfers in and disposals are allowed there, and a transfer out
+    # of stock that is not expired (checked per line) by a user with adjust there.
+    for line in lines:
+        source = rows[line["location_id"]]
+        if source.kind != "QUARANTINE":
+            continue
+        if transaction_type == "WITHDRAWAL":
+            raise CommandRefused("LOCATION_QUARANTINED")
+        if transaction_type == "TRANSFER" and str(source.pk) not in quarantined:
+            # The kind is fixed at creation; this only guards the permission check above.
+            raise CommandRefused("LOCATION_QUARANTINED")
     return rows
 
 
 def _check_policies(settings, line, transaction_type):
-    """LOT-1: a value only where tracked, and a required value whenever stock enters."""
+    """LOT-1: when stock enters, a value only where tracked, and a required value given.
+
+    Only stock entering Inventory is checked. A line that withdraws, transfers or disposes of
+    stock names a group already held, with the lot and expiry it was received with; a policy
+    changed since never strands that stock (issue #585).
+    """
+    if transaction_type not in INTO:
+        return
     for field, value in (("lot", line["lot"]), ("expiry", line["expiry"])):
         policy = settings[f"{field}_policy"]
         name = field.upper()
         if policy == "NOT_TRACKED" and value:
             raise CommandRefused(f"{name}_NOT_TRACKED")
-        if policy == "REQUIRED" and not value and transaction_type in INTO:
+        if policy == "REQUIRED" and not value:
             raise CommandRefused(f"{name}_REQUIRED")
 
 
@@ -329,6 +367,13 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
         # when that location is a quarantine location.
         arrives = destination if transaction_type == "TRANSFER" else line["location_id"]
         if expired and transaction_type == "WITHDRAWAL":
+            raise CommandRefused("STOCK_EXPIRED")
+        # LOT-3: expired stock leaves a quarantine location only by disposition.
+        if (
+            expired
+            and transaction_type == "TRANSFER"
+            and rows[line["location_id"]].kind == "QUARANTINE"
+        ):
             raise CommandRefused("STOCK_EXPIRED")
         if (
             expired
@@ -459,7 +504,8 @@ def post_transaction(
         cleaned, effective, text, why = _request(
             transaction_type, lines, effective_at, destination, destination_text, reason
         )
-        _require(actor, org_id, transaction_type, cleaned, effective is not None)
+        quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
+        _require(actor, org_id, transaction_type, cleaned, effective is not None, quarantined)
 
         def apply(receipt, current):
             recorded = receipt.recorded_at
@@ -467,7 +513,7 @@ def post_transaction(
             if instant > recorded:
                 raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
             targets = _targets(org_id, cleaned, transaction_type)
-            rows = _locations(org_id, cleaned, transaction_type)
+            rows = _locations(org_id, cleaned, transaction_type, quarantined)
             zone = ZoneInfo(current.user.organization.station_zone)
             movements = _movements(cleaned, targets, rows, transaction_type, instant, zone)
             _balances(org_id, movements)
