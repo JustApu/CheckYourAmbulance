@@ -767,6 +767,8 @@ class ReadableRouteViewAsTests(ScopeCase):
             location=StorageLocation.objects.create(
                 organization=self.org, name="Synthetic view-as count room"
             ),
+            # Its own category, so the open scope blocks no other fixture's catalog writes.
+            category="Synthetic view-as count category",
         )
 
         # Accountable property (#611): one asset at a storage location.

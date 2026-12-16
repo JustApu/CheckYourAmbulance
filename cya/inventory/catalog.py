@@ -414,6 +414,13 @@ def create_item(*, values, **context):
             _lock_agency(org_id)
             if _internal_id_taken(org_id, cleaned["internal_id"]):
                 raise CommandRefused("INTERNAL_ID_EXISTS")
+            # CNT-1: no countable item (inventory stock that is not individual property) joins
+            # an open count session that counts all items or its category (#598).
+            if cleaned["kind"] == "INVENTORY" and cleaned.get("tracking_mode") != "INDIVIDUAL":
+                from cya.inventory.counts import new_item_in_open_count
+
+                if new_item_in_open_count(org_id, cleaned.get("category", "")):
+                    raise CommandRefused("ITEM_IN_OPEN_COUNT")
             row = CatalogItem.objects.create(id=item_id, organization_id=org_id, **cleaned)
             _write_event(receipt, current, row, "ITEM_CREATED", item_snapshot(row))
 
@@ -556,6 +563,12 @@ def create_variant(*, item_id, values, **context):
         def apply(receipt, current):
             _lock_agency(org_id)
             item = _locked_item(org_id, item_id)
+            # CNT-1: no variant is created for an item an open count session covers (all
+            # items, that item, or its category): a variant is a new countable identity (#598).
+            from cya.inventory.counts import item_in_open_count
+
+            if item_in_open_count(org_id, item.pk, (item.category,)):
+                raise CommandRefused("ITEM_IN_OPEN_COUNT")
             if not item.variants.exists() and has_posted_transactions(item_id=item.pk):
                 # Stock is held as a variant or an item without variants, never a parent
                 # (CAT-2): an item that already holds stock cannot become a parent.

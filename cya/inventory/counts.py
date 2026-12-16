@@ -193,6 +193,16 @@ def item_in_open_count(organization_id, item_id, categories):
     )
 
 
+def new_item_in_open_count(organization_id, category):
+    """CNT-1: whether a new item in ``category`` would join an open session's scope: one that
+    counts all items, or that category (compared byte for byte). An item-scoped session never
+    covers a new item. The caller checks the item is countable and holds the agency lock."""
+    rows = InventoryCount.objects.filter(
+        organization_id=organization_id, kind="SESSION", status="OPEN", item_id__isnull=True
+    ).values_list("category", flat=True)
+    return any(not scoped or scoped == category for scoped in rows)
+
+
 # Values ---------------------------------------------------------------------------------------
 
 

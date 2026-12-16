@@ -537,6 +537,8 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
                 organization=self.org, name="Synthetic isolation count room"
             ),
             title="Synthetic isolation count",
+            # Its own category, so the open scope blocks no other fixture's catalog writes.
+            category="Synthetic isolation count category",
         ).pk
 
     def agency_a_receipt(self):

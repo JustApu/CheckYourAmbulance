@@ -27,6 +27,7 @@ from cya.inventory.commands import (
 from cya.inventory.count_views import count_detail, count_list, count_new, spot_new
 from cya.inventory.models import (
     CatalogItem,
+    CatalogVariant,
     InventoryCount,
     InventoryCountEvent,
     InventoryCountGroup,
@@ -532,6 +533,8 @@ class CountDatabaseTests(CountCase):
         self.bin = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
             "location_id"
         ]
+        # An item without stock, created before the session opens (none joins it after).
+        self.masks = self.create_item(internal_id="MSK-1", name="Synthetic mask")
         self.count_id = self.open()["count_id"]
         self.groups = self.worklist(self.count_id)
         self.record(self.count_id, [{"group_id": str(self.groups[0].pk), "quantity": 5}])
@@ -539,7 +542,7 @@ class CountDatabaseTests(CountCase):
     def test_a_correction_for_another_stock_group_is_refused(self):
         (original,) = self.lines_of(self.count_id)
         bin_id = self.bin
-        masks = self.create_item(internal_id="MSK-1", name="Synthetic mask")
+        masks = self.masks
         later = datetime.date(2031, 1, 31)
         with transaction.atomic():
             receipt = append_receipt(
@@ -877,13 +880,120 @@ class ScopeFreezeTests(CountCase):
         self.invoke(catalog.update_item, item_id=tube, revision=1, values=values)
         self.assertEqual(CatalogItem.objects.get(pk=tube).kind, "SERVICE")
 
+    def test_no_variant_is_created_for_a_covered_item(self):
+        tube = self.create_item(internal_id="TUB-1", name="Synthetic tube")
+        sized = self.create_item(internal_id="SZD-1", name="Synthetic sized")
+        self.add_variant(sized, "SZD-1-S", {"Size": "S"})
+        other = self.create_item(internal_id="OTH-1", name="Synthetic other", category="Other")
+        # A broad session covers every item; a category session covers only its category.
+        count_id = self.open()["count_id"]
+        for label, item_id, internal_id in (
+            ("first variant", tube, "TUB-1-S"),
+            ("further variant", sized, "SZD-1-M"),
+        ):
+            with self.subTest(case=label):
+                self.assertEqual(
+                    self.refusal(
+                        catalog.create_variant,
+                        item_id=item_id,
+                        values={"internal_id": internal_id, "attributes": {"Size": "M"}},
+                    ),
+                    "ITEM_IN_OPEN_COUNT",
+                )
+        with (
+            self.assertRaisesMessage(DatabaseError, "no variant joins an open count scope"),
+            transaction.atomic(),
+        ):
+            CatalogVariant(
+                id=new_id(),
+                organization=self.org,
+                item_id=tube,
+                internal_id="TUB-1-D",
+                attributes={"Size": "D"},
+            ).save(force_insert=True)
+        self.record(count_id, [self.identity(1, item_id=tube)])
+        self.finish(count_id)
+        self.open(location_id=self.cabinet, category="Airway")
+        self.add_variant(other, "OTH-1-S", {"Size": "S"})
+        self.open(location_id=self.cabinet, category="")
+        self.assertEqual(
+            self.refusal(
+                catalog.create_variant,
+                item_id=other,
+                values={"internal_id": "OTH-1-M", "attributes": {"Size": "M"}},
+            ),
+            "ITEM_IN_OPEN_COUNT",
+        )
+        self.assertEqual(CatalogVariant.objects.filter(item_id=tube).count(), 0)
+
+    def test_no_countable_item_is_created_into_an_open_scope(self):
+        count_id = self.open()["count_id"]
+        # A broad session counts all items: a countable item may not join it.
+        self.assertEqual(
+            self.refusal(
+                catalog.create_item,
+                values={**GLOVES, "internal_id": "NEW-1", "name": "Synthetic new item"},
+            ),
+            "ITEM_IN_OPEN_COUNT",
+        )
+        with (
+            self.assertRaisesMessage(DatabaseError, "no countable item joins an open count scope"),
+            transaction.atomic(),
+        ):
+            CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="NEW-2",
+                name="Synthetic direct item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="OPTIONAL",
+                expiry_policy="OPTIONAL",
+            )
+        # Items that are not countable are created as usual.
+        self.create_item(
+            internal_id="SVC-1",
+            name="Synthetic service",
+            kind="SERVICE",
+            tracking_mode=None,
+            lot_policy=None,
+            expiry_policy=None,
+        )
+        self.create_item(
+            internal_id="AST-1",
+            name="Synthetic asset",
+            tracking_mode="INDIVIDUAL",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        )
+        self.record(count_id, [self.identity(1)])
+        self.finish(count_id)
+        # A category session covers only its category; an item session no new item.
+        self.open(location_id=self.cabinet, category="Airway")
+        self.open(location_id=self.cabinet, item_id=self.item_id)
+        self.assertEqual(
+            self.refusal(
+                catalog.create_item,
+                values={
+                    **GLOVES,
+                    "internal_id": "AIR-1",
+                    "name": "Synthetic airway",
+                    "category": "Airway",
+                },
+            ),
+            "ITEM_IN_OPEN_COUNT",
+        )
+        other = self.create_item(internal_id="OTH-1", name="Synthetic other", category="Other")
+        self.assertTrue(CatalogItem.objects.filter(pk=other).exists())
+        self.assertFalse(CatalogItem.objects.filter(internal_id__in=["NEW-1", "NEW-2"]).exists())
+
     def test_worklist_lines_stay_recordable_after_unrelated_changes(self):
         annex = self.location("Synthetic annex")
         self.stock(5)
+        tubes = self.create_item(internal_id="TUB-1", name="Synthetic tube", category="Other")
         count_id = self.open()["count_id"]
         (group,) = self.worklist(count_id)
         self.move(self.cabinet, annex)
-        tubes = self.create_item(internal_id="TUB-1", name="Synthetic tube", category="Other")
         command, kwargs = self.recategorize(tubes, "Suction", "TUB-1", "Synthetic tube")
         self.invoke(command, **kwargs)
         command, kwargs = self.recategorize(

@@ -590,6 +590,28 @@ IF NOT (OLD.state <=> NEW.state) THEN
  END WHILE;
 END IF;
 END""",
+    # CNT-1: no countable item (inventory, not individual property) is created while an open
+    # session counts all items or its category; an item-scoped session never covers a new item.
+    r"""CREATE TRIGGER `cya_catalog_item_count_bi` BEFORE INSERT ON `catalog_item`
+FOR EACH ROW BEGIN
+IF NEW.kind = 'INVENTORY' AND NOT (NEW.tracking_mode <=> 'INDIVIDUAL')
+ AND EXISTS (SELECT 1 FROM inventory_count c
+ WHERE c.organization_id=NEW.organization_id AND c.kind='SESSION' AND c.status='OPEN'
+ AND c.item_id IS NULL AND (c.category='' OR c.category=BINARY NEW.category))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no countable item joins an open count scope';
+END IF;
+END""",
+    # CNT-1: no variant is created for an item an open session covers (all items, that item, or
+    # its category): a variant is a new countable identity.
+    r"""CREATE TRIGGER `cya_catalog_variant_count_bi` BEFORE INSERT ON `catalog_variant`
+FOR EACH ROW BEGIN
+IF EXISTS (SELECT 1 FROM inventory_count c JOIN catalog_item i ON i.id=NEW.item_id
+ WHERE c.organization_id=NEW.organization_id AND c.kind='SESSION' AND c.status='OPEN'
+ AND (c.item_id=NEW.item_id OR (c.item_id IS NULL
+  AND (c.category='' OR c.category=BINARY i.category))))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no variant joins an open count scope';
+END IF;
+END""",
     # CNT-1: an item's category does not move into or out of an open session's category scope,
     # and an item an open session covers (all items, that item, or its old or new category)
     # keeps the kind and tracking mode that decide whether it is countable.
