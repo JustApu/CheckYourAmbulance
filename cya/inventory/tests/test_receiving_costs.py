@@ -128,7 +128,9 @@ class StockOnlyPostingTests(CostAuthorCase):
             with self.subTest(field=field):
                 receipt_id, line = self.priced()
                 self.update(
-                    receipt_id, [self.kept(line, self.shelf, 4, **change)], actor=self.supervisor
+                    receipt_id,
+                    [self.kept(line, self.shelf, **{"quantity": 4, **change})],
+                    actor=self.supervisor,
                 )
                 [line] = self.lines_of(receipt_id)
                 self.assertEqual(
