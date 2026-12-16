@@ -273,6 +273,7 @@ class AuditIntegrityTests(TestCase):
             "inventory_grant",  # issue #579: append-only, effective-dated permission revisions
             "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
             "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
+            "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -348,6 +349,7 @@ class AuditIntegrityTests(TestCase):
             "supplier",  # issue #582: shared supplier directory, never deleted (SPEC 10.6 CAT-8)
             "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
+            "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -493,6 +495,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "storage_location_event",
                         "catalog_event",
                         "supplier_event",
+                        "recipient_event",
                     },
                 )
             finally:
@@ -629,6 +632,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "storage_location_event",
                     "catalog_event",
                     "supplier_event",
+                    "recipient_event",
                 },
             )
             cursor.execute(

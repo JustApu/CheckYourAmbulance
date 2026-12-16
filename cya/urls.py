@@ -22,6 +22,7 @@ from cya.inspections import views as inspection_views
 from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import catalog_views as inventory_catalog_views
+from cya.inventory import recipient_views as inventory_recipient_views
 from cya.inventory import supplier_views as inventory_supplier_views
 from cya.kits import (
     definition_admin_views,
@@ -71,6 +72,16 @@ urlpatterns = [
         "inventory/suppliers/<str:supplier_id>/",
         inventory_supplier_views.supplier_detail,
         name="inventory-supplier",
+    ),
+    path(
+        "inventory/recipients/",
+        inventory_recipient_views.recipient_list,
+        name="inventory-recipients",
+    ),
+    path(
+        "inventory/recipients/<str:recipient_id>/",
+        inventory_recipient_views.recipient_detail,
+        name="inventory-recipient",
     ),
     path("manifest.webmanifest", brand_views.manifest, name="web-manifest"),
     path("icons/<str:name>", brand_views.icon, name="brand-icon"),

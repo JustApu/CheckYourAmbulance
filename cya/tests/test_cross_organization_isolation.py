@@ -407,6 +407,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "request_id": request.body["request_id"],
             "selection_id": self.agency_a_audit_selection(),
             "supplier_id": self.agency_a_supplier(),
+            "recipient_id": self.agency_a_recipient(),
         }
 
     def agency_a_route_objects(self):
@@ -519,6 +520,23 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             if not set(parameters) - LITERAL_PARAMETERS and name not in NOT_ORGANIZATION_VIEWS:
                 yield route, name, parameters
 
+    def agency_a_recipient(self):
+        """One recipient of agency A (#612), for the recipient page route, with contact details."""
+        from cya.inventory.models import Recipient
+        from cya.inventory.recipients import email_key
+        from cya.inventory.suppliers import name_key
+
+        name, email = "Synthetic isolation recipient", "isolation-recipient@example.invalid"
+        return Recipient.objects.create(
+            organization=self.org,
+            kind="PERSON",
+            external=True,
+            name=name,
+            name_key=name_key(name),
+            email=email,
+            email_key=email_key(email),
+        ).pk
+
     def markers_of_a(self):
         """Strings that appear only in agency A's data: its object ids and its names."""
         return {
@@ -527,6 +545,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             self.vehicle.display_name,
             self.org.name,
             "Synthetic isolation supplier",  # #582: the agency-A supplier's name
+            # #612: the agency-A recipient's name and email.
+            "Synthetic isolation recipient",
+            "isolation-recipient@example.invalid",
             # #581: the catalog item fixture's name and internal id.
             "Synthetic isolation catalog item",
             "ISO-CAT-1",

@@ -1,0 +1,7 @@
+<p><label for="{{ prefix }}-name">Name</label><input id="{{ prefix }}-name" name="name" maxlength="200" required value="{{ values.name|default:'' }}"></p>
+<fieldset><legend>Kind</legend>
+{% for key, label in kinds %}<p><input id="{{ prefix }}-kind-{{ key }}" name="kind" type="radio" value="{{ key }}" required{% if key == kind_choice %} checked{% endif %}> <label for="{{ prefix }}-kind-{{ key }}">{{ label }}</label></p>
+{% endfor %}</fieldset>
+<p><label for="{{ prefix }}-email">Email (optional)</label><input id="{{ prefix }}-email" name="email" type="email" maxlength="254" value="{{ values.email|default:'' }}"></p>
+<p><label for="{{ prefix }}-phone">Phone (optional)</label><input id="{{ prefix }}-phone" name="phone" type="tel" maxlength="40" value="{{ values.phone|default:'' }}"></p>
+<p><label for="{{ prefix }}-address">Address (optional)</label><textarea id="{{ prefix }}-address" name="address" maxlength="1000">{{ values.address|default:'' }}</textarea></p>

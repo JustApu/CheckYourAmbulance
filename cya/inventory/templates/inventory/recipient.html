@@ -1,0 +1,64 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'inventory-recipients' %}">Back to recipients</a></p>
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The recipient was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+<section aria-labelledby="recipient-summary-heading" class="panel">
+  <h2 id="recipient-summary-heading">{{ recipient.name }}</h2>
+  <dl>
+    <dt>Kind</dt><dd>{{ recipient.kind_label }}</dd>
+    <dt>User account</dt><dd>{% if recipient.user %}{{ recipient.user.display_name }}{% else %}None{% endif %}</dd>
+    {% if recipient.email %}<dt>Email</dt><dd>{{ recipient.email }}</dd>{% endif %}
+    {% if recipient.phone %}<dt>Phone</dt><dd>{{ recipient.phone }}</dd>{% endif %}
+    {% if recipient.address %}<dt>Address</dt><dd>{{ recipient.address|linebreaksbr }}</dd>{% endif %}
+    <dt>Status</dt><dd>{% if recipient.active %}Active{% else %}Inactive: their history and any property still assigned to them are kept.{% endif %}</dd>
+  </dl>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_active"><input type="hidden" name="revision" value="{{ recipient.revision }}">
+    <input type="hidden" name="active" value="{% if recipient.active %}0{% else %}1{% endif %}">
+    <button type="submit" class="button">{% if recipient.active %}Make recipient inactive{% else %}Make recipient active{% endif %}</button>
+  </form>
+</section>
+{% if similar %}
+<section aria-labelledby="recipient-similar-heading">
+  <h2 id="recipient-similar-heading">Other recipients with the same name</h2>
+  <ul>{% for other in similar %}<li><a href="{% url 'inventory-recipient' other.pk %}">{{ other.name }}</a>, {{ other.kind_label }}{% if other.email %}, {{ other.email }}{% endif %}{% if not other.active %} (inactive){% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if users %}
+<section aria-labelledby="recipient-link-heading">
+  <h2 id="recipient-link-heading">Link to a user account</h2>
+  <p>Once linked, the entry stays linked to that account.</p>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="link_user"><input type="hidden" name="revision" value="{{ recipient.revision }}">
+    <p><label for="link-user">User</label><select id="link-user" name="user_id" required>{% for member in users %}<option value="{{ member.pk }}">{{ member.display_name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Link user account</button>
+  </form>
+</section>
+{% endif %}
+<section aria-labelledby="recipient-edit-heading">
+  <h2 id="recipient-edit-heading">Change the recipient</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ recipient.revision }}">
+    {% include "inventory/recipient_fields.html" with prefix="edit" values=recipient %}
+    <button type="submit" class="button primary">Save changes</button>
+  </form>
+</section>
+<section aria-labelledby="recipient-history-heading">
+  <h2 id="recipient-history-heading">History</h2>
+  {% if events %}
+  <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the complete record as it was saved.</p>
+  <ol>
+  {% for event in events %}
+    <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
+      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
+  {% endfor %}
+  </ol>
+  {% if newer_history is not None %}<a href="?history={{ newer_history }}#recipient-history-heading">Newer changes</a>{% endif %}
+  {% if older_history is not None %}<a href="?history={{ older_history }}#recipient-history-heading">Older changes</a>{% endif %}
+  {% else %}
+  <p>{% if history_offset %}No older changes. <a href="?#recipient-history-heading">Newest changes</a>{% else %}No history.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

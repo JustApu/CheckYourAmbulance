@@ -17,6 +17,8 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-recipients",
+        "inventory-recipient",
         "contact",
         "web-manifest",
         "brand-icon",
@@ -227,6 +229,8 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-recipients",
+        "inventory-recipient",
         # The in-app contact page (SPEC 15.7.0 TEN-16, issue #539) shows the target user's own
         # sender details; sending is a POST, refused under view-as by the middleware and the view.
         "contact",
@@ -345,6 +349,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-catalog-item",
         "inventory-suppliers",
         "inventory-supplier",
+        "inventory-recipients",
+        "inventory-recipient",
         "web-manifest",
         "brand-icon",
         "fleet-readiness",

@@ -174,6 +174,8 @@ def _route_path(name, pattern, route_values=None):
         kwargs["item_id"] = route_values.get("catalog_item_id", kwargs["item_id"])
     if name == "inventory-supplier":
         kwargs["supplier_id"] = route_values.get("supplier_id", kwargs["supplier_id"])
+    if name == "inventory-recipient":
+        kwargs["recipient_id"] = route_values.get("recipient_id", kwargs["recipient_id"])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -692,7 +694,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
-        from cya.inventory.models import CatalogItem, Supplier
+        from cya.inventory.models import CatalogItem, Recipient, Supplier
 
         catalog_item = CatalogItem.objects.create(
             organization=self.org,
@@ -708,9 +710,18 @@ class ReadableRouteViewAsTests(ScopeCase):
             name_key="synthetic view-as supplier",
         )
 
+        recipient = Recipient.objects.create(
+            organization=self.org,
+            kind="ORGANIZATION",
+            external=True,
+            name="Synthetic view-as recipient",
+            name_key="synthetic view-as recipient",
+        )
+
         return {
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
+            "recipient_id": str(recipient.pk),
             "vehicle_id": vehicle_id,
             "template_id": template_id,
             "legacy_template_id": str(legacy_template.pk),

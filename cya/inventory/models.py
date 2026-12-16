@@ -581,3 +581,109 @@ class UnitConversion(models.Model):
 
     def __str__(self):
         return f"UnitConversion {self.unit} = {self.base_quantity} {self.base_unit} ({self.pk})"
+
+
+# Recipient directory (SPEC 10.13 PROP-4, IAZ-2 directory; issue #612): the people and
+# organizations accountable property can be assigned to. It is not a personnel or HR record, so it
+# holds only a name, kind and optional contact details. Recipients are never deleted: an inactive
+# recipient keeps their history and outstanding property.
+RECIPIENT_KINDS = ("PERSON", "ORGANIZATION")
+RECIPIENT_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED", "LINKED")
+
+
+class Recipient(models.Model):
+    """One recipient (PROP-4).
+
+    ``external`` marks an outside individual or organization; an entry that is not external is a
+    member of the agency, with or without a user account. ``user`` links the entry to that member's
+    account: an entry for an existing user names it from the start, and a non-user entry may be
+    linked later, once. ``name_key`` (the case-folded name) flags likely duplicates and is not
+    unique; ``email_key`` (the case-folded email) is unique in the agency, as is ``user``.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=12)
+    external = models.BooleanField(default=False)
+    user = models.ForeignKey(
+        "cya_accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="recipient_entries",
+    )
+    name = models.CharField(max_length=200)
+    name_key = models.CharField(max_length=600, db_collation="utf8mb4_bin")
+    email = models.CharField(max_length=254, default="", blank=True)
+    email_key = models.CharField(  # noqa: DJ001 - NULL when there is no email, so it may repeat
+        max_length=254, null=True, blank=True, db_collation="utf8mb4_bin"
+    )
+    phone = models.CharField(max_length=40, default="", blank=True)
+    address = models.TextField(default="", blank=True)
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "recipient"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="recipient_org_id"),
+            models.UniqueConstraint(fields=["organization", "user"], name="recipient_user"),
+            models.UniqueConstraint(fields=["organization", "email_key"], name="recipient_email"),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=RECIPIENT_KINDS), name="recipient_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(user__isnull=True) | models.Q(kind="PERSON", external=False),
+                name="recipient_user_is_member",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="recipient_name_text"
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(email="") & models.Q(email_key__isnull=True))
+                | (~models.Q(email="") & models.Q(email_key__isnull=False)),
+                name="recipient_email_key",
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="recipient_revision"),
+        ]
+        indexes = [models.Index(fields=["organization", "name_key"], name="recipient_name")]
+
+    def __str__(self):
+        return f"Recipient {self.name} ({self.pk})"
+
+
+class RecipientEvent(models.Model):
+    """One immutable recipient change with the complete post-change record."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    recipient = models.ForeignKey(Recipient, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "recipient_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="recipient_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["recipient", "sequence"], name="recipient_evt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="recipient_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=RECIPIENT_EVENT_TYPES),
+                name="recipient_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"RecipientEvent {self.event_type} #{self.sequence} ({self.pk})"
