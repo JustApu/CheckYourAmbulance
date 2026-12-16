@@ -305,11 +305,16 @@ def retire_location(*, location_id, **context):
             ).exists():
                 raise CommandRefused("LOCATION_HAS_ACTIVE_CHILDREN")
             # STO-2: a location holding stock is not retired until it is empty (ledger, #584).
-            # Count-work and property models register their references as they land.
+            # Count-work models register their references as they land.
             if StockBalance.objects.filter(
                 organization_id=org_id, location_id=row.pk, quantity__gt=0
             ).exists():
                 raise CommandRefused("LOCATION_HAS_STOCK")
+            # STO-2: nor while it is the home location of property, or holds an asset (#611).
+            from cya.inventory.property import location_has_property
+
+            if location_has_property(org_id, row.pk):
+                raise CommandRefused("LOCATION_HAS_PROPERTY")
             row.state = "RETIRED"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RETIRE")

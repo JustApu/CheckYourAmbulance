@@ -282,6 +282,7 @@ class AuditIntegrityTests(TestCase):
             "inventory_receipt_event",  # issue #587: receipt history (SPEC 10.8 MOV-1, AUD-1)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
+            "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -358,6 +359,7 @@ class AuditIntegrityTests(TestCase):
             "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
+            "property_asset",  # issue #611: asset record, never deleted (SPEC 10.13 PROP-2, PROP-3)
             "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
             "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
             "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
@@ -515,6 +517,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "catalog_supplier_quote",
                         "inventory_discrepancy_event",
                         "scan_label",
+                        "property_asset_event",
                         "inventory_receipt_event",
                     },
                 )
@@ -660,6 +663,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "catalog_supplier_quote",
                     "inventory_discrepancy_event",
                     "scan_label",
+                    "property_asset_event",
                     "inventory_receipt_event",
                 },
             )

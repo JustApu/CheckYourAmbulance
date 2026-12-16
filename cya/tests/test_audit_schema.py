@@ -118,6 +118,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "catalog_supplier_quote",
                     "inventory_discrepancy_event",
                     "scan_label",
+                    "property_asset_event",
                     "inventory_receipt_event",
                 },
             )

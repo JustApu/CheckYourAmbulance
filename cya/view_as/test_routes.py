@@ -176,6 +176,8 @@ def _route_path(name, pattern, route_values=None):
         kwargs["supplier_id"] = route_values.get("supplier_id", kwargs["supplier_id"])
     if name == "inventory-recipient":
         kwargs["recipient_id"] = route_values.get("recipient_id", kwargs["recipient_id"])
+    if name == "inventory-property-asset":
+        kwargs["asset_id"] = route_values.get("asset_id", kwargs["asset_id"])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -702,6 +704,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             StorageLocation,
             Supplier,
         )
+        from cya.testing.property import record_asset
 
         catalog_item = CatalogItem.objects.create(
             organization=self.org,
@@ -750,12 +753,33 @@ class ReadableRouteViewAsTests(ScopeCase):
             opened_at=timezone.now(),
         )
 
+        # Accountable property (#611): one asset at a storage location.
+        asset = record_asset(
+            organization=self.org,
+            user=crew,
+            asset_tag="VIEW-AS-ASSET-1",
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="VIEW-AS-AED",
+                name="Synthetic view-as monitor",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="INDIVIDUAL",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            home_location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as station"
+            ),
+        )
+
         return {
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),
+            "asset_id": str(asset.pk),
             "vehicle_id": vehicle_id,
             "template_id": template_id,
             "legacy_template_id": str(legacy_template.pk),

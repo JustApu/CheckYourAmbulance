@@ -1,0 +1,14 @@
+<p><label for="{{ prefix }}-asset-tag">Asset ID</label>
+<input id="{{ prefix }}-asset-tag" name="asset_tag" maxlength="64" required value="{{ values.asset_tag|default:'' }}"></p>
+<p><label for="{{ prefix }}-serial">Serial number</label>
+<input id="{{ prefix }}-serial" name="serial_number" maxlength="100" value="{{ values.serial_number|default:'' }}"></p>
+<p><label for="{{ prefix }}-make">Make</label>
+<input id="{{ prefix }}-make" name="make" maxlength="100" value="{{ values.make|default:'' }}"></p>
+<p><label for="{{ prefix }}-model">Model</label>
+<input id="{{ prefix }}-model" name="model_name" maxlength="100" value="{{ values.model_name|default:'' }}"></p>
+<p><label for="{{ prefix }}-barcode">Barcode</label>
+<input id="{{ prefix }}-barcode" name="barcode" maxlength="128" value="{{ values.barcode|default:'' }}"></p>
+<p><label for="{{ prefix }}-acquired">Acquired on</label>
+<input id="{{ prefix }}-acquired" name="acquired_on" type="date" value="{% if values.acquired_on.isoformat %}{{ values.acquired_on.isoformat }}{% else %}{{ values.acquired_on|default:'' }}{% endif %}"></p>
+<p><label for="{{ prefix }}-condition">Condition</label>
+<input id="{{ prefix }}-condition" name="condition" maxlength="100" value="{{ values.condition|default:'' }}"></p>

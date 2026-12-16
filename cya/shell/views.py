@@ -330,9 +330,13 @@ def inventory(request):
             or Access(user).anywhere("manage_stock")
             or allowed_at_root(user, "manage_stock")
         )
+        from cya.inventory.property import Access as PropertyAccess
+
+        can_use_property = PropertyAccess(user).anywhere("property")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
+        can_use_property = False
     return render(
         request,
         "shell/inventory.html",
@@ -346,5 +350,6 @@ def inventory(request):
             "can_receive": can_receive,
             "can_view_discrepancies": can_view_discrepancies,
             "can_scan": can_scan,
+            "can_use_property": can_use_property,
         },
     )

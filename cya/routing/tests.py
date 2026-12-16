@@ -420,6 +420,8 @@ class RoutingAuditCleanup:
                             "ledger_line",
                             "ledger_transaction",
                             "stock_balance",
+                            "property_asset_event",
+                            "property_asset",
                             "scan_label",
                             "recipient_event",
                             "recipient",

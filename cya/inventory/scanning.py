@@ -47,6 +47,7 @@ from cya.inventory.models import (
     CatalogBarcode,
     CatalogItem,
     CatalogVariant,
+    PropertyAsset,
     ScanLabel,
     StorageLocation,
     UnitConversion,
@@ -476,13 +477,26 @@ def reserved(code):
     return bool(LABEL_CODE.match(code.upper()))
 
 
-def assigned_elsewhere(organization_id, code):
-    """Whether an active catalog barcode or a label already uses ``code`` or, for a GTIN, an
-    equivalent form of it."""
-    codes = gtin_forms(code) if gtin_valid(code) else [code]
+def code_forms(code):
+    """``code`` and, for a valid GTIN, its equivalent forms: what a scan of it matches."""
+    return gtin_forms(code) if gtin_valid(code) else [code]
+
+
+def catalog_assigns(organization_id, code):
+    """Whether an active catalog barcode uses ``code`` or an equivalent form of it."""
     return CatalogBarcode.objects.filter(
-        organization_id=organization_id, active_code__in=codes
+        organization_id=organization_id, active_code__in=code_forms(code)
     ).exists()
+
+
+def assigned_elsewhere(organization_id, code):
+    """Whether an active catalog barcode, or an asset's barcode (PROP-2, issue #611), already
+    uses ``code`` or, for a GTIN, an equivalent form of it."""
+    return catalog_assigns(organization_id, code) or (
+        PropertyAsset.objects.filter(
+            organization_id=organization_id, barcode__in=code_forms(code)
+        ).exists()
+    )
 
 
 # Labels -------------------------------------------------------------------------------------
