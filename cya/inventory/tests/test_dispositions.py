@@ -1,7 +1,9 @@
 """Stock dispositions (SPEC 10.8 MOV-3, MOV-11, 10.7 LED-5, CST-2; issue #594)."""
 
 from unittest import mock
+from uuid import uuid4
 
+from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory
 from django.utils import timezone
 
@@ -449,18 +451,44 @@ class DispositionPermissionTests(DispositionCase):
             idp_subject="foreign-disposition",
             email="foreign-disposition@example.test",
         )
-        foreign = InventoryDisposition.objects.create(
-            organization=other,
-            reason=foreign_reason,
-            created_by=foreign_user,
-            created_at=timezone.now(),
-        )
+        from cya.testing.dispositions import record_disposition
+
+        foreign = record_disposition(organization=other, user=foreign_user, reason=foreign_reason)
         self.assertFalse(
             any(
                 row.pk == foreign.pk
                 for row in dispositions.visible_dispositions(self.admin, "DRAFT")
             )
         )
+
+    def test_a_raw_header_insert_is_refused_without_its_command(self):
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a disposition starts with its command"),
+        ):
+            InventoryDisposition.objects.create(
+                organization=self.org,
+                reason=self.reasons["DAMAGED"],
+                created_by=self.admin,
+                created_at=timezone.now(),
+            )
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a disposition starts with its command"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "INSERT INTO inventory_disposition "
+                "(id, organization_id, status, reason_id, notes, created_by_id, "
+                "created_at, revision) VALUES (%s, %s, 'DRAFT', %s, '', %s, %s, 1)",
+                [
+                    str(uuid4()),
+                    str(self.org.pk),
+                    str(self.reasons["DAMAGED"].pk),
+                    str(self.admin.pk),
+                    timezone.now(),
+                ],
+            )
 
     def test_a_post_needs_a_line(self):
         draft = self.ddraft([])

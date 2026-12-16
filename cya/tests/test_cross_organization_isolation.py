@@ -571,19 +571,18 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
 
     def agency_a_disposition(self):
         """One empty draft disposition of agency A (#594), for the disposition page route."""
-        from django.utils import timezone
 
         from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
-        from cya.inventory.models import InventoryDisposition, InventoryDispositionReason
+        from cya.inventory.models import InventoryDispositionReason
+        from cya.testing.dispositions import record_disposition
 
         ensure_default_disposition_reasons(self.org.pk)
-        return InventoryDisposition.objects.create(
+        return record_disposition(
             organization=self.org,
+            user=self.crew,
             reason=InventoryDispositionReason.objects.get(
                 organization=self.org, seed_key="EXPIRED"
             ),
-            created_by=self.crew,
-            created_at=timezone.now(),
         ).pk
 
     def agency_a_discrepancy(self):

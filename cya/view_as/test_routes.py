@@ -23,7 +23,7 @@ from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.accounts.models import Organization
+from cya.accounts.models import Organization, User
 from cya.attention import shared_picture as readiness_shared_picture
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
@@ -700,7 +700,6 @@ class ReadableRouteViewAsTests(ScopeCase):
         from cya.inventory.models import (
             CatalogItem,
             InventoryDiscrepancy,
-            InventoryDisposition,
             InventoryDispositionReason,
             InventoryReceipt,
             InventoryWithdrawal,
@@ -763,13 +762,14 @@ class ReadableRouteViewAsTests(ScopeCase):
 
         # A draft disposition (#594) for the disposition page: an empty draft is seen by those
         # with adjust at an active location, which a grant at the root covers.
-        disposition = InventoryDisposition.objects.create(
+        from cya.testing.dispositions import record_disposition
+
+        disposition = record_disposition(
             organization=self.org,
+            user=User.objects.get(pk=crew_id),
             reason=InventoryDispositionReason.objects.get(
                 organization=self.org, seed_key="EXPIRED"
             ),
-            created_by_id=crew_id,
-            created_at=timezone.now(),
         )
 
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
