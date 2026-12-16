@@ -236,6 +236,9 @@ class CatalogItem(models.Model):
     tracking_mode = models.CharField(max_length=12, null=True)  # noqa: DJ001 (inventory only)
     lot_policy = models.CharField(max_length=12, null=True)  # noqa: DJ001 (inventory only)
     expiry_policy = models.CharField(max_length=12, null=True)  # noqa: DJ001 (inventory only)
+    # SPEC 18.0.0 EXW-1 (issue #601): this item's own expiration warning intervals, largest first;
+    # None uses Inventory's (cya.core.expiry_warnings), [] warns for none. Inventory items only.
+    expiry_warning_days = models.JSONField(null=True)
     active = models.BooleanField(default=True)
     revision = models.PositiveIntegerField(default=1)
 
@@ -263,6 +266,7 @@ class CatalogItem(models.Model):
                             tracking_mode__isnull=True,
                             lot_policy__isnull=True,
                             expiry_policy__isnull=True,
+                            expiry_warning_days__isnull=True,
                         )
                     )
                 ),

@@ -14,6 +14,7 @@
     <dt>Tracking mode</dt><dd>{% for key, label in tracking_labels.items %}{% if key == item.tracking_mode %}{{ label }}{% endif %}{% endfor %}</dd>
     <dt>Lot numbers</dt><dd>{% for key, label in policy_labels.items %}{% if key == item.lot_policy %}{{ label }}{% endif %}{% endfor %}</dd>
     <dt>Expiration dates</dt><dd>{% for key, label in policy_labels.items %}{% if key == item.expiry_policy %}{{ label }}{% endif %}{% endfor %}</dd>
+    <dt>Expiration warnings</dt><dd>{% if item_uses_inventory_warnings %}Inventory's: {% if inventory_warning_days is None %}not available now{% elif inventory_warning_days %}{{ inventory_warning_days }} days before expiry{% else %}none{% endif %}{% elif item_warning_days %}This item's own: {{ item_warning_days }} days before expiry{% else %}None for this item{% endif %}</dd>
     {% endif %}
     {% if item.category %}<dt>Category</dt><dd>{{ item.category }}</dd>{% endif %}
     {% if item.alternate_names %}<dt>Alternate names</dt><dd>{{ item.alternate_names|join:", " }}</dd>{% endif %}
@@ -40,6 +41,14 @@
       <p><label for="edit-tracking">Tracking mode</label><select id="edit-tracking" name="tracking_mode">{% for value, label in tracking_modes %}<option value="{{ value }}"{% if item.tracking_mode == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
       <p><label for="edit-lot">Lot numbers</label><select id="edit-lot" name="lot_policy">{% for value, label in policies %}<option value="{{ value }}"{% if item.lot_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
       <p><label for="edit-expiry">Expiration dates</label><select id="edit-expiry" name="expiry_policy">{% for value, label in policies %}<option value="{{ value }}"{% if item.expiry_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+      <fieldset><legend>Expiration warnings</legend>
+        <p><input id="edit-warning-inventory" name="warning_source" type="radio" value="inventory"{% if item_uses_inventory_warnings %} checked{% endif %}>
+        <label for="edit-warning-inventory">Use Inventory's intervals</label></p>
+        <p><input id="edit-warning-own" name="warning_source" type="radio" value="own"{% if not item_uses_inventory_warnings %} checked{% endif %}>
+        <label for="edit-warning-own">Use these days for this item</label></p>
+        <p><label for="edit-warning-days">Days before expiry (up to 5, separated by commas)</label><input id="edit-warning-days" name="warning_days" type="text" inputmode="numeric" maxlength="40" value="{{ item_warning_days }}" aria-describedby="edit-warning-hint" autocomplete="off"></p>
+        <p id="edit-warning-hint" class="hint">Used only with "Use these days for this item". For example 60, 14. Left empty, this item shows no warnings. Warnings only show what is expiring soon; they never stop stock from being used.</p>
+      </fieldset>
     </fieldset>
     <p><label for="edit-category">Category (optional)</label><input id="edit-category" name="category" maxlength="100" value="{{ item.category }}"></p>
     <p><label for="edit-description">Description (optional)</label><textarea id="edit-description" name="description" maxlength="2000">{{ item.description }}</textarea></p>

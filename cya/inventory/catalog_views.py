@@ -5,6 +5,7 @@ Writes go through cya.inventory.catalog, which checks the grant again under its 
 """
 
 import logging
+import re
 import uuid
 
 from django.db import DatabaseError
@@ -49,6 +50,7 @@ SNAPSHOT_LABELS = {
     "tracking_mode": "Tracking",
     "lot_policy": "Lot numbers",
     "expiry_policy": "Expiration dates",
+    "expiry_warning_days": "Expiration warnings (days)",
     "variant_id": "Variant ID",
     "supplier_item_id": "Supplier item ID",
     "supplier_id": "Supplier ID",
@@ -95,6 +97,10 @@ REFUSALS = {
     "INVALID_CATALOG_KIND": "Choose whether the item is stocked, non-stock or a service.",
     "INVALID_TRACKING_MODE": "Choose a tracking mode for a stocked item.",
     "INVALID_POLICY": "Choose a lot and an expiry policy.",
+    "INVALID_WARNING_DAYS": (
+        "Enter up to 5 different whole numbers of days from 1 to 365 for the item's own "
+        "expiration warnings, for example 90, 30, 7."
+    ),
     "SETTINGS_NEED_INVENTORY_KIND": (
         "Tracking mode and lot and expiry policies apply only to stocked items."
     ),
@@ -214,7 +220,36 @@ def _item_form(post):
     if values["kind"] == "INVENTORY":
         for field in ("tracking_mode", "lot_policy", "expiry_policy"):
             values[field] = post.get(field, "")
+        values["expiry_warning_days"] = _warning_days(post)
     return values
+
+
+def _warning_context(item):
+    """The item's own warning intervals and Inventory's, as text for the page (EXW-1, EXW-4)."""
+    from cya.core.expiry_warnings import INVENTORY, effective_days
+
+    own = item.expiry_warning_days
+    try:
+        inventory_days = effective_days(str(item.organization_id), INVENTORY)
+    except DatabaseError:
+        inventory_days = None
+    return {
+        "item_warning_days": ", ".join(str(n) for n in own or []),
+        "item_uses_inventory_warnings": own is None,
+        "inventory_warning_days": (
+            None if inventory_days is None else ", ".join(str(n) for n in inventory_days)
+        ),
+    }
+
+
+def _warning_days(post):
+    """The item's own warning intervals (EXW-1), or None to use Inventory's."""
+    if post.get("warning_source", "inventory") != "own":
+        return None
+    parts = [part for part in re.split(r"[,\s]+", post.get("warning_days", "").strip()) if part]
+    if not all(re.fullmatch(r"[0-9]{1,3}", part) for part in parts):
+        raise CommandRefused("INVALID_WARNING_DAYS")
+    return [int(part) for part in parts]
 
 
 def _variant_form(post):
@@ -593,6 +628,7 @@ def catalog_item(request, item_id):
             "title": item.name,
             "item": item,
             "alternate_name_lines": "\n".join(item.alternate_names),
+            **_warning_context(item),
             "variants": variants,
             "barcodes": barcodes,
             "unit_conversions": unit_conversions,

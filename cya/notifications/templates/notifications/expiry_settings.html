@@ -35,4 +35,24 @@
   <p><button type="submit" class="button primary">Save Ambulance checks</button></p>
 </form>
 {% endif %}
+{% if inventory %}
+<h2 id="inventory-heading">Inventory</h2>
+<p>Stock with an expiration date; an item can also set its own intervals in the catalog. Now warning at: {% if inventory_effective %}{{ inventory_effective }} days{% else %}no intervals{% endif %}.</p>
+<form method="post" action="{% url 'expiry-warning-settings' %}" class="admin-form" aria-labelledby="inventory-heading">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="scope" value="inventory">
+  <fieldset>
+    <legend>Intervals for Inventory</legend>
+    <p><input id="inventory-source-default" name="source" type="radio" value="default"{% if inventory_uses_default %} checked{% endif %}>
+    <label for="inventory-source-default">Use the agency default</label></p>
+    <p><input id="inventory-source-own" name="source" type="radio" value="own"{% if not inventory_uses_default %} checked{% endif %}>
+    <label for="inventory-source-own">Use these days instead</label></p>
+    <p><label for="inventory-days">Days before expiry (up to 5, separated by commas)</label><br>
+    <input id="inventory-days" name="days" type="text" inputmode="numeric" maxlength="40" value="{{ inventory_days }}" aria-describedby="inventory-days-hint{% if failed == 'inventory' %} expiry-errors{% endif %}"{% if failed == 'inventory' %} aria-invalid="true"{% endif %} autocomplete="off"></p>
+    <p id="inventory-days-hint" class="hint">Used only with "Use these days instead". For example 14. Left empty, Inventory shows no warnings unless an item sets its own.</p>
+  </fieldset>
+  <p><button type="submit" class="button primary">Save Inventory</button></p>
+</form>
+{% endif %}
 {% endblock %}

@@ -296,7 +296,9 @@ CORE_ACTIONS = frozenset(
         "configure_notifications",
     }
 )
-INVENTORY_ACTIONS = frozenset({"manage_inventory_catalog_orders"})
+INVENTORY_ACTIONS = frozenset(
+    {"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"}
+)
 VEHICLE_CHECKS_ACTIONS = frozenset(
     {
         "record_check",

@@ -1,7 +1,8 @@
 """Administration page for expiration warning intervals (SPEC 18.0.0 EXW-4, §3.3; issue #609).
 
-An Administrator sets the agency's default intervals (core) and, while the agency has Ambulance
-checks, that module's override or its return to the default. The commands in
+An Administrator sets the agency's default intervals (core) and, for each module the agency has
+(Ambulance checks; Inventory from issue #601), that module's override or its return to the
+default. The commands in
 cya.core.expiry_warnings decide who may act; hiding a form is a convenience only. An empty
 Ambulance checks list with "use these days" turns that module's warnings off.
 """
@@ -19,7 +20,7 @@ from cya.core import expiry_warnings as settings
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.kits import admin_pages
 from cya.kits.views import UNAVAILABLE, _context_ids
-from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,14 @@ INVALID = (
     "Enter up to 5 different whole numbers of days from 1 to 365, separated by commas, "
     "for example 90, 30, 7."
 )
-SCOPES = {"default": settings.DEFAULT, "vehicle_checks": settings.VEHICLE_CHECKS}
+SCOPES = {
+    "default": settings.DEFAULT,
+    "vehicle_checks": settings.VEHICLE_CHECKS,
+    "inventory": settings.INVENTORY,
+}
+# Each module override's form: its scope, its page key and the module it belongs to.
+MODULE_FORMS = {settings.VEHICLE_CHECKS: "ambulance", settings.INVENTORY: "inventory"}
+MODULE_NAMES = {settings.VEHICLE_CHECKS: "Ambulance checks", settings.INVENTORY: "Inventory"}
 
 
 def _days(text):
@@ -51,18 +59,30 @@ def expiry_warning_settings(request):
         return refused
     user, _roles = allowed
     org = str(user.organization_id)
-    ambulance = module_is_subscribed(VEHICLE_CHECKS)
+    subscribed = {
+        settings.VEHICLE_CHECKS: module_is_subscribed(VEHICLE_CHECKS),
+        settings.INVENTORY: module_is_subscribed(INVENTORY),
+    }
+
+    def module_context(scope):
+        key = MODULE_FORMS[scope]
+        if not subscribed[scope]:
+            return {key: False}
+        own = settings.override(org, scope)
+        return {
+            key: True,
+            f"{key}_uses_default": own is None,
+            f"{key}_days": _text(own or []),
+            f"{key}_effective": _text(settings.effective_days(org, scope)),
+        }
 
     def page(status=200, errors=None, saved=None, typed=None):
-        own = settings.override(org, settings.VEHICLE_CHECKS) if ambulance else None
         typed = typed or {}
         context = {
             "title": "Expiration warnings",
             "default_days": _text(settings.default_days(org)),
-            "ambulance": ambulance,
-            "ambulance_uses_default": own is None,
-            "ambulance_days": _text(own or []),
-            "ambulance_effective": _text(settings.effective_days(org, settings.VEHICLE_CHECKS)),
+            **module_context(settings.VEHICLE_CHECKS),
+            **module_context(settings.INVENTORY),
             "operation_id": admin_pages.new_operation_id(),
             "errors": errors or [],
             "saved": saved,
@@ -76,16 +96,15 @@ def expiry_warning_settings(request):
     scope = SCOPES.get(request.POST.get("scope", ""))
     if operation_id is None or scope is None:
         return page(400, [INVALID])
-    if scope == settings.VEHICLE_CHECKS and not ambulance:
-        return page(400, ["The agency does not have Ambulance checks."])
+    if scope != settings.DEFAULT and not subscribed[scope]:
+        return page(400, [f"The agency does not have {MODULE_NAMES[scope]}."])
     use_default = scope != settings.DEFAULT and request.POST.get("source") == "default"
     raw = request.POST.get("days", "")
     days = [] if use_default else _days(raw)
-    typed = (
-        {"default_days": raw, "failed": "default"}
-        if scope == settings.DEFAULT
-        else {"ambulance_days": raw, "ambulance_uses_default": use_default, "failed": "ambulance"}
-    )
+    key = "default" if scope == settings.DEFAULT else MODULE_FORMS[scope]
+    typed = {f"{key}_days": raw, "failed": key}
+    if scope != settings.DEFAULT:
+        typed[f"{key}_uses_default"] = use_default
     if days is None:
         return page(400, [INVALID], typed=typed)
     try:
