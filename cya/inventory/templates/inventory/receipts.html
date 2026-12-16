@@ -1,0 +1,36 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Stock received from suppliers and other sources. A draft changes no stock until it is posted.</p>
+{% if may_receive %}<p><a class="button" href="{% url 'inventory-receipt-new' %}">New receipt</a></p>{% endif %}
+<nav aria-label="Filter receipts"><p>
+  {% if shown == "drafts" %}<strong aria-current="page">Drafts</strong>{% else %}<a href="?show=drafts">Drafts</a>{% endif %} ·
+  {% if shown == "posted" %}<strong aria-current="page">Posted</strong>{% else %}<a href="?show=posted">Posted</a>{% endif %} ·
+  {% if shown == "discarded" %}<strong aria-current="page">Discarded</strong>{% else %}<a href="?show=discarded">Discarded</a>{% endif %}
+</p></nav>
+{% if rows %}
+<table>
+  <caption class="visually-hidden">Receipts</caption>
+  <thead><tr><th scope="col">Created</th><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Received on</th><th scope="col">Reference</th><th scope="col">Receiver</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td><a href="{% url 'inventory-receipt' row.pk %}"><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time></a></td>
+    <td>{{ row.source_label }}</td>
+    <td>{{ row.type_label }}</td>
+    <td>{{ row.received_on.isoformat }}</td>
+    <td>{{ row.reference|default:"—" }}</td>
+    <td>{{ row.receiver.display_name }}</td>
+    <td>{{ row.status_label }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if more %}<p role="status">Only the newest receipts are listed.</p>{% endif %}
+{% else %}
+<p>No receipts to show.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

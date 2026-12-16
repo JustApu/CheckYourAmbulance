@@ -57,6 +57,7 @@ ITEM_FIELDS = (
     "tracking_mode",
     "lot_policy",
     "expiry_policy",
+    "expiry_warning_days",
 )
 VARIANT_FIELDS = ("internal_id", "attributes", "lot_policy", "expiry_policy", "notes")
 
@@ -154,6 +155,18 @@ def _choice(value, choices, reason, *, allow_none=False):
     return value
 
 
+def _warning_days(value):
+    """An item's own expiration warning intervals (EXW-1): None uses Inventory's."""
+    from cya.core.expiry_warnings import ExpiryWarningError, normalize
+
+    if value is None:
+        return None
+    try:
+        return normalize(value)
+    except ExpiryWarningError:
+        raise CommandRefused("INVALID_WARNING_DAYS") from None
+
+
 def _item_values(values):
     if not isinstance(values, dict) or set(values) - set(ITEM_FIELDS):
         raise CommandRefused("INVALID_CATALOG_ITEM")
@@ -182,14 +195,22 @@ def _item_values(values):
         cleaned["expiry_policy"] = _choice(
             values.get("expiry_policy"), CATALOG_POLICIES, "INVALID_POLICY"
         )
+        cleaned["expiry_warning_days"] = _warning_days(values.get("expiry_warning_days"))
     else:
         # Non-stock items and services are never held in Inventory (CAT-1): no stock settings.
         if any(
             values.get(field) not in (None, "")
-            for field in ("tracking_mode", "lot_policy", "expiry_policy")
+            for field in ("tracking_mode", "lot_policy", "expiry_policy", "expiry_warning_days")
         ):
             raise CommandRefused("SETTINGS_NEED_INVENTORY_KIND")
-        cleaned.update({"tracking_mode": None, "lot_policy": None, "expiry_policy": None})
+        cleaned.update(
+            {
+                "tracking_mode": None,
+                "lot_policy": None,
+                "expiry_policy": None,
+                "expiry_warning_days": None,
+            }
+        )
     return cleaned
 
 
@@ -308,6 +329,7 @@ def item_snapshot(row):
         "tracking_mode": row.tracking_mode,
         "lot_policy": row.lot_policy,
         "expiry_policy": row.expiry_policy,
+        "expiry_warning_days": row.expiry_warning_days,
         "active": row.active,
         "revision": row.revision,
     }

@@ -699,6 +699,7 @@ class ReadableRouteViewAsTests(ScopeCase):
         from cya.inventory.models import (
             CatalogItem,
             InventoryDiscrepancy,
+            InventoryReceipt,
             PropertyAsset,
             Recipient,
             StorageLocation,
@@ -725,6 +726,20 @@ class ReadableRouteViewAsTests(ScopeCase):
             external=True,
             name="Synthetic view-as recipient",
             name_key="synthetic view-as recipient",
+        )
+
+        # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
+        # stock at an active location, which a grant at the root covers.
+        StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
+        receipt = InventoryReceipt.objects.create(
+            organization=self.org,
+            source_type="OTHER",
+            source_text="Synthetic view-as donor",
+            receipt_type="DONATION",
+            received_on=timezone.now().date(),
+            receiver_id=crew_id,
+            created_by_id=crew_id,
+            created_at=timezone.now(),
         )
 
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
@@ -759,6 +774,7 @@ class ReadableRouteViewAsTests(ScopeCase):
 
         return {
             "discrepancy_id": str(discrepancy.pk),
+            "receipt_id": str(receipt.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

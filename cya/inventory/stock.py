@@ -42,6 +42,28 @@ def is_expired(expiry, today):
     return expiry is not None and today > expiry
 
 
+def warning_intervals(organization_id):
+    """Inventory's expiration warning intervals: its override, else the agency default (EXW-4)."""
+    from cya.core.expiry_warnings import INVENTORY, effective_days
+
+    return effective_days(str(organization_id), INVENTORY)
+
+
+def expiry_warning(expiry, today, *, item, inventory_days):
+    """EXW-1, EXW-2: the smallest interval N the stock expires within, or None.
+
+    The item's own intervals replace Inventory's; unknown expiry and expired stock are never
+    classified. Classification only labels stock: it changes no usability (EXW-5) and notifies
+    no one (EXW-3).
+    """
+    from cya.core.expiry_warnings import classify
+
+    if expiry is None:
+        return None
+    intervals = item.expiry_warning_days if item.expiry_warning_days is not None else inventory_days
+    return classify((expiry - today).days, intervals)
+
+
 def unusable_reasons(*, expiry, location_kind, today):
     """Why a stock group is not usable (LOT-4), in a fixed order; empty when it is usable."""
     reasons = []
@@ -64,6 +86,8 @@ class StockGroup:
     expiry: datetime.date | None
     quantity: int
     reasons: tuple
+    # EXW-2 (issue #601): the smallest warning interval the group is within, or None.
+    warning_days: int | None = None
 
     @property
     def usable(self):
@@ -149,6 +173,7 @@ def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_
             "lot",
         )[: limit + 1]
     )
+    inventory_days = warning_intervals(user.organization_id)
     groups = [
         StockGroup(
             balance_id=str(row.pk),
@@ -160,6 +185,9 @@ def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_
             quantity=row.quantity,
             reasons=unusable_reasons(
                 expiry=row.expiry, location_kind=row.location.kind, today=today
+            ),
+            warning_days=expiry_warning(
+                row.expiry, today, item=row.item, inventory_days=inventory_days
             ),
         )
         for row in rows[:limit]

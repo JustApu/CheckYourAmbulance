@@ -409,6 +409,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
             "asset_id": self.agency_a_asset(),
+            "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
         }
 
@@ -521,6 +522,23 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         for route, name, parameters in routes():
             if not set(parameters) - LITERAL_PARAMETERS and name not in NOT_ORGANIZATION_VIEWS:
                 yield route, name, parameters
+
+    def agency_a_receipt(self):
+        """One draft receipt of agency A (#587), for the receipt page route."""
+        from django.utils import timezone
+
+        from cya.inventory.models import InventoryReceipt
+
+        return InventoryReceipt.objects.create(
+            organization=self.org,
+            source_type="OTHER",
+            source_text="Synthetic isolation donor",
+            receipt_type="DONATION",
+            received_on=timezone.now().date(),
+            receiver=self.crew,
+            created_by=self.crew,
+            created_at=timezone.now(),
+        ).pk
 
     def agency_a_discrepancy(self):
         """One discrepancy of agency A (#589), for the discrepancy page route."""

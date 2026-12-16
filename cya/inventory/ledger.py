@@ -32,6 +32,10 @@ and corrections. It enforces what every posting shares:
   revalidates permissions, catalog state and balances inside it; a replayed operation id returns
   the original result (REC-4).
 
+``prepare_posting`` is the same validation and apply, for a command that posts a transaction as
+part of its own work: receiving (#587) posts a receipt's RECEIPT transaction and marks the receipt
+posted in one command.
+
 Locations: a posting names active locations; an in-transit location is managed by two-stage
 transfers (#592) and is never named directly. Stock in a quarantine location (STO-3) is never
 withdrawn. It leaves by disposition, or, when it is not expired, by a transfer made by a user
@@ -483,6 +487,98 @@ def _never_negative(movement, effective_at):
             raise CommandRefused("INSUFFICIENT_STOCK")
 
 
+def prepare_posting(
+    actor,
+    org_id,
+    transaction_id,
+    *,
+    transaction_type,
+    lines,
+    effective_at=None,
+    destination=None,
+    destination_text="",
+    reason="",
+):
+    """Validate one posting and check its permissions for ``actor``; return its apply.
+
+    The shared core of ``post_transaction``, for a command that posts a ledger transaction as
+    part of its own work (receiving, #587): call this from the command's ``build`` and call the
+    returned ``apply(receipt, current)`` from the command's own ``apply``, so the transaction is
+    written in the same database transaction and attributed to that command's receipt (the
+    command type must be one migration 0014's attribution rule, as extended, accepts). Raises
+    CommandRefused or CommandDenied exactly as ``post_transaction`` does. ``apply`` revalidates
+    the catalog, locations and balances under the locks (LED-4) and returns the ledger lines.
+    """
+    cleaned, effective, text, why = _request(
+        transaction_type, lines, effective_at, destination, destination_text, reason
+    )
+    quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
+    _require(actor, org_id, transaction_type, cleaned, effective is not None, quarantined)
+
+    def apply(receipt, current):
+        recorded = receipt.recorded_at
+        instant = effective or recorded
+        if instant > recorded:
+            raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+        targets = _targets(org_id, cleaned, transaction_type)
+        rows = _locations(org_id, cleaned, transaction_type, quarantined)
+        zone = ZoneInfo(current.user.organization.station_zone)
+        movements = _movements(cleaned, targets, rows, transaction_type, instant, zone)
+        _balances(org_id, movements)
+        if instant < recorded:
+            for movement in movements:
+                _never_negative(movement, instant)
+        # LED-1: the lines first, then the transaction, which seals them and moves the
+        # balances (migration 0014).
+        created = LedgerLine.objects.bulk_create(
+            LedgerLine(
+                organization_id=org_id,
+                ledger_transaction_id=transaction_id,
+                line_number=number,
+                balance=movement["balance"],
+                item=movement["item"],
+                variant=movement["variant"],
+                location_id=movement["location_id"],
+                counterpart_location_id=movement["counterpart_id"],
+                lot=movement["lot"],
+                expiry=movement["expiry"],
+                base_quantity=movement["delta"],
+                quantity=movement["entered"]["quantity"],
+                unit=movement["entered"]["unit"],
+                unit_conversion_id=movement["entered"]["unit_conversion_id"],
+                base_per_unit=movement["entered"]["base_per_unit"],
+                effective_at=instant,
+            )
+            for number, movement in enumerate(movements, start=1)
+        )
+        LedgerTransaction.objects.create(
+            id=transaction_id,
+            organization_id=org_id,
+            transaction_type=transaction_type,
+            effective_at=instant,
+            recorded_at=recorded,
+            command=receipt,
+            actor_user=current.user,
+            actor_roles_at_time=list(current.roles),
+            actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+            destination=destination if transaction_type == "WITHDRAWAL" else None,
+            destination_text=text,
+            reason=why,
+            line_count=len(movements),
+        )
+        # CST-2: the incoming lines' cost layers, once the transaction has sealed them.
+        costs.record_layers(
+            transaction_type,
+            [
+                (line, movement["unit_cost"])
+                for line, movement in zip(created, movements, strict=True)
+            ],
+        )
+        return created
+
+    return apply
+
+
 def post_transaction(
     *,
     transaction_type,
@@ -516,71 +612,17 @@ def post_transaction(
     }
 
     def build(actor):
-        cleaned, effective, text, why = _request(
-            transaction_type, lines, effective_at, destination, destination_text, reason
+        apply = prepare_posting(
+            actor,
+            org_id,
+            transaction_id,
+            transaction_type=transaction_type,
+            lines=lines,
+            effective_at=effective_at,
+            destination=destination,
+            destination_text=destination_text,
+            reason=reason,
         )
-        quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
-        _require(actor, org_id, transaction_type, cleaned, effective is not None, quarantined)
-
-        def apply(receipt, current):
-            recorded = receipt.recorded_at
-            instant = effective or recorded
-            if instant > recorded:
-                raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
-            targets = _targets(org_id, cleaned, transaction_type)
-            rows = _locations(org_id, cleaned, transaction_type, quarantined)
-            zone = ZoneInfo(current.user.organization.station_zone)
-            movements = _movements(cleaned, targets, rows, transaction_type, instant, zone)
-            _balances(org_id, movements)
-            if instant < recorded:
-                for movement in movements:
-                    _never_negative(movement, instant)
-            # LED-1: the lines first, then the transaction, which seals them and moves the
-            # balances (migration 0014).
-            created = LedgerLine.objects.bulk_create(
-                LedgerLine(
-                    organization_id=org_id,
-                    ledger_transaction_id=transaction_id,
-                    line_number=number,
-                    balance=movement["balance"],
-                    item=movement["item"],
-                    variant=movement["variant"],
-                    location_id=movement["location_id"],
-                    counterpart_location_id=movement["counterpart_id"],
-                    lot=movement["lot"],
-                    expiry=movement["expiry"],
-                    base_quantity=movement["delta"],
-                    quantity=movement["entered"]["quantity"],
-                    unit=movement["entered"]["unit"],
-                    unit_conversion_id=movement["entered"]["unit_conversion_id"],
-                    base_per_unit=movement["entered"]["base_per_unit"],
-                    effective_at=instant,
-                )
-                for number, movement in enumerate(movements, start=1)
-            )
-            LedgerTransaction.objects.create(
-                id=transaction_id,
-                organization_id=org_id,
-                transaction_type=transaction_type,
-                effective_at=instant,
-                recorded_at=recorded,
-                command=receipt,
-                actor_user=current.user,
-                actor_roles_at_time=list(current.roles),
-                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
-                destination=destination if transaction_type == "WITHDRAWAL" else None,
-                destination_text=text,
-                reason=why,
-                line_count=len(movements),
-            )
-            # CST-2: the incoming lines' cost layers, once the transaction has sealed them.
-            costs.record_layers(
-                transaction_type,
-                [
-                    (line, movement["unit_cost"])
-                    for line, movement in zip(created, movements, strict=True)
-                ],
-            )
 
         return Plan(
             response_body={"transaction_id": transaction_id},
