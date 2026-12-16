@@ -228,6 +228,10 @@ def append_audit(
             from cya.inventory.models import Recipient
 
             targets["RECIPIENT"] = Recipient
+        if target_type == "LEDGER_TRANSACTION":
+            from cya.inventory.models import LedgerTransaction
+
+            targets["LEDGER_TRANSACTION"] = LedgerTransaction
         if target_type == "SCAN_LABEL":
             from cya.inventory.models import ScanLabel
 

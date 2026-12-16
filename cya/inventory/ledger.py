@@ -1,0 +1,564 @@
+"""The inventory ledger's posting engine (SPEC 10.7 LED-1 to LED-7, issue #584).
+
+Every stock change is one posted transaction of one or more lines, written once and never edited
+or deleted (LED-1). A line keeps the quantity, unit and conversion as entered and the quantity in
+base units, its location and the other end of a transfer, lot and expiry, the transaction's type,
+effective and recorded instants, actor and operation id (LED-2). Balances are derived from the
+ledger for each stock group: item or variant, location, lot and expiry (LED-3, LOT-2).
+``stock_balance`` holds the current balance of each group; the database moves it only when a line
+is inserted and refuses any other change, or a negative result.
+
+``post_transaction`` is the audited command later stock operations post through: receiving
+(#587), withdrawals (#590), transfers (#591, #592), returns (#593), disposition (#594), counts
+and corrections. It enforces what every posting shares:
+
+- IAZ-1 permission at every affected location: manage stock to receive, enter opening balances
+  or take a return and at both ends of a transfer (MOV-1, MOV-7, MOV-9, MOV-10), withdraw at the
+  source (MOV-5), adjust and a reason to dispose of stock (MOV-11);
+- the stock target (CAT-2): a variant when the item has variants, else the item; never a
+  non-inventory item or an individually tracked asset, which is not a stock group (PROP-5); a
+  withdrawal issues consumables only, because issuing returnable property is an assignment
+  (PROP-5) and a consumable issued leaves the ledger's balances (LED-6, INVM-3);
+- lot and expiry policies at entry (LOT-1) and the usable-through date (LOT-3): expired stock is
+  never withdrawn, and enters a location, by receipt, return, opening balance or transfer, only
+  when that location is a quarantine location;
+- balances never negative at any effective instant (LED-3, LCR-2): a posting larger than a
+  group's balance is refused here; overdraw (MOV-6) belongs to withdrawals (#590);
+- the effective instant: now, or, with the *backdate beyond window* permission at every affected
+  location and a reason, earlier (LCR-3; the agency backdating window, #597, is zero until set);
+- serialized postings (LED-4): every Inventory command holds the agency lock, and each posting
+  revalidates permissions, catalog state and balances inside it; a replayed operation id returns
+  the original result (REC-4).
+
+Locations: a posting names active locations; an in-transit location is managed by two-stage
+transfers (#592) and is never named directly. Stock in a quarantine location (STO-3) is never
+withdrawn and leaves only by disposition here; leaving quarantine by transfer, holds and recall
+arrive with #595.
+"""
+
+import datetime
+import hashlib
+import unicodedata
+from zoneinfo import ZoneInfo
+
+from cya.accounts.fields import new_id
+from cya.authorization.backend import canonical_id
+from cya.authorization.persistence import current_custom_role_ids, digest
+from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
+from cya.inventory import catalog, units
+from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
+from cya.inventory.commands import authorizer
+from cya.inventory.models import (
+    LEDGER_DESTINATIONS,
+    LEDGER_TRANSACTION_TYPES,
+    MAX_LOT,
+    CatalogItem,
+    CatalogVariant,
+    LedgerLine,
+    LedgerTransaction,
+    StockBalance,
+    StorageLocation,
+)
+
+INTO = frozenset({"RECEIPT", "OPENING_BALANCE", "RETURN"})
+OUT_OF = frozenset({"WITHDRAWAL", "DISPOSITION"})
+PERMISSIONS = {
+    "RECEIPT": "manage_stock",
+    "OPENING_BALANCE": "manage_stock",
+    "RETURN": "manage_stock",
+    "WITHDRAWAL": "withdraw",
+    "DISPOSITION": "adjust",
+    "TRANSFER": "manage_stock",
+}
+LINE_FIELDS = frozenset(
+    {
+        "item_id",
+        "variant_id",
+        "location_id",
+        "destination_location_id",
+        "quantity",
+        "unit_conversion_id",
+        "lot",
+        "expiry",
+    }
+)
+MAX_LINES = 200
+MAX_DESTINATION_TEXT = 200
+MAX_REASON = 2000
+CONTROL = "".join(chr(code) for code in (*range(0, 9), *range(11, 32), 127))
+
+
+# Values ---------------------------------------------------------------------------------------
+
+
+def group_key(*, item_id, variant_id, location_id, lot, expiry):
+    """The stock group's identity digest; the database computes the same value (migration 0014).
+
+    The lot comes last, so no lot text can imitate another group's expiry.
+    """
+    parts = (
+        str(item_id),
+        str(variant_id) if variant_id else "",
+        str(location_id),
+        expiry.isoformat() if expiry else "",
+        lot,
+    )
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def _id(value, reason):
+    if value is None:
+        return None
+    try:
+        return canonical_id(value)
+    except (TypeError, ValueError):
+        raise CommandRefused(reason) from None
+
+
+def _text(value, *, limit, reason, multiline=False):
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > limit:
+        raise CommandRefused(reason)
+    value = unicodedata.normalize("NFC", value.replace("\r\n", "\n").strip())
+    if any(char in CONTROL for char in value) or (not multiline and "\n" in value):
+        raise CommandRefused(reason)
+    return value
+
+
+def _expiry(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise CommandRefused("INVALID_EXPIRY")
+
+
+def _effective_at(value):
+    if value is None:
+        return None
+    if not isinstance(value, datetime.datetime) or value.utcoffset() is None:
+        raise CommandRefused("INVALID_EFFECTIVE_AT")
+    return value
+
+
+def _line(value, transaction_type):
+    if not isinstance(value, dict) or set(value) - LINE_FIELDS:
+        raise CommandRefused("INVALID_LINE")
+    transfer = transaction_type == "TRANSFER"
+    if transfer != (value.get("destination_location_id") is not None):
+        raise CommandRefused("INVALID_LINE")
+    item_id = _id(value.get("item_id"), "CATALOG_ITEM_NOT_FOUND")
+    location_id = _id(value.get("location_id"), "LOCATION_NOT_FOUND")
+    if item_id is None or location_id is None:
+        raise CommandRefused("INVALID_LINE")
+    destination_id = _id(value.get("destination_location_id"), "LOCATION_NOT_FOUND")
+    if transfer and destination_id == location_id:
+        raise CommandRefused("TRANSFER_SAME_LOCATION")
+    return {
+        "item_id": item_id,
+        "variant_id": _id(value.get("variant_id"), "CATALOG_VARIANT_NOT_FOUND"),
+        "location_id": location_id,
+        "destination_location_id": destination_id,
+        "quantity": value.get("quantity"),
+        "unit_conversion_id": _id(value.get("unit_conversion_id"), "UNIT_NOT_AVAILABLE"),
+        "lot": _text(value.get("lot"), limit=MAX_LOT, reason="INVALID_LOT"),
+        "expiry": _expiry(value.get("expiry")),
+    }
+
+
+def _request(transaction_type, lines, effective_at, destination, destination_text, reason):
+    if transaction_type not in LEDGER_TRANSACTION_TYPES:
+        raise CommandRefused("INVALID_TRANSACTION_TYPE")
+    if not isinstance(lines, list | tuple) or not 1 <= len(lines) <= MAX_LINES:
+        raise CommandRefused("INVALID_LINES")
+    cleaned = [_line(value, transaction_type) for value in lines]
+    text = _text(destination_text, limit=MAX_DESTINATION_TEXT, reason="INVALID_DESTINATION_TEXT")
+    if transaction_type == "WITHDRAWAL":
+        if destination not in LEDGER_DESTINATIONS:
+            raise CommandRefused("INVALID_DESTINATION")
+        if destination == "OTHER" and not text:
+            raise CommandRefused("DESTINATION_EXPLANATION_REQUIRED")
+    elif destination is not None or text:
+        raise CommandRefused("INVALID_DESTINATION")
+    reason = _text(reason, limit=MAX_REASON, reason="INVALID_REASON", multiline=True)
+    effective_at = _effective_at(effective_at)
+    if effective_at is not None and not reason:
+        raise CommandRefused("BACKDATING_REASON_REQUIRED")
+    if transaction_type == "DISPOSITION" and not reason:
+        # MOV-11: a disposal needs a reason; #594 adds its categories and supplier attribution.
+        raise CommandRefused("DISPOSITION_REASON_REQUIRED")
+    return cleaned, effective_at, text, reason
+
+
+# Authorization --------------------------------------------------------------------------------
+
+
+def _decide(actor, organization_id, permission, location_id):
+    try:
+        path = location_path(location_id, organization_id=organization_id)
+    except ValueError:
+        raise CommandRefused("LOCATION_NOT_FOUND") from None
+    roles = current_role_ids(actor.user)
+    entries = current_entries(organization_id=organization_id, role_ids=roles)
+    return resolve_access(
+        role_ids=roles, permission=permission, location_path=path, entries=entries
+    ).allowed
+
+
+def _require(actor, organization_id, transaction_type, lines, backdated):
+    locations = set()
+    for line in lines:
+        locations.add(line["location_id"])
+        if line["destination_location_id"] is not None:
+            locations.add(line["destination_location_id"])
+    permission = PERMISSIONS[transaction_type]
+    for location_id in sorted(locations):
+        if not _decide(actor, organization_id, permission, location_id):
+            raise CommandDenied(actor)
+        if backdated and not _decide(actor, organization_id, "backdate_beyond_window", location_id):
+            raise CommandDenied(actor)
+
+
+# Posting --------------------------------------------------------------------------------------
+
+
+def _targets(org_id, lines, transaction_type):
+    """Lock and check each line's item and variant (CAT-2, PROP-5, LED-6)."""
+    items = {
+        row.pk: row
+        for row in CatalogItem.objects.select_for_update()
+        .filter(organization_id=org_id, pk__in={line["item_id"] for line in lines})
+        .order_by("pk")
+    }
+    variant_ids = {line["variant_id"] for line in lines if line["variant_id"]}
+    variants = {
+        row.pk: row
+        for row in CatalogVariant.objects.filter(organization_id=org_id, pk__in=variant_ids)
+    }
+    with_variants = set(
+        CatalogVariant.objects.filter(organization_id=org_id, item_id__in=items).values_list(
+            "item_id", flat=True
+        )
+    )
+    targets = []
+    for line in lines:
+        item = items.get(line["item_id"])
+        if item is None:
+            raise CommandRefused("CATALOG_ITEM_NOT_FOUND")
+        variant = None
+        if line["variant_id"] is not None:
+            variant = variants.get(line["variant_id"])
+            if variant is None or variant.item_id != item.pk:
+                raise CommandRefused("CATALOG_VARIANT_NOT_FOUND")
+        elif item.pk in with_variants:
+            raise CommandRefused("VARIANT_REQUIRED")
+        if item.kind != "INVENTORY":
+            raise CommandRefused("ITEM_NOT_STOCKED")
+        if item.tracking_mode == "INDIVIDUAL":
+            raise CommandRefused("ITEM_IS_ASSET")
+        if transaction_type == "WITHDRAWAL" and item.tracking_mode != "CONSUMABLE":
+            raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
+        if transaction_type in INTO and not (item.active and (variant is None or variant.active)):
+            raise CommandRefused("CATALOG_ITEM_INACTIVE")
+        targets.append((item, variant))
+    return targets
+
+
+def _locations(org_id, lines, transaction_type):
+    ids = set()
+    for line in lines:
+        ids.add(line["location_id"])
+        if line["destination_location_id"] is not None:
+            ids.add(line["destination_location_id"])
+    rows = {
+        row.pk: row for row in StorageLocation.objects.filter(organization_id=org_id, pk__in=ids)
+    }
+    for location_id in ids:
+        row = rows.get(location_id)
+        if row is None:
+            raise CommandRefused("LOCATION_NOT_FOUND")
+        if row.state != "ACTIVE":
+            raise CommandRefused("LOCATION_RETIRED")
+        if row.kind == "IN_TRANSIT":
+            raise CommandRefused("LOCATION_NOT_POSTABLE")
+    # STO-3, LOT-3: stock in quarantine is not usable. It is not withdrawn, and it leaves by
+    # transfer only with #595; receipts, returns, opening balances, transfers in and disposals
+    # are allowed there.
+    if transaction_type in {"WITHDRAWAL", "TRANSFER"}:
+        for line in lines:
+            if rows[line["location_id"]].kind == "QUARANTINE":
+                raise CommandRefused("LOCATION_QUARANTINED")
+    return rows
+
+
+def _check_policies(settings, line, transaction_type):
+    """LOT-1: a value only where tracked, and a required value whenever stock enters."""
+    for field, value in (("lot", line["lot"]), ("expiry", line["expiry"])):
+        policy = settings[f"{field}_policy"]
+        name = field.upper()
+        if policy == "NOT_TRACKED" and value:
+            raise CommandRefused(f"{name}_NOT_TRACKED")
+        if policy == "REQUIRED" and not value and transaction_type in INTO:
+            raise CommandRefused(f"{name}_REQUIRED")
+
+
+def _expired(expiry, effective_at, zone):
+    """LOT-3: usable through the expiration date, expired from the next day, agency time."""
+    return expiry is not None and effective_at.astimezone(zone).date() > expiry
+
+
+def _movements(lines, targets, rows, transaction_type, effective_at, zone):
+    movements = []
+    for line, (item, variant) in zip(lines, targets, strict=True):
+        _check_policies(catalog.effective_settings(item, variant), line, transaction_type)
+        entered = units.entered_quantity(
+            item=item,
+            variant=variant,
+            quantity=line["quantity"],
+            unit_conversion_id=line["unit_conversion_id"],
+        )
+        expired = _expired(line["expiry"], effective_at, zone)
+        destination = line["destination_location_id"]
+        # LOT-3: expired stock is never issued, and stock enters a location already expired only
+        # when that location is a quarantine location.
+        arrives = destination if transaction_type == "TRANSFER" else line["location_id"]
+        if expired and transaction_type == "WITHDRAWAL":
+            raise CommandRefused("STOCK_EXPIRED")
+        if (
+            expired
+            and transaction_type in INTO | {"TRANSFER"}
+            and rows[arrives].kind != "QUARANTINE"
+        ):
+            raise CommandRefused("STOCK_EXPIRED")
+        base = entered["base_quantity"]
+        ends = [(line["location_id"], base if transaction_type in INTO else -base, destination)]
+        if transaction_type == "TRANSFER":
+            ends.append((destination, base, line["location_id"]))
+        for location_id, delta, counterpart in ends:
+            movements.append(
+                {
+                    "item": item,
+                    "variant": variant,
+                    "location_id": location_id,
+                    "counterpart_id": counterpart,
+                    "lot": line["lot"],
+                    "expiry": line["expiry"],
+                    "delta": delta,
+                    "entered": entered,
+                }
+            )
+    return movements
+
+
+def _balances(org_id, movements):
+    """Lock each named stock group in key order, creating a group that stock enters (LED-4)."""
+    keys = {}
+    for movement in movements:
+        key = group_key(
+            item_id=movement["item"].pk,
+            variant_id=movement["variant"].pk if movement["variant"] else None,
+            location_id=movement["location_id"],
+            lot=movement["lot"],
+            expiry=movement["expiry"],
+        )
+        if key in keys:
+            raise CommandRefused("DUPLICATE_STOCK_GROUP")
+        keys[key] = movement
+        movement["key"] = key
+    balances = {
+        row.group_key: row
+        for row in StockBalance.objects.select_for_update()
+        .filter(organization_id=org_id, group_key__in=keys)
+        .order_by("group_key")
+    }
+    for key in sorted(keys):
+        movement = keys[key]
+        if key not in balances:
+            if movement["delta"] < 0:
+                raise CommandRefused("INSUFFICIENT_STOCK")
+            balances[key] = StockBalance.objects.create(
+                organization_id=org_id,
+                item=movement["item"],
+                variant=movement["variant"],
+                location_id=movement["location_id"],
+                lot=movement["lot"],
+                expiry=movement["expiry"],
+                group_key=key,
+            )
+        movement["balance"] = balances[key]
+        if balances[key].quantity + movement["delta"] < 0:
+            raise CommandRefused("INSUFFICIENT_STOCK")
+
+
+def _never_negative(movement, effective_at):
+    """LED-3, LCR-2: with a backdated line, no later instant of the group may go negative.
+
+    Lines are ordered by effective instant, then by when they were recorded; the new line comes
+    after every line already recorded at its instant.
+    """
+    history = sorted(
+        posted_lines()
+        .filter(balance=movement["balance"])
+        .values_list(
+            "effective_at", "ledger_transaction__recorded_at", "line_number", "base_quantity"
+        )
+    )
+    if not history or history[-1][0] <= effective_at:
+        return
+    running = 0
+    added = False
+    for instant, _recorded, _number, quantity in history:
+        if not added and instant > effective_at:
+            running += movement["delta"]
+            added = True
+            if running < 0:
+                raise CommandRefused("INSUFFICIENT_STOCK")
+        running += quantity
+        if added and running < 0:
+            raise CommandRefused("INSUFFICIENT_STOCK")
+
+
+def post_transaction(
+    *,
+    transaction_type,
+    lines,
+    effective_at=None,
+    destination=None,
+    destination_text="",
+    reason="",
+    **context,
+):
+    """Post one transaction of one or more lines; refused whole, with a reason, or applied whole.
+
+    Each line names ``item_id``, an optional ``variant_id``, ``location_id``, a whole
+    ``quantity`` in the base unit or an active packaging unit (``unit_conversion_id``), and
+    ``lot`` and ``expiry`` as the item's policies allow. A transfer line also names
+    ``destination_location_id``. A withdrawal names a MOV-4 ``destination``; *OTHER* needs
+    ``destination_text``. ``effective_at`` (aware) backdates the posting and needs ``reason``.
+    """
+    org_id = context["organization_id"]
+    transaction_id = new_id()
+    request = {
+        "transaction_type": transaction_type,
+        "lines": lines,
+        "effective_at": effective_at.isoformat()
+        if isinstance(effective_at, datetime.datetime)
+        else effective_at,
+        "destination": destination,
+        "destination_text": destination_text,
+        "reason": reason,
+    }
+
+    def build(actor):
+        cleaned, effective, text, why = _request(
+            transaction_type, lines, effective_at, destination, destination_text, reason
+        )
+        _require(actor, org_id, transaction_type, cleaned, effective is not None)
+
+        def apply(receipt, current):
+            recorded = receipt.recorded_at
+            instant = effective or recorded
+            if instant > recorded:
+                raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+            targets = _targets(org_id, cleaned, transaction_type)
+            rows = _locations(org_id, cleaned, transaction_type)
+            zone = ZoneInfo(current.user.organization.station_zone)
+            movements = _movements(cleaned, targets, rows, transaction_type, instant, zone)
+            _balances(org_id, movements)
+            if instant < recorded:
+                for movement in movements:
+                    _never_negative(movement, instant)
+            # LED-1: the lines first, then the transaction, which seals them and moves the
+            # balances (migration 0014).
+            LedgerLine.objects.bulk_create(
+                LedgerLine(
+                    organization_id=org_id,
+                    ledger_transaction_id=transaction_id,
+                    line_number=number,
+                    balance=movement["balance"],
+                    item=movement["item"],
+                    variant=movement["variant"],
+                    location_id=movement["location_id"],
+                    counterpart_location_id=movement["counterpart_id"],
+                    lot=movement["lot"],
+                    expiry=movement["expiry"],
+                    base_quantity=movement["delta"],
+                    quantity=movement["entered"]["quantity"],
+                    unit=movement["entered"]["unit"],
+                    unit_conversion_id=movement["entered"]["unit_conversion_id"],
+                    base_per_unit=movement["entered"]["base_per_unit"],
+                    effective_at=instant,
+                )
+                for number, movement in enumerate(movements, start=1)
+            )
+            LedgerTransaction.objects.create(
+                id=transaction_id,
+                organization_id=org_id,
+                transaction_type=transaction_type,
+                effective_at=instant,
+                recorded_at=recorded,
+                command=receipt,
+                actor_user=current.user,
+                actor_roles_at_time=list(current.roles),
+                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+                destination=destination if transaction_type == "WITHDRAWAL" else None,
+                destination_text=text,
+                reason=why,
+                line_count=len(movements),
+            )
+
+        return Plan(
+            response_body={"transaction_id": transaction_id},
+            apply=apply,
+            target_type="LEDGER_TRANSACTION",
+            target_id=transaction_id,
+            new_snapshot={
+                "schema_version": 1,
+                "values": {
+                    "transaction_type": transaction_type,
+                    "backdated": effective_at is not None,
+                },
+            },
+        )
+
+    canonical_id(context["actor_id"])
+    return run_command(
+        organization_id=org_id,
+        operation_id=context["operation_id"],
+        command_type="LEDGER_POST",
+        request_digest=digest(request),
+        correlation_id=context["correlation_id"],
+        request_attempt_id=context["request_attempt_id"],
+        authorize=authorizer(org_id, context["actor_id"]),
+        prepare=build,
+    )
+
+
+# Reading --------------------------------------------------------------------------------------
+
+
+def posted_lines():
+    """Ledger lines their transaction has sealed; a line without one was never posted."""
+    return LedgerLine.objects.filter(ledger_transaction__recorded_at__isnull=False)
+
+
+def has_posted_lines(*, item_id=None, variant_id=None):
+    """Whether any posted ledger line names this item or variant (CAT-7, PROP-1)."""
+    lines = posted_lines()
+    if item_id is not None:
+        lines = lines.filter(item_id=item_id)
+    if variant_id is not None:
+        lines = lines.filter(variant_id=variant_id)
+    return lines.exists()
+
+
+def balance_at(balance, instant):
+    """A stock group's balance at an effective instant, from its ledger lines (LED-3)."""
+    rows = posted_lines().filter(balance=balance, effective_at__lte=instant)
+    return sum(rows.values_list("base_quantity", flat=True))

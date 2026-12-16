@@ -274,6 +274,8 @@ class AuditIntegrityTests(TestCase):
             "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
             "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
             "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
+            "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
+            "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
@@ -351,6 +353,7 @@ class AuditIntegrityTests(TestCase):
             "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
             "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
             "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
+            "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
         },
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
@@ -497,6 +500,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "catalog_event",
                         "supplier_event",
                         "recipient_event",
+                        "ledger_transaction",
+                        "ledger_line",
                         "scan_label",
                     },
                 )
@@ -635,6 +640,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "catalog_event",
                     "supplier_event",
                     "recipient_event",
+                    "ledger_transaction",
+                    "ledger_line",
                     "scan_label",
                 },
             )

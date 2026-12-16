@@ -12,7 +12,7 @@ from cya.authorization.persistence import DatabaseRoleBackend, current_custom_ro
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
-from cya.inventory.models import StorageLocation, StorageLocationEvent
+from cya.inventory.models import StockBalance, StorageLocation, StorageLocationEvent
 
 MAX_NAME = 200
 EVENT_TYPES = {
@@ -304,8 +304,12 @@ def retire_location(*, location_id, **context):
                 organization_id=org_id, parent_id=row.pk, state="ACTIVE"
             ).exists():
                 raise CommandRefused("LOCATION_HAS_ACTIVE_CHILDREN")
-            # Dependent stock, count-work and property models register protected references as
-            # they land; refuse while any such reference exists instead of deleting history.
+            # STO-2: a location holding stock is not retired until it is empty (ledger, #584).
+            # Count-work and property models register their references as they land.
+            if StockBalance.objects.filter(
+                organization_id=org_id, location_id=row.pk, quantity__gt=0
+            ).exists():
+                raise CommandRefused("LOCATION_HAS_STOCK")
             row.state = "RETIRED"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RETIRE")

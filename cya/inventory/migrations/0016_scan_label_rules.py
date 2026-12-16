@@ -6,26 +6,26 @@ import importlib
 from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
-_recipients = importlib.import_module("cya.inventory.migrations.0012_recipient_rules")
+_ledger = importlib.import_module("cya.inventory.migrations.0014_ledger_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
 
-AUDIT_TARGET_CHECK = _recipients.AUDIT_TARGET_CHECK.replace(
-    "'SUPPLIER','RECIPIENT')", "'SUPPLIER','RECIPIENT','SCAN_LABEL')"
+AUDIT_TARGET_CHECK = _ledger.AUDIT_TARGET_CHECK.replace(
+    "'RECIPIENT','LEDGER_TRANSACTION')", "'RECIPIENT','LEDGER_TRANSACTION','SCAN_LABEL')"
 )
-CREATE_AUDIT_TARGET_GUARD = _recipients.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM recipient p WHERE p.id=NEW.target_id AND "
-    "p.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM recipient p WHERE p.id=NEW.target_id AND "
-    "p.organization_id=NEW.organization_id))\n"
+CREATE_AUDIT_TARGET_GUARD = _ledger.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM ledger_transaction t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM ledger_transaction t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'SCAN_LABEL' AND NOT EXISTS (\n"
     " SELECT 1 FROM scan_label l WHERE l.id=NEW.target_id AND "
     "l.organization_id=NEW.organization_id)) THEN",
 )
 if (
-    AUDIT_TARGET_CHECK == _recipients.AUDIT_TARGET_CHECK
-    or CREATE_AUDIT_TARGET_GUARD == _recipients.CREATE_AUDIT_TARGET_GUARD
+    AUDIT_TARGET_CHECK == _ledger.AUDIT_TARGET_CHECK
+    or CREATE_AUDIT_TARGET_GUARD == _ledger.CREATE_AUDIT_TARGET_GUARD
 ):
     raise RuntimeError("scan label audit target rewrite did not apply")
 
@@ -99,10 +99,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _recipients.CREATE_AUDIT_TARGET_GUARD,
+    _ledger.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    "ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK "
-    f"({_recipients.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_ledger.AUDIT_TARGET_CHECK})",
 ]
 
 
@@ -120,7 +119,7 @@ def refuse_reverse_with_label_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0013_scan_labels")]
+    dependencies = [("cya_inventory", "0015_scan_labels")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
