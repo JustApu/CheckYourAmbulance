@@ -576,7 +576,7 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
                 "location_id": str(line.location_id),
             }
             if (
-                not line.picks.exists()
+                not _ordered_picks(line)
                 and _suggestion(actor.user, values, line.base_quantity).lines
             ):
                 raise CommandRefused("SELECTION_REQUIRED")
