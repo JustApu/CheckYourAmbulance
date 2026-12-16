@@ -1,5 +1,6 @@
 """Stock dispositions (SPEC 10.8 MOV-3, MOV-11, 10.7 LED-5, CST-2; issue #594)."""
 
+import datetime
 from unittest import mock
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
-from cya.inventory import disposition_reasons, dispositions
+from cya.inventory import disposition_reasons, dispositions, suppliers
 from cya.inventory.disposition_views import (
     disposition_detail,
     disposition_list,
@@ -28,7 +29,6 @@ from cya.inventory.models import (
     LedgerTransaction,
     Supplier,
 )
-from cya.inventory.suppliers import name_key
 from cya.inventory.tests.test_allocation import AllocationCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -41,10 +41,11 @@ class DispositionCase(AllocationCase):
             row.seed_key: row
             for row in InventoryDispositionReason.objects.filter(organization=self.org)
         }
-        self.supplier = Supplier.objects.create(
-            organization=self.org,
-            name="Synthetic disposal supplier",
-            name_key=name_key("Synthetic disposal supplier"),
+        self.supplier = Supplier.objects.get(
+            pk=self.invoke(
+                suppliers.create_supplier,
+                values={"name": "Synthetic disposal supplier"},
+            ).body["supplier_id"]
         )
 
     def dline(self, quantity, picks=(), location_id=None, **extra):
@@ -399,11 +400,25 @@ class DispositionPermissionTests(DispositionCase):
         foreign_reason = InventoryDispositionReason.objects.get(
             organization=other, seed_key="DAMAGED"
         )
-        foreign_supplier = Supplier.objects.create(
+        foreign_user = User.objects.create(
             organization=other,
-            name="Foreign supplier",
-            name_key=name_key("Foreign supplier"),
+            idp_issuer="https://idp.example.test",
+            idp_subject="foreign-disposition",
+            email="foreign-disposition@example.test",
         )
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(other.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            foreign_supplier_id = suppliers.create_supplier(
+                values={"name": "Foreign supplier"},
+                organization_id=str(other.pk),
+                actor_id=str(foreign_user.pk),
+                operation_id=str(uuid4()),
+                correlation_id=str(uuid4()),
+                request_attempt_id=str(uuid4()),
+            ).body["supplier_id"]
         self.assertEqual(
             self.refusal(
                 dispositions.create_disposition,
@@ -417,7 +432,7 @@ class DispositionPermissionTests(DispositionCase):
                 dispositions.create_disposition,
                 header={
                     "reason_id": str(self.reasons["RETURNED_TO_SUPPLIER"].pk),
-                    "supplier_id": str(foreign_supplier.pk),
+                    "supplier_id": str(foreign_supplier_id),
                 },
                 lines=[],
             ),
@@ -444,12 +459,6 @@ class DispositionPermissionTests(DispositionCase):
                 lines=[self.dline(1, self.suggested(1), item_id=str(foreign_item.pk))],
             ),
             "CATALOG_ITEM_NOT_FOUND",
-        )
-        foreign_user = User.objects.create(
-            organization=other,
-            idp_issuer="https://idp.example.test",
-            idp_subject="foreign-disposition",
-            email="foreign-disposition@example.test",
         )
         from cya.testing.dispositions import record_disposition
 
@@ -489,6 +498,41 @@ class DispositionPermissionTests(DispositionCase):
                     timezone.now(),
                 ],
             )
+        # The receipt must name the same creator and instant, too.
+        from cya.accounts.fields import new_id
+        from cya.core.audit_repository import append_receipt
+
+        for creator, recorded_at in (
+            (self.supervisor, None),
+            (self.admin, "different"),
+        ):
+            disposition_id = new_id()
+            with transaction.atomic():
+                receipt = append_receipt(
+                    organization=self.org,
+                    operation_id=new_id(),
+                    actor_user=self.admin,
+                    command_type="INVENTORY_DISPOSITION_CREATE",
+                    request_digest="0" * 64,
+                    response_status=200,
+                    response_body={"disposition_id": disposition_id},
+                    correlation_id=new_id(),
+                )
+                with (
+                    transaction.atomic(),
+                    self.assertRaisesRegex(DatabaseError, "a disposition starts with its command"),
+                ):
+                    InventoryDisposition.objects.create(
+                        id=disposition_id,
+                        organization=self.org,
+                        reason=self.reasons["DAMAGED"],
+                        created_by=creator,
+                        created_at=(
+                            receipt.recorded_at
+                            if recorded_at is None
+                            else receipt.recorded_at - datetime.timedelta(seconds=1)
+                        ),
+                    )
 
     def test_a_post_needs_a_line(self):
         draft = self.ddraft([])

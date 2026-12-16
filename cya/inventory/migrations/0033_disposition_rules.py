@@ -233,7 +233,10 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'disposition reason event attrib
 END IF;
 IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1
  FROM inventory_disposition_reason_event e WHERE e.reason_id=NEW.reason_id)
- OR (NEW.sequence = 1) <> (NEW.event_type = 'CREATED')
+ OR (NEW.sequence = 1 AND NEW.event_type <> 'CREATED'
+  AND (SELECT seed_key FROM inventory_disposition_reason r
+   WHERE r.id=NEW.reason_id) IS NULL)
+ OR (NEW.sequence > 1 AND NEW.event_type = 'CREATED')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'disposition reason event sequence mismatch';
 END IF;
 SELECT r.revision INTO live_revision FROM inventory_disposition_reason r
@@ -295,7 +298,9 @@ IF NEW.status <> 'DRAFT' OR NEW.revision <> 1 OR NEW.posted_transaction_id IS NO
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a disposition starts as a draft'; END IF;
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
  AND r.command_type='INVENTORY_DISPOSITION_CREATE'
- AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.disposition_id'))=NEW.id)
+ AND r.actor_user_id=NEW.created_by_id AND r.recorded_at=NEW.created_at
+ AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.disposition_id'))=NEW.id
+ AND NOT EXISTS (SELECT 1 FROM inventory_disposition_event e WHERE e.command_id=r.id))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a disposition starts with its command';
 END IF;
 IF NOT EXISTS (SELECT 1 FROM inventory_disposition_reason r

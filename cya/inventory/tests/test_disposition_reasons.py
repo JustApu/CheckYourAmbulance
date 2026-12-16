@@ -119,6 +119,23 @@ class DispositionReasonTests(DispositionReasonCase):
                 cursor.execute("DELETE FROM inventory_disposition_reason WHERE id=%s", [seeded.pk])
         self.assertTrue(InventoryDispositionReason.objects.filter(pk=seeded.pk).exists())
 
+    def test_a_seeded_reason_can_be_renamed_reordered_and_deactivated(self):
+        row = self.reason("EXPIRED")
+        self.rename(row.pk, "Past date", 5)
+        row.refresh_from_db()
+        self.assertEqual((row.name, row.sort_order, row.revision), ("Past date", 5, 2))
+        self.set_active(row.pk, False)
+        row.refresh_from_db()
+        self.assertEqual((row.active, row.revision), (False, 3))
+        events = list(
+            InventoryDispositionReasonEvent.objects.filter(reason=row).order_by("sequence")
+        )
+        self.assertEqual(
+            [(event.sequence, event.event_type) for event in events],
+            [(1, "UPDATED"), (2, "DEACTIVATED")],
+        )
+        self.assertEqual(events[-1].snapshot, disposition_reasons.snapshot(row))
+
     def test_reason_management_needs_inventory_settings_and_unique_names(self):
         with self.assertRaises(CommandDenied):
             self.invoke(
