@@ -103,6 +103,10 @@ REFUSALS = {
     "STATUS_NOT_AVAILABLE": "Choose in service, out of service or permanently issued.",
     "STALE_REVISION": "Someone else changed this asset. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
+    "REHOME_WOULD_SHOW_COST": (
+        "You have cost access at that home but not at this one, so you can't move the asset's"
+        " home there."
+    ),
 }
 
 
@@ -278,7 +282,8 @@ def property_list(request):
                 | Q(serial_number__icontains=query)
                 | Q(make__icontains=query)
                 | Q(model_name__icontains=query)
-                | Q(barcode=query)
+                # The barcode column is ASCII; a non-ASCII query would not compare.
+                | (Q(barcode=query) if assets.CODE.match(query) else Q(pk__in=[]))
                 | Q(item__name__icontains=query)
             )
         rows = [
@@ -343,7 +348,8 @@ def _recorded(event, names, show_cost):
                 "(none)" if value in (None, "") else str(value),
             )
         )
-    if event.reason:
+    # A cost correction's reason is about the cost, so it is shown only with the cost (CST-3).
+    if event.reason and (show_cost or event.event_type != "COST_CORRECTED"):
         shown.append(("Reason", event.reason))
     return shown
 
@@ -485,8 +491,9 @@ def property_detail(request, asset_id):
                 return HttpResponseRedirect(
                     reverse("inventory-property-asset", args=[row.pk]) + "?saved=1"
                 )
-        row.refresh_from_db()
     try:
+        if request.method == "POST":
+            row.refresh_from_db()
         show_cost = assets.may_view_cost(access, row)
         may_correct_cost = access.allows("financial_manage", row.home_location_id)
         events, history = history_page(
@@ -502,6 +509,11 @@ def property_detail(request, asset_id):
             Recipient.objects.filter(organization_id=user.organization_id, active=True).order_by(
                 "name", "id"
             )[:CHOICE_LIMIT]
+        )
+        # The current holders stay choosable, so an inactive one is not shown as "No one".
+        holders = {row.custodian_id, row.responsible_id} - {None} - {r.pk for r in recipients}
+        recipients += list(
+            Recipient.objects.filter(organization_id=user.organization_id, pk__in=holders)
         )
         attached = [
             _label(child)

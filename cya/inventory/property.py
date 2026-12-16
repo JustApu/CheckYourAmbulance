@@ -590,6 +590,14 @@ def rehome_asset(*, asset_id, revision, home_location_id, **context):
     def check(actor, row):
         _location_exists(org_id, home_location_id, "HOME_LOCATION_INVALID")
         _require(actor, "property", row.home_location_id, home_location_id)
+        # CST-3: the home decides who sees and changes the cost, so a re-home may not give the
+        # actor financial access to this asset that they lack at its current home.
+        access = Access(actor.user)
+        for permission in ("financial_view", "financial_manage"):
+            if access.allows(permission, home_location_id) and not access.allows(
+                permission, row.home_location_id
+            ):
+                raise CommandRefused("REHOME_WOULD_SHOW_COST")
 
     def change(receipt, actor, row):
         home = _home(org_id, home_location_id)
@@ -682,8 +690,11 @@ def set_status(*, asset_id, revision, status, reason="", **context):
         # PROP-6: issuing permanently, and converting it back, is audited with a reason.
         permanent = "PERMANENTLY_ISSUED" in (row.status, status)
         text = _reason(reason, required=permanent)
-        if status == "PERMANENTLY_ISSUED" and row.custodian_id is None:
-            raise CommandRefused("CUSTODIAN_REQUIRED")
+        if status == "PERMANENTLY_ISSUED":
+            if row.custodian_id is None:
+                raise CommandRefused("CUSTODIAN_REQUIRED")
+            if not row.custodian.active:
+                raise CommandRefused("RECIPIENT_INACTIVE")
         row.status = status
         _save(receipt, actor, row, ["status"], "STATUS_CHANGED", text)
 

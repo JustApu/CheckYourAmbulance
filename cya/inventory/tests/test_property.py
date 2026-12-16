@@ -364,6 +364,13 @@ class PropertyCommandTests(PropertyCase):
             self.refused(assets.set_responsible, asset_id, recipient_id=str(uuid4())),
             "RECIPIENT_NOT_FOUND",
         )
+        # A new permanent issue needs a custodian who is still active (PROP-6).
+        self.assertEqual(
+            self.refused(
+                assets.set_status, asset_id, status="PERMANENTLY_ISSUED", reason="Synthetic issue"
+            ),
+            "RECIPIENT_INACTIVE",
+        )
 
     def test_stale_revisions_and_empty_changes_are_refused(self):
         asset_id = self.add()
@@ -467,6 +474,28 @@ class PropertyPermissionTests(PropertyCase):
         )
         self.assertEqual(self.events(asset_id), ["CREATED", "MOVED", "REHOMED"])
 
+    def test_re_homing_never_gives_cost_access_the_current_home_lacks(self):
+        asset_id = self.add(acquisition_cost="40")
+        self.allow("property", self.station)
+        self.allow("property", self.other_station)
+        for permission in ("financial_view", "financial_manage"):
+            with self.subTest(permission=permission):
+                self.allow(permission, self.other_station)
+                self.assertEqual(
+                    self.refused(
+                        assets.rehome_asset,
+                        asset_id,
+                        self.supervisor,
+                        home_location_id=self.other_station,
+                    ),
+                    "REHOME_WOULD_SHOW_COST",
+                )
+                self.allow(permission, self.station)
+        self.change(
+            assets.rehome_asset, asset_id, self.supervisor, home_location_id=self.other_station
+        )
+        self.assertEqual(str(self.row(asset_id).home_location_id), self.other_station)
+
     def test_costs_need_the_financial_grants_at_the_home_location(self):
         self.allow("property", self.station)
         with self.assertRaises(CommandDenied):
@@ -498,6 +527,8 @@ class PropertyPermissionTests(PropertyCase):
         self.assertEqual(self.row(asset_id).acquisition_cost, Decimal("5"))
         event = PropertyAssetEvent.objects.get(asset_id=asset_id, event_type="COST_CORRECTED")
         self.assertEqual(event.reason, "Synthetic invoice found")
+        audit = AuditEvent.objects.get(action="PROPERTY_ASSET_COST_CORRECT", outcome="SUCCEEDED")
+        self.assertNotIn("acquisition_cost", str(audit.new_snapshot))
         self.allow("financial_view", self.station)
         total = assets.outstanding(self.supervisor)
         self.assertEqual((total.valued_count, total.known, total.complete), (1, Decimal("5"), True))
@@ -518,9 +549,11 @@ class PropertyPermissionTests(PropertyCase):
         with test_agency_modules({INVENTORY}):
             first = assets.create_asset(**kwargs, **context)
             again = assets.create_asset(**kwargs, **context)
-        self.assertTrue(again.operation_reused)
+        self.assertTrue(again.replayed)
+        self.assertFalse(again.operation_reused)
         self.assertEqual(again.body["asset_id"], first.body["asset_id"])
         self.assertEqual(PropertyAsset.objects.count(), 1)
+        self.assertEqual(PropertyAssetEvent.objects.count(), 1)
 
     def test_concurrent_creates_with_one_asset_id_have_one_winner(self):
         self.allow("property", self.station)
@@ -628,6 +661,36 @@ class PropertyPageTests(PropertyCase):
         self.allow("financial_view", self.station)
         self.assertContains(self.detail(self.supervisor, here), "<dd>777.0000</dd>")
         self.assertContains(self.get(property_list, self.supervisor), "<strong>777.00</strong>")
+
+    def test_a_cost_correction_reason_shows_only_with_the_cost(self):
+        asset_id = self.add(acquisition_cost="12")
+        self.change(
+            assets.correct_cost, asset_id, acquisition_cost="15", reason="Synthetic invoice 9911"
+        )
+        self.allow("property", self.station)
+        page = self.detail(self.supervisor, asset_id)
+        self.assertContains(page, "Acquisition cost corrected")
+        self.assertNotContains(page, "Synthetic invoice 9911")
+        self.allow("financial_view", self.station)
+        self.assertContains(self.detail(self.supervisor, asset_id), "Synthetic invoice 9911")
+
+    def test_search_accepts_any_text_and_finds_assets_by_barcode(self):
+        self.add(values={"barcode": "ASSET-BC-7"})
+        self.add(values={"asset_tag": "B-200"})
+        found = self.get(property_list, self.admin, data={"q": "ASSET-BC-7"})
+        self.assertContains(found, "A-100")
+        self.assertNotContains(found, "B-200")
+        accented = self.get(property_list, self.admin, data={"q": "Défibrillateur"})
+        self.assertEqual(accented.status_code, 200)
+        self.assertNotContains(accented, "A-100")
+
+    def test_an_inactive_holder_is_still_shown_on_the_asset_page(self):
+        asset_id = self.add()
+        self.change(assets.set_custodian, asset_id, recipient_id=self.person)
+        self.invoke(
+            recipients.set_recipient_active, recipient_id=self.person, revision=1, active=False
+        )
+        self.assertContains(self.detail(self.admin, asset_id), "Synthetic Medic (inactive)")
 
     def test_the_asset_page_records_each_change(self):
         asset_id = self.add()

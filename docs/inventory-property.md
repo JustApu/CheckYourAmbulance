@@ -51,7 +51,7 @@ A newly chosen custodian or responsible party must be an active recipient. A rec
 | Written off | No | Property incidents (PROP-12, issue #617) |
 
 - **Outstanding** assets are counted as accountable and valued. Permanently issued, retired and written-off assets are not, though they keep their records and history.
-- **Issuing permanently**, and converting it back, needs a reason. A permanently issued asset keeps a custodian: clearing it is refused (`CUSTODIAN_REQUIRED`).
+- **Issuing permanently**, and converting it back, needs a reason. The asset needs an active custodian (`CUSTODIAN_REQUIRED`, `RECIPIENT_INACTIVE`), and keeps one while permanently issued: clearing it is refused (`CUSTODIAN_REQUIRED`).
 - **Retiring and writing off** are refused here (`STATUS_NOT_AVAILABLE`); they are decisions on property incidents.
 - **A retired or written-off asset** changes no further, except its home location and cost (`ASSET_CLOSED`).
 
@@ -60,13 +60,14 @@ The assignment workflow (issue #613) will drive custody, responsibility and perm
 ## Permissions and costs (IAZ-2, CST-3, CST-4)
 
 - **Every command** needs **property** at the asset's home location. Re-homing needs it at both homes, and attaching at both assets' homes. A denial is audited.
+- **Re-homing** may not give the user cost access to the asset that they lack at its current home: when they hold financial view or financial manage at the new home but not at the current one, it is refused (`REHOME_WOULD_SHOW_COST`).
 - **Entering a cost** when adding an asset, and **correcting** it (`PROPERTY_ASSET_COST_CORRECT`), need **financial manage** at the home location. A correction needs a reason (LCR-1).
-- **Reading a cost** needs **financial view** at the home location. Property alone shows no cost: the pages hide it, and neither the audit snapshot nor the event snapshot records it. The cost is kept in the event's own column, shown only with financial view.
+- **Reading a cost** needs **financial view** at the home location. Property alone shows no cost: the pages hide it, and neither the audit snapshot nor the event snapshot records it. The cost is kept in the event's own column, shown only with financial view; so is the reason given for a cost correction.
 - **The outstanding value** counts only the assets whose cost the user may view. Unknown costs are not counted as zero: the value says how many assets have one, and is not shown as complete (CST-4).
 
 ## Pages
 
-- **Property** (`/inventory/property/`): needs property somewhere; a user without it is refused, audited as `VIEW_INVENTORY_PROPERTY`. It lists the assets whose home location grants the user property, searches them, shows the outstanding count and value, and adds an asset.
+- **Property** (`/inventory/property/`): needs property somewhere; a user without it is refused, audited as `VIEW_INVENTORY_PROPERTY`. It lists the assets whose home location grants the user property (retired and written-off ones only when asked), searches them, shows the outstanding count and value, and adds an asset.
 - **An asset** (`/inventory/property/<asset id>/`): its record, attached assets, the forms for each change, and its history. An asset whose home location does not grant the user property reads as not found.
 
 Both pages are readable under view-as and while an agency offboards. Their changes are POSTs, refused there.
@@ -74,7 +75,7 @@ Both pages are readable under view-as and while an agency offboards. Their chang
 ## Failure behavior
 
 Every change runs as one audited command under the agency row lock. It:
-- checks the grants before and again after taking the lock;
+- checks the grants under the agency lock;
 - refuses a stale revision (`STALE_REVISION`) and a change that changes nothing (`NO_CHANGE`);
 - writes the asset and its event in one transaction, or nothing.
 
@@ -82,13 +83,13 @@ A replayed operation id returns the first result and writes nothing more.
 
 The database repeats the rules that do not depend on grants:
 - every reference stays in the agency;
-- the item is individually tracked, the variant belongs to the item, and the barcode is not a catalog barcode;
+- the item is individually tracked, the variant belongs to the item, and the barcode is not the exact code of a catalog barcode;
 - the asset tag and barcode are unique, and an attachment never forms a cycle;
 - id, agency, item and variant never change, and the revision rises by one per change;
-- an event matches the asset row, is attributed to the matching command, and is never changed or deleted;
+- an event records the asset's current columns and revision, follows the previous event in sequence, is attributed to the matching command, and is never changed or deleted;
 - assets are never deleted.
 
-Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `STALE_REVISION`, `NO_CHANGE`.
+Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `INVALID_REVISION`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `REHOME_WOULD_SHOW_COST`, `STALE_REVISION`, `NO_CHANGE`.
 
 ## Not here yet
 
