@@ -119,6 +119,23 @@ SNAPSHOT = [
 SNAPSHOT_MATCH = "\n AND ".join(SNAPSHOT)
 # The command that wrote the event was a command on this asset (its receipt names it).
 RECEIPT_TARGET = _text("r.response_body", "$.asset_id", "NEW.asset_id")
+CHANGE_COMMANDS = ",".join(
+    sorted({f"'{command}'" for _event, command in EVENT_COMMANDS} - {"'PROPERTY_ASSET_CREATE'"})
+)
+
+
+def _own_command(command_types):
+    """PROP-2: an asset row is written only by a command of its own, one that names the asset
+    and whose event is not yet written; that event then records the row as written (AUD-1)."""
+    return (
+        "IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n"
+        f" AND r.organization_id=NEW.organization_id AND r.command_type IN ({command_types})\n"
+        f" AND {_text('r.response_body', '$.asset_id', 'NEW.id')})\n"
+        " OR EXISTS (SELECT 1 FROM property_asset_event e WHERE e.command_id=NEW.command_id)\n"
+        "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset write has no command of its own';"
+        "\nEND IF;"
+    )
+
 
 SQL = [
     *(
@@ -157,6 +174,9 @@ SQL = [
         "property_asset", "responsible_id", "recipient", "cya_property_asset_responsible_org_fk"
     ),
     _tenant_fk("property_asset", "parent_id", "property_asset", "cya_property_asset_parent_org_fk"),
+    _tenant_fk(
+        "property_asset", "command_id", "command_receipt", "cya_property_asset_command_org_fk"
+    ),
     _tenant_fk(
         "property_asset_event", "asset_id", "property_asset", "cya_property_asset_evt_asset_org_fk"
     ),
@@ -198,6 +218,7 @@ FOR EACH ROW BEGIN
 IF NEW.revision <> 1
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'new asset revision is 1'; END IF;
 {ASSET_IDENTITY}
+{_own_command("'PROPERTY_ASSET_CREATE'")}
 END""",
     # The item and variant are the asset's identity and never change (PROP-1, PROP-3); every
     # change is the next revision; an attachment never makes an asset part of itself (PROP-3).
@@ -223,6 +244,12 @@ IF NEW.parent_id IS NOT NULL AND NOT (NEW.parent_id <=> OLD.parent_id) THEN
   SET ancestor = (SELECT p.parent_id FROM property_asset p WHERE p.id=ancestor);
  END WHILE;
 END IF;
+IF NEW.command_id <=> OLD.command_id
+ OR NOT EXISTS (SELECT 1 FROM property_asset_event e WHERE e.command_id=OLD.command_id
+  AND e.asset_id=OLD.id)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset write follows an unrecorded write';
+END IF;
+{_own_command(CHANGE_COMMANDS)}
 END""",
     (
         "CREATE TRIGGER `cya_property_asset_bd` BEFORE DELETE ON `property_asset` "
@@ -248,7 +275,7 @@ IF NOT EXISTS (SELECT 1 FROM property_asset a WHERE a.id=NEW.asset_id
  AND a.home_location_id=NEW.home_location_id AND a.location_id <=> NEW.location_id
  AND a.custodian_id <=> NEW.custodian_id AND a.responsible_id <=> NEW.responsible_id
  AND a.parent_id <=> NEW.parent_id AND a.acquisition_cost <=> NEW.acquisition_cost
- AND {SNAPSHOT_MATCH})
+ AND a.command_id=NEW.command_id AND {SNAPSHOT_MATCH})
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset event does not match the asset'; END IF;
 IF NEW.reason NOT REGEXP '[^[:space:]]' AND (NEW.event_type='COST_CORRECTED'
  OR (NEW.event_type='STATUS_CHANGED' AND (NEW.status='PERMANENTLY_ISSUED'

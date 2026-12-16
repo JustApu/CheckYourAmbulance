@@ -700,11 +700,11 @@ class ReadableRouteViewAsTests(ScopeCase):
             CatalogItem,
             InventoryDiscrepancy,
             InventoryReceipt,
-            PropertyAsset,
             Recipient,
             StorageLocation,
             Supplier,
         )
+        from cya.testing.property import record_asset
 
         catalog_item = CatalogItem.objects.create(
             organization=self.org,
@@ -754,8 +754,9 @@ class ReadableRouteViewAsTests(ScopeCase):
         )
 
         # Accountable property (#611): one asset at a storage location.
-        asset = PropertyAsset.objects.create(
+        asset = record_asset(
             organization=self.org,
+            user=crew,
             asset_tag="VIEW-AS-ASSET-1",
             item=CatalogItem.objects.create(
                 organization=self.org,

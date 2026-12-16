@@ -575,7 +575,8 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
 
     def agency_a_asset(self):
         """One accountable asset of agency A (#611), for the property asset page route."""
-        from cya.inventory.models import CatalogItem, PropertyAsset, StorageLocation
+        from cya.inventory.models import CatalogItem, StorageLocation
+        from cya.testing.property import record_asset
 
         item = CatalogItem.objects.create(
             organization=self.org,
@@ -588,8 +589,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             expiry_policy="NOT_TRACKED",
         )
         home = StorageLocation.objects.create(organization=self.org, name="Synthetic isolation bay")
-        return PropertyAsset.objects.create(
+        return record_asset(
             organization=self.org,
+            user=self.crew,
             asset_tag="ISO-ASSET-1",
             serial_number="ISO-SERIAL-1",
             item=item,

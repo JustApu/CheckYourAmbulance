@@ -88,6 +88,7 @@ The database repeats the rules that do not depend on grants:
 - id, agency, item and variant never change, and the revision rises by one per change;
 - an event repeats the asset as its command left it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), follows the previous event in sequence, and is never changed or deleted;
 - an event comes from the matching command on the same asset, and a command writes one event;
+- the asset row names the command that last wrote it. A write needs a new receipt of its own, for that asset, that no event has used yet, and the previous write must already have its event. The event then records that same command, so a direct write with no command, or with a used one, is refused, and every change has its event;
 - assets are never deleted.
 
 Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `INVALID_REVISION`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `REHOME_WOULD_SHOW_COST`, `STALE_REVISION`, `NO_CHANGE`.

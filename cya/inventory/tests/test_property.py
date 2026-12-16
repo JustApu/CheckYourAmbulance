@@ -3,6 +3,7 @@ outstanding value and history (SPEC 10.13 PROP-1 to PROP-3, CST-3 to CST-5, STO-
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection
@@ -10,9 +11,11 @@ from django.db.models import F
 from django.http import Http404
 from django.test import RequestFactory
 
-from cya.accounts.models import Organization
+from cya.accounts.fields import new_id
+from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.core.models import AuditEvent
+from cya.core.audit_repository import append_receipt
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, ledger, recipients
 from cya.inventory import property as assets
 from cya.inventory.commands import create_location, retire_location
@@ -27,6 +30,7 @@ from cya.inventory.property_views import property_detail, property_list
 from cya.inventory.tests.test_catalog import GLOVES, CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.shell.views import inventory as inventory_home
+from cya.testing.property import record_asset
 
 MONITOR = {
     **GLOVES,
@@ -75,6 +79,20 @@ class PropertyCase(CatalogCase):
 
     def row(self, asset_id):
         return PropertyAsset.objects.get(pk=asset_id)
+
+    def receipt_for(self, asset_id, command_type="PROPERTY_ASSET_MOVE"):
+        """A synthetic receipt naming the asset, with no event yet: what a direct write needs
+        before the database looks at anything else."""
+        return append_receipt(
+            organization=self.org,
+            operation_id=new_id(),
+            actor_user=self.admin,
+            command_type=command_type,
+            request_digest="0" * 64,
+            response_status=200,
+            response_body={"asset_id": str(asset_id)},
+            correlation_id=new_id(),
+        ).pk
 
     def change(self, command, asset_id, actor=None, **kwargs):
         revision = kwargs.pop("revision", None) or self.row(asset_id).revision
@@ -281,9 +299,11 @@ class PropertyCommandTests(PropertyCase):
         self.change(assets.attach_asset, c, parent_id=b)
         self.assertEqual(self.refused(assets.attach_asset, a, parent_id=c), "ASSET_CYCLE")
         self.assertEqual(self.refused(assets.attach_asset, a, parent_id=a), "ASSET_CYCLE")
-        # The database refuses it too.
-        with self.assertRaises(DatabaseError):
-            PropertyAsset.objects.filter(pk=a).update(parent_id=c, revision=F("revision") + 1)
+        # The database refuses it too, even with a command of its own.
+        with self.assertRaisesRegex(DatabaseError, "contain itself"):
+            PropertyAsset.objects.filter(pk=a).update(
+                parent_id=c, revision=F("revision") + 1, command_id=self.receipt_for(a)
+            )
         self.assertIsNone(self.row(a).parent_id)
         self.change(assets.attach_asset, c, parent_id=None)
         self.assertEqual(self.events(c), ["CREATED", "ATTACHED", "DETACHED"])
@@ -334,10 +354,11 @@ class PropertyCommandTests(PropertyCase):
                     self.refused(assets.set_status, asset_id, status=status, reason="x"),
                     "STATUS_NOT_AVAILABLE",
                 )
-        # A closed asset (set directly here, as #617 will) changes only its home and cost.
-        PropertyAsset.objects.filter(pk=asset_id).update(
-            status="RETIRED", revision=F("revision") + 1
-        )
+        # A closed asset (closed through the status command here, as #617's incidents will)
+        # changes only its home and cost.
+        with mock.patch.object(assets, "SETTABLE_STATUSES", (*assets.SETTABLE_STATUSES, "RETIRED")):
+            self.change(assets.set_status, asset_id, status="RETIRED", reason="Synthetic")
+        self.assertEqual(self.row(asset_id).status, "RETIRED")
         self.assertEqual(
             self.refused(assets.move_asset, asset_id, location_id=self.other_station),
             "ASSET_CLOSED",
@@ -399,8 +420,14 @@ class PropertyCommandTests(PropertyCase):
         other = Organization.objects.create(name="Other Agency", station_zone="UTC")
         foreign_item = CatalogItem.objects.create(organization=other, **MONITOR)
         foreign_home = StorageLocation.objects.create(organization=other, name="Foreign")
-        foreign = PropertyAsset.objects.create(
-            organization=other, asset_tag="F-1", item=foreign_item, home_location=foreign_home
+        foreign = record_asset(
+            organization=other,
+            user=User.objects.create(
+                organization=other, email="foreign@example.org", display_name="Synthetic"
+            ),
+            asset_tag="F-1",
+            item=foreign_item,
+            home_location=foreign_home,
         )
         self.assertEqual(
             self.refused(assets.move_asset, str(foreign.pk), revision=1, location_id=None),
@@ -420,10 +447,12 @@ class PropertyCommandTests(PropertyCase):
             ),
             "ITEM_NOT_FOUND",
         )
-        # The tenant references hold in the database too.
-        with self.assertRaises(DatabaseError):
+        # The tenant references hold in the database too, even with a command of its own.
+        with self.assertRaisesRegex(DatabaseError, "foreign key constraint"):
             PropertyAsset.objects.filter(pk=asset_id).update(
-                home_location_id=foreign_home.pk, revision=F("revision") + 1
+                home_location_id=foreign_home.pk,
+                revision=F("revision") + 1,
+                command_id=self.receipt_for(asset_id),
             )
 
     def test_the_database_binds_each_event_to_its_command_and_asset(self):
@@ -473,6 +502,85 @@ class PropertyCommandTests(PropertyCase):
             forge(updated, sequence=3)
         self.assertEqual(self.events(a), ["CREATED", "UPDATED"])
         self.assertEqual(self.events(b), ["CREATED"])
+
+    def test_the_database_writes_an_asset_only_with_a_command_of_its_own(self):
+        asset_id = self.add()
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        self.change(assets.rehome_asset, asset_id, home_location_id=self.other_station)
+        moved, rehomed = (
+            PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=sequence).command_id
+            for sequence in (2, 3)
+        )
+        other = self.add(values={"asset_tag": "B-1"})
+        kept = (self.row(asset_id).revision, self.events(asset_id))
+
+        def write(message, **fields):
+            with self.assertRaisesRegex(DatabaseError, message):
+                PropertyAsset.objects.filter(pk=asset_id).update(
+                    status="OUT_OF_SERVICE", revision=F("revision") + 1, **fields
+                )
+            row = self.row(asset_id)
+            self.assertEqual((row.revision, self.events(asset_id)), kept)
+            self.assertEqual((row.status, row.command_id), ("IN_SERVICE", rehomed))
+
+        # The review's direct status change, and one that names the last command again.
+        write("follows an unrecorded write")
+        write("follows an unrecorded write", command_id=rehomed)
+        # A command that already wrote its event, or one that is not a change of this asset.
+        write("no command of its own", command_id=moved)
+        write("no command of its own", command_id=self.receipt_for(other))
+        write(
+            "no command of its own",
+            command_id=self.receipt_for(asset_id, "PROPERTY_ASSET_CREATE"),
+        )
+
+        # An insert needs a create receipt of its own that no event has used.
+        created = PropertyAssetEvent.objects.get(asset_id=other, sequence=1).command_id
+        fields = {
+            "organization_id": self.org.pk,
+            "item_id": self.item_id,
+            "home_location_id": self.station,
+            "asset_tag": "RAW-1",
+        }
+        for asset, command_id in (
+            (new_id(), None),
+            (new_id(), self.receipt_for(uuid4(), "PROPERTY_ASSET_CREATE")),
+            (new_id(), self.receipt_for(uuid4())),
+            # The other asset's own create receipt, already recorded by its event.
+            (other, created),
+        ):
+            with self.subTest(command_id=command_id):
+                with self.assertRaisesRegex(DatabaseError, "no command of its own"):
+                    PropertyAsset.objects.create(id=asset, command_id=command_id, **fields)
+        self.assertFalse(PropertyAsset.objects.filter(asset_tag="RAW-1").exists())
+
+        # An event records the command that last wrote the row, never an older one.
+        template = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=3)
+        values = {
+            field.attname: getattr(template, field.attname)
+            for field in PropertyAssetEvent._meta.concrete_fields
+            if field.attname not in ("id", "command_id", "recorded_at")
+        }
+        receipt = self.receipt_for(asset_id, "PROPERTY_ASSET_REHOME")
+        with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
+            PropertyAssetEvent.objects.create(
+                **{**values, "sequence": 4},
+                command_id=receipt,
+                recorded_at=CommandReceipt.objects.get(pk=receipt).recorded_at,
+            )
+        self.assertEqual(self.events(asset_id), kept[1])
+
+        # A write whose event never follows leaves no later write possible until it is recorded.
+        PropertyAsset.objects.filter(pk=asset_id).update(
+            location_id=None, revision=F("revision") + 1, command_id=self.receipt_for(asset_id)
+        )
+        with self.assertRaisesRegex(DatabaseError, "follows an unrecorded write"):
+            PropertyAsset.objects.filter(pk=asset_id).update(
+                location_id=self.station,
+                revision=F("revision") + 1,
+                command_id=self.receipt_for(asset_id),
+            )
+        self.assertIsNone(self.row(asset_id).location_id)
 
     def test_history_is_append_only_and_assets_are_never_deleted(self):
         asset_id = self.add()
