@@ -314,8 +314,11 @@ def inventory(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
+        from cya.inventory.discrepancies import viewable_location_ids
+
+        can_view_discrepancies = bool(viewable_location_ids(user))
     except (DatabaseError, ValueError):
-        can_manage_access = can_use_catalog = can_use_directory = False
+        can_manage_access = can_use_catalog = can_use_directory = can_view_discrepancies = False
     return render(
         request,
         "shell/inventory.html",
@@ -324,5 +327,6 @@ def inventory(request):
             "can_manage_inventory_access": can_manage_access,
             "can_use_catalog": can_use_catalog,
             "can_use_directory": can_use_directory,
+            "can_view_discrepancies": can_view_discrepancies,
         },
     )

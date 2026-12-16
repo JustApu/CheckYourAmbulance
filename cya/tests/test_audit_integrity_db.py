@@ -276,6 +276,7 @@ class AuditIntegrityTests(TestCase):
             "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
             "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
             "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
+            "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -501,6 +502,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "recipient_event",
                         "ledger_transaction",
                         "ledger_line",
+                        "inventory_discrepancy_event",
                     },
                 )
             finally:
@@ -640,6 +642,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "recipient_event",
                     "ledger_transaction",
                     "ledger_line",
+                    "inventory_discrepancy_event",
                 },
             )
             cursor.execute(

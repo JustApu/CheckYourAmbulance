@@ -1,0 +1,64 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if saved %}<p class="banner" role="status">Saved.</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-discrepancies' %}">All discrepancies</a></p>
+<section class="panel" aria-labelledby="discrepancy-facts">
+  <h2 id="discrepancy-facts">{{ row.summary }}</h2>
+  <dl>
+    <dt>Status</dt><dd>{{ row.status_label }}{% if row.dismissal_reason %}: {{ row.dismissal_reason }}{% endif %}</dd>
+    <dt>Kind</dt><dd>{{ row.kind_label }}</dd>
+    <dt>Location</dt><dd>{{ row.location.name }}</dd>
+    {% if row.item %}<dt>Item</dt><dd>{{ row.item.name }} ({{ row.item.internal_id }}){% if row.variant %} — {{ row.variant.internal_id }}{% endif %}</dd>{% endif %}
+    {% if row.lot %}<dt>Lot</dt><dd>{{ row.lot }}</dd>{% endif %}
+    {% if row.expiry %}<dt>Expires</dt><dd>{{ row.expiry|date:"Y-m-d" }}</dd>{% endif %}
+    {% if row.quantity %}<dt>Difference</dt><dd>{{ row.quantity }}{% if row.item %} {{ row.item.base_unit }}{% endif %}</dd>{% endif %}
+    {% if row.source_transaction %}<dt>Source transaction</dt><dd><code>{{ row.source_transaction.pk }}</code></dd>{% endif %}
+    <dt>Opened</dt><dd>{{ row.opened_at|date:"Y-m-d H:i" }}</dd>
+    <dt>Assigned to</dt><dd>{% if row.assignee %}{{ row.assignee.display_name }}{% else %}Unassigned{% endif %}</dd>
+  </dl>
+  <p class="hint">A discrepancy has no deadline and is never escalated. It is not a problem report.</p>
+</section>
+{% if can_manage %}
+<section class="panel" aria-labelledby="discrepancy-manage">
+  <h2 id="discrepancy-manage">Work on it</h2>
+  <form method="post" aria-label="Change status">
+    {% csrf_token %}<input type="hidden" name="action" value="status"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="discrepancy-status">Status</label>
+    <select id="discrepancy-status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if value == row.status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="discrepancy-reason">Reason</label>
+    <textarea id="discrepancy-reason" name="reason" maxlength="2000" aria-describedby="discrepancy-reason-hint"></textarea></p>
+    <p id="discrepancy-reason-hint" class="hint">Required to dismiss. Kept with the change.</p>
+    <p><button type="submit" class="button">Change status</button></p>
+  </form>
+  <form method="post" aria-label="Assign">
+    {% csrf_token %}<input type="hidden" name="action" value="assign"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="discrepancy-assignee">Assign to</label>
+    <select id="discrepancy-assignee" name="assignee"><option value="">Nobody</option>{% for person in users %}<option value="{{ person.pk }}"{% if row.assignee_id == person.pk %} selected{% endif %}>{{ person.display_name }}</option>{% endfor %}</select>
+    <button type="submit" class="button">Assign</button></p>
+  </form>
+  <form method="post" aria-label="Add a note">
+    {% csrf_token %}<input type="hidden" name="action" value="note"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="discrepancy-note">Note</label>
+    <textarea id="discrepancy-note" name="note" maxlength="2000" required></textarea></p>
+    <p><button type="submit" class="button">Add note</button></p>
+  </form>
+  <form method="post" aria-label="Link a correction">
+    {% csrf_token %}<input type="hidden" name="action" value="correction"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="discrepancy-correction">Correction transaction ID</label>
+    <input id="discrepancy-correction" name="transaction_id" maxlength="36" autocomplete="off" spellcheck="false">
+    <button type="submit" class="button">Link correction</button></p>
+  </form>
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="discrepancy-history">
+  <h2 id="discrepancy-history">History</h2>
+  <ol>
+  {% for event in events %}
+    <li><strong>{{ event.label }}</strong>, {{ event.recorded_at|date:"Y-m-d H:i" }}, by {{ event.actor_user.display_name }}. Status: {{ event.status_label }}{% if event.event_type == "ASSIGNED" %}; assigned to {% if event.assignee %}{{ event.assignee.display_name }}{% else %}nobody{% endif %}{% endif %}{% if event.correction_transaction %}; correction <code>{{ event.correction_transaction.pk }}</code>{% endif %}.{% if event.note %}<br>{{ event.note|linebreaksbr }}{% endif %}</li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+{% endblock %}

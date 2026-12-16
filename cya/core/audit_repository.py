@@ -232,6 +232,10 @@ def append_audit(
             from cya.inventory.models import LedgerTransaction
 
             targets["LEDGER_TRANSACTION"] = LedgerTransaction
+        if target_type == "INVENTORY_DISCREPANCY":
+            from cya.inventory.models import InventoryDiscrepancy
+
+            targets["INVENTORY_DISCREPANCY"] = InventoryDiscrepancy
         if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
             # Import these models only for their target types so core's audit writer stays
             # independent of the deficiencies app for all existing audit events.

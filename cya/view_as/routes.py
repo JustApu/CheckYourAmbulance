@@ -13,6 +13,8 @@ URL_ROUTE_NAMES = frozenset(
         "home",
         "inventory-home",
         "inventory-access",
+        "inventory-discrepancies",
+        "inventory-discrepancy",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -231,6 +233,10 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        # Discrepancies (SPEC 10.10 DSC-1, issue #589): readable where the target user may view
+        # stock; their changes are POSTs, refused under view-as by the middleware.
+        "inventory-discrepancies",
+        "inventory-discrepancy",
         # The in-app contact page (SPEC 15.7.0 TEN-16, issue #539) shows the target user's own
         # sender details; sending is a POST, refused under view-as by the middleware and the view.
         "contact",
@@ -351,6 +357,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-discrepancies",
+        "inventory-discrepancy",
         "web-manifest",
         "brand-icon",
         "fleet-readiness",
