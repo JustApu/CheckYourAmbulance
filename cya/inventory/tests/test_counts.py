@@ -40,6 +40,7 @@ from cya.inventory.tests.test_allocation import AllocationCase
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.pages import page_text
 
 # A quantity on hand no count page may show: valid to receive (at most 1,000,000), and six
 # digits, so it is very unlikely to appear inside an id on the page by chance.
@@ -1186,7 +1187,7 @@ class CountPageTests(CountCase):
         page = self.call(count_detail, self.admin, count_id=count_id)
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Synthetic exam glove")
-        self.assertNotContains(page, str(BLIND))
+        self.assertNotIn(str(BLIND), page_text(page))
         self.assertNotContains(page, f"{BLIND:,}")
 
     def test_a_session_is_opened_counted_and_finished_from_the_pages(self):

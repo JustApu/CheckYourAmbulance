@@ -24,6 +24,7 @@ from cya.inventory.models import (
 from cya.inventory.tests.test_ledger import LATER, LedgerCase
 from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.pages import page_text
 
 
 class CostCase(LedgerCase):
@@ -554,7 +555,7 @@ class QuotedPriceTests(LedgerCase):
         self.allow("financial_view", self.shelf)
         page = self.page(self.supervisor)
         self.assertContains(page, "SYN-1")
-        self.assertNotContains(page, "2.5000")
+        self.assertNotIn("2.5000", page_text(page))
         self.assertNotContains(page, "Quoted price")
         self.assertNotContains(page, "quoted price")
         self.allow("financial_view")

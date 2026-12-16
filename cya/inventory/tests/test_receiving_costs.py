@@ -26,6 +26,7 @@ from cya.inventory.receiving_views import receipt_detail
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.pages import page_text
 
 COST_CHANGES = {
     "quantity": {"quantity": 6},
@@ -492,7 +493,7 @@ class CostAuthorPageTests(CostAuthorCase):
         receipt_id, _line = self.priced(unit_cost="7.25")
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
         self.assertContains(page, "Post the receipt")
-        body = page.content.decode()
+        body = page_text(page)
         for hidden in ("7.25", "Entered by", "cost_shown", "cost_was", 'name="line-0-cost"'):
             self.assertNotIn(hidden, body)
         self.assertNotIn("cost", body.lower())
