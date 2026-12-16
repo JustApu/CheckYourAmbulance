@@ -129,6 +129,10 @@ IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
    AND r.command_type='INVENTORY_DISCREPANCY_LINK_CORRECTION')))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'discrepancy event receipt attribution mismatch';
 END IF;
+IF NEW.correction_transaction_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_transaction t
+ WHERE t.id=NEW.correction_transaction_id AND t.corrects_id IS NOT NULL)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a linked correction corrects a transaction';
+END IF;
 IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM inventory_discrepancy_event e
  WHERE e.discrepancy_id=NEW.discrepancy_id)
  OR (NEW.sequence = 1) <> (NEW.event_type = 'OPENED')

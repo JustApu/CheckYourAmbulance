@@ -64,6 +64,7 @@ REFUSALS = {
     "TRANSACTION_NOT_FOUND": "No posted transaction of this agency has that ID.",
     "CORRECTION_IS_SOURCE": "That transaction is the discrepancy's source, not a correction.",
     "CORRECTION_ALREADY_LINKED": "That correction is already linked.",
+    "NOT_A_CORRECTION": "That transaction does not correct another one.",
 }
 
 

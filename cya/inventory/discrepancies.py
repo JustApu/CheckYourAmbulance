@@ -349,6 +349,9 @@ def link_discrepancy_correction(*, discrepancy_id, revision, transaction_id, **c
                 raise CommandRefused("TRANSACTION_NOT_FOUND")
             if row.source_transaction_id == correction.pk:
                 raise CommandRefused("CORRECTION_IS_SOURCE")
+            if correction.corrects_id is None:
+                # Only an LCR-1 correction (#596) is linked; other sources add theirs here.
+                raise CommandRefused("NOT_A_CORRECTION")
             if InventoryDiscrepancyEvent.objects.filter(
                 discrepancy=row, correction_transaction=correction
             ).exists():

@@ -50,7 +50,7 @@ Each change is an audited command. Each one:
 | `INVENTORY_DISCREPANCY_SET_STATUS` | Moves the status among *open*, *investigating*, *resolved* and *dismissed*. Dismissing needs a reason (`DISMISSAL_REASON_REQUIRED`), which becomes the dismissal reason. A reason may be given with any change. A resolved or dismissed discrepancy may be reopened when the closing turns out to be wrong; reopening clears the dismissal reason, and the history keeps it. |
 | `INVENTORY_DISCREPANCY_ASSIGN` | Assigns the discrepancy to an active user of the agency, or to nobody. Assignment is optional. |
 | `INVENTORY_DISCREPANCY_NOTE` | Adds a note of up to 2,000 characters. Notes are never edited. |
-| `INVENTORY_DISCREPANCY_LINK_CORRECTION` | Links a posted ledger transaction that corrects the difference. The link records the relationship only, and changes no balance and no status. A correction is linked once, and is never the source itself. |
+| `INVENTORY_DISCREPANCY_LINK_CORRECTION` | Links a posted ledger transaction that corrects the difference. The link records the relationship only, and changes no balance and no status. Only a transaction that corrects another (LCR-1, `corrects`; #596) may be linked (`NOT_A_CORRECTION`), and the database checks it too. Issues that add other correcting postings, such as count adjustments (#599) or found transit stock (#592), extend this. A correction is linked once, and is never the source itself. |
 
 ## Viewing
 

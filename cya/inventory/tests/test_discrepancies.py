@@ -92,6 +92,17 @@ class DiscrepancyCase(LedgerCase):
             posted = self.post(transaction_type, lines)
         return posted, opened["id"]
 
+    def post_correcting(self, original_id, transaction_type, lines):
+        """Post a transaction marked as correcting another (LCR-1), as #596 will."""
+        manager = LedgerTransaction.objects
+        real = manager.create
+
+        def create(**kwargs):
+            return real(**{**kwargs, "corrects_id": original_id})
+
+        with mock.patch.object(manager, "create", side_effect=create):
+            return self.post(transaction_type, lines)
+
     def row(self, discrepancy_id):
         return InventoryDiscrepancy.objects.get(pk=discrepancy_id)
 
@@ -240,7 +251,18 @@ class DiscrepancyCommandTests(DiscrepancyCase):
             ),
             "INVALID_DISCREPANCY_NOTE",
         )
-        correction = self.post("RECEIPT", [self.line(self.shelf, 2)])
+        original = self.post("RECEIPT", [self.line(self.shelf, 2)])
+        # An ordinary posting is not a correction, however related it looks.
+        self.assertEqual(
+            self.refusal(
+                discrepancies.link_discrepancy_correction,
+                discrepancy_id=discrepancy_id,
+                revision=4,
+                transaction_id=original,
+            ),
+            "NOT_A_CORRECTION",
+        )
+        correction = self.post_correcting(original, "RECEIPT", [self.line(self.shelf, 1)])
         self.invoke(
             discrepancies.link_discrepancy_correction,
             discrepancy_id=discrepancy_id,
@@ -435,6 +457,36 @@ class DiscrepancyDatabaseTests(DiscrepancyCase):
                 recorded_at=other.recorded_at,
             )
         self.assertFalse(InventoryDiscrepancyEvent.objects.filter(discrepancy=forged).exists())
+
+    def test_the_database_links_only_corrections(self):
+        discrepancy_id = self.open()
+        original = self.post("RECEIPT", [self.line(self.shelf, 2)])
+        correction = self.post_correcting(original, "RECEIPT", [self.line(self.shelf, 1)])
+        self.invoke(
+            discrepancies.link_discrepancy_correction,
+            discrepancy_id=discrepancy_id,
+            revision=1,
+            transaction_id=correction,
+        )
+        linked = InventoryDiscrepancyEvent.objects.get(
+            discrepancy_id=discrepancy_id, event_type="CORRECTION_LINKED"
+        )
+        # A genuine link receipt, attributed in every other way, cannot link a plain posting.
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            InventoryDiscrepancyEvent.objects.create(
+                organization=self.org,
+                discrepancy_id=discrepancy_id,
+                command=linked.command,
+                actor_user=linked.actor_user,
+                sequence=3,
+                event_type="CORRECTION_LINKED",
+                status="OPEN",
+                correction_transaction_id=original,
+                recorded_at=linked.recorded_at,
+            )
+        self.assertEqual(
+            InventoryDiscrepancyEvent.objects.filter(discrepancy_id=discrepancy_id).count(), 2
+        )
 
     def test_concurrent_changes_to_one_discrepancy_have_one_winner(self):
         discrepancy_id = self.open()
