@@ -6,7 +6,7 @@ Code:
 - `cya/inventory/costs.py`: layers, valuation and corrections;
 - `cya/inventory/ledger.py`: cost entry and layer recording when posting;
 - `cya/inventory/cost_views.py`: the stock value page;
-- migrations `0015_costs` and `0016_cost_rules`.
+- migrations `0017_costs` and `0018_cost_rules`.
 
 ## Entering a cost (CST-1)
 
@@ -59,7 +59,7 @@ It is **complete** only when no quantity has an unknown cost.
 - refuses a user with financial view nowhere, and audits the refusal as `VIEW_INVENTORY_VALUE`;
 - is readable under view-as and while offboarding. Corrections are POSTs, which are refused there.
 
-## Database rules (`0016_cost_rules`)
+## Database rules (`0018_cost_rules`)
 
 - **Tenant references:** every reference stays in the agency.
 - **`cost_layer`:**

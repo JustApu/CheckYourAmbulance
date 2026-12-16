@@ -279,6 +279,7 @@ class AuditIntegrityTests(TestCase):
             "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
             "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
             "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
+            "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -507,6 +508,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "cost_layer",
                         "cost_correction",
                         "catalog_supplier_quote",
+                        "scan_label",
                     },
                 )
             finally:
@@ -649,6 +651,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "cost_layer",
                     "cost_correction",
                     "catalog_supplier_quote",
+                    "scan_label",
                 },
             )
             cursor.execute(

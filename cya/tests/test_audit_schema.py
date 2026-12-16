@@ -116,6 +116,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "cost_layer",
                     "cost_correction",
                     "catalog_supplier_quote",
+                    "scan_label",
                 },
             )
 

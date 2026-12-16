@@ -1030,3 +1030,108 @@ class SupplierQuote(models.Model):
 
     def __str__(self):
         return f"SupplierQuote #{self.sequence} ({self.pk})"
+
+
+SCAN_LABEL_KINDS = ("ITEM", "VARIANT", "PACKAGING", "LOCATION", "STOCK_GROUP")
+
+
+class ScanLabel(models.Model):
+    """The short code of a printed label and what it identifies (SPEC 10.6 CAT-9, issue #583).
+
+    Labels are optional. One target has one label (``target_key``, the SHA-256 of its identity,
+    recomputed by the database) and a code is never reassigned, so a printed label always names
+    the same record. A label stays readable after its record is retired or made inactive.
+    Labels are never changed or deleted.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    code = models.CharField(max_length=11, db_collation="ascii_bin")
+    kind = models.CharField(max_length=12)
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # A lot is matched exactly (LOT-1), as target_key hashes it.
+    lot = models.CharField(max_length=100, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    target_key = models.CharField(max_length=64, db_collation="ascii_bin")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "scan_label"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="scan_label_org_id"),
+            models.UniqueConstraint(fields=["organization", "code"], name="scan_label_code"),
+            models.UniqueConstraint(
+                fields=["organization", "target_key"], name="scan_label_target"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=SCAN_LABEL_KINDS), name="scan_label_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(code__regex=r"^CYA[A-Z2-7]{8}$"), name="scan_label_code_form"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_key__regex=r"^[0-9a-f]{64}$"),
+                name="scan_label_target_key",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        kind="ITEM",
+                        item__isnull=False,
+                        variant__isnull=True,
+                        unit_conversion__isnull=True,
+                        location__isnull=True,
+                    )
+                    | models.Q(
+                        kind="VARIANT",
+                        item__isnull=False,
+                        variant__isnull=False,
+                        unit_conversion__isnull=True,
+                        location__isnull=True,
+                    )
+                    | models.Q(
+                        kind="PACKAGING",
+                        item__isnull=False,
+                        unit_conversion__isnull=False,
+                        location__isnull=True,
+                    )
+                    | models.Q(
+                        kind="LOCATION",
+                        item__isnull=True,
+                        variant__isnull=True,
+                        unit_conversion__isnull=True,
+                        location__isnull=False,
+                    )
+                    | models.Q(
+                        kind="STOCK_GROUP",
+                        item__isnull=False,
+                        unit_conversion__isnull=True,
+                        location__isnull=False,
+                    )
+                ),
+                name="scan_label_shape",
+            ),
+            # Only a stock-group label carries a lot or an expiry.
+            models.CheckConstraint(
+                condition=models.Q(kind="STOCK_GROUP") | models.Q(lot="", expiry__isnull=True),
+                name="scan_label_lot_expiry",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ScanLabel {self.code} {self.kind} ({self.pk})"

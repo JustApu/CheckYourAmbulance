@@ -415,6 +415,7 @@ class RoutingAuditCleanup:
                             "ledger_line",
                             "ledger_transaction",
                             "stock_balance",
+                            "scan_label",
                             "recipient_event",
                             "recipient",
                             "supplier_event",

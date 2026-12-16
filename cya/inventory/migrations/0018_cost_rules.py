@@ -142,7 +142,7 @@ def refuse_reverse_with_cost_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0015_costs")]
+    dependencies = [("cya_inventory", "0017_costs")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         # Reverse guard runs first on unapply, so it goes last here.

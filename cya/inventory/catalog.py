@@ -623,6 +623,11 @@ def add_barcode(*, item_id, code, variant_id=None, unit_conversion_id=None, **co
         if not isinstance(code, str) or not CODE.match(code.strip()):
             raise CommandRefused("INVALID_BARCODE")
         value = code.strip()
+        from cya.inventory import scanning
+
+        # A code of the label form would read as a label, never as this barcode (CAT-9).
+        if scanning.reserved(value):
+            raise CommandRefused("BARCODE_RESERVED")
 
         def apply(receipt, current):
             _lock_agency(org_id)
@@ -634,7 +639,8 @@ def add_barcode(*, item_id, code, variant_id=None, unit_conversion_id=None, **co
             unit = None
             if unit_conversion_id is not None:
                 unit = _available_unit(org_id, item, variant, unit_conversion_id)
-            if CatalogBarcode.objects.filter(organization_id=org_id, active_code=value).exists():
+            # A GTIN also matches its equivalent 8-, 12-, 13- and 14-digit forms when scanned.
+            if scanning.assigned_elsewhere(org_id, value):
                 raise CommandRefused("BARCODE_ASSIGNED")
             row = CatalogBarcode.objects.create(
                 id=barcode_id,

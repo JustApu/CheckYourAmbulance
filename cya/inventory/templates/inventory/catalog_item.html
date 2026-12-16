@@ -145,6 +145,15 @@
     <button type="submit" class="button">Add barcode</button>
   </form>
 </section>
+<section aria-labelledby="item-labels-heading">
+  <h2 id="item-labels-heading">Labels</h2>
+  <p>A label with a short code is optional; print one where no product barcode identifies the item.</p>
+  <ul>
+    {% if not variants %}<li><a href="{% url 'inventory-labels' %}?kind=ITEM&amp;item={{ item.pk }}">Label for {{ item.name }}</a></li>{% endif %}
+    {% for variant in variants %}<li><a href="{% url 'inventory-labels' %}?kind=VARIANT&amp;item={{ item.pk }}&amp;variant={{ variant.pk }}">Label for variant {{ variant.internal_id }}</a></li>{% endfor %}
+    {% for unit in active_units %}<li><a href="{% url 'inventory-labels' %}?kind=PACKAGING&amp;item={{ item.pk }}&amp;unit={{ unit.pk }}{% if unit.variant %}&amp;variant={{ unit.variant.pk }}{% endif %}">Label for one {{ unit.unit }}{% if unit.variant %} of variant {{ unit.variant.internal_id }}{% endif %}</a></li>{% endfor %}
+  </ul>
+</section>
 <section aria-labelledby="item-suppliers-heading">
   <h2 id="item-suppliers-heading">Suppliers</h2>
   {% if supplier_items %}
