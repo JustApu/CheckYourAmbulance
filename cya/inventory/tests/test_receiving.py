@@ -632,7 +632,7 @@ class ReceivingHistoryTests(ReceivingCase):
         row = self.row(receipt_id)
         good = receiving.snapshot(row, self.lines_of(receipt_id), costs=True)
 
-        def insert(snapshot, sequence=2):
+        def insert(snapshot, sequence=2, target=receipt_id):
             with transaction.atomic(), connection.cursor() as cursor:
                 cursor.execute(
                     "INSERT INTO inventory_receipt_event (id, organization_id, receipt_id, "
@@ -642,7 +642,7 @@ class ReceivingHistoryTests(ReceivingCase):
                     [
                         str(uuid4()),
                         str(self.org.pk),
-                        receipt_id,
+                        target,
                         str(command.pk),
                         str(self.admin.pk),
                         json.dumps(created.actor_roles_at_time),
@@ -692,6 +692,13 @@ class ReceivingHistoryTests(ReceivingCase):
             with self.subTest(label), self.assertRaisesRegex(DatabaseError, message):
                 insert(snapshot)
         self.assertEqual(len(self.events(receipt_id)), 1)
+        # A command for this receipt cannot attribute an event to another receipt, even
+        # with that receipt's own true snapshot.
+        other = self.create([self.line(self.shelf, 1)])
+        theirs = receiving.snapshot(self.row(other), self.lines_of(other), costs=True)
+        with self.assertRaisesRegex(DatabaseError, "attribution mismatch"):
+            insert(theirs, target=other)
+        self.assertEqual(len(self.events(other)), 1)
         # The true snapshot is accepted, once: one command writes one event.
         insert(good)
         self.assertEqual(self.events(receipt_id)[1].snapshot, good)

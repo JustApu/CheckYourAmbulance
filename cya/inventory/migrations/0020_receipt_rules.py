@@ -121,7 +121,8 @@ DECLARE n INT DEFAULT 0;
 DECLARE p VARCHAR(32);
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
  AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
- AND r.recorded_at=NEW.recorded_at AND (
+ AND r.recorded_at=NEW.recorded_at
+ AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.receipt_id'))=NEW.receipt_id AND (
   (NEW.event_type='CREATED' AND r.command_type='INVENTORY_RECEIPT_CREATE') OR
   (NEW.event_type='UPDATED' AND r.command_type='INVENTORY_RECEIPT_UPDATE') OR
   (NEW.event_type='DISCARDED' AND r.command_type='INVENTORY_RECEIPT_DISCARD') OR
