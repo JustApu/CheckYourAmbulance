@@ -2,7 +2,6 @@
 
 import datetime
 from decimal import Decimal
-from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -10,7 +9,7 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization, User
-from cya.core.audit_commands import CommandDenied
+from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import catalog, receiving, stock, suppliers
 from cya.inventory.commands import retire_location
@@ -18,6 +17,7 @@ from cya.inventory.models import (
     CatalogItem,
     CostLayer,
     InventoryReceipt,
+    InventoryReceiptEvent,
     InventoryReceiptLine,
     LedgerLine,
     LedgerTransaction,
@@ -471,31 +471,171 @@ class ReceivingPermissionTests(ReceivingCase):
         self.post_receipt(costed, actor=self.supervisor)
         self.assertEqual(CostLayer.objects.get().entered_unit_cost, Decimal("3.0000"))
 
-    def test_a_receiver_may_add_a_supplier_only_where_the_agency_allows_it(self):
+    def test_removing_or_reidentifying_a_costed_line_needs_financial_manage(self):
+        self.allow("manage_stock", self.shelf)
+        self.allow("manage_stock", self.cabinet)
+        costed = self.create([self.line(self.shelf, 4, unit_cost="3"), self.line(self.cabinet, 1)])
+        first, second = self.lines_of(costed)
+        keep_second = {**self.line(self.cabinet, 1), "line_id": str(second.pk)}
+        for label, lines in (
+            ("removed", [keep_second]),
+            (
+                "moved",
+                [{**self.line(self.cabinet, 4, lot="L2"), "line_id": str(first.pk)}, keep_second],
+            ),
+            (
+                "another item",
+                [
+                    {
+                        **self.line(self.shelf, 4),
+                        "item_id": self.create_item(name="Synthetic swabs", internal_id="SW-1"),
+                        "line_id": str(first.pk),
+                    },
+                    keep_second,
+                ],
+            ),
+        ):
+            with self.subTest(label), self.assertRaises(CommandDenied):
+                self.update(costed, lines, actor=self.supervisor)
+        self.assertEqual(self.lines_of(costed)[0].unit_cost, Decimal("3.0000"))
+        # An uncosted line is removed freely.
+        self.update(
+            costed,
+            [{**self.line(self.shelf, 4), "line_id": str(first.pk)}],
+            actor=self.supervisor,
+        )
+        [line] = self.lines_of(costed)
+        self.assertEqual(line.unit_cost, Decimal("3.0000"))
+        # With financial manage at the old location the costed line may be removed.
+        self.allow("financial_manage", self.shelf)
+        self.update(costed, [self.line(self.cabinet, 1)], actor=self.supervisor)
+        self.assertIsNone(self.lines_of(costed)[0].unit_cost)
+
+    def test_giving_a_cost_needs_financial_manage_even_when_it_matches(self):
+        # A matching cost and a wrong one are denied alike, so a cost can't be probed.
+        self.allow("manage_stock", self.shelf)
+        costed = self.create([self.line(self.shelf, 4, unit_cost="3")])
+        [line] = self.lines_of(costed)
+        outcomes = []
+        for unit_cost in ("3", "3.0000", "4", None):
+            with self.subTest(unit_cost=unit_cost), self.assertRaises(CommandDenied) as caught:
+                self.update(
+                    costed,
+                    [{**self.line(self.shelf, 4, unit_cost=unit_cost), "line_id": str(line.pk)}],
+                    actor=self.supervisor,
+                )
+            outcomes.append(type(caught.exception))
+        self.assertEqual(len(set(outcomes)), 1)
+        reasons = set(
+            AuditEvent.objects.filter(
+                action="INVENTORY_RECEIPT_UPDATE", outcome="DENIED", actor_user=self.supervisor
+            ).values_list("reason_code", flat=True)
+        )
+        self.assertEqual(len(reasons), 1)
+        self.assertEqual(self.row(costed).revision, 1)
+
+    def test_receivers_never_add_suppliers(self):
+        # Owner decision 2026-12-16: only catalog managers add suppliers (CAT-8).
         self.allow("manage_stock", self.shelf)
         values = {"name": "Synthetic dock supplier"}
-        with self.assertRaises(CommandDenied):
-            self.invoke(
-                suppliers.create_supplier,
-                self.supervisor,
-                values=values,
-                receiving_location_id=self.shelf,
-            )
-        with mock.patch.object(suppliers, "receiving_may_add_suppliers", return_value=True):
-            with self.assertRaises(CommandDenied):
+        for location in (None, self.shelf):
+            with self.subTest(location=location), self.assertRaises(CommandDenied):
                 self.invoke(
                     suppliers.create_supplier,
                     self.supervisor,
                     values=values,
-                    receiving_location_id=self.cabinet,
+                    receiving_location_id=location,
                 )
-            created = self.invoke(
-                suppliers.create_supplier,
-                self.supervisor,
-                values=values,
-                receiving_location_id=self.shelf,
-            ).body["supplier_id"]
-        self.create([self.line(self.shelf, 1)], actor=self.supervisor, supplier_id=created)
+        self.assertFalse(Supplier.objects.filter(name=values["name"]).exists())
+
+
+class ReceivingHistoryTests(ReceivingCase):
+    def events(self, receipt_id):
+        return list(
+            InventoryReceiptEvent.objects.filter(receipt_id=receipt_id).order_by("sequence")
+        )
+
+    def audit(self, action, receipt_id):
+        return AuditEvent.objects.get(action=action, outcome="SUCCEEDED", target_id=receipt_id)
+
+    def test_each_command_appends_one_event_with_the_receipt_after_it(self):
+        receipt_id = self.create([self.line(self.shelf, 4, unit_cost="3")])
+        [created] = self.events(receipt_id)
+        self.assertEqual((created.sequence, created.event_type), (1, "CREATED"))
+        self.assertEqual(created.actor_user, self.admin)
+        snapshot = created.snapshot
+        self.assertEqual((snapshot["status"], snapshot["revision"]), ("DRAFT", 1))
+        self.assertEqual(snapshot["reference"], "PO-1")
+        [line] = snapshot["lines"]
+        self.assertEqual((line["quantity"], line["unit_cost"]), (4, "3.0000"))
+        self.assertEqual(line["location_id"], self.shelf)
+        audit = self.audit("INVENTORY_RECEIPT_CREATE", receipt_id)
+        self.assertIsNone(audit.prior_snapshot)
+        # The audit snapshot is the same receipt without costs (CST-3).
+        without = {**snapshot, "lines": [{k: v for k, v in line.items() if k != "unit_cost"}]}
+        self.assertEqual(audit.new_snapshot, {"schema_version": 1, "values": without})
+        self.assertNotIn("unit_cost", str(audit.new_snapshot))
+
+        self.update(receipt_id, [self.line(self.shelf, 5, unit_cost="3.5")], reference="PO-2")
+        events = self.events(receipt_id)
+        self.assertEqual([event.event_type for event in events], ["CREATED", "UPDATED"])
+        updated = events[1].snapshot
+        self.assertEqual((updated["revision"], updated["reference"]), (2, "PO-2"))
+        self.assertEqual(updated["lines"][0]["unit_cost"], "3.5000")
+        audit = self.audit("INVENTORY_RECEIPT_UPDATE", receipt_id)
+        self.assertEqual(audit.prior_snapshot["values"], without)
+        self.assertEqual(audit.new_snapshot["values"]["lines"][0]["quantity"], 5)
+        self.assertNotIn("unit_cost", str(audit.new_snapshot))
+
+        transaction_id = self.post_receipt(receipt_id)["transaction_id"]
+        posted = self.events(receipt_id)[2]
+        self.assertEqual((posted.sequence, posted.event_type), (3, "POSTED"))
+        self.assertEqual(posted.snapshot["status"], "POSTED")
+        self.assertEqual(posted.snapshot["posted_transaction_id"], transaction_id)
+        self.assertEqual(posted.recorded_at, self.row(receipt_id).posted_at)
+        self.assertEqual(
+            self.audit("INVENTORY_RECEIPT_POST", receipt_id).prior_snapshot["values"]["revision"],
+            2,
+        )
+
+        discarded = self.create([self.line(self.cabinet, 1)])
+        self.invoke(receiving.discard_receipt, receipt_id=discarded, revision=1)
+        self.assertEqual(
+            [
+                (event.sequence, event.event_type, event.snapshot["status"])
+                for event in self.events(discarded)
+            ],
+            [(1, "CREATED", "DRAFT"), (2, "DISCARDED", "DISCARDED")],
+        )
+        # A refused or denied command appends nothing.
+        with self.assertRaises((CommandDenied, CommandRefused)):
+            self.update(discarded, [], actor=self.supervisor)
+        self.assertEqual(InventoryReceiptEvent.objects.count(), 5)
+
+    def test_the_database_refuses_changing_or_deleting_an_event(self):
+        receipt_id = self.create([self.line(self.shelf, 4, unit_cost="3")])
+        for sql in (
+            "UPDATE inventory_receipt_event SET snapshot='{}' WHERE receipt_id=%s",
+            "UPDATE inventory_receipt_event SET sequence=9 WHERE receipt_id=%s",
+            "DELETE FROM inventory_receipt_event WHERE receipt_id=%s",
+        ):
+            with self.subTest(sql=sql[:40]), self.assertRaises(DatabaseError):
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(sql, [receipt_id])
+        [event] = self.events(receipt_id)
+        self.assertEqual(event.snapshot["lines"][0]["unit_cost"], "3.0000")
+        # An event must come from its receipt command.
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            InventoryReceiptEvent.objects.create(
+                organization=self.org,
+                receipt_id=receipt_id,
+                command=event.command,
+                actor_user=self.admin,
+                sequence=2,
+                event_type="UPDATED",
+                snapshot=event.snapshot,
+                recorded_at=event.recorded_at,
+            )
 
 
 class ReceivingDatabaseTests(ReceivingCase):
@@ -623,15 +763,11 @@ class ReceivingPageTests(ReceivingCase):
         )
         editor = self.call(receipt_detail, self.supervisor, receipt_id=draft)
         self.assertContains(editor, "Post the receipt")
-        # Only catalog managers add suppliers here while the agency setting is off (CAT-8 [P]).
+        # Only catalog managers add suppliers; receivers never do (CAT-8, owner 2026-12-16).
         self.assertNotContains(editor, "Add a supplier")
         self.assertContains(
             self.call(receipt_detail, self.admin, receipt_id=draft), "Add a supplier"
         )
-        with mock.patch.object(suppliers, "receiving_may_add_suppliers", return_value=True):
-            self.assertContains(
-                self.call(receipt_detail, self.supervisor, receipt_id=draft), "Add a supplier"
-            )
 
     def test_a_receiver_drafts_saves_and_posts_from_the_pages(self):
         new = self.call(receipt_new, self.admin)
@@ -685,3 +821,124 @@ class ReceivingPageTests(ReceivingCase):
             receipt_id=str(receipt.pk),
         )
         self.assertEqual(again.status_code, 403)
+
+    def test_the_history_shows_costs_only_with_financial_view(self):
+        receipt_id = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
+        self.update(receipt_id, [self.line(self.shelf, 2, unit_cost="8.5")])
+        self.post_receipt(receipt_id)
+        self.allow("view_stock", self.shelf)
+        page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
+        self.assertContains(page, "History")
+        self.assertContains(page, "3. Posted")
+        for hidden in ("7.25", "8.5", "Cost per unit", "Unknown"):
+            self.assertNotContains(page, hidden)
+        self.allow("financial_view", self.shelf)
+        page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
+        self.assertContains(page, "7.2500")
+        self.assertContains(page, "8.5000")
+
+    def test_a_financial_viewer_sees_a_draft_cost_read_only(self):
+        self.allow("manage_stock", self.shelf)
+        self.allow("financial_view", self.shelf)
+        draft = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
+        page = self.call(receipt_detail, self.supervisor, receipt_id=draft)
+        self.assertContains(page, "7.2500")
+        self.assertNotContains(page, 'name="line-0-cost"')
+        self.assertNotContains(page, "cost_shown")
+        self.assertNotContains(page, "cost_was")
+        # Saving the page's own form sends no cost, so the cost is kept.
+        [line] = self.lines_of(draft)
+        row = {
+            "id": str(line.pk),
+            "target": self.item_id,
+            "quantity": "3",
+            "location": self.shelf,
+            "lot": "L1",
+            "expiry": LATER,
+        }
+        saved = self.call(
+            receipt_detail,
+            self.supervisor,
+            "post",
+            {**self.form([row]), "action": "save", "revision": "1"},
+            receipt_id=draft,
+        )
+        self.assertEqual(saved.status_code, 302)
+        [line] = self.lines_of(draft)
+        self.assertEqual((line.quantity, line.unit_cost), (3, Decimal("7.2500")))
+        # A manager there too gets the field.
+        self.allow("financial_manage", self.shelf)
+        page = self.call(receipt_detail, self.supervisor, receipt_id=draft)
+        self.assertContains(page, 'name="line-0-cost"')
+
+    def test_a_denied_post_of_a_costed_draft_says_nothing_about_costs(self):
+        self.allow("manage_stock", self.shelf)
+        draft = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
+        response = self.call(
+            receipt_detail,
+            self.supervisor,
+            "post",
+            {"action": "post", "revision": "1"},
+            receipt_id=draft,
+        )
+        self.assertContains(response, "post this receipt", status_code=403)
+        self.assertNotIn("cost", response.content.decode().lower())
+        self.assertNotIn("7.25", response.content.decode())
+        self.assertEqual(self.row(draft).status, "DRAFT")
+
+    def test_a_matching_cost_from_the_page_is_denied_like_a_wrong_one(self):
+        self.allow("manage_stock", self.shelf)
+        draft = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
+        [line] = self.lines_of(draft)
+        responses = []
+        for cost in ("7.25", "9"):
+            row = {
+                "id": str(line.pk),
+                "target": self.item_id,
+                "quantity": "2",
+                "location": self.shelf,
+                "lot": "L1",
+                "expiry": LATER,
+                "cost": cost,
+                "cost_shown": "1",
+            }
+            responses.append(
+                self.call(
+                    receipt_detail,
+                    self.supervisor,
+                    "post",
+                    {**self.form([row]), "action": "save", "revision": "1"},
+                    receipt_id=draft,
+                )
+            )
+        self.assertEqual([response.status_code for response in responses], [403, 403])
+        self.assertEqual(responses[0].content, responses[1].content)
+        self.assertEqual(self.row(draft).revision, 1)
+
+    def test_an_unknown_action_changes_nothing(self):
+        row = {
+            "target": self.item_id,
+            "quantity": "4",
+            "location": self.shelf,
+            "lot": "L1",
+            "expiry": LATER,
+        }
+        for action in ("", "bogus", "post"):
+            with self.subTest(action=action):
+                data = {**self.form([row])}
+                if action:
+                    data["action"] = action
+                response = self.call(receipt_new, self.admin, "post", data)
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryReceipt.objects.exists())
+        self.assertFalse(AuditEvent.objects.filter(action="INVENTORY_RECEIPT_CREATE").exists())
+        draft = self.create([self.line(self.shelf, 1)])
+        for action in ("", "bogus"):
+            with self.subTest(action=action):
+                data = {**self.form([row]), "revision": "1"}
+                if action:
+                    data["action"] = action
+                response = self.call(receipt_detail, self.admin, "post", data, receipt_id=draft)
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.row(draft).revision, 1)
+        self.assertEqual(InventoryReceiptEvent.objects.filter(receipt_id=draft).count(), 1)

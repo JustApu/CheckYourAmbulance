@@ -14,13 +14,21 @@ against the state at that moment.
 **Permissions (IAZ-1, IAZ-2).**
 - Drafting, editing and discarding need *manage stock* at every location the draft names, before
   and after the change; an empty draft needs it at one active location or more.
-- Entering or changing a line's cost needs *financial manage* at that line's location (CST-3).
-  A line that omits ``unit_cost`` keeps the cost of the draft line it names (``line_id``) when its
-  item, variant, unit and location are unchanged, and is otherwise of unknown cost; so a user
-  without financial rights can edit a costed draft without seeing or changing its costs.
+- Giving a line's cost at all (even its saved value), or removing a costed line, needs
+  *financial manage* at that line's location (CST-3). A line that omits ``unit_cost`` keeps the cost of the draft line it names
+  (``line_id``) when its item, variant, unit and location are unchanged. Changing those on a
+  costed line, or removing a costed line, needs *financial manage* at the old location and the
+  new one. So a user without financial rights can edit a costed draft but never change its costs.
 - Posting needs *manage stock* at every line's location (MOV-1), and everything ledger posting
-  enforces: *financial manage* where a line carries a cost (CST-3), active items, variants,
-  units and locations, the lot and expiry policies and the usable-through date (LOT-1, LOT-3).
+  enforces: *financial manage* where a line carries a cost (CST-3, owner decision 2026-12-16,
+  option A), active items, variants, units and locations, the lot and expiry policies and the
+  usable-through date (LOT-1, LOT-3). A user without it is denied without any mention of costs.
+- Receivers never add suppliers: only catalog managers do (owner decision 2026-12-16; CAT-8).
+
+**History.** Each command appends one ``inventory_receipt_event`` with the header and all lines
+after the change, costs included, so every accepted change is recoverable from consecutive
+events. The command's audit snapshots carry the same header and lines without costs, which are
+financial data (CST-3).
 
 **Posting.** ``post_receipt`` writes exactly one RECEIPT ledger transaction, whose lines are the
 receipt's lines in order, with one cost layer per line (CST-2), and marks the receipt posted, in
@@ -40,7 +48,7 @@ from zoneinfo import ZoneInfo
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization, User
 from cya.authorization.backend import canonical_id
-from cya.authorization.persistence import digest
+from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
 from cya.inventory import ledger, stock, units
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
@@ -52,6 +60,7 @@ from cya.inventory.models import (
     RECEIPT_SOURCE_TYPES,
     RECEIPT_TYPES,
     InventoryReceipt,
+    InventoryReceiptEvent,
     InventoryReceiptLine,
     StorageLocation,
     Supplier,
@@ -275,9 +284,16 @@ def _resolve_costs(lines, existing):
     """Each line's cost (CST-1), and the locations where a cost is entered or changed (CST-3).
 
     A line without ``unit_cost`` keeps the cost of the draft line it names when the goods and
-    location are unchanged; otherwise its cost is unknown.
+    location are unchanged. Anything else that touches a cost needs financial manage:
+    - giving ``unit_cost`` at all, even null or equal to the saved cost, at the line's location
+      (so its outcome can never reveal a saved cost);
+    - changing the item, variant, unit or location of a costed line, at its old location and
+      its new one (its cost would otherwise be lost);
+    - removing a costed line, at its location.
+    A saved line keeps its cost once; a second line naming it starts with an unknown cost.
     """
     previous = {str(row.pk): row for row in existing}
+    kept = set()
     changed = set()
     for line in lines:
         before = None
@@ -285,12 +301,19 @@ def _resolve_costs(lines, existing):
             row = previous.get(line["line_id"])
             if row is None:
                 raise CommandRefused("INVALID_LINE")
-            if _identity(row) == _identity(line):
-                before = row.unit_cost
-        if not line["cost_given"]:
-            line["unit_cost"] = before
-        elif line["unit_cost"] != before:
+            if line["line_id"] not in kept:
+                kept.add(line["line_id"])
+                if _identity(row) == _identity(line):
+                    before = row.unit_cost
+                elif row.unit_cost is not None:
+                    changed.update({str(row.location_id), line["location_id"]})
+        if line["cost_given"]:
             changed.add(line["location_id"])
+        else:
+            line["unit_cost"] = before
+    for row in existing:
+        if row.unit_cost is not None and str(row.pk) not in kept:
+            changed.add(str(row.location_id))
     return changed
 
 
@@ -399,13 +422,76 @@ def _run(context, command_type, request, build):
     )
 
 
-def _plan(receipt_id, apply, values, body=None):
+def snapshot(row, lines, *, costs):
+    """The header and all lines of a receipt; with ``costs`` only for the event history (CST-3)."""
+
+    def text(value):
+        return None if value is None else str(value)
+
+    def line_values(line):
+        values = {
+            "line_id": str(line.pk),
+            "line_number": line.line_number,
+            "item_id": str(line.item_id),
+            "variant_id": text(line.variant_id),
+            "unit_conversion_id": text(line.unit_conversion_id),
+            "quantity": line.quantity,
+            "location_id": str(line.location_id),
+            "lot": line.lot,
+            "expiry": line.expiry.isoformat() if line.expiry else None,
+        }
+        if costs:
+            values["unit_cost"] = text(line.unit_cost)
+        return values
+
+    return {
+        "status": row.status,
+        "revision": row.revision,
+        "source_type": row.source_type,
+        "supplier_id": text(row.supplier_id),
+        "source_text": row.source_text,
+        "receipt_type": row.receipt_type,
+        "received_on": row.received_on.isoformat(),
+        "reference": row.reference,
+        "notes": row.notes,
+        "receiver_id": str(row.receiver_id),
+        "posted_transaction_id": text(row.posted_transaction_id),
+        "posted_at": row.posted_at.isoformat() if row.posted_at else None,
+        "lines": [line_values(line) for line in lines],
+    }
+
+
+def _write_event(receipt, current, row, event_type, audit):
+    """Append the receipt's event with its state after the change, and fill the audit snapshot.
+
+    ``audit`` is the plan's ``new_snapshot`` values, filled here because the receipt's state is
+    known only once ``apply`` has written it; the audit row is appended after ``apply``.
+    """
+    lines = list(InventoryReceiptLine.objects.filter(receipt=row).order_by("line_number"))
+    previous = InventoryReceiptEvent.objects.filter(receipt=row).order_by("-sequence").first()
+    InventoryReceiptEvent.objects.create(
+        organization_id=row.organization_id,
+        receipt=row,
+        command=receipt,
+        actor_user=current.user,
+        actor_roles_at_time=list(current.roles),
+        actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+        sequence=(previous.sequence if previous else 0) + 1,
+        event_type=event_type,
+        snapshot=snapshot(row, lines, costs=True),
+        recorded_at=receipt.recorded_at,
+    )
+    audit.update(snapshot(row, lines, costs=False))
+
+
+def _plan(receipt_id, apply, audit, prior=None, body=None):
     return Plan(
         response_body={"receipt_id": receipt_id, **(body or {})},
         apply=apply,
         target_type="INVENTORY_RECEIPT",
         target_id=receipt_id,
-        new_snapshot={"schema_version": 1, "values": values},
+        prior_snapshot=(None if prior is None else {"schema_version": 1, "values": prior}),
+        new_snapshot={"schema_version": 1, "values": audit},
     )
 
 
@@ -426,9 +512,11 @@ def create_receipt(*, header, lines=(), **context):
         receiver_id = values["receiver_id"] or str(actor.user.pk)
         _check_header(org_id, actor.user.organization, values, receiver_id)
 
+        audit = {}
+
         def apply(receipt, current):
             _validate_lines(org_id, cleaned, receipt.recorded_at, _zone(current))
-            InventoryReceipt.objects.create(
+            row = InventoryReceipt.objects.create(
                 id=receipt_id,
                 organization_id=org_id,
                 source_type=values["source_type"],
@@ -443,8 +531,9 @@ def create_receipt(*, header, lines=(), **context):
                 created_at=receipt.recorded_at,
             )
             _write_lines(org_id, receipt_id, cleaned)
+            _write_event(receipt, current, row, "CREATED", audit)
 
-        return _plan(receipt_id, apply, {"status": "DRAFT", "line_count": len(cleaned)})
+        return _plan(receipt_id, apply, audit)
 
     return _run(context, "INVENTORY_RECEIPT_CREATE", {"header": header, "lines": lines}, build)
 
@@ -464,6 +553,8 @@ def update_receipt(*, receipt_id, revision, header, lines, **context):
         _require_drafting(actor, access, cleaned, existing, cost_locations)
         receiver_id = values["receiver_id"] or str(row.receiver_id)
         _check_header(org_id, actor.user.organization, values, receiver_id)
+        prior = snapshot(row, existing, costs=False)
+        audit = {}
 
         def apply(receipt, current):
             _validate_lines(org_id, cleaned, receipt.recorded_at, _zone(current))
@@ -489,8 +580,9 @@ def update_receipt(*, receipt_id, revision, header, lines, **context):
                     "revision",
                 ]
             )
+            _write_event(receipt, current, row, "UPDATED", audit)
 
-        return _plan(receipt_id, apply, {"status": "DRAFT", "line_count": len(cleaned)})
+        return _plan(receipt_id, apply, audit, prior)
 
     return _run(
         context,
@@ -509,13 +601,16 @@ def discard_receipt(*, receipt_id, revision, **context):
         expected = _revision(revision)
         row, existing = _locked(org_id, receipt_id, expected)
         _require_drafting(actor, Access(actor.user), [], existing, set())
+        prior = snapshot(row, existing, costs=False)
+        audit = {}
 
-        def apply(_receipt, _current):
+        def apply(receipt, current):
             row.status = "DISCARDED"
             row.revision += 1
             row.save(update_fields=["status", "revision"])
+            _write_event(receipt, current, row, "DISCARDED", audit)
 
-        return _plan(receipt_id, apply, {"status": "DISCARDED"})
+        return _plan(receipt_id, apply, audit, prior)
 
     return _run(
         context,
@@ -565,6 +660,8 @@ def post_receipt(*, receipt_id, revision, **context):
                 for line in existing
             ],
         )
+        prior = snapshot(row, existing, costs=False)
+        audit = {}
 
         def apply(receipt, current):
             post(receipt, current)
@@ -573,13 +670,9 @@ def post_receipt(*, receipt_id, revision, **context):
             row.posted_at = receipt.recorded_at
             row.revision += 1
             row.save(update_fields=["status", "posted_transaction", "posted_at", "revision"])
+            _write_event(receipt, current, row, "POSTED", audit)
 
-        return _plan(
-            receipt_id,
-            apply,
-            {"status": "POSTED", "line_count": len(existing)},
-            {"transaction_id": transaction_id},
-        )
+        return _plan(receipt_id, apply, audit, prior, {"transaction_id": transaction_id})
 
     return _run(
         context, "INVENTORY_RECEIPT_POST", {"receipt_id": receipt_id, "revision": revision}, build

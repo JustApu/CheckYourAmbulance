@@ -52,17 +52,21 @@ All four have the audit target `INVENTORY_RECEIPT`.
 ## Permissions (IAZ-1, IAZ-2, CST-3)
 
 - **Drafting, editing and discarding** need *manage stock* at every location the draft names, before and after the change. Removing a line therefore needs it at that line's location too. An empty draft needs *manage stock* at one active location or more.
-- **Costs on a draft.** Entering or changing a line's cost needs *financial manage* at that line's location. A line sent without `unit_cost` that names an existing draft line (`line_id`) keeps that line's cost when its item, variant, unit and location are unchanged; otherwise its cost is unknown. So a user without financial rights can edit a costed draft without seeing or changing its costs.
-- **Posting** needs *manage stock* at every line's location (MOV-1). It also needs everything a ledger posting enforces, including *financial manage* at the location of every line that carries a cost (CST-3): a user without it cannot post a costed draft.
+- **Costs on a draft.** Any request that gives a line's `unit_cost`, even null or equal to the saved cost, needs *financial manage* at that line's location, so the outcome never reveals a saved cost. A line sent without `unit_cost` that names an existing draft line (`line_id`) keeps that line's cost when its item, variant, unit and location are unchanged. Changing those on a costed line needs *financial manage* at its old and new locations, and removing a costed line needs it at that line's location; otherwise the change is denied. So a user without financial rights can edit a costed draft but never change or clear its costs.
+- **Posting** needs *manage stock* at every line's location (MOV-1). It also needs everything a ledger posting enforces, including *financial manage* at the location of every line that carries a cost (CST-3; owner decision 2026-12-16, option A): a user without it cannot post a costed draft. The page then says only "You can't post this receipt.", with no mention of costs.
+- Posting a draft that finance has costed, by staff without financial manage: a later issue.
 - Every denial is audited as a denied command.
 
-## Adding a supplier while receiving (CAT-8 [P])
+## Adding a supplier while receiving (CAT-8)
 
-The receipt page offers **Add a supplier** to:
-- users with the *catalog* grant at the agency root;
-- receivers with *manage stock* at the draft's first line's location, when the agency allows receivers to add suppliers.
+Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog managers do. The receipt page offers **Add a supplier** only to users with the *catalog* grant at the agency root, and `suppliers.receiving_may_add_suppliers` stays off. The new supplier is then chosen in the header and saved.
 
-The agency setting (`suppliers.receiving_may_add_suppliers`) is not configurable yet: the agency's Inventory settings (IAZ-2 *inventory settings*) do not exist, so it answers no and only catalog managers add suppliers. The new supplier is then chosen in the header and saved.
+## History (AUD-1)
+
+Each receipt command appends exactly one `inventory_receipt_event` in the same transaction: `CREATED`, `UPDATED`, `DISCARDED` or `POSTED`, numbered from 1 per receipt. Its snapshot is the header after the change and all the lines, each with its cost, so the before and after of every accepted change are consecutive events.
+
+- **Audit snapshots.** The command's audit `new_snapshot` (and `prior_snapshot` for update, discard and post) carries the same header and lines **without** costs: audit records are visible without financial rights. Costs live only in the events.
+- **The page** shows the history, oldest first, to anyone who may see the receipt, with the same line visibility as the receipt. A line's cost is shown only with *financial view* at that line's location; others see no cost and no sign of one.
 
 ## Pages
 
@@ -78,7 +82,8 @@ The agency setting (`suppliers.receiving_may_add_suppliers`) is not configurable
 
   Anyone else gets *not found*, not a redacted page (IAZ-5).
 - **The editor** has a header form and five empty line rows, with **Add 5 more rows**. Empty rows are ignored. Save, post and discard are separate forms, each with its own operation id.
-- **Costs** are shown only where the user has *financial view* at the line's location, and entered only where they also have *financial manage*. Others see no cost and no sign of one (IAZ-2).
+- **Costs** are shown only where the user has *financial view* at the line's location: read-only, or as a field where they also have *financial manage*. Others see no cost and no sign of one (IAZ-2). The forms send a cost only from a cost field, and only when one is entered or a saved one is cleared, so users without *financial manage* never send one.
+- **Actions.** The new-receipt form accepts only `save` and `more`; the receipt page only `save`, `more`, `post`, `discard` and `supplier`. Anything else is refused with 400 and changes nothing.
 - **Shell:** the inventory home links to Receiving for users with *view stock* or *manage stock* somewhere, or at the agency root.
 - **View-as and offboarding:** the three pages are readable; saving, posting and discarding are POSTs, which are refused there.
 
@@ -92,9 +97,10 @@ The agency setting (`suppliers.receiving_may_add_suppliers`) is not configurable
   - its source, posted fields and revision are checked by CHECK constraints;
   - is never deleted.
 - **`inventory_receipt_line`:** is written, changed and removed only while its receipt is a draft. A variant is of its item, and a packaging unit is of that item or variant.
+- **`inventory_receipt_event`:** append-only (update and delete refused); each event comes from its receipt command, matched to its event type, actor and time (`cya_inv_receipt_evt_bi`); its sequence is the next for the receipt, and 1 exactly for `CREATED`; its status and revision match the receipt after the change.
 - **`cya_ledger_txn_bi`** accepts a `RECEIPT` transaction from an `INVENTORY_RECEIPT_POST` command, as well as `LEDGER_POST`.
 - **Audit:** `INVENTORY_RECEIPT` is added to the audit target check and guard.
-- **Reversing:** `0020_receipt_rules` refuses to reverse while receipts, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `0019_receipts` is reversed only with empty tables.
+- **Reversing:** `0020_receipt_rules` refuses to reverse while receipts, receipt events, `INVENTORY_RECEIPT` audit targets or receipt postings exist, so `0019_receipts` is reversed only with empty tables.
 
 ## Boundaries
 

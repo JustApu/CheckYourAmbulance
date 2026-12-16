@@ -1271,3 +1271,48 @@ class InventoryReceiptLine(models.Model):
 
     def __str__(self):
         return f"InventoryReceiptLine #{self.line_number} ({self.pk})"
+
+
+RECEIPT_EVENT_TYPES = ("CREATED", "UPDATED", "DISCARDED", "POSTED")
+
+
+class InventoryReceiptEvent(models.Model):
+    """One immutable change to a receipt, with the header and all its lines after the change.
+
+    Each receipt command appends one, so consecutive events give every accepted change before
+    and after. The snapshot keeps each line's cost; costs are financial data (CST-3), so the
+    command's audit snapshot omits them and pages show them only with financial view.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    receipt = models.ForeignKey(InventoryReceipt, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=9)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_receipt_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_receipt_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["receipt", "sequence"], name="inv_receipt_evt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_receipt_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=RECEIPT_EVENT_TYPES),
+                name="inv_receipt_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReceiptEvent {self.event_type} #{self.sequence} ({self.pk})"

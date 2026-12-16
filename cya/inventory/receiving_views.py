@@ -4,8 +4,10 @@ The list shows the drafts a user may edit and the posted or discarded receipts w
 location where they may view stock. A receipt the user may not see is not found (IAZ-5). Every
 change goes through cya.inventory.receiving, which checks the grants again. Costs appear only
 where the user has *financial view* at the line's location, and are entered only where they also
-have *financial manage* (CST-3); others see no cost and no sign of one (IAZ-2). A refused list or
-new-receipt page is audited (section 3.4); reading is not.
+have *financial manage* (CST-3); others see no cost and no sign of one (IAZ-2), and the forms send
+no cost field for them. A refused post says only that the user can't post the receipt. Receivers
+never add suppliers here: only catalog managers do (CAT-8, owner decision 2026-12-16). A refused
+list or new-receipt page is audited (section 3.4); reading is not.
 """
 
 import logging
@@ -29,6 +31,7 @@ from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
     InventoryReceipt,
+    InventoryReceiptEvent,
     InventoryReceiptLine,
     StorageLocation,
     Supplier,
@@ -42,6 +45,15 @@ MORE_ROWS = 5
 SOURCE_LABELS = {"SUPPLIER": "Supplier", "OTHER": "Other source"}
 TYPE_LABELS = {"PURCHASE": "Purchase", "DONATION": "Donation", "OTHER": "Other"}
 STATUS_LABELS = {"DRAFT": "Draft", "POSTED": "Posted", "DISCARDED": "Discarded"}
+EVENT_LABELS = {
+    "CREATED": "Created",
+    "UPDATED": "Saved",
+    "DISCARDED": "Discarded",
+    "POSTED": "Posted",
+}
+POST_DENIED = "You can't post this receipt."
+NEW_ACTIONS = frozenset({"save", "more"})
+RECEIPT_ACTIONS = frozenset({"save", "more", "post", "discard", "supplier"})
 FILTERS = {"drafts": "DRAFT", "posted": "POSTED", "discarded": "DISCARDED"}
 WHOLE = re.compile(r"^-?[0-9]{1,9}$")
 REFUSALS = {
@@ -253,6 +265,7 @@ def _posted_rows(post):
                     "expiry",
                     "cost",
                     "cost_shown",
+                    "cost_was",
                 )
             }
         )
@@ -278,20 +291,29 @@ def _line_values(rows):
         }
         if row["id"]:
             line["line_id"] = row["id"]
-        if row["cost_shown"] == "1":
+        # A cost is sent only from a cost field, which only financial managers get, and only
+        # when one is entered or a saved one is cleared; otherwise the saved cost is kept.
+        if row["cost_shown"] == "1" and (row["cost"].strip() or row["cost_was"] == "1"):
             line["unit_cost"] = row["cost"].strip() or None
         lines.append(line)
     return lines
 
 
+def _cost_text(value):
+    return "Unknown" if value is None else str(value)
+
+
 def _saved_rows(lines, access):
-    """A draft's lines as editor rows; a cost is shown and entered only with financial rights."""
+    """A draft's lines as editor rows (CST-3).
+
+    With financial view at the line's location its cost is shown; it is a field only with
+    financial manage there too, and read-only text otherwise.
+    """
     rows = []
     for line in lines:
         target = str(line.item_id) + (f"/{line.variant_id}" if line.variant_id else "")
-        editable = access.may("financial_view", line.location_id) and access.may(
-            "financial_manage", line.location_id
-        )
+        viewable = access.may("financial_view", line.location_id)
+        editable = viewable and access.may("financial_manage", line.location_id)
         rows.append(
             {
                 "id": str(line.pk),
@@ -303,6 +325,8 @@ def _saved_rows(lines, access):
                 "expiry": line.expiry.isoformat() if line.expiry else "",
                 "cost": "" if line.unit_cost is None or not editable else str(line.unit_cost),
                 "cost_shown": "1" if editable else "",
+                "cost_was": "1" if editable and line.unit_cost is not None else "",
+                "cost_text": _cost_text(line.unit_cost) if viewable and not editable else "",
             }
         )
     return rows
@@ -311,7 +335,7 @@ def _saved_rows(lines, access):
 def _blank_rows(rows, count, access):
     costs = "1" if access.anywhere("financial_manage") else ""
     blank = dict.fromkeys(
-        ("id", "target", "quantity", "unit", "location", "lot", "expiry", "cost"), ""
+        ("id", "target", "quantity", "unit", "location", "lot", "expiry", "cost", "cost_was"), ""
     )
     return [*rows, *({**blank, "cost_shown": costs} for _ in range(count))]
 
@@ -321,7 +345,7 @@ def _editor(user, access, header, rows, lines=()):
         "header": header,
         "rows": rows,
         "row_count": len(rows),
-        "cost_rows": any(row["cost_shown"] == "1" for row in rows),
+        "cost_rows": any(row["cost_shown"] == "1" or row.get("cost_text") for row in rows),
         **_choices(user, access, lines),
     }
 
@@ -342,13 +366,17 @@ def receipt_new(request):
         return _unavailable(request, "inventory/receipt.html")
     error, status = None, 200
     if request.method == "POST":
+        action = request.POST.get("action", "")
         header = _header_values(request.POST)
         try:
             rows = _posted_rows(request.POST)
         except CommandRefused:
             rows = []
             error, status = "The request was not valid. Reload the page and try again.", 400
-        if error is None and request.POST.get("action") == "more":
+        if error is None and action not in NEW_ACTIONS:
+            # Only the editor's own buttons act; anything else changes nothing.
+            error, status = "The request was not valid. Reload the page and try again.", 400
+        elif error is None and action == "more":
             rows = _blank_rows(rows, MORE_ROWS, access)
         elif error is None:
             try:
@@ -449,15 +477,101 @@ def _header_of(row):
     }
 
 
-def _may_add_supplier(user, access, lines):
-    """CAT-8: catalog managers, or a receiver where the agency allows it [P]."""
-    if suppliers.may_at_root(user, "catalog"):
-        return True
-    return (
-        bool(lines)
-        and suppliers.receiving_may_add_suppliers(user.organization_id)
-        and access.may("manage_stock", lines[0].location_id)
+def _may_add_supplier(user):
+    """CAT-8: only catalog managers add suppliers; receivers never do (owner, 2026-12-16)."""
+    return suppliers.may_at_root(user, "catalog")
+
+
+def _history(access, row):
+    """The receipt's events, oldest first, each with its header and the lines the user may see.
+
+    A line's cost is shown only with financial view at that line's location (CST-3); otherwise
+    there is no cost and no sign of one (IAZ-2).
+    """
+    events = list(
+        InventoryReceiptEvent.objects.filter(receipt=row)
+        .select_related("actor_user")
+        .order_by("sequence")
     )
+    org_id = row.organization_id
+    ids = {"item": set(), "variant": set(), "unit": set(), "location": set(), "user": set()}
+    supplier_ids = set()
+    for event in events:
+        values = event.snapshot
+        ids["user"].add(values["receiver_id"])
+        if values["supplier_id"]:
+            supplier_ids.add(values["supplier_id"])
+        for line in values["lines"]:
+            ids["item"].add(line["item_id"])
+            ids["location"].add(line["location_id"])
+            if line["variant_id"]:
+                ids["variant"].add(line["variant_id"])
+            if line["unit_conversion_id"]:
+                ids["unit"].add(line["unit_conversion_id"])
+
+    def names(model, key, label):
+        rows = model.objects.filter(organization_id=org_id, pk__in=ids[key])
+        return {str(found.pk): label(found) for found in rows}
+
+    items = names(CatalogItem, "item", lambda found: found.name)
+    bases = {
+        str(found.pk): found.base_unit
+        for found in CatalogItem.objects.filter(organization_id=org_id, pk__in=ids["item"])
+    }
+    variants = names(CatalogVariant, "variant", lambda found: found.internal_id)
+    units = names(UnitConversion, "unit", lambda found: found.unit)
+    locations = names(StorageLocation, "location", lambda found: found.name)
+    people = names(User, "user", lambda found: found.display_name)
+    supplier_names = {
+        str(found.pk): found.name
+        for found in Supplier.objects.filter(organization_id=org_id, pk__in=supplier_ids)
+    }
+    shown = []
+    for event in events:
+        values = event.snapshot
+        lines = []
+        for line in values["lines"]:
+            location_id = line["location_id"]
+            if row.status != "DRAFT" and not access.may("view_stock", location_id):
+                continue
+            cost_visible = access.may("financial_view", location_id)
+            lines.append(
+                {
+                    "number": line["line_number"],
+                    "item": items.get(line["item_id"], ""),
+                    "variant": variants.get(line["variant_id"] or "", ""),
+                    "quantity": line["quantity"],
+                    "unit": units.get(line["unit_conversion_id"] or "")
+                    or bases.get(line["item_id"], ""),
+                    "location": locations.get(location_id, ""),
+                    "lot": line["lot"],
+                    "expiry": line["expiry"] or "",
+                    "cost_visible": cost_visible,
+                    "cost": _cost_text(line.get("unit_cost")) if cost_visible else "",
+                }
+            )
+        shown.append(
+            {
+                "sequence": event.sequence,
+                "label": EVENT_LABELS[event.event_type],
+                "recorded_at": event.recorded_at,
+                "actor": event.actor_user.display_name,
+                "status": STATUS_LABELS[values["status"]],
+                "source": (
+                    "Supplier: " + supplier_names.get(values["supplier_id"], "")
+                    if values["supplier_id"]
+                    else values["source_text"]
+                ),
+                "type": TYPE_LABELS[values["receipt_type"]],
+                "received_on": values["received_on"],
+                "reference": values["reference"],
+                "notes": values["notes"],
+                "receiver": people.get(values["receiver_id"], ""),
+                "lines": lines,
+                "any_cost_visible": any(line["cost_visible"] for line in lines),
+            }
+        )
+    return shown
 
 
 def _command(request, user, row, lines, action):
@@ -477,10 +591,7 @@ def _command(request, user, row, lines, action):
         )
     if action == "supplier":
         values = {field: request.POST.get(field, "") for field in suppliers.FIELDS}
-        location = str(lines[0].location_id) if lines else None
-        return lambda: suppliers.create_supplier(
-            values=values, receiving_location_id=location, **context
-        )
+        return lambda: suppliers.create_supplier(values=values, **context)
     raise CommandRefused("INVALID_ACTION")
 
 
@@ -505,7 +616,10 @@ def receipt_detail(request, receipt_id):
         action = request.POST.get("action", "")
         if not can_edit:
             return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
-        if action == "more":
+        if action not in RECEIPT_ACTIONS:
+            # Only the page's own buttons act; anything else changes nothing.
+            error, status = "The request was not valid. Reload the page and try again.", 400
+        elif action == "more":
             try:
                 rows = _blank_rows(_posted_rows(request.POST), MORE_ROWS, access)
                 header = _header_values(request.POST)
@@ -518,7 +632,11 @@ def receipt_detail(request, receipt_id):
                 error, status = "The request was not valid. Reload the page and try again.", 400
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
-                if refused == 403:
+                if refused == 403 and action == "post":
+                    # Option A (owner, 2026-12-16): a costed draft needs financial manage to
+                    # post. The refusal names no reason, so it reveals nothing about costs.
+                    error = POST_DENIED
+                elif refused == 403:
                     return render(
                         request, "shell/forbidden.html", {"title": "Not permitted"}, status=403
                     )
@@ -552,8 +670,9 @@ def receipt_detail(request, receipt_id):
             if rows is None:
                 rows = _blank_rows(_saved_rows(lines, access), EMPTY_ROWS, access)
             context.update(_editor(user, access, header or _header_of(row), rows, lines))
-            context["may_add_supplier"] = _may_add_supplier(user, access, lines)
+            context["may_add_supplier"] = _may_add_supplier(user)
         context["any_cost_visible"] = any(line.cost_visible for line in context["lines"])
+        context["history"] = _history(access, row)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("receipt page unavailable")
         return _unavailable(request, "inventory/receipt.html")

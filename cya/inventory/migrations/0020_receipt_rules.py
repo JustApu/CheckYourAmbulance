@@ -1,6 +1,6 @@
-"""Tenant references, the draft-only lifecycle of receipts and their lines, the receipt posting
-command in the ledger's attribution rule, and the INVENTORY_RECEIPT audit target (SPEC 10.8
-MOV-1, 10.7 LED-5, issue #587; MariaDB 11.8)."""
+"""Tenant references, the draft-only lifecycle of receipts and their lines, the append-only receipt
+history, the receipt posting command in the ledger's attribution rule, and the INVENTORY_RECEIPT
+audit target (SPEC 10.8 MOV-1, 10.7 LED-5, AUD-1, issue #587; MariaDB 11.8)."""
 
 import importlib
 
@@ -178,6 +178,71 @@ IF NOT EXISTS (SELECT 1 FROM inventory_receipt r WHERE r.id=OLD.receipt_id
  AND r.status='DRAFT')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt lines change only in a draft'; END IF;
 END""",
+    # AUD-1: the receipt history is append-only. Each event comes from its receipt command, in
+    # sequence from CREATED, and records the receipt as that command left it.
+    f"ALTER TABLE `inventory_receipt_event` ADD CONSTRAINT `cya_inv_receipt_evt_uuid` CHECK "
+    f"(cast(`id` as char charset binary) {UUID})",
+    (
+        "ALTER TABLE `inventory_receipt_event` ADD CONSTRAINT `cya_inv_receipt_evt_snapshot` "
+        "CHECK (json_type(`snapshot`) = 'OBJECT')"
+    ),
+    (
+        "ALTER TABLE `inventory_receipt_event` ADD CONSTRAINT `cya_inv_receipt_evt_roles` CHECK "
+        "(json_type(`actor_roles_at_time`) = 'ARRAY' and "
+        "json_length(`actor_roles_at_time`) <= 6 and "
+        'json_contains(\'["CREW","EMT","SUPERVISOR","SUPPLY_OFFICER",'
+        '"VEHICLE_OFFICER","ADMINISTRATOR"]\',`actor_roles_at_time`))'
+    ),
+    (
+        "ALTER TABLE `inventory_receipt_event` ADD CONSTRAINT `cya_inv_receipt_evt_custom` "
+        "CHECK (json_type(`actor_custom_roles_at_time`) = 'ARRAY')"
+    ),
+    _tenant_fk(
+        "inventory_receipt_event",
+        "receipt_id",
+        "inventory_receipt",
+        "cya_inv_receipt_evt_receipt_org_fk",
+    ),
+    _tenant_fk(
+        "inventory_receipt_event",
+        "command_id",
+        "command_receipt",
+        "cya_inv_receipt_evt_command_org_fk",
+    ),
+    _tenant_fk(
+        "inventory_receipt_event", "actor_user_id", "user", "cya_inv_receipt_evt_actor_org_fk"
+    ),
+    r"""CREATE TRIGGER `cya_inv_receipt_evt_bi` BEFORE INSERT ON `inventory_receipt_event`
+FOR EACH ROW BEGIN
+IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
+ AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
+ AND r.recorded_at=NEW.recorded_at AND (
+  (NEW.event_type='CREATED' AND r.command_type='INVENTORY_RECEIPT_CREATE') OR
+  (NEW.event_type='UPDATED' AND r.command_type='INVENTORY_RECEIPT_UPDATE') OR
+  (NEW.event_type='DISCARDED' AND r.command_type='INVENTORY_RECEIPT_DISCARD') OR
+  (NEW.event_type='POSTED' AND r.command_type='INVENTORY_RECEIPT_POST')))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event receipt attribution mismatch';
+END IF;
+IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM inventory_receipt_event e
+ WHERE e.receipt_id=NEW.receipt_id) OR (NEW.sequence = 1) <> (NEW.event_type = 'CREATED')
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event sequence mismatch'; END IF;
+IF NOT EXISTS (SELECT 1 FROM inventory_receipt h WHERE h.id=NEW.receipt_id
+ AND h.organization_id=NEW.organization_id
+ AND h.status=(CASE NEW.event_type WHEN 'DISCARDED' THEN 'DISCARDED'
+  WHEN 'POSTED' THEN 'POSTED' ELSE 'DRAFT' END)
+ AND json_value(NEW.snapshot,'$.status')=h.status
+ AND json_value(NEW.snapshot,'$.revision')=h.revision)
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'receipt event does not match its receipt';
+END IF;
+END""",
+    (
+        "CREATE TRIGGER `cya_inv_receipt_evt_update` BEFORE UPDATE ON `inventory_receipt_event` "
+        "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
+    ),
+    (
+        "CREATE TRIGGER `cya_inv_receipt_evt_delete` BEFORE DELETE ON `inventory_receipt_event` "
+        "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'"
+    ),
 ]
 
 AUDIT_SQL = [
@@ -195,9 +260,10 @@ AUDIT_REVERSE_SQL = [
 
 
 def refuse_reverse_with_receipt_rows(apps, schema_editor):
-    """Refuse to reverse while receipts, receipt postings or INVENTORY_RECEIPT targets exist."""
+    """Refuse to reverse while receipts, their events, receipt postings or INVENTORY_RECEIPT
+    targets exist."""
     alias = schema_editor.connection.alias
-    for name in ("InventoryReceipt", "InventoryReceiptLine"):
+    for name in ("InventoryReceipt", "InventoryReceiptLine", "InventoryReceiptEvent"):
         model = apps.get_model("cya_inventory", name)
         if model._default_manager.using(alias).exists():
             raise RuntimeError(

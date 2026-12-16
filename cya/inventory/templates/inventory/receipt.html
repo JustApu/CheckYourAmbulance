@@ -99,7 +99,7 @@
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-expiry">Expiration date, row {{ forloop.counter }}</label>
           <input id="line-{{ forloop.counter0 }}-expiry" name="line-{{ forloop.counter0 }}-expiry" type="date" value="{{ line.expiry }}"></td>
         {% if cost_rows %}<td>{% if line.cost_shown == "1" %}<label class="visually-hidden" for="line-{{ forloop.counter0 }}-cost">Cost per unit, row {{ forloop.counter }}</label>
-          <input type="hidden" name="line-{{ forloop.counter0 }}-cost_shown" value="1"><input id="line-{{ forloop.counter0 }}-cost" name="line-{{ forloop.counter0 }}-cost" inputmode="decimal" size="8" value="{{ line.cost }}">{% else %}—{% endif %}</td>{% endif %}
+          <input type="hidden" name="line-{{ forloop.counter0 }}-cost_shown" value="1">{% if line.cost_was == "1" %}<input type="hidden" name="line-{{ forloop.counter0 }}-cost_was" value="1">{% endif %}<input id="line-{{ forloop.counter0 }}-cost" name="line-{{ forloop.counter0 }}-cost" inputmode="decimal" size="8" value="{{ line.cost }}">{% elif line.cost_text %}{{ line.cost_text }}{% else %}—{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
       </tbody>
@@ -132,6 +132,46 @@
 </section>
 {% endif %}
 {% endif %}
+{% endif %}
+{% if history %}
+<section class="panel" aria-labelledby="receipt-history">
+  <h2 id="receipt-history">History</h2>
+  {% for event in history %}
+  <details>
+    <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    <dl>
+      <dt>Status</dt><dd>{{ event.status }}</dd>
+      <dt>Source</dt><dd>{{ event.source }}</dd>
+      <dt>Type</dt><dd>{{ event.type }}</dd>
+      <dt>Received on</dt><dd>{{ event.received_on }}</dd>
+      {% if event.reference %}<dt>Reference</dt><dd>{{ event.reference }}</dd>{% endif %}
+      <dt>Receiver</dt><dd>{{ event.receiver }}</dd>
+      {% if event.notes %}<dt>Notes</dt><dd>{{ event.notes|linebreaksbr }}</dd>{% endif %}
+    </dl>
+    {% if event.lines %}
+    <table>
+      <caption class="visually-hidden">Lines after change {{ event.sequence }}</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th>{% if event.any_cost_visible %}<th scope="col">Cost per unit</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for line in event.lines %}
+      <tr>
+        <td>{{ line.number }}</td>
+        <td>{{ line.item }}{% if line.variant %} — {{ line.variant }}{% endif %}</td>
+        <td>{{ line.quantity }} {{ line.unit }}</td>
+        <td>{{ line.location }}</td>
+        <td>{{ line.lot|default:"—" }}</td>
+        <td>{{ line.expiry|default:"—" }}</td>
+        {% if event.any_cost_visible %}<td>{% if line.cost_visible %}{{ line.cost }}{% else %}—{% endif %}</td>{% endif %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No lines to show.</p>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
 {% endif %}
 {% endif %}
 {% endblock %}
