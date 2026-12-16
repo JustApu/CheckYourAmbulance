@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
         ("cya_core", "0004_expiry_warning_setting"),
-        ("cya_inventory", "0020_discrepancy_rules"),
+        ("cya_inventory", "0021_item_expiry_warnings"),
     ]
 
     operations = [
