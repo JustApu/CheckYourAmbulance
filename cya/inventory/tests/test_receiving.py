@@ -1009,11 +1009,19 @@ class ReceivingPageTests(ReceivingCase):
     def test_a_denied_post_of_a_costed_draft_says_nothing_about_costs(self):
         self.allow("manage_stock", self.shelf)
         draft = self.create([self.line(self.shelf, 2, unit_cost="7.25")])
+        # Finance's cost alone would let a stock-only receiver post (#667, option B); a changed
+        # quantity makes it stale, so posting needs financial manage again.
+        [line] = self.lines_of(draft)
+        self.update(
+            draft,
+            [{**self.line(self.shelf, 3), "line_id": str(line.pk)}],
+            actor=self.supervisor,
+        )
         response = self.call(
             receipt_detail,
             self.supervisor,
             "post",
-            {"action": "post", "revision": "1"},
+            {"action": "post", "revision": str(self.row(draft).revision)},
             receipt_id=draft,
         )
         self.assertContains(response, "post this receipt", status_code=403)
