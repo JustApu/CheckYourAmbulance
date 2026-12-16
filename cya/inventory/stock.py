@@ -19,6 +19,7 @@ import datetime
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
+from django.db.models import F
 from django.utils import timezone
 
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
@@ -144,8 +145,7 @@ def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_
             "variant__internal_id",
             "location__name",
             "location_id",
-            "expiry__isnull",
-            "expiry",
+            F("expiry").asc(nulls_last=True),
             "lot",
         )[: limit + 1]
     )

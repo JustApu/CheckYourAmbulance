@@ -2,7 +2,7 @@
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
-<p>Stock at the locations where you may view it, grouped by location, lot and expiration date. Stock is usable through its expiration date ({{ today|date:"Y-m-d" }} is today, agency time) and expired from the next day. Expired and quarantined stock is still counted, but it is not usable.</p>
+<p>Stock at the locations where you may view it, grouped by location, lot and expiration date. Stock is usable through its expiration date ({{ today.isoformat }} is today, agency time) and expired from the next day. Expired and quarantined stock is still counted, but it is not usable.</p>
 <form method="get" aria-label="Filter stock">
   <p><label for="stock-location">Location</label>
   <select id="stock-location" name="location">
@@ -25,7 +25,7 @@
     <tr>
       <td>{{ group.location.name }}</td>
       <td>{% if group.lot %}{{ group.lot }}{% else %}No lot{% endif %}</td>
-      <td>{% if group.expiry %}{{ group.expiry|date:"Y-m-d" }}{% else %}No date{% endif %}</td>
+      <td>{% if group.expiry %}{{ group.expiry.isoformat }}{% else %}No date{% endif %}</td>
       <td>{{ group.quantity }} {{ summary.item.base_unit }}</td>
       <td>{% if group.usable %}Usable{% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}</td>
     </tr>
