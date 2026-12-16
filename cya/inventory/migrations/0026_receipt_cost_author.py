@@ -5,23 +5,11 @@ issue #667, cost option B).
 manage at the line's location then; ``cost_stale`` turns on when a cost-affecting field changes
 after that, and only giving the cost again clears it. Lines saved before this migration have no
 cost author: their known costs are posted only by a user with financial manage, as before.
-``receipt_cost_author_rules`` (0027) adds the database rules.
+``receipt_cost_author_rules`` (0027) adds the database rules and, last, the refuse-reverse guard.
 """
 
 import django.db.models.deletion
 from django.db import migrations, models
-
-
-def refuse_reverse_with_cost_authorship(apps, schema_editor):
-    """Refuse to drop the columns while any line records a cost author or a stale cost."""
-    alias = schema_editor.connection.alias
-    line = apps.get_model("cya_inventory", "InventoryReceiptLine")
-    rows = line._default_manager.using(alias)
-    if rows.filter(cost_author__isnull=False).exists() or rows.filter(cost_stale=True).exists():
-        raise RuntimeError(
-            "cannot reverse receipt cost authorship while inventory_receipt_line records it; "
-            "restore a backup or rebuild the database instead"
-        )
 
 
 class Migration(migrations.Migration):
@@ -55,5 +43,4 @@ class Migration(migrations.Migration):
             ),
         ),
         # Reverse guard runs first on unapply, so it goes last here.
-        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_cost_authorship),
     ]

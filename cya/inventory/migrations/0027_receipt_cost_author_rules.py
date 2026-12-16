@@ -156,9 +156,23 @@ TRIGGER_REVERSE_SQL = [
 ]
 
 
+def refuse_reverse_with_cost_authorship(apps, schema_editor):
+    """Refuse to drop the columns while any line records a cost author or a stale cost."""
+    alias = schema_editor.connection.alias
+    line = apps.get_model("cya_inventory", "InventoryReceiptLine")
+    rows = line._default_manager.using(alias)
+    if rows.filter(cost_author__isnull=False).exists() or rows.filter(cost_stale=True).exists():
+        raise RuntimeError(
+            "cannot reverse receipt cost authorship while inventory_receipt_line records it; "
+            "restore a backup or rebuild the database instead"
+        )
+
+
 class Migration(migrations.Migration):
     dependencies = [("cya_inventory", "0026_receipt_cost_author")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=TRIGGER_SQL, reverse_sql=TRIGGER_REVERSE_SQL),
+        # Last, so reversing refuses before any trigger is dropped (DDL is not transactional).
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_cost_authorship),
     ]
