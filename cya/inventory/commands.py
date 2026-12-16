@@ -167,6 +167,12 @@ def create_location(*, name, parent_id=None, kind="ORDINARY", **context):
                 name=valid_name,
             ).exists():
                 raise CommandRefused("SIBLING_NAME_EXISTS")
+            # STO-2, CNT-1: no location joins an open count session's scope (#598).
+            if parent is not None:
+                from cya.inventory.counts import location_has_open_count
+
+                if location_has_open_count(org_id, parent.pk):
+                    raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row = StorageLocation.objects.create(
                 id=location_id,
                 organization_id=org_id,

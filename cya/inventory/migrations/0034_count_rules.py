@@ -528,7 +528,21 @@ END""",
     # and not before (the symmetric difference of the two ancestor chains): a session scoped at
     # the location, beneath it or at a common ancestor keeps the same subtree. Nor is a location
     # within an open session's scope (itself or an ancestor is the scope location) retired or
-    # restored.
+    # restored, nor one created beneath it: no location joins or leaves the scope.
+    r"""CREATE TRIGGER `cya_storage_location_count_bi` BEFORE INSERT ON `storage_location`
+FOR EACH ROW BEGIN
+DECLARE a CHAR(36);
+DECLARE d1 INT DEFAULT 0;
+SET a = NEW.parent_id;
+WHILE a IS NOT NULL AND d1 < 1000 DO
+ IF EXISTS (SELECT 1 FROM inventory_count c WHERE c.organization_id=NEW.organization_id
+  AND c.kind='SESSION' AND c.status='OPEN' AND c.location_id=a) THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no location joins an open count scope';
+ END IF;
+ SET a = (SELECT l.parent_id FROM storage_location l WHERE l.id=a);
+ SET d1 = d1 + 1;
+END WHILE;
+END""",
     r"""CREATE TRIGGER `cya_storage_location_count_bu` BEFORE UPDATE ON `storage_location`
 FOR EACH ROW BEGIN
 DECLARE a CHAR(36);

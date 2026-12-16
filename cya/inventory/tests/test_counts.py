@@ -33,6 +33,7 @@ from cya.inventory.models import (
     InventoryCountLine,
     LedgerTransaction,
     StockBalance,
+    StorageLocation,
 )
 from cya.inventory.tests.test_allocation import AllocationCase
 from cya.inventory.tests.test_catalog import GLOVES
@@ -449,6 +450,9 @@ class ClosingTests(CountCase):
         self.invoke(retire_location, location_id=empty)
 
     def test_an_empty_location_within_an_open_scope_is_neither_retired_nor_restored(self):
+        # No location joins an open scope, so the setUp session is cancelled first; the spare is
+        # retired before a new session covers it.
+        self.invoke(counts.cancel_count, count_id=self.count_id, revision=1, reason="Synthetic")
         bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
             "location_id"
         ]
@@ -458,8 +462,6 @@ class ClosingTests(CountCase):
         spare = self.invoke(create_location, name="Synthetic spare", parent_id=bin_id).body[
             "location_id"
         ]
-        # The spare is retired before any session covers it; then a session opens over the shelf.
-        self.invoke(counts.cancel_count, count_id=self.count_id, revision=1, reason="Synthetic")
         self.invoke(retire_location, location_id=spare)
         self.count_id = self.open()["count_id"]
         self.record(self.count_id, [self.identity(5)])
@@ -526,15 +528,17 @@ class CountDatabaseTests(CountCase):
         super().setUp()
         self.stock(5)
         self.stock(2, lot="L2")
+        # An empty bin in the scope, created before the session opens (none joins it after).
+        self.bin = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
+            "location_id"
+        ]
         self.count_id = self.open()["count_id"]
         self.groups = self.worklist(self.count_id)
         self.record(self.count_id, [{"group_id": str(self.groups[0].pk), "quantity": 5}])
 
     def test_a_correction_for_another_stock_group_is_refused(self):
         (original,) = self.lines_of(self.count_id)
-        bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
-            "location_id"
-        ]
+        bin_id = self.bin
         masks = self.create_item(internal_id="MSK-1", name="Synthetic mask")
         later = datetime.date(2031, 1, 31)
         with transaction.atomic():
@@ -729,6 +733,32 @@ class ScopeFreezeTests(CountCase):
         self.move(bay, self.shelf)
         self.move(self.cabinet, self.shelf)
         self.move(bin_id, None)
+
+    def test_no_location_is_created_inside_an_open_scope(self):
+        bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
+            "location_id"
+        ]
+        self.stock(5)
+        count_id = self.open()["count_id"]
+        for parent_id in (self.shelf, bin_id):
+            with self.subTest(parent=parent_id):
+                self.assertEqual(
+                    self.refusal(create_location, name="Synthetic drawer", parent_id=parent_id),
+                    "LOCATION_HAS_OPEN_COUNT",
+                )
+        with (
+            self.assertRaisesMessage(DatabaseError, "no location joins an open count scope"),
+            transaction.atomic(),
+        ):
+            StorageLocation.objects.create(
+                id=new_id(), organization=self.org, parent_id=bin_id, name="Synthetic direct"
+            )
+        # Outside the scope, and at the root, locations are created as usual.
+        self.invoke(create_location, name="Synthetic drawer", parent_id=self.cabinet)
+        self.location("Synthetic annex")
+        self.record(count_id, [self.identity(5)])
+        self.finish(count_id)
+        self.invoke(create_location, name="Synthetic drawer", parent_id=bin_id)
 
     def test_a_move_is_allowed_again_once_the_session_is_finished(self):
         self.stock(5)
