@@ -541,6 +541,8 @@ class CostAuthorPageTests(CostAuthorCase):
         # still attributed to it, in the editor, on the posted receipt and in the history.
         self.finance.display_name = ""
         self.finance.save(update_fields=["display_name"])
+        # A posted receipt is seen with view stock at a line location (finance only drafts here).
+        self.allow("view_stock", self.shelf, role="SUPPLY_OFFICER")
         receipt_id, _line = self.priced(unit_cost="7.25")
         for page in (
             self.call(receipt_detail, self.finance, receipt_id=receipt_id),
