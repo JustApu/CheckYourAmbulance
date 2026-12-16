@@ -427,9 +427,11 @@ class PropertyCommandTests(PropertyCase):
             )
 
     def test_the_database_binds_each_event_to_its_command_and_asset(self):
-        a = self.add(values={"barcode": "ASSET-BC-3", "acquired_on": "2026-01-02"})
+        kept = {"barcode": "ASSET-BC-3", "acquired_on": "2026-01-02"}
+        a = self.add(values=kept)
         b = self.add(values={"asset_tag": "B-1"})
-        self.change(assets.update_asset, a, values={**ASSET, "serial_number": "SN-2"})
+        # The update keeps the barcode and date, so each forgery below differs from the asset.
+        self.change(assets.update_asset, a, values={**ASSET, **kept, "serial_number": "SN-2"})
         updated = PropertyAssetEvent.objects.get(asset_id=a, sequence=2)
         b_created = PropertyAssetEvent.objects.get(asset_id=b, sequence=1)
 
