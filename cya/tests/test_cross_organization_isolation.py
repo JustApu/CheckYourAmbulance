@@ -532,10 +532,11 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         from cya.routing.modules import INVENTORY, test_agency_modules
 
         # Agency A's own receipt type (#668); its name must not reach agency B's pages. The
-        # database admits an added type only from its create command; catalog access is not
-        # what this test is about, so its check is skipped.
+        # database admits an added type only from its create command; catalog access and the
+        # selected agency's modules are not what this test is about, so both checks are skipped.
         with (
             test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
             mock.patch.object(receipt_types, "_require_catalog"),
         ):
             receipt_type_id = receipt_types.create_receipt_type(
