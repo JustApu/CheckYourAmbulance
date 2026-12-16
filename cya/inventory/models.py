@@ -1592,3 +1592,178 @@ class InventoryReceiptEvent(models.Model):
 
     def __str__(self):
         return f"InventoryReceiptEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Accountable property (SPEC 10.13 PROP-1 to PROP-3, issue #611). An individually tracked unit
+# is an asset: property_asset is its current record (the shared identity of PROP-3 plus where it
+# is, who has it and who answers for it) and property_asset_event its append-only history.
+PROPERTY_ASSET_STATUSES = (
+    "IN_SERVICE",
+    "OUT_OF_SERVICE",
+    "PERMANENTLY_ISSUED",
+    "RETIRED",
+    "WRITTEN_OFF",
+)
+# Statuses in which an asset is accountable: counted as outstanding, with its value (CST-5).
+PROPERTY_OUTSTANDING_STATUSES = ("IN_SERVICE", "OUT_OF_SERVICE")
+PROPERTY_ASSET_EVENT_TYPES = (
+    "CREATED",
+    "UPDATED",
+    "MOVED",
+    "CUSTODY_CHANGED",
+    "RESPONSIBILITY_CHANGED",
+    "REHOMED",
+    "ATTACHED",
+    "DETACHED",
+    "STATUS_CHANGED",
+    "COST_CORRECTED",
+)
+
+
+class PropertyAsset(models.Model):
+    """One individually tracked asset (PROP-2, PROP-3).
+
+    Its identity (``asset_tag``, the agency-unique asset id; serial number, make and model) is a
+    shared record that later asset work attaches to (PROP-3). ``home_location`` is the storage
+    location it belongs to and scopes the ``property`` grant (IAZ-2); ``location`` is where it
+    physically is, ``custodian`` who has it and ``responsible`` who answers for it, each changed
+    on its own (PROP-2). ``parent`` attaches it to another asset; a chain never leads back to the
+    asset itself. ``acquisition_cost`` is financial data (CST-3). Assets are never deleted.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    asset_tag = models.CharField(max_length=64)
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="assets")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="assets"
+    )
+    serial_number = models.CharField(max_length=100, default="", blank=True)
+    make = models.CharField(max_length=100, default="", blank=True)
+    model_name = models.CharField(max_length=100, default="", blank=True)
+    # Printable ASCII and case-sensitive, like catalog barcodes (CAT-9); unique among assets.
+    barcode = models.CharField(  # noqa: DJ001 (NULL when none, so it may repeat)
+        max_length=128, null=True, db_collation="ascii_bin"
+    )
+    # Per asset, in the agency's currency; NULL is unknown, not zero (CST-1).
+    acquisition_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    acquired_on = models.DateField(null=True)
+    condition = models.CharField(max_length=100, default="", blank=True)
+    status = models.CharField(max_length=20, default="IN_SERVICE")
+    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
+    responsible = models.ForeignKey(
+        Recipient, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    parent = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="attached")
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "property_asset"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="property_asset_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "asset_tag"], name="property_asset_tag"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "barcode"], name="property_asset_barcode"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(asset_tag__regex=r"\S"), name="property_asset_tag_text"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(barcode__isnull=True) | models.Q(barcode__regex=r"^[!-~]+$"),
+                name="property_asset_barcode_code",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=PROPERTY_ASSET_STATUSES),
+                name="property_asset_status",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(acquisition_cost__isnull=True)
+                | models.Q(acquisition_cost__gte=0),
+                name="property_asset_cost",
+            ),
+            # A permanently issued asset has someone who holds it (PROP-6).
+            models.CheckConstraint(
+                condition=~models.Q(status="PERMANENTLY_ISSUED")
+                | models.Q(custodian__isnull=False),
+                name="property_asset_permanent_custodian",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(parent=models.F("id")), name="property_asset_not_own_parent"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="property_asset_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "serial_number"], name="property_asset_serial"),
+        ]
+
+    def __str__(self):
+        return f"PropertyAsset {self.asset_tag} ({self.pk})"
+
+
+class PropertyAssetEvent(models.Model):
+    """One immutable asset change (PROP-2). The columns repeat the asset's status, places,
+    people and parent after the change, and ``snapshot`` its identity and descriptive fields;
+    ``acquisition_cost`` is kept apart from the snapshot because only financial view may read it
+    (CST-3). ``reason`` is given for a cost correction and for issuing permanently or undoing it.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    asset = models.ForeignKey(PropertyAsset, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=24)
+    status = models.CharField(max_length=20)
+    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
+    responsible = models.ForeignKey(
+        Recipient, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    parent = models.ForeignKey(PropertyAsset, null=True, on_delete=models.PROTECT, related_name="+")
+    acquisition_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    snapshot = models.JSONField()
+    reason = models.TextField(default="", blank=True)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_asset_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_asset_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["asset", "sequence"], name="property_asset_evt_sequence"
+            ),
+            # One command writes one event (PROP-2).
+            models.UniqueConstraint(fields=["command"], name="property_asset_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="property_asset_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=PROPERTY_ASSET_EVENT_TYPES),
+                name="property_asset_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=PROPERTY_ASSET_STATUSES),
+                name="property_asset_evt_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAssetEvent {self.event_type} #{self.sequence} ({self.pk})"

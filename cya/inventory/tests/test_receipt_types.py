@@ -34,9 +34,11 @@ SEEDED = [
     ("DONATION", "Donation", 20, True),
     ("OTHER", "Other", 30, True),
 ]
-TYPES_MIGRATION = importlib.import_module("cya.inventory.migrations.0024_receipt_types")
-RULES_MIGRATION = importlib.import_module("cya.inventory.migrations.0025_receipt_type_rules")
+TYPES_MIGRATION = importlib.import_module("cya.inventory.migrations.0026_receipt_types")
+RULES_MIGRATION = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
 RECEIPT_RULES = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
+# The audit target list and guard as accountable property (#611) left them.
+PROPERTY_RULES = importlib.import_module("cya.inventory.migrations.0025_property_rules")
 
 
 def seeded(organization_id):
@@ -160,7 +162,8 @@ class CreateOrganizationReceiptTypeTests(TransactionTestCase):
 
 
 class ReceiptTypeMigrationTextTests(SimpleTestCase):
-    """0025 rewrites 0023's receipt triggers for the new column; reversing restores them."""
+    """0027 rewrites 0023's receipt triggers for the new column, and 0025_property_rules's audit
+    target list and guard for the new target; reversing restores both exactly."""
 
     def test_the_rewritten_triggers_read_the_new_column(self):
         for sql in (
@@ -178,10 +181,25 @@ class ReceiptTypeMigrationTextTests(SimpleTestCase):
         for name, sql in TYPES_MIGRATION.OLD_TRIGGER_SQL.items():
             with self.subTest(name=name):
                 self.assertIn(sql, RECEIPT_RULES.SQL)
+
+    def test_the_audit_target_keeps_property_and_adds_receipt_types(self):
+        for name in ("AUDIT_TARGET_CHECK", "CREATE_AUDIT_TARGET_GUARD"):
+            sql = getattr(RULES_MIGRATION, name)
+            with self.subTest(name=name):
+                self.assertEqual(sql.count("'PROPERTY_ASSET'"), 1)
+                self.assertEqual(sql.count("'RECEIPT_TYPE'"), 1)
+                self.assertEqual(sql.count("'INVENTORY_RECEIPT'"), 1)
         self.assertEqual(
             RULES_MIGRATION.AUDIT_TARGET_CHECK.replace(",'RECEIPT_TYPE'", ""),
-            RECEIPT_RULES.AUDIT_TARGET_CHECK,
+            PROPERTY_RULES.AUDIT_TARGET_CHECK,
         )
+        # Reversing puts back 0025_property_rules's list and guard, not 0023's.
+        self.assertIn(PROPERTY_RULES.CREATE_AUDIT_TARGET_GUARD, RULES_MIGRATION.AUDIT_REVERSE_SQL)
+        self.assertIn(
+            f"CHECK ({PROPERTY_RULES.AUDIT_TARGET_CHECK})",
+            "".join(RULES_MIGRATION.AUDIT_REVERSE_SQL),
+        )
+        self.assertNotIn(RECEIPT_RULES.CREATE_AUDIT_TARGET_GUARD, RULES_MIGRATION.AUDIT_REVERSE_SQL)
 
     def test_the_insert_trigger_admits_exactly_the_seeding_defaults(self):
         # Seeding (receipt_types) and the frozen copy the 0024 seeding and 0025 trigger use agree.

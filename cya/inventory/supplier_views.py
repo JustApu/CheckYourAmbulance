@@ -1,7 +1,7 @@
 """Supplier directory pages (SPEC 10.6 CAT-8, issue #582).
 
 Both pages need the agency-wide catalog grant (IAZ-2); a refusal is audited (section 3.4).
-Supplier creation while receiving belongs to the receiving page (MOV-1), not here.
+The receiving page (MOV-1) may also add a supplier, with the same catalog grant (CAT-8).
 """
 
 import logging

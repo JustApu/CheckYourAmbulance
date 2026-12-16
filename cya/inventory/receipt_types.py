@@ -2,7 +2,7 @@
 
 Each agency keeps its own list of receipt types: a name, a sort order and an active flag. Every
 agency starts with Purchase, Donation and Other (``ensure_default_receipt_types``; provisioning
-and ``create_organization`` call it, and migration ``0024_receipt_types`` seeded the agencies that
+and ``create_organization`` call it, and migration ``0026_receipt_types`` seeded the agencies that
 existed before). A seeded row carries its ``seed_key``, so seeding again matches by key, never by
 name: it neither duplicates a type nor overwrites one an agency renamed.
 
@@ -13,7 +13,7 @@ be posted with it; a new receipt, or a draft whose type changes, takes an active
 (cya.inventory.receiving). Every change is an audited command (target ``RECEIPT_TYPE``) that
 appends one ReceiptTypeEvent with the complete record after the change. Creating inserts the row
 and then its CREATED event; every other change writes its event first and then updates the row,
-because migration ``0025_receipt_type_rules`` lets a row change only to the snapshot of its
+because migration ``0027_receipt_type_rules`` lets a row change only to the snapshot of its
 type's latest event, at the next revision.
 """
 

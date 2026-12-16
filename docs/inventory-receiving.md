@@ -91,7 +91,7 @@ The owner chose "cost option B" on 2026-12-16: a user with *manage stock* but wi
 
 ## Adding a supplier while receiving (CAT-8)
 
-Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog managers do. The receipt page offers **Add a supplier** only to users with the *catalog* grant at the agency root, and `suppliers.receiving_may_add_suppliers` stays off. The new supplier is then chosen in the header and saved.
+Receivers never add suppliers: the owner decided on 2026-12-16 that only catalog managers do (SPEC 18.2.0 CAT-8, [issue #670](https://github.com/JustApu/CheckYourAmbulance/issues/670)). The receipt page offers **Add a supplier** only to users with the *catalog* grant at the agency root. `suppliers.create_supplier` has no receiving-location path: manage stock alone is refused. The new supplier is then chosen in the header and saved.
 
 ## History (AUD-1)
 

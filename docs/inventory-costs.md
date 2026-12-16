@@ -33,7 +33,7 @@ Posting stores one **cost layer** for each receipt, opening-balance or return li
 
 **Stock posted before costs were kept** has no layer. It counts as *unrecorded* stock of unknown cost, in ledger order.
 
-**Not here yet:** returnable assignments (PROP-5), linked returns, write-offs and permanent issue (CST-5) arrive with property (#613 onward), and follow the same replay.
+**Not here yet:** returnable assignments (PROP-5), linked returns and write-offs arrive with property (#613 onward), and follow the same replay. Individually tracked assets and their outstanding value are in [accountable property](inventory-property.md).
 
 ## Corrections (CST-3, LCR-1)
 

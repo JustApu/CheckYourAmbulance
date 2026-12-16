@@ -9,7 +9,9 @@ from django.db import migrations
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 # The receipt triggers and the audit target check and guard as the latest migration left them.
 _receipts = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
-_types = importlib.import_module("cya.inventory.migrations.0024_receipt_types")
+_types = importlib.import_module("cya.inventory.migrations.0026_receipt_types")
+# The audit target list and guard as 0025_property_rules (#611) left them.
+_audit = importlib.import_module("cya.inventory.migrations.0025_property_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
@@ -25,17 +27,17 @@ def _rewrite(sql, replacements):
 
 
 AUDIT_TARGET_CHECK = _rewrite(
-    _receipts.AUDIT_TARGET_CHECK,
-    [("'INVENTORY_RECEIPT')", "'INVENTORY_RECEIPT','RECEIPT_TYPE')")],
+    _audit.AUDIT_TARGET_CHECK,
+    [("'PROPERTY_ASSET')", "'PROPERTY_ASSET','RECEIPT_TYPE')")],
 )
 CREATE_AUDIT_TARGET_GUARD = _rewrite(
-    _receipts.CREATE_AUDIT_TARGET_GUARD,
+    _audit.CREATE_AUDIT_TARGET_GUARD,
     [
         (
-            " SELECT 1 FROM inventory_receipt r WHERE r.id=NEW.target_id AND "
-            "r.organization_id=NEW.organization_id)) THEN",
-            " SELECT 1 FROM inventory_receipt r WHERE r.id=NEW.target_id AND "
-            "r.organization_id=NEW.organization_id))\n"
+            " SELECT 1 FROM property_asset a WHERE a.id=NEW.target_id AND "
+            "a.organization_id=NEW.organization_id)) THEN",
+            " SELECT 1 FROM property_asset a WHERE a.id=NEW.target_id AND "
+            "a.organization_id=NEW.organization_id))\n"
             " OR (NEW.target_type = 'RECEIPT_TYPE' AND NOT EXISTS (\n"
             " SELECT 1 FROM receipt_type t WHERE t.id=NEW.target_id AND "
             "t.organization_id=NEW.organization_id)) THEN",
@@ -321,10 +323,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _receipts.CREATE_AUDIT_TARGET_GUARD,
+    _audit.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    "ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` "
-    f"CHECK ({_receipts.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_audit.AUDIT_TARGET_CHECK})",
 ]
 
 
@@ -349,7 +350,7 @@ def refuse_reverse_with_receipt_type_changes(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0024_receipt_types")]
+    dependencies = [("cya_inventory", "0026_receipt_types")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
