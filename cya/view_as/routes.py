@@ -14,6 +14,7 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-home",
         "inventory-access",
         "inventory-stock",
+        "inventory-value",
         "inventory-scan",
         "inventory-labels",
         "inventory-catalog",
@@ -237,6 +238,9 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
+        # Stock value (SPEC 10.7 CST-3, issue #586): readable where the target user has financial
+        # view; corrections are POSTs, refused under view-as by the middleware.
+        "inventory-value",
         # Scanning and labels (SPEC 10.6 CAT-9, issue #583): looking a code up and issuing a
         # label are POSTs, refused under view-as by the middleware; the pages themselves only
         # show what the target user may see.
@@ -363,6 +367,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipients",
         "inventory-recipient",
         "inventory-stock",
+        "inventory-value",
         "inventory-scan",
         "inventory-labels",
         "web-manifest",

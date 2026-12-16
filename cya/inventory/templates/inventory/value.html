@@ -1,0 +1,64 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if saved %}<p class="banner" role="status">The cost was corrected.</p>{% endif %}
+{% if not unavailable %}
+<p>The value of stock at the locations where you may view financial information. Costs are per base unit. Stock whose cost is unknown is not counted as zero.</p>
+<h2>Total</h2>
+<p>
+  {% if total.complete %}
+  Value: <strong>{{ total.rounded }}</strong> for {{ total.known_quantity }} units.
+  {% else %}
+  Value of the stock with a known cost: <strong>{{ total.rounded }}</strong> for {{ total.known_quantity }} units.
+  <strong>Incomplete:</strong> {{ total.unknown_quantity }} units have an unknown cost.
+  {% endif %}
+</p>
+{% if groups %}
+{% for group in groups %}
+<section aria-labelledby="group-{{ group.balance.pk }}">
+  <h2 id="group-{{ group.balance.pk }}">{{ group.balance.item.name }}{% if group.balance.variant %} — {{ group.balance.variant.internal_id }}{% endif %}, {{ group.balance.location.name }}{% if group.balance.lot %}, lot {{ group.balance.lot }}{% endif %}{% if group.balance.expiry %}, expires {{ group.balance.expiry.isoformat }}{% endif %}</h2>
+  <p>
+    {% if group.value.complete %}
+    {{ group.balance.quantity }} {{ group.balance.item.base_unit }}, value {{ group.value.rounded }}.
+    {% else %}
+    {{ group.balance.quantity }} {{ group.balance.item.base_unit }}. Known value {{ group.value.rounded }} for {{ group.value.known_quantity }}; <strong>{{ group.value.unknown_quantity }} with unknown cost</strong>.
+    {% endif %}
+  </p>
+  <table>
+    <caption class="visually-hidden">Cost layers, oldest first</caption>
+    <thead><tr><th scope="col">Received</th><th scope="col">From</th><th scope="col">Quantity left</th><th scope="col">Cost per base unit</th><th scope="col">Correct</th></tr></thead>
+    <tbody>
+    {% for layer in group.layers %}
+    <tr>
+      <td>{% if layer.received %}<time datetime="{{ layer.received|utc_iso }}">{{ layer.received|station_time }}</time>{% else %}—{% endif %}</td>
+      <td>{{ layer.origin }}</td>
+      <td>{{ layer.quantity }}</td>
+      <td>{% if layer.unit_cost is None %}Unknown{% else %}{{ layer.unit_cost|floatformat:4 }}{% endif %}</td>
+      <td>
+        {% if layer.correctable %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="operation_id" value="{{ operation_id }}">
+          <input type="hidden" name="action" value="correct">
+          <input type="hidden" name="layer_id" value="{{ layer.id }}">
+          <label for="cost-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">Cost per entered unit (empty for unknown)</label>
+          <input id="cost-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" name="unit_cost" inputmode="decimal">
+          <label for="reason-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">Reason</label>
+          <input id="reason-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" name="reason" required maxlength="2000">
+          <button type="submit">Correct the cost</button>
+        </form>
+        {% else %}—{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+{% if more %}<p role="status">More stock groups exist than this page shows; the total includes them all.</p>{% endif %}
+{% else %}
+<p>No stock to value.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -168,7 +168,23 @@
       <form method="post" class="inline-form">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_supplier_item_active"><input type="hidden" name="supplier_item_id" value="{{ link.pk }}"><input type="hidden" name="revision" value="{{ link.revision }}"><input type="hidden" name="active" value="{% if link.active %}0{% else %}1{% endif %}">
         <button type="submit" class="button">{% if link.active %}Stop using {{ link.supplier.name }}{% else %}Use {{ link.supplier.name }} again{% endif %}</button>
-      </form></li>
+      </form>
+      {% if can_view_quotes %}
+      {% if link.quote_list %}
+      <p>Quoted prices from {{ link.supplier.name }}, newest first, per {{ item.base_unit }}:</p>
+      <ul>{% for quote in link.quote_list %}<li>{{ quote.price|floatformat:4 }}, quoted {{ quote.quoted_on.isoformat }}</li>{% endfor %}</ul>
+      {% else %}
+      <p>No quoted price from {{ link.supplier.name }}.</p>
+      {% endif %}
+      {% endif %}
+      {% if can_add_quotes %}
+      <form method="post" class="inline-form">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_quoted_price"><input type="hidden" name="supplier_item_id" value="{{ link.pk }}">
+        <label for="quote-price-{{ link.pk }}">Quoted price per {{ item.base_unit }} from {{ link.supplier.name }}</label><input id="quote-price-{{ link.pk }}" name="price" inputmode="decimal" required>
+        <label for="quote-date-{{ link.pk }}">Quoted on</label><input id="quote-date-{{ link.pk }}" name="quoted_on" type="date" required>
+        <button type="submit" class="button">Add quoted price</button>
+      </form>
+      {% endif %}</li>
   {% endfor %}
   </ul>
   {% else %}
