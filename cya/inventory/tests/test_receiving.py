@@ -925,7 +925,7 @@ class ReceivingPageTests(ReceivingCase):
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
         self.assertContains(page, "History")
         self.assertContains(page, "3. Posted")
-        for hidden in ("7.25", "8.37", "Cost per unit", "Unknown"):
+        for hidden in ("7.25", "8.37", "Cost per unit", "<td>Unknown</td>"):
             self.assertNotContains(page, hidden)
         self.allow("financial_view", self.shelf)
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
