@@ -290,7 +290,7 @@ def set_supplier_active(*, supplier_id, revision, active, **context):
 # An item's suppliers (CAT-8). Each link names a catalog item or one of its variants, an active
 # supplier and the supplier's item code. These are catalog changes: they need the catalog grant,
 # are audited against the CATALOG_ITEM target and appear in the item's history. Quoted prices
-# are not part of the link (issue #586 adds them behind the financial grants).
+# are not part of the link (their own issue adds them behind the financial grants).
 ITEM_CODE_LIMIT = 100
 
 

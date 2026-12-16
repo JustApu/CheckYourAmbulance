@@ -113,6 +113,8 @@ class PhysicalAuditManifestTests(TestCase):
                     "recipient_event",
                     "ledger_transaction",
                     "ledger_line",
+                    "cost_layer",
+                    "cost_correction",
                 },
             )
 

@@ -13,6 +13,7 @@ URL_ROUTE_NAMES = frozenset(
         "home",
         "inventory-home",
         "inventory-access",
+        "inventory-value",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -231,6 +232,9 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        # Stock value (SPEC 10.7 CST-3, issue #586): readable where the target user has financial
+        # view; corrections are POSTs, refused under view-as by the middleware.
+        "inventory-value",
         # The in-app contact page (SPEC 15.7.0 TEN-16, issue #539) shows the target user's own
         # sender details; sending is a POST, refused under view-as by the middleware and the view.
         "contact",
@@ -351,6 +355,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-supplier",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-value",
         "web-manifest",
         "brand-icon",
         "fleet-readiness",

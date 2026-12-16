@@ -496,7 +496,7 @@ class SupplierEvent(models.Model):
 class CatalogSupplierItem(models.Model):
     """One supplier of a catalog item or variant, with the supplier's item code (CAT-8).
 
-    Quoted prices are financial data (IAZ-2) and are not stored here: issue #586 adds them as
+    Quoted prices are financial data (IAZ-2) and are not stored here: their own issue adds them as
     dated, append-only rows on this link. A link is never deleted; ``variant_key`` is the variant
     id or empty, so each supplier is listed once per item or variant. Its history is the item's
     catalog_event rows (``SOURCE_*``).
@@ -889,3 +889,126 @@ class LedgerLine(models.Model):
 
     def __str__(self):
         return f"LedgerLine {self.base_quantity} ({self.pk})"
+
+
+# Acquisition cost (SPEC 10.7 CST-1 to CST-5, issue #586). Costs are financial data (IAZ-2): read
+# with financial view and entered or corrected with financial manage at the location.
+COST_LAYER_ORIGINS = ("RECEIPT", "OPENING_BALANCE", "RETURN", "TRANSFER", "UNRECORDED")
+MAX_COST = 1_000_000_000  # per entered unit, in the agency's currency
+COST_PLACES = 4  # the cost as entered
+BASE_COST_PLACES = 10  # the cost per base unit
+
+
+class CostLayer(models.Model):
+    """Stock that entered one stock group together, at one cost (CST-2).
+
+    Each incoming ledger line creates layers in its group: a receipt or opening balance one layer
+    with the cost entered or unknown (CST-1), a return one layer of unknown cost [P], and a
+    transfer in one layer for each layer it took from the source, which keeps that layer's cost by
+    pointing at it (``source_layer``); stock transferred from a group that had no layer for it (posted
+    before costs were kept) arrives as an *unrecorded* layer of unknown cost. Only origin layers carry a cost, so a correction to one
+    (CostCorrection) follows its stock wherever it was transferred. Which layers are still held is
+    derived from the ledger: stock leaves a group first in, first out (cya.inventory.costs).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="layers")
+    ledger_line = models.ForeignKey(LedgerLine, on_delete=models.PROTECT, related_name="layers")
+    sequence = models.PositiveIntegerField()
+    origin = models.CharField(max_length=15)
+    quantity = models.BigIntegerField()
+    # Per entered unit as entered, and per base unit; both NULL when the cost is unknown (CST-1).
+    entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
+    source_layer = models.ForeignKey(
+        "self", null=True, on_delete=models.PROTECT, related_name="transferred"
+    )
+
+    class Meta:
+        db_table = "cost_layer"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="cost_layer_org_id"),
+            models.UniqueConstraint(
+                fields=["ledger_line", "sequence"], name="cost_layer_line_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(origin__in=COST_LAYER_ORIGINS), name="cost_layer_origin"
+            ),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="cost_layer_quantity"),
+            models.CheckConstraint(condition=models.Q(sequence__gte=1), name="cost_layer_seq_min"),
+            # Known costs are not negative, and the two forms are known or unknown together.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
+                )
+                | (models.Q(entered_unit_cost__gte=0) & models.Q(unit_cost__gte=0)),
+                name="cost_layer_cost",
+            ),
+            # A transferred layer takes its cost from its source; a return enters unknown [P].
+            models.CheckConstraint(
+                condition=(
+                    models.Q(origin="TRANSFER")
+                    & models.Q(source_layer__isnull=False)
+                    & models.Q(unit_cost__isnull=True)
+                )
+                | (
+                    models.Q(origin__in=("RETURN", "UNRECORDED"))
+                    & models.Q(source_layer__isnull=True)
+                    & models.Q(unit_cost__isnull=True)
+                )
+                | (
+                    models.Q(origin__in=("RECEIPT", "OPENING_BALANCE"))
+                    & models.Q(source_layer__isnull=True)
+                ),
+                name="cost_layer_shape",
+            ),
+        ]
+
+    def __str__(self):
+        return f"CostLayer {self.origin} {self.quantity} ({self.pk})"
+
+
+class CostCorrection(models.Model):
+    """A corrected cost for an origin layer: an audited correction with a reason (CST-3, LCR-1).
+
+    The layer keeps the cost it was entered with; its current cost is its latest correction.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    layer = models.ForeignKey(CostLayer, on_delete=models.PROTECT, related_name="corrections")
+    sequence = models.PositiveIntegerField()
+    entered_unit_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    unit_cost = models.DecimalField(max_digits=24, decimal_places=BASE_COST_PLACES, null=True)
+    reason = models.TextField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "cost_correction"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="cost_correction_org_id"),
+            models.UniqueConstraint(fields=["layer", "sequence"], name="cost_correction_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="cost_correction_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(entered_unit_cost__isnull=True) & models.Q(unit_cost__isnull=True)
+                )
+                | (models.Q(entered_unit_cost__gte=0) & models.Q(unit_cost__gte=0)),
+                name="cost_correction_cost",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="cost_correction_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"CostCorrection #{self.sequence} ({self.pk})"

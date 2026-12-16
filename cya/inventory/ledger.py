@@ -45,7 +45,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import catalog, units
+from cya.inventory import catalog, costs, units
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -80,8 +80,11 @@ LINE_FIELDS = frozenset(
         "unit_conversion_id",
         "lot",
         "expiry",
+        "unit_cost",
     }
 )
+# CST-1: a cost is entered on the lines of a receipt or opening balance.
+COSTED = frozenset({"RECEIPT", "OPENING_BALANCE"})
 MAX_LINES = 200
 MAX_DESTINATION_TEXT = 200
 MAX_REASON = 2000
@@ -158,6 +161,9 @@ def _line(value, transaction_type):
     if item_id is None or location_id is None:
         raise CommandRefused("INVALID_LINE")
     destination_id = _id(value.get("destination_location_id"), "LOCATION_NOT_FOUND")
+    cost = costs.parse_cost(value.get("unit_cost"))
+    if cost is not None and transaction_type not in COSTED:
+        raise CommandRefused("COST_NOT_ALLOWED")
     if transfer and destination_id == location_id:
         raise CommandRefused("TRANSFER_SAME_LOCATION")
     return {
@@ -169,6 +175,7 @@ def _line(value, transaction_type):
         "unit_conversion_id": _id(value.get("unit_conversion_id"), "UNIT_NOT_AVAILABLE"),
         "lot": _text(value.get("lot"), limit=MAX_LOT, reason="INVALID_LOT"),
         "expiry": _expiry(value.get("expiry")),
+        "unit_cost": cost,
     }
 
 
@@ -222,6 +229,12 @@ def _require(actor, organization_id, transaction_type, lines, backdated):
         if not _decide(actor, organization_id, permission, location_id):
             raise CommandDenied(actor)
         if backdated and not _decide(actor, organization_id, "backdate_beyond_window", location_id):
+            raise CommandDenied(actor)
+    # CST-3: entering a cost needs financial manage at the line's location.
+    for location_id in sorted(
+        {line["location_id"] for line in lines if line["unit_cost"] is not None}
+    ):
+        if not _decide(actor, organization_id, "financial_manage", location_id):
             raise CommandDenied(actor)
 
 
@@ -340,6 +353,7 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
         ends = [(line["location_id"], base if transaction_type in INTO else -base, destination)]
         if transaction_type == "TRANSFER":
             ends.append((destination, base, line["location_id"]))
+        first = len(movements)
         for location_id, delta, counterpart in ends:
             movements.append(
                 {
@@ -351,6 +365,9 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
                     "expiry": line["expiry"],
                     "delta": delta,
                     "entered": entered,
+                    "unit_cost": line["unit_cost"],
+                    # The incoming end of a transfer takes its cost layers from the outgoing end.
+                    "source": movements[first] if location_id == destination else None,
                 }
             )
     return movements
@@ -438,7 +455,8 @@ def post_transaction(
 
     Each line names ``item_id``, an optional ``variant_id``, ``location_id``, a whole
     ``quantity`` in the base unit or an active packaging unit (``unit_conversion_id``), and
-    ``lot`` and ``expiry`` as the item's policies allow. A transfer line also names
+    ``lot`` and ``expiry`` as the item's policies allow, and on a receipt or opening balance an
+    optional ``unit_cost`` per entered unit (CST-1; it needs financial manage, CST-3). A transfer line also names
     ``destination_location_id``. A withdrawal names a MOV-4 ``destination``; *OTHER* needs
     ``destination_text``. ``effective_at`` (aware) backdates the posting and needs ``reason``.
     """
@@ -476,7 +494,7 @@ def post_transaction(
                     _never_negative(movement, instant)
             # LED-1: the lines first, then the transaction, which seals them and moves the
             # balances (migration 0014).
-            LedgerLine.objects.bulk_create(
+            created = LedgerLine.objects.bulk_create(
                 LedgerLine(
                     organization_id=org_id,
                     ledger_transaction_id=transaction_id,
@@ -511,6 +529,18 @@ def post_transaction(
                 destination_text=text,
                 reason=why,
                 line_count=len(movements),
+            )
+            # CST-2: the incoming lines' cost layers, once the transaction has sealed them.
+            costs.record_layers(
+                transaction_type,
+                [
+                    (
+                        line,
+                        movement["source"]["balance"] if movement["source"] else None,
+                        movement["unit_cost"],
+                    )
+                    for line, movement in zip(created, movements, strict=True)
+                ],
             )
 
         return Plan(
