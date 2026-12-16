@@ -526,13 +526,20 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         """One draft receipt of agency A (#587), for the receipt page route."""
         from django.utils import timezone
 
-        from cya.inventory.models import InventoryReceipt
+        from cya.inventory.models import InventoryReceipt, ReceiptType
 
+        # Agency A's own receipt type (#668); its name must not reach agency B's pages.
+        receipt_type = ReceiptType.objects.create(
+            organization=self.org,
+            name="Synthetic isolation receipt type",
+            name_key="synthetic isolation receipt type",
+            sort_order=10,
+        )
         return InventoryReceipt.objects.create(
             organization=self.org,
             source_type="OTHER",
             source_text="Synthetic isolation donor",
-            receipt_type="DONATION",
+            receipt_type=receipt_type,
             received_on=timezone.now().date(),
             receiver=self.crew,
             created_by=self.crew,
@@ -580,6 +587,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             self.vehicle.display_name,
             self.org.name,
             "Synthetic isolation supplier",  # #582: the agency-A supplier's name
+            "Synthetic isolation receipt type",  # #668: the agency-A receipt type's name
             # #612: the agency-A recipient's name and email.
             "Synthetic isolation recipient",
             "isolation-recipient@example.invalid",

@@ -698,10 +698,12 @@ class ReadableRouteViewAsTests(ScopeCase):
             CatalogItem,
             InventoryDiscrepancy,
             InventoryReceipt,
+            ReceiptType,
             Recipient,
             StorageLocation,
             Supplier,
         )
+        from cya.inventory.receipt_types import ensure_default_receipt_types
 
         catalog_item = CatalogItem.objects.create(
             organization=self.org,
@@ -728,11 +730,13 @@ class ReadableRouteViewAsTests(ScopeCase):
         # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
         # stock at an active location, which a grant at the root covers.
         StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
+        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
+        ensure_default_receipt_types(self.org.pk)
         receipt = InventoryReceipt.objects.create(
             organization=self.org,
             source_type="OTHER",
             source_text="Synthetic view-as donor",
-            receipt_type="DONATION",
+            receipt_type=ReceiptType.objects.get(organization=self.org, seed_key="DONATION"),
             received_on=timezone.now().date(),
             receiver_id=crew_id,
             created_by_id=crew_id,

@@ -15,7 +15,7 @@ from django.test import RequestFactory
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import catalog, receiving, stock, suppliers
+from cya.inventory import catalog, receipt_types, receiving, stock, suppliers
 from cya.inventory.commands import retire_location
 from cya.inventory.models import (
     CatalogItem,
@@ -25,6 +25,7 @@ from cya.inventory.models import (
     InventoryReceiptLine,
     LedgerLine,
     LedgerTransaction,
+    ReceiptType,
     StockBalance,
     Supplier,
 )
@@ -39,6 +40,12 @@ class ReceivingCase(LedgerCase):
     def setUp(self):
         super().setUp()
         self.supplier_id = self.invoke(suppliers.create_supplier, values=ACME).body["supplier_id"]
+        # The agency's seeded receipt types (#668), by seed key.
+        receipt_types.ensure_default_receipt_types(self.org.pk)
+        self.type_ids = {
+            row.seed_key: str(row.pk)
+            for row in ReceiptType.objects.filter(organization=self.org).exclude(seed_key=None)
+        }
 
     def today(self):
         return stock.agency_today(self.org)
@@ -47,7 +54,7 @@ class ReceivingCase(LedgerCase):
         return {
             "source_type": "SUPPLIER",
             "supplier_id": self.supplier_id,
-            "receipt_type": "PURCHASE",
+            "receipt_type": self.type_ids["PURCHASE"],
             "received_on": self.today().isoformat(),
             "reference": "PO-1",
             **overrides,
@@ -319,7 +326,7 @@ class ReceivingValidationTests(ReceivingCase):
             source_type="OTHER",
             supplier_id=None,
             source_text="Synthetic county donation",
-            receipt_type="DONATION",
+            receipt_type=self.type_ids["DONATION"],
         )
         self.assertEqual(self.row(donated).source_text, "Synthetic county donation")
 
@@ -805,7 +812,7 @@ class ReceivingDatabaseTests(ReceivingCase):
                 status="DISCARDED",
                 source_type="OTHER",
                 source_text="Synthetic",
-                receipt_type="OTHER",
+                receipt_type_id=self.type_ids["OTHER"],
                 received_on=self.today(),
                 receiver=self.admin,
                 created_by=self.admin,

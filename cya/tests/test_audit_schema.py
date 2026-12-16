@@ -119,6 +119,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "inventory_discrepancy_event",
                     "scan_label",
                     "inventory_receipt_event",
+                    "receipt_type_event",
                 },
             )
 
