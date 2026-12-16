@@ -379,6 +379,13 @@ class PermissionAndIsolationTests(AllocationCase):
             )
         self.assertEqual(raised.exception.reason_code, "TRANSFER_SAME_LOCATION")
 
+    def test_source_access_is_checked_before_item_identity(self):
+        for item_id in (self.item_id, "00000000-0000-0000-0000-000000000000"):
+            with self.subTest(item_id=item_id):
+                with self.assertRaises(CommandRefused) as raised:
+                    self.suggest(1, actor=self.supervisor, item_id=item_id)
+                self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_FOUND")
+
     def test_cross_tenant_item_location_and_balance_are_not_found(self):
         other = Organization.objects.create(name="Other synthetic agency", station_zone="UTC")
         foreign_item = CatalogItem.objects.create(

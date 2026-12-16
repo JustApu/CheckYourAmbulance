@@ -200,8 +200,7 @@ def _prepare(
     if operation not in OPERATION_PERMISSIONS:
         raise CommandRefused("INVALID_OPERATION")
     permission = OPERATION_PERMISSIONS[operation]
-    quantity = _quantity(quantity)
-    item, variant = _target(user, item_id, variant_id, operation)
+    # Access first: an inaccessible source must not become an item/variant existence oracle.
     source = _location(user, location_id, permission, require_view=True)
     destination = None
     if operation == "TRANSFER":
@@ -214,6 +213,8 @@ def _prepare(
             raise CommandDenied(Actor(user=user))
     elif destination_location_id is not None:
         raise CommandRefused("INVALID_DESTINATION")
+    quantity = _quantity(quantity)
+    item, variant = _target(user, item_id, variant_id, operation)
     instant = ledger._effective_at(effective_at)
     today = stock.agency_today(user.organization, instant)
     return _Context(
