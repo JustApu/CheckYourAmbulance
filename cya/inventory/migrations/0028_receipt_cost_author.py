@@ -15,7 +15,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
-        ("cya_inventory", "0025_receipt_type_rules"),
+        ("cya_inventory", "0027_receipt_type_rules"),
     ]
 
     operations = [

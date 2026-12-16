@@ -25,7 +25,7 @@ from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _receipts = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
-_types = importlib.import_module("cya.inventory.migrations.0025_receipt_type_rules")
+_types = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 _rewrite = _types._rewrite
@@ -169,7 +169,7 @@ def refuse_reverse_with_cost_authorship(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0026_receipt_cost_author")]
+    dependencies = [("cya_inventory", "0028_receipt_cost_author")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=TRIGGER_SQL, reverse_sql=TRIGGER_REVERSE_SQL),
