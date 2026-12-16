@@ -74,6 +74,45 @@ EVENT_ATTRIBUTION = " OR\n".join(
     for event, command in EVENT_COMMANDS
 )
 
+
+def _json(source, path):
+    return f"json_extract({source},'{path}')"
+
+
+def _text(source, path, value):
+    j = _json(source, path)
+    return f"IFNULL(json_type({j})='STRING' AND BINARY json_unquote({j}) = BINARY {value}, FALSE)"
+
+
+def _maybe_text(source, path, value):
+    j = _json(source, path)
+    return (
+        f"IFNULL(IF({value} IS NULL, json_type({j})='NULL', json_type({j})='STRING'"
+        f" AND BINARY json_unquote({j}) = BINARY {value}), FALSE)"
+    )
+
+
+# The event's snapshot is exactly the asset's identity and descriptive fields as the command left
+# them (``cya.inventory.property.snapshot``): these ten keys and no others, never the cost.
+SNAPSHOT = [
+    "IFNULL(json_length(NEW.snapshot) = 10, FALSE)",
+    _text("NEW.snapshot", "$.asset_tag", "a.asset_tag"),
+    _text("NEW.snapshot", "$.item_id", "a.item_id"),
+    _maybe_text("NEW.snapshot", "$.variant_id", "a.variant_id"),
+    _text("NEW.snapshot", "$.serial_number", "a.serial_number"),
+    _text("NEW.snapshot", "$.make", "a.make"),
+    _text("NEW.snapshot", "$.model_name", "a.model_name"),
+    _maybe_text("NEW.snapshot", "$.barcode", "a.barcode"),
+    _maybe_text("NEW.snapshot", "$.acquired_on", "DATE_FORMAT(a.acquired_on,'%Y-%m-%d')"),
+    _text("NEW.snapshot", "$.condition", "a.`condition`"),
+    "IFNULL(json_type(json_extract(NEW.snapshot,'$.revision'))='INTEGER'"
+    " AND json_extract(NEW.snapshot,'$.revision') = a.revision, FALSE)",
+]
+
+SNAPSHOT_MATCH = "\n AND ".join(SNAPSHOT)
+# The command that wrote the event was a command on this asset (its receipt names it).
+RECEIPT_TARGET = _text("r.response_body", "$.asset_id", "NEW.asset_id")
+
 SQL = [
     *(
         f"ALTER TABLE `{table}` ADD CONSTRAINT `cya_{short}_uuid` CHECK "
@@ -182,13 +221,15 @@ END""",
         "CREATE TRIGGER `cya_property_asset_bd` BEFORE DELETE ON `property_asset` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'assets are never deleted'"
     ),
-    # Each event comes from its command, is the asset's next, and repeats the asset as the
-    # command left it; a cost correction, and issuing permanently or undoing it, has a reason.
+    # Each event comes from its command, for this asset, is the asset's next, and repeats the
+    # asset as the command left it; a cost correction, and issuing permanently or undoing it,
+    # has a reason.
     rf"""CREATE TRIGGER `cya_property_asset_evt_bi` BEFORE INSERT ON `property_asset_event`
 FOR EACH ROW BEGIN
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
  AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
- AND r.recorded_at=NEW.recorded_at AND (
+ AND r.recorded_at=NEW.recorded_at
+ AND {RECEIPT_TARGET} AND (
 {EVENT_ATTRIBUTION}))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset event receipt attribution mismatch';
 END IF;
@@ -200,7 +241,7 @@ IF NOT EXISTS (SELECT 1 FROM property_asset a WHERE a.id=NEW.asset_id
  AND a.home_location_id=NEW.home_location_id AND a.location_id <=> NEW.location_id
  AND a.custodian_id <=> NEW.custodian_id AND a.responsible_id <=> NEW.responsible_id
  AND a.parent_id <=> NEW.parent_id AND a.acquisition_cost <=> NEW.acquisition_cost
- AND JSON_EXTRACT(NEW.snapshot, '$.revision') = a.revision)
+ AND {SNAPSHOT_MATCH})
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset event does not match the asset'; END IF;
 IF NEW.reason NOT REGEXP '[^[:space:]]' AND (NEW.event_type='COST_CORRECTED'
  OR (NEW.event_type='STATUS_CHANGED' AND (NEW.status='PERMANENTLY_ISSUED'

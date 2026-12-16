@@ -1293,6 +1293,8 @@ class PropertyAssetEvent(models.Model):
             models.UniqueConstraint(
                 fields=["asset", "sequence"], name="property_asset_evt_sequence"
             ),
+            # One command writes one event (PROP-2).
+            models.UniqueConstraint(fields=["command"], name="property_asset_evt_command"),
             models.CheckConstraint(
                 condition=models.Q(sequence__gte=1), name="property_asset_evt_seq_min"
             ),

@@ -426,6 +426,52 @@ class PropertyCommandTests(PropertyCase):
                 home_location_id=foreign_home.pk, revision=F("revision") + 1
             )
 
+    def test_the_database_binds_each_event_to_its_command_and_asset(self):
+        a = self.add(values={"barcode": "ASSET-BC-3", "acquired_on": "2026-01-02"})
+        b = self.add(values={"asset_tag": "B-1"})
+        self.change(assets.update_asset, a, values={**ASSET, "serial_number": "SN-2"})
+        updated = PropertyAssetEvent.objects.get(asset_id=a, sequence=2)
+        b_created = PropertyAssetEvent.objects.get(asset_id=b, sequence=1)
+
+        def forge(template, **changes):
+            fields = {
+                field.attname: getattr(template, field.attname)
+                for field in PropertyAssetEvent._meta.concrete_fields
+                if field.attname != "id"
+            }
+            PropertyAssetEvent.objects.create(**{**fields, **changes})
+
+        # The snapshot is exactly the asset as the command left it: no forged, extra or missing
+        # field (a cost included).
+        for snapshot in (
+            {**updated.snapshot, "asset_tag": "FORGED"},
+            {**updated.snapshot, "serial_number": "SN-100"},
+            {**updated.snapshot, "barcode": None},
+            {**updated.snapshot, "acquired_on": "2026-01-03"},
+            {**updated.snapshot, "item_id": str(uuid4())},
+            {**updated.snapshot, "revision": "2"},
+            {**updated.snapshot, "acquisition_cost": "1"},
+            {k: v for k, v in updated.snapshot.items() if k != "condition"},
+        ):
+            with self.subTest(snapshot=snapshot):
+                with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
+                    forge(updated, sequence=3, snapshot=snapshot)
+        # A command on one asset cannot write another asset's history.
+        with self.assertRaisesRegex(DatabaseError, "attribution mismatch"):
+            forge(
+                b_created,
+                event_type="UPDATED",
+                sequence=2,
+                command_id=updated.command_id,
+                actor_user_id=updated.actor_user_id,
+                recorded_at=updated.recorded_at,
+            )
+        # One command writes one event.
+        with self.assertRaises(DatabaseError):
+            forge(updated, sequence=3)
+        self.assertEqual(self.events(a), ["CREATED", "UPDATED"])
+        self.assertEqual(self.events(b), ["CREATED"])
+
     def test_history_is_append_only_and_assets_are_never_deleted(self):
         asset_id = self.add()
         event = PropertyAssetEvent.objects.get(asset_id=asset_id)

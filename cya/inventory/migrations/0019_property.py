@@ -331,6 +331,12 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="propertyassetevent",
+            constraint=models.UniqueConstraint(
+                fields=("command",), name="property_asset_evt_command"
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="propertyassetevent",
             constraint=models.CheckConstraint(
                 condition=models.Q(("sequence__gte", 1)), name="property_asset_evt_seq_min"
             ),

@@ -645,7 +645,7 @@ references a command receipt with an authorized `command_type`:
 | `catalog_supplier_quote` | `cya_supplier_quote_bi` | `'CATALOG_QUOTE_ADD'` (issue #586) |
 | `scan_label` | `cya_scan_label_bi` | `'SCAN_LABEL_ISSUE'` |
 | `recipient_event` | `cya_recipient_evt_bi` | `'RECIPIENT_CREATE'`, `'RECIPIENT_UPDATE'`, `'RECIPIENT_SET_ACTIVE'`, `'RECIPIENT_LINK_USER'`, each matched to its event type |
-| `property_asset_event` | `cya_property_asset_evt_bi` | `'PROPERTY_ASSET_CREATE'`, `'PROPERTY_ASSET_UPDATE'`, `'PROPERTY_ASSET_MOVE'`, `'PROPERTY_ASSET_CUSTODY'`, `'PROPERTY_ASSET_RESPONSIBILITY'`, `'PROPERTY_ASSET_REHOME'`, `'PROPERTY_ASSET_ATTACH'`, `'PROPERTY_ASSET_STATUS'`, `'PROPERTY_ASSET_COST_CORRECT'`, each matched to its event type (issue #611) |
+| `property_asset_event` | `cya_property_asset_evt_bi` | `'PROPERTY_ASSET_CREATE'`, `'PROPERTY_ASSET_UPDATE'`, `'PROPERTY_ASSET_MOVE'`, `'PROPERTY_ASSET_CUSTODY'`, `'PROPERTY_ASSET_RESPONSIBILITY'`, `'PROPERTY_ASSET_REHOME'`, `'PROPERTY_ASSET_ATTACH'`, `'PROPERTY_ASSET_STATUS'`, `'PROPERTY_ASSET_COST_CORRECT'`, each matched to its event type, whose receipt names the event's asset; one event per command (issue #611) |
 | `checklist_publication` | `cya_checklist_publication_bi` | `'CHECKLIST_PUBLISH'`, `'OVERRIDE_PUBLISH'`, `'CHECKLIST_CUTOVER'` (the 5.0.0 migration publishes migrated vehicle checklist versions) |
 | `stocking_deviation` | `cya_stocking_deviation_bi` | `'STOCKING_DEVIATION_RECORD'` |
 | `status_request` | `cya_status_request_bi` | `'STATUS_REQUEST'`, `'STATUS_REQUEST_DECIDE'` |
