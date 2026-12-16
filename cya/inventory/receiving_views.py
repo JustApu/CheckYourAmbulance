@@ -5,7 +5,10 @@ location where they may view stock. A receipt the user may not see is not found 
 change goes through cya.inventory.receiving, which checks the grants again. Costs appear only
 where the user has *financial view* at the line's location, and are entered only where they also
 have *financial manage* (CST-3); others see no cost and no sign of one (IAZ-2), and the forms send
-no cost field for them. A refused post says only that the user can't post the receipt. Receivers
+no cost field for them. With financial view, a known cost also shows who entered it and whether
+the line changed since (MOV-1, issue #667). A user with manage stock but without financial manage
+may post a draft whose known costs finance entered (option B), from a page that shows no cost. A
+refused post says only that the user can't post the receipt. Receivers
 never add suppliers here: only catalog managers do (CAT-8, owner decision 2026-12-16). The receipt
 type select offers the agency's active types, plus a draft's own type when it was deactivated
 since (MOV-1, issue #668). A refused list or new-receipt page is audited (section 3.4); reading
@@ -320,6 +323,15 @@ def _cost_text(value):
     return "Unknown" if value is None else str(value)
 
 
+def _cost_note(unit_cost, author, stale):
+    """Who entered a known cost, and whether it went stale (MOV-1, issue #667); shown only with
+    financial view at the line's location (CST-3), so it is no sign of a cost to anyone else."""
+    if unit_cost is None:
+        return ""
+    note = f"Entered by {author}" if author else "Entered before cost authors were recorded"
+    return note + ("; the line changed since" if stale else "")
+
+
 def _saved_rows(lines, access):
     """A draft's lines as editor rows (CST-3).
 
@@ -344,6 +356,15 @@ def _saved_rows(lines, access):
                 "cost_shown": "1" if editable else "",
                 "cost_was": "1" if editable and line.unit_cost is not None else "",
                 "cost_text": _cost_text(line.unit_cost) if viewable and not editable else "",
+                "cost_note": (
+                    _cost_note(
+                        line.unit_cost,
+                        line.cost_author.display_name if line.cost_author_id else "",
+                        line.cost_stale,
+                    )
+                    if viewable
+                    else ""
+                ),
             }
         )
     return rows
@@ -464,7 +485,7 @@ def _visible(user, access, receipt_id):
         raise Http404
     lines = list(
         InventoryReceiptLine.objects.filter(receipt=row)
-        .select_related("item", "variant", "unit_conversion", "location")
+        .select_related("item", "variant", "unit_conversion", "location", "cost_author")
         .order_by("line_number")
     )
     if not receiving.may_view(access, row.status, {str(line.location_id) for line in lines}):
@@ -480,6 +501,15 @@ def _shown_lines(access, row, lines):
         shown = [line for line in lines if access.may("view_stock", line.location_id)]
     for line in shown:
         line.cost_visible = access.may("financial_view", line.location_id)
+        line.cost_note = (
+            _cost_note(
+                line.unit_cost,
+                line.cost_author.display_name if line.cost_author_id else "",
+                line.cost_stale,
+            )
+            if line.cost_visible
+            else ""
+        )
     return shown
 
 
@@ -530,6 +560,9 @@ def _history(access, row):
                 ids["variant"].add(line["variant_id"])
             if line["unit_conversion_id"]:
                 ids["unit"].add(line["unit_conversion_id"])
+            # Events written before issue #667 have no cost author.
+            if line.get("cost_author"):
+                ids["user"].add(line["cost_author"])
 
     def names(model, key, label):
         rows = model.objects.filter(organization_id=org_id, pk__in=ids[key])
@@ -574,6 +607,16 @@ def _history(access, row):
                     "expiry": line["expiry"] or "",
                     "cost_visible": cost_visible,
                     "cost": _cost_text(line.get("unit_cost")) if cost_visible else "",
+                    # MOV-1, CST-3: who entered the cost, only with financial view there.
+                    "cost_note": (
+                        _cost_note(
+                            line.get("unit_cost"),
+                            people.get(line.get("cost_author") or "", ""),
+                            line.get("cost_stale", False),
+                        )
+                        if cost_visible
+                        else ""
+                    ),
                 }
             )
         shown.append(
@@ -660,8 +703,9 @@ def receipt_detail(request, receipt_id):
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
                 if refused == 403 and action == "post":
-                    # Option A (owner, 2026-12-16): a costed draft needs financial manage to
-                    # post. The refusal names no reason, so it reveals nothing about costs.
+                    # Options A and B (owner, 2026-12-16): a known cost that finance did not
+                    # author, or that went stale, needs financial manage to post. The refusal
+                    # names no reason, so it reveals nothing about costs.
                     error = POST_DENIED
                 elif refused == 403:
                     return render(
