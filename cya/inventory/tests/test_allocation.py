@@ -613,7 +613,7 @@ class HistoryAndConcurrencyTests(AllocationCase):
         transaction_id = self.move(selection)
         line = LedgerLine.objects.get(ledger_transaction_id=transaction_id)
         self.assertEqual((line.lot, line.expiry.isoformat(), line.base_quantity), ("L1", LATER, -7))
-        self.assertEqual(line.actor_user_id, self.admin.pk)
+        self.assertEqual(line.ledger_transaction.actor_user_id, self.admin.pk)
         held = costs.held(self.group())
         self.assertEqual([(entry.quantity, entry.layer.unit_cost) for entry in held], [(3, 2)])
         self.assertEqual(LedgerTransaction.objects.get(pk=first).lines.get().base_quantity, 5)
