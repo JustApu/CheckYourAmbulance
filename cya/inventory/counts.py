@@ -120,6 +120,41 @@ def location_has_open_count(organization_id, location_id):
     ).exists()
 
 
+def move_changes_open_scope(organization_id, old_ancestors, new_ancestors):
+    """STO-2, CNT-1: whether moving a location changes an open session's scope.
+
+    A move of location L from under its old ancestors to under its new ones (each the parent and
+    that parent's ancestors) changes the subtree of exactly the locations in one chain and not the
+    other. A session scoped at L or beneath it keeps the same subtree, and one scoped at a common
+    ancestor keeps L. So the move is refused only when an open session's scope location is in the
+    symmetric difference of the two chains. The caller holds the agency lock, as counting does.
+    """
+    changed = {str(pk) for pk in old_ancestors} ^ {str(pk) for pk in new_ancestors}
+    if not changed:
+        return False
+    return InventoryCount.objects.filter(
+        organization_id=organization_id,
+        kind="SESSION",
+        status="OPEN",
+        location_id__in=changed,
+    ).exists()
+
+
+def category_has_open_count(organization_id, categories):
+    """CNT-1: whether an open session is scoped to one of ``categories`` (compared byte for byte,
+    as the scope stores them). An item's category may not move into or out of such a scope."""
+    categories = [category for category in categories if category]
+    if not categories:
+        return False
+    rows = InventoryCount.objects.filter(
+        organization_id=organization_id,
+        kind="SESSION",
+        status="OPEN",
+        category__in=categories,
+    ).values_list("category", flat=True)
+    return any(category in categories for category in rows)
+
+
 # Values ---------------------------------------------------------------------------------------
 
 
@@ -519,6 +554,9 @@ def open_count(*, scope, **context):
 
     def build(actor):
         values = _scope(scope)
+        # The agency lock serializes opening with location moves and category changes, which
+        # refuse to alter an open session's scope (STO-2, CNT-1).
+        Organization.objects.select_for_update().get(pk=org_id)
         access = Access(actor.user)
         if not access.known(values["location_id"]):
             raise CommandRefused("LOCATION_NOT_FOUND")

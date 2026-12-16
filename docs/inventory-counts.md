@@ -23,6 +23,12 @@ What #598 does **not** do: expected quantities, differences and their review (CN
 
 A count has a required **scope location**, which covers that location and every location beneath it (STO-1). A session may narrow the scope to one catalog **category** (the item's category text, compared byte for byte) or to one **item** or one **variant**, never both. The scope, title and note are fixed when the session opens.
 
+**The scope stays as opened.** Recording checks each line, worklist or `UNEXPECTED` alike, against the scope using the current location tree and the item's current category. So that the current data always equals the data at opening, the changes that would alter an open session's membership are refused while it is open:
+- **Moving a location** (`move_location`) is refused with `LOCATION_HAS_OPEN_COUNT` when an open session's scope location is an ancestor of the moved location before the move and not after it, or after and not before (the symmetric difference of the two ancestor chains). This is the narrowest rule: a session scoped at the moved location or beneath it keeps the same subtree, and one scoped at a common ancestor keeps the location. So a move within a session's subtree is allowed unless it enters or leaves a nested open session's scope.
+- **Changing an item's category** (`CATALOG_ITEM_UPDATE`) is refused with `ITEM_IN_OPEN_COUNT` when an open session is scoped to the item's old or new category (compared byte for byte).
+
+Both commands take the agency lock, as opening and recording do, so these checks serialize with them. The database enforces the same rules (`cya_storage_location_count_bu`, `cya_catalog_item_count_bu`). Once the session is finished or cancelled, the change is allowed again.
+
 Countable stock is stock of an `INVENTORY` item that is not individually tracked property (property is audited, PROP-11), at an active location that is not the in-transit place.
 
 ## The worklist (blind)
@@ -74,7 +80,7 @@ The Inventory page links to Counts for users with *view stock* or *manage stock*
 
 ## Locations (STO-2)
 
-A location is not retired while open count work covers it: an open session scoped to it, or whose worklist lists stock there (`LOCATION_HAS_OPEN_COUNT`).
+A location is not retired while open count work covers it: an open session scoped to it, or whose worklist lists stock there (`LOCATION_HAS_OPEN_COUNT`). Nor is it moved into or out of an open session's scope (see [Scope](#scope)).
 
 ## Database rules (`0034_count_rules`)
 
@@ -83,5 +89,7 @@ A location is not retired while open count work covers it: an open session scope
 - `inventory_count_group` rows are inserted only by the open command of their open session, numbered from 1, inside the scope, matching their stock group; update and delete are refused.
 - `inventory_count_line` rows are inserted only by `INVENTORY_COUNT_RECORD` of an open session, or as the one line of a spot count by `INVENTORY_SPOT_COUNT`, attributed to the command's actor and instant, numbered next, of countable stock in scope. A worklist line has its group's identity; a line without a group is `UNEXPECTED` and names no worklist group of that identity; a correction replaces an earlier line of the same count. Update and delete are refused.
 - `inventory_count_event` rows are bound to their command (type, actor, instant and count), numbered from 1 (`OPENED`, or `FINISHED` for a spot count), and their snapshot must equal the live header, the worklist (on `OPENED`) and the lines that command recorded. Update and delete are refused.
+- `storage_location` changes its parent only when no open session's scope location is in the symmetric difference of the old and new ancestor chains (`cya_storage_location_count_bu`).
+- `catalog_item` changes its category only when no open session is scoped to the old or new category (`cya_catalog_item_count_bu`).
 - The audit target CHECK and guard admit `INVENTORY_COUNT` for an existing count.
 - Reversing the migration is refused once any count, worklist row, line, event, count audit event or count command receipt exists.

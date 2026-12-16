@@ -456,6 +456,14 @@ def update_item(*, item_id, revision, values, **context):
                 or row.variants.filter(expiry_policy__isnull=False).exists()
             ):
                 raise CommandRefused("VARIANT_OVERRIDES_NEED_INVENTORY_KIND")
+            # CNT-1: an open count session scoped to a category keeps the items it had when it
+            # opened, so no item's category moves into or out of it (#598). Under the agency lock,
+            # which opening and recording a count also take.
+            if "category" in changed:
+                from cya.inventory.counts import category_has_open_count
+
+                if category_has_open_count(org_id, (row.category, cleaned["category"])):
+                    raise CommandRefused("ITEM_IN_OPEN_COUNT")
             if "internal_id" in changed and _internal_id_taken(
                 org_id, cleaned["internal_id"], item_id=row.pk
             ):

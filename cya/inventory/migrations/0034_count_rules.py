@@ -513,6 +513,54 @@ END""",
     *_append_only("inventory_count_line", "cya_inv_count_line"),
     COUNT_EVENT_TRIGGER,
     *_append_only("inventory_count_event", "cya_inv_count_evt"),
+    # STO-2, CNT-1: an open session's scope is fixed. A location's parent changes only when no
+    # open session's scope location is an ancestor of it before the move and not after, or after
+    # and not before (the symmetric difference of the two ancestor chains): a session scoped at
+    # the location, beneath it or at a common ancestor keeps the same subtree.
+    r"""CREATE TRIGGER `cya_storage_location_count_bu` BEFORE UPDATE ON `storage_location`
+FOR EACH ROW BEGIN
+DECLARE a CHAR(36);
+DECLARE b CHAR(36);
+DECLARE found INT DEFAULT 0;
+DECLARE pass INT DEFAULT 0;
+DECLARE d1 INT DEFAULT 0;
+DECLARE d2 INT DEFAULT 0;
+IF NOT (OLD.parent_id <=> NEW.parent_id) AND EXISTS (SELECT 1 FROM inventory_count c
+ WHERE c.organization_id=NEW.organization_id AND c.kind='SESSION' AND c.status='OPEN') THEN
+ WHILE pass < 2 DO
+  SET a = IF(pass = 0, OLD.parent_id, NEW.parent_id);
+  SET d1 = 0;
+  WHILE a IS NOT NULL AND d1 < 1000 DO
+   IF EXISTS (SELECT 1 FROM inventory_count c WHERE c.organization_id=NEW.organization_id
+    AND c.kind='SESSION' AND c.status='OPEN' AND c.location_id=a) THEN
+    SET b = IF(pass = 0, NEW.parent_id, OLD.parent_id);
+    SET found = 0;
+    SET d2 = 0;
+    WHILE b IS NOT NULL AND found = 0 AND d2 < 1000 DO
+     IF b = a THEN SET found = 1; END IF;
+     SET b = (SELECT l.parent_id FROM storage_location l WHERE l.id=b);
+     SET d2 = d2 + 1;
+    END WHILE;
+    IF found = 0 THEN
+     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a move would change an open count scope';
+    END IF;
+   END IF;
+   SET a = (SELECT l.parent_id FROM storage_location l WHERE l.id=a);
+   SET d1 = d1 + 1;
+  END WHILE;
+  SET pass = pass + 1;
+ END WHILE;
+END IF;
+END""",
+    # CNT-1: an item's category does not move into or out of an open session's category scope.
+    r"""CREATE TRIGGER `cya_catalog_item_count_bu` BEFORE UPDATE ON `catalog_item`
+FOR EACH ROW BEGIN
+IF NOT (BINARY OLD.category <=> BINARY NEW.category) AND EXISTS (SELECT 1 FROM inventory_count c
+ WHERE c.organization_id=NEW.organization_id AND c.kind='SESSION' AND c.status='OPEN'
+ AND c.category <> '' AND (c.category=BINARY OLD.category OR c.category=BINARY NEW.category))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an open count scopes this category';
+END IF;
+END""",
 ]
 
 AUDIT_SQL = [

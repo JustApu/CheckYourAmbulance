@@ -273,6 +273,21 @@ def move_location(*, location_id, parent_id=None, **context):
                 .exists()
             ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
+            # STO-2, CNT-1: an open count session's scope is fixed, so no move may bring a
+            # location into or out of its subtree (#598). ``seen`` holds the new ancestors.
+            from cya.inventory.counts import move_changes_open_scope
+
+            old_ancestors, cursor_id, depth = set(), row.parent_id, 0
+            while cursor_id is not None and depth < 1000:
+                old_ancestors.add(cursor_id)
+                cursor_id = (
+                    StorageLocation.objects.filter(organization_id=org_id, pk=cursor_id)
+                    .values_list("parent_id", flat=True)
+                    .first()
+                )
+                depth += 1
+            if move_changes_open_scope(org_id, old_ancestors, seen):
+                raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row.parent = parent
             row.save(update_fields=["parent"])
             _write_event(receipt, current, row, "MOVE")

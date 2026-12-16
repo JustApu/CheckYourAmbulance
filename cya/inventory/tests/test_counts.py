@@ -16,8 +16,8 @@ from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import counts
-from cya.inventory.commands import create_location, retire_location
+from cya.inventory import catalog, counts
+from cya.inventory.commands import create_location, move_location, retire_location
 from cya.inventory.count_views import count_detail, count_list, count_new, spot_new
 from cya.inventory.models import (
     CatalogItem,
@@ -29,10 +29,13 @@ from cya.inventory.models import (
     StockBalance,
 )
 from cya.inventory.tests.test_allocation import AllocationCase
+from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.routing.modules import INVENTORY, test_agency_modules
 
-BLIND = 4817293  # a quantity on hand no count page may show
+# A quantity on hand no count page may show: valid to receive (at most 1,000,000), and six
+# digits, so it is very unlikely to appear inside an id on the page by chance.
+BLIND = 987653
 
 
 class CountCase(AllocationCase):
@@ -194,7 +197,8 @@ class RecordingTests(CountCase):
             [(line.finding, line.counted_quantity, line.group_id) for line in lines],
             [("COUNTED", 4, first.pk), ("NOT_FOUND", 0, second.pk), ("UNEXPECTED", 7, None)],
         )
-        self.assertEqual(lines[0].balance_id, first.pk)
+        # ``first`` is the worklist row; its stock group is the line's balance.
+        self.assertEqual(lines[0].balance_id, first.balance_id)
         self.assertIsNone(lines[2].balance_id)
         self.assertEqual({line.counter_id for line in lines}, {self.admin.pk})
         # UNEXPECTED stock is a line and never joins the worklist.
@@ -508,37 +512,162 @@ class CountDatabaseTests(CountCase):
     def test_events_are_bound_to_their_command_and_the_live_count(self):
         # A finish receipt naming the count, but the count was never finished: the event's
         # header would not match the live row.
-        receipt = append_receipt(
-            organization=self.org,
-            operation_id=new_id(),
-            actor_user=self.admin,
-            command_type="INVENTORY_COUNT_FINISH",
-            request_digest="0" * 64,
-            response_status=200,
-            response_body={"count_id": self.count_id},
-            correlation_id=new_id(),
-        )
-        event = InventoryCountEvent.objects.get(count_id=self.count_id, sequence=2)
-        forged = InventoryCountEvent(
-            id=new_id(),
-            organization=self.org,
-            count_id=self.count_id,
-            command=receipt,
-            actor_user=self.admin,
-            actor_roles_at_time=event.actor_roles_at_time,
-            actor_custom_roles_at_time=event.actor_custom_roles_at_time,
-            sequence=3,
-            event_type="FINISHED",
-            snapshot={**event.snapshot, "lines": []},
-            recorded_at=receipt.recorded_at,
-        )
-        with self.assertRaises(DatabaseError), transaction.atomic():
-            forged.save(force_insert=True)
-        # A recording event under the wrong command type is refused too.
-        forged.event_type = "LINES_RECORDED"
-        with self.assertRaises(DatabaseError), transaction.atomic():
-            forged.save(force_insert=True)
+        with transaction.atomic():
+            receipt = append_receipt(
+                organization=self.org,
+                operation_id=new_id(),
+                actor_user=self.admin,
+                command_type="INVENTORY_COUNT_FINISH",
+                request_digest="0" * 64,
+                response_status=200,
+                response_body={"count_id": self.count_id},
+                correlation_id=new_id(),
+            )
+            event = InventoryCountEvent.objects.get(count_id=self.count_id, sequence=2)
+            forged = InventoryCountEvent(
+                id=new_id(),
+                organization=self.org,
+                count_id=self.count_id,
+                command=receipt,
+                actor_user=self.admin,
+                actor_roles_at_time=event.actor_roles_at_time,
+                actor_custom_roles_at_time=event.actor_custom_roles_at_time,
+                sequence=3,
+                event_type="FINISHED",
+                snapshot={**event.snapshot, "lines": []},
+                recorded_at=receipt.recorded_at,
+            )
+            with self.assertRaises(DatabaseError), transaction.atomic():
+                forged.save(force_insert=True)
+            # A recording event under the wrong command type is refused too.
+            forged.event_type = "LINES_RECORDED"
+            with self.assertRaises(DatabaseError), transaction.atomic():
+                forged.save(force_insert=True)
         self.assertEqual(InventoryCountEvent.objects.filter(count_id=self.count_id).count(), 2)
+
+
+class ScopeFreezeTests(CountCase):
+    """An open session's scope stays as opened: no move or category change alters it (STO-2,
+    CNT-1). With these refusals the scope rules checked when recording see the opening data."""
+
+    def move(self, location_id, parent_id):
+        return self.invoke(move_location, location_id=location_id, parent_id=parent_id)
+
+    def moved(self, location_id, parent_id):
+        return self.refusal(move_location, location_id=location_id, parent_id=parent_id)
+
+    def cancel(self, count_id):
+        self.invoke(counts.cancel_count, count_id=count_id, revision=1, reason="Synthetic")
+
+    def recategorize(self, item_id, category, internal_id, name):
+        row = CatalogItem.objects.get(pk=item_id)
+        values = {**GLOVES, "internal_id": internal_id, "name": name, "category": category}
+        return catalog.update_item, {"item_id": item_id, "revision": row.revision, "values": values}
+
+    def test_moving_a_location_into_or_out_of_an_open_scope_is_refused(self):
+        bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
+            "location_id"
+        ]
+        bay = self.invoke(create_location, name="Synthetic bay", parent_id=self.shelf).body[
+            "location_id"
+        ]
+        count_id = self.open()["count_id"]
+        for location_id, parent_id in (
+            (bin_id, None),  # out of the scope
+            (bin_id, self.cabinet),  # out of the scope, under another root
+            (self.cabinet, self.shelf),  # into the scope
+            (self.cabinet, bay),  # into the scope, deeper
+        ):
+            with self.subTest(location=location_id, parent=parent_id):
+                self.assertEqual(self.moved(location_id, parent_id), "LOCATION_HAS_OPEN_COUNT")
+        # Within the subtree: allowed unless it enters or leaves a nested open scope.
+        self.move(bin_id, bay)
+        nested = self.open(location_id=bay)["count_id"]
+        self.assertEqual(self.moved(bin_id, self.shelf), "LOCATION_HAS_OPEN_COUNT")
+        # Once the outer session is cancelled, the nested scope location may move with its
+        # subtree (its own scope is unchanged), but the bin still may not leave it.
+        self.cancel(count_id)
+        self.move(bay, None)
+        self.assertEqual(self.moved(bin_id, self.shelf), "LOCATION_HAS_OPEN_COUNT")
+        self.cancel(nested)
+        self.move(bay, self.shelf)
+        self.move(self.cabinet, self.shelf)
+        self.move(bin_id, None)
+
+    def test_a_move_is_allowed_again_once_the_session_is_finished(self):
+        self.stock(5)
+        count_id = self.open()["count_id"]
+        self.assertEqual(self.moved(self.cabinet, self.shelf), "LOCATION_HAS_OPEN_COUNT")
+        self.record(count_id, [self.identity(5)])
+        self.finish(count_id)
+        self.move(self.cabinet, self.shelf)
+
+    def test_a_category_change_into_or_out_of_an_open_category_scope_is_refused(self):
+        masks = self.create_item(internal_id="MSK-1", name="Synthetic mask", category="Airway")
+        tubes = self.create_item(internal_id="TUB-1", name="Synthetic tube", category="Other")
+        count_id = self.open(category="Airway")["count_id"]
+        for item_id, category, internal_id, name in (
+            (masks, "Breathing", "MSK-1", "Synthetic mask"),  # out of the scope
+            (tubes, "Airway", "TUB-1", "Synthetic tube"),  # into the scope
+            (self.item_id, "Airway", GLOVES["internal_id"], GLOVES["name"]),
+        ):
+            with self.subTest(item=name, category=category):
+                command, kwargs = self.recategorize(item_id, category, internal_id, name)
+                self.assertEqual(self.refusal(command, **kwargs), "ITEM_IN_OPEN_COUNT")
+        # A change between categories the session does not scope is allowed.
+        command, kwargs = self.recategorize(tubes, "Suction", "TUB-1", "Synthetic tube")
+        self.invoke(command, **kwargs)
+        self.record(count_id, [self.identity(2, lot="SPARE", item_id=masks)])
+        self.finish(count_id)
+        command, kwargs = self.recategorize(masks, "Breathing", "MSK-1", "Synthetic mask")
+        self.invoke(command, **kwargs)
+        self.assertEqual(CatalogItem.objects.get(pk=masks).category, "Breathing")
+
+    def test_worklist_lines_stay_recordable_after_unrelated_changes(self):
+        annex = self.location("Synthetic annex")
+        self.stock(5)
+        count_id = self.open()["count_id"]
+        (group,) = self.worklist(count_id)
+        self.move(self.cabinet, annex)
+        tubes = self.create_item(internal_id="TUB-1", name="Synthetic tube", category="Other")
+        command, kwargs = self.recategorize(tubes, "Suction", "TUB-1", "Synthetic tube")
+        self.invoke(command, **kwargs)
+        command, kwargs = self.recategorize(
+            self.item_id, "PPE", GLOVES["internal_id"], GLOVES["name"]
+        )
+        # The session scopes a location, not a category: the glove may change category.
+        self.invoke(command, **kwargs)
+        self.record(count_id, [{"group_id": str(group.pk), "quantity": 5}])
+        self.assertEqual(self.lines_of(count_id)[0].finding, "COUNTED")
+
+    def test_the_database_refuses_a_scope_change_while_a_session_is_open(self):
+        bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
+            "location_id"
+        ]
+        masks = self.create_item(internal_id="MSK-1", name="Synthetic mask", category="Airway")
+        self.open()
+        self.open(location_id=self.cabinet, category="Airway")
+        moved = "a move would change an open count scope"
+        recategorised = "an open count scopes this category"
+        for sql, params, message in (
+            ("UPDATE storage_location SET parent_id=NULL WHERE id=%s", [bin_id], moved),
+            (
+                "UPDATE storage_location SET parent_id=%s WHERE id=%s",
+                [bin_id, self.cabinet],
+                moved,
+            ),
+            ("UPDATE catalog_item SET category='Breathing' WHERE id=%s", [masks], recategorised),
+            (
+                "UPDATE catalog_item SET category='Airway' WHERE id=%s",
+                [self.item_id],
+                recategorised,
+            ),
+        ):
+            with self.subTest(sql=sql):
+                # The count trigger's own message, so no other rule can satisfy the test.
+                with self.assertRaisesMessage(DatabaseError, message):
+                    with transaction.atomic(), connection.cursor() as cursor:
+                        cursor.execute(sql, params)
 
 
 class CountReverseGuardTests(CountCase):

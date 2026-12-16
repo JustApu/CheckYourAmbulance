@@ -131,6 +131,10 @@ REFUSALS = {
     "BARCODE_NOT_FOUND": "That barcode was not found on this item.",
     "STALE_REVISION": "Someone else changed this record. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
+    "ITEM_IN_OPEN_COUNT": (
+        "An open count session counts this category. Finish or cancel it before changing the "
+        "item's category."
+    ),
     "ITEM_HAS_POSTED_TRANSACTIONS": "The item has posted stock transactions, so that cannot change.",
     "CATALOG_ITEM_NOT_FOUND": "That catalog item was not found.",
     "CATALOG_VARIANT_NOT_FOUND": "That variant was not found on this item.",
