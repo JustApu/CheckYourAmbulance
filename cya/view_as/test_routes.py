@@ -756,6 +756,27 @@ class ReadableRouteViewAsTests(ScopeCase):
             created_at=timezone.now(),
         )
 
+        # A posted return (#593) for the return page; a view_stock grant at the root covers it.
+        from cya.testing.returns import record_return
+
+        returned = record_return(
+            organization=self.org,
+            user=crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="VIEW-AS-RET-1",
+                name="Synthetic view-as returned item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as return shelf"
+            ),
+        )
+
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
         discrepancy = InventoryDiscrepancy.objects.create(
             organization=self.org,
@@ -791,6 +812,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "return_id": str(returned.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

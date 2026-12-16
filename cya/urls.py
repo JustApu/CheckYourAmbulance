@@ -28,6 +28,7 @@ from cya.inventory import property_views as inventory_property_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
@@ -94,6 +95,21 @@ urlpatterns = [
         "inventory/withdrawals/<str:withdrawal_id>/",
         inventory_withdrawal_views.withdrawal_detail,
         name="inventory-withdrawal",
+    ),
+    path(
+        "inventory/returns/",
+        inventory_return_views.return_list,
+        name="inventory-returns",
+    ),
+    path(
+        "inventory/returns/new/",
+        inventory_return_views.return_new,
+        name="inventory-return-new",
+    ),
+    path(
+        "inventory/returns/<str:return_id>/",
+        inventory_return_views.return_detail,
+        name="inventory-return",
     ),
     path(
         "inventory/destinations/",

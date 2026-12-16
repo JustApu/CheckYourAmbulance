@@ -2129,3 +2129,196 @@ class InventoryWithdrawalEvent(models.Model):
 
     def __str__(self):
         return f"InventoryWithdrawalEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Returns (SPEC 10.8 MOV-9, 10.7 CST-2, LOT-1, issue #593). A return brings stock back into a
+# location in one command: it is posted as one RETURN ledger transaction when it is recorded, has
+# no draft (MOV-3, LED-5 list none), and is never changed. It may link to the posted withdrawal
+# the stock came from; the withdrawal is never changed by it (AC-50 item 4).
+MAX_RETURN_SOURCE_TEXT = 200
+MAX_RETURN_NOTES = 2000
+RETURN_EVENT_TYPES = ("POSTED",)
+
+
+class InventoryReturn(models.Model):
+    """One posted return (MOV-9): where the stock came back from, and its transaction.
+
+    ``source`` is one of the MOV-4 kinds, read as where the stock came back from: CUSTOM names
+    ``custom_destination``; AMBULANCE names ``vehicle`` when the agency has vehicle checks,
+    otherwise the ambulance in ``source_text``; OTHER explains itself in ``source_text``.
+    ``withdrawal`` is the posted withdrawal the stock came from, when linked; every line of a
+    linked return then names a line of that withdrawal.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    source = models.CharField(max_length=9)
+    custom_destination = models.ForeignKey(
+        InventoryDestination, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    source_text = models.CharField(max_length=MAX_RETURN_SOURCE_TEXT, default="", blank=True)
+    notes = models.TextField(default="", blank=True)
+    withdrawal = models.ForeignKey(
+        InventoryWithdrawal, null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    posted_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_return"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_return_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(source__in=LEDGER_DESTINATIONS), name="inv_return_source"
+            ),
+            # MOV-4 kinds as sources: the detail each kind uses, and only that detail.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        source="CUSTOM",
+                        custom_destination__isnull=False,
+                        vehicle__isnull=True,
+                        source_text="",
+                    )
+                    | models.Q(
+                        source="AMBULANCE",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=False,
+                        source_text="",
+                    )
+                    | models.Q(
+                        source="AMBULANCE",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        source_text__regex=r"\S",
+                    )
+                    | models.Q(
+                        source="OTHER",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        source_text__regex=r"\S",
+                    )
+                    | models.Q(
+                        source__in=("TRAINING", "STATION", "EVENT", "DONATION"),
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        source_text="",
+                    )
+                ),
+                name="inv_return_source_detail",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "posted_at"], name="inv_return_posted_at"),
+        ]
+
+    def __str__(self):
+        return f"InventoryReturn {self.source} ({self.pk})"
+
+
+class InventoryReturnLine(models.Model):
+    """One line of a return: what came back, into which location and stock group.
+
+    ``quantity`` is in the entered unit (``unit_conversion``; NULL is the base unit) and
+    ``base_quantity`` in base units. ``ledger_line`` is the RETURN ledger line it posted.
+    A line of a linked return names ``withdrawal_line``; with ``withdrawal_pick`` it returns
+    stock that pick removed (same lot and expiry, at most what it removed), and without one it
+    returns stock the line took beyond the record (its overdraw).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    inventory_return = models.ForeignKey(
+        InventoryReturn, on_delete=models.PROTECT, related_name="lines"
+    )
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    base_quantity = models.BigIntegerField()
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    withdrawal_line = models.ForeignKey(
+        InventoryWithdrawalLine, null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+    withdrawal_pick = models.ForeignKey(
+        InventoryWithdrawalPick, null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "inventory_return_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_return_line_org_id"),
+            models.UniqueConstraint(
+                fields=["inventory_return", "line_number"], name="inv_return_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_return_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, base_quantity__gte=1),
+                name="inv_return_line_quantity",
+            ),
+            # A pick is named only with its withdrawal line.
+            models.CheckConstraint(
+                condition=models.Q(withdrawal_pick__isnull=True)
+                | models.Q(withdrawal_line__isnull=False),
+                name="inv_return_line_pick_line",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReturnLine #{self.line_number} ({self.pk})"
+
+
+class InventoryReturnEvent(models.Model):
+    """The immutable record of a return as its posting command wrote it (AUD-1)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    inventory_return = models.ForeignKey(
+        InventoryReturn, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=6)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_return_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_return_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["inventory_return", "sequence"], name="inv_return_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_return_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_return_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=RETURN_EVENT_TYPES),
+                name="inv_return_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReturnEvent {self.event_type} #{self.sequence} ({self.pk})"

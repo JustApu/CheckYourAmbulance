@@ -283,6 +283,9 @@ class AuditIntegrityTests(TestCase):
             "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
             "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
             "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
+            "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
+            "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
+            "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -530,6 +533,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "receipt_type_event",
                         "inventory_withdrawal_event",
                         "inventory_destination_event",
+                        "inventory_return",
+                        "inventory_return_line",
+                        "inventory_return_event",
                     },
                 )
             finally:
@@ -679,6 +685,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "receipt_type_event",
                     "inventory_withdrawal_event",
                     "inventory_destination_event",
+                    "inventory_return",
+                    "inventory_return_line",
+                    "inventory_return_event",
                 },
             )
             cursor.execute(
