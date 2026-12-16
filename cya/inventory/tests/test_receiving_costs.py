@@ -536,6 +536,23 @@ class CostAuthorPageTests(CostAuthorCase):
         self.assertNotIn("7.25", refused.content.decode())
         self.assertEqual(self.row(receipt_id).status, "DRAFT")
 
+    def test_an_author_without_a_display_name_is_named_by_email_never_as_legacy(self):
+        # The provisioned first administrator has an empty display name; a cost it entered is
+        # still attributed to it, in the editor, on the posted receipt and in the history.
+        self.finance.display_name = ""
+        self.finance.save(update_fields=["display_name"])
+        receipt_id, _line = self.priced(unit_cost="7.25")
+        for page in (
+            self.call(receipt_detail, self.finance, receipt_id=receipt_id),
+            self.post_and_show(receipt_id),
+        ):
+            self.assertContains(page, f"Entered by {self.finance.email}")
+            self.assertNotContains(page, "Entered before cost authors were recorded")
+
+    def post_and_show(self, receipt_id):
+        self.post_receipt(receipt_id, actor=self.finance)
+        return self.call(receipt_detail, self.finance, receipt_id=receipt_id)
+
     def test_finance_sees_the_cost_author_and_saving_the_field_enters_the_cost_again(self):
         receipt_id, line = self.priced(unit_cost="7.25")
         self.update(receipt_id, [self.kept(line, self.shelf, 5)], actor=self.supervisor)

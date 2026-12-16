@@ -323,12 +323,22 @@ def _cost_text(value):
     return "Unknown" if value is None else str(value)
 
 
+def _author_label(user):
+    """How a cost author is named: the display name, else the email (an account may have no
+    display name, as the provisioned first administrator does)."""
+    return user.display_name or user.email
+
+
 def _cost_note(unit_cost, author, stale):
     """Who entered a known cost, and whether it went stale (MOV-1, issue #667); shown only with
-    financial view at the line's location (CST-3), so it is no sign of a cost to anyone else."""
+    financial view at the line's location (CST-3), so it is no sign of a cost to anyone else.
+    ``author`` is None only for a cost saved before cost authors were recorded."""
     if unit_cost is None:
         return ""
-    note = f"Entered by {author}" if author else "Entered before cost authors were recorded"
+    if author is None:
+        note = "Entered before cost authors were recorded"
+    else:
+        note = f"Entered by {author or 'a user without a name'}"
     return note + ("; the line changed since" if stale else "")
 
 
@@ -359,7 +369,7 @@ def _saved_rows(lines, access):
                 "cost_note": (
                     _cost_note(
                         line.unit_cost,
-                        line.cost_author.display_name if line.cost_author_id else "",
+                        _author_label(line.cost_author) if line.cost_author_id else None,
                         line.cost_stale,
                     )
                     if viewable
@@ -504,7 +514,7 @@ def _shown_lines(access, row, lines):
         line.cost_note = (
             _cost_note(
                 line.unit_cost,
-                line.cost_author.display_name if line.cost_author_id else "",
+                _author_label(line.cost_author) if line.cost_author_id else None,
                 line.cost_stale,
             )
             if line.cost_visible
@@ -576,7 +586,7 @@ def _history(access, row):
     variants = names(CatalogVariant, "variant", lambda found: found.internal_id)
     units = names(UnitConversion, "unit", lambda found: found.unit)
     locations = names(StorageLocation, "location", lambda found: found.name)
-    people = names(User, "user", lambda found: found.display_name)
+    people = names(User, "user", _author_label)
     supplier_names = {
         str(found.pk): found.name
         for found in Supplier.objects.filter(organization_id=org_id, pk__in=supplier_ids)
@@ -611,7 +621,9 @@ def _history(access, row):
                     "cost_note": (
                         _cost_note(
                             line.get("unit_cost"),
-                            people.get(line.get("cost_author") or "", ""),
+                            people.get(line["cost_author"], "")
+                            if line.get("cost_author")
+                            else None,
                             line.get("cost_stale", False),
                         )
                         if cost_visible
