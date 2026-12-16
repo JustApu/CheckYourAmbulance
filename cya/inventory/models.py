@@ -723,7 +723,8 @@ class StockBalance(models.Model):
         CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
     )
     location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
-    lot = models.CharField(max_length=MAX_LOT, default="", blank=True)
+    # LOT-1: a lot is matched exactly (L1 and l1 are different lots), as group_key hashes it.
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
     expiry = models.DateField(null=True)
     group_key = models.CharField(max_length=64, db_collation="ascii_bin")
     quantity = models.BigIntegerField(default=0)
@@ -847,7 +848,8 @@ class LedgerLine(models.Model):
     counterpart_location = models.ForeignKey(
         StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
     )
-    lot = models.CharField(max_length=MAX_LOT, default="", blank=True)
+    # LOT-1: a lot is matched exactly (L1 and l1 are different lots), as group_key hashes it.
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
     expiry = models.DateField(null=True)
     base_quantity = models.BigIntegerField()
     quantity = models.PositiveIntegerField()

@@ -363,6 +363,7 @@ class LedgerCommandTests(LedgerCase):
             ("unequal legs", [(shelf, cabinet, -5, "L1"), (cabinet, shelf, 3, "L1")]),
             ("one leg", [(shelf, cabinet, -5, "L1")]),
             ("another lot", [(shelf, cabinet, -5, "L1"), (cabinet, shelf, 5, "L2")]),
+            ("lot differing in case", [(shelf, cabinet, -5, "L1"), (cabinet, shelf, 5, "l1")]),
             ("not swapped", [(shelf, cabinet, -5, "L1"), (cabinet, cabinet, 5, "L1")]),
             (
                 "two outs, one in",
@@ -382,6 +383,33 @@ class LedgerCommandTests(LedgerCase):
         self.direct_transaction(transaction_id, "TRANSFER", 2, posted)
         self.assertEqual((self.balance(shelf), self.balance(cabinet)), (6, 4))
         self.assertEqual(sum(StockBalance.objects.values_list("quantity", flat=True)), 10)
+
+    def test_lots_differing_only_in_case_are_different_groups(self):
+        """LOT-1: a lot is matched exactly, in the command and in the database."""
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        self.post("RECEIPT", [{**self.line(self.shelf, 2), "lot": "l1"}])
+        upper = StockBalance.objects.get(lot="L1", location_id=self.shelf)
+        lower = StockBalance.objects.exclude(pk=upper.pk).get(location_id=self.shelf)
+        self.assertEqual((lower.lot, upper.quantity, lower.quantity), ("l1", 5, 2))
+        posted = LedgerTransaction.objects.first()
+        # A line naming lot l1 cannot be written against the L1 group.
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            LedgerLine.objects.create(
+                organization=self.org,
+                ledger_transaction_id=str(uuid4()),
+                line_number=1,
+                balance=upper,
+                item_id=self.item_id,
+                location_id=self.shelf,
+                lot="l1",
+                expiry=upper.expiry,
+                base_quantity=-1,
+                quantity=1,
+                unit="each",
+                base_per_unit=1,
+                effective_at=posted.recorded_at,
+            )
+        self.assertEqual(self.balance(self.shelf), 5)
 
     def test_the_database_creates_groups_empty_for_stockable_targets_only(self):
         expiry = datetime.date.fromisoformat(LATER)
