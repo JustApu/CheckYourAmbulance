@@ -1551,11 +1551,6 @@ class PropertyAsset(models.Model):
     )
     parent = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="attached")
     revision = models.PositiveIntegerField(default=1)
-    # The command that last wrote the row. Each write needs a command of its own whose event
-    # then records it, so the row never changes outside its history (PROP-2).
-    command = models.ForeignKey(
-        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
-    )
 
     class Meta:
         db_table = "property_asset"

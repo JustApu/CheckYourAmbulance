@@ -1,9 +1,9 @@
 """Record a synthetic accountable asset for tests the way its create command would (issue #611).
 
-The database lets a ``property_asset`` row be written only by a command of its own, whose event
-then records it (PROP-2). A fixture that only needs an asset to exist therefore appends a
-synthetic ``PROPERTY_ASSET_CREATE`` receipt and the asset's ``CREATED`` event in the caller's
-transaction, instead of inserting the row alone. Tests of the command itself use
+The database inserts a ``property_asset`` row only for the receipt of its create command, and
+each asset's history starts with its ``CREATED`` event (PROP-2). A fixture that only needs an
+asset to exist therefore appends a synthetic ``PROPERTY_ASSET_CREATE`` receipt, the row and its
+``CREATED`` event in the caller's transaction, instead of inserting the row alone. Tests of the command itself use
 ``cya.inventory.property.create_asset``.
 """
 
@@ -32,8 +32,6 @@ def record_asset(*, organization, user, **fields):
             response_body={"asset_id": asset_id},
             correlation_id=new_id(),
         )
-        row = PropertyAsset.objects.create(
-            id=asset_id, organization=organization, command=receipt, **fields
-        )
+        row = PropertyAsset.objects.create(id=asset_id, organization=organization, **fields)
         record_event(receipt, SimpleNamespace(user=user, roles=()), row, "CREATED")
     return row

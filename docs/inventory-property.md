@@ -77,7 +77,7 @@ Both pages are readable under view-as and while an agency offboards. Their chang
 Every change runs as one audited command under the agency row lock. It:
 - checks the grants under the agency lock;
 - refuses a stale revision (`STALE_REVISION`) and a change that changes nothing (`NO_CHANGE`);
-- writes the asset and its event in one transaction, or nothing.
+- writes the event and then the asset in one transaction, or nothing.
 
 A replayed operation id returns the first result and writes nothing more.
 
@@ -86,9 +86,9 @@ The database repeats the rules that do not depend on grants:
 - the item is individually tracked, the variant belongs to the item, and the barcode is not the exact code of a catalog barcode;
 - the asset tag and barcode are unique, and an attachment never forms a cycle;
 - id, agency, item and variant never change, and the revision rises by one per change;
-- an event repeats the asset as its command left it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), follows the previous event in sequence, and is never changed or deleted;
+- an event records the asset as its command leaves it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), changes only what its kind of change changes, follows the previous event in sequence and an event the asset already took, and is never changed or deleted;
 - an event comes from the matching command on the same asset, and a command writes one event;
-- the asset row names the command that last wrote it. A write needs a new receipt of its own, for that asset, that no event has used yet, and the previous write must already have its event. The event then records that same command, so a direct write with no command, or with a used one, is refused, and every change has its event;
+- every change writes its event first, recording the asset as the change leaves it at the next revision, and the asset row may then change only to its latest event. A new asset needs the receipt of its create command. So a direct insert or update without its event is refused;
 - assets are never deleted.
 
 Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `INVALID_REVISION`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `REHOME_WOULD_SHOW_COST`, `STALE_REVISION`, `NO_CHANGE`.

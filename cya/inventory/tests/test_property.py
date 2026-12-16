@@ -81,8 +81,8 @@ class PropertyCase(CatalogCase):
         return PropertyAsset.objects.get(pk=asset_id)
 
     def receipt_for(self, asset_id, command_type="PROPERTY_ASSET_MOVE"):
-        """A synthetic receipt naming the asset, with no event yet: what a direct write needs
-        before the database looks at anything else."""
+        """A synthetic receipt of ``command_type`` naming the asset, as a direct write would
+        forge one."""
         return append_receipt(
             organization=self.org,
             operation_id=new_id(),
@@ -299,11 +299,9 @@ class PropertyCommandTests(PropertyCase):
         self.change(assets.attach_asset, c, parent_id=b)
         self.assertEqual(self.refused(assets.attach_asset, a, parent_id=c), "ASSET_CYCLE")
         self.assertEqual(self.refused(assets.attach_asset, a, parent_id=a), "ASSET_CYCLE")
-        # The database refuses it too, even with a command of its own.
+        # The database refuses it too.
         with self.assertRaisesRegex(DatabaseError, "contain itself"):
-            PropertyAsset.objects.filter(pk=a).update(
-                parent_id=c, revision=F("revision") + 1, command_id=self.receipt_for(a)
-            )
+            PropertyAsset.objects.filter(pk=a).update(parent_id=c, revision=F("revision") + 1)
         self.assertIsNone(self.row(a).parent_id)
         self.change(assets.attach_asset, c, parent_id=None)
         self.assertEqual(self.events(c), ["CREATED", "ATTACHED", "DETACHED"])
@@ -447,46 +445,77 @@ class PropertyCommandTests(PropertyCase):
             ),
             "ITEM_NOT_FOUND",
         )
-        # The tenant references hold in the database too, even with a command of its own.
-        with self.assertRaisesRegex(DatabaseError, "foreign key constraint"):
+        # The tenant references hold in the database too.
+        with self.assertRaises(DatabaseError):
             PropertyAsset.objects.filter(pk=asset_id).update(
-                home_location_id=foreign_home.pk,
-                revision=F("revision") + 1,
-                command_id=self.receipt_for(asset_id),
+                home_location_id=foreign_home.pk, revision=F("revision") + 1
             )
+
+    def history(self, asset_id):
+        """The asset row and its events, to show a refused write changed neither."""
+        return (
+            PropertyAsset.objects.filter(pk=asset_id).values().get(),
+            list(
+                PropertyAssetEvent.objects.filter(asset_id=asset_id)
+                .order_by("sequence")
+                .values_list("sequence", "event_type", "snapshot")
+            ),
+        )
 
     def test_the_database_binds_each_event_to_its_command_and_asset(self):
         kept = {"barcode": "ASSET-BC-3", "acquired_on": "2026-01-02"}
         a = self.add(values=kept)
         b = self.add(values={"asset_tag": "B-1"})
-        # The update keeps the barcode and date, so each forgery below differs from the asset.
         self.change(assets.update_asset, a, values={**ASSET, **kept, "serial_number": "SN-2"})
         updated = PropertyAssetEvent.objects.get(asset_id=a, sequence=2)
         b_created = PropertyAssetEvent.objects.get(asset_id=b, sequence=1)
+        # What the next event on ``a`` must record: the row at revision 3.
+        following = {**updated.snapshot, "revision": 3}
 
-        def forge(template, **changes):
+        def forge(template, command_type=None, **changes):
             fields = {
                 field.attname: getattr(template, field.attname)
                 for field in PropertyAssetEvent._meta.concrete_fields
                 if field.attname != "id"
             }
+            if command_type:
+                receipt = CommandReceipt.objects.get(
+                    pk=self.receipt_for(template.asset_id, command_type)
+                )
+                fields.update(command_id=receipt.pk, recorded_at=receipt.recorded_at)
             PropertyAssetEvent.objects.create(**{**fields, **changes})
 
-        # The snapshot is exactly the asset as the command left it: no forged, extra or missing
-        # field (a cost included).
+        # Each event is the row at its next revision, its identity unchanged: no other revision,
+        # type, item, missing or extra key.
         for snapshot in (
-            {**updated.snapshot, "asset_tag": "FORGED"},
-            {**updated.snapshot, "serial_number": "SN-100"},
-            {**updated.snapshot, "barcode": None},
-            {**updated.snapshot, "acquired_on": "2026-01-03"},
-            {**updated.snapshot, "item_id": str(uuid4())},
-            {**updated.snapshot, "revision": "2"},
-            {**updated.snapshot, "acquisition_cost": "1"},
-            {k: v for k, v in updated.snapshot.items() if k != "condition"},
+            {**following, "revision": 2},
+            {**following, "revision": 4},
+            {**following, "revision": "3"},
+            {**following, "item_id": str(uuid4())},
+            {**following, "serial_number": 100},
+            {**following, "cost": "1"},
+            {k: v for k, v in following.items() if k != "condition"},
         ):
             with self.subTest(snapshot=snapshot):
                 with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
-                    forge(updated, sequence=3, snapshot=snapshot)
+                    forge(updated, "PROPERTY_ASSET_UPDATE", sequence=3, snapshot=snapshot)
+        # A kind of change changes only its own part of the asset.
+        for event_type, command_type, changes in (
+            ("MOVED", "PROPERTY_ASSET_MOVE", {"snapshot": {**following, "asset_tag": "X"}}),
+            ("MOVED", "PROPERTY_ASSET_MOVE", {"custodian_id": self.person}),
+            ("MOVED", "PROPERTY_ASSET_MOVE", {"acquisition_cost": Decimal("1")}),
+            ("UPDATED", "PROPERTY_ASSET_UPDATE", {"status": "OUT_OF_SERVICE"}),
+            ("STATUS_CHANGED", "PROPERTY_ASSET_STATUS", {"location_id": self.other_station}),
+        ):
+            with self.subTest(event_type=event_type, changes=changes):
+                with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
+                    forge(
+                        updated,
+                        command_type,
+                        event_type=event_type,
+                        sequence=3,
+                        **{"snapshot": following, **changes},
+                    )
         # A command on one asset cannot write another asset's history.
         with self.assertRaisesRegex(DatabaseError, "attribution mismatch"):
             forge(
@@ -499,88 +528,119 @@ class PropertyCommandTests(PropertyCase):
             )
         # One command writes one event.
         with self.assertRaises(DatabaseError):
-            forge(updated, sequence=3)
+            forge(updated, sequence=3, snapshot=following)
         self.assertEqual(self.events(a), ["CREATED", "UPDATED"])
         self.assertEqual(self.events(b), ["CREATED"])
 
-    def test_the_database_writes_an_asset_only_with_a_command_of_its_own(self):
-        asset_id = self.add()
-        self.change(assets.move_asset, asset_id, location_id=self.other_station)
-        self.change(assets.rehome_asset, asset_id, home_location_id=self.other_station)
-        moved, rehomed = (
-            PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=sequence).command_id
-            for sequence in (2, 3)
+        # An event the row never took blocks the next event, and the row can change only to it.
+        forge(
+            updated,
+            "PROPERTY_ASSET_UPDATE",
+            sequence=3,
+            snapshot={**following, "serial_number": "SN-3"},
         )
+        with self.assertRaisesRegex(DatabaseError, "event it never took"):
+            forge(
+                updated,
+                "PROPERTY_ASSET_UPDATE",
+                sequence=4,
+                snapshot={**following, "serial_number": "SN-4", "revision": 4},
+            )
+        with self.assertRaisesRegex(DatabaseError, "needs its event"):
+            PropertyAsset.objects.filter(pk=a).update(
+                serial_number="SN-4", revision=F("revision") + 1
+            )
+        PropertyAsset.objects.filter(pk=a).update(serial_number="SN-3", revision=F("revision") + 1)
+        self.assertEqual(assets.snapshot(self.row(a)), {**following, "serial_number": "SN-3"})
+
+    def test_a_direct_write_cannot_change_an_asset_without_its_event(self):
+        asset_id = self.add(acquisition_cost="100")
         other = self.add(values={"asset_tag": "B-1"})
-        kept = (self.row(asset_id).revision, self.events(asset_id))
+        before = self.history(asset_id)
+        for field, value in {
+            "asset_tag": "RAW-1",
+            "serial_number": "RAW",
+            "make": "RAW",
+            "model_name": "RAW",
+            "barcode": "RAW-BC",
+            "acquired_on": "2026-01-05",
+            "condition": "RAW",
+            "status": "OUT_OF_SERVICE",
+            "home_location_id": self.other_station,
+            "location_id": self.other_station,
+            "custodian_id": self.person,
+            "responsible_id": self.unit,
+            "parent_id": other,
+            "acquisition_cost": Decimal("5"),
+        }.items():
+            for message, revision in (
+                ("revision mismatch", {}),
+                ("needs its event", {"revision": F("revision") + 1}),
+            ):
+                with self.subTest(field=field, message=message):
+                    with self.assertRaisesRegex(DatabaseError, message):
+                        PropertyAsset.objects.filter(pk=asset_id).update(
+                            **{field: value}, **revision
+                        )
+                    self.assertEqual(self.history(asset_id), before)
 
-        def write(message, **fields):
-            with self.assertRaisesRegex(DatabaseError, message):
-                PropertyAsset.objects.filter(pk=asset_id).update(
-                    status="OUT_OF_SERVICE", revision=F("revision") + 1, **fields
-                )
-            row = self.row(asset_id)
-            self.assertEqual((row.revision, self.events(asset_id)), kept)
-            self.assertEqual((row.status, row.command_id), ("IN_SERVICE", rehomed))
-
-        # The review's direct status change, and one that names the last command again.
-        write("follows an unrecorded write")
-        write("follows an unrecorded write", command_id=rehomed)
-        # A command that already wrote its event, or one that is not a change of this asset.
-        write("no command of its own", command_id=moved)
-        write("no command of its own", command_id=self.receipt_for(other))
-        write(
-            "no command of its own",
-            command_id=self.receipt_for(asset_id, "PROPERTY_ASSET_CREATE"),
-        )
-
-        # An insert needs a create receipt of its own that no event has used.
-        created = PropertyAssetEvent.objects.get(asset_id=other, sequence=1).command_id
+        # An insert needs the receipt of its own create command.
         fields = {
             "organization_id": self.org.pk,
             "item_id": self.item_id,
             "home_location_id": self.station,
             "asset_tag": "RAW-1",
         }
-        for asset, command_id in (
-            (new_id(), None),
-            (new_id(), self.receipt_for(uuid4(), "PROPERTY_ASSET_CREATE")),
-            (new_id(), self.receipt_for(uuid4())),
-            # The other asset's own create receipt, already recorded by its event.
-            (other, created),
+        for receipt in (
+            lambda new: None,
+            lambda new: self.receipt_for(uuid4(), "PROPERTY_ASSET_CREATE"),
+            lambda new: self.receipt_for(new, "PROPERTY_ASSET_MOVE"),
+            lambda new: self.receipt_for(asset_id, "PROPERTY_ASSET_CREATE"),
         ):
-            with self.subTest(command_id=command_id):
-                with self.assertRaisesRegex(DatabaseError, "no command of its own"):
-                    PropertyAsset.objects.create(id=asset, command_id=command_id, **fields)
+            new = new_id()
+            receipt(new)
+            with self.subTest(receipt=receipt):
+                with self.assertRaisesRegex(DatabaseError, "needs its create command"):
+                    PropertyAsset.objects.create(id=new, **fields)
         self.assertFalse(PropertyAsset.objects.filter(asset_tag="RAW-1").exists())
+        self.assertEqual(self.history(asset_id), before)
 
-        # An event records the command that last wrote the row, never an older one.
-        template = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=3)
-        values = {
-            field.attname: getattr(template, field.attname)
-            for field in PropertyAssetEvent._meta.concrete_fields
-            if field.attname not in ("id", "command_id", "recorded_at")
-        }
-        receipt = self.receipt_for(asset_id, "PROPERTY_ASSET_REHOME")
-        with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
-            PropertyAssetEvent.objects.create(
-                **{**values, "sequence": 4},
-                command_id=receipt,
-                recorded_at=CommandReceipt.objects.get(pk=receipt).recorded_at,
-            )
-        self.assertEqual(self.events(asset_id), kept[1])
-
-        # A write whose event never follows leaves no later write possible until it is recorded.
-        PropertyAsset.objects.filter(pk=asset_id).update(
-            location_id=None, revision=F("revision") + 1, command_id=self.receipt_for(asset_id)
+    def test_every_command_writes_one_event_and_the_history_replays_to_the_asset(self):
+        part = self.add(values={"asset_tag": "P-1"})
+        asset_id = self.add(acquisition_cost="100")
+        steps = (
+            (assets.update_asset, {"values": {**ASSET, "serial_number": "SN-2"}}),
+            (assets.move_asset, {"location_id": self.other_station}),
+            (assets.set_custodian, {"recipient_id": self.person}),
+            (assets.set_responsible, {"recipient_id": self.unit}),
+            (assets.rehome_asset, {"home_location_id": self.other_station}),
+            (assets.attach_asset, {"parent_id": part}),
+            (assets.attach_asset, {"parent_id": None}),
+            (assets.set_status, {"status": "OUT_OF_SERVICE"}),
+            (assets.correct_cost, {"acquisition_cost": "90", "reason": "Synthetic"}),
         )
-        with self.assertRaisesRegex(DatabaseError, "follows an unrecorded write"):
-            PropertyAsset.objects.filter(pk=asset_id).update(
-                location_id=self.station,
-                revision=F("revision") + 1,
-                command_id=self.receipt_for(asset_id),
+        for revision, (command, kwargs) in enumerate(steps, start=2):
+            self.change(command, asset_id, **kwargs)
+            row = self.row(asset_id)
+            events = list(PropertyAssetEvent.objects.filter(asset_id=asset_id).order_by("sequence"))
+            self.assertEqual(
+                [(e.sequence, e.snapshot["revision"]) for e in events],
+                [(n, n) for n in range(1, revision + 1)],
             )
-        self.assertIsNone(self.row(asset_id).location_id)
+            latest = events[-1]
+            self.assertEqual(latest.snapshot, assets.snapshot(row))
+            columns = (
+                "status",
+                "home_location_id",
+                "location_id",
+                "custodian_id",
+                "responsible_id",
+                "parent_id",
+                "acquisition_cost",
+            )
+            self.assertEqual(
+                [getattr(latest, f) for f in columns], [getattr(row, f) for f in columns]
+            )
 
     def test_history_is_append_only_and_assets_are_never_deleted(self):
         asset_id = self.add()

@@ -99,42 +99,109 @@ def _maybe_text(source, path, value):
     )
 
 
-# The event's snapshot is exactly the asset's identity and descriptive fields as the command left
-# them (``cya.inventory.property.snapshot``): these ten keys and no others, never the cost.
-SNAPSHOT = [
-    "IFNULL(json_length(NEW.snapshot) = 10, FALSE)",
-    _text("NEW.snapshot", "$.asset_tag", "a.asset_tag"),
-    _text("NEW.snapshot", "$.item_id", "a.item_id"),
-    _maybe_text("NEW.snapshot", "$.variant_id", "a.variant_id"),
-    _text("NEW.snapshot", "$.serial_number", "a.serial_number"),
-    _text("NEW.snapshot", "$.make", "a.make"),
-    _text("NEW.snapshot", "$.model_name", "a.model_name"),
-    _maybe_text("NEW.snapshot", "$.barcode", "a.barcode"),
-    _maybe_text("NEW.snapshot", "$.acquired_on", "DATE_FORMAT(a.acquired_on,'%Y-%m-%d')"),
-    _text("NEW.snapshot", "$.condition", "a.`condition`"),
-    "IFNULL(json_type(json_extract(NEW.snapshot,'$.revision'))='INTEGER'"
-    " AND json_extract(NEW.snapshot,'$.revision') = a.revision, FALSE)",
-]
+# PROP-2, AUD-1: every change to an asset is bound to its event. A command that changes an asset
+# writes the event first, recording the row as the change leaves it at the next revision, then
+# updates the row; the create command inserts the row (at revision 1) and then its CREATED event.
+# ``cya_property_asset_evt_bi`` binds each event to the live row, and ``cya_property_asset_bu``
+# lets the row change only to the asset's latest event, at the next revision.
 
-SNAPSHOT_MATCH = "\n AND ".join(SNAPSHOT)
-# The command that wrote the event was a command on this asset (its receipt names it).
-RECEIPT_TARGET = _text("r.response_body", "$.asset_id", "NEW.asset_id")
-CHANGE_COMMANDS = ",".join(
-    sorted({f"'{command}'" for _event, command in EVENT_COMMANDS} - {"'PROPERTY_ASSET_CREATE'"})
+# The snapshot keeps the asset's identity and descriptive fields (``cya.inventory.property.
+# snapshot``): these ten keys and no others, never the cost.
+IDENTITY_KEYS = (("$.item_id", "item_id", _text), ("$.variant_id", "variant_id", _maybe_text))
+DESCRIPTIVE_KEYS = (
+    ("$.asset_tag", "asset_tag", _text),
+    ("$.serial_number", "serial_number", _text),
+    ("$.make", "make", _text),
+    ("$.model_name", "model_name", _text),
+    ("$.barcode", "barcode", _maybe_text),
+    ("$.acquired_on", None, _maybe_text),
+    ("$.condition", "`condition`", _text),
 )
 
 
-def _own_command(command_types):
-    """PROP-2: an asset row is written only by a command of its own, one that names the asset
-    and whose event is not yet written; that event then records the row as written (AUD-1)."""
-    return (
-        "IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n"
-        f" AND r.organization_id=NEW.organization_id AND r.command_type IN ({command_types})\n"
-        f" AND {_text('r.response_body', '$.asset_id', 'NEW.id')})\n"
-        " OR EXISTS (SELECT 1 FROM property_asset_event e WHERE e.command_id=NEW.command_id)\n"
-        "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset write has no command of its own';"
-        "\nEND IF;"
+def _keys(doc, row, keys):
+    return [
+        check(
+            doc,
+            path,
+            f"DATE_FORMAT({row}acquired_on,'%Y-%m-%d')" if column is None else row + column,
+        )
+        for path, column, check in keys
+    ]
+
+
+def _revision_is(doc, value):
+    j = _json(doc, "$.revision")
+    return f"IFNULL(json_type({j})='INTEGER' AND {j} = {value}, FALSE)"
+
+
+def _snapshot_is(doc, row, revision):
+    """True when the snapshot ``doc`` is exactly the asset ``row`` (an alias with its dot, or
+    ``NEW.``) at ``revision``."""
+    return "\n AND ".join(
+        [
+            f"IFNULL(json_length({doc}) = 10, FALSE)",
+            *_keys(doc, row, IDENTITY_KEYS),
+            *_keys(doc, row, DESCRIPTIVE_KEYS),
+            _revision_is(doc, revision),
+        ]
     )
+
+
+# The event's columns repeat the asset's place, people, status and cost; each kind of change may
+# change only its own column (an UPDATED event only the descriptive snapshot keys).
+COLUMN_KINDS = (
+    ("status", ("STATUS_CHANGED",)),
+    ("home_location_id", ("REHOMED",)),
+    ("location_id", ("MOVED",)),
+    ("custodian_id", ("CUSTODY_CHANGED",)),
+    ("responsible_id", ("RESPONSIBILITY_CHANGED",)),
+    ("parent_id", ("ATTACHED", "DETACHED")),
+    ("acquisition_cost", ("COST_CORRECTED",)),
+)
+
+
+def _columns_are(event, row):
+    return "\n AND ".join(f"{event}{column} <=> {row}{column}" for column, _kinds in COLUMN_KINDS)
+
+
+def _kept_columns(event, row):
+    return "\n AND ".join(
+        f"(NEW.event_type IN ({', '.join(repr(k) for k in kinds)})"
+        f" OR {event}{column} <=> {row}{column})"
+        for column, kinds in COLUMN_KINDS
+    )
+
+
+# A non-CREATED event: the next revision of the live row ``a``, its identity unchanged, and only
+# what its kind changes changed.
+CHANGE_MATCH = "\n AND ".join(
+    [
+        "IFNULL(json_length(NEW.snapshot) = 10, FALSE)",
+        *_keys("NEW.snapshot", "a.", IDENTITY_KEYS),
+        _revision_is("NEW.snapshot", "a.revision + 1"),
+        "(NEW.event_type='UPDATED' OR ("
+        + "\n AND ".join(_keys("NEW.snapshot", "a.", DESCRIPTIVE_KEYS))
+        + "))",
+        "(NEW.event_type<>'UPDATED' OR ("
+        + "\n AND ".join(
+            f"IFNULL(json_type({_json('NEW.snapshot', path)}) IN ({types}), FALSE)"
+            for path, types in (
+                ("$.asset_tag", "'STRING'"),
+                ("$.serial_number", "'STRING'"),
+                ("$.make", "'STRING'"),
+                ("$.model_name", "'STRING'"),
+                ("$.barcode", "'STRING','NULL'"),
+                ("$.acquired_on", "'STRING','NULL'"),
+                ("$.condition", "'STRING'"),
+            )
+        )
+        + "))",
+        _kept_columns("NEW.", "a."),
+    ]
+)
+# The command that wrote the event was a command on this asset (its receipt names it).
+RECEIPT_TARGET = _text("r.response_body", "$.asset_id", "NEW.asset_id")
 
 
 SQL = [
@@ -175,9 +242,6 @@ SQL = [
     ),
     _tenant_fk("property_asset", "parent_id", "property_asset", "cya_property_asset_parent_org_fk"),
     _tenant_fk(
-        "property_asset", "command_id", "command_receipt", "cya_property_asset_command_org_fk"
-    ),
-    _tenant_fk(
         "property_asset_event", "asset_id", "property_asset", "cya_property_asset_evt_asset_org_fk"
     ),
     _tenant_fk(
@@ -213,15 +277,21 @@ SQL = [
         "property_asset",
         "cya_property_asset_evt_parent_org_fk",
     ),
+    # A new asset needs the receipt of its create command (run_command appends it, in the same
+    # transaction, before the command inserts the row; a refused command rolls both back, and the
+    # id is the primary key, so a receipt admits one row).
     rf"""CREATE TRIGGER `cya_property_asset_bi` BEFORE INSERT ON `property_asset`
 FOR EACH ROW BEGIN
 IF NEW.revision <> 1
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'new asset revision is 1'; END IF;
 {ASSET_IDENTITY}
-{_own_command("'PROPERTY_ASSET_CREATE'")}
+IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
+ AND r.command_type='PROPERTY_ASSET_CREATE' AND {_text("r.response_body", "$.asset_id", "NEW.id")})
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new asset needs its create command'; END IF;
 END""",
     # The item and variant are the asset's identity and never change (PROP-1, PROP-3); every
-    # change is the next revision; an attachment never makes an asset part of itself (PROP-3).
+    # change is the next revision and exactly the asset's latest event (PROP-2); an attachment
+    # never makes an asset part of itself (PROP-3).
     rf"""CREATE TRIGGER `cya_property_asset_bu` BEFORE UPDATE ON `property_asset`
 FOR EACH ROW BEGIN
 DECLARE ancestor CHAR(36) CHARACTER SET ascii COLLATE ascii_bin;
@@ -244,22 +314,25 @@ IF NEW.parent_id IS NOT NULL AND NOT (NEW.parent_id <=> OLD.parent_id) THEN
   SET ancestor = (SELECT p.parent_id FROM property_asset p WHERE p.id=ancestor);
  END WHILE;
 END IF;
-IF NEW.command_id <=> OLD.command_id
- OR NOT EXISTS (SELECT 1 FROM property_asset_event e WHERE e.command_id=OLD.command_id
-  AND e.asset_id=OLD.id)
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset write follows an unrecorded write';
-END IF;
-{_own_command(CHANGE_COMMANDS)}
+IF NOT EXISTS (SELECT 1 FROM property_asset_event e WHERE e.asset_id=NEW.id
+ AND e.organization_id=NEW.organization_id
+ AND e.sequence=(SELECT MAX(m.sequence) FROM property_asset_event m WHERE m.asset_id=NEW.id)
+ AND {_columns_are("e.", "NEW.")}
+ AND {_snapshot_is("e.snapshot", "NEW.", "NEW.revision")})
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset change needs its event'; END IF;
 END""",
     (
         "CREATE TRIGGER `cya_property_asset_bd` BEFORE DELETE ON `property_asset` "
         "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'assets are never deleted'"
     ),
-    # Each event comes from its command, for this asset, is the asset's next, and repeats the
-    # asset as the command left it; a cost correction, and issuing permanently or undoing it,
-    # has a reason.
+    # Each event comes from its command, for this asset, and is the asset's next. A CREATED event
+    # repeats the row as inserted; any other is the row at its next revision (updated just after,
+    # under cya_property_asset_bu), changes only what its kind changes, and follows an event the
+    # row already took, so snapshot revisions run without gaps. A cost correction, and issuing
+    # permanently or undoing it, has a reason.
     rf"""CREATE TRIGGER `cya_property_asset_evt_bi` BEFORE INSERT ON `property_asset_event`
 FOR EACH ROW BEGIN
+DECLARE live_revision INT UNSIGNED DEFAULT NULL;
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
  AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
  AND r.recorded_at=NEW.recorded_at
@@ -270,12 +343,17 @@ END IF;
 IF NEW.sequence <> (SELECT COALESCE(MAX(e.sequence),0)+1 FROM property_asset_event e
  WHERE e.asset_id=NEW.asset_id) OR (NEW.event_type='CREATED') <> (NEW.sequence=1)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset event sequence mismatch'; END IF;
+SELECT a.revision INTO live_revision FROM property_asset a
+ WHERE a.id=NEW.asset_id AND a.organization_id=NEW.organization_id;
+IF EXISTS (SELECT 1 FROM property_asset_event e
+ WHERE e.asset_id=NEW.asset_id AND e.sequence=NEW.sequence-1
+ AND NOT {_revision_is("e.snapshot", "live_revision")})
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset has an event it never took'; END IF;
 IF NOT EXISTS (SELECT 1 FROM property_asset a WHERE a.id=NEW.asset_id
- AND a.organization_id=NEW.organization_id AND a.status=NEW.status
- AND a.home_location_id=NEW.home_location_id AND a.location_id <=> NEW.location_id
- AND a.custodian_id <=> NEW.custodian_id AND a.responsible_id <=> NEW.responsible_id
- AND a.parent_id <=> NEW.parent_id AND a.acquisition_cost <=> NEW.acquisition_cost
- AND a.command_id=NEW.command_id AND {SNAPSHOT_MATCH})
+ AND a.organization_id=NEW.organization_id AND IF(NEW.event_type='CREATED',
+ {_columns_are("NEW.", "a.")}
+ AND {_snapshot_is("NEW.snapshot", "a.", "a.revision")},
+ {CHANGE_MATCH}))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset event does not match the asset'; END IF;
 IF NEW.reason NOT REGEXP '[^[:space:]]' AND (NEW.event_type='COST_CORRECTED'
  OR (NEW.event_type='STATUS_CHANGED' AND (NEW.status='PERMANENTLY_ISSUED'

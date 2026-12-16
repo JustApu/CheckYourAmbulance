@@ -140,12 +140,6 @@ COMMAND_RECEIPT_GUARD_EXEMPTIONS = {
         "cya_notification_delivery_bi binds organization, instant, command type, service "
         "identity and job key"
     ),
-    "property_asset": (
-        "a mutable row naming the command that last wrote it, with no actor or instant of its "
-        "own; cya_property_asset_bi and _bu bind organization, command type, the asset the "
-        "receipt names and a receipt no event has used, and cya_property_asset_evt_bi binds the "
-        "actor and instant on the event that must record that command (issue #611)"
-    ),
 }
 
 

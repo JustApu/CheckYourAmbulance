@@ -233,7 +233,7 @@ def snapshot(row):
 
 
 def record_event(receipt, actor, row, event_type, reason=""):
-    """Append the asset's next event, recording the row as ``receipt``'s command left it."""
+    """Append the asset's next event, recording ``row`` as ``receipt``'s command leaves it."""
     previous = PropertyAssetEvent.objects.filter(asset=row).order_by("-sequence").first()
     PropertyAssetEvent.objects.create(
         organization_id=row.organization_id,
@@ -258,12 +258,11 @@ def record_event(receipt, actor, row, event_type, reason=""):
 
 
 def _save(receipt, actor, row, fields, event_type, reason=""):
-    # The row names the command that writes it; the database lets each command write the row
-    # once, and only before its event records it (PROP-2).
+    # The event comes first, recording the row as the change leaves it at the next revision; the
+    # database then lets the row change only to its latest event (PROP-2, AUD-1).
     row.revision += 1
-    row.command = receipt
-    row.save(update_fields=[*fields, "revision", "command"])
     record_event(receipt, actor, row, event_type, reason)
+    row.save(update_fields=[*fields, "revision"])
 
 
 def _run(context, command_type, request, build):
@@ -435,7 +434,6 @@ def create_asset(
                 home_location=home,
                 location=place,
                 acquisition_cost=cost,
-                command=receipt,
                 **cleaned,
             )
             record_event(receipt, current, row, "CREATED")
