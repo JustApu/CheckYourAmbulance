@@ -3,6 +3,7 @@
 Expected quantities and count differences (CNT-4) are issue #599; nothing here computes them.
 """
 
+import datetime
 import importlib
 from unittest import mock
 from uuid import uuid4
@@ -239,6 +240,45 @@ class RecordingTests(CountCase):
                     self.refusal(counts.record_lines, count_id=self.count_id, lines=lines), reason
                 )
         self.assertFalse(InventoryCountLine.objects.exists())
+
+    def test_a_correction_keeps_the_stock_group_it_corrects(self):
+        first, second = self.groups
+        (original,) = self.record(self.count_id, [{"group_id": str(first.pk), "quantity": 4}])[
+            "line_ids"
+        ]
+        for line in (
+            {"group_id": str(second.pk), "quantity": 2, "replaces_line_id": original},
+            self.identity(4, lot="OTHER", replaces_line_id=original),
+            self.identity(4, expiry="2031-01-31", replaces_line_id=original),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    self.refusal(counts.record_lines, count_id=self.count_id, lines=[line]),
+                    "CORRECTION_IDENTITY_MISMATCH",
+                )
+        # The finding may change on a worklist group: counted, then not found.
+        self.record(
+            self.count_id,
+            [{"group_id": str(first.pk), "not_found": True, "replaces_line_id": original}],
+        )
+        self.assertEqual(
+            [line.finding for line in self.lines_of(self.count_id)], ["COUNTED", "NOT_FOUND"]
+        )
+
+    def test_a_miscounted_lot_is_corrected_to_zero_and_recorded_again(self):
+        (wrong,) = self.record(self.count_id, [self.identity(7, lot="WRONG")])["line_ids"]
+        self.record(
+            self.count_id,
+            [
+                self.identity(0, lot="WRONG", replaces_line_id=wrong),
+                self.identity(7, lot="RIGHT"),
+            ],
+        )
+        current = counts.current_lines(self.lines_of(self.count_id))
+        self.assertEqual(
+            sorted((line.lot, line.finding, line.counted_quantity) for line in current),
+            [("RIGHT", "UNEXPECTED", 7), ("WRONG", "UNEXPECTED", 0)],
+        )
 
     def test_a_correction_replaces_a_line_once_and_lines_are_never_edited(self):
         first = self.groups[0]
@@ -490,6 +530,63 @@ class CountDatabaseTests(CountCase):
         self.groups = self.worklist(self.count_id)
         self.record(self.count_id, [{"group_id": str(self.groups[0].pk), "quantity": 5}])
 
+    def test_a_correction_for_another_stock_group_is_refused(self):
+        (original,) = self.lines_of(self.count_id)
+        bin_id = self.invoke(create_location, name="Synthetic bin", parent_id=self.shelf).body[
+            "location_id"
+        ]
+        masks = self.create_item(internal_id="MSK-1", name="Synthetic mask")
+        later = datetime.date(2031, 1, 31)
+        with transaction.atomic():
+            receipt = append_receipt(
+                organization=self.org,
+                operation_id=new_id(),
+                actor_user=self.admin,
+                command_type="INVENTORY_COUNT_RECORD",
+                request_digest="0" * 64,
+                response_status=200,
+                response_body={"count_id": self.count_id},
+                correlation_id=new_id(),
+            )
+            # Each differs from the replaced line in one field; none names a worklist group or
+            # an existing stock group, so each is otherwise a valid UNEXPECTED line.
+            for field, changes in (
+                ("item", {"item_id": masks}),
+                ("lot", {"lot": "OTHER"}),
+                ("location", {"location_id": bin_id}),
+                ("expiry", {"expiry": later}),
+            ):
+                values = {
+                    "location_id": original.location_id,
+                    "item_id": original.item_id,
+                    "variant_id": original.variant_id,
+                    "lot": original.lot,
+                    "expiry": original.expiry,
+                    **changes,
+                }
+                line = InventoryCountLine(
+                    id=new_id(),
+                    organization=self.org,
+                    count_id=self.count_id,
+                    line_number=2,
+                    command=receipt,
+                    counted_quantity=1,
+                    finding="UNEXPECTED",
+                    counter=self.admin,
+                    counted_at=receipt.recorded_at,
+                    replaces=original,
+                    **values,
+                )
+                with (
+                    self.subTest(field=field),
+                    self.assertRaisesMessage(
+                        DatabaseError, "a correction keeps the stock group of the line it replaces"
+                    ),
+                    transaction.atomic(),
+                ):
+                    line.save(force_insert=True)
+        self.assertEqual(len(self.lines_of(self.count_id)), 1)
+
     def test_the_worklist_is_inserted_only_by_its_open_command_and_never_changed(self):
         group = self.groups[0]
         # A direct insert has no in-flight open command.
@@ -661,6 +758,94 @@ class ScopeFreezeTests(CountCase):
         command, kwargs = self.recategorize(masks, "Breathing", "MSK-1", "Synthetic mask")
         self.invoke(command, **kwargs)
         self.assertEqual(CatalogItem.objects.get(pk=masks).category, "Breathing")
+
+    def test_a_covered_item_keeps_its_countability_while_the_session_is_open(self):
+        # Zero-stock items, so no posted transaction already fixes their kind or tracking.
+        tube = self.create_item(internal_id="TUB-1", name="Synthetic tube")
+        service = self.create_item(
+            internal_id="SVC-1",
+            name="Synthetic service",
+            kind="SERVICE",
+            tracking_mode=None,
+            lot_policy=None,
+            expiry_policy=None,
+        )
+        inventory = {**GLOVES, "internal_id": "SVC-1", "name": "Synthetic service"}
+        changes = (
+            (
+                "out, by kind",
+                tube,
+                {
+                    **GLOVES,
+                    "internal_id": "TUB-1",
+                    "name": "Synthetic tube",
+                    "kind": "SERVICE",
+                    "tracking_mode": None,
+                    "lot_policy": None,
+                    "expiry_policy": None,
+                },
+            ),
+            (
+                "out, by tracking",
+                tube,
+                {
+                    **GLOVES,
+                    "internal_id": "TUB-1",
+                    "name": "Synthetic tube",
+                    "tracking_mode": "INDIVIDUAL",
+                    "lot_policy": "NOT_TRACKED",
+                    "expiry_policy": "NOT_TRACKED",
+                },
+            ),
+            ("in, by kind", service, inventory),
+        )
+        count_id = self.open()["count_id"]
+        for label, item_id, values in changes:
+            revision = CatalogItem.objects.get(pk=item_id).revision
+            with self.subTest(change=label):
+                self.assertEqual(
+                    self.refusal(
+                        catalog.update_item, item_id=item_id, revision=revision, values=values
+                    ),
+                    "ITEM_IN_OPEN_COUNT",
+                )
+        for sql, item_id in (
+            ("UPDATE catalog_item SET kind='SERVICE' WHERE id=%s", tube),
+            ("UPDATE catalog_item SET tracking_mode='INDIVIDUAL' WHERE id=%s", tube),
+            ("UPDATE catalog_item SET kind='INVENTORY' WHERE id=%s", service),
+        ):
+            with (
+                self.subTest(sql=sql),
+                self.assertRaisesMessage(DatabaseError, "an open count covers this item"),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(sql, [item_id])
+        self.record(count_id, [self.identity(1, item_id=tube)])
+        self.finish(count_id)
+        for label, item_id, values in changes[::2]:
+            revision = CatalogItem.objects.get(pk=item_id).revision
+            with self.subTest(after=label):
+                self.invoke(catalog.update_item, item_id=item_id, revision=revision, values=values)
+        self.assertEqual(CatalogItem.objects.get(pk=tube).kind, "SERVICE")
+        self.assertEqual(CatalogItem.objects.get(pk=service).kind, "INVENTORY")
+
+    def test_an_item_outside_every_open_scope_may_change_its_kind(self):
+        tube = self.create_item(internal_id="TUB-1", name="Synthetic tube", category="Other")
+        self.open(category="Airway")
+        self.open(item_id=self.item_id)
+        values = {
+            **GLOVES,
+            "internal_id": "TUB-1",
+            "name": "Synthetic tube",
+            "category": "Other",
+            "kind": "SERVICE",
+            "tracking_mode": None,
+            "lot_policy": None,
+            "expiry_policy": None,
+        }
+        self.invoke(catalog.update_item, item_id=tube, revision=1, values=values)
+        self.assertEqual(CatalogItem.objects.get(pk=tube).kind, "SERVICE")
 
     def test_worklist_lines_stay_recordable_after_unrelated_changes(self):
         annex = self.location("Synthetic annex")

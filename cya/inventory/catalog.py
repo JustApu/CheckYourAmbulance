@@ -464,6 +464,13 @@ def update_item(*, item_id, revision, values, **context):
 
                 if category_has_open_count(org_id, (row.category, cleaned["category"])):
                     raise CommandRefused("ITEM_IN_OPEN_COUNT")
+            # CNT-1: nor does a covered item move into or out of the countable set (inventory
+            # stock that is not individual property) while an open session covers it (#598).
+            if changed & {"kind", "tracking_mode"}:
+                from cya.inventory.counts import item_in_open_count
+
+                if item_in_open_count(org_id, row.pk, (row.category, cleaned["category"])):
+                    raise CommandRefused("ITEM_IN_OPEN_COUNT")
             if "internal_id" in changed and _internal_id_taken(
                 org_id, cleaned["internal_id"], item_id=row.pk
             ):

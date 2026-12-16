@@ -450,7 +450,9 @@ SET scope = (SELECT c.location_id FROM inventory_count c WHERE c.id=NEW.count_id
     # numbered next, within the scope, of countable stock. A worklist line has its group's
     # identity; a line without one is UNEXPECTED and names no worklist group of that identity; a
     # spot line is COUNTED exactly when it names the existing stock group. A named stock group has
-    # the line's identity, and a correction replaces an earlier line of the same count once.
+    # the line's identity, and a correction replaces an earlier line of the same count once,
+    # keeping its stock group (identity, worklist group and balance); its finding may change
+    # between COUNTED and NOT_FOUND on a worklist group, and UNEXPECTED stays UNEXPECTED.
     r"""CREATE TRIGGER `cya_inv_count_line_bi` BEFORE INSERT ON `inventory_count_line`
 FOR EACH ROW BEGIN
 DECLARE cur CHAR(36);
@@ -509,6 +511,14 @@ IF NEW.replaces_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_count_lin
  WHERE y.id=NEW.replaces_id AND y.count_id=NEW.count_id AND y.line_number < NEW.line_number)
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a correction replaces a line of its count';
 END IF;
+IF NEW.replaces_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_count_line y
+ WHERE y.id=NEW.replaces_id AND y.location_id=NEW.location_id AND y.item_id=NEW.item_id
+ AND y.variant_id <=> NEW.variant_id AND BINARY y.lot <=> BINARY NEW.lot
+ AND y.expiry <=> NEW.expiry AND y.group_id <=> NEW.group_id
+ AND y.balance_id <=> NEW.balance_id)
+THEN SIGNAL SQLSTATE '45000'
+ SET MESSAGE_TEXT = 'a correction keeps the stock group of the line it replaces';
+END IF;
 END""",
     *_append_only("inventory_count_line", "cya_inv_count_line"),
     COUNT_EVENT_TRIGGER,
@@ -566,13 +576,22 @@ IF NOT (OLD.state <=> NEW.state) THEN
  END WHILE;
 END IF;
 END""",
-    # CNT-1: an item's category does not move into or out of an open session's category scope.
+    # CNT-1: an item's category does not move into or out of an open session's category scope,
+    # and an item an open session covers (all items, that item, or its old or new category)
+    # keeps the kind and tracking mode that decide whether it is countable.
     r"""CREATE TRIGGER `cya_catalog_item_count_bu` BEFORE UPDATE ON `catalog_item`
 FOR EACH ROW BEGIN
 IF NOT (BINARY OLD.category <=> BINARY NEW.category) AND EXISTS (SELECT 1 FROM inventory_count c
  WHERE c.organization_id=NEW.organization_id AND c.kind='SESSION' AND c.status='OPEN'
  AND c.category <> '' AND (c.category=BINARY OLD.category OR c.category=BINARY NEW.category))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an open count scopes this category';
+END IF;
+IF (NOT (OLD.kind <=> NEW.kind) OR NOT (OLD.tracking_mode <=> NEW.tracking_mode))
+ AND EXISTS (SELECT 1 FROM inventory_count c
+ WHERE c.organization_id=NEW.organization_id AND c.kind='SESSION' AND c.status='OPEN'
+ AND (c.item_id=NEW.id OR (c.item_id IS NULL AND (c.category='' OR c.category=BINARY OLD.category
+  OR c.category=BINARY NEW.category))))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an open count covers this item';
 END IF;
 END""",
 ]

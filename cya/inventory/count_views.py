@@ -82,6 +82,10 @@ REFUSALS = {
     "INVALID_EXPIRY": "Enter the expiration date as a date.",
     "COUNT_GROUP_NOT_FOUND": "A listed stock group was not found on this count.",
     "LINE_NOT_FOUND": "A recorded count was not found.",
+    "CORRECTION_IDENTITY_MISMATCH": (
+        "A correction keeps the stock group it corrects. To fix a wrong lot or item, correct "
+        "that count to 0 and record the right stock separately."
+    ),
     "LINE_ALREADY_REPLACED": (
         "Someone corrected a count you changed. Reload the sheet and enter it again."
     ),

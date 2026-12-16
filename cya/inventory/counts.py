@@ -40,6 +40,8 @@ worklist rows and lines only where the viewer may view stock. Others find it abs
 
 import datetime
 
+from django.db.models import Q
+
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
@@ -170,6 +172,25 @@ def category_has_open_count(organization_id, categories):
         category__in=categories,
     ).values_list("category", flat=True)
     return any(category in categories for category in rows)
+
+
+def item_in_open_count(organization_id, item_id, categories):
+    """CNT-1: whether an open session covers an item: it counts all items, or that item, or one
+    of ``categories`` (the item's old and new category, compared byte for byte). Such an item's
+    kind and tracking mode, which decide whether it is countable, do not change while it is
+    covered. The caller holds the agency lock, as counting does."""
+    categories = [category for category in categories if category]
+    rows = (
+        InventoryCount.objects.filter(
+            organization_id=organization_id, kind="SESSION", status="OPEN"
+        )
+        .filter(Q(item_id=item_id) | Q(item_id__isnull=True))
+        .values_list("item_id", "category")
+    )
+    return any(
+        scoped_item is not None or not category or category in categories
+        for scoped_item, category in rows
+    )
 
 
 # Values ---------------------------------------------------------------------------------------
@@ -656,6 +677,10 @@ def _resolve_lines(org_id, access, actor, row, cleaned):
                 raise CommandRefused("LINE_NOT_FOUND")
             if line["replaces_line_id"] in replaced:
                 raise CommandRefused("LINE_ALREADY_REPLACED")
+            # A correction keeps the stock group of the line it replaces: a miscounted lot or
+            # item is corrected to 0 and the right stock group recorded as a line of its own.
+            if _identity(line) != _row_identity(old):
+                raise CommandRefused("CORRECTION_IDENTITY_MISMATCH")
             replaced.add(line["replaces_line_id"])
             locations.add(str(old.location_id))
     for location_id in sorted(locations):
