@@ -21,7 +21,7 @@
   {% if lines %}
   <table>
     <caption class="visually-hidden">Return lines</caption>
-    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Returned</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Against the withdrawal</th></tr></thead>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Returned</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Returned against</th></tr></thead>
     <tbody>
     {% for line in lines %}
     <tr>
@@ -30,7 +30,7 @@
       <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
       <td>Lot {{ line.lot|default:"none" }}, expires {% if line.expiry %}{{ line.expiry|stringformat:"s" }}{% else %}unknown{% endif %}</td>
-      <td>{% if line.withdrawal_pick_id %}Stock it removed{% elif line.withdrawal_line_id %}Taken beyond the recorded stock{% else %}—{% endif %}</td>
+      <td>{% if line.withdrawal_pick_id %}Stock the withdrawal removed{% elif line.withdrawal_line_id %}Taken beyond the recorded stock{% elif line.transfer_shortfall_id %}Stock a transfer wrote off as never arriving{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
@@ -79,7 +79,7 @@
       {% for line in rows %}
       {% with index=forloop.counter0 number=forloop.counter %}
       <tr>
-        <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-wline" value="{{ line.wline }}"><input type="hidden" name="line-{{ index }}-wpick" value="{{ line.wpick }}"></th>
+        <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-wline" value="{{ line.wline }}"><input type="hidden" name="line-{{ index }}-wpick" value="{{ line.wpick }}"><input type="hidden" name="line-{{ index }}-short" value="{{ line.short }}"></th>
         {% if line.linked %}
         <td>{{ line.description }}<input type="hidden" name="line-{{ index }}-target" value="{{ line.target }}"></td>
         <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity returned, row {{ number }}</label>
@@ -95,7 +95,7 @@
         {% endif %}
         <td><label class="visually-hidden" for="line-{{ index }}-location">Location, row {{ number }}</label>
           <select id="line-{{ index }}-location" name="line-{{ index }}-location"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}"{% if line.location == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
-        {% if line.wpick %}
+        {% if line.wpick or line.short %}
         <td>{{ line.lot|default:"none" }}<input type="hidden" name="line-{{ index }}-lot" value="{{ line.lot }}"></td>
         <td>{{ line.expiry|default:"unknown" }}<input type="hidden" name="line-{{ index }}-expiry" value="{{ line.expiry }}"></td>
         {% else %}

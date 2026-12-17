@@ -107,6 +107,10 @@ def _locked_location(org_id, location_id):
     )
     if row is None:
         raise CommandRefused("LOCATION_NOT_FOUND")
+    # MOV-8, LOT-4 (#592): a two-stage transfer's in-transit location belongs to its transfer.
+    # Nobody renames, moves, retires or restores it, or places a location inside it.
+    if row.kind == "IN_TRANSIT":
+        raise CommandRefused("LOCATION_IN_TRANSIT")
     return row
 
 

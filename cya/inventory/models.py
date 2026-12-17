@@ -54,6 +54,11 @@ class StorageLocation(models.Model):
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, default="ORDINARY")
     state = models.CharField(max_length=10, default="ACTIVE")
+    # The two-stage transfer whose dispatch made this in-transit location (MOV-8, issue #592):
+    # set exactly when the kind is IN_TRANSIT, and never changed.
+    transfer = models.OneToOneField(
+        "InventoryTransfer", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "storage_location"
@@ -70,6 +75,11 @@ class StorageLocation(models.Model):
                 condition=models.Q(state__in=LOCATION_STATES), name="storage_loc_state"
             ),
             models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="storage_loc_name"),
+            models.CheckConstraint(
+                condition=models.Q(kind="IN_TRANSIT", transfer__isnull=False)
+                | (~models.Q(kind="IN_TRANSIT") & models.Q(transfer__isnull=True)),
+                name="storage_loc_transit_transfer",
+            ),
         ]
 
     def __str__(self):
@@ -705,6 +715,9 @@ LEDGER_TRANSACTION_TYPES = (
     "WITHDRAWAL",
     "TRANSFER",
     "DISPOSITION",
+    # MOV-8 (#592): closing a two-stage transfer removes what never arrived from its in-transit
+    # location; the transfer records the shortfall and opens a TRANSFER_SHORT discrepancy.
+    "TRANSIT_SHORTFALL",
     # A returnable quantity posted out of a location to its assignment, and back from it
     # (PROP-5, CST-2, issue #613). Only the assignment commands post them.
     "PROPERTY_ASSIGN",
@@ -2876,7 +2889,9 @@ class InventoryReturnLine(models.Model):
     ``base_quantity`` in base units. ``ledger_line`` is the RETURN ledger line it posted.
     A line of a linked return names ``withdrawal_line``; with ``withdrawal_pick`` it returns
     stock that pick removed (same lot and expiry, at most what it removed), and without one it
-    returns stock the line took beyond the record (its overdraw).
+    returns stock the line took beyond the record (its overdraw). A line of an unlinked return
+    may instead name ``transfer_shortfall``: it returns stock a closed transfer wrote off as never
+    arriving (same item or variant, lot and expiry, at most the shortfall; MOV-8, MOV-9).
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -2904,6 +2919,10 @@ class InventoryReturnLine(models.Model):
         InventoryWithdrawalPick, null=True, on_delete=models.PROTECT, related_name="returns"
     )
     ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="+")
+    # MOV-8, MOV-9 (#592): stock a closed transfer wrote off as never arriving, found later.
+    transfer_shortfall = models.ForeignKey(
+        "InventoryTransferShortfall", null=True, on_delete=models.PROTECT, related_name="returns"
+    )
 
     class Meta:
         db_table = "inventory_return_line"
@@ -2924,6 +2943,12 @@ class InventoryReturnLine(models.Model):
                 condition=models.Q(withdrawal_pick__isnull=True)
                 | models.Q(withdrawal_line__isnull=False),
                 name="inv_return_line_pick_line",
+            ),
+            # A line returns against a withdrawal or a transfer's shortfall, not both.
+            models.CheckConstraint(
+                condition=models.Q(withdrawal_line__isnull=True)
+                | models.Q(transfer_shortfall__isnull=True),
+                name="inv_return_line_one_source",
             ),
         ]
 
@@ -2971,27 +2996,47 @@ class InventoryReturnEvent(models.Model):
         return f"InventoryReturnEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
-# Immediate transfers (SPEC 10.8 MOV-2, MOV-3, MOV-7, 10.7 LED-5, issue #591). A transfer is
-# drafted, then posted as one TRANSFER ledger transaction that moves the confirmed stock groups
-# from its source location to its destination with their lot, expiry and cost layers; a draft
-# holds nothing. Unlike a withdrawal there is no overdraw: posting moves every confirmed quantity
-# or nothing.
-TRANSFER_STATUSES = ("DRAFT", "POSTED", "DISCARDED")
-TRANSFER_EVENT_TYPES = ("CREATED", "UPDATED", "DISCARDED", "POSTED")
+# Transfers (SPEC 10.8 MOV-2, MOV-3, MOV-7, MOV-8, 10.7 LED-5, issues #591 and #592). A transfer
+# is drafted, then either posted as one TRANSFER ledger transaction that moves the confirmed stock
+# groups from its source location to its destination with their lot, expiry and cost layers, or
+# dispatched in two stages (MOV-8): dispatching moves them into the transfer's own in-transit
+# location, each receipt moves what arrived on to the destination, and the transfer is RECEIVED
+# once nothing is left in transit or CLOSED when what never arrived is written off as its
+# shortfall. A draft holds nothing. Unlike a withdrawal there is no overdraw: posting or
+# dispatching moves every confirmed quantity or nothing.
+TRANSFER_STATUSES = ("DRAFT", "POSTED", "DISCARDED", "IN_TRANSIT", "RECEIVED", "CLOSED")
+TRANSFER_DISPATCHED_STATUSES = ("IN_TRANSIT", "RECEIVED", "CLOSED")
+# MOV-8: chosen on the draft. An IMMEDIATE transfer is posted; a TWO_STAGE one is dispatched.
+TRANSFER_MODES = ("IMMEDIATE", "TWO_STAGE")
+TRANSFER_EVENT_TYPES = (
+    "CREATED",
+    "UPDATED",
+    "DISCARDED",
+    "POSTED",
+    "DISPATCHED",
+    "RECEIVED",
+    "CLOSED",
+)
 MAX_TRANSFER_NOTES = 2000
 
 
 class InventoryTransfer(models.Model):
-    """One immediate transfer (MOV-3, MOV-7): its two locations and, once posted, its transaction.
+    """One transfer (MOV-3, MOV-7, MOV-8): its two locations and what posting or dispatch wrote.
 
     Every line moves stock from ``source_location`` to ``destination_location``, which differ.
     A posted transfer names the TRANSFER transaction its posting wrote and is never changed; a
-    discarded draft is kept.
+    discarded draft is kept. A dispatched transfer (MOV-8) names its own in-transit location and
+    the TRANSFER transaction that moved its stock there; its receipts and shortfall are
+    ``receipts`` and ``shortfalls``. ``closed_at`` is when it became RECEIVED or CLOSED, and
+    ``close_reason`` why a CLOSED transfer was closed short. ``mode`` is chosen on the draft:
+    an IMMEDIATE transfer is posted and a TWO_STAGE one dispatched (MOV-8); it never changes
+    once the draft is posted, dispatched or discarded.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
-    status = models.CharField(max_length=9, default="DRAFT")
+    status = models.CharField(max_length=10, default="DRAFT")
+    mode = models.CharField(max_length=9, default="IMMEDIATE")
     source_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
     destination_location = models.ForeignKey(
         StorageLocation, on_delete=models.PROTECT, related_name="+"
@@ -3004,6 +3049,15 @@ class InventoryTransfer(models.Model):
         LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
     )
     posted_at = models.DateTimeField(null=True)
+    transit_location = models.OneToOneField(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    dispatch_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    dispatched_at = models.DateTimeField(null=True)
+    closed_at = models.DateTimeField(null=True)
+    close_reason = models.TextField(default="", blank=True)
 
     class Meta:
         db_table = "inventory_transfer"
@@ -3033,6 +3087,53 @@ class InventoryTransfer(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(revision__gte=1), name="inv_transfer_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mode__in=TRANSFER_MODES), name="inv_transfer_mode"
+            ),
+            # MOV-8: only a two-stage transfer is dispatched, and only an immediate one posted.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(status__in=TRANSFER_DISPATCHED_STATUSES) | models.Q(mode="TWO_STAGE")
+                )
+                & (~models.Q(status="POSTED") | models.Q(mode="IMMEDIATE")),
+                name="inv_transfer_mode_status",
+            ),
+            # MOV-8: a dispatched transfer names its in-transit location and dispatch.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status__in=TRANSFER_DISPATCHED_STATUSES,
+                        transit_location__isnull=False,
+                        dispatch_transaction__isnull=False,
+                        dispatched_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(status__in=TRANSFER_DISPATCHED_STATUSES)
+                        & models.Q(
+                            transit_location__isnull=True,
+                            dispatch_transaction__isnull=True,
+                            dispatched_at__isnull=True,
+                        )
+                    )
+                ),
+                name="inv_transfer_dispatched",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status__in=("RECEIVED", "CLOSED"), closed_at__isnull=False)
+                    | (
+                        ~models.Q(status__in=("RECEIVED", "CLOSED"))
+                        & models.Q(closed_at__isnull=True)
+                    )
+                ),
+                name="inv_transfer_closed",
+            ),
+            # Only a transfer closed short says why.
+            models.CheckConstraint(
+                condition=models.Q(status="CLOSED", close_reason__regex=r"\S")
+                | (~models.Q(status="CLOSED") & models.Q(close_reason="")),
+                name="inv_transfer_close_reason",
             ),
         ]
         indexes = [
@@ -3133,7 +3234,7 @@ class InventoryTransferEvent(models.Model):
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
     sequence = models.PositiveBigIntegerField()
-    event_type = models.CharField(max_length=9)
+    event_type = models.CharField(max_length=10)
     snapshot = models.JSONField()
     recorded_at = models.DateTimeField()
 
@@ -3156,6 +3257,107 @@ class InventoryTransferEvent(models.Model):
 
     def __str__(self):
         return f"InventoryTransferEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class InventoryTransferReceipt(models.Model):
+    """One receipt of a dispatched transfer at its destination (MOV-8).
+
+    ``ledger_transaction`` is the TRANSFER transaction that moved what arrived from the transfer's
+    in-transit location to its destination; its actor and recorded instant are who received it
+    and when. ``receipt_number`` counts the transfer's receipts from 1. Append-only.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(
+        InventoryTransfer, on_delete=models.PROTECT, related_name="receipts"
+    )
+    receipt_number = models.PositiveIntegerField()
+    ledger_transaction = models.OneToOneField(
+        LedgerTransaction, on_delete=models.PROTECT, related_name="+"
+    )
+    notes = models.TextField(default="", blank=True)
+
+    class Meta:
+        db_table = "inventory_transfer_receipt"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_transfer_receipt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["transfer", "receipt_number"], name="inv_transfer_receipt_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(receipt_number__gte=1), name="inv_transfer_receipt_num_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferReceipt #{self.receipt_number} ({self.pk})"
+
+
+class InventoryTransferReceiptLine(models.Model):
+    """How much of one dispatched pick a receipt took in, in base units (MOV-8). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    receipt = models.ForeignKey(
+        InventoryTransferReceipt, on_delete=models.PROTECT, related_name="lines"
+    )
+    pick = models.ForeignKey(
+        InventoryTransferPick, on_delete=models.PROTECT, related_name="received"
+    )
+    quantity = models.BigIntegerField()
+
+    class Meta:
+        db_table = "inventory_transfer_receipt_line"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_transfer_rcpt_line_org_id"
+            ),
+            models.UniqueConstraint(fields=["receipt", "pick"], name="inv_transfer_rcpt_line_pick"),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_transfer_rcpt_line_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferReceiptLine {self.quantity} ({self.pk})"
+
+
+class InventoryTransferShortfall(models.Model):
+    """What of one dispatched pick never arrived, written off when its transfer was closed short
+    (MOV-8): ``ledger_line`` is the TRANSIT_SHORTFALL line that removed it from the in-transit
+    location and ``discrepancy`` the TRANSFER_SHORT discrepancy it opened. A return of stock
+    found later may name it (MOV-9). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(
+        InventoryTransfer, on_delete=models.PROTECT, related_name="shortfalls"
+    )
+    pick = models.OneToOneField(
+        InventoryTransferPick, on_delete=models.PROTECT, related_name="shortfall"
+    )
+    quantity = models.BigIntegerField()
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="+")
+    discrepancy = models.OneToOneField(
+        InventoryDiscrepancy, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_transfer_shortfall"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_transfer_short_org_id"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_transfer_short_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferShortfall {self.quantity} ({self.pk})"
 
 
 # Dispositions (SPEC 10.8 MOV-3, MOV-11, 10.7 LED-5, issue #594). A disposition is drafted, then
