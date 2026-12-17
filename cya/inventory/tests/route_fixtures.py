@@ -70,6 +70,12 @@ class InventoryIsolationFixtures:
             "hold_id": self.agency_a_hold(),
         }
         objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
+        # #596: the posted return's RETURN transaction, for the transaction page route.
+        from cya.inventory.models import InventoryReturn
+
+        objects["transaction_id"] = str(
+            InventoryReturn.objects.get(pk=objects["return_id"]).posted_transaction_id
+        )
         return objects
 
     def agency_a_incident(self, asset_id):
@@ -571,4 +577,6 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "assignment_id": str(assignment.pk),
         "incident_id": incident_id,
         "hold_id": str(hold.pk),
+        # #596: the posted return's RETURN transaction, for the transaction page.
+        "transaction_id": str(returned.posted_transaction_id),
     }

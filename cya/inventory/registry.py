@@ -39,6 +39,7 @@ ROUTES = frozenset(
         "inventory-hold-new",
         "inventory-hold",
         "inventory-recall",
+        "inventory-transaction",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -158,6 +159,9 @@ VIEW_AS_READABLE = frozenset(
         "inventory-hold-new",
         "inventory-hold",
         "inventory-recall",
+        # A posted transaction (SPEC 10.9 LCR-1, issue #596) shows only when the target user may
+        # view stock wherever it moved stock; correcting it is a POST, refused under view-as.
+        "inventory-transaction",
         # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
         # what the target user may see, the new-transfer form only to a target with manage stock at
         # an active location, and a receive page only the incoming delivery to a target who
@@ -229,6 +233,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-hold-new",
         "inventory-hold",
         "inventory-recall",
+        "inventory-transaction",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -273,6 +278,8 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "PROPERTY_CONDITION": "PropertyCondition",
         "PROPERTY_INCIDENT": "PropertyIncident",
         "STOCK_HOLD": "StockHold",
+        # A guided correction's CORRECTION transaction (LCR-1, issue #596).
+        "LEDGER_CORRECTION": "LedgerTransaction",
     }
 )
 

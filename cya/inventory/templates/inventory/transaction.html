@@ -1,0 +1,103 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block page_heading %}<h1>{{ title }}</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The correction was posted.{% if released %} Some disposed stock came back unheld because its hold was released.{% endif %}</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+<section class="panel" aria-labelledby="transaction-summary">
+  <h2 id="transaction-summary">{{ type_label }}</h2>
+  <dl>
+    <dt>Effective</dt><dd><time datetime="{{ row.effective_at|utc_iso }}">{{ row.effective_at|station_time }}</time></dd>
+    <dt>Recorded</dt><dd><time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time> by {{ row.actor_user.display_name|default:row.actor_user.email }}</dd>
+    {% if destination_label %}<dt>Destination</dt><dd>{{ destination_label }}</dd>{% endif %}
+    {% if row.reason %}<dt>Reason</dt><dd>{{ row.reason }}</dd>{% endif %}
+    {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }} <code>{{ row.corrects_id }}</code></a></dd>{% endif %}
+    <dt>Transaction</dt><dd><code>{{ row.pk }}</code></dd>
+  </dl>
+  <table>
+    <caption>Lines, in base units</caption>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Change</th><th scope="col">Taken back</th></tr></thead>
+    <tbody>
+    {% for line in lines %}
+      <tr>
+        <td>{{ line.line_number }}</td>
+        <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+        <td>{{ line.location.name }}{% if line.counterpart_location %} ({% if line.base_quantity < 0 %}to{% else %}from{% endif %} {{ line.counterpart_location.name }}){% endif %}</td>
+        <td>{{ line.lot|default:"—" }}{% if line.expiry %}, expires {{ line.expiry.isoformat }}{% endif %}</td>
+        <td>{{ line.base_quantity }} {{ line.item.base_unit }}</td>
+        <td>{{ line.taken_back }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% if corrected_by %}
+<section class="panel" aria-labelledby="transaction-corrections">
+  <h2 id="transaction-corrections">Corrections</h2>
+  <ul>
+  {% for other in corrected_by %}
+    <li><a href="{% url 'inventory-transaction' other.pk %}">{{ other.type_label }}{% if other.transaction_type != "CORRECTION" %} (replacement){% endif %}</a>, recorded <time datetime="{{ other.recorded_at|utc_iso }}">{{ other.recorded_at|station_time }}</time> by {{ other.actor_user.display_name|default:other.actor_user.email }}: {{ other.reason }}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if workflow %}
+<section class="panel" aria-labelledby="transaction-workflow">
+  <h2 id="transaction-workflow">Correcting this transaction</h2>
+  <p>{{ workflow.0 }} <a href="{% url workflow.1 %}">Go there</a>.</p>
+</section>
+{% elif can_correct %}
+<form method="post" class="panel" aria-labelledby="transaction-correct">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  <h2 id="transaction-correct">Correct this transaction</h2>
+  <p>The correction takes back what you enter below, at this transaction's effective date, and can post a replacement. The original stays in the history. A transfer's two legs are taken back together, by the same quantity.</p>
+  <fieldset>
+    <legend>Take back (base units)</legend>
+    {% for line in lines %}
+    <p><label>Line {{ line.line_number }}: {{ line.item.name }} at {{ line.location.name }} (up to {{ line.remaining }})
+      <input name="reverse-{{ line.pk }}" inputmode="numeric" {% if not line.remaining %}disabled{% endif %}></label></p>
+    {% endfor %}
+  </fieldset>
+  {% if can_replace %}
+  <fieldset>
+    <legend>Replacement (optional)</legend>
+    <p><label><input type="checkbox" name="replace" value="1"> Post a replacement {{ type_label|lower }} at the same date</label></p>
+    {% if row.transaction_type == "WITHDRAWAL" %}
+    <p><label>Destination
+      <select name="replace-destination">{% for value in destinations %}<option value="{{ value }}" {% if value == row.destination %}selected{% endif %}>{{ value|lower|capfirst }}</option>{% endfor %}</select></label>
+      <label>Destination details <input name="replace-destination-text" value="{{ row.destination_text }}" maxlength="200"></label></p>
+    {% endif %}
+    {% for line in lines %}{% if row.transaction_type != "TRANSFER" or line.base_quantity < 0 %}
+    <p>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}
+      <label>Quantity (base units, blank for none) <input name="replace-{{ line.pk }}-quantity" inputmode="numeric"></label>
+      <label>Location id <input name="replace-{{ line.pk }}-location" value="{{ line.location_id }}"></label>
+      {% if row.transaction_type == "TRANSFER" %}<label>Destination location id <input name="replace-{{ line.pk }}-destination" value="{{ line.counterpart_location_id }}"></label>{% endif %}
+      <label>Lot <input name="replace-{{ line.pk }}-lot" value="{{ line.lot }}" maxlength="100"></label>
+      <label>Expiry <input type="date" name="replace-{{ line.pk }}-expiry" value="{% if line.expiry %}{{ line.expiry.isoformat }}{% endif %}"></label>
+      {% if row.transaction_type == "RECEIPT" or row.transaction_type == "OPENING_BALANCE" %}<label>Cost per base unit (blank for unknown) <input name="replace-{{ line.pk }}-cost" value="{{ line.default_cost }}" inputmode="decimal"></label>{% endif %}
+    </p>
+    {% endif %}{% endfor %}
+  </fieldset>
+  {% endif %}
+  <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
+  <p><button type="submit" name="action" value="correct">Post correction</button></p>
+</form>
+{% if offer_reconcile %}
+<form method="post" class="panel" aria-labelledby="transaction-reconcile">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <h2 id="transaction-reconcile">Record for reconciliation</h2>
+  <p>This opens a discrepancy for the quantity that cannot be taken back. It changes no stock.</p>
+  <p><label>Line
+    <select name="line_id">{% for line in lines %}{% if line.remaining %}<option value="{{ line.pk }}">Line {{ line.line_number }}: {{ line.item.name }} at {{ line.location.name }}</option>{% endif %}{% endfor %}</select></label>
+    <label>Quantity (base units) <input name="quantity" inputmode="numeric" required></label></p>
+  <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
+  <p><button type="submit" name="action" value="reconcile">Record for reconciliation</button></p>
+</form>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

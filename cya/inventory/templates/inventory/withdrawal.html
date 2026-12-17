@@ -15,7 +15,7 @@
     <dt>Destination</dt><dd>{{ row.destination_label }}</dd>
     {% if linked_problem %}<dt>Restocks problem</dt><dd><a href="{{ linked_problem.url }}">{{ linked_problem.summary }}</a></dd>{% endif %}
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
-    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% if row.posted_transaction_id %}; transaction <code>{{ row.posted_transaction_id }}</code>{% else %}; nothing was removed from the recorded stock{% endif %}</dd>{% endif %}
+    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% if row.posted_transaction_id %}; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a>{% else %}; nothing was removed from the recorded stock{% endif %}</dd>{% endif %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>
   {% if row.status == "POSTED" %}<p class="hint">A posted withdrawal is never changed. Stock taken beyond what was recorded is an overdraw, and a discrepancy was opened for it.</p>{% endif %}
