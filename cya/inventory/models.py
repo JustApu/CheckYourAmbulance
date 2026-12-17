@@ -2431,7 +2431,7 @@ class PropertyIncidentEvent(models.Model):
 # documents kept unaltered, each in its own stored_file row (§17.10 FS-2). A file is removed with
 # a reason; it is never changed or deleted here.
 PROPERTY_INCIDENT_MAX_FILES = 10
-PROPERTY_INCIDENT_FILE_EVENT_TYPES = ("REMOVE",)
+PROPERTY_INCIDENT_FILE_EVENT_TYPES = ("REMOVE", "PURGE")
 
 
 class PropertyIncidentFile(models.Model):
@@ -2475,7 +2475,8 @@ class PropertyIncidentFile(models.Model):
 
 
 class PropertyIncidentFileEvent(models.Model):
-    """The append-only removal of one incident file, with its reason (PHO-10, PHO-7)."""
+    """The append-only removal of one incident file, then its purge, each with a reason (PHO-10,
+    PHO-7). A purge replayed after a restore is a named service action with no user."""
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
@@ -2487,7 +2488,11 @@ class PropertyIncidentFileEvent(models.Model):
     sequence = models.PositiveBigIntegerField()
     event_type = models.CharField(max_length=10)
     reason = models.TextField()
-    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    service_identity = models.CharField(max_length=200, blank=True, default="")
+    job_key = models.CharField(max_length=200, blank=True, default="")
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
     recorded_at = models.DateTimeField()
@@ -2504,8 +2509,11 @@ class PropertyIncidentFileEvent(models.Model):
             models.UniqueConstraint(
                 fields=["file", "sequence"], name="property_incident_fevt_sequence"
             ),
+            # A removal first, then at most one purge.
             models.CheckConstraint(
-                condition=models.Q(sequence=1), name="property_incident_fevt_seq"
+                condition=models.Q(event_type="REMOVE", sequence=1)
+                | models.Q(event_type="PURGE", sequence=2),
+                name="property_incident_fevt_seq",
             ),
             models.CheckConstraint(
                 condition=models.Q(event_type__in=PROPERTY_INCIDENT_FILE_EVENT_TYPES),

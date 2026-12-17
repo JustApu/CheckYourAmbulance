@@ -10,6 +10,8 @@
   is always downloaded. A removed file is gone (410). Content comes from the server copy, or from
   the archive once the server copy has been removed. Never while viewing as another user.
 - ``POST /inventory/incidents/<id>/files/<file_id>/remove/``: remove a file with a reason.
+- ``POST /inventory/incidents/<id>/files/<file_id>/purge/``: an Administrator purges a removed
+  file with a reason (PHO-7); the purge pipeline then deletes its copies.
 
 Anyone outside the incident's audience gets a not-found answer (IAZ-5). The commands in
 ``cya.inventory.incident_files`` check every grant again under their locks.
@@ -66,7 +68,9 @@ REFUSALS = {
     "FILE_LIMIT_REACHED": "This incident already holds 10 files. Remove one to add another.",
     "FILE_NOT_FOUND": "That file was not found.",
     "FILE_REMOVED": "That file was already removed.",
-    "REASON_REQUIRED": "Give a reason for removing the file.",
+    "FILE_NOT_REMOVED": "Remove the file before purging it.",
+    "FILE_PURGED": "That file was already purged.",
+    "REASON_REQUIRED": "Give a reason.",
     "REASON_TOO_LONG": "Give a reason of up to 2,000 characters.",
     "INVALID_FILE": INVALID,
 }
@@ -357,4 +361,46 @@ def incident_file_remove(request, incident_id, file_id):
             return _forbidden(request)
         if error is None:
             return _saved(row, "file-removed")
+    return detail_response(request, user, access, row, may_resolve, error=error, status=status)
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["POST"])
+def incident_file_purge(request, incident_id, file_id):
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    if getattr(request, "cya_view_as_context", None) is not None:
+        return _forbidden(request)
+    try:
+        uuid.UUID(file_id)
+        user, access, row, may_resolve = _incident_for_files(request, incident_id)
+        file_row = PropertyIncidentFile.objects.filter(
+            organization_id=user.organization_id, incident=row, pk=file_id
+        ).first()
+    except ValueError:
+        raise Http404 from None
+    except (DatabaseError, AuthorizationUnavailable) as failure:
+        logger.error("property incident unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, "inventory/property_incident.html", "Incident unavailable")
+    if file_row is None:
+        raise Http404
+    try:
+        context = _context(user, _operation_id(request))
+    except CommandRefused:
+        error, status = INVALID, 400
+    else:
+        error, status, _result = _run(
+            request,
+            user,
+            lambda: incident_files.purge_file(
+                file_id=str(file_row.pk), reason=request.POST.get("reason", ""), **context
+            ),
+            REFUSALS,
+        )
+        if status == 403:
+            return _forbidden(request)
+        if error is None:
+            return _saved(row, "file-purged")
     return detail_response(request, user, access, row, may_resolve, error=error, status=status)

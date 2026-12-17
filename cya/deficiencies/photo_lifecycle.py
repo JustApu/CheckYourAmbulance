@@ -850,12 +850,52 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
     return report
 
 
-def _remove_purged_server_copy(organization_id, outbox):
+def _purge_owner(organization_id, outbox):
+    """``(lock, expected content hash)`` for the outbox's owner, or None when its row is gone.
+
+    ``lock`` takes the owner's row lock: the deficiency's, or the incident's for an incident
+    file (PHO-10), which orders this with that owner's other file writers.
+    """
+    if outbox.incident_file_id is not None:
+        from cya.inventory.models import PropertyIncident, PropertyIncidentFile
+
+        file_row = (
+            PropertyIncidentFile.objects.select_related("stored_file")
+            .filter(organization_id=organization_id, pk=outbox.incident_file_id)
+            .first()
+        )
+        if file_row is None:
+            return None
+
+        def lock_incident():
+            return (
+                PropertyIncident.objects.select_for_update()
+                .filter(organization_id=organization_id, pk=file_row.incident_id)
+                .first()
+            )
+
+        return lock_incident, file_row.stored_file.content_hash
     photo = DeficiencyPhoto.objects.filter(
         organization_id=organization_id, pk=outbox.photo_id
     ).first()
     if photo is None:
+        return None
+
+    def lock_deficiency():
+        return (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=photo.deficiency_id)
+            .first()
+        )
+
+    return lock_deficiency, photo.stored_file.content_hash
+
+
+def _remove_purged_server_copy(organization_id, outbox):
+    owner = _purge_owner(organization_id, outbox)
+    if owner is None:
         return "skipped"
+    lock_owner, expected_hash = owner
     job_key = json.dumps(
         [str(outbox.operation_id), str(outbox.stored_file_id)], separators=(",", ":")
     )
@@ -882,11 +922,7 @@ def _remove_purged_server_copy(organization_id, outbox):
         return Actor(service_identity=PURGE_CLEANUP_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        lock = (
-            DeficiencyLock.objects.select_for_update()
-            .filter(organization_id=organization_id, deficiency_id=photo.deficiency_id)
-            .first()
-        )
+        lock = lock_owner()
         if (
             lock is None
             or not PhotoPurgeDelivery.objects.filter(
@@ -899,7 +935,7 @@ def _remove_purged_server_copy(organization_id, outbox):
             .filter(organization_id=organization_id, pk=outbox.stored_file_id)
             .first()
         )
-        if stored_file is None or stored_file.content_hash != photo.stored_file.content_hash:
+        if stored_file is None or stored_file.content_hash != expected_hash:
             raise PhotoStoreError("purged photo metadata is inconsistent")
         if not StoredFileEvent.objects.filter(
             organization_id=organization_id,
@@ -918,7 +954,12 @@ def _remove_purged_server_copy(organization_id, outbox):
         ) + 1
 
         def apply(receipt, actor):
-            delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, str(stored_file.pk))
+            delete_file(
+                settings.CYA_PHOTO_STORE_ROOT,
+                organization_id,
+                str(stored_file.pk),
+                kind=stored_file.kind,
+            )
             StoredFileEvent.objects.create(
                 organization_id=organization_id,
                 stored_file=stored_file,

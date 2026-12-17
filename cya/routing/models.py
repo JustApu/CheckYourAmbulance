@@ -1374,12 +1374,22 @@ class ProvisioningJobChange(models.Model):
 
 
 class RoutingPhotoPurge(models.Model):
-    """Durable routing-database marker that a photo image must never be served again."""
+    """Durable routing-database marker that a purged file must never be served again.
+
+    Its owner is a deficiency photo (PHO-7) or a property incident file (PHO-10): ``photo_id``
+    holds the owner row's id, ``owner_kind`` says which, and ``file_kind`` is the stored file's
+    kind, which names its archive object.
+    """
+
+    OWNER_KINDS = ("DEFICIENCY_PHOTO", "PROPERTY_INCIDENT_FILE")
+    FILE_KINDS = ("JPEG", "PDF")
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
     file_identifier = IdentityIDField()
     photo_id = IdentityIDField()
+    owner_kind = models.CharField(max_length=30, default="DEFICIENCY_PHOTO")
+    file_kind = models.CharField(max_length=10, default="JPEG")
     operation_id = IdentityIDField()
     reason = models.CharField(max_length=4000)
     recorded_at = models.DateTimeField()
@@ -1405,6 +1415,12 @@ class RoutingPhotoPurge(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(reason__regex=r"\S"), name="routing_photopurge_reason"
+            ),
+            # A photo is a JPEG; an incident file is a JPEG photo or a PDF document.
+            models.CheckConstraint(
+                condition=models.Q(owner_kind="DEFICIENCY_PHOTO", file_kind="JPEG")
+                | models.Q(owner_kind="PROPERTY_INCIDENT_FILE", file_kind__in=("JPEG", "PDF")),
+                name="routing_photopurge_owner_kind",
             ),
         ]
 

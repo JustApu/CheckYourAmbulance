@@ -38,10 +38,14 @@ def _run(args):
         raise PhotoArchiveDeleteUnavailable("archive command failed") from exc
 
 
-def delete_archive_object(agency_id, file_identifier):
-    """Permanently delete one deterministic object and verify all B2 versions are gone."""
+def delete_archive_object(agency_id, file_identifier, *, kind="JPEG"):
+    """Permanently delete one deterministic object and verify all B2 versions are gone.
+
+    ``kind`` is the stored file's kind, from the purge marker: a JPEG photo, or an incident's
+    PDF document (PHO-10), whose object ends ``.pdf``.
+    """
     try:
-        object_id = archive_object_id(agency_id, file_identifier)
+        object_id = archive_object_id(agency_id, file_identifier, kind=kind)
     except PhotoArchiveUnavailable as exc:
         raise PhotoArchiveDeleteUnavailable("archive object identity is invalid") from exc
 

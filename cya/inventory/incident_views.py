@@ -67,6 +67,7 @@ SAVED_MESSAGES = {
     "1": "The incident was saved.",
     "file": "The file was added.",
     "file-removed": "The file was removed.",
+    "file-purged": "The file was purged. Its copies are deleted shortly.",
 }
 # PHO-5, with documents (PHO-10).
 FILE_WARNING = (
@@ -346,8 +347,14 @@ def _files_context(request, user, access, row):
         item.kind_label = FILE_KIND_LABELS.get(item.stored_file.kind, "File")
         item.may_remove = not troubleshooting and incident_files.may_remove(user, access, item, row)
     removed = list(incident_files.removed_files(row))
+    purges = incident_files.purges_by_file(row)
+    may_purge = (
+        not troubleshooting and access is not None and incident_files.may_purge(access.roles)
+    )
     for event in removed:
         event.kind_label = FILE_KIND_LABELS.get(event.file.stored_file.kind, "File")
+        event.purge = purges.get(event.file_id)
+        event.may_purge = may_purge and event.purge is None
     return {
         "files_visible": True,
         "troubleshooting": troubleshooting,

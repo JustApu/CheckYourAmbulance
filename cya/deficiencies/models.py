@@ -1732,11 +1732,19 @@ class StoredFileEvent(models.Model):
 
 
 class PhotoPurgeOutbox(Evidence):
-    """Agency-only purge intent; the routing marker is delivered from a durable server spool."""
+    """Agency-only purge intent; the routing marker is delivered from a durable server spool.
+
+    Its owner is exactly one of a deficiency photo and a property incident file (PHO-7, PHO-10).
+    """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
-    photo = models.OneToOneField(DeficiencyPhoto, on_delete=models.PROTECT, related_name="+")
+    photo = models.OneToOneField(
+        DeficiencyPhoto, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    incident_file = models.OneToOneField(
+        "cya_inventory.PropertyIncidentFile", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     stored_file = models.OneToOneField(StoredFile, on_delete=models.PROTECT, related_name="+")
     operation_id = IdentityIDField()
     # Original human requester survives replay into a snapshot that predates the purge.
@@ -1762,6 +1770,11 @@ class PhotoPurgeOutbox(Evidence):
                 name="photopurgeout_org_source_operation",
             ),
             models.CheckConstraint(condition=non_blank("reason"), name="photopurgeout_reason"),
+            models.CheckConstraint(
+                condition=models.Q(photo__isnull=False, incident_file__isnull=True)
+                | models.Q(photo__isnull=True, incident_file__isnull=False),
+                name="photopurgeout_one_owner",
+            ),
         ]
 
 

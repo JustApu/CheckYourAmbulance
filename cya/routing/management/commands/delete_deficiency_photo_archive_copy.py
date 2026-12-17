@@ -52,7 +52,9 @@ class Command(BaseCommand):
                     .filter(purge_id=purge_id)
                     .first()
                 )
-                archive_result = delete_archive_object(purge.agency_id, purge.file_identifier)
+                archive_result = delete_archive_object(
+                    purge.agency_id, purge.file_identifier, kind=purge.file_kind
+                )
 
                 if existing is not None:
                     record_change(
