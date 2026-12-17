@@ -1,0 +1,557 @@
+"""Backdated entry on the posting commands and their pages (SPEC 10.9 LCR-2, LCR-3; 10.8 MOV-6,
+MOV-8, MOV-9, MOV-11; issue #597 part B)."""
+
+import datetime
+from zoneinfo import ZoneInfo
+
+from django.test import SimpleTestCase
+from django.utils import timezone
+from django.utils.html import escape
+
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.models import AuditEvent
+from cya.inventory import (
+    backdating,
+    backdating_entry,
+    costs,
+    dispositions,
+    receiving,
+    returns,
+    transfers,
+    withdrawals,
+)
+from cya.inventory.models import (
+    InventoryDiscrepancy,
+    InventoryDisposition,
+    InventoryReceipt,
+    InventoryTransfer,
+    InventoryTransferReceipt,
+    InventoryWithdrawal,
+    LedgerTransaction,
+)
+from cya.inventory.tests.test_dispositions import DispositionCase
+from cya.inventory.tests.test_ledger import LATER
+from cya.inventory.tests.test_receiving import ReceivingCase
+from cya.inventory.tests.test_returns import ReturnCase
+from cya.inventory.tests.test_two_stage_transfers import TwoStagePageCase
+from cya.inventory.transfer_views import transfer_detail, transfer_receive
+
+WHY = "Synthetic paper record entered late"
+
+
+class EntryFieldTests(SimpleTestCase):
+    def test_the_fields_give_now_or_a_station_local_instant(self):
+        with timezone.override(ZoneInfo("America/Chicago")):
+            self.assertEqual(backdating_entry.entered({}), {"effective_at": None, "reason": ""})
+            self.assertEqual(
+                backdating_entry.entered({"when": "now", "backdating_reason": WHY}),
+                {"effective_at": None, "reason": ""},
+            )
+            entered = backdating_entry.entered(
+                {"when": "at", "at": "2026-03-01T08:30", "backdating_reason": WHY}
+            )
+            self.assertEqual(
+                entered["effective_at"],
+                datetime.datetime(2026, 3, 1, 14, 30, tzinfo=datetime.UTC),
+            )
+            self.assertEqual(entered["reason"], WHY)
+            # A command whose own reason serves takes no backdating reason.
+            self.assertEqual(
+                set(
+                    backdating_entry.entered({"when": "at", "at": "2026-03-01T08:30"}, reason=False)
+                ),
+                {"effective_at"},
+            )
+            for bad in (
+                {"when": "later"},
+                {"when": "at"},
+                {"when": "at", "at": "2026-03-01"},
+                {"when": "at", "at": "not a time"},
+                # Skipped by the clock change in that zone.
+                {"when": "at", "at": "2026-03-08T02:30"},
+            ):
+                with self.subTest(bad=bad), self.assertRaises(CommandRefused) as caught:
+                    backdating_entry.entered(bad)
+                self.assertEqual(caught.exception.reason_code, "INVALID_EFFECTIVE_AT")
+
+    def test_a_request_records_backdating_only_when_it_backdates(self):
+        instant = datetime.datetime(2026, 3, 1, 14, 30, tzinfo=datetime.UTC)
+        self.assertEqual(backdating.request_fields(None, ""), {})
+        self.assertEqual(
+            backdating.request_fields(instant, WHY),
+            {"effective_at": instant.isoformat(), "reason": WHY},
+        )
+
+    def test_not_before_refuses_only_an_earlier_instant(self):
+        instant = datetime.datetime(2026, 3, 1, 14, 30, tzinfo=datetime.UTC)
+        tick = datetime.timedelta(microseconds=1)
+        backdating.not_before(None, instant, "EARLY")
+        backdating.not_before(instant, None, "EARLY")
+        backdating.not_before(instant, instant, "EARLY")
+        with self.assertRaises(CommandRefused) as caught:
+            backdating.not_before(instant - tick, instant, "EARLY")
+        self.assertEqual(caught.exception.reason_code, "EARLY")
+        with self.assertRaises(CommandRefused) as caught:
+            backdating.not_before("2026-03-01", instant, "EARLY")
+        self.assertEqual(caught.exception.reason_code, "INVALID_EFFECTIVE_AT")
+
+
+class BackdatingMixin:
+    def ago(self, **delta):
+        return timezone.now() - datetime.timedelta(**delta)
+
+    def set_window(self, hours):
+        current = backdating.current_window(self.org.pk)
+        self.invoke(
+            backdating.set_window,
+            window_hours=hours,
+            revision=0 if current is None else current.revision,
+        )
+
+    def stock(self, quantity, location_id=None, **extra):
+        """Stock received three days ago, so a posting may be backdated after it."""
+        self.post(
+            "RECEIPT",
+            [self.line(location_id or self.shelf, quantity, **extra)],
+            effective_at=self.ago(days=3),
+            reason=WHY,
+        )
+        return self.group(
+            location_id=location_id,
+            lot=extra.get("lot", "L1"),
+            expiry=extra.get("expiry", LATER),
+        )
+
+
+class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
+    """The supervisor manages the shelf (the source) only; the receiver the cabinet (the
+    destination) only. Each leg needs the override only where that leg is."""
+
+    def dispatch_at(self, transfer_id, effective_at, actor=None, reason=""):
+        return self.invoke(
+            transfers.dispatch_transfer,
+            actor or self.supervisor,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+            effective_at=effective_at,
+            reason=reason,
+        ).body
+
+    def receive_at(self, transfer_id, quantities, effective_at, actor=None, reason=""):
+        return self.invoke(
+            transfers.receive_transfer,
+            actor or self.receiver,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+            lines=self.receipt(transfer_id, quantities),
+            effective_at=effective_at,
+            reason=reason,
+        ).body
+
+    def receive_refusal(self, transfer_id, quantities, effective_at, reason=""):
+        return self.refusal(
+            transfers.receive_transfer,
+            self.receiver,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+            lines=self.receipt(transfer_id, quantities),
+            effective_at=effective_at,
+            reason=reason,
+        )
+
+    def close_at(self, transfer_id, effective_at, actor=None):
+        return self.invoke(
+            transfers.close_transfer,
+            actor or self.receiver,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+            reason="Synthetic loss in transit",
+            effective_at=effective_at,
+        ).body
+
+    def close_refusal(self, transfer_id, effective_at):
+        return self.refusal(
+            transfers.close_transfer,
+            self.receiver,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+            reason="Synthetic loss in transit",
+            effective_at=effective_at,
+        )
+
+    def effective(self, transaction_id):
+        return LedgerTransaction.objects.get(pk=transaction_id).effective_at
+
+    def test_a_dispatch_beyond_the_window_needs_the_override_at_the_source_only(self):
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        earlier = self.ago(hours=5)
+        self.assertEqual(
+            self.refusal(
+                transfers.dispatch_transfer,
+                self.supervisor,
+                transfer_id=transfer_id,
+                revision=self.revision(transfer_id),
+                effective_at=earlier,
+            ),
+            "BACKDATING_REASON_REQUIRED",
+        )
+        # At the destination it does not count; the in-transit location is never checked.
+        self.allow("backdate_beyond_window", self.cabinet)
+        with self.assertRaises(CommandDenied):
+            self.dispatch_at(transfer_id, earlier, reason=WHY)
+        self.allow("backdate_beyond_window", self.shelf)
+        body = self.dispatch_at(transfer_id, earlier, reason=WHY)
+        row = InventoryTransfer.objects.get(pk=transfer_id)
+        self.assertEqual(row.status, "IN_TRANSIT")
+        self.assertEqual(self.effective(row.dispatch_transaction_id), earlier)
+        transaction = LedgerTransaction.objects.get(pk=row.dispatch_transaction_id)
+        self.assertEqual(transaction.reason, WHY)
+        # The document keeps when it was recorded; the ledger keeps when it was effective.
+        self.assertEqual(row.dispatched_at, transaction.recorded_at)
+        self.assertGreater(row.dispatched_at, earlier)
+        self.assertEqual(body["transfer_id"], transfer_id)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="INVENTORY_TRANSFER_DISPATCH", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+
+    def test_a_receipt_and_a_close_need_the_override_at_the_destination_only(self):
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        self.dispatch_at(transfer_id, self.ago(hours=5), actor=self.admin, reason=WHY)
+        received = self.ago(hours=3)
+        self.assertEqual(
+            self.receive_refusal(transfer_id, [1], received), "BACKDATING_REASON_REQUIRED"
+        )
+        # At the source it does not count.
+        self.allow("backdate_beyond_window", self.shelf, role="SUPPLY_OFFICER")
+        with self.assertRaises(CommandDenied):
+            self.receive_at(transfer_id, [1], received, reason=WHY)
+        self.assertFalse(InventoryTransferReceipt.objects.exists())
+        self.allow("backdate_beyond_window", self.cabinet, role="SUPPLY_OFFICER")
+        body = self.receive_at(transfer_id, [1], received, reason=WHY)
+        self.assertEqual(self.effective(body["transaction_id"]), received)
+        self.assertEqual(self.balance(self.cabinet), 1)
+        closed = self.ago(hours=2)
+        body = self.close_at(transfer_id, closed)
+        row = InventoryTransfer.objects.get(pk=transfer_id)
+        self.assertEqual(row.status, "CLOSED")
+        self.assertEqual(self.effective(body["transaction_id"]), closed)
+        # The close's own reason serves beyond the window.
+        self.assertEqual(
+            LedgerTransaction.objects.get(pk=body["transaction_id"]).reason,
+            "Synthetic loss in transit",
+        )
+
+    def test_without_the_override_at_the_destination_a_close_beyond_the_window_is_denied(self):
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        self.dispatch_at(transfer_id, self.ago(hours=5), actor=self.admin, reason=WHY)
+        self.allow("backdate_beyond_window", self.shelf, role="SUPPLY_OFFICER")
+        with self.assertRaises(CommandDenied):
+            self.close_at(transfer_id, self.ago(hours=2))
+        self.assertEqual(InventoryTransfer.objects.get(pk=transfer_id).status, "IN_TRANSIT")
+
+    def test_a_receipt_or_close_is_never_effective_before_the_dispatch(self):
+        self.set_window(24)
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        dispatched = self.ago(hours=4)
+        # Within the window no reason and no override is needed.
+        self.dispatch_at(transfer_id, dispatched)
+        before = dispatched - datetime.timedelta(minutes=1)
+        self.assertEqual(
+            self.receive_refusal(transfer_id, [1], before), "EFFECTIVE_BEFORE_DISPATCH"
+        )
+        self.assertEqual(self.close_refusal(transfer_id, before), "EFFECTIVE_BEFORE_DISPATCH")
+        # The dispatch instant itself is not before it.
+        self.receive_at(transfer_id, [1], dispatched)
+        received = self.ago(hours=2)
+        self.receive_at(transfer_id, [1], received)
+        # A close short follows every receipt already recorded.
+        self.assertEqual(
+            self.close_refusal(transfer_id, received - datetime.timedelta(minutes=1)),
+            "EFFECTIVE_BEFORE_RECEIPT",
+        )
+        self.assertEqual(InventoryTransfer.objects.get(pk=transfer_id).status, "IN_TRANSIT")
+        self.close_at(transfer_id, received)
+        row = InventoryTransfer.objects.get(pk=transfer_id)
+        self.assertEqual(row.status, "CLOSED")
+        self.assertEqual(self.balance(row.transit_location_id), 0)
+
+    def test_a_one_stage_transfer_backdated_beyond_the_window_needs_both_ends(self):
+        group = self.stock(5)
+        transfer_id = self.tdraft([self.tline(2, [self.pick(group, 2)])])
+        earlier = self.ago(hours=6)
+
+        def post(actor):
+            return self.invoke(
+                transfers.post_transfer,
+                actor,
+                transfer_id=transfer_id,
+                revision=self.revision(transfer_id),
+                effective_at=earlier,
+                reason=WHY,
+            ).body
+
+        self.allow("backdate_beyond_window", self.shelf)
+        with self.assertRaises(CommandDenied):
+            post(self.both)
+        self.allow("backdate_beyond_window", self.cabinet, role="SUPPLY_OFFICER")
+        body = post(self.both)
+        self.assertEqual(self.effective(body["transaction_id"]), earlier)
+        self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (3, 2))
+
+    def test_the_pages_offer_the_effective_fields_and_post_them(self):
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        page = self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
+        # A window of 0 and no override anywhere: nothing to offer.
+        self.assertNotContains(page, 'name="when"')
+        self.set_window(24)
+        page = self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
+        self.assertContains(page, 'name="when"')
+        self.assertContains(page, "Up to 24 hours back needs no reason.")
+        local = timezone.localtime(self.ago(hours=3)).replace(second=0, microsecond=0)
+        dispatched = self.call(
+            transfer_detail,
+            self.supervisor,
+            "post",
+            {
+                "action": "dispatch",
+                "revision": str(self.revision(transfer_id)),
+                "when": "at",
+                "at": local.strftime("%Y-%m-%dT%H:%M"),
+            },
+            transfer_id=transfer_id,
+        )
+        self.assertEqual(dispatched.status_code, 302)
+        row = InventoryTransfer.objects.get(pk=transfer_id)
+        self.assertEqual(self.effective(row.dispatch_transaction_id), local)
+        page = self.call(transfer_detail, self.both, transfer_id=transfer_id)
+        self.assertContains(page, "Dispatch backdated")
+
+        def receive(data):
+            (pick,) = self.picks_of(transfer_id)
+            return self.call(
+                transfer_receive,
+                self.receiver,
+                "post",
+                {
+                    "action": "receive",
+                    "revision": str(self.revision(transfer_id)),
+                    "group_count": "1",
+                    "group-0-pick": str(pick.pk),
+                    "group-0-quantity": "4",
+                    "notes": "",
+                    **data,
+                },
+                transfer_id=transfer_id,
+            )
+
+        early = (local - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        refused = receive({"when": "at", "at": early})
+        self.assertContains(refused, "before the transfer was dispatched", status_code=400)
+        # What was entered is shown again.
+        self.assertContains(refused, f'value="{early}"', status_code=400)
+        self.assertEqual(receive({"when": "at", "at": "yesterday"}).status_code, 400)
+        self.assertFalse(InventoryTransferReceipt.objects.exists())
+        self.assertEqual(receive({"when": "now"}).status_code, 302)
+        self.assertEqual(InventoryTransfer.objects.get(pk=transfer_id).status, "RECEIVED")
+
+    def test_a_dispatch_denied_beyond_the_window_stays_on_the_page(self):
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        self.allow("backdate_beyond_window", self.cabinet)
+        local = timezone.localtime(self.ago(hours=30))
+        response = self.call(
+            transfer_detail,
+            self.supervisor,
+            "post",
+            {
+                "action": "dispatch",
+                "revision": str(self.revision(transfer_id)),
+                "when": "at",
+                "at": local.strftime("%Y-%m-%dT%H:%M"),
+                "backdating_reason": WHY,
+            },
+            transfer_id=transfer_id,
+        )
+        self.assertContains(response, escape(backdating_entry.DENIED), status_code=403)
+        self.assertEqual(InventoryTransfer.objects.get(pk=transfer_id).status, "DRAFT")
+
+
+class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
+    def post_at(self, withdrawal_id, effective_at, reason=""):
+        return self.invoke(
+            withdrawals.post_withdrawal,
+            withdrawal_id=withdrawal_id,
+            revision=InventoryWithdrawal.objects.get(pk=withdrawal_id).revision,
+            effective_at=effective_at,
+            reason=reason,
+        ).body
+
+    def refused_at(self, withdrawal_id, effective_at, reason=""):
+        return self.refusal(
+            withdrawals.post_withdrawal,
+            withdrawal_id=withdrawal_id,
+            revision=InventoryWithdrawal.objects.get(pk=withdrawal_id).revision,
+            effective_at=effective_at,
+            reason=reason,
+        )
+
+    def test_a_backdated_withdrawal_removes_exactly_its_picks(self):
+        self.set_window(24)
+        group = self.stock(5)
+        withdrawal_id = self.wdraft([self.wline(2, [self.pick(group, 2)])])
+        earlier = self.ago(hours=2)
+        body = self.post_at(withdrawal_id, earlier)
+        transaction = LedgerTransaction.objects.get(pk=body["transaction_id"])
+        self.assertEqual(transaction.effective_at, earlier)
+        (line,) = self.lines_of(withdrawal_id)
+        self.assertEqual((line.removed, line.overdrawn), (2, 0))
+        self.assertEqual(line.picks.get().removed, 2)
+        self.assertEqual(self.balance(self.shelf), 3)
+        self.assertFalse(InventoryDiscrepancy.objects.exists())
+
+    def test_a_backdated_withdrawal_is_refused_rather_than_overdrawn(self):
+        self.set_window(24)
+        group = self.stock(5)
+        # More than the group: now it floors with an overdraw; backdated it is refused.
+        withdrawal_id = self.wdraft([self.wline(6, [self.pick(group, 6)])])
+        self.assertEqual(self.refused_at(withdrawal_id, self.ago(hours=2)), "INSUFFICIENT_STOCK")
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=withdrawal_id).status, "DRAFT")
+        self.assertFalse(InventoryDiscrepancy.objects.exists())
+        self.assertEqual(self.balance(self.shelf), 5)
+
+    def test_a_backdated_line_with_no_group_is_refused(self):
+        self.set_window(24)
+        withdrawal_id = self.wdraft([self.wline(2)])
+        self.assertEqual(self.refused_at(withdrawal_id, self.ago(hours=2)), "INSUFFICIENT_STOCK")
+        self.assertFalse(InventoryDiscrepancy.objects.exists())
+
+    def test_a_backdated_withdrawal_may_not_drive_a_later_instant_negative(self):
+        self.set_window(24)
+        group = self.stock(5)
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4)], effective_at=self.ago(hours=1))
+        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        self.assertEqual(self.balance(self.shelf), 11)
+        withdrawal_id = self.wdraft([self.wline(3, [self.pick(group, 3)])])
+        # Enough now, but an hour ago it would have left -2.
+        self.assertEqual(self.refused_at(withdrawal_id, self.ago(hours=2)), "INSUFFICIENT_STOCK")
+        self.assertEqual(self.balance(self.shelf), 11)
+        self.post_at(withdrawal_id, self.ago(minutes=30))
+        self.assertEqual(self.balance(self.shelf), 8)
+
+    def test_a_refused_backdated_withdrawal_leaves_held_cost_and_value_unchanged(self):
+        self.set_window(24)
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 5, unit_cost="2.50")],
+            effective_at=self.ago(days=2),
+            reason=WHY,
+        )
+        group = self.group()
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4)], effective_at=self.ago(hours=1))
+        self.post("RECEIPT", [self.line(self.shelf, 3, unit_cost="4.00")])
+        group.refresh_from_db()
+        held, value = costs.held(group), costs.group_value(group)
+        withdrawal_id = self.wdraft([self.wline(2, [self.pick(group, 2)])])
+        # Enough now (4), but an hour ago it would have left -1.
+        self.assertEqual(self.refused_at(withdrawal_id, self.ago(hours=2)), "INSUFFICIENT_STOCK")
+        group.refresh_from_db()
+        self.assertEqual(group.quantity, 4)
+        self.assertEqual((costs.held(group), costs.group_value(group)), (held, value))
+
+    def test_a_backdated_withdrawal_beyond_the_window_needs_a_reason(self):
+        group = self.stock(5)
+        withdrawal_id = self.wdraft([self.wline(2, [self.pick(group, 2)])])
+        earlier = self.ago(hours=2)
+        self.assertEqual(self.refused_at(withdrawal_id, earlier), "BACKDATING_REASON_REQUIRED")
+        body = self.post_at(withdrawal_id, earlier, reason=WHY)
+        self.assertEqual(LedgerTransaction.objects.get(pk=body["transaction_id"]).reason, WHY)
+
+    def test_a_backdated_return_is_never_before_what_it_returns(self):
+        self.set_window(24)
+        withdrawal_id, line, pick = self.withdrawn(3)
+        withdrawn = InventoryWithdrawal.objects.get(pk=withdrawal_id)
+        withdrawn_at = withdrawn.posted_transaction.effective_at
+        header = self.linked(withdrawal_id)
+        lines = [self.rline(1, line, pick)]
+        self.assertEqual(
+            self.refusal(
+                returns.post_return,
+                header=header,
+                lines=lines,
+                effective_at=withdrawn_at - datetime.timedelta(minutes=1),
+            ),
+            "EFFECTIVE_BEFORE_SOURCE",
+        )
+        body = self.invoke(
+            returns.post_return, header=header, lines=lines, effective_at=withdrawn_at
+        ).body
+        self.assertEqual(
+            LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, withdrawn_at
+        )
+        # An unlinked return follows nothing.
+        earlier = self.ago(hours=5)
+        body = self.invoke(
+            returns.post_return,
+            header={"source": "TRAINING"},
+            lines=[self.rline(1)],
+            effective_at=earlier,
+        ).body
+        self.assertEqual(
+            LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, earlier
+        )
+
+
+class BackdatedDispositionTests(BackdatingMixin, DispositionCase):
+    def stock(self, quantity=5, **extra):
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, quantity, **extra)],
+            effective_at=self.ago(days=3),
+            reason=WHY,
+        )
+        return self.group()
+
+    def test_a_disposition_is_backdated_with_its_own_reason(self):
+        group = self.stock(5)
+        disposition_id = self.ddraft([self.dline(2, [self.pick(group, 2)])])
+        row_revision = InventoryDisposition.objects.get(pk=disposition_id).revision
+        earlier = self.ago(hours=6)
+        body = self.invoke(
+            dispositions.post_disposition,
+            disposition_id=disposition_id,
+            revision=row_revision,
+            effective_at=earlier,
+        ).body
+        transaction = LedgerTransaction.objects.get(pk=body["transaction_id"])
+        self.assertEqual(transaction.effective_at, earlier)
+        self.assertEqual(transaction.reason, self.reasons["DAMAGED"].name)
+        self.assertEqual(self.balance(self.shelf), 3)
+
+
+class BackdatedReceivingTests(BackdatingMixin, ReceivingCase):
+    def test_a_backdated_receipt_keeps_its_document_date(self):
+        receipt_id = self.create([self.line(self.shelf, 3)])
+        received_on = self.row(receipt_id).received_on
+        earlier = self.ago(hours=6)
+        self.assertEqual(
+            self.refusal(
+                receiving.post_receipt,
+                receipt_id=receipt_id,
+                revision=self.row(receipt_id).revision,
+                effective_at=earlier,
+            ),
+            "BACKDATING_REASON_REQUIRED",
+        )
+        body = self.invoke(
+            receiving.post_receipt,
+            receipt_id=receipt_id,
+            revision=self.row(receipt_id).revision,
+            effective_at=earlier,
+            reason=WHY,
+        ).body
+        transaction = LedgerTransaction.objects.get(pk=body["transaction_id"])
+        self.assertEqual((transaction.effective_at, transaction.reason), (earlier, WHY))
+        row = InventoryReceipt.objects.get(pk=receipt_id)
+        self.assertEqual((row.status, row.received_on), ("POSTED", received_on))
+        self.assertEqual(row.posted_at, transaction.recorded_at)

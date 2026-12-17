@@ -31,7 +31,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import allocation, ledger, units
+from cya.inventory import allocation, backdating, ledger, units
 from cya.inventory.models import (
     MAX_DISPOSITION_NOTES,
     InventoryDisposition,
@@ -515,8 +515,12 @@ def _ledger_reason(row):
     return row.reason.name
 
 
-def post_disposition(*, disposition_id, revision, **context):
-    """Post a draft as one DISPOSITION transaction, revalidated now (MOV-11, LED-5)."""
+def post_disposition(*, disposition_id, revision, effective_at=None, **context):
+    """Post a draft as one DISPOSITION transaction, revalidated now (MOV-11, LED-5).
+
+    It may be backdated (``effective_at``, LCR-3); its own reason serves beyond the agency's
+    window.
+    """
     disposition_id = canonical_id(disposition_id)
     org_id = context["organization_id"]
     transaction_id = new_id()
@@ -549,6 +553,7 @@ def post_disposition(*, disposition_id, revision, **context):
             ],
             reason=_ledger_reason(row),
             hold_disposals=disposed,
+            effective_at=effective_at,
         )
         prior = snapshot(row, existing)
         audit = {}
@@ -583,7 +588,11 @@ def post_disposition(*, disposition_id, revision, **context):
     return _run(
         context,
         "INVENTORY_DISPOSITION_POST",
-        {"disposition_id": disposition_id, "revision": revision},
+        {
+            "disposition_id": disposition_id,
+            "revision": revision,
+            **backdating.request_fields(effective_at, ""),
+        },
         build,
     )
 

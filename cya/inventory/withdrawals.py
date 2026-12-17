@@ -59,6 +59,7 @@ from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
 from cya.deficiencies.models import Deficiency
 from cya.inventory import (
     allocation,
+    backdating,
     discrepancies,
     holds,
     item_catalog_map,
@@ -669,8 +670,13 @@ def _ledger_text(row):
     return row.destination_text
 
 
-def post_withdrawal(*, withdrawal_id, revision, **context):
-    """Post a draft, revalidated now, as one WITHDRAWAL transaction; open overdraws (MOV-6)."""
+def post_withdrawal(*, withdrawal_id, revision, effective_at=None, reason="", **context):
+    """Post a draft, revalidated now, as one WITHDRAWAL transaction; open overdraws (MOV-6).
+
+    A backdated withdrawal (``effective_at``, with ``reason`` beyond the agency's window, LCR-3)
+    does not floor at zero: it is refused (``INSUFFICIENT_STOCK``) when any line would take more
+    than its groups held at that instant or later, and so never opens an overdraw.
+    """
     withdrawal_id = canonical_id(withdrawal_id)
     org_id = context["organization_id"]
     transaction_id = new_id()
@@ -737,6 +743,15 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             .values_list("pk", "quantity")
         )
         removes = any(min(pick.quantity, held.get(pick.balance_id, 0)) > 0 for _line, pick in picks)
+        backdated = effective_at is not None
+        if backdated:
+            # LCR-2: nothing floors in the past; a line not fully picked would be an overdraw.
+            if any(
+                sum(pick.quantity for pick in _ordered_picks(line)) != line.base_quantity
+                for line in existing
+            ):
+                raise CommandRefused("INSUFFICIENT_STOCK")
+            removes = True
         post = None
         if removes:
             post = ledger.prepare_posting(
@@ -757,7 +772,9 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
                 ],
                 destination=row.destination,
                 destination_text=_ledger_text(row),
-                floor_at_zero=True,
+                floor_at_zero=not backdated,
+                effective_at=effective_at,
+                reason=reason,
             )
         prior = snapshot(row, existing)
         audit = {}
@@ -765,7 +782,10 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
         def apply(receipt, current):
             transaction = None
             removed = [0] * len(picks)
-            if post is not None:
+            if backdated:
+                created = post(receipt, current)
+                removed = [pick.quantity for _line, pick in picks]
+            elif post is not None:
                 created, removed = post(receipt, current)
                 if not created:
                     raise RuntimeError("withdrawal stock moved under the agency lock")
@@ -811,7 +831,11 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
     return _run(
         context,
         "INVENTORY_WITHDRAWAL_POST",
-        {"withdrawal_id": withdrawal_id, "revision": revision},
+        {
+            "withdrawal_id": withdrawal_id,
+            "revision": revision,
+            **backdating.request_fields(effective_at, reason),
+        },
         build,
     )
 

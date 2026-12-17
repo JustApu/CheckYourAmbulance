@@ -34,7 +34,7 @@ The editor and `dispositions._select` use `allocation.suggest` / `allocation.val
 
 - **Drafts hold nothing.** A draft or discarded disposition changes no balance and writes nothing to the ledger. Another posting may take the stock first.
 - **Saving** checks every line's target, location, quantity and picks. An empty draft is allowed; posting needs at least one line (`DISPOSITION_HAS_NO_LINES`).
-- **Posting** runs under the agency lock and revalidates the same picks. A group that has shrunk gives `INSUFFICIENT_STOCK`; a group that is no longer allowed for a disposition gives the selection reason. Then `ledger.prepare_posting` writes one `DISPOSITION` transaction with one line per pick, in document order. There is no floor-at-zero.
+- **Posting** runs under the agency lock and revalidates the same picks. A group that has shrunk gives `INSUFFICIENT_STOCK`; a group that is no longer allowed for a disposition gives the selection reason. Then `ledger.prepare_posting` writes one `DISPOSITION` transaction with one line per pick, in document order. There is no floor-at-zero. It may be backdated under the agency's [backdating window](inventory-backdating.md); its reason serves beyond the window.
 - **The document is final.** Posting sets each line's and pick's `removed` to the chosen quantity, the posted transaction and time, and a `POSTED` event. Posted and discarded documents, their lines and picks never change or delete.
 - **Replay (REC-4).** The same operation id returns the original result and writes nothing more.
 - **Concurrency.** Every command holds the agency lock and checks the document revision; stale revisions are refused (`STALE_REVISION`), and only a draft changes (`DISPOSITION_NOT_DRAFT`).

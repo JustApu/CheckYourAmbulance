@@ -40,6 +40,7 @@
     {% if row.candidates %}<ul>{% for group in row.candidates %}<li><code>{{ group.balance_id }}</code> — {{ group.label }}</li>{% endfor %}</ul>{% endif %}
   </fieldset>
   {% endfor %}
+  {% if row %}{% include "inventory/effective_fields.html" with prefix="disposition-post" own_reason=True %}{% endif %}
   <p><button type="submit" name="action" value="save">Save draft</button>
      {% if row %}<button type="submit" name="action" value="post">Post disposition</button>
      <button type="submit" name="action" value="discard">Discard draft</button>{% endif %}</p>
@@ -48,6 +49,7 @@
 <section class="panel" aria-labelledby="disposition-summary">
   <h2 id="disposition-summary">{{ row.reason_name }}{% if row.supplier_name %} — {{ row.supplier_name }}{% endif %}</h2>
   <p>Status: {{ row.status_label }}{% if row.posted_at %}; posted {{ row.posted_at }}{% endif %}</p>
+  {% if row.posted_transaction_id %}<dl>{% include "inventory/backdated_fields.html" with transaction=row.posted_transaction own_reason=True %}</dl>{% endif %}
   {% if row.notes %}<p>{{ row.notes }}</p>{% endif %}
   {% for line in lines %}
   <h3>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</h3>

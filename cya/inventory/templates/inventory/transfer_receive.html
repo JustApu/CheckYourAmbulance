@@ -41,7 +41,8 @@
     <p><label for="delivery-notes">Notes (optional)</label>
     <textarea id="delivery-notes" name="notes" maxlength="2000">{{ notes }}</textarea></p>
   </section>
-  <p class="hint">Receiving moves what arrived from transit to {{ delivery.destination_name }} as one transaction, effective now, with the same lots, expiration dates and cost. It cannot be undone here. Expired stock is received only into a quarantine location.</p>
+  {% include "inventory/effective_fields.html" with prefix="delivery-receive" %}
+  <p class="hint">Receiving moves what arrived from transit to {{ delivery.destination_name }} as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time, never before the dispatch{% endif %}, with the same lots, expiration dates and cost. It cannot be undone here. Expired stock is received only into a quarantine location.</p>
   <p><button type="submit" class="button">Receive</button></p>
 </form>
 <section class="panel" aria-labelledby="delivery-close">
@@ -55,6 +56,7 @@
     {% csrf_token %}<input type="hidden" name="action" value="close"><input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="revision" value="{{ delivery.revision }}">
     <p><label for="delivery-reason">Why the rest will not arrive</label>
     <textarea id="delivery-reason" name="reason" maxlength="2000" required>{{ reason }}</textarea></p>
+    {% include "inventory/effective_fields.html" with prefix="delivery-close" own_reason=True %}
     <p><button type="submit" class="button">Close it short</button></p>
   </form>
 </section>

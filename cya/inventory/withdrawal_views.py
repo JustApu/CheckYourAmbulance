@@ -41,6 +41,7 @@ from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import (
     allocation,
+    backdating_entry,
     discrepancies,
     ledger,
     restocking,
@@ -88,6 +89,7 @@ FILTERS = {"drafts": "DRAFT", "posted": "POSTED", "discarded": "DISCARDED"}
 WHOLE = re.compile(r"^-?[0-9]{1,12}$")
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
+    **backdating_entry.REFUSALS,
     "WITHDRAWAL_NOT_FOUND": "That withdrawal was not found.",
     "WITHDRAWAL_NOT_DRAFT": "This withdrawal is no longer a draft.",
     "STALE_REVISION": "Someone changed this withdrawal. Review the latest details and try again.",
@@ -126,7 +128,10 @@ REFUSALS = {
     "LOCATION_QUARANTINED": "Stock in quarantine is not withdrawn.",
     "STOCK_GROUP_NOT_FOUND": "A stock group is no longer at that location. Choose another group.",
     "DUPLICATE_STOCK_GROUP": "A stock group is named twice. Combine its quantities.",
-    "INSUFFICIENT_STOCK": "A stock group holds less than the quantity confirmed from it.",
+    "INSUFFICIENT_STOCK": (
+        "A stock group holds less than the quantity confirmed from it, now or, for a backdated "
+        "posting, at some time since."
+    ),
     "SELECTION_EXCEEDS_REQUEST": "A line's groups add up to more than the quantity taken.",
     "SELECTION_REQUIRED": "Confirm the stock groups taken: usable stock is there.",
     "SELECTION_SHORT": (
@@ -976,7 +981,10 @@ def _command(request, user, row, offered, action):
         )
     if action == "post":
         return lambda: withdrawals.post_withdrawal(
-            withdrawal_id=str(row.pk), revision=revision, **context
+            withdrawal_id=str(row.pk),
+            revision=revision,
+            **backdating_entry.entered(request.POST),
+            **context,
         )
     if action == "discard":
         return lambda: withdrawals.discard_withdrawal(
@@ -1032,7 +1040,9 @@ def withdrawal_detail(request, withdrawal_id):
                 return _unavailable(request, "inventory/withdrawal.html")
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
-                if refused == 403:
+                if refused == 403 and action == "post" and backdating_entry.backdated(request.POST):
+                    error = backdating_entry.DENIED
+                elif refused == 403:
                     return _forbidden(request)
                 if error is None:
                     done = {"post": "posted", "discard": "discarded"}
@@ -1080,6 +1090,7 @@ def withdrawal_detail(request, withdrawal_id):
                 rows = _blank_rows([*seeds, *_saved_rows(lines)], EMPTY_ROWS)
             context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
             context["may_manage_destinations"] = _may_manage_destinations(user)
+            context.update(backdating_entry.context(user, request.POST))
             # A linked draft keeps its problem's ambulance (INT-3).
             context["destination_fixed"] = row.deficiency_id is not None
         context["history"] = _history(access, row)

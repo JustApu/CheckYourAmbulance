@@ -68,7 +68,7 @@ from cya.accounts.models import Organization, User
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import ledger, stock, units
+from cya.inventory import backdating, ledger, stock, units
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -717,11 +717,13 @@ def discard_receipt(*, receipt_id, revision, **context):
     )
 
 
-def post_receipt(*, receipt_id, revision, **context):
+def post_receipt(*, receipt_id, revision, effective_at=None, reason="", **context):
     """Post a draft as one RECEIPT ledger transaction, revalidated now (MOV-1, LED-5).
 
     The transaction's lines are the receipt's lines in order, each with its cost layer (CST-2);
-    it is effective now. The receipt is marked posted in the same database transaction.
+    it is effective now, or at ``effective_at`` under the agency's backdating window, with
+    ``reason`` beyond it (LCR-3, cya.inventory.backdating). The receipt is marked posted in the
+    same database transaction; ``received_on`` stays the document's own date.
     """
     receipt_id = canonical_id(receipt_id)
     org_id = context["organization_id"]
@@ -759,6 +761,8 @@ def post_receipt(*, receipt_id, revision, **context):
                 for line in existing
             ],
             authored_costs=authored_costs(existing),
+            effective_at=effective_at,
+            reason=reason,
         )
         prior = snapshot(row, existing, costs=False)
         audit = {}
@@ -775,7 +779,14 @@ def post_receipt(*, receipt_id, revision, **context):
         return _plan(receipt_id, apply, audit, prior, {"transaction_id": transaction_id})
 
     return _run(
-        context, "INVENTORY_RECEIPT_POST", {"receipt_id": receipt_id, "revision": revision}, build
+        context,
+        "INVENTORY_RECEIPT_POST",
+        {
+            "receipt_id": receipt_id,
+            "revision": revision,
+            **backdating.request_fields(effective_at, reason),
+        },
+        build,
     )
 
 

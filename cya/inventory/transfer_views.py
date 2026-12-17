@@ -36,7 +36,7 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.inventory import allocation, ledger, scanning, stock, transfers, units
+from cya.inventory import allocation, backdating_entry, ledger, scanning, stock, transfers, units
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     TRANSFER_DISPATCHED_STATUSES,
@@ -88,6 +88,12 @@ RECEIVE_FORM_REFUSALS = frozenset(
         "NOTHING_RECEIVED",
         "CLOSE_REASON_REQUIRED",
         "INVALID_CLOSE_REASON",
+        "INVALID_EFFECTIVE_AT",
+        "EFFECTIVE_AT_IN_FUTURE",
+        "BACKDATING_REASON_REQUIRED",
+        "INVALID_REASON",
+        "EFFECTIVE_BEFORE_DISPATCH",
+        "EFFECTIVE_BEFORE_RECEIPT",
     }
 )
 FILTERS = {
@@ -105,6 +111,7 @@ DESTINATION_NOT_MANAGED = (
 WHOLE = re.compile(r"^-?[0-9]{1,12}$")
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
+    **backdating_entry.REFUSALS,
     "TRANSFER_NOT_FOUND": "That transfer was not found.",
     "TRANSFER_NOT_DRAFT": "This transfer is no longer a draft.",
     "STALE_REVISION": "Someone changed this transfer. Review the latest details and try again.",
@@ -134,7 +141,10 @@ REFUSALS = {
     "LOCATION_QUARANTINED": "Stock in quarantine moves only with adjust permission there.",
     "STOCK_GROUP_NOT_FOUND": "A stock group is no longer at the source. Choose another group.",
     "DUPLICATE_STOCK_GROUP": "A stock group is named twice. Combine its quantities.",
-    "INSUFFICIENT_STOCK": "A stock group holds less than the quantity confirmed from it.",
+    "INSUFFICIENT_STOCK": (
+        "A stock group holds less than the quantity confirmed from it, now or, for a backdated "
+        "posting, at some time since."
+    ),
     "SELECTION_EXCEEDS_REQUEST": "A line's groups add up to more than the quantity moved.",
     "SELECTION_REQUIRED": "Confirm the stock groups moved on every line.",
     "SELECTION_SHORT": (
@@ -811,7 +821,9 @@ def _shortfalls(row):
     """What a closed transfer wrote off, each with the discrepancy it opened (MOV-8)."""
     return list(
         InventoryTransferShortfall.objects.filter(transfer=row)
-        .select_related("pick__balance__item", "pick__balance__variant", "discrepancy")
+        .select_related(
+            "pick__balance__item", "pick__balance__variant", "discrepancy", "ledger_line"
+        )
         .order_by("pick__line__line_number", "pick__pick_number")
     )
 
@@ -929,11 +941,17 @@ def _command(request, user, access, row, action):
         )
     if action == "post":
         return lambda: transfers.post_transfer(
-            transfer_id=str(row.pk), revision=revision, **context
+            transfer_id=str(row.pk),
+            revision=revision,
+            **backdating_entry.entered(request.POST),
+            **context,
         )
     if action == "dispatch":
         return lambda: transfers.dispatch_transfer(
-            transfer_id=str(row.pk), revision=revision, **context
+            transfer_id=str(row.pk),
+            revision=revision,
+            **backdating_entry.entered(request.POST),
+            **context,
         )
     if action == "discard":
         return lambda: transfers.discard_transfer(
@@ -1011,7 +1029,10 @@ def transfer_detail(request, transfer_id):
                     header = _header_form(request.POST)
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
-                if refused == 403:
+                posting = action in ("post", "dispatch")
+                if refused == 403 and posting and backdating_entry.backdated(request.POST):
+                    error = backdating_entry.DENIED
+                elif refused == 403:
                     return _forbidden(request)
                 if error is None:
                     if action == "dispatch":
@@ -1053,6 +1074,7 @@ def transfer_detail(request, transfer_id):
             if rows is None:
                 rows = _blank_rows(_saved_rows(row, lines), EMPTY_ROWS)
             context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
+            context.update(backdating_entry.context(user, request.POST))
         context["history"] = _history(row, access)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("transfer page unavailable")
@@ -1156,6 +1178,7 @@ def transfer_receive(request, transfer_id):
                             revision=revision,
                             lines=lines,
                             notes=notes,
+                            **backdating_entry.entered(request.POST),
                             **context,
                         )
 
@@ -1166,6 +1189,7 @@ def transfer_receive(request, transfer_id):
                             transfer_id=delivery["transfer_id"],
                             revision=revision,
                             reason=reason,
+                            **backdating_entry.entered(request.POST, reason=False),
                             **context,
                         )
 
@@ -1187,7 +1211,9 @@ def transfer_receive(request, transfer_id):
                         raise
 
                 error, refused, _result = _run(request, user, recorded, REFUSALS)
-                if refused == 403:
+                if refused == 403 and backdating_entry.backdated(request.POST):
+                    error = backdating_entry.DENIED
+                elif refused == 403:
                     return _forbidden(request)
                 if refused == 409 and refusal_codes and refusal_codes[0] in RECEIVE_FORM_REFUSALS:
                     refused = 400
@@ -1217,6 +1243,7 @@ def transfer_receive(request, transfer_id):
             "notes": notes,
             "reason": reason,
             "saved": request.GET.get("saved") if error is None else None,
+            **backdating_entry.context(user, request.POST if request.method == "POST" else None),
         },
         status=status,
     )

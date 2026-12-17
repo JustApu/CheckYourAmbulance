@@ -19,9 +19,10 @@
     <dt>Receiver</dt><dd>{{ row.receiver.display_name }}</dd>
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
     {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>{% endif %}
+    {% include "inventory/backdated_fields.html" with transaction=row.posted_transaction %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>
-  {% if row.status == "POSTED" %}<p class="hint">A posted receipt is never changed. Its stock is effective when it was posted; the date received is the document's date.</p>{% endif %}
+  {% if row.status == "POSTED" %}<p class="hint">A posted receipt is never changed. Its stock is effective when it was posted, or at the earlier instant shown as backdated; the date received is the document's date.</p>{% endif %}
   {% if row.status == "DRAFT" %}<p class="hint">A draft changes no stock until it is posted, and is checked again when posted.</p>{% endif %}
 </section>
 {% if not editing %}
@@ -111,9 +112,10 @@
 {% if row %}
 <section class="panel" aria-labelledby="receipt-finish">
   <h2 id="receipt-finish">Post or discard</h2>
-  <p class="hint">Save your changes first. Posting adds the saved lines to stock as one transaction, effective now, and cannot be undone here; a mistake is corrected afterwards. Discarding keeps the draft but it never posts.</p>
+  <p class="hint">Save your changes first. Posting adds the saved lines to stock as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time{% endif %}, and cannot be undone here; a mistake is corrected afterwards. Discarding keeps the draft but it never posts.</p>
   <form method="post" aria-label="Post the receipt">
     {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    {% include "inventory/effective_fields.html" with prefix="receipt-post" %}
     <p><button type="submit" class="button">Post the receipt</button></p>
   </form>
   <form method="post" aria-label="Discard the draft">

@@ -1,0 +1,9 @@
+{% if backdating_entry %}<fieldset><legend>Effective</legend>
+      <label><input type="radio" name="when" value="now"{% if backdating_form.when != "at" %} checked{% endif %}> Now</label>
+      <label><input type="radio" name="when" value="at"{% if backdating_form.when == "at" %} checked{% endif %}> At an earlier date and time</label>
+      <label for="{{ prefix }}-at">Date and time, in station time</label>
+      <input id="{{ prefix }}-at" type="datetime-local" name="at" value="{{ backdating_form.at }}">
+      {% if not own_reason %}<label for="{{ prefix }}-reason">Reason for backdating</label>
+      <textarea id="{{ prefix }}-reason" name="backdating_reason" rows="2" maxlength="2000">{{ backdating_form.reason }}</textarea>{% endif %}
+      <p class="hint">{% if backdating_window %}Up to {{ backdating_window }} hours back needs no reason.{% else %}This agency allows no backdating without a reason.{% endif %} Earlier than that needs {% if own_reason %}the reason given here{% else %}a reason{% endif %} and permission to backdate beyond the window at every location involved. A backdated posting never takes more than was recorded then or since.</p>
+    </fieldset>{% endif %}
