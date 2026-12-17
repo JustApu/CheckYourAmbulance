@@ -41,7 +41,12 @@ from cya.core.audit_commands import (
 from cya.core.audit_transactions import AuditPersistenceFailure
 from cya.deficiencies.models import StoredFile, StoredFileEvent
 from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, fetch_archive_file
-from cya.deficiencies.photo_lifecycle import PhotoRestoreReport, PhotoRetentionReport
+from cya.deficiencies.photo_lifecycle import (
+    PhotoRestoreReport,
+    PhotoRetentionReport,
+    restore_cursor,
+)
+from cya.deficiencies.photo_purge_spool import replace_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
 from cya.inventory.models import PropertyIncident, PropertyIncidentFile
 from tools.command_identity import worker_operation_id
@@ -57,6 +62,8 @@ RESTORE_COMMAND = "PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE"
 RESTORE_PAGE = 100
 # Copies already in place do not count toward a page; this bounds how many are read per run.
 RESTORE_SCAN = 1000
+# The incident restore job's own cursor beside the deficiency photo job's (issue #617).
+RESTORE_CURSOR_ID = "00000000-0000-0000-0000-000000000617"
 
 
 def _events(organization_id, stored_file_id):
@@ -436,19 +443,41 @@ def restore_incident_copies(organization_id, *, now=None, limit=RESTORE_PAGE):
         stored_file_id=OuterRef("stored_file_id"),
         event_type=StoredFileEvent.PURGED,
     )
-    rows = (
+    eligible = (
         PropertyIncidentFile.objects.filter(
             organization_id=organization_id, incident_id__in=retained
         )
         .annotate(is_purged=Exists(purged))
         .filter(is_purged=False)
         .select_related("stored_file")
-        .order_by("recorded_at", "pk")[:RESTORE_SCAN]
+        .order_by("recorded_at", "stored_file_id")
     )
+    # A rotating cursor, as for deficiency photos, so repeated bounded runs reach every file.
+    cursor_id, cursor = restore_cursor(organization_id, RESTORE_CURSOR_ID)
+    if cursor is None:
+        rows = list(eligible[:RESTORE_SCAN])
+    else:
+        cursor_at, cursor_file_id = cursor
+        after = Q(recorded_at__gt=cursor_at) | Q(
+            recorded_at=cursor_at, stored_file_id__gt=cursor_file_id
+        )
+        rows = list(eligible.filter(after)[:RESTORE_SCAN])
+        if len(rows) < RESTORE_SCAN:
+            rows.extend(eligible.exclude(after)[: RESTORE_SCAN - len(rows)])
     report = PhotoRestoreReport()
     for file_row in rows:
         if report.restored + report.errors >= limit:
             break
+        replace_record(
+            settings.CYA_PHOTO_RESTORE_STATE_ROOT,
+            "restore-cursor",
+            str(organization_id),
+            cursor_id,
+            {
+                "recorded_at": file_row.recorded_at.isoformat(),
+                "stored_file_id": str(file_row.stored_file_id),
+            },
+        )
         try:
             outcome = _restore_one(organization_id, file_row, now)
         except (

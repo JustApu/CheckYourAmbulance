@@ -61,7 +61,13 @@ class IncidentFilePurgeCase(RoutingAuditCleanup, IncidentFileCase):
         spool = tempfile.TemporaryDirectory(prefix="cya-incident-purge-spool-")
         self.addCleanup(spool.cleanup)
         self.spool_root = spool.name
-        settings = override_settings(CYA_PHOTO_PURGE_SPOOL_ROOT=self.spool_root)
+        state = tempfile.TemporaryDirectory(prefix="cya-incident-restore-state-")
+        self.addCleanup(state.cleanup)
+        self.state_root = state.name
+        settings = override_settings(
+            CYA_PHOTO_PURGE_SPOOL_ROOT=self.spool_root,
+            CYA_PHOTO_RESTORE_STATE_ROOT=self.state_root,
+        )
         settings.enable()
         self.addCleanup(settings.disable)
         self.org_id = str(self.org.pk)
@@ -408,6 +414,24 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
         report, fetched = self.restore()
         self.assertEqual((report.restored, report.already), (0, 1))
         fetched.assert_not_called()
+
+    def test_repeated_bounded_runs_reach_every_file(self):
+        for _ in range(3):
+            self.attach()
+        with mock.patch("cya.deficiencies.photo_lifecycle.archive_file"):
+            archive_pending_photos(self.org_id)
+        self.lose_server_copies()
+        with mock.patch("cya.inventory.incident_file_lifecycle.RESTORE_SCAN", 2):
+            first, _fetched = self.restore()
+            second, _fetched = self.restore()
+            third, fetched = self.restore()
+        self.assertEqual((first.restored, first.errors), (2, 0))
+        self.assertEqual((second.restored, second.errors), (1, 0))
+        self.assertEqual((third.restored, third.already), (0, 2))
+        fetched.assert_not_called()
+        self.assertEqual(len(self.stored_names()), 3)
+        cursor = Path(self.state_root, self.org_id, "restore-cursor")
+        self.assertEqual(len(list(cursor.glob("*.json"))), 1)
 
     def test_a_server_copy_that_does_not_match_is_replaced(self):
         file_id = self.archived_file()

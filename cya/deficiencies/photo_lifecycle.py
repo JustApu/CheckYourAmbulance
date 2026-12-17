@@ -1293,8 +1293,12 @@ def _restore_one(organization_id, stored_file_id):
         return "error"
 
 
-def _restore_cursor(organization_id):
-    cursor_id = "00000000-0000-0000-0000-000000000001"
+RESTORE_CURSOR_ID = "00000000-0000-0000-0000-000000000001"
+
+
+def restore_cursor(organization_id, cursor_id=RESTORE_CURSOR_ID):
+    """Read a restore job's rotating page cursor: its id and (recorded_at, stored_file_id), or
+    None before the first page. Each restore job keeps its own cursor id."""
     entries = pending_records(
         settings.CYA_PHOTO_RESTORE_STATE_ROOT,
         "restore-cursor",
@@ -1347,7 +1351,7 @@ def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
         .filter(is_archived=True, is_purged=False)
         .order_by("recorded_at", "pk")
     )
-    cursor_id, cursor = _restore_cursor(organization_id)
+    cursor_id, cursor = restore_cursor(organization_id)
     if cursor is None:
         candidates = list(eligible.values_list("pk", "recorded_at")[:limit])
     else:
