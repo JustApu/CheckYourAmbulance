@@ -962,7 +962,8 @@ def return_assignment(*, assignment_id, revision, quantity=None, location_id=Non
 
     For a returnable quantity: bring back ``quantity`` base units (default: all of it) into
     ``location_id`` (default: its source location), posting a PROPERTY_RETURN transaction with
-    the layers it took, at their cost (CST-2). It needs property at that location (IAZ-2)."""
+    the layers it took, at their cost (CST-2). It needs property at both the source location and
+    that location (IAZ-2)."""
     org_id = context["organization_id"]
     transaction_id = new_id()
     cleaned = {}
@@ -972,9 +973,12 @@ def return_assignment(*, assignment_id, revision, quantity=None, location_id=Non
         cleaned["location"] = _id(location_id, "LOCATION_NOT_FOUND")
 
     def where(assignment):
-        place = cleaned["location"] or str(assignment.home_location_id)
+        # A quantity's return needs property at both ends: the source it was taken from, and
+        # the location it comes back to (IAZ-2). Read again under the agency lock.
+        source = str(assignment.home_location_id)
+        place = cleaned["location"] or source
         _location_known(org_id, place)
-        return [place]
+        return [source] if place == source else [source, place]
 
     def change(receipt, actor, assignment, latest, asset):
         if assignment.quantity is not None:

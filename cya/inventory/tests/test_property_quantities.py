@@ -286,18 +286,45 @@ class QuantityCommandTests(QuantityCase):
                 action="PROPERTY_ASSIGNMENT_ASSIGN", outcome="DENIED", actor_user=self.supervisor
             ).exists()
         )
-        # Returning needs property at the location it comes back to, and only there.
-        assignment_id = self.assign_quantity(4)["assignment_id"]
+
+    def return_denied(self, assignment_id, **kwargs):
+        """A return the supervisor may not make: denied, audited, and nothing written."""
+        returns = self.transactions("PROPERTY_RETURN").count()
+        before = (self.balance(self.shelf), self.balance(self.cabinet))
+        events = PropertyAssignmentEvent.objects.filter(assignment_id=assignment_id).count()
         with self.assertRaises(CommandDenied):
-            self.give_back(assignment_id, actor=self.supervisor, quantity=1)
+            self.give_back(assignment_id, actor=self.supervisor, quantity=1, **kwargs)
         self.assertTrue(
             AuditEvent.objects.filter(
                 action="PROPERTY_ASSIGNMENT_RETURN", outcome="DENIED", actor_user=self.supervisor
             ).exists()
         )
+        self.assertEqual(
+            PropertyAssignmentEvent.objects.filter(assignment_id=assignment_id).count(), events
+        )
+        self.assertEqual(self.transactions("PROPERTY_RETURN").count(), returns)
+        self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), before)
         self.assertEqual(self.latest(assignment_id), ("ASSIGNED", "INDEFINITE", 4, 0))
+
+    def test_a_return_needs_property_at_its_source(self):
+        # Property where it comes back is not enough: someone else's assignment from a source
+        # without property cannot be returned (IAZ-2).
+        assignment_id = self.assign_quantity(4)["assignment_id"]
+        self.allow("property", self.cabinet)
+        self.return_denied(assignment_id, location_id=self.cabinet)
+        self.return_denied(assignment_id)
+
+    def test_a_return_needs_property_where_it_comes_back(self):
+        assignment_id = self.assign_quantity(4)["assignment_id"]
+        self.allow("property", self.shelf)
+        self.return_denied(assignment_id, location_id=self.cabinet)
+        # With property at both ends (here one location) the return is made.
+        self.give_back(assignment_id, actor=self.supervisor, quantity=1)
+        self.assertEqual(self.balance(self.shelf), 19)
+        self.allow("property", self.cabinet)
         self.give_back(assignment_id, actor=self.supervisor, quantity=1, location_id=self.cabinet)
         self.assertEqual(self.balance(self.cabinet), 1)
+        self.assertEqual(self.latest(assignment_id), ("RETURNED", "INDEFINITE", 2, 0))
 
     def without_view_stock(self, *locations):
         """The supervisor's role has property at ``locations`` and is denied view stock there."""
@@ -335,7 +362,8 @@ class QuantityCommandTests(QuantityCase):
 
     def test_property_without_view_stock_returns_a_quantity(self):
         assignment_id = self.assign_quantity(3)["assignment_id"]
-        self.without_view_stock(self.cabinet)
+        # A return needs property at both its source and where it comes back.
+        self.without_view_stock(self.shelf, self.cabinet)
         body = self.give_back(
             assignment_id, actor=self.supervisor, quantity=2, location_id=self.cabinet
         ).body
