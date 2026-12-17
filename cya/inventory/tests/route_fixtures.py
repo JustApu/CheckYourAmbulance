@@ -343,6 +343,12 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
 }
 
+# Query values taken from the seeded values: (query key, key in the seed's values) by route name.
+# The report form (#617) names its subject in the query and reads as not found without one.
+VIEW_AS_ROUTE_QUERY = {
+    "inventory-incident-new": (("asset", "asset_id"),),
+}
+
 
 def seed_view_as_records(*, organization, crew, admin_context):
     """Synthetic inventory records for the view-as route matrix, by route value name.
@@ -545,7 +551,8 @@ def seed_view_as_records(*, organization, crew, admin_context):
     incoming = dispatch_two_stage_transfer(organization=organization, context=admin_context)
 
     # An open damage report on the asset (#617) for the incident page, which those with property
-    # at the asset's home see; the Administrator's grant at the root covers it.
+    # at the asset's home see; the Administrator's grant at the root covers it. The report form
+    # names the same asset in its query (VIEW_AS_ROUTE_QUERY).
     incident_id = report_incident(admin_context(), str(asset.pk), "Synthetic view-as incident")
 
     return {

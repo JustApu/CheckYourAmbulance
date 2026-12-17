@@ -43,6 +43,7 @@ from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
 from cya.inspections.commands import open_or_join_session
 from cya.inventory.tests.route_fixtures import VIEW_AS_ROUTE_KWARGS as INVENTORY_ROUTE_KWARGS
+from cya.inventory.tests.route_fixtures import VIEW_AS_ROUTE_QUERY as INVENTORY_ROUTE_QUERY
 from cya.inventory.tests.route_fixtures import seed_view_as_records
 from cya.kits.commands import add_kit_instance
 from cya.kits.definitions import (
@@ -182,6 +183,8 @@ def _route_path(name, pattern, route_values=None):
         query["vehicle_id"] = route_values.get("vehicle_id", query["vehicle_id"])
     if name in {"api-deficiency-assignment", "api-deficiency-dependency"}:
         query["as_of"] = route_values.get("as_of", timezone.now().isoformat())
+    for key, value_key in INVENTORY_ROUTE_QUERY.get(name, ()):
+        query[key] = route_values.get(value_key, UUID)
     if query:
         path += "?" + urlencode(query)
     return path
