@@ -6,6 +6,7 @@ inventory page with an id adds its fixture in this module, not in the core tests
 """
 
 from unittest import mock
+from uuid import uuid4
 
 from django.utils import timezone
 
@@ -70,6 +71,7 @@ class InventoryIsolationFixtures:
             "hold_id": self.agency_a_hold(),
         }
         objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
+        objects["file_id"] = self.agency_a_incident_file(objects["incident_id"])
         # #596: the posted return's RETURN transaction, for the transaction page route.
         from cya.inventory.models import InventoryReturn
 
@@ -85,6 +87,29 @@ class InventoryIsolationFixtures:
 
         with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
             return report_incident(self.context(), asset_id, "Synthetic isolation incident")
+
+    def agency_a_incident_file(self, incident_id):
+        """One PDF on agency A's incident (#617 part B), for the incident file routes. The
+        database admits a file only from its add command, which records the file's metadata;
+        no content is stored, since agency B is refused before any read. Authorization and
+        module availability are not what the route tests are about, so both are skipped."""
+        from cya.inventory import incident_files
+        from cya.routing.modules import INVENTORY, test_agency_modules
+
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(incident_files, "_require_see"),
+        ):
+            return incident_files.add_file(
+                incident_id=incident_id,
+                stored_file_id=str(uuid4()),
+                kind="PDF",
+                original_sha256="1" * 64,
+                content_hash="2" * 64,
+                size_bytes=1024,
+                **self.context(),
+            ).body["file_id"]
 
     def inventory_route_objects_of_a(self):
         """Ids for routes whose parameter name means another kind of object elsewhere.

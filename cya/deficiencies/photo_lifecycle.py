@@ -46,12 +46,14 @@ from cya.deficiencies.photo_purge_spool import (
     replace_record,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
+from cya.deficiencies.stored_file_owners import lock_registered_owner
 from cya.deficiencies.transitions import (
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
+from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -112,8 +114,29 @@ def _key(file_id, content_hash):
     return json.dumps([str(file_id), content_hash], separators=(",", ":"))
 
 
-def _record_archived(organization_id, file_id, content_hash, content):
-    archive_id = archive_object_id(organization_id, file_id)
+def _lock_file_owner(organization_id, file_id, when):
+    """Lock the record that owns a stored file: its deficiency's lock row for a deficiency
+    photo, or the owner another app registered (a property incident, PHO-10)."""
+    photo = (
+        DeficiencyPhoto.objects.filter(organization_id=organization_id, stored_file_id=file_id)
+        .values("deficiency_id")
+        .first()
+    )
+    if photo is None:
+        if lock_registered_owner(organization_id, file_id):
+            return
+        raise PhotoStoreError(f"photo metadata is missing {when} archive upload")
+    lock = (
+        DeficiencyLock.objects.select_for_update()
+        .filter(organization_id=organization_id, deficiency_id=photo["deficiency_id"])
+        .first()
+    )
+    if lock is None:
+        raise PhotoStoreError("deficiency lock is missing")
+
+
+def _record_archived(organization_id, file_id, content_hash, content, kind="JPEG"):
+    archive_id = archive_object_id(organization_id, file_id, kind=kind)
     job_key = _key(file_id, content_hash)
     operation_id = str(
         worker_operation_id(organization_id, ARCHIVE_SERVICE, ARCHIVE_COMMAND, job_key)
@@ -126,7 +149,7 @@ def _record_archived(organization_id, file_id, content_hash, content):
     # external write, the recurring job can still report a late object after purge.
     upload_error = None
     try:
-        archive_file(organization_id, file_id, content, content_hash)
+        archive_file(organization_id, file_id, content, content_hash, kind=kind)
     except PhotoArchiveUnavailable as exc:
         upload_error = exc
 
@@ -137,20 +160,7 @@ def _record_archived(organization_id, file_id, content_hash, content):
         return Actor(service_identity=ARCHIVE_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        photo = (
-            DeficiencyPhoto.objects.filter(organization_id=organization_id, stored_file_id=file_id)
-            .values("deficiency_id")
-            .first()
-        )
-        if photo is None:
-            raise PhotoStoreError("photo metadata is missing during archive upload")
-        lock = (
-            DeficiencyLock.objects.select_for_update()
-            .filter(organization_id=organization_id, deficiency_id=photo["deficiency_id"])
-            .first()
-        )
-        if lock is None:
-            raise PhotoStoreError("deficiency lock is missing")
+        _lock_file_owner(organization_id, file_id, "during")
         if StoredFileEvent.objects.filter(
             organization_id=organization_id,
             stored_file_id=file_id,
@@ -235,6 +245,9 @@ def _record_archived(organization_id, file_id, content_hash, content):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it archives an incident file of an Inventory-only agency too
+    # (PHO-10), so the agency's modules do not gate it, as its job's do not (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -265,20 +278,7 @@ def _record_archive_upload_intent(organization_id, file_id, content_hash):
         return Actor(service_identity=ARCHIVE_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        photo = (
-            DeficiencyPhoto.objects.filter(organization_id=organization_id, stored_file_id=file_id)
-            .values("deficiency_id")
-            .first()
-        )
-        if photo is None:
-            raise PhotoStoreError("photo metadata is missing before archive upload")
-        lock = (
-            DeficiencyLock.objects.select_for_update()
-            .filter(organization_id=organization_id, deficiency_id=photo["deficiency_id"])
-            .first()
-        )
-        if lock is None:
-            raise PhotoStoreError("deficiency lock is missing")
+        _lock_file_owner(organization_id, file_id, "before")
         stored_file = (
             StoredFile.objects.select_for_update()
             .filter(organization_id=organization_id, pk=file_id)
@@ -309,6 +309,9 @@ def _record_archive_upload_intent(organization_id, file_id, content_hash):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it archives an incident file of an Inventory-only agency too
+    # (PHO-10), so the agency's modules do not gate it, as its job's do not (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -426,6 +429,7 @@ def _archive_one(organization_id, stored_file_id):
             settings.CYA_PHOTO_STORE_ROOT,
             organization_id,
             stored_file_id,
+            kind=stored_file.kind,
         )
         if content_hash != stored_file.content_hash:
             raise PhotoStoreError("server photo hash does not match its metadata")
@@ -435,7 +439,7 @@ def _archive_one(organization_id, stored_file_id):
         if intent.body.get("code") != "PHOTO_ARCHIVE_UPLOAD_INTENDED":
             return "skipped"
         result = _record_archived(
-            organization_id, stored_file_id, stored_file.content_hash, content
+            organization_id, stored_file_id, stored_file.content_hash, content, stored_file.kind
         )
         code = result.body.get("code")
         if code == "PHOTO_ARCHIVE_SKIPPED_PURGED":

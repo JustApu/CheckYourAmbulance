@@ -1,4 +1,5 @@
-"""Private, immutable per-agency photo files (SPEC §17.10 FS-2/3)."""
+"""Private, immutable per-agency files: photos and, for property incidents, PDF documents
+(SPEC §17.10 FS-2/3, PHO-10)."""
 
 import hashlib
 import os
@@ -11,6 +12,10 @@ from pathlib import Path
 
 MAX_FILE_BYTES = 20_000_000
 _HEX_UUID = re.compile(r"^[0-9a-f]{32}$")
+# stored_file.kind -> the file-store extension. Only these kinds are stored (PHO-1, PHO-10).
+EXTENSIONS = {"JPEG": "jpg", "PDF": "pdf"}
+_KIND_BY_EXTENSION = {extension: kind for kind, extension in EXTENSIONS.items()}
+_STORED_NAME = re.compile(r"([0-9a-f]{32})\.(jpg|pdf)")
 
 
 class PhotoStoreError(OSError):
@@ -72,6 +77,23 @@ def _agency_directory(root, organization_id, *, create=False, allow_missing=Fals
         raise PhotoStoreError("private photo directory is unavailable") from exc
 
 
+def _extension(kind):
+    try:
+        return EXTENSIONS[kind]
+    except (KeyError, TypeError):
+        raise PhotoStoreError("unsupported stored file kind") from None
+
+
+def content_matches_kind(content, kind):
+    """Whether ``content`` has the framing of ``kind``: a processed JPEG starts and ends with
+    its markers; a PDF document is kept unaltered and starts with ``%PDF-`` (PHO-10)."""
+    if kind == "JPEG":
+        return content.startswith(b"\xff\xd8\xff") and content.endswith(b"\xff\xd9")
+    if kind == "PDF":
+        return content.startswith(b"%PDF-")
+    return False
+
+
 def _fsync_directory(path):
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
@@ -80,18 +102,18 @@ def _fsync_directory(path):
         os.close(descriptor)
 
 
-def write_file(root, organization_id, file_identifier, content):
-    """Create one immutable JPEG by fsynced temp write and no-overwrite link."""
+def write_file(root, organization_id, file_identifier, content, *, kind="JPEG"):
+    """Create one immutable file of ``kind`` by fsynced temp write and no-overwrite link."""
     file_id = _identifier(file_identifier)
+    extension = _extension(kind)
     if (
         not isinstance(content, bytes)
         or not 4 <= len(content) <= MAX_FILE_BYTES
-        or not content.startswith(b"\xff\xd8\xff")
-        or not content.endswith(b"\xff\xd9")
+        or not content_matches_kind(content, kind)
     ):
         raise PhotoStoreError("invalid processed file size")
     directory = _agency_directory(root, organization_id, create=True)
-    destination = directory / f"{file_id}.jpg"
+    destination = directory / f"{file_id}.{extension}"
     temporary = directory / f".{file_id}.{secrets.token_hex(16)}.tmp"
     descriptor = None
     try:
@@ -122,11 +144,12 @@ def write_file(root, organization_id, file_identifier, content):
     return hashlib.sha256(content).hexdigest(), len(content)
 
 
-def read_file(root, organization_id, file_identifier):
+def read_file(root, organization_id, file_identifier, *, kind="JPEG"):
     """Read a bounded regular file without following symlinks and verify its digest."""
     file_id = _identifier(file_identifier)
+    extension = _extension(kind)
     directory = _agency_directory(root, organization_id)
-    path = directory / f"{file_id}.jpg"
+    path = directory / f"{file_id}.{extension}"
     try:
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(descriptor, "rb", closefd=True) as source:
@@ -143,13 +166,14 @@ def read_file(root, organization_id, file_identifier):
         raise PhotoStoreError("private photo read failed") from exc
 
 
-def delete_file(root, organization_id, file_identifier):
+def delete_file(root, organization_id, file_identifier, *, kind="JPEG"):
     """Delete only the file selected by a validated opaque identifier."""
     file_id = _identifier(file_identifier)
+    extension = _extension(kind)
     directory = _agency_directory(root, organization_id, allow_missing=True)
     if directory is None:
         return False
-    path = directory / f"{file_id}.jpg"
+    path = directory / f"{file_id}.{extension}"
     try:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
@@ -180,7 +204,7 @@ def sweep_orphan_files(
     inspected = 0
     try:
         for entry in directory.iterdir():
-            match = re.fullmatch(r"([0-9a-f]{32})\.jpg", entry.name)
+            match = _STORED_NAME.fullmatch(entry.name)
             if match is None:
                 continue
             file_id = match.group(1)
@@ -195,7 +219,12 @@ def sweep_orphan_files(
             if inspected >= limit:
                 break
             inspected += 1
-            delete_file(root, organization_id, str(uuid.UUID(hex=file_id)))
+            delete_file(
+                root,
+                organization_id,
+                str(uuid.UUID(hex=file_id)),
+                kind=_KIND_BY_EXTENSION[match.group(2)],
+            )
             if is_purge_cleanup:
                 purged_removed += 1
             else:

@@ -860,7 +860,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 )
 
                 def crash_after_upload_then_purge(
-                    organization_id, stored_file_id, _content, _content_hash
+                    organization_id, stored_file_id, _content, _content_hash, *, kind="JPEG"
                 ):
                     self.assertTrue(
                         CommandReceipt.objects.filter(
@@ -1027,7 +1027,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
 
                 with mock.patch(
                     "cya.deficiencies.photo_lifecycle.archive_file",
-                    side_effect=lambda _org, file_id, _content, _digest: (
+                    side_effect=lambda _org, file_id, _content, _digest, kind="JPEG": (
                         f"photos:bucket/prefix/{file_id}.jpg"
                     ),
                 ):

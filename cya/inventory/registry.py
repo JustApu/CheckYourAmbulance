@@ -69,6 +69,10 @@ ROUTES = frozenset(
         "inventory-incidents",
         "inventory-incident-new",
         "inventory-incident",
+        # Issue #617 part B: an incident's files (PHO-10).
+        "inventory-incident-files",
+        "inventory-incident-file",
+        "inventory-incident-file-remove",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
@@ -116,6 +120,8 @@ VIEW_AS_READABLE = frozenset(
         "inventory-incidents",
         "inventory-incident-new",
         "inventory-incident",
+        # An incident's files (PHO-10, issue #617 part B) are left out: under view-as the
+        # incident page lists only who added each file and when, and serves no content.
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -213,6 +219,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-incidents",
         "inventory-incident-new",
         "inventory-incident",
+        # A file's content, as an Administrator takes the agency's records (PHO-10).
+        "inventory-incident-file",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -277,6 +285,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
         "PROPERTY_CONDITION": "PropertyCondition",
         "PROPERTY_INCIDENT": "PropertyIncident",
+        "PROPERTY_INCIDENT_FILE": "PropertyIncidentFile",
         "STOCK_HOLD": "StockHold",
         # A guided correction's CORRECTION transaction (LCR-1, issue #596).
         "LEDGER_CORRECTION": "LedgerTransaction",
@@ -323,6 +332,8 @@ APPEND_ONLY_TABLES = frozenset(
         "property_assignment_event",  # issue #613: assignment history (PROP-5, PROP-6, AUD-1)
         "property_condition_event",  # issue #617: condition value history (PROP-12, AUD-1)
         "property_incident_event",  # issue #617: incident history (SPEC 10.13 PROP-12, AUD-1)
+        "property_incident_file",  # issue #617: an incident's files, one stored file each (PHO-10)
+        "property_incident_file_event",  # issue #617: file removals with a reason (PHO-10)
         "stock_hold",  # issue #595: immutable hold placements (MOV-12)
         "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
     }
@@ -373,6 +384,8 @@ VERSIONED_TABLES = frozenset(
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
     "inspection_item_catalog_map",
+    "property_incident_file_event",
+    "property_incident_file",
     "property_incident_event",
     "property_incident",
     "property_assignment_event",
