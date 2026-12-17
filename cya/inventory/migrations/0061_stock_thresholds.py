@@ -39,17 +39,32 @@ class Migration(migrations.Migration):
                             models.F("scope"),
                             models.Value(":"),
                             django.db.models.functions.comparison.Coalesce(
-                                models.F("location"),
+                                django.db.models.functions.text.RTrim(
+                                    models.F("location"),
+                                    output_field=models.CharField(
+                                        db_collation="ascii_bin", max_length=128
+                                    ),
+                                ),
                                 models.Value("-"),
                                 output_field=models.CharField(
                                     db_collation="ascii_bin", max_length=128
                                 ),
                             ),
                             models.Value(":"),
-                            models.F("item"),
+                            django.db.models.functions.text.RTrim(
+                                models.F("item"),
+                                output_field=models.CharField(
+                                    db_collation="ascii_bin", max_length=128
+                                ),
+                            ),
                             models.Value(":"),
                             django.db.models.functions.comparison.Coalesce(
-                                models.F("variant"),
+                                django.db.models.functions.text.RTrim(
+                                    models.F("variant"),
+                                    output_field=models.CharField(
+                                        db_collation="ascii_bin", max_length=128
+                                    ),
+                                ),
                                 models.Value("-"),
                                 output_field=models.CharField(
                                     db_collation="ascii_bin", max_length=128

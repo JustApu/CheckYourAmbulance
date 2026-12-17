@@ -4287,18 +4287,26 @@ MAX_THRESHOLD_REASON = 1000
 
 def _threshold_key():
     """scope:location:item:variant, never NULL, so the unique key covers AGENCY and parent rows
-    (MariaDB lets a UNIQUE index hold many NULLs)."""
-    from django.db.models.functions import Coalesce, Concat
+    (MariaDB lets a UNIQUE index hold many NULLs).
+
+    The UUID references are CHAR(32) columns, and MariaDB refuses a CHAR column inside CONCAT in a
+    generated column (error 1901): its trailing spaces depend on sql_mode PAD_CHAR_TO_FULL_LENGTH.
+    RTRIM makes each one mode-independent; a UUID's 32 hex digits have no spaces to lose."""
+    from django.db.models.functions import Coalesce, Concat, RTrim
 
     text = models.CharField(max_length=128, db_collation="ascii_bin")
     return Concat(
         models.F("scope"),
         models.Value(":"),
-        Coalesce(models.F("location"), models.Value("-"), output_field=text),
+        Coalesce(
+            RTrim(models.F("location"), output_field=text), models.Value("-"), output_field=text
+        ),
         models.Value(":"),
-        models.F("item"),
+        RTrim(models.F("item"), output_field=text),
         models.Value(":"),
-        Coalesce(models.F("variant"), models.Value("-"), output_field=text),
+        Coalesce(
+            RTrim(models.F("variant"), output_field=text), models.Value("-"), output_field=text
+        ),
         output_field=text,
     )
 
