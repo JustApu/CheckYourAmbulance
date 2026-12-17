@@ -260,6 +260,7 @@ class RoutingTests(unittest.TestCase):
         hostile = "cya/inspections/templates/$(touch x)\nrun-django=false.html"
         lines = ci_lanes.output_lines(ci_lanes.classify([hostile, "cya/x/templates/`id`.js"]))
         allowed = {label for labels in ci_lanes.UI_TESTS.values() for label in labels} | {"cya"}
+        allowed |= set(ci_lanes.INVENTORY_LABELS)
         for line in lines:
             key, _, value = line.partition("=")
             self.assertIn(
@@ -317,6 +318,245 @@ class RoutingTests(unittest.TestCase):
             "run-browser-smoke=true",
         ):
             self.assertIn(line, written)
+
+
+INVENTORY_CODE = "cya/inventory/receiving.py"
+INVENTORY_MIGRATION = "cya/inventory/migrations/0099_example.py"
+INVENTORY_TEMPLATE = "cya/inventory/templates/inventory/receipt.html"
+
+
+class InventoryLaneTests(unittest.TestCase):
+    """Issue #692: an inventory-only pull request runs the inventory lane, not the full suite."""
+
+    TAG = (ci_lanes.MIGRATION_TAG,)
+
+    def test_an_inventory_only_change_runs_the_inventory_lane(self):
+        for paths in (
+            (INVENTORY_CODE,),
+            ("cya/inventory/tests/test_receiving.py",),
+            ("cya/inventory/urls.py", "cya/inventory/registry.py", INVENTORY_CODE),
+            # Neutral paths, inventory documentation included, do not leave the lane.
+            (INVENTORY_CODE, "docs/inventory-receiving.md", "README.md"),
+            (INVENTORY_CODE, ".github/ISSUE_TEMPLATE/config.yml"),
+        ):
+            with self.subTest(paths=paths):
+                decision = ci_lanes.classify(list(paths))
+                self.assertEqual(decision["django-mode"], "focused")
+                self.assertEqual(decision["django-labels"], ci_lanes.INVENTORY_LABELS)
+                self.assertEqual(decision["django-exclude-tags"], self.TAG)
+                self.assertEqual(decision["django-shard-count"], 1)
+                self.assertFalse(decision["run-client-scripts"])
+                self.assertFalse(decision["run-browser-smoke"])
+                self.assertIn("inventory lane", decision["reason"])
+
+    def test_the_lane_runs_the_issue_s_labels(self):
+        self.assertEqual(
+            ci_lanes.INVENTORY_LABELS,
+            (
+                "cya.inventory",
+                "cya.tests.test_audit_integrity_db",
+                "cya.tests.test_audit_schema",
+                "cya.tests.test_cross_organization_isolation",
+                "cya.tests.test_shell",
+                "cya.routing.tests",
+                "cya.routing.test_modules",
+                "cya.view_as.test_routes",
+                "cya.authorization.test_custom_role_module",
+                "cya.authorization.test_custom_roles",
+                "cya.routing.test_module_console",
+                "tests.test_contract_manifest",
+            ),
+        )
+
+    def test_an_inventory_migration_runs_the_lane_with_the_migration_tests(self):
+        for paths in ((INVENTORY_MIGRATION,), (INVENTORY_MIGRATION, INVENTORY_CODE)):
+            with self.subTest(paths=paths):
+                decision = ci_lanes.classify(list(paths))
+                self.assertEqual(decision["django-mode"], "focused")
+                self.assertEqual(decision["django-labels"], ci_lanes.INVENTORY_LABELS)
+                self.assertEqual(decision["django-exclude-tags"], ())
+                self.assertEqual(decision["django-shard-count"], 1)
+
+    def test_the_lane_reaches_every_tagged_test_when_migrations_change(self):
+        # With a migration input the lane runs the tagged tests inside its labels; every tagged
+        # module must be one of them, as it would be in a full run.
+        tagged = _tagged_modules()
+        self.assertIn("cya/tests/test_audit_integrity_db.py", tagged)
+        for module in tagged:
+            with self.subTest(module=module):
+                self.assertTrue(
+                    any(_label_covers(label, module) for label in ci_lanes.INVENTORY_LABELS)
+                )
+
+    def test_inventory_with_a_core_path_runs_the_full_suite(self):
+        for other in (
+            "cya/routing/modules.py",
+            "cya/shell/views.py",
+            "cya/urls.py",
+            "tools/audit_enforcement.py",
+            "docs/deployment-runbook.md",  # read by a server test
+            "docs/privacy-commitments.md",  # read by a server test
+            TEMPLATE,
+        ):
+            with self.subTest(other=other):
+                decision = ci_lanes.classify([INVENTORY_CODE, other])
+                self.assertEqual(decision["django-mode"], "full")
+                self.assertEqual(decision["django-labels"], ("cya",))
+        self.assertEqual(
+            ci_lanes.classify([INVENTORY_MIGRATION, "cya/core/models.py"])["django-exclude-tags"],
+            (),
+        )
+        self.assertEqual(lanes(".github/workflows/checks.yml", INVENTORY_CODE)[1], "full")
+        self.assertEqual(lanes("Dockerfile", INVENTORY_CODE)[1], "full")
+
+    def test_inventory_with_the_contracts_document_runs_the_lane_with_its_readers(self):
+        for paths in (
+            (INVENTORY_MIGRATION, "docs/data-model-contracts.md"),
+            (INVENTORY_CODE, "docs/data-model-contracts.md", "docs/inventory-receiving.md"),
+            ("cya/inventory/tests/scan_script_harness.js", "docs/data-model-contracts.md"),
+        ):
+            with self.subTest(paths=paths):
+                decision = ci_lanes.classify(list(paths))
+                self.assertEqual(decision["django-mode"], "focused")
+                self.assertEqual(decision["django-labels"], ci_lanes.INVENTORY_LABELS)
+        self.assertEqual(
+            excluded(INVENTORY_CODE, "docs/data-model-contracts.md"), (ci_lanes.MIGRATION_TAG,)
+        )
+        self.assertEqual(excluded(INVENTORY_MIGRATION, "docs/data-model-contracts.md"), ())
+
+    def test_every_reader_of_an_inventory_document_is_in_the_lane(self):
+        literal = re.compile(r'["\'](docs/[^"\']+\.md)["\']')
+        joined = re.compile(r'"docs"\s*/\s*"([^"/]+\.md)"')
+        sources = [
+            *ROOT.glob("cya/**/tests/*.py"),
+            *ROOT.glob("cya/**/test_*.py"),
+            *ROOT.glob("tests/**/*.py"),
+        ]
+        readers = {}
+        for source in sources:
+            text = source.read_text(encoding="utf-8")
+            read = set(literal.findall(text)) | {f"docs/{n}" for n in joined.findall(text)}
+            for document in read & ci_lanes.INVENTORY_DOCUMENTS:
+                readers.setdefault(document, set()).add(source.relative_to(ROOT).as_posix())
+        self.assertEqual(set(readers), set(ci_lanes.INVENTORY_DOCUMENTS))  # the scan finds them
+        self.assertIn("tests/test_contract_manifest.py", readers["docs/data-model-contracts.md"])
+        for document, modules in readers.items():
+            for module in modules:
+                with self.subTest(document=document, module=module):
+                    self.assertTrue(
+                        any(_label_covers(label, module) for label in ci_lanes.INVENTORY_LABELS)
+                    )
+
+    def test_the_contracts_document_without_inventory_keeps_today_s_rule(self):
+        for paths in (
+            ("docs/data-model-contracts.md",),
+            ("docs/data-model-contracts.md", "docs/inventory-receiving.md"),
+            ("docs/data-model-contracts.md", "cya/checks/models.py"),
+            ("docs/data-model-contracts.md", INVENTORY_CODE, "cya/core/models.py"),
+            ("docs/data-model-contracts.md", INVENTORY_CODE, "docs/deployment-runbook.md"),
+        ):
+            with self.subTest(paths=paths):
+                decision = ci_lanes.classify(list(paths))
+                self.assertEqual(decision["django-mode"], "full")
+                self.assertEqual(decision["django-labels"], ("cya",))
+        # Other server documents never join the lane.
+        for document in ci_lanes.SERVER_DOCUMENTS - ci_lanes.INVENTORY_DOCUMENTS:
+            with self.subTest(document=document):
+                self.assertEqual(lanes(INVENTORY_CODE, document)[1], "full")
+
+    def test_a_mixed_inventory_template_keeps_today_s_rule(self):
+        # Outside the lane, inventory templates have no focused coverage: all lanes, as before.
+        decision = ci_lanes.classify([INVENTORY_TEMPLATE, TEMPLATE])
+        self.assertEqual(decision["django-mode"], "full")
+        self.assertTrue(decision["run-client-scripts"])
+        self.assertTrue(decision["run-browser-smoke"])
+
+    def test_inventory_templates_follow_the_ui_rules_with_the_lane_labels(self):
+        decision = ci_lanes.classify([INVENTORY_TEMPLATE])
+        self.assertEqual(decision["django-mode"], "focused")
+        self.assertEqual(decision["django-labels"], ci_lanes.INVENTORY_LABELS)
+        self.assertEqual(decision["django-exclude-tags"], self.TAG)
+        self.assertTrue(decision["run-browser-smoke"])
+        self.assertFalse(decision["run-client-scripts"])
+        # A client script or static file without a harness or browser route has no focused
+        # coverage and runs every lane, as for any app.
+        for path in (
+            "cya/inventory/templates/inventory/scan.js",
+            "cya/inventory/static/inventory/new.css",
+        ):
+            with self.subTest(path=path):
+                decision = ci_lanes.classify([path, INVENTORY_CODE])
+                self.assertEqual(decision["django-mode"], "full")
+                self.assertTrue(decision["run-client-scripts"])
+                self.assertTrue(decision["run-browser-smoke"])
+                self.assertEqual(decision["django-exclude-tags"], ())
+
+    def test_a_non_python_inventory_path_outside_templates_fails_closed(self):
+        for path in ("cya/inventory/fixtures/data.json", "cya/inventory/migrations/sql/x.sql"):
+            with self.subTest(path=path):
+                self.assertEqual(lanes(path, INVENTORY_CODE), (True, "full", ("cya",), True))
+
+    def test_inventory_documentation_alone_is_documentation_only(self):
+        self.assertEqual(
+            lanes("docs/inventory-receiving.md", "docs/inventory-counts.md"),
+            (False, "none", (), False),
+        )
+        self.assertEqual(
+            ci_lanes.classify(["docs/inventory-receiving.md"])["reason"], "documentation only"
+        )
+
+    def test_an_inventory_harness_alone_runs_only_client_scripts(self):
+        self.assertEqual(
+            lanes("cya/inventory/tests/scan_script_harness.js"), (False, "none", (), True)
+        )
+
+    def test_a_renamed_file_leaving_or_entering_inventory_runs_the_full_suite(self):
+        # The workflow passes both names of a rename.
+        self.assertEqual(lanes("cya/shell/templates/shell/old.html", INVENTORY_TEMPLATE)[1], "full")
+        self.assertEqual(lanes("cya/kits/stock.py", "cya/inventory/stock.py")[1], "full")
+
+    def test_the_lane_output_is_the_classifier_s_constants(self):
+        lines = ci_lanes.output_lines(ci_lanes.classify([INVENTORY_CODE]))
+        self.assertIn("django-mode=focused", lines)
+        self.assertIn(f"django-labels={' '.join(ci_lanes.INVENTORY_LABELS)}", lines)
+        self.assertIn(f"django-exclude-tags={ci_lanes.MIGRATION_TAG}", lines)
+        self.assertIn("django-shards=[1]", lines)
+
+    def test_a_non_pull_request_event_still_runs_the_full_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "out"
+            sys.stdin, original = io.StringIO(INVENTORY_CODE + "\n"), sys.stdin
+            try:
+                with redirect_stdout(io.StringIO()):
+                    ci_lanes.main(["--all", "--github-output", str(target)])
+            finally:
+                sys.stdin = original
+            written = target.read_text().splitlines()
+        self.assertIn("django-mode=full", written)
+        self.assertIn("django-labels=cya", written)
+        self.assertIn("django-exclude-tags=", written)
+
+    def test_the_workflow_runs_the_audit_helper_tests_in_the_lane(self):
+        # tests/ reads tools/audit_enforcement.py, which collects cya/inventory/registry.py.
+        workflow = (ROOT / ".github/workflows/checks.yml").read_text(encoding="utf-8")
+        condition = (
+            "startsWith(needs.stack-neutral.outputs.django-labels, "
+            f"'{ci_lanes.INVENTORY_LABELS[0]} ')"
+        )
+        step = workflow[workflow.index("- name: Audit helper and transaction tests") :]
+        self.assertIn(condition, step.split("run:", 1)[0])
+        # Only the lane's label list starts with that label.
+        for labels in ci_lanes.UI_TESTS.values():
+            self.assertNotEqual(labels[0], ci_lanes.INVENTORY_LABELS[0])
+
+    def test_no_template_outside_inventory_uses_an_inventory_template(self):
+        # Otherwise an inventory-only template change would skip that page's own tests.
+        reference = re.compile(r'\{%\s*(?:include|extends)\s+"inventory/[^" ]+"')
+        for template in sorted(ROOT.glob("cya/*/templates/**/*")):
+            app = template.relative_to(ROOT).parts[1]
+            if template.is_file() and app != "inventory":
+                with self.subTest(template=str(template.relative_to(ROOT))):
+                    self.assertIsNone(reference.search(template.read_text(encoding="utf-8")))
 
 
 def excluded(*paths, **kwargs):
@@ -487,16 +727,26 @@ def _is_test_support(path):
     return "/tests/" in path or path.startswith("cya/testing/")
 
 
+def _tagged_modules():
+    """Test modules with a class tagged migration_rollback."""
+    marker = f'@tag("{ci_lanes.MIGRATION_TAG}")'
+    return {
+        path.relative_to(ROOT).as_posix()
+        for path in ROOT.glob("cya/**/tests/**/test_*.py")
+        if marker in path.read_text(encoding="utf-8")
+    }
+
+
+def _label_covers(label, module):
+    prefix = label.replace(".", "/")
+    return module == f"{prefix}.py" or module.startswith(f"{prefix}/")
+
+
 class MigrationInputMapTests(unittest.TestCase):
     """The migration-input lists stay true to the repository (issue #158)."""
 
     def tagged_modules(self):
-        marker = f'@tag("{ci_lanes.MIGRATION_TAG}")'
-        return {
-            path.relative_to(ROOT).as_posix()
-            for path in ROOT.glob("cya/**/tests/**/test_*.py")
-            if marker in path.read_text(encoding="utf-8")
-        }
+        return _tagged_modules()
 
     def test_every_tagged_module_is_a_migration_input(self):
         tagged = self.tagged_modules()
@@ -551,7 +801,7 @@ class CoverageMapTests(unittest.TestCase):
     """The focused map stays true to the repository it routes."""
 
     def test_every_label_names_an_existing_package_or_module(self):
-        for labels in ci_lanes.UI_TESTS.values():
+        for labels in (*ci_lanes.UI_TESTS.values(), ci_lanes.INVENTORY_LABELS):
             for label in labels:
                 path = ROOT.joinpath(*label.split("."))
                 with self.subTest(label):

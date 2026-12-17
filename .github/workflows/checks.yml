@@ -469,8 +469,10 @@ jobs:
           local/venv/bin/python manage.py test $DJANGO_LABELS --noinput -v 2 --parallel "$workers" \
             --durations 15 "${options[@]}"
 
+      # Also in the inventory lane (issue #692): these tests read the audit table lists, which
+      # include the inventory module's own (cya/inventory/registry.py).
       - name: Audit helper and transaction tests
-        if: needs.stack-neutral.outputs.django-mode == 'full' && matrix.shard == 1
+        if: (needs.stack-neutral.outputs.django-mode == 'full' || startsWith(needs.stack-neutral.outputs.django-labels, 'cya.inventory ')) && matrix.shard == 1
         env:
           DJANGO_SETTINGS_MODULE: cya.settings
         run: local/venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v

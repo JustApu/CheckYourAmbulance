@@ -6,9 +6,11 @@ input and decides, in one pass:
 
 - run-django: whether the Django/MariaDB job runs at all;
 - django-mode: "full" (lint, checks, the whole offline suite and the helper tests) or "focused"
-  (lint, checks and only the test labels covering the changed server-rendered templates);
+  (lint, checks and only the test labels covering the changed server-rendered templates, or the
+  inventory lane's labels when every path is in the inventory module; issue #692);
 - django-labels: the manage.py test labels for that job;
-- django-exclude-tags: the test tag a full run leaves out ("migration_rollback"), or nothing;
+- django-exclude-tags: the test tag a full run or the inventory lane leaves out
+  ("migration_rollback"), or nothing;
 - django-shard-count and django-shards: how many parallel jobs per MariaDB version split the
   suite, and the JSON list of their 1-based shard numbers;
 - run-client-scripts: whether the Node client-script harnesses run;
@@ -74,6 +76,36 @@ MIGRATION_TOOLING = re.compile(
 # GitHub's list-pull-request-files endpoint returns at most 3,000 files; at or above that count
 # the returned list may be a prefix that misses a server path, so routing fails closed.
 FILE_LIST_LIMIT = 3000
+
+# Issue #692: the inventory lane. A pull request whose every path is in the inventory module
+# (code, tests, templates, static files, migrations) or neutral, such as docs/inventory-*.md, runs
+# all inventory tests and the core contract tests that collect inventory's registrations
+# (cya/inventory/registry.py) instead of the full suite. Its UI paths follow the UI rules below
+# with these labels as the app's focused set. The contract tests include the tagged audit
+# lifecycle tests, so the lane leaves them out unless a migration input changed. Pushes to main
+# and the nightly run still run the full suite.
+INVENTORY_PATH = re.compile(r"^cya/inventory/.+")
+INVENTORY_SERVER_PATH = re.compile(r"^cya/inventory/.+\.py$")
+INVENTORY_LABELS = (
+    "cya.inventory",
+    "cya.tests.test_audit_integrity_db",
+    "cya.tests.test_audit_schema",
+    "cya.tests.test_cross_organization_isolation",
+    "cya.tests.test_shell",
+    "cya.routing.tests",
+    "cya.routing.test_modules",
+    "cya.view_as.test_routes",
+    # Core tests of the custom-role and module-console code that uses inventory.
+    "cya.authorization.test_custom_role_module",
+    "cya.authorization.test_custom_roles",
+    "cya.routing.test_module_console",
+    # The reader of docs/data-model-contracts.md (INVENTORY_DOCUMENTS).
+    "tests.test_contract_manifest",
+)
+# Server documents an inventory pull request may change and stay in the lane: nearly every
+# inventory feature adds a table and its catalogue row. Their reader tests are in the lane's
+# labels; any other server document still runs the full suite.
+INVENTORY_DOCUMENTS = frozenset({"docs/data-model-contracts.md"})
 
 # Server-rendered template or client-asset paths: cya/<app>/templates/** or cya/<app>/static/**.
 UI_PATH = re.compile(r"^cya/([a-z_]+)/(?:templates|static)/.+")
@@ -201,6 +233,20 @@ def is_migration_input(path):
     )
 
 
+def is_inventory_only(paths):
+    """Whether every path is in the inventory module, an inventory document or neutral, and at
+    least one is in the module."""
+
+    def neutral(path):
+        if path in SERVER_DOCUMENTS:
+            return path in INVENTORY_DOCUMENTS
+        return bool(NEUTRAL_PATH.match(path) or TEMPLATE_METADATA_PATH.match(path))
+
+    return any(INVENTORY_PATH.match(path) for path in paths) and all(
+        INVENTORY_PATH.match(path) or neutral(path) for path in paths
+    )
+
+
 def classify(paths, query_failed=False, changed_files=None):
     """Return the lane decision for an iterable of changed paths.
 
@@ -230,11 +276,16 @@ def classify(paths, query_failed=False, changed_files=None):
     full = client = browser = migrations = False
     labels = []
     reasons = []
+    inventory_only = is_inventory_only(paths)
     for path in sorted(set(paths)):
         if is_migration_input(path):
             migrations = True
             reasons.append(f"{path}: migration test input; {MIGRATION_TAG} tests run")
-        if path in SERVER_DOCUMENTS:
+        if path in SERVER_DOCUMENTS and inventory_only:
+            # Only an inventory document passes is_inventory_only; its readers are in the lane.
+            labels.extend(INVENTORY_LABELS)
+            reasons.append(f"{path}: read by a server test in the inventory lane; inventory lane")
+        elif path in SERVER_DOCUMENTS:
             full = True
             reasons.append(f"{path}: read by a server test")
         elif NEUTRAL_PATH.match(path) or TEMPLATE_METADATA_PATH.match(path):
@@ -243,7 +294,11 @@ def classify(paths, query_failed=False, changed_files=None):
             client = True
             reasons.append(f"{path}: client-script harness")
         elif match := UI_PATH.match(path):
-            app_labels = UI_TESTS.get(match.group(1))
+            if inventory_only:
+                # Every path is in the inventory module, so this one is too.
+                app_labels = INVENTORY_LABELS
+            else:
+                app_labels = UI_TESTS.get(match.group(1))
             if path in BROWSER_CSS:
                 browser = True
                 reasons.append(f"{path}: CSS; browser smoke")
@@ -285,6 +340,9 @@ def classify(paths, query_failed=False, changed_files=None):
         elif WORKFLOW_PATH.match(path):
             full = client = browser = migrations = True
             reasons.append(f"{path}: CI configuration; all lanes")
+        elif inventory_only and INVENTORY_SERVER_PATH.match(path):
+            labels.extend(INVENTORY_LABELS)
+            reasons.append(f"{path}: inventory module only; inventory lane")
         elif SERVER_PATH.match(path):
             full = True
             reasons.append(f"{path}: server")
@@ -302,6 +360,17 @@ def classify(paths, query_failed=False, changed_files=None):
             migrations=migrations,
             reason="; ".join(reasons),
         )
+    if labels and inventory_only:
+        # The inventory lane: its contract labels reach the tagged tests (see INVENTORY_LABELS).
+        if not migrations:
+            reasons.append(f"no migration test input changed; {MIGRATION_TAG} tests excluded")
+        return _decision(
+            labels=tuple(dict.fromkeys(labels)),
+            client=client,
+            browser=browser,
+            migrations=migrations,
+            reason="; ".join(reasons),
+        )
     if labels:
         unique = tuple(dict.fromkeys(labels))
         return _decision(labels=unique, client=client, browser=browser, reason="; ".join(reasons))
@@ -311,7 +380,8 @@ def classify(paths, query_failed=False, changed_files=None):
 
 
 def _decision(full=False, client=False, browser=False, labels=(), migrations=True, reason=""):
-    """A lane decision. migrations=False leaves the tagged tests out of a full run only.
+    """A lane decision. migrations=False leaves the tagged tests out of a full run or the
+    inventory lane; the UI focused runs reach no tagged test and always pass the default.
 
     Fail-closed callers rely on the default: every full decision runs the migration tests unless
     the path loop found no migration input.
@@ -327,13 +397,13 @@ def _decision(full=False, client=False, browser=False, labels=(), migrations=Tru
             "run-browser-smoke": browser,
             "reason": reason,
         }
-    # Focused labels never include a tagged module (tools/tests/test_ci_lanes.py checks this),
-    # and a focused run is short enough for one job.
+    # Only the inventory lane's labels include a tagged module (tools/tests/test_ci_lanes.py
+    # checks this), and a focused run is short enough for one job.
     return {
         "run-django": bool(labels),
         "django-mode": "focused" if labels else "none",
         "django-labels": tuple(labels),
-        "django-exclude-tags": (),
+        "django-exclude-tags": () if migrations or not labels else (MIGRATION_TAG,),
         "django-shard-count": 1,
         "run-client-scripts": client,
         "run-browser-smoke": browser,
