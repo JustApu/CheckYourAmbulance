@@ -28,6 +28,7 @@ from cya.inventory.models import (
     InventoryWithdrawalPick,
     LedgerLine,
     LedgerTransaction,
+    StorageLocation,
 )
 from cya.inventory.tests.test_allocation import AllocationCase
 from cya.inventory.tests.test_restocking import BOTH_MODULES, GOWNS, RestockingCase
@@ -694,6 +695,33 @@ class WithdrawalPageTests(WithdrawalCase):
         self.allow("withdraw", self.shelf)
         page = self.call(withdrawal_detail, self.supervisor, withdrawal_id=draft)
         self.assertEqual(page.status_code, 200)
+
+    def test_a_drafts_history_hides_earlier_lines_the_viewer_may_not_see(self):
+        """A line moved from a location the viewer may not view to one they may edit at
+        leaves no trace of the first in the still-DRAFT history (IAZ-5, issue #610 review)."""
+        self.post("RECEIPT", [self.line(self.cabinet, 3, lot="CABLOT7")])
+        hidden = self.group(location_id=self.cabinet, lot="CABLOT7")
+        shown = self.stock(4)
+        draft = self.wdraft([self.wline(1, [self.pick(hidden, 1)], location_id=self.cabinet)])
+        self.invoke(
+            withdrawals.update_withdrawal,
+            withdrawal_id=draft,
+            revision=1,
+            header=dict(TRAINING),
+            lines=[self.wline(1, [self.pick(shown, 1)])],
+        )
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).status, "DRAFT")
+        self.allow("view_stock", self.shelf)
+        self.allow("withdraw", self.shelf)
+        page = self.call(withdrawal_detail, self.supervisor, withdrawal_id=draft)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, StorageLocation.objects.get(pk=self.shelf).name)
+        self.assertNotContains(page, StorageLocation.objects.get(pk=self.cabinet).name)
+        self.assertNotContains(page, "CABLOT7")
+        # The Administrator, who may view both, sees the earlier line.
+        self.assertContains(
+            self.call(withdrawal_detail, self.admin, withdrawal_id=draft), "CABLOT7"
+        )
 
     def test_a_user_drafts_with_the_suggested_groups_and_posts_from_the_pages(self):
         group = self.stock(6)

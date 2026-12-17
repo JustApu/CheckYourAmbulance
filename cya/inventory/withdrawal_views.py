@@ -849,7 +849,8 @@ def _shown_lines(access, row, lines):
 
 def _history(access, row):
     """The withdrawal's events, oldest first, each with its header and the lines the user may
-    see (IAZ-5)."""
+    see: those at locations where they hold view stock, in every event and whatever the
+    withdrawal's status (IAZ-5)."""
     events = list(
         InventoryWithdrawalEvent.objects.filter(withdrawal=row)
         .select_related("actor_user")
@@ -900,7 +901,9 @@ def _history(access, row):
         lines = []
         for line in values["lines"]:
             location_id = line["location_id"]
-            if row.status != "DRAFT" and not access.may("view_stock", location_id):
+            # Every snapshot is filtered, a draft's too: who may edit a draft may see its current
+            # lines, not where its earlier lines were (IAZ-5, issue #610 review).
+            if not access.may("view_stock", location_id):
                 continue
             item = items.get(line["item_id"])
             variant = variants.get(line["variant_id"] or "")
