@@ -283,13 +283,36 @@ def _record_server_copy_restored(organization_id, file_row, expected_copy_event_
         ) + 1
 
         def apply(receipt, actor):
-            write_file(
-                settings.CYA_PHOTO_STORE_ROOT,
-                organization_id,
-                stored_file_id,
-                content,
-                kind=stored_file.kind,
-            )
+            # The incident lock is held across the file repair and receipt. A copy whose hash
+            # differs is replaced, because the store never overwrites a file.
+            kind = stored_file.kind
+            try:
+                _current, current_hash = read_file(
+                    settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id, kind=kind
+                )
+            except PhotoStoreError as exc:
+                if str(exc) not in {
+                    "stored photo is unavailable",
+                    "agency photo directory does not exist",
+                }:
+                    raise
+                current_hash = None
+            if current_hash != content_hash:
+                delete_file(
+                    settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id, kind=kind
+                )
+                restored_hash, _size = write_file(
+                    settings.CYA_PHOTO_STORE_ROOT,
+                    organization_id,
+                    stored_file_id,
+                    content,
+                    kind=kind,
+                )
+                if restored_hash != content_hash:
+                    delete_file(
+                        settings.CYA_PHOTO_STORE_ROOT, organization_id, stored_file_id, kind=kind
+                    )
+                    raise PhotoStoreError("restored file hash does not match metadata")
             StoredFileEvent.objects.create(
                 organization_id=organization_id,
                 stored_file=stored_file,

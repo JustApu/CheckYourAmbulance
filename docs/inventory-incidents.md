@@ -106,7 +106,7 @@ The page lists who purged the file, when and why. The routing audit action is `P
 - a file it still shows as current is first marked removed by the same service;
 - when it holds no such file (the backup predates the upload), any restored local copy is deleted and nothing is recorded.
 
-Then `restore_open_deficiency_photo_copies` fetches from the archive the missing server copies of files on open incidents and on incidents resolved within the last 30 days (`PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE`, a `SERVER_COPY_RESTORED` event), under the incident's row lock. A purged file, or one whose copy the retention command removed, is never fetched.
+Then `restore_open_deficiency_photo_copies` fetches from the archive the missing or damaged server copies of files on open incidents and on incidents resolved within the last 30 days (`PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE`, a `SERVER_COPY_RESTORED` event), under the incident's row lock. A purged file, or one whose copy the retention command removed, is never fetched.
 
 Adding, removing and purging are audited commands (`PROPERTY_INCIDENT_FILE_ADD`, `PROPERTY_INCIDENT_FILE_REMOVE`, `PROPERTY_INCIDENT_FILE_PURGE`; audit target `PROPERTY_INCIDENT_FILE`, and `STORED_FILE` for a replayed purge). The database admits a file only from its add command, to an open incident with fewer than ten files, as the stored file that command wrote, next in sequence; a removal only from its remove command, once; a purge only from its purge command, after the removal. A removal or purge is a user's, or the restore service's with no user. An outbox row and its delivery are admitted only from their owner's purge command. All these tables are append-only.
 

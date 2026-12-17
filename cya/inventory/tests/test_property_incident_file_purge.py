@@ -409,6 +409,21 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
         self.assertEqual((report.restored, report.already), (0, 1))
         fetched.assert_not_called()
 
+    def test_a_server_copy_that_does_not_match_is_replaced(self):
+        file_id = self.archived_file()
+        (stored,) = [path for path in Path(self.store_root).rglob("*") if path.is_file()]
+        stored.write_bytes(PDF + b"\n%synthetic damage\n")
+        report, fetched = self.restore()
+        self.assertEqual((report.restored, report.errors), (1, 0))
+        fetched.assert_called_once()
+        self.assertEqual(stored.read_bytes(), PDF)
+        self.assertTrue(
+            StoredFileEvent.objects.filter(
+                stored_file_id=self.stored_file_id(file_id),
+                event_type=StoredFileEvent.SERVER_COPY_RESTORED,
+            ).exists()
+        )
+
     def test_a_purged_file_is_never_fetched_again(self):
         file_id = self.archived_file()
         self.remove(file_id)
