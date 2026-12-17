@@ -722,6 +722,9 @@ LEDGER_TRANSACTION_TYPES = (
     # (PROP-5, CST-2, issue #613). Only the assignment commands post them.
     "PROPERTY_ASSIGN",
     "PROPERTY_RETURN",
+    # A guided correction's reversal (LCR-1, issue #596): each line takes back all or part of one
+    # line of the transaction it corrects (``corrects``), named by ``reverses_line``.
+    "CORRECTION",
 )
 PROPERTY_LEDGER_TYPES = ("PROPERTY_ASSIGN", "PROPERTY_RETURN")
 # MOV-4 destinations of a withdrawal. CUSTOM is one of the agency's own destinations
@@ -801,7 +804,8 @@ class LedgerTransaction(models.Model):
     # The number of lines. Inserting the transaction seals them: it is refused unless exactly
     # these lines are present, and no line can be added once it exists.
     line_count = models.PositiveIntegerField()
-    # The transaction a correction reverses (LCR-1, issue #596); nothing sets it yet.
+    # The transaction a correction reverses (LCR-1, issue #596): set on its CORRECTION and on the
+    # replacement the same command posts, never on anything else.
     corrects = models.ForeignKey(
         "self", null=True, on_delete=models.PROTECT, related_name="corrections"
     )
@@ -895,6 +899,12 @@ class LedgerLine(models.Model):
     # trigger checks when it seals them (a line is written before its transaction).
     property_assignment = models.ForeignKey(
         "PropertyAssignment", null=True, on_delete=models.PROTECT, related_name="ledger_lines"
+    )
+    # The line a CORRECTION line takes back, in full or in part (LCR-1, issue #596): set exactly on
+    # CORRECTION lines, in the same stock group with the opposite sign; the transaction's trigger
+    # checks it when it seals them.
+    reverses_line = models.ForeignKey(
+        "self", null=True, on_delete=models.PROTECT, related_name="reversals"
     )
 
     class Meta:
@@ -4117,7 +4127,9 @@ class InspectionItemCatalogMap(models.Model):
 # exact stock group its placement allocated.
 HOLD_SCOPES = ("AGENCY", "LOCATION")
 HOLD_TARGET_KINDS = ("ITEM", "LOT", "QUANTITY")
-HOLD_EVENT_TYPES = ("PLACED", "RELEASED", "DISPOSED")
+# RESTORED gives back disposed held units when a correction reverses the disposition, and
+# UNRESTORED takes a restoration back when a later correction reverses that one (issue #596).
+HOLD_EVENT_TYPES = ("PLACED", "RELEASED", "DISPOSED", "RESTORED", "UNRESTORED")
 MAX_HOLD_REASON = 1000
 
 
@@ -4224,9 +4236,14 @@ class StockHoldEvent(models.Model):
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
     sequence = models.PositiveBigIntegerField()
-    event_type = models.CharField(max_length=8)
+    event_type = models.CharField(max_length=10)
     quantity = models.BigIntegerField(null=True)
     reason = models.TextField(default="", blank=True)
+    # A RESTORED event's DISPOSED event, or an UNRESTORED event's RESTORED event, of the same hold
+    # (issue #596); NULL on every other event.
+    restores_event = models.ForeignKey(
+        "self", null=True, on_delete=models.PROTECT, related_name="restorations"
+    )
     snapshot = models.JSONField()
     recorded_at = models.DateTimeField()
 

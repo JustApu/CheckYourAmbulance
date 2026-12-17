@@ -18,7 +18,7 @@
     {% if row.reference %}<dt>Reference</dt><dd>{{ row.reference }}</dd>{% endif %}
     <dt>Receiver</dt><dd>{{ row.receiver.display_name }}</dd>
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
-    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <code>{{ row.posted_transaction_id }}</code></dd>{% endif %}
+    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>{% endif %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>
   {% if row.status == "POSTED" %}<p class="hint">A posted receipt is never changed. Its stock is effective when it was posted; the date received is the document's date.</p>{% endif %}

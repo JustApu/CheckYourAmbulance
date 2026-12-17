@@ -7,7 +7,7 @@ Code:
 - `cya/inventory/incidents.py` and `cya/inventory/incident_views.py`: reporting and resolving incidents;
 - `cya/inventory/property.py` and `cya/inventory/assignment.py`: recording an asset's condition;
 - migrations `0054_property_conditions_incidents` and `0055_property_condition_incident_rules`;
-- `cya/inventory/incident_files.py`, `cya/inventory/incident_file_views.py` and `cya/inventory/incident_file_lifecycle.py`: an incident's files, with migrations `0056_property_incident_files`, `0057_property_incident_file_rules` and `cya_deficiencies` `0011_stored_file_documents`.
+- `cya/inventory/incident_files.py`, `cya/inventory/incident_file_views.py` and `cya/inventory/incident_file_lifecycle.py`: an incident's files, with migrations `0058_property_incident_files`, `0059_property_incident_file_rules` and `cya_deficiencies` `0011_stored_file_documents`.
 - `cya/inventory/incident_file_purge.py`: replaying a purge after a restore, with migrations `0058_property_incident_file_purge`, `cya_deficiencies` `0012_incident_file_purge_outbox` and `cya_routing` `0008_routing_purge_owner`.
 
 ## Condition values

@@ -2,7 +2,7 @@
 
 ``property_incident_file`` links an incident to one stored file each (§17.10 FS-2): a photo
 re-encoded as a JPEG, or a PDF document kept unaltered. ``property_incident_file_event`` records
-a file's removal with its reason. Both are append-only; migration 0057 installs their rules.
+a file's removal with its reason. Both are append-only; migration 0059 installs their rules.
 """
 
 import django.db.models.deletion
@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
         ("cya_accounts", "0002_database_rules"),
         ("cya_core", "0005_inventory_expiry_scope"),
         ("cya_deficiencies", "0011_stored_file_documents"),
-        ("cya_inventory", "0055_property_condition_incident_rules"),
+        ("cya_inventory", "0057_ledger_correction_rules"),
     ]
 
     operations = [

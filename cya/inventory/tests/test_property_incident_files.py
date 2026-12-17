@@ -6,6 +6,7 @@ private temporary store that is removed after each test.
 
 import hashlib
 import importlib
+import re
 import tempfile
 from datetime import timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ from uuid import uuid4
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
@@ -38,7 +39,7 @@ from cya.inventory.models import (
 from cya.inventory.tests.test_property_incidents import IncidentCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
-RULES = "cya.inventory.migrations.0057_property_incident_file_rules"
+RULES = "cya.inventory.migrations.0059_property_incident_file_rules"
 JPEG = b"\xff\xd8\xffsynthetic processed photo\xff\xd9"
 PDF = b"%PDF-1.7\nsynthetic incident document\n%%EOF\n"
 
@@ -230,6 +231,37 @@ class IncidentFileCommandTests(IncidentFileCase):
         self.attach()
         with self.assertRaisesRegex(RuntimeError, "property_incident_file"):
             rules.refuse_reverse_with_file_rows(live_apps, editor)
+
+
+class IncidentFileRuleTextTests(SimpleTestCase):
+    """The rules' SQL, checked without a database (0059, renumbered after #702)."""
+
+    def test_each_foreign_key_reverse_also_drops_its_index(self):
+        # InnoDB keeps the index it made for a foreign key; a later re-apply would refuse (#703).
+        rules = importlib.import_module(RULES)
+        keys = [sql for sql in rules.SQL if " FOREIGN KEY " in sql]
+        self.assertEqual(len(keys), 7)
+        for sql in keys:
+            table, name = re.match(r"ALTER TABLE (`\w+`) ADD CONSTRAINT (`\w+`)", sql).groups()
+            self.assertEqual(
+                rules._unapply(sql),
+                [
+                    f"ALTER TABLE {table} DROP FOREIGN KEY {name}",
+                    f"ALTER TABLE {table} DROP INDEX IF EXISTS {name}",
+                ],
+            )
+        reverses = [op.reverse_sql for op in rules.Migration.operations if hasattr(op, "sql")]
+        self.assertEqual(sum(isinstance(sql, list) and len(sql) == 2 for sql in reverses), 7)
+
+    def test_the_audit_target_extends_the_ledger_correction_rules(self):
+        rules = importlib.import_module(RULES)
+        self.assertIn(
+            "'PROPERTY_INCIDENT','LEDGER_CORRECTION','PROPERTY_INCIDENT_FILE')",
+            rules.AUDIT_TARGET_CHECK,
+        )
+        self.assertEqual(rules.CREATE_AUDIT_TARGET_GUARD.count("'LEDGER_CORRECTION'"), 1)
+        self.assertEqual(rules.CREATE_AUDIT_TARGET_GUARD.count("'PROPERTY_INCIDENT_FILE'"), 1)
+        self.assertEqual(rules.AUDIT_REVERSE_SQL[1], rules._audit.CREATE_AUDIT_TARGET_GUARD)
 
 
 class IncidentFilePageTests(IncidentFileCase):

@@ -580,6 +580,72 @@ async function testInspectionOutcomeSemantics(viewport) {
     await page.close();
   }
 }
+// Issue #698: the unauthenticated sign-in uses the same tokens, controls and responsive shell.
+function signInMarkup(error) {
+  const field = error
+    ? '<input type="email" id="signin-email" name="email" value="not-an-email" required autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" aria-invalid="true" aria-describedby="signin-email-error">'
+      + '<p id="signin-email-error" class="field-error banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><span>Error: Enter your work email address, for example name@youragency.org.</span></p>'
+    : '<input type="email" id="signin-email" name="email" required autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">';
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - Check Your Ambulance</title><script>${themeBootstrap}</script><style>${css}</style></head>
+<body><a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header"><a class="brand" href="#main">Check Your Ambulance</a></header>
+<main id="main" tabindex="-1"><h1>Sign in</h1>
+<div class="sign-in-card"><form method="post" action="/auth/login/" class="form-fields sign-in-form" novalidate>
+<input type="hidden" name="csrfmiddlewaretoken" value="synthetic">
+<div class="sign-in-field"><label for="signin-email">Work email address</label>${field}</div>
+<p class="sign-in-actions"><button type="submit" class="button primary">Continue</button></p>
+</form></div></main></body></html>`;
+}
+
+async function testSignInPage(viewport) {
+  const page = await browser.newPage({ viewport });
+  await page.route("http://signin.test/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "text/html",
+    body: signInMarkup(new URL(route.request().url()).pathname === "/error"),
+  }));
+  try {
+    await page.goto("http://signin.test/", { waitUntil: "load" });
+    assert.equal(await page.getByRole("heading", { name: "Sign in", exact: true }).count(), 1);
+    const field = page.getByLabel("Work email address");
+    const action = page.getByRole("button", { name: "Continue", exact: true });
+    assert.equal(await field.count(), 1, `${viewport.name}: sign-in field has no accessible label`);
+    assert.equal(await action.count(), 1, `${viewport.name}: sign-in has no single primary action`);
+    assert.equal(await action.getAttribute("class"), "button primary");
+    const fieldBox = await field.boundingBox();
+    const actionBox = await action.boundingBox();
+    assert.ok(fieldBox && fieldBox.height >= 48, `${viewport.name}: email field is shorter than 48 CSS pixels`);
+    assert.ok(actionBox && actionBox.height >= 48 && actionBox.width >= 48, `${viewport.name}: Continue target is too small ${JSON.stringify(actionBox)}`);
+    assert.equal(await field.evaluate((node) => getComputedStyle(node).borderTopWidth), "2px", `${viewport.name}: the shared field border is missing`);
+    assert.equal(await action.evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(20, 48, 92)", `${viewport.name}: the primary button is not using the shell accent`);
+    await field.focus();
+    assert.equal(await field.evaluate((node) => getComputedStyle(node).outlineWidth), "3px", `${viewport.name}: email focus indicator is missing`);
+    await page.keyboard.press("Tab");
+    assert.equal(await action.evaluate((node) => node === document.activeElement), true, `${viewport.name}: Tab did not reach Continue`);
+    assert.equal(await action.evaluate((node) => getComputedStyle(node).outlineWidth), "3px", `${viewport.name}: button focus indicator is missing`);
+    await page.goto("http://signin.test/error", { waitUntil: "load" });
+    assert.equal(await page.getByRole("alert").count(), 1, `${viewport.name}: the validation error is not announced`);
+    assert.equal(await page.locator("#signin-email").getAttribute("aria-describedby"), "signin-email-error");
+    assert.equal(await page.locator(".banner.banner-error").isVisible(), true, `${viewport.name}: the validation error uses no shared banner`);
+    const lightOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(lightOverflow <= 1, `${viewport.name}: sign-in overflows horizontally`);
+    await page.emulateMedia({ colorScheme: "dark" });
+    assert.equal(await page.locator(".sign-in-card").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(22, 35, 61)", `${viewport.name}: sign-in did not follow the dark theme`);
+    assert.equal(await page.locator(".sign-in-card").evaluate((node) => getComputedStyle(node).borderTopColor), "rgb(42, 58, 90)", `${viewport.name}: sign-in card border did not follow the dark theme`);
+    const zoomWidth = Math.max(320, Math.floor(viewport.width / 2));
+    await page.setViewportSize({ width: zoomWidth, height: viewport.height });
+    const zoom = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
+    assert.ok(zoom.document <= zoom.viewport && zoom.body <= zoom.viewport, `${viewport.name} at 200%: sign-in overflows ${JSON.stringify(zoom)}`);
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.emulateMedia({ colorScheme: "light" });
+    await captureBrowserEvidence(page, `sign-in-${viewport.name}.png`);
+    console.log(`${viewport.name}: sign-in uses shared controls, theme, focus and responsive layout`);
+  } finally {
+    await page.close();
+  }
+}
+
 const artifacts = process.env.BROWSER_SMOKE_OUTPUT_DIR || path.join(os.tmpdir(), `cya-browser-smoke-${process.pid}`);
 const browser = await chromium.launch({ headless: true });
 const failures = [];
@@ -1180,6 +1246,7 @@ try {
       await testDeficiencyFilters(viewport);
       await testAdministratorRoleChange(viewport);
       await testSupervisorStatusDecisions(viewport);
+      await testSignInPage(viewport);
       await page.route("http://synthetic.test/**", (route) => route.fulfill({
         status: 200,
         contentType: "text/html",
