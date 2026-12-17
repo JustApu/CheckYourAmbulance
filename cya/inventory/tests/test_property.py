@@ -323,40 +323,46 @@ class PropertyCommandTests(PropertyCase):
         self.assertEqual(str(moved.parent_id), c)
         self.assertEqual(moved.snapshot["revision"], self.row(a).revision)
 
-    def test_permanent_issue_needs_a_custodian_and_a_reason_and_is_not_outstanding(self):
+    def test_permanent_issue_is_an_assignment_and_is_not_outstanding(self):
+        from cya.inventory import assignment as assignments
+
         asset_id = self.add(acquisition_cost="100")
         self.add(values={"asset_tag": "A-2"}, acquisition_cost="40")
         self.add(values={"asset_tag": "A-3"})
+        # PROP-6 (#613): the status command neither sets nor clears a permanent issue.
         self.assertEqual(
             self.refused(
                 assets.set_status, asset_id, status="PERMANENTLY_ISSUED", reason="Synthetic"
             ),
-            "CUSTODIAN_REQUIRED",
-        )
-        self.change(assets.set_custodian, asset_id, recipient_id=self.person)
-        self.assertEqual(
-            self.refused(assets.set_status, asset_id, status="PERMANENTLY_ISSUED"),
-            "REASON_REQUIRED",
+            "PERMANENT_ISSUE_VIA_ASSIGNMENT",
         )
         total = assets.outstanding(self.admin)
         self.assertEqual((total.count, total.known, total.unknown_count), (3, Decimal("140"), 1))
         self.assertFalse(total.complete)
 
-        self.change(
-            assets.set_status, asset_id, status="PERMANENTLY_ISSUED", reason="Synthetic gift"
-        )
+        assignment_id = self.change(
+            assignments.assign,
+            asset_id,
+            assignee_kind="RECIPIENT",
+            assignee_id=self.person,
+            kind="PERMANENT",
+        ).body["assignment_id"]
         total = assets.outstanding(self.admin)
         self.assertEqual((total.count, total.known, total.unknown_count), (2, Decimal("40"), 1))
         event = PropertyAssetEvent.objects.get(asset_id=asset_id, event_type="STATUS_CHANGED")
-        self.assertEqual((event.status, event.reason), ("PERMANENTLY_ISSUED", "Synthetic gift"))
+        self.assertEqual(
+            (event.status, event.reason), ("PERMANENTLY_ISSUED", assignments.PERMANENT_ISSUE_TEXT)
+        )
         self.assertEqual(event.acquisition_cost, Decimal("100"), "its cost stays in its history")
         self.assertEqual(
             self.refused(assets.set_custodian, asset_id, recipient_id=None), "CUSTODIAN_REQUIRED"
         )
         self.assertEqual(
-            self.refused(assets.set_status, asset_id, status="IN_SERVICE"), "REASON_REQUIRED"
+            self.refused(assets.set_status, asset_id, status="IN_SERVICE", reason="Synthetic"),
+            "PERMANENT_ISSUE_VIA_ASSIGNMENT",
         )
-        self.change(assets.set_status, asset_id, status="IN_SERVICE", reason="Synthetic return")
+        self.invoke(assignments.return_assignment, assignment_id=assignment_id, revision=1)
+        self.assertEqual(self.row(asset_id).status, "IN_SERVICE")
         self.assertEqual(assets.outstanding(self.admin).count, 3)
 
     def test_retiring_belongs_to_property_incidents(self):
@@ -398,10 +404,16 @@ class PropertyCommandTests(PropertyCase):
             self.refused(assets.set_responsible, asset_id, recipient_id=str(uuid4())),
             "RECIPIENT_NOT_FOUND",
         )
-        # A new permanent issue needs a custodian who is still active (PROP-6).
+        # A new permanent issue is to a recipient who is still active (PROP-6, #613).
+        from cya.inventory import assignment as assignments
+
         self.assertEqual(
             self.refused(
-                assets.set_status, asset_id, status="PERMANENTLY_ISSUED", reason="Synthetic issue"
+                assignments.assign,
+                asset_id,
+                assignee_kind="RECIPIENT",
+                assignee_id=self.person,
+                kind="PERMANENT",
             ),
             "RECIPIENT_INACTIVE",
         )
@@ -541,7 +553,7 @@ class PropertyCommandTests(PropertyCase):
                 actor_user_id=updated.actor_user_id,
                 recorded_at=updated.recorded_at,
             )
-        # One command writes one event.
+        # One command writes one event of each kind (an assignment may add a second kind, #613).
         with self.assertRaises(DatabaseError):
             forge(updated, sequence=3, snapshot=following)
         self.assertEqual(self.events(a), ["CREATED", "UPDATED"])

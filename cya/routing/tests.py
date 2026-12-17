@@ -409,6 +409,9 @@ class RoutingAuditCleanup:
                     cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
                     try:
                         for table in (
+                            "property_assignment_event",
+                            "property_assignment",
+                            "property_return_policy",
                             "inventory_return_event",
                             "inventory_return_line",
                             "inventory_return",

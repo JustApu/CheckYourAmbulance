@@ -409,6 +409,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
             "asset_id": self.agency_a_asset(),
+            "assignment_id": self.agency_a_assignment(),
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
             "withdrawal_id": self.agency_a_withdrawal(),
@@ -678,6 +679,36 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             home_location=home,
         ).pk
 
+    def agency_a_assignment(self):
+        """One property assignment of agency A (#613), for the assignment page route."""
+        from cya.inventory.models import CatalogItem, StorageLocation
+        from cya.testing.assignments import record_assignment
+        from cya.testing.property import record_asset
+
+        item = CatalogItem.objects.create(
+            organization=self.org,
+            internal_id="ISO-AED-2",
+            name="Synthetic isolation assigned monitor",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="INDIVIDUAL",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        )
+        home = StorageLocation.objects.create(
+            organization=self.org, name="Synthetic isolation assignment bay"
+        )
+        asset = record_asset(
+            organization=self.org,
+            user=self.crew,
+            asset_tag="ISO-ASSET-2",
+            item=item,
+            home_location=home,
+        )
+        return record_assignment(
+            organization=self.org, user=self.crew, asset=asset, location=home
+        ).pk
+
     def markers_of_a(self):
         """Strings that appear only in agency A's data: its object ids and its names."""
         return {
@@ -695,6 +726,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "ISO-CAT-1",
             # #611: the agency-A asset's ids, serial number and item.
             "ISO-ASSET-1",
+            "ISO-ASSET-2",
             "ISO-SERIAL-1",
             "Synthetic isolation monitor",
         } - {""}

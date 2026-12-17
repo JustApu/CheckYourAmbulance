@@ -24,8 +24,9 @@ asset part of itself is refused (``ASSET_CYCLE``); the database refuses it again
 
 **Status and outstanding property (INVM-3, CST-5).** An asset is in service, out of service,
 permanently issued, retired or written off. Only in service and out of service are
-*outstanding*: counted as accountable and valued (``outstanding``). Issuing permanently, and
-undoing it, needs a reason (PROP-6) and a custodian. Retiring and writing off belong to property
+*outstanding*: counted as accountable and valued (``outstanding``). A permanent issue is an
+assignment (PROP-6, #613, ``cya.inventory.assignment``): the status command neither sets nor
+clears it (``PERMANENT_ISSUE_VIA_ASSIGNMENT``). Retiring and writing off belong to property
 incidents (PROP-12, #617); this module refuses them (``STATUS_NOT_AVAILABLE``). A retired or
 written-off asset changes no further except its home location and cost (``ASSET_CLOSED``).
 
@@ -76,6 +77,7 @@ FIELDS = {
 VALUE_KEYS = frozenset({*FIELDS, "barcode", "acquired_on"})
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CODE = re.compile(r"^[!-~]{1,128}$")
+# PERMANENTLY_ISSUED stays a known status so the command names its own refusal for it.
 SETTABLE_STATUSES = ("IN_SERVICE", "OUT_OF_SERVICE", "PERMANENTLY_ISSUED")
 CLOSED_STATUSES = ("RETIRED", "WRITTEN_OFF")
 MAX_CHAIN = 10000
@@ -682,27 +684,28 @@ def attach_asset(*, asset_id, revision, parent_id, **context):
 
 
 def set_status(*, asset_id, revision, status, reason="", **context):
-    """Put the asset in or out of service, or issue it permanently or undo that (PROP-6)."""
+    """Put the asset in or out of service (PROP-2).
+
+    A permanent issue is an assignment (PROP-6, #613): it is made, returned and converted back
+    with the assignment commands (``cya.inventory.assignment``), which record and restore the
+    asset's previous status, so this command neither sets nor clears PERMANENTLY_ISSUED."""
 
     def check(actor, row):
         if status not in SETTABLE_STATUSES:
             # Retiring and writing off are decisions on property incidents (PROP-12, #617).
             raise CommandRefused("STATUS_NOT_AVAILABLE")
+        if status == "PERMANENTLY_ISSUED":
+            raise CommandRefused("PERMANENT_ISSUE_VIA_ASSIGNMENT")
         _reason(reason, required=False)
         _require(actor, "property", row.home_location_id)
 
     def change(receipt, actor, row):
         _open(row)
+        if row.status == "PERMANENTLY_ISSUED":
+            raise CommandRefused("PERMANENT_ISSUE_VIA_ASSIGNMENT")
         if row.status == status:
             raise CommandRefused("NO_CHANGE")
-        # PROP-6: issuing permanently, and converting it back, is audited with a reason.
-        permanent = "PERMANENTLY_ISSUED" in (row.status, status)
-        text = _reason(reason, required=permanent)
-        if status == "PERMANENTLY_ISSUED":
-            if row.custodian_id is None:
-                raise CommandRefused("CUSTODIAN_REQUIRED")
-            if not row.custodian.active:
-                raise CommandRefused("RECIPIENT_INACTIVE")
+        text = _reason(reason, required=False)
         row.status = status
         _save(receipt, actor, row, ["status"], "STATUS_CHANGED", text)
 

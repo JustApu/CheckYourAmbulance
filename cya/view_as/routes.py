@@ -42,6 +42,9 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
         "contact",
         "web-manifest",
         "brand-icon",
@@ -260,6 +263,14 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         # changes are POSTs, refused under view-as by the middleware.
         "inventory-property",
         "inventory-property-asset",
+        # Property assignments (SPEC 10.13 PROP-5, PROP-6, issue #613): an assignment shows only
+        # where the target user has property at its asset's home; My property shows only the
+        # target user's own assignments; the return policies need catalog at the agency root.
+        # Assigning, returning, converting, overriding and policy changes are POSTs, refused
+        # under view-as by the middleware.
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -426,6 +437,9 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",

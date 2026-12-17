@@ -178,6 +178,8 @@ def _route_path(name, pattern, route_values=None):
         kwargs["recipient_id"] = route_values.get("recipient_id", kwargs["recipient_id"])
     if name == "inventory-property-asset":
         kwargs["asset_id"] = route_values.get("asset_id", kwargs["asset_id"])
+    if name == "inventory-assignment":
+        kwargs["assignment_id"] = route_values.get("assignment_id", kwargs["assignment_id"])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -830,6 +832,13 @@ class ReadableRouteViewAsTests(ScopeCase):
             ),
         )
 
+        # Property assignment (#613): the asset assigned to its own station, indefinitely.
+        from cya.testing.assignments import record_assignment
+
+        assignment = record_assignment(
+            organization=self.org, user=crew, asset=asset, location=asset.home_location
+        )
+
         return {
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
@@ -840,6 +849,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),
             "asset_id": str(asset.pk),
+            "assignment_id": str(assignment.pk),
             "vehicle_id": vehicle_id,
             "template_id": template_id,
             "legacy_template_id": str(legacy_template.pk),

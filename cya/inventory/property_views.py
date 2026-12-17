@@ -1,4 +1,5 @@
-"""Accountable property pages (SPEC 10.13 PROP-1 to PROP-3, CST-3, CST-5, IAZ-2; issue #611).
+"""Accountable property pages (SPEC 10.13 PROP-1 to PROP-3, CST-3, CST-5, IAZ-2; issue #611;
+assigning, returning and converting an asset, PROP-5 and PROP-6, issue #613).
 
 Both pages need the ``property`` grant somewhere (at the agency root or at a location); a user
 without it is refused, and the refusal is audited (section 3.4). Each page shows only the assets
@@ -29,6 +30,7 @@ from cya.inventory.models import (
     CatalogVariant,
     PropertyAsset,
     PropertyAssetEvent,
+    PropertyAssignment,
     Recipient,
     StorageLocation,
 )
@@ -100,7 +102,10 @@ REFUSALS = {
     "PARENT_CLOSED": "That asset is retired or written off. Choose another.",
     "ASSET_CYCLE": "That would make the asset part of itself. Choose another asset.",
     "ASSET_NOT_FOUND": "That asset was not found.",
-    "STATUS_NOT_AVAILABLE": "Choose in service, out of service or permanently issued.",
+    "STATUS_NOT_AVAILABLE": "Choose in service or out of service.",
+    "PERMANENT_ISSUE_VIA_ASSIGNMENT": (
+        "A permanent issue is made, returned and converted back through the asset's assignment."
+    ),
     "STALE_REVISION": "Someone else changed this asset. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
     "REHOME_WOULD_SHOW_COST": (
@@ -390,6 +395,52 @@ def _names(organization_id, events, access):
     return names
 
 
+def _assignment_context(user, access, row):
+    """The asset's open assignment and the choices of the assign form (PROP-5, PROP-6, #613)."""
+    from cya.inventory import assignment as assignments
+    from cya.inventory.assignment_views import KIND_LABELS, describe, terms
+    from cya.inventory.withdrawals import vehicles_offered
+
+    org_id = user.organization_id
+    current = assignments.open_assignment(org_id, row.pk)
+    assignee = None
+    if current is not None:
+        terms(current, assignments.latest_event(current))
+        names = {}
+        if current.target_asset_id:
+            target = PropertyAsset.objects.filter(pk=current.target_asset_id).first()
+            if target is not None and access.allows("property", target.home_location_id):
+                names[str(target.pk)] = target.asset_tag
+        assignee = describe(current, names)
+    offered = vehicles_offered(org_id)
+    vehicles = []
+    if offered and current is None:
+        from cya.checklists.models import Vehicle
+
+        vehicles = list(
+            Vehicle.objects.filter(organization_id=org_id, active=True).order_by(
+                "display_name", "id"
+            )[:CHOICE_LIMIT]
+        )
+    policy = assignments.policy_for(org_id, row.item)
+    if policy is None:
+        policy_text = "This item has no default return policy: choose the kind of assignment."
+    elif policy[0] == "DAYS":
+        policy_text = f"The default is a return within {policy[1]} days."
+    elif policy[0] == "INDEFINITE":
+        policy_text = "The default is an indefinite assignment, returnable with no due date."
+    else:
+        policy_text = "The default is never returned: a permanent issue to a person."
+    return {
+        "open_assignment": current,
+        "open_assignee": assignee,
+        "vehicles_offered": offered,
+        "vehicles": vehicles,
+        "policy_text": policy_text,
+        "assignment_kinds": list(KIND_LABELS.items()),
+    }
+
+
 def _asset_command(request, user, access, row):
     """The command a detail form posted, or raise ValueError/CommandRefused for a bad request."""
     action = request.POST.get("action", "")
@@ -433,7 +484,59 @@ def _asset_command(request, user, access, row):
         cost = post.get("acquisition_cost", "").strip() or None
         reason = post.get("reason", "")
         return lambda: assets.correct_cost(acquisition_cost=cost, reason=reason, **common)
+    if action == "assign":
+        return _assign_command(post, user, access, common)
+    if action in {"return", "convert"}:
+        # The asset's open assignment, named by the form (PROP-5, #613).
+        from cya.inventory.assignment_views import assignment_command
+
+        assignment_id = str(uuid.UUID(post.get("assignment_id", "")))
+        if not PropertyAssignment.objects.filter(
+            organization_id=user.organization_id, pk=assignment_id, asset=row
+        ).exists():
+            raise CommandRefused("ASSIGNMENT_NOT_FOUND")
+        return assignment_command(post, context, assignment_id)
     raise ValueError("unknown action")
+
+
+def _assign_command(post, user, access, common):
+    """The assign command of the asset page's form (PROP-5, #613)."""
+    from cya.inventory import assignment as assignments
+
+    kind_of_assignee = post.get("assignee_kind", "")
+    assignee_id, vehicle_text = None, ""
+    if kind_of_assignee == "RECIPIENT":
+        assignee_id = _optional(post.get("recipient_id"))
+    elif kind_of_assignee == "VEHICLE":
+        assignee_id = _optional(post.get("vehicle_id"))
+        vehicle_text = post.get("vehicle_text", "")
+    elif kind_of_assignee == "LOCATION":
+        assignee_id = _optional(post.get("location_id"))
+    elif kind_of_assignee == "ASSET":
+        tag = " ".join(post.get("target_tag", "").split())
+        if not tag or len(tag) > 64:
+            raise CommandRefused("ASSIGNEE_ASSET_NOT_FOUND")
+        target = (
+            PropertyAsset.objects.filter(organization_id=user.organization_id, asset_tag=tag)
+            .values_list("pk", "home_location_id")
+            .first()
+        )
+        # An asset the user may not see reads as not found, as on its own page (IAZ-5).
+        if target is None or not access.allows("property", target[1]):
+            raise CommandRefused("ASSIGNEE_ASSET_NOT_FOUND")
+        assignee_id = str(target[0])
+    kind = post.get("kind", "") or None
+    expected = post.get("expected_return_on", "").strip() or None
+    reason = post.get("override_reason", "")
+    return lambda: assignments.assign(
+        assignee_kind=kind_of_assignee,
+        assignee_id=assignee_id,
+        vehicle_text=vehicle_text,
+        kind=kind,
+        expected_return_on=expected,
+        override_reason=reason,
+        **common,
+    )
 
 
 @never_cache
@@ -471,11 +574,18 @@ def property_detail(request, asset_id):
         raise Http404
     error = status = None
     if request.method == "POST":
+        from cya.inventory.assignment_views import REFUSALS as ASSIGNMENT_REFUSALS
+
+        refusals = {**ASSIGNMENT_REFUSALS, **REFUSALS}
         try:
             command = _asset_command(request, user, access, row)
         except CommandRefused as refusal:
-            if refusal.reason_code == "ASSET_NOT_FOUND":
-                error, status = REFUSALS["ASSET_NOT_FOUND"], 409
+            if refusal.reason_code in {
+                "ASSET_NOT_FOUND",
+                "ASSIGNEE_ASSET_NOT_FOUND",
+                "ASSIGNMENT_NOT_FOUND",
+            }:
+                error, status = refusals[refusal.reason_code], 409
             else:
                 error, status = INVALID, 400
         except ValueError:
@@ -484,7 +594,7 @@ def property_detail(request, asset_id):
             logger.error("property asset unavailable")
             return _unavailable(request, template)
         else:
-            error, status, _result = _run(request, user, command, REFUSALS)
+            error, status, _result = _run(request, user, command, refusals)
             if status == 403:
                 return _forbidden(request)
             if error is None:
@@ -524,6 +634,7 @@ def property_detail(request, asset_id):
         parent_visible = row.parent is not None and access.allows(
             "property", row.parent.home_location_id
         )
+        assigning = _assignment_context(user, access, row)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property asset unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -546,7 +657,14 @@ def property_detail(request, asset_id):
             "locations": locations,
             "homes": homes,
             "recipients": recipients,
-            "statuses": [(key, STATUS_LABELS[key]) for key in assets.SETTABLE_STATUSES],
+            # A permanent issue is made through an assignment (PROP-6, #613).
+            "statuses": [
+                (key, STATUS_LABELS[key])
+                for key in assets.SETTABLE_STATUSES
+                if key != "PERMANENTLY_ISSUED"
+            ],
+            "permanently_issued": row.status == "PERMANENTLY_ISSUED",
+            **assigning,
             "error": error,
             "operation_id": str(uuid.uuid4()),
         },

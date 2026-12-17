@@ -1,0 +1,415 @@
+"""Property assignment pages (SPEC 10.13 PROP-5, PROP-6, IAZ-2, IAZ-5; issue #613 part A).
+
+- ``/inventory/assignments/<id>/``: one assignment, its current terms and its history, with forms
+  to return it, convert it and override its policy's terms. It needs ``property`` at the asset's
+  home location; another assignment reads as not found (IAZ-5).
+- ``/inventory/my-property/``: the open assignments to the recipient records linked to the
+  signed-in user. It needs no grant and shows nobody else's.
+- ``/inventory/return-policies/``: the default return policy of each category and item, with a
+  form to set or remove one. It needs ``catalog`` at the agency root.
+
+Assigning is on the asset's own page (``property_views``). Writes go through
+cya.inventory.assignment, which checks every grant again under its own lock.
+"""
+
+import logging
+import uuid
+
+from django.db import DatabaseError
+from django.http import Http404, HttpResponseRedirect
+from django.shortcuts import render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from cya.accounts.returns import sign_in_redirect
+from cya.authorization.backend import AuthorizationUnavailable
+from cya.core.audit_commands import CommandRefused
+from cya.inventory import assignment as assignments
+from cya.inventory import property as assets
+from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
+from cya.inventory.models import (
+    MAX_RETURN_POLICY_DAYS,
+    CatalogItem,
+    PropertyAssignment,
+    PropertyAssignmentEvent,
+    Recipient,
+)
+from cya.inventory.property_views import STATUS_LABELS, _forbidden, _require
+from cya.routing.modules import INVENTORY, require_module
+
+logger = logging.getLogger(__name__)
+CHOICE_LIMIT = 1000
+INVALID = "The request was not valid. Reload the page and try again."
+KIND_LABELS = {
+    "TEMPORARY": "Temporary",
+    "INDEFINITE": "Indefinite",
+    "PERMANENT": "Permanent issue",
+}
+ASSIGNEE_LABELS = {
+    "RECIPIENT": "A person",
+    "VEHICLE": "A vehicle",
+    "LOCATION": "A storage location",
+    "ASSET": "Another asset",
+}
+POLICY_LABELS = {
+    "DAYS": "A number of days",
+    "INDEFINITE": "Indefinite",
+    "NEVER_RETURNED": "Never returned",
+    "NONE": "No default",
+}
+EVENT_LABELS = {
+    "ASSIGNED": "Assigned",
+    "RETURNED": "Returned",
+    "CONVERTED": "Converted",
+    "POLICY_OVERRIDDEN": "Policy overridden",
+}
+REFUSALS = {
+    "ASSET_NOT_FOUND": "That asset was not found.",
+    "ASSET_CLOSED": "This asset is retired or written off and cannot be assigned or changed.",
+    "ASSET_ALREADY_ASSIGNED": "This asset is already assigned. Return it first.",
+    "ASSET_PERMANENTLY_ISSUED": "This asset is already permanently issued.",
+    "STALE_REVISION": "Someone else changed this. Reload the page and try again.",
+    "ASSIGNEE_REQUIRED": "Choose who or what the asset is assigned to.",
+    "ASSIGNEE_INVALID": "Choose one assignee: a person, a vehicle, a storage location or an asset.",
+    "ASSIGNEE_ASSET_NOT_FOUND": "That asset was not found.",
+    "ASSIGNEE_ASSET_CLOSED": "That asset is retired or written off. Choose another.",
+    "RECIPIENT_NOT_FOUND": "That recipient was not found.",
+    "RECIPIENT_INACTIVE": "That recipient is inactive. Choose an active recipient.",
+    "VEHICLE_REQUIRED": "Choose a vehicle.",
+    "VEHICLE_NOT_FOUND": "That vehicle was not found.",
+    "VEHICLE_INACTIVE": "That vehicle is inactive. Choose an active vehicle.",
+    "VEHICLE_NOT_OFFERED": "Enter the ambulance's name.",
+    "AMBULANCE_NAME_REQUIRED": "Enter the ambulance's name.",
+    "INVALID_AMBULANCE_NAME": "Enter an ambulance name of up to 200 characters.",
+    "LOCATION_INVALID": "Choose an active storage location.",
+    "INVALID_KIND": "Choose temporary, indefinite or permanent issue.",
+    "KIND_REQUIRED": "This item has no default return policy. Choose the kind of assignment.",
+    "EXPECTED_RETURN_REQUIRED": "A temporary assignment needs an expected return date.",
+    "EXPECTED_RETURN_NOT_ALLOWED": "Only a temporary assignment has an expected return date.",
+    "INVALID_EXPECTED_RETURN": "Enter the expected return date as a date.",
+    "EXPECTED_RETURN_IN_PAST": "The expected return date cannot be in the past.",
+    "OVERRIDE_REASON_REQUIRED": "Give a reason for not following the default return policy.",
+    "PERMANENT_NEEDS_RECIPIENT": "Only a person can be permanently issued an asset.",
+    "CUSTODIAN_NOT_ASSIGNEE": "The assigned person must be the asset's custodian first.",
+    "REASON_REQUIRED": "Give a reason for this change.",
+    "INVALID_REASON": "Give a reason of up to 2,000 characters.",
+    "ASSIGNMENT_NOT_FOUND": "That assignment was not found.",
+    "ASSIGNMENT_RETURNED": "This assignment was already returned.",
+    "ASSIGNMENT_PERMANENT": "A permanent issue has no return terms. Convert it back first.",
+    "NOT_A_CONVERSION": (
+        "A conversion is between returnable and permanent. To change between temporary and"
+        " indefinite, override the policy."
+    ),
+    "NOT_AN_OVERRIDE": "To issue permanently, convert the assignment.",
+    "NO_CHANGE": "Nothing was changed.",
+    "INVALID_SCOPE": INVALID,
+    "INVALID_CATEGORY": "Enter a category of up to 100 characters, as the catalog shows it.",
+    "ITEM_NOT_FOUND": "That catalog item was not found.",
+    "ITEM_NOT_ASSIGNABLE": "Only a returnable or individually tracked inventory item has a policy.",
+    "INVALID_RETURN_POLICY": "Choose a number of days, indefinite, never returned or no default.",
+    "INVALID_RETURN_DAYS": f"Enter a whole number of days from 1 to {MAX_RETURN_POLICY_DAYS:,}.",
+}
+
+
+def _unavailable(request, template, title):
+    return render(
+        request,
+        template,
+        {
+            "title": title,
+            "error": "This page could not be loaded. Reload the page to try again.",
+            "unavailable": True,
+        },
+        status=503,
+    )
+
+
+def _date(value):
+    value = (value or "").strip()
+    return value or None
+
+
+def describe(assignment, names=None):
+    """Readable text for an assignment's assignee."""
+    if assignment.assignee_kind == "RECIPIENT":
+        return assignment.recipient.name if assignment.recipient else "A person"
+    if assignment.assignee_kind == "VEHICLE":
+        if assignment.vehicle_id:
+            return assignment.vehicle.display_name
+        return assignment.vehicle_text
+    if assignment.assignee_kind == "LOCATION":
+        return assignment.location.name if assignment.location else "A storage location"
+    if names is not None and str(assignment.target_asset_id) in names:
+        return names[str(assignment.target_asset_id)]
+    return "Another asset"
+
+
+def terms(assignment, latest):
+    """The current terms of an assignment, from its latest event."""
+    assignment.current = latest
+    assignment.kind_label = KIND_LABELS.get(latest.kind, latest.kind)
+    assignment.returned = latest.event_type == "RETURNED"
+    return assignment
+
+
+def assignment_command(post, context, assignment_id):
+    """The return, convert or override command a form posted; ValueError for a bad request."""
+    action = post.get("action", "")
+    revision = int(post.get("assignment_revision", ""))
+    common = {"assignment_id": str(assignment_id), "revision": revision, **context}
+    if action == "return":
+        return lambda: assignments.return_assignment(**common)
+    if action in {"convert", "override"}:
+        kind = post.get("kind", "")
+        reason = post.get("reason", "")
+        expected = _date(post.get("expected_return_on"))
+        command = (
+            assignments.convert_assignment if action == "convert" else assignments.override_policy
+        )
+        return lambda: command(kind=kind, reason=reason, expected_return_on=expected, **common)
+    raise ValueError("unknown action")
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD", "POST"])
+def assignment_detail(request, assignment_id):
+    template = "inventory/assignment.html"
+    user, access, response = _require(request, template)
+    if response is not None:
+        return response
+    try:
+        uuid.UUID(assignment_id)
+        row = (
+            PropertyAssignment.objects.select_related(
+                "asset",
+                "asset__item",
+                "home_location",
+                "recipient",
+                "vehicle",
+                "location",
+                "target_asset",
+            )
+            .filter(organization_id=user.organization_id, pk=assignment_id)
+            .first()
+        )
+        # An assignment whose asset's home does not grant property reads as not found (IAZ-5).
+        if row is not None and not access.allows("property", row.asset.home_location_id):
+            row = None
+    except ValueError:
+        row = None
+    except (DatabaseError, AuthorizationUnavailable):
+        logger.error("property assignment unavailable")
+        return _unavailable(request, template, "Assignment unavailable")
+    if row is None:
+        raise Http404
+    error = status = None
+    if request.method == "POST":
+        try:
+            command = assignment_command(
+                request.POST, _context(user, _operation_id(request)), row.pk
+            )
+        except (CommandRefused, ValueError):
+            error, status = INVALID, 400
+        else:
+            error, status, _result = _run(request, user, command, REFUSALS)
+            if status == 403:
+                return _forbidden(request)
+            if error is None:
+                return HttpResponseRedirect(
+                    reverse("inventory-assignment", args=[row.pk]) + "?saved=1"
+                )
+    try:
+        latest = assignments.latest_event(row)
+        events, history = history_page(
+            PropertyAssignmentEvent.objects.filter(
+                organization_id=user.organization_id, assignment=row
+            )
+            .select_related("actor_user")
+            .order_by("-sequence"),
+            history_offset(request),
+        )
+        target_visible = row.target_asset is not None and access.allows(
+            "property", row.target_asset.home_location_id
+        )
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("property assignment unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template, "Assignment unavailable")
+    names = {str(row.target_asset_id): row.target_asset.asset_tag} if target_visible else {}
+    for event in events:
+        event.label = EVENT_LABELS.get(event.event_type, event.event_type)
+        event.kind_label = KIND_LABELS.get(event.kind, event.kind)
+        event.prior_label = STATUS_LABELS.get(event.prior_status, "")
+    return render(
+        request,
+        template,
+        {
+            "title": f"Assignment of {row.asset.asset_tag}",
+            "assignment": terms(row, latest),
+            "assignee": describe(row, names),
+            "assignee_label": ASSIGNEE_LABELS.get(row.assignee_kind, row.assignee_kind),
+            "target_visible": target_visible,
+            "policy_label": POLICY_LABELS.get(row.return_policy or "NONE"),
+            "prior_label": STATUS_LABELS.get(latest.prior_status, ""),
+            "kinds": list(KIND_LABELS.items()),
+            "events": events,
+            **history,
+            "error": error,
+            "operation_id": str(uuid.uuid4()),
+        },
+        status=status or 200,
+    )
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD"])
+def my_property(request):
+    """The property assigned to the signed-in user's recipient records (PROP-5). No grant."""
+    template = "inventory/my_property.html"
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    try:
+        mine = list(
+            Recipient.objects.filter(organization_id=user.organization_id, user=user).values_list(
+                "pk", flat=True
+            )
+        )
+        rows = list(
+            assignments.assignments_of(user, recipient_ids=mine).order_by("asset__asset_tag", "id")[
+                :CHOICE_LIMIT
+            ]
+        )
+        for row in rows:
+            terms(row, assignments.latest_event(row))
+    except (DatabaseError, AuthorizationUnavailable) as failure:
+        logger.error("my property unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template, "My property unavailable")
+    return render(
+        request,
+        template,
+        {"title": "My property", "assignments": rows, "linked": bool(mine)},
+    )
+
+
+def _deny(request, user):
+    from cya.shell import navigation
+    from cya.shell.views import deny_section
+
+    return deny_section(
+        request, user, navigation.roles_for(user), "MANAGE_INVENTORY_RETURN_POLICIES"
+    )
+
+
+def _policy_command(post, context):
+    scope = post.get("scope", "")
+    policy = post.get("policy", "")
+    revision = int(post.get("revision", ""))
+    days_text = post.get("days", "").strip()
+    days = int(days_text) if policy == "DAYS" and days_text else None
+    if policy == "DAYS" and days is None:
+        raise CommandRefused("INVALID_RETURN_DAYS")
+    values = {"scope": scope, "policy": policy, "days": days, "revision": revision, **context}
+    if scope == "CATEGORY":
+        values["category"] = post.get("category", "")
+    else:
+        values["item_id"] = str(uuid.UUID(post.get("item_id", "")))
+    return lambda: assignments.set_default_policy(**values)
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD", "POST"])
+def return_policies(request):
+    template = "inventory/return_policies.html"
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    try:
+        allowed = assets.Access(user).allows("catalog", None)
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("return policy access unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template, "Return policies unavailable")
+    if not allowed:
+        return _deny(request, user)
+    error = status = None
+    if request.method == "POST":
+        try:
+            command = _policy_command(request.POST, _context(user, _operation_id(request)))
+        except CommandRefused as refusal:
+            if refusal.reason_code == "INVALID_RETURN_DAYS":
+                error, status = REFUSALS["INVALID_RETURN_DAYS"], 409
+            else:
+                error, status = INVALID, 400
+        except ValueError:
+            error, status = INVALID, 400
+        else:
+            error, status, _result = _run(request, user, command, REFUSALS)
+            if status == 403:
+                # The command audited its own denial.
+                return _forbidden(request)
+            if error is None:
+                return HttpResponseRedirect(reverse("inventory-return-policies") + "?saved=1")
+    try:
+        org_id = user.organization_id
+        categories, items = assignments.current_policies(org_id)
+        catalog = list(
+            CatalogItem.objects.filter(
+                organization_id=org_id,
+                kind="INVENTORY",
+                tracking_mode__in=("RETURNABLE", "INDIVIDUAL"),
+            ).order_by("name", "id")[:CHOICE_LIMIT]
+        )
+    except (DatabaseError, AuthorizationUnavailable) as failure:
+        logger.error("return policies unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template, "Return policies unavailable")
+    # The categories of property items, and any category that has a policy even if no item has
+    # that text any more (renaming a category leaves its policy behind).
+    names = sorted({item.category for item in catalog if item.category} | set(categories))
+    category_rows = []
+    for name in names:
+        row = categories.get(name)
+        category_rows.append(
+            {
+                "name": name,
+                "policy": row,
+                "label": _policy_text(row),
+                "revision": row.revision if row else 0,
+                "orphaned": not any(item.category == name for item in catalog),
+            }
+        )
+    item_rows = []
+    for item in catalog:
+        row = items.get(str(item.pk))
+        item_rows.append(
+            {
+                "item": item,
+                "policy": row,
+                "label": _policy_text(row),
+                "revision": row.revision if row else 0,
+            }
+        )
+    return render(
+        request,
+        template,
+        {
+            "title": "Return policies",
+            "categories": category_rows,
+            "items": item_rows,
+            "policies": list(POLICY_LABELS.items()),
+            "max_days": MAX_RETURN_POLICY_DAYS,
+            "error": error,
+            "operation_id": str(uuid.uuid4()),
+        },
+        status=status or 200,
+    )
+
+
+def _policy_text(row):
+    if row is None or row.policy == "NONE":
+        return "No default"
+    if row.policy == "DAYS":
+        return f"Return within {row.days} day{'s' if row.days != 1 else ''}"
+    return POLICY_LABELS[row.policy]

@@ -289,6 +289,8 @@ class AuditIntegrityTests(TestCase):
             "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
             "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
             "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
+            "property_assignment",  # issue #613: an assignment, written once (SPEC 10.13 PROP-5)
+            "property_assignment_event",  # issue #613: assignment history (PROP-5, PROP-6, AUD-1)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -389,6 +391,7 @@ class AuditIntegrityTests(TestCase):
             "vehicle_kit_list_version",  # issue #129: a vehicle's kit list, frozen once published
             "vehicle_kit_requirement",  # issue #129: kit list lines (definition, slot, count)
             "kit_audit_program",  # issue #608: audit program revisions (KAUD-1)
+            "property_return_policy",  # issue #613: default return policy versions (PROP-6)
         },
     }
 
@@ -543,6 +546,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "inventory_return",
                         "inventory_return_line",
                         "inventory_return_event",
+                        "property_assignment",
+                        "property_assignment_event",
                     },
                 )
             finally:
@@ -698,6 +703,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "inventory_return",
                     "inventory_return_line",
                     "inventory_return_event",
+                    "property_assignment",
+                    "property_assignment_event",
                 },
             )
             cursor.execute(

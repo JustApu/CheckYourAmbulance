@@ -21,6 +21,7 @@ from cya.inspections import settings_views as inspection_settings_views
 from cya.inspections import views as inspection_views
 from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
+from cya.inventory import assignment_views as inventory_assignment_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
@@ -178,6 +179,21 @@ urlpatterns = [
         "inventory/property/<str:asset_id>/",
         inventory_property_views.property_detail,
         name="inventory-property-asset",
+    ),
+    path(
+        "inventory/assignments/<str:assignment_id>/",
+        inventory_assignment_views.assignment_detail,
+        name="inventory-assignment",
+    ),
+    path(
+        "inventory/my-property/",
+        inventory_assignment_views.my_property,
+        name="inventory-my-property",
+    ),
+    path(
+        "inventory/return-policies/",
+        inventory_assignment_views.return_policies,
+        name="inventory-return-policies",
     ),
     path("inventory/scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("inventory/labels/", inventory_scan_views.labels, name="inventory-labels"),

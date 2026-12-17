@@ -10,7 +10,7 @@ Code:
 ## Tracking modes (PROP-1, INVM-3)
 
 A catalog inventory item is **consumable**, **returnable quantity** or **individually tracked** (its `tracking_mode`).
-- **Consumable and returnable quantity** items are ledger stock. Assigning returnable quantities to recipients arrives with issue #613.
+- **Consumable and returnable quantity** items are ledger stock. Assigning returnable quantities to recipients arrives with issue #613 part B.
 - **Individually tracked** items are never ledger stock: the ledger refuses them with `ITEM_IS_ASSET`. Each unit is an **asset**.
 
 **The mode is fixed** once the item, or one of its variants, has posted transactions or an asset (`catalog.has_posted_transactions`). An item with assets also cannot gain variants, because its units would then be held by a parent (CAT-2).
@@ -46,16 +46,16 @@ A newly chosen custodian or responsible party must be an active recipient. A rec
 |---|---|---|
 | In service | Yes | `PROPERTY_ASSET_STATUS` |
 | Out of service | Yes | `PROPERTY_ASSET_STATUS` |
-| Permanently issued | No | `PROPERTY_ASSET_STATUS`, with a reason and a custodian (PROP-6) |
+| Permanently issued | No | A permanent [assignment](inventory-assignments.md) to a person (PROP-6, issue #613) |
 | Retired | No | Property incidents (PROP-12, issue #617) |
 | Written off | No | Property incidents (PROP-12, issue #617) |
 
 - **Outstanding** assets are counted as accountable and valued. Permanently issued, retired and written-off assets are not, though they keep their records and history.
-- **Issuing permanently**, and converting it back, needs a reason. The asset needs an active custodian (`CUSTODIAN_REQUIRED`, `RECIPIENT_INACTIVE`), and keeps one while permanently issued: clearing it is refused (`CUSTODIAN_REQUIRED`).
+- **Issuing permanently** is an [assignment](inventory-assignments.md) (issue #613). The status command neither sets nor clears it (`PERMANENT_ISSUE_VIA_ASSIGNMENT`); the assignment records the asset's status before the issue and restores it when the asset is returned or the assignment converted back. A permanently issued asset keeps a custodian: clearing it is refused (`CUSTODIAN_REQUIRED`). An asset issued permanently with the status command before #613 has no assignment and stays permanently issued (test data only).
 - **Retiring and writing off** are refused here (`STATUS_NOT_AVAILABLE`); they are decisions on property incidents.
 - **A retired or written-off asset** changes no further, except its home location and cost (`ASSET_CLOSED`).
 
-The assignment workflow (issue #613) will drive custody, responsibility and permanent issue through assignments. It may then restrict the direct commands; their events and contracts stay as they are.
+Assignments (issue #613) change custody and permanent issue through the asset's own history: a custody change or status change written by an assignment command is bound to that command's assignment event. The direct custody and responsibility commands stay as they are.
 
 ## Permissions and costs (IAZ-2, CST-3, CST-4)
 
@@ -68,7 +68,7 @@ The assignment workflow (issue #613) will drive custody, responsibility and perm
 ## Pages
 
 - **Property** (`/inventory/property/`): needs property somewhere; a user without it is refused, audited as `VIEW_INVENTORY_PROPERTY`. It lists the assets whose home location grants the user property (retired and written-off ones only when asked), searches them, shows the outstanding count and value, and adds an asset.
-- **An asset** (`/inventory/property/<asset id>/`): its record, attached assets, the forms for each change, and its history. An asset whose home location does not grant the user property reads as not found.
+- **An asset** (`/inventory/property/<asset id>/`): its record, attached assets, its open assignment with forms to assign, return and convert it ([assignments](inventory-assignments.md)), the forms for each change, and its history. An asset whose home location does not grant the user property reads as not found.
 
 Both pages are readable under view-as and while an agency offboards. Their changes are POSTs, refused there.
 
@@ -87,15 +87,15 @@ The database repeats the rules that do not depend on grants:
 - the asset tag and barcode are unique, and an attachment never forms a cycle;
 - id, agency, item and variant never change, and the revision rises by one per change;
 - an event records the asset as its command leaves it (its columns, and a snapshot of exactly its identity and descriptive fields with the revision), changes only what its kind of change changes (an attachment attaches, and a detachment detaches, as its command names), follows the previous event in sequence and an event the asset already took, and is never changed or deleted;
-- an event comes from the matching command on the same asset, and a command writes one event;
+- an event comes from the matching command on the same asset, and a command writes at most one event of each kind (an assignment command may write a custody change and a status change of its asset, each bound to its assignment event; see [assignments](inventory-assignments.md));
 - every change writes its event first, recording the asset as the change leaves it at the next revision, and the asset row may then change only to its latest event. A new asset needs the receipt of its create command. So a direct insert or update without its event is refused;
 - assets are never deleted.
 
-Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `INVALID_REVISION`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `REHOME_WOULD_SHOW_COST`, `STALE_REVISION`, `NO_CHANGE`.
+Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALID_REASON`, `INVALID_REVISION`, `REASON_REQUIRED`, `ASSET_TAG_EXISTS`, `BARCODE_ASSIGNED`, `BARCODE_RESERVED`, `ITEM_NOT_FOUND`, `ITEM_NOT_INDIVIDUAL`, `ITEM_INACTIVE`, `VARIANT_NOT_FOUND`, `VARIANT_INACTIVE`, `VARIANT_REQUIRED`, `HOME_LOCATION_INVALID`, `LOCATION_INVALID`, `ACQUIRED_IN_FUTURE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CUSTODIAN_REQUIRED`, `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `PARENT_CLOSED`, `ASSET_CYCLE`, `STATUS_NOT_AVAILABLE`, `PERMANENT_ISSUE_VIA_ASSIGNMENT`, `REHOME_WOULD_SHOW_COST`, `STALE_REVISION`, `NO_CHANGE`.
 
 ## Not here yet
 
-- Assignments, custody, returns and permanent issue through assignments (PROP-5, PROP-6): issue #613.
+- Assigning and returning returnable quantities (PROP-5): issue #613 part B. Assets are assigned in [assignments](inventory-assignments.md).
 - Acknowledgment and possession verification: issue #614.
 - Personnel separation and property recovery: issue #615.
 - Property incidents, conditions, retirement and write-off (PROP-12): issue #617.

@@ -54,17 +54,74 @@
     <button type="submit" class="button">Record the responsible party</button>
   </form>
 </section>
+<section aria-labelledby="asset-assignment-heading">
+  <h2 id="asset-assignment-heading">Assignment</h2>
+  {% if open_assignment %}
+  <p>Assigned to {{ open_assignee }}: <a href="{% url 'inventory-assignment' open_assignment.pk %}">{{ open_assignment.kind_label|lower }}{% if open_assignment.current.expected_return_on %}, due back <time>{{ open_assignment.current.expected_return_on.isoformat }}</time>{% endif %}</a>.</p>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="return"><input type="hidden" name="revision" value="{{ asset.revision }}"><input type="hidden" name="assignment_id" value="{{ open_assignment.pk }}"><input type="hidden" name="assignment_revision" value="{{ open_assignment.current.sequence }}">
+    <button type="submit" class="button">Record the return</button>
+  </form>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="revision" value="{{ asset.revision }}"><input type="hidden" name="assignment_id" value="{{ open_assignment.pk }}"><input type="hidden" name="assignment_revision" value="{{ open_assignment.current.sequence }}">
+    <fieldset><legend>{% if open_assignment.current.kind == "PERMANENT" %}Convert back to a returnable assignment{% else %}Convert to a permanent issue{% endif %}</legend>
+    {% if open_assignment.current.kind == "PERMANENT" %}
+    <p><label for="convert-kind">Kind</label>
+    <select id="convert-kind" name="kind"><option value="INDEFINITE">Indefinite</option><option value="TEMPORARY">Temporary</option></select></p>
+    <p><label for="convert-expected">Expected return date (temporary only)</label>
+    <input id="convert-expected" name="expected_return_on" type="date"></p>
+    {% else %}<input type="hidden" name="kind" value="PERMANENT">{% endif %}
+    <p><label for="convert-reason">Reason</label>
+    <input id="convert-reason" name="reason" maxlength="2000" required></p>
+    <button type="submit" class="button">Convert</button></fieldset>
+  </form>
+  {% elif permanently_issued %}
+  <p>This asset was permanently issued before assignments were recorded. It cannot be assigned again here.</p>
+  {% else %}
+  <p>{{ policy_text }} Choosing other terms needs a reason. Assigning to a person makes them the custodian; where the asset is and who is accountable do not change.</p>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <fieldset><legend>Assign to</legend>
+    <p><input type="radio" id="assignee-recipient" name="assignee_kind" value="RECIPIENT" checked> <label for="assignee-recipient">A person</label>
+    <label for="assign-recipient">Person</label>
+    <select id="assign-recipient" name="recipient_id"><option value="">Choose a person</option>{% for person in recipients %}{% if person.active %}<option value="{{ person.pk }}">{{ person.name }}</option>{% endif %}{% endfor %}</select></p>
+    <p><input type="radio" id="assignee-vehicle" name="assignee_kind" value="VEHICLE"> <label for="assignee-vehicle">A vehicle</label>
+    {% if vehicles_offered %}<label for="assign-vehicle">Vehicle</label>
+    <select id="assign-vehicle" name="vehicle_id"><option value="">Choose a vehicle</option>{% for vehicle in vehicles %}<option value="{{ vehicle.pk }}">{{ vehicle.display_name }}</option>{% endfor %}</select>
+    {% else %}<label for="assign-vehicle-text">Ambulance name</label>
+    <input id="assign-vehicle-text" name="vehicle_text" maxlength="200">{% endif %}</p>
+    <p><input type="radio" id="assignee-location" name="assignee_kind" value="LOCATION"> <label for="assignee-location">A storage location</label>
+    <label for="assign-location">Storage location</label>
+    <select id="assign-location" name="location_id"><option value="">Choose a location</option>{% for location in locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select></p>
+    <p><input type="radio" id="assignee-asset" name="assignee_kind" value="ASSET"> <label for="assignee-asset">Another asset</label>
+    <label for="assign-target">Asset ID</label>
+    <input id="assign-target" name="target_tag" maxlength="64"></p>
+    </fieldset>
+    <p><label for="assign-kind">Kind</label>
+    <select id="assign-kind" name="kind"><option value="">The default return policy</option>{% for value, label in assignment_kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="assign-expected">Expected return date (temporary only)</label>
+    <input id="assign-expected" name="expected_return_on" type="date"></p>
+    <p><label for="assign-reason">Reason for not following the default (if you don't)</label>
+    <input id="assign-reason" name="override_reason" maxlength="2000"></p>
+    <button type="submit" class="button">Assign</button>
+  </form>
+  {% endif %}
+</section>
 <section aria-labelledby="asset-status-heading">
   <h2 id="asset-status-heading">Status</h2>
-  <p>Issuing permanently, or undoing it, needs a reason and a custodian. Retiring and writing off are not available here yet.</p>
+  {% if permanently_issued %}
+  <p>This asset is permanently issued. Its status changes back when its assignment is returned or converted back.</p>
+  {% else %}
+  <p>A permanent issue is made by assigning. Retiring and writing off are not available here yet.</p>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="status"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="status">Status</label>
     <select id="status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if asset.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-    <p><label for="status-reason">Reason</label>
+    <p><label for="status-reason">Reason (optional)</label>
     <input id="status-reason" name="reason" maxlength="2000"></p>
     <button type="submit" class="button">Change the status</button>
   </form>
+  {% endif %}
 </section>
 <section aria-labelledby="asset-attach-heading">
   <h2 id="asset-attach-heading">Attachment</h2>

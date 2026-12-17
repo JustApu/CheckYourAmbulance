@@ -268,6 +268,14 @@ def append_audit(
             from cya.inventory.models import InventoryReturn
 
             targets["INVENTORY_RETURN"] = InventoryReturn
+        if target_type == "PROPERTY_ASSIGNMENT":
+            from cya.inventory.models import PropertyAssignment
+
+            targets["PROPERTY_ASSIGNMENT"] = PropertyAssignment
+        if target_type == "PROPERTY_RETURN_POLICY":
+            from cya.inventory.models import PropertyReturnPolicy
+
+            targets["PROPERTY_RETURN_POLICY"] = PropertyReturnPolicy
         if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
             # Import these models only for their target types so core's audit writer stays
             # independent of the deficiencies app for all existing audit events.

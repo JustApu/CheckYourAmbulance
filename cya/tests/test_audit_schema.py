@@ -129,6 +129,8 @@ class PhysicalAuditManifestTests(TestCase):
                     "inventory_return",
                     "inventory_return_line",
                     "inventory_return_event",
+                    "property_assignment",
+                    "property_assignment_event",
                 },
             )
 
