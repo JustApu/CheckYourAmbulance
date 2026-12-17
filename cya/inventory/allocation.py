@@ -51,6 +51,10 @@ OPERATION_PERMISSIONS = {
     "WITHDRAWAL": "withdraw",
     "TRANSFER": "manage_stock",
     "DISPOSITION": "adjust",
+    # Assigning a returnable quantity (PROP-5, #613): property at the source location. The
+    # assign command reads the suggestion itself, under its lock, and shows no stock group, so
+    # it needs no view stock there.
+    "PROPERTY_ASSIGN": "property",
 }
 MAX_CANDIDATES = 2000
 MAX_QUANTITY = MAX_ENTERED_QUANTITY * MAX_BASE_QUANTITY
@@ -186,10 +190,15 @@ def _target(user, item_id, variant_id, operation):
         raise CommandRefused("VARIANT_REQUIRED")
     if item.kind != "INVENTORY":
         raise CommandRefused("ITEM_NOT_STOCKED")
+    if operation == "PROPERTY_ASSIGN" and item.tracking_mode != "RETURNABLE":
+        raise CommandRefused("ITEM_NOT_RETURNABLE")
     if item.tracking_mode == "INDIVIDUAL":
         raise CommandRefused("ITEM_IS_ASSET")
     if operation == "WITHDRAWAL" and item.tracking_mode != "CONSUMABLE":
         raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
+    # CAT-1: an inactive item or variant is not issued, also as an assigned quantity.
+    if operation == "PROPERTY_ASSIGN" and not (item.active and (variant is None or variant.active)):
+        raise CommandRefused("CATALOG_ITEM_INACTIVE")
     return item, variant
 
 
@@ -208,7 +217,7 @@ def _prepare(
         raise CommandRefused("INVALID_OPERATION")
     permission = OPERATION_PERMISSIONS[operation]
     # Access first: an inaccessible source must not become an item/variant existence oracle.
-    source = _location(user, location_id, permission, require_view=True)
+    source = _location(user, location_id, permission, require_view=operation != "PROPERTY_ASSIGN")
     destination = None
     if operation == "TRANSFER":
         if destination_location_id is None:
@@ -274,7 +283,7 @@ def _reason_refusal(reasons):
 
 def _permitted_reasons(context, reasons):
     """Whether a physical pick's usability reasons fit this operation and direction."""
-    if context.operation == "WITHDRAWAL":
+    if context.operation in ("WITHDRAWAL", "PROPERTY_ASSIGN"):
         return not reasons
     if context.operation == "DISPOSITION":
         return stock.IN_TRANSIT not in reasons

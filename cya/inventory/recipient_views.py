@@ -391,7 +391,12 @@ def recipient_detail(request, recipient_id):
                 user.organization_id, row.name, exclude=row.pk
             )[:20]
         ]
-    except DatabaseError:
+        # What they have (#613) is linked only for a user with property somewhere; others would
+        # get "not found" there (IAZ-5).
+        from cya.inventory.property import Access
+
+        property_link = Access(user).anywhere("property")
+    except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("recipient history unavailable")
         return _unavailable(request)
     for event in events:
@@ -409,6 +414,7 @@ def recipient_detail(request, recipient_id):
             **history,
             "users": users,
             "similar": similar,
+            "property_link": property_link,
             "error": error,
             "operation_id": str(uuid.uuid4()),
         },
