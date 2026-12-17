@@ -97,6 +97,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertLessEqual(set(modules.ROUTE_MODULES.values()), modules.MARKS)
         self.assertEqual(modules.route_module("vehicle-live-updates"), modules.VEHICLE_CHECKS)
         self.assertEqual(modules.route_module("inventory-home"), modules.INVENTORY)
+        self.assertEqual(modules.route_module("inspection-item-catalog-map"), modules.BOTH)
 
     def test_every_notification_event_has_an_explicit_module_mark(self):
         from cya.notifications.recipients import defaults
@@ -109,6 +110,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
             modules.CORE_ACTIONS,
             modules.VEHICLE_CHECKS_ACTIONS,
             modules.INVENTORY_ACTIONS,
+            modules.BOTH_ACTIONS,
         )
         self.assertEqual(set().union(*groups), set(POLICY) | set(ROW_PARTS))
         self.assertEqual(sum(len(group) for group in groups), len(POLICY) + len(ROW_PARTS))
@@ -120,6 +122,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertEqual(
             ROW_PARTS["configure_notifications"], "configure_schedules_thresholds_notifications"
         )
+        self.assertEqual(modules.action_module("map_inspection_item_catalog_items"), modules.BOTH)
         self.assertTrue(policy._module_gate is not None, "the module gate is not installed")
 
     def test_every_command_is_marked_by_the_application_that_runs_it(self):
@@ -135,6 +138,15 @@ class RequiredModuleMarkTests(SimpleTestCase):
             modules.VEHICLE_CHECKS,
         )
         self.assertIsNone(modules.command_module(SimpleNamespace(__module__="elsewhere")))
+        # SPEC §10.16 INT-1 (issue #610): the mapping commands in cya.inventory name BOTH.
+        self.assertEqual(
+            modules.command_module(
+                SimpleNamespace(
+                    __module__="cya.inventory.item_catalog_map", cya_module=modules.BOTH
+                )
+            ),
+            modules.BOTH,
+        )
 
     def test_every_recurring_agency_job_has_a_module_mark(self):
         jobs = recurring_jobs()
@@ -196,6 +208,57 @@ class SelectedAgencyModuleTests(SimpleTestCase):
 
         response = inventory_view(RequestFactory().get("/inventory/"))
         self.assertEqual(response.status_code, 404)
+
+
+class BothModulesMarkTests(SimpleTestCase):
+    """SPEC §10.16 INT-1, §3.3a (issue #610): a mark available only with both modules."""
+
+    def view(self, name):
+        request = RequestFactory().get("/x/")
+        request.resolver_match = SimpleNamespace(url_name=name)
+        return modules.ModuleMiddleware(lambda r: HttpResponse()).process_view(
+            request, None, (), {}
+        )
+
+    def test_the_mark_is_not_a_subscribable_module(self):
+        self.assertIn(modules.BOTH, modules.MARKS)
+        self.assertNotIn(modules.BOTH, provisioning.SUBSCRIBABLE_MODULES)
+        self.assertEqual(
+            modules.COMBINED[modules.BOTH], frozenset({modules.INVENTORY, modules.VEHICLE_CHECKS})
+        )
+
+    def test_has_module_needs_every_combined_module(self):
+        both = {modules.INVENTORY, modules.VEHICLE_CHECKS}
+        self.assertTrue(modules.has_module(both, modules.BOTH))
+        self.assertFalse(modules.has_module({modules.INVENTORY}, modules.BOTH))
+        self.assertFalse(modules.has_module({modules.VEHICLE_CHECKS}, modules.BOTH))
+        self.assertFalse(modules.has_module(set(), modules.BOTH))
+        self.assertTrue(modules.has_module(both, modules.INVENTORY))
+        self.assertFalse(modules.has_module(both, "parking"))
+        self.assertFalse(modules.has_module(both, None))
+
+    def test_route_action_and_command_need_both_modules(self):
+        for subscribed, expected in (
+            (NONE, False),
+            ({modules.INVENTORY}, False),
+            ({modules.VEHICLE_CHECKS}, False),
+            ({modules.INVENTORY, modules.VEHICLE_CHECKS}, True),
+        ):
+            with self.subTest(modules=sorted(subscribed)), modules.test_agency_modules(subscribed):
+                self.assertEqual(modules.module_is_subscribed(modules.BOTH), expected)
+                self.assertEqual(modules.available(modules.BOTH), expected)
+                self.assertEqual(
+                    navigation.route_available("inspection-item-catalog-map"), expected
+                )
+                response = self.view("inspection-item-catalog-map")
+                if expected:
+                    self.assertIsNone(response)
+                else:
+                    self.assertEqual(response.status_code, 404)
+                self.assertEqual(
+                    permitted("map_inspection_item_catalog_items", ACTOR, ["ADMINISTRATOR"]),
+                    expected,
+                )
 
 
 class RefusalAtEveryLayerTests(SimpleTestCase):

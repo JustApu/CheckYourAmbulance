@@ -2259,6 +2259,12 @@ class InventoryWithdrawal(models.Model):
         LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
     )
     posted_at = models.DateTimeField(null=True)
+    # SPEC 10.16 INT-3 (issue #610): the problem a restocking withdrawal was started from, set
+    # only when it is created and never changed. It goes to that problem's vehicle. Nothing here
+    # changes the problem (INT-4); migration 0042 holds the link, its tenant and its vehicle.
+    deficiency = models.ForeignKey(
+        "cya_deficiencies.Deficiency", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "inventory_withdrawal"
@@ -2320,6 +2326,13 @@ class InventoryWithdrawal(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(revision__gte=1), name="inv_withdrawal_revision"
+            ),
+            # INT-3: a withdrawal linked to a problem goes to an ambulance chosen from the
+            # vehicles; the rules migration checks that it is the problem's vehicle.
+            models.CheckConstraint(
+                condition=models.Q(deficiency__isnull=True)
+                | models.Q(destination="AMBULANCE", vehicle__isnull=False),
+                name="inv_withdrawal_link_vehicle",
             ),
         ]
         indexes = [
@@ -3444,3 +3457,76 @@ class InventoryDispositionEvent(models.Model):
 
     def __str__(self):
         return f"InventoryDispositionEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Inventory and Ambulance checks together (SPEC 10.16 INT-1, INT-2; issue #610).
+ITEM_CATALOG_MAP_EFFECTS = ("MAPPED", "UNMAPPED")
+
+
+class InspectionItemCatalogMap(models.Model):
+    """Append-only revisions mapping an inspection item (SPEC 4) to an equivalent catalog item,
+    or one of its variants (INT-2).
+
+    One series per inspection item, catalog item and variant (``variant_key`` is the variant id,
+    or empty for the whole item); revisions are consecutive from 1, each naming its prior. The
+    latest revision of a series is current: the item is mapped there while it is ``MAPPED``. Rows
+    are written only by cya.inventory.item_catalog_map, one per command (the database repeats
+    every rule: migration 0040). Nothing is substituted automatically (CAT-3).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    inspection_item = models.ForeignKey(
+        "cya_checklists.Item", on_delete=models.PROTECT, related_name="+"
+    )
+    catalog_item = models.ForeignKey(
+        CatalogItem, on_delete=models.PROTECT, related_name="inspection_item_maps"
+    )
+    catalog_variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="inspection_item_maps"
+    )
+    variant_key = models.CharField(max_length=36, default="", blank=True)
+    effect = models.CharField(max_length=8)
+    revision = models.PositiveIntegerField()
+    prior_map = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inspection_item_catalog_map"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="item_catalog_map_org_id"),
+            models.UniqueConstraint(
+                fields=[
+                    "organization",
+                    "inspection_item",
+                    "catalog_item",
+                    "variant_key",
+                    "revision",
+                ],
+                name="item_catalog_map_revision_once",
+            ),
+            models.UniqueConstraint(fields=["command"], name="item_catalog_map_command"),
+            models.CheckConstraint(
+                condition=models.Q(effect__in=ITEM_CATALOG_MAP_EFFECTS),
+                name="item_catalog_map_effect",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="item_catalog_map_revision"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(revision=1, prior_map__isnull=True)
+                    | models.Q(revision__gt=1, prior_map__isnull=False)
+                ),
+                name="item_catalog_map_prior_revision",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InspectionItemCatalogMap {self.effect} r{self.revision} ({self.pk})"

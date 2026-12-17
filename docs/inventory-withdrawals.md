@@ -14,6 +14,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **notes** (optional, up to 2,000 characters).
 - **lines** (up to 50), each with an item (and a variant when the item has variants), an optional packaging unit, the quantity **actually taken** in entered units, and the source location.
 - **picks:** each line names the stock groups (lot and expiry) it was taken from, with a base-unit quantity for each, covering the line.
+- **Only active consumable stock is issued (CAT-1).** A line's item and variant must be active when the draft is created, saved and posted (`CATALOG_ITEM_INACTIVE`), so a draft made before its item or variant was deactivated is refused until the line is changed; the stock itself stays readable and can still be moved, counted or disposed of.
 
 ## Choosing stock groups (MOV-2)
 
@@ -43,7 +44,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 ## Permissions (MOV-5, IAZ-1, IAZ-2)
 
 - **Drafting, editing, discarding and posting** need *withdraw* and *view stock* at every location the draft names, before and after the change.
-- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations, and lines and history at other locations are left out. Others find it absent (404), not denied (IAZ-5).
+- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations. Whatever the status, a draft's included, history lines at locations where the viewer lacks *view stock* are left out, and so are lines at other locations. Others find it absent (404), not denied (IAZ-5).
 - **Custom destinations** are managed with *inventory settings* at the agency root.
 
 ## History (AUD-1)
@@ -60,6 +61,10 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **`/inventory/destinations/`** lists and manages the custom destinations for users with *inventory settings* at the root.
 - **View-as and offboarding:** the pages are readable; every change is a POST, which is refused there.
 
+## Linked to a problem (INT-3, INT-4)
+
+While an agency has Inventory and Ambulance checks, a withdrawal may be created from a problem's restocking panel and name that problem (`deficiency_id`). The link is set only on create, never changed or cleared, and keeps the withdrawal going to the problem's ambulance. Posting is unchanged and leaves the problem, its obligations and checks alone. The detail page shows "Restocks problem" with a link while both modules are on, and only to a user who may view problems (the Problems section role the problem page requires). See [Inventory and Ambulance checks together](inventory-ambulance-integration.md) for the panel, the starting line and its unit, and the failure behavior.
+
 ## Database rules (`withdrawal_rules`)
 
 - **Tenant references:** every reference stays in the agency.
@@ -69,5 +74,6 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **`inventory_withdrawal_event` and `inventory_destination_event`:** append-only; one event per command; each comes from its command, matched to its event type, actor and time; the sequence is the next, and 1 exactly for `CREATED`; the snapshot is bound to the live rows when inserted.
 - **`inventory_destination`:** starts active at revision 1; each change adds 1 to the revision; never deleted.
 - **`cya_ledger_txn_bi`** also accepts a `WITHDRAWAL` transaction from an `INVENTORY_WITHDRAWAL_POST` command when its id is the `transaction_id` in that command's response.
+- **Problem link (`0049_withdrawal_deficiency_link_rules`):** `deficiency_id` is a tenant reference; a linked withdrawal is `AMBULANCE` to its problem's vehicle; the link never changes; the event snapshot has eleven header keys, its `deficiency_id` equal to the row's.
 - **Audit:** `INVENTORY_WITHDRAWAL` and `INVENTORY_DESTINATION` are added to the audit target check and guard.
 - **Reversing:** `withdrawal_rules` refuses to reverse while withdrawals, destinations, their lines, picks or events, audit events with either target, command receipts of their commands, or ledger transactions to a `CUSTOM` destination exist; restore a backup or rebuild the database instead.

@@ -229,6 +229,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "INVENTORY_RETURN": "InventoryReturn",
         "INVENTORY_DISPOSITION": "InventoryDisposition",
         "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
+        "INSPECTION_ITEM_CATALOG_MAP": "InspectionItemCatalogMap",
         "PROPERTY_ASSIGNMENT": "PropertyAssignment",
         "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
     }
@@ -244,6 +245,8 @@ APPEND_ONLY_TABLES = frozenset(
         "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
         "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
         "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
+        # issue #610: inspection item to catalog item mapping revisions (SPEC 10.16 INT-2)
+        "inspection_item_catalog_map",
         "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
         "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
         "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
@@ -312,6 +315,7 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "inspection_item_catalog_map",
     "property_assignment_event",
     "property_assignment",
     "property_return_policy",

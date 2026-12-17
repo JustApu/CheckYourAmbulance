@@ -35,6 +35,11 @@
   <p><button type="submit" class="button primary">Add</button></p>
 </form>
 
+{% if catalog_map_link %}
+<h2>Catalog items</h2>
+<p><a href="{% url 'inspection-item-catalog-map' item.pk %}">Map {{ item.label }} to equivalent catalog items</a> for restocking from Inventory.</p>
+{% endif %}
+
 <h2>History</h2>
 {% if history %}
 <div class="table-scroll" role="region" aria-label="Alternate name history" tabindex="0"><table>
