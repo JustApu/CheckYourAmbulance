@@ -35,7 +35,7 @@ it is found, and all returns of the shortfall add up to at most it. The shortfal
 a user who may see its transfer (view stock at both ends, ``transfers.may_view``); for anyone
 else it is ``SHORTFALL_NOT_FOUND`` (IAZ-5). The transfer and its shortfall never change. The cap
 is checked here under the agency lock and by the database, which locks the shortfall row first
-(migration 0043_two_stage_transfer_rules).
+(migration 0051_two_stage_transfer_rules).
 
 **New stock lifecycle and cost (MOV-9, CST-2).** Each line posts a RETURN ledger line into the
 stock group of its location, lot and expiry, which is created when absent (LED-3, LOT-2), and a

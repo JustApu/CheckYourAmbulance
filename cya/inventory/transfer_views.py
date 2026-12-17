@@ -18,7 +18,7 @@ into an in-transit location of its own, then received at the destination, perhap
 someone else, or closed short. A two-stage draft needs rights only at the source, so it may name
 any active location as its destination. Once dispatched, the transfer page needs view stock at
 both ends like any other; a user who manages stock at the destination sees only the incoming
-delivery, with its source and dispatcher, on its receive page (OQ-107).
+delivery, with its source and dispatcher, on its receive page (OQ-108).
 """
 
 import logging
@@ -1021,7 +1021,7 @@ def transfer_detail(request, transfer_id):
 
 
 def _delivery(user, transfer_id):
-    """The incoming delivery, if ``user`` may receive it now; otherwise not found (OQ-107)."""
+    """The incoming delivery, if ``user`` may receive it now; otherwise not found (OQ-108)."""
     delivery = transfers.incoming(user, transfer_id)
     if delivery is None:
         raise Http404
@@ -1081,7 +1081,7 @@ def transfer_receive(request, transfer_id):
     """Receive an incoming delivery, in whole or in part, or close it short (MOV-8).
 
     Shown only to a user who manages stock at the destination while the stock is in transit, and
-    only the incoming delivery (OQ-107); anyone else finds it absent.
+    only the incoming delivery (OQ-108); anyone else finds it absent.
     """
     user = request.cya_user
     if user is None:

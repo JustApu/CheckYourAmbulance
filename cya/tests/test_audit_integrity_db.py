@@ -350,7 +350,8 @@ class AuditIntegrityTests(TestCase):
             "vehicle_kit_list_version",  # issue #129: a vehicle's kit list, frozen once published
             "vehicle_kit_requirement",  # issue #129: kit list lines (definition, slot, count)
             "kit_audit_program",  # issue #608: audit program revisions (KAUD-1)
-        },
+        }
+        | inventory_registry.VERSIONED_TABLES,
     }
 
     def test_manifest_is_the_frozen_baseline_plus_the_declared_additions(self):

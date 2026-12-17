@@ -41,7 +41,7 @@ at a quarantine source; an edit needs them at the locations before and after the
 two-stage draft and its dispatch need them at the source only: the destination must be an
 active location of the agency, but the dispatcher needs no right there (MOV-8). Receiving and
 closing need *manage stock* at the destination. Others find a draft absent; any other transfer
-is seen only with *view stock* at both ends. The one exception (OQ-107) is the **incoming
+is seen only with *view stock* at both ends. The one exception (OQ-108) is the **incoming
 delivery**: a user who may receive at the destination sees, while the transfer is in transit,
 its reference, when it was dispatched and by whom, the source and the destination, and each
 group still in transit (item or variant, lot, expiry and remaining quantity), and nothing else
@@ -1006,7 +1006,7 @@ def reference(transfer_id):
 
 
 def incoming_transfers(user, *, limit=200):
-    """Transfers in transit that ``user`` may receive, oldest dispatch first (MOV-8, OQ-107).
+    """Transfers in transit that ``user`` may receive, oldest dispatch first (MOV-8, OQ-108).
 
     Returns (deliveries, more), for the incoming deliveries on the transfer list. The owner's
     decision allows that list exactly four fields of each delivery (LISTED_FIELDS): its reference,
@@ -1026,7 +1026,7 @@ def incoming_transfers(user, *, limit=200):
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 
 
-# What the transfer list shows of an incoming delivery (OQ-107, owner 2026-12-17).
+# What the transfer list shows of an incoming delivery (OQ-108, owner 2026-12-17).
 LISTED_FIELDS = ("reference", "dispatched_at", "source_name", "destination_name")
 
 DELIVERY_RELATED = (
@@ -1051,7 +1051,7 @@ def _delivery(row):
 
 
 def incoming(user, transfer_id):
-    """The incoming delivery of a transfer in transit, for a user who may receive it (OQ-107).
+    """The incoming delivery of a transfer in transit, for a user who may receive it (OQ-108).
 
     Exactly (option B): its reference, when it was dispatched and by whom, the source and the
     destination, and for each stock group still in transit its item or variant, lot, expiry and

@@ -89,6 +89,9 @@ POLICY = MappingProxyType(
         # SPEC 15.4.0 §3.3, §4.9 LOC-3 (issue #203): an item's alternate names.
         "manage_item_alternate_names": ("deny", "deny", "deny", "deny", "allow"),
         "manage_inventory_catalog_orders": ("deny", "view_only", "allow", "deny", "allow"),
+        # SPEC 18.0.0 §3.3, §3.3a, INT-2 (issue #610): Administrator only [P], and the command
+        # also needs catalog management at the agency root (IAZ-2). Both modules (INT-1).
+        "map_inspection_item_catalog_items": ("deny", "deny", "deny", "deny", "allow"),
         "configure_schedules_thresholds_notifications": ("deny", "deny", "deny", "deny", "allow"),
         "export_saved_filters": ("role_controlled",) * 5,
         "verify_break_reseal_kit_seal": ("allow",) * 5,

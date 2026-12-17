@@ -1,4 +1,4 @@
-"""Two-stage transfers (SPEC 10.8 MOV-8, MOV-9; 10.5 IAZ-5; 18.3.2 OQ-107; issue #592)."""
+"""Two-stage transfers (SPEC 10.8 MOV-8, MOV-9; 10.5 IAZ-5; 18.4.1 OQ-108; issue #592)."""
 
 import importlib
 from concurrent.futures import ThreadPoolExecutor
@@ -652,7 +652,7 @@ class TwoStageDatabaseTests(TwoStageCase):
 
 class TwoStageReverseGuardTests(TwoStageCase):
     def test_the_rules_migration_refuses_to_reverse_while_two_stage_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0043_two_stage_transfer_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0051_two_stage_transfer_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)
@@ -715,7 +715,7 @@ class TwoStagePageCase(TwoStageCase):
 
 
 class TwoStageVisibilityTests(TwoStagePageCase):
-    """IAZ-5 with the owner's option B (OQ-107), for the four classes of user."""
+    """IAZ-5 with the owner's option B (OQ-108), for the four classes of user."""
 
     def read_paths(self, transfer_id, show):
         """Which reads of the transfer each class gets, as (list, detail and its history,
@@ -1086,7 +1086,7 @@ class TwoStagePageTests(TwoStagePageCase):
         (pick,) = self.picks_of(transfer_id)
         listed = self.call(transfer_list, self.receiver)
         self.assertContains(listed, self.receive_url(transfer_id))
-        # The list names the delivery's origin (OQ-107), but not its dispatcher or note.
+        # The list names the delivery's origin (OQ-108), but not its dispatcher or note.
         self.assertContains(listed, SOURCE_NAME)
         self.assertNotContains(listed, self.supervisor.display_name)
         self.assertNotContains(listed, DISPATCH_NOTE)

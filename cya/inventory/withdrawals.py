@@ -32,7 +32,14 @@ says there is none) the withdrawal still posts, with no ledger transaction, and 
 name no transaction; the line links its discrepancy either way, and the history records both.
 
 **INVM-4.** A withdrawal to an ambulance resolves no problem and satisfies no check: nothing here
-reads or writes vehicle-check records beyond naming the vehicle.
+writes vehicle-check records, and it reads them only to name the vehicle and to check a link.
+
+**Problem links (INT-3, INT-4; issue #610).** While the agency has both modules, a withdrawal may
+be created linked to a problem (deficiency) whose inspection item is mapped to catalog items
+(``item_catalog_map.current_mappings``). It then goes to that problem's vehicle as an ambulance.
+The link is set only on create and kept by every later change; the database repeats both rules
+(migration 0042). Posting is the ordinary posting: it never reads or writes the problem, its
+obligations or its checks.
 
 **Custom destinations** are inventory settings (IAZ-2): a user with *inventory settings* at the
 agency root adds, renames, reorders, activates and deactivates them. They are never deleted. A
@@ -49,7 +56,8 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import allocation, discrepancies, ledger, stock, units
+from cya.deficiencies.models import Deficiency
+from cya.inventory import allocation, discrepancies, item_catalog_map, ledger, stock, units
 from cya.inventory.models import (
     LEDGER_DESTINATIONS,
     MAX_DESTINATION_NAME,
@@ -65,7 +73,8 @@ from cya.inventory.models import (
     StockBalance,
 )
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
-from cya.routing.modules import VEHICLE_CHECKS, agency_modules
+from cya.routing.modules import BOTH, VEHICLE_CHECKS, agency_modules, has_module
+from cya.shell import navigation
 
 HEADER_FIELDS = frozenset(
     {"destination", "custom_destination_id", "vehicle_id", "destination_text", "notes"}
@@ -113,6 +122,45 @@ def vehicles_offered(organization_id):
     """Whether an ambulance is chosen from the agency's vehicles (MOV-4): only with vehicle
     checks."""
     return VEHICLE_CHECKS in agency_modules(organization_id)
+
+
+def links_offered(organization_id):
+    """Whether a withdrawal may be linked to a problem, and a link is shown (INT-1, TEN-7): only
+    while the agency has both modules."""
+    return has_module(agency_modules(organization_id), BOTH)
+
+
+def may_view_problems(user):
+    """Whether the user may open a problem's page: the rule the page itself applies
+    (``cya.inspections.views._authorized`` with the Problems section), a built-in role in that
+    section. Fails closed: an unknown role lookup gives no roles."""
+    return bool(navigation.section_by_key("deficiencies").roles & navigation.roles_for(user))
+
+
+def linkable_deficiency(organization_id, deficiency_id, user=None):
+    """The agency's problem that a withdrawal may be linked to, or None (INT-2, INT-3).
+
+    It must be a problem about an inspection item that has a current mapping to consumable
+    stock (``item_catalog_map.restocking_mappings``), whatever its status, and, when ``user`` is given, one that user may view. None says nothing about why:
+    another agency's problem, an unknown id, an unmapped item and a problem the user may not
+    view look the same.
+    """
+    if user is not None and not may_view_problems(user):
+        return None
+    try:
+        deficiency_id = canonical_id(deficiency_id)
+    except (TypeError, ValueError):
+        return None
+    found = (
+        Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
+        .select_related("vehicle", "item")
+        .first()
+    )
+    if found is None or found.item_id is None:
+        return None
+    if not item_catalog_map.restocking_mappings(organization_id, found.item_id):
+        return None
+    return found
 
 
 # Values ---------------------------------------------------------------------------------------
@@ -216,6 +264,30 @@ def _require_drafting(actor, access, lines, existing):
         raise CommandDenied(actor)
 
 
+def _check_link(user, org_id, values, deficiency_id):
+    """A link named on create (INT-3): both modules, a linkable problem, and its vehicle as the
+    ambulance. LINK_NOT_OFFERED with one module; DEFICIENCY_NOT_FOUND for anything else, without
+    saying which."""
+    if not links_offered(org_id):
+        raise CommandRefused("LINK_NOT_OFFERED")
+    found = linkable_deficiency(org_id, deficiency_id, user=user)
+    if (
+        found is None
+        or values["destination"] != "AMBULANCE"
+        or values["vehicle_id"] != str(found.vehicle_id)
+    ):
+        raise CommandRefused("DEFICIENCY_NOT_FOUND")
+    return str(found.pk)
+
+
+def _keep_link(row, values):
+    """A linked draft keeps its problem's vehicle: its destination is not changed (INT-3)."""
+    if row.deficiency_id is None:
+        return
+    if values["destination"] != "AMBULANCE" or values["vehicle_id"] != str(row.vehicle_id):
+        raise CommandRefused("LINKED_DESTINATION_FIXED")
+
+
 def _check_header(org_id, values, current=None):
     """The destination's references against the agency (MOV-4). A draft keeps the custom
     destination or vehicle it already names even when it has since been deactivated."""
@@ -230,6 +302,16 @@ def _check_header(org_id, values, current=None):
         if not row.active and not kept:
             raise CommandRefused("DESTINATION_INACTIVE")
     if destination == "AMBULANCE":
+        if (
+            current is not None
+            and current.deficiency_id is not None
+            and values["vehicle_id"] == str(current.vehicle_id)
+            and not values["destination_text"]
+        ):
+            # A linked draft keeps its problem's vehicle even when the agency has since lost
+            # vehicle checks: its link and destination are fixed (INT-3), and its lines stay
+            # editable in Inventory (issue #610 review).
+            return
         if vehicles_offered(org_id):
             if values["vehicle_id"] is None or values["destination_text"]:
                 raise CommandRefused("VEHICLE_REQUIRED")
@@ -375,8 +457,8 @@ def snapshot(row, lines):
     """The header, lines and picks of a withdrawal.
 
     The shape is fixed, and the database binds an event's snapshot to the live rows
-    (``cya_inv_withdrawal_evt_bi``): ten header keys, ``lines`` ordered by line number with
-    thirteen keys each, and each line's ``picks`` ordered by pick number with four keys. Ids are
+    (``cya_inv_withdrawal_evt_bi``): eleven header keys (``deficiency_id`` since issue #610),
+    ``lines`` ordered by line number with thirteen keys each, and each line's ``picks`` ordered by pick number with four keys. Ids are
     strings, ``posted_at`` an UTC instant with microseconds; absent values are null.
     """
 
@@ -418,6 +500,7 @@ def snapshot(row, lines):
         "notes": row.notes,
         "posted_transaction_id": text(row.posted_transaction_id),
         "posted_at": instant(row.posted_at),
+        "deficiency_id": text(row.deficiency_id),
         "lines": [line_values(line) for line in lines],
     }
 
@@ -456,15 +539,29 @@ def _plan(withdrawal_id, apply, audit, prior=None, body=None):
 # Commands -------------------------------------------------------------------------------------
 
 
-def create_withdrawal(*, header, lines=(), **context):
-    """Create a draft withdrawal with its destination and any lines (MOV-3, MOV-4)."""
+def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
+    """Create a draft withdrawal with its destination and any lines (MOV-3, MOV-4).
+
+    ``deficiency_id`` links it to a problem (INT-3): only on create, only while the agency has
+    both modules (LINK_NOT_OFFERED otherwise), and only to a problem about a mapped inspection
+    item whose vehicle is the ambulance named (DEFICIENCY_NOT_FOUND otherwise).
+    """
     org_id = context["organization_id"]
     withdrawal_id = new_id()
+    request = {"header": header, "lines": lines}
+    if deficiency_id is not None:
+        request["deficiency_id"] = deficiency_id
 
     def build(actor):
         values = _header(header)
         cleaned = _lines(lines)
         _require_drafting(actor, Access(actor.user), cleaned, [])
+        # The link first: with one module it is refused as not offered, whatever the header.
+        linked = (
+            None
+            if deficiency_id is None
+            else _check_link(actor.user, org_id, values, deficiency_id)
+        )
         _check_header(org_id, values)
         _select(actor.user, org_id, cleaned)
         audit = {}
@@ -475,6 +572,7 @@ def create_withdrawal(*, header, lines=(), **context):
                 organization_id=org_id,
                 created_by=current.user,
                 created_at=receipt.recorded_at,
+                deficiency_id=linked,
                 **values,
             )
             _write_lines(org_id, withdrawal_id, cleaned)
@@ -482,11 +580,14 @@ def create_withdrawal(*, header, lines=(), **context):
 
         return _plan(withdrawal_id, apply, audit)
 
-    return _run(context, "INVENTORY_WITHDRAWAL_CREATE", {"header": header, "lines": lines}, build)
+    return _run(context, "INVENTORY_WITHDRAWAL_CREATE", request, build)
 
 
 def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
-    """Replace a draft's destination and all its lines; drafts only, at the current revision."""
+    """Replace a draft's destination and all its lines; drafts only, at the current revision.
+
+    A problem link is kept as it is: the header cannot name one (INVALID_WITHDRAWAL), and a
+    linked draft keeps its problem's vehicle (LINKED_DESTINATION_FIXED)."""
     withdrawal_id = canonical_id(withdrawal_id)
     org_id = context["organization_id"]
 
@@ -496,6 +597,9 @@ def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
         cleaned = _lines(lines)
         row, existing = _locked(org_id, withdrawal_id, expected)
         _require_drafting(actor, Access(actor.user), cleaned, existing)
+        # A linked draft's destination is fixed (INT-3); that is checked first, so a module
+        # change cannot turn the answer into one about the destination's references.
+        _keep_link(row, values)
         _check_header(org_id, values, row)
         _select(actor.user, org_id, cleaned)
         prior = snapshot(row, existing)
@@ -885,6 +989,9 @@ __all__ = [
     "create_withdrawal",
     "destinations",
     "discard_withdrawal",
+    "linkable_deficiency",
+    "may_view_problems",
+    "links_offered",
     "may_draft",
     "may_view",
     "post_withdrawal",

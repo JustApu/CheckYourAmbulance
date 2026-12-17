@@ -22,8 +22,8 @@ MariaDB 11.8).
   off (14 header keys, 5 per pick); a return line may name a shortfall (14 keys per line).
 
 The rewritten triggers' earlier text comes from 0038_transfer_rules (transfer update and history),
-0036_return_rules (return lines and history) and 0040_disposition_rules (the ledger), and reversing
-restores it. The INVENTORY_TRANSFER audit target exists since 0038.
+0036_return_rules (return lines and history) and 0045_property_quantity_rules (the ledger), and
+reversing restores it. The INVENTORY_TRANSFER audit target exists since 0038.
 """
 
 import importlib
@@ -33,8 +33,8 @@ from django.db import migrations
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
 _returns = importlib.import_module("cya.inventory.migrations.0036_return_rules")
 _transfers = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
-# The latest definition of the ledger trigger (DISPOSITION, #594).
-_latest = importlib.import_module("cya.inventory.migrations.0040_disposition_rules")
+# The latest definition of the ledger trigger (property quantities, #613).
+_latest = importlib.import_module("cya.inventory.migrations.0045_property_quantity_rules")
 _rewrite = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")._rewrite
 _reverse = _withdrawals._reverse
 _tenant_fk = _withdrawals._tenant_fk
@@ -73,14 +73,19 @@ def _running(organization, transfer, commands, alias="r"):
 # The ledger ---------------------------------------------------------------------------------
 
 _LAST_ATTRIBUTION = (
-    "  OR (r.command_type='INVENTORY_DISPOSITION_POST' AND NEW.transaction_type='DISPOSITION'\n"
+    "  OR (r.command_type='PROPERTY_ASSIGNMENT_RETURN' AND NEW.transaction_type='PROPERTY_RETURN'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)))"
 )
 _SHAPES = (
-    "   OR (NEW.transaction_type IN ('WITHDRAWAL','DISPOSITION') AND l.base_quantity < 0\n"
+    "   OR (NEW.transaction_type IN ('WITHDRAWAL','DISPOSITION','PROPERTY_ASSIGN')"
+    " AND l.base_quantity < 0\n"
     "    AND l.counterpart_location_id IS NULL)\n"
 )
-_END = "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ledger transaction lines are incomplete or do not fit';\nEND IF;\nEND"
+# The trigger's last check (0045, issue #613); the in-transit check follows it.
+_END = (
+    "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = "
+    "'a property assignment takes an active item and variant';\nEND IF;\nEND"
+)
 LEDGER_TRIGGER = _rewrite(
     _latest.LEDGER_TRIGGER,
     [
@@ -150,6 +155,8 @@ if any(
         "INVENTORY_RETURN_POST",
         "INVENTORY_WITHDRAWAL_POST",
         "INVENTORY_RECEIPT_POST",
+        "PROPERTY_ASSIGNMENT_ASSIGN",
+        "PROPERTY_ASSIGNMENT_RETURN",
     )
 ):
     raise RuntimeError("ledger transaction trigger rewrite did not apply")
@@ -691,7 +698,7 @@ def refuse_reverse_with_two_stage_rows(apps, schema_editor):
                 "restore a backup or rebuild the database instead"
             )
     checks = (
-        # A two-stage draft too: reversing 0042 would drop its mode and leave a one-step draft.
+        # A two-stage draft too: reversing 0050 would drop its mode and leave a one-step draft.
         ("InventoryTransfer", {"mode": "TWO_STAGE"}),
         ("StorageLocation", {"kind": "IN_TRANSIT"}),
         ("LedgerTransaction", {"transaction_type": "TRANSIT_SHORTFALL"}),
@@ -712,7 +719,9 @@ def refuse_reverse_with_two_stage_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0042_two_stage_transfers")]
+    # Renumbering note (#592): 0050 and 0051 follow 0049_withdrawal_deficiency_link_rules (they
+    # were 0042 and 0043, after 0041_document_creator_rules, before #613 and #610 merged).
+    dependencies = [("cya_inventory", "0050_two_stage_transfers")]
     operations = [
         migrations.RunSQL(sql=LEDGER_TRIGGER_SQL, reverse_sql=LEDGER_TRIGGER_REVERSE_SQL),
         *(

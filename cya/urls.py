@@ -20,6 +20,7 @@ from cya.inspections import search_views as inspection_search_views
 from cya.inspections import settings_views as inspection_settings_views
 from cya.inspections import views as inspection_views
 from cya.inspections import workflow_views
+from cya.inventory import item_catalog_map_views as inventory_item_catalog_map_views
 from cya.kits import (
     definition_admin_views,
     inventory_views,
@@ -186,6 +187,12 @@ urlpatterns = [
         "administration/item-names/<str:item_id>/",
         item_alias_views.item_names,
         name="item-alternate-name-detail",
+    ),
+    # SPEC 10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
+    path(
+        "administration/item-names/<str:item_id>/catalog/",
+        inventory_item_catalog_map_views.item_catalog_map,
+        name="inspection-item-catalog-map",
     ),
     path(
         "administration/inspection-sessions/",

@@ -15,7 +15,20 @@ line takes its group's oldest layers first, and a transfer's incoming end receiv
 its outgoing end took, keeping each layer and its cost (MOV-7). A backdated posting therefore
 changes which layers later withdrawals and transfers took, as it changes the balances (LCR-2).
 Stock with no layer (posted before costs were kept) is *unrecorded*: unknown cost, in ledger
-order. Returnable assignments (PROP-5) arrive with property (#613) and follow the same replay.
+order.
+
+**Returnable assignments (CST-2, CST-5, PROP-5; #613).** A PROPERTY_ASSIGN line takes its group's
+oldest layers like a withdrawal, and the assignment keeps them, in one pool of *outstanding*
+stock and one of *permanently issued* stock per stock identity. A PROPERTY_RETURN line brings
+back exactly what its return takes from those pools, keeping each layer and its cost, as a
+transfer's incoming end does: it stores no new layer (a RETURN layer can never carry a known
+cost). Which pool and identity each step uses is read from the assignment's events and ledger
+lines (``assignment_walk``): a return takes outstanding stock first, then permanently issued
+stock (a voluntary return); a conversion to a permanent issue moves outstanding stock to the
+issued pool, and a conversion back moves it back, each oldest first and in the order the
+assignment took its identities. ``assignment_value`` is the outstanding value (the cost of the
+outstanding pool) and the issued value, which stays readable but is not outstanding (CST-5).
+Write-off (#617) will take from the same pools.
 
 **Corrections (CST-3, LCR-1).** ``correct_cost`` changes a layer's cost. It needs financial manage
 at the layer's location and a reason, and is audited against the posting. The layer keeps the cost
@@ -44,8 +57,14 @@ from cya.inventory.models import (
     CostCorrection,
     CostLayer,
     LedgerLine,
+    PropertyAssignmentEvent,
     StockBalance,
 )
+
+ASSIGN_OUT = "PROPERTY_ASSIGN"
+RETURN_IN = "PROPERTY_RETURN"
+OUTSTANDING = "OUTSTANDING"
+ISSUED = "ISSUED"
 
 CENT = Decimal("0.01")
 MAX_REASON = 2000
@@ -158,8 +177,98 @@ def _take(queue, quantity, pad=True):
     return taken
 
 
+def identity(line):
+    """A ledger line's stock identity, without its location: item, variant, lot and expiry."""
+    return (
+        str(line.item_id),
+        str(line.variant_id) if line.variant_id else None,
+        line.lot,
+        line.expiry,
+    )
+
+
+@dataclass
+class Walk:
+    """A returnable quantity assignment's steps, per stock identity (CST-2, CST-5).
+
+    ``identities`` are in the order its PROPERTY_ASSIGN lines took them; ``outstanding`` and
+    ``issued`` are the quantities of each after its latest event; ``steps`` holds, per identity
+    and in event order, ``("ASSIGN", line id, to issued)``, ``("ISSUE", quantity)``,
+    ``("UNISSUE", quantity)`` and ``("RETURN", line id, from outstanding, from issued)``.
+    """
+
+    identities: list = field(default_factory=list)
+    outstanding: dict = field(default_factory=dict)
+    issued: dict = field(default_factory=dict)
+    steps: dict = field(default_factory=dict)
+
+
+def assignment_walk(assignment_id):
+    """The steps of a returnable quantity assignment, from its events and ledger lines."""
+    lines = (
+        LedgerLine.objects.filter(
+            property_assignment_id=assignment_id, ledger_transaction__recorded_at__isnull=False
+        )
+        .select_related("ledger_transaction")
+        .order_by("ledger_transaction__recorded_at", "ledger_transaction_id", "line_number")
+    )
+    by_command = {}
+    for line in lines:
+        by_command.setdefault(line.ledger_transaction.command_id, []).append(line)
+    walk = Walk()
+    issued_before = 0
+    for event in PropertyAssignmentEvent.objects.filter(assignment_id=assignment_id).order_by(
+        "sequence"
+    ):
+        if event.outstanding_quantity is None:
+            return walk  # an asset's assignment
+        moved = by_command.get(event.command_id, [])
+        if event.event_type == "ASSIGNED":
+            to_issued = event.issued_quantity > 0
+            for line in moved:
+                key = identity(line)
+                if key not in walk.outstanding:
+                    walk.identities.append(key)
+                    walk.outstanding[key] = walk.issued[key] = 0
+                pool = walk.issued if to_issued else walk.outstanding
+                pool[key] += -line.base_quantity
+                walk.steps.setdefault(key, []).append(("ASSIGN", str(line.pk), to_issued))
+        elif event.event_type == "RETURNED":
+            for line in moved:
+                key = identity(line)
+                outstanding = min(walk.outstanding.get(key, 0), line.base_quantity)
+                walk.outstanding[key] = walk.outstanding.get(key, 0) - outstanding
+                walk.issued[key] = walk.issued.get(key, 0) - (line.base_quantity - outstanding)
+                walk.steps.setdefault(key, []).append(
+                    ("RETURN", str(line.pk), outstanding, line.base_quantity - outstanding)
+                )
+        elif event.event_type == "CONVERTED":
+            change = event.issued_quantity - issued_before
+            source, target, step = (
+                (walk.outstanding, walk.issued, "ISSUE")
+                if change > 0
+                else (walk.issued, walk.outstanding, "UNISSUE")
+            )
+            remaining = abs(change)
+            for key in walk.identities:
+                moving = min(source[key], remaining)
+                if moving > 0:
+                    source[key] -= moving
+                    target[key] += moving
+                    walk.steps[key].append((step, moving))
+                    remaining -= moving
+        issued_before = event.issued_quantity
+    return walk
+
+
 def _replay(organization_id, item_id, variant_id, lot, expiry):
     """What each group of one stock identity holds, oldest first: {balance id: [Held]}."""
+    return _replay_all(organization_id, item_id, variant_id, lot, expiry)[0]
+
+
+def _replay_all(organization_id, item_id, variant_id, lot, expiry):
+    """``_replay``'s groups, and what each returnable quantity assignment holds of this identity:
+    {assignment id: {OUTSTANDING: [Held], ISSUED: [Held]}} (CST-2)."""
     lines = LedgerLine.objects.filter(
         organization_id=organization_id,
         item_id=item_id,
@@ -180,6 +289,40 @@ def _replay(organization_id, item_id, variant_id, lot, expiry):
         for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines])
     }
     queues = {}
+    # Returnable assignments of this identity (CST-2): their pools, and their steps not yet run.
+    pools = {}
+    pending = {}
+
+    def steps_of(assignment_id, key):
+        if assignment_id not in pending:
+            pending[assignment_id] = deque(assignment_walk(assignment_id).steps.get(key, ()))
+            pools[assignment_id] = {OUTSTANDING: deque(), ISSUED: deque()}
+        return pending[assignment_id], pools[assignment_id]
+
+    def run(assignment_id, key, line_id, taken=()):
+        """Run the assignment's steps up to the one of ``line_id`` (all when None): an ASSIGN
+        step keeps ``taken``; a RETURN step's stock is returned."""
+        steps, pool = steps_of(assignment_id, key)
+        while steps:
+            step = steps[0]
+            if step[0] in ("ISSUE", "UNISSUE"):
+                steps.popleft()
+                source, target = (
+                    (OUTSTANDING, ISSUED) if step[0] == "ISSUE" else (ISSUED, OUTSTANDING)
+                )
+                pool[target].extend(_take(pool[source], step[1], pad=False))
+                continue
+            if step[1] != line_id:
+                return []  # this step belongs to a later line
+            steps.popleft()
+            if step[0] == "ASSIGN":
+                pool[ISSUED if step[2] else OUTSTANDING].extend(taken)
+                return []
+            return _take(pool[OUTSTANDING], step[2], pad=False) + _take(
+                pool[ISSUED], step[3], pad=False
+            )
+        return []
+
     index = 0
     while index < len(lines):
         # One transaction at a time: its outgoing ends first, so a transfer's incoming end
@@ -196,19 +339,27 @@ def _replay(organization_id, item_id, variant_id, lot, expiry):
         for line in batch:
             if line.base_quantity < 0:
                 taken = _take(queues.setdefault(line.balance_id, deque()), -line.base_quantity)
-                if line.ledger_transaction.transaction_type == "TRANSFER":
+                kind = line.ledger_transaction.transaction_type
+                if kind == "TRANSFER":
                     # A queue per pair of locations, so nothing taken is ever overwritten (the
                     # ledger also refuses two lines of one stock group in a posting).
                     moving.setdefault(
                         (line.location_id, line.counterpart_location_id), deque()
                     ).extend(taken)
+                elif kind == ASSIGN_OUT and line.property_assignment_id:
+                    run(str(line.property_assignment_id), identity(line), str(line.pk), taken)
         for line in batch:
             if line.base_quantity <= 0:
                 continue
             queue = queues.setdefault(line.balance_id, deque())
-            if line.ledger_transaction.transaction_type == "TRANSFER":
-                source = moving.get((line.counterpart_location_id, line.location_id), deque())
-                taken = _take(source, line.base_quantity, pad=False)
+            kind = line.ledger_transaction.transaction_type
+            if kind == "TRANSFER" or (kind == RETURN_IN and line.property_assignment_id):
+                if kind == "TRANSFER":
+                    source = moving.get((line.counterpart_location_id, line.location_id), deque())
+                    taken = _take(source, line.base_quantity, pad=False)
+                else:
+                    # CST-2: a linked return brings back the assignment's own layers.
+                    taken = run(str(line.property_assignment_id), identity(line), str(line.pk))
                 for held in taken:
                     queue.append(Held(held.layer, held.quantity, held.received_at, True))
                 missing = line.base_quantity - sum(held.quantity for held in taken)
@@ -216,7 +367,38 @@ def _replay(organization_id, item_id, variant_id, lot, expiry):
                     queue.append(Held(None, missing, line.effective_at, True))
             else:
                 queue.append(Held(layers.get(line.pk), line.base_quantity, line.effective_at))
-    return {balance_id: list(queue) for balance_id, queue in queues.items()}
+    # The conversions after an assignment's last line of this identity.
+    for assignment_id in list(pending):
+        run(assignment_id, identity(lines[0]), None)
+    groups = {balance_id: list(queue) for balance_id, queue in queues.items()}
+    held_by = {
+        assignment_id: {
+            name: [entry for entry in pool[name] if entry.quantity > 0] for name in pool
+        }
+        for assignment_id, pool in pools.items()
+    }
+    return groups, held_by
+
+
+def assignment_layers(assignment, cache=None):
+    """What a returnable quantity assignment holds (CST-2): ``(outstanding, issued)``, each a
+    list of Held, oldest first within each identity, identities in the order it took them."""
+    if assignment.quantity is None:
+        return [], []
+    walk = assignment_walk(assignment.pk)
+    outstanding, issued = [], []
+    for item_id, variant_id, lot, expiry in walk.identities:
+        key = (assignment.organization_id, item_id, variant_id, lot, expiry)
+        if cache is not None and key in cache:
+            result = cache[key]
+        else:
+            result = _replay_all(*key)
+            if cache is not None:
+                cache[key] = result
+        pool = result[1].get(str(assignment.pk), {})
+        outstanding.extend(pool.get(OUTSTANDING, ()))
+        issued.extend(pool.get(ISSUED, ()))
+    return outstanding, issued
 
 
 def held(balance, cache=None):
@@ -271,10 +453,9 @@ class Value:
         self.unknown_quantity += other.unknown_quantity
 
 
-def group_value(balance, cache=None):
-    """The value of one stock group from the layers it holds (CST-2, CST-4)."""
+def _value_of(entries):
     value = Value()
-    for entry in held(balance, cache):
+    for entry in entries:
         cost = unit_cost(entry.layer)
         if cost is None:
             value.unknown_quantity += entry.quantity
@@ -282,6 +463,23 @@ def group_value(balance, cache=None):
             value.known += cost * entry.quantity
             value.known_quantity += entry.quantity
     return value
+
+
+def group_value(balance, cache=None):
+    """The value of one stock group from the layers it holds (CST-2, CST-4)."""
+    return _value_of(held(balance, cache))
+
+
+def assignment_value(assignment, cache=None):
+    """A returnable quantity assignment's ``(outstanding, issued)`` values (CST-2, CST-4, CST-5).
+
+    The outstanding value is the cost of the layers it still holds accountable: what it took less
+    what came back or was issued permanently. The issued value is excluded from outstanding value
+    but stays readable in its history. Shown only with financial view at the assignment's source
+    location (CST-3, ``may_view_costs``). ``cache`` is this function's own (not ``held``'s).
+    """
+    outstanding, issued = assignment_layers(assignment, cache)
+    return _value_of(outstanding), _value_of(issued)
 
 
 def valuation(user, *, item_id=None, location_id=None):

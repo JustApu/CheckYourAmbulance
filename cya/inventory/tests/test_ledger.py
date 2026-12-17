@@ -528,13 +528,17 @@ class LedgerCommandTests(LedgerCase):
                 )
             ],
         )
-        # An inactive item receives nothing, but its stock can still leave.
+        # An inactive item is neither received nor issued (CAT-1, #610), but its stock can still
+        # be moved.
         self.post("RECEIPT", [self.line(self.shelf, 3)])
         self.invoke(catalog.set_item_active, item_id=self.item_id, revision=1, active=False)
         self.assertEqual(
             self.refused("RECEIPT", [self.line(self.shelf, 1)]), "CATALOG_ITEM_INACTIVE"
         )
-        self.post("WITHDRAWAL", [self.line(self.shelf, 1)])
+        self.assertEqual(
+            self.refused("WITHDRAWAL", [self.line(self.shelf, 1)]), "CATALOG_ITEM_INACTIVE"
+        )
+        self.post("TRANSFER", [self.line(self.shelf, 1, destination_location_id=self.cabinet)])
         self.assertEqual(self.balance(self.shelf), 2)
 
     def test_lot_and_expiry_follow_the_items_policies_and_expired_stock_is_not_used(self):
