@@ -175,7 +175,16 @@ SQL = [
     *_append_only("stock_hold_event", "cya_stock_hold_evt"),
     *AUDIT_SQL,
 ]
+# The composite tenant foreign keys are dropped first: InnoDB backs each with 0050's indexes, and
+# Django's reverse of 0050 knows only its own foreign keys, so a surviving one refuses the index
+# drop (MariaDB 1553) on an empty database.
+_TENANT_FKS = [
+    (statement.split("`")[1], statement.split("`")[3])
+    for statement in SQL
+    if " FOREIGN KEY (organization_id," in statement
+]
 REVERSE_SQL = [
+    *(f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`" for table, name in _TENANT_FKS),
     *AUDIT_REVERSE_SQL,
     "DROP TRIGGER `cya_stock_hold_event_bi`",
     "DROP TRIGGER `cya_stock_hold_bi`",

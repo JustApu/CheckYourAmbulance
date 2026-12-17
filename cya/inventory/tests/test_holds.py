@@ -421,10 +421,10 @@ class HoldCommandTests(HoldCase):
                     [str(uuid4()), hold_id, hold_id, quantity, str(command_id)],
                 )
 
-        # The placement's own completed receipt is not a disposition.
+        # The placement's own completed receipt is not a running disposition.
         with (
             transaction.atomic(),
-            self.assertRaisesRegex(DatabaseError, "a hold disposal needs its disposition"),
+            self.assertRaisesRegex(DatabaseError, "a hold disposal needs a running disposition"),
         ):
             raw_disposed(hold.command_id, 1)
         # A real disposition's receipt cannot be reused beyond what it removed from the group.
