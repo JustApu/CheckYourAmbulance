@@ -22,7 +22,7 @@ This document covers issue #610: the module gate, the mapping of inspection item
 An inspection item (SPEC 4, the `item` table) may be mapped to one or more equivalent catalog items. Each mapping names a whole catalog item or one of its variants. A mapping only says which stock a later restocking panel may offer. It changes no check, problem, obligation or stock, and nothing is substituted automatically (CAT-3).
 
 - **Who.** The Administrator role (§3.3 row "Map an inspection item to equivalent catalog items"; the role is **[P]** in INT-2, so production use waits for the owner's decision, §25.6) **and** catalog management at the agency root (IAZ-2). Both are checked under the agency lock before anything about the records is revealed.
-- **What.** Only consumable stock can be mapped: a catalog item of kind `INVENTORY` tracked as `CONSUMABLE` (`NOT_STOCKED` otherwise). Returnable stock is assigned, not withdrawn (PROP-5), and individually tracked items are property, so neither can restock a vehicle through the linked withdrawal. If a mapped item's tracking mode later changes, the restocking panel and link leave that mapping out. A variant must be a variant of the chosen item.
+- **What.** Only consumable stock can be mapped: a catalog item of kind `INVENTORY` tracked as `CONSUMABLE` (`NOT_STOCKED` otherwise). Returnable stock is assigned, not withdrawn (PROP-5), and individually tracked items are property, so neither can restock a vehicle through the linked withdrawal. A new mapping names an active catalog item and, if it names one, an active variant (`ITEM_INACTIVE`, `VARIANT_INACTIVE` otherwise); the database refuses any other. If a mapped item's tracking mode later changes, or the item or the mapped variant is deactivated, the restocking panel and link leave that mapping out; the mapping itself can still be removed. A variant must be a variant of the chosen item.
 - **Commands.** `cya.inventory.item_catalog_map`:
   - `map_item(inspection_item_id, catalog_item_id, variant_id=None, expected_revision=None)`;
   - `unmap_item(...)`, with the same arguments.
@@ -30,7 +30,7 @@ An inspection item (SPEC 4, the `item` table) may be mapped to one or more equiv
 - **Refusals.**
   - `ITEM_NOT_FOUND`: no such inspection item in the agency. Another agency's item is not found either.
   - `CATALOG_ITEM_NOT_FOUND`, `VARIANT_NOT_FOUND`.
-  - `NOT_STOCKED`.
+  - `NOT_STOCKED`; `ITEM_INACTIVE`, `VARIANT_INACTIVE` (mapping only: removing a mapping to a since-deactivated target is allowed).
   - `ALREADY_MAPPED`, `NOT_MAPPED`.
   - `STALE`: `expected_revision` is the latest revision the caller saw for that inspection item, catalog item and variant (0 for none); any other value is refused.
   - `INVALID_REVISION`.

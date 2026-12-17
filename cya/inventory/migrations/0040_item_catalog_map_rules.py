@@ -126,6 +126,11 @@ IF NEW.effect='MAPPED' AND NOT EXISTS (SELECT 1 FROM catalog_item i WHERE i.id=N
  AND i.tracking_mode='CONSUMABLE')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an inspection item maps only to consumable stock';
 END IF;
+IF NEW.effect='MAPPED' AND (NOT EXISTS (SELECT 1 FROM catalog_item i WHERE i.id=NEW.catalog_item_id
+ AND i.active=1) OR (NEW.catalog_variant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_variant v
+ WHERE v.id=NEW.catalog_variant_id AND v.active=1)))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new mapping names an active catalog item and variant';
+END IF;
 SELECT COALESCE(MAX(g.revision),0)+1 INTO expected FROM {TABLE} g
  WHERE """
     + _SAME_SERIES.format(alias="g")

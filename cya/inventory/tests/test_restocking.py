@@ -19,7 +19,7 @@ from cya.deficiencies.tests.support import DeficiencyCase
 from cya.inventory import catalog, item_catalog_map, ledger, restocking, stock, units, withdrawals
 from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
-from cya.inventory.models import InventoryWithdrawalLine
+from cya.inventory.models import CatalogItem, CatalogVariant, InventoryWithdrawalLine
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
 BOTH_MODULES = frozenset({INVENTORY, VEHICLE_CHECKS})
@@ -172,6 +172,20 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
     def panel(self, deficiency, user=None):
         return restocking.panel(user or self.admin, deficiency)
 
+    def deactivate(self, item_id, variant_id=None):
+        if variant_id is None:
+            revision = CatalogItem.objects.get(pk=item_id).revision
+            self.invoke(catalog.set_item_active, item_id=item_id, revision=revision, active=False)
+            return
+        revision = CatalogVariant.objects.get(pk=variant_id).revision
+        self.invoke(
+            catalog.set_variant_active,
+            item_id=item_id,
+            variant_id=variant_id,
+            revision=revision,
+            active=False,
+        )
+
     def totals(self, panel):
         return {target.label: target.total for target in panel.targets}
 
@@ -237,6 +251,44 @@ class PanelTests(RestockingCase):
         self.map(gowns, variant_id=small)
         found = self.panel(self.problem())
         self.assertEqual(self.totals(found), {"Synthetic isolation gown — GWN-1-S": 2})
+
+
+class DeactivatedTargetTests(RestockingCase):
+    """A mapping whose catalog item or variant is deactivated after it was made offers no
+    restocking target (issue #610 review)."""
+
+    def test_a_deactivated_item_drops_its_mapping_from_the_panel_and_link(self):
+        self.map()
+        self.receive(self.shelf, 5)
+        deficiency = self.problem()
+        self.assertIsNotNone(self.panel(deficiency))
+        self.deactivate(self.gloves)
+        self.assertIsNone(self.panel(deficiency))
+        self.assertIsNone(
+            withdrawals.linkable_deficiency(str(self.org.pk), str(deficiency.pk), user=self.admin)
+        )
+
+    def test_a_deactivated_mapped_variant_is_not_offered(self):
+        gowns = self.catalog_item(GOWNS)
+        small = self.variant(gowns, "GWN-1-S")
+        large = self.variant(gowns, "GWN-1-L")
+        self.receive(self.shelf, 2, item_id=gowns, variant_id=small)
+        self.receive(self.shelf, 7, item_id=gowns, variant_id=large)
+        self.map(gowns, variant_id=small)
+        self.map(gowns)
+        deficiency = self.problem()
+        self.deactivate(gowns, small)
+        # The variant mapping drops out; the whole-item mapping offers only the active variant.
+        self.assertEqual(
+            self.totals(self.panel(deficiency)), {"Synthetic isolation gown — GWN-1-L": 7}
+        )
+        self.assertEqual(
+            [
+                str(m.catalog_variant_id) if m.catalog_variant_id else None
+                for m in item_catalog_map.restocking_mappings(str(self.org.pk), self.masks.pk)
+            ],
+            [None],
+        )
 
 
 class SuggestionTests(RestockingCase):

@@ -104,11 +104,11 @@ def suggestion_text(found):
 
 
 def _targets(organization_id, mapping):
-    """The concrete targets a mapping covers: its variant, the item's active variants, or the
-    item itself when it has none (CAT-2)."""
+    """The concrete targets a mapping covers: its variant while active, the item's active
+    variants, or the item itself when it has none (CAT-2)."""
     item = mapping.catalog_item
     if mapping.catalog_variant is not None:
-        return [Target(item, mapping.catalog_variant)]
+        return [Target(item, mapping.catalog_variant)] if mapping.catalog_variant.active else []
     variants = list(
         CatalogVariant.objects.filter(organization_id=organization_id, item=item).order_by(
             "internal_id"

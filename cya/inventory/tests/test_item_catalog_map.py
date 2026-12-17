@@ -101,6 +101,20 @@ class ItemCatalogMapCase(InventoryAuditCleanup, ChecklistCase):
             run(**kwargs)
         return raised.exception.reason_code
 
+    def deactivate(self, item_id, variant_id=None):
+        if variant_id is None:
+            revision = CatalogItem.objects.get(pk=item_id).revision
+            self.invoke(catalog.set_item_active, item_id=item_id, revision=revision, active=False)
+            return
+        revision = CatalogVariant.objects.get(pk=variant_id).revision
+        self.invoke(
+            catalog.set_variant_active,
+            item_id=item_id,
+            variant_id=variant_id,
+            revision=revision,
+            active=False,
+        )
+
     def set_catalog(self, role, effect):
         with test_agency_modules(BOTH_MODULES):
             set_inventory_grant(
@@ -249,6 +263,33 @@ class MapCommandTests(ItemCatalogMapCase):
                 "ALREADY_MAPPED",
                 "STALE",
             },
+        )
+
+    def test_only_an_active_catalog_item_or_variant_can_be_newly_mapped(self):
+        """A new mapping names an active item and variant (issue #610 review); a mapping made
+        before its target was deactivated can still be removed."""
+        self.map()
+        self.deactivate(self.gloves, self.small)
+        self.assertEqual(self.refusal(self.map, variant_id=self.small), "VARIANT_INACTIVE")
+        self.deactivate(self.oxygen_masks)
+        self.assertEqual(self.refusal(self.map, catalog_item=self.oxygen_masks), "ITEM_INACTIVE")
+        self.deactivate(self.gloves)
+        self.unmap(expected_revision=1)
+        self.assertEqual(
+            list(
+                InspectionItemCatalogMap.objects.order_by("recorded_at", "revision").values_list(
+                    "effect", flat=True
+                )
+            ),
+            ["MAPPED", "UNMAPPED"],
+        )
+        self.assertEqual(
+            set(
+                AuditEvent.objects.filter(
+                    action="INSPECTION_ITEM_CATALOG_MAP_SET", outcome="FAILED"
+                ).values_list("reason_code", flat=True)
+            ),
+            {"VARIANT_INACTIVE", "ITEM_INACTIVE"},
         )
 
     def test_without_catalog_management_an_administrator_is_denied(self):
@@ -486,6 +527,16 @@ class MapDatabaseTests(ItemCatalogMapCase):
         kit_bag = CatalogItem.objects.get(pk=self.catalog_item(KIT_BAG))
         masks = CatalogItem.objects.get(pk=self.oxygen_masks)
         small = CatalogVariant.objects.get(pk=self.small)
+        retired = self.catalog_item({**GLOVES, "internal_id": "GLV-R", "name": "Synthetic retired"})
+        retired_small = self.invoke(
+            catalog.create_variant,
+            item_id=self.gloves,
+            values={"internal_id": "GLV-1-R", "attributes": {"Size": "R"}},
+        ).body["variant_id"]
+        self.deactivate(retired)
+        self.deactivate(self.gloves, retired_small)
+        retired = CatalogItem.objects.get(pk=retired)
+        retired_small = CatalogVariant.objects.get(pk=retired_small)
         for tampering, message in (
             ({"revision": 2}, "revision mismatch"),
             (
@@ -494,6 +545,11 @@ class MapDatabaseTests(ItemCatalogMapCase):
             ),
             ({"catalog_item": monitor}, "maps only to consumable stock"),
             ({"catalog_item": kit_bag}, "maps only to consumable stock"),
+            ({"catalog_item": retired}, "names an active catalog item and variant"),
+            (
+                {"catalog_variant": retired_small, "variant_key": str(retired_small.pk)},
+                "names an active catalog item and variant",
+            ),
             ({"id": str(uuid4())}, "written only by its command"),
             ({"actor_user": self.supervisor}, "receipt attribution mismatch"),
         ):

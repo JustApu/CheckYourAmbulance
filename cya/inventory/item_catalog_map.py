@@ -137,6 +137,12 @@ def _set(effect, inspection_item_id, catalog_item_id, variant_id, expected_revis
             # property, so neither can be a restocking target (issue #610 review).
             if item.kind != "INVENTORY" or item.tracking_mode != "CONSUMABLE":
                 raise CommandRefused("NOT_STOCKED")
+            # A new mapping names an active catalog item and variant; one made before its
+            # target was deactivated can still be removed (issue #610 review).
+            if not item.active:
+                raise CommandRefused("ITEM_INACTIVE")
+            if variant is not None and not variant.active:
+                raise CommandRefused("VARIANT_INACTIVE")
             if current_effect == MAPPED:
                 raise CommandRefused("ALREADY_MAPPED")
         elif current_effect != MAPPED:
@@ -200,7 +206,8 @@ def map_item(
 
     ``expected_revision`` is the series' latest revision the caller saw (0 for none); a
     different one is refused as STALE. Refusals: ITEM_NOT_FOUND, CATALOG_ITEM_NOT_FOUND,
-    VARIANT_NOT_FOUND, NOT_STOCKED, ALREADY_MAPPED, STALE, INVALID_REVISION.
+    VARIANT_NOT_FOUND, NOT_STOCKED, ITEM_INACTIVE, VARIANT_INACTIVE, ALREADY_MAPPED, STALE,
+    INVALID_REVISION.
     """
     return _set(MAPPED, inspection_item_id, catalog_item_id, variant_id, expected_revision, context)
 
@@ -209,7 +216,7 @@ def unmap_item(
     *, inspection_item_id, catalog_item_id, variant_id=None, expected_revision=None, **context
 ):
     """End a current mapping; the series keeps its history. Refusals as map_item, with
-    NOT_MAPPED instead of NOT_STOCKED and ALREADY_MAPPED."""
+    NOT_MAPPED instead of NOT_STOCKED, ITEM_INACTIVE, VARIANT_INACTIVE and ALREADY_MAPPED."""
     return _set(
         UNMAPPED, inspection_item_id, catalog_item_id, variant_id, expected_revision, context
     )
@@ -252,14 +259,18 @@ def current_mappings(organization_id, inspection_item_id):
 
 def restocking_mappings(organization_id, inspection_item_id):
     """The current mappings a withdrawal can restock from: those whose catalog item is still
-    consumable inventory (issue #610 review). A catalog item's tracking mode may change while it
-    has no stock, so a mapping made to a consumable can later name returnable stock or property;
-    the restocking panel, the linked-withdrawal start and the link check all leave it out."""
+    active consumable inventory and whose variant, if it names one, is still active (issue #610
+    review). A catalog item's tracking mode may change while it has no stock, and an item or
+    variant may be deactivated, so a mapping made earlier can later name returnable stock,
+    property or an inactive target; the restocking panel, the linked-withdrawal start and the
+    link check all leave it out."""
     return [
         mapping
         for mapping in current_mappings(organization_id, inspection_item_id)
         if mapping.catalog_item.kind == "INVENTORY"
         and mapping.catalog_item.tracking_mode == "CONSUMABLE"
+        and mapping.catalog_item.active
+        and (mapping.catalog_variant is None or mapping.catalog_variant.active)
     ]
 
 

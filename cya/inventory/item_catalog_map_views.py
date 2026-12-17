@@ -39,6 +39,8 @@ REFUSALS = {
         "Only a consumable inventory item can be mapped: returnable stock and individually "
         "tracked property cannot restock a vehicle."
     ),
+    "ITEM_INACTIVE": "That catalog item is inactive, so it cannot be mapped.",
+    "VARIANT_INACTIVE": "That variant is inactive, so it cannot be mapped.",
     "ALREADY_MAPPED": "The item is already mapped to that catalog item or variant.",
     "NOT_MAPPED": "The item is not mapped to that catalog item or variant. Reload the page.",
     "STALE": "Someone else changed this mapping. Reload the page and try again.",
