@@ -9,7 +9,7 @@ Starting points, to re-check if this is renumbered:
   renamed, with this issue's seeded defaults;
 - the asset-event and asset-row triggers start from their latest writer,
   0043_property_assignment_rules;
-- the audit rewrite starts from the latest audit-target writer, 0047_item_catalog_map_rules, and
+- the audit rewrite starts from the latest audit-target writer, 0053_stock_hold_rules (#595), and
   the kept-target assert lists every target that migration admits.
 """
 
@@ -24,8 +24,8 @@ _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal
 _reasons = importlib.import_module("cya.inventory.migrations.0040_disposition_rules")
 # The asset-event and asset-row triggers' latest definition (#613).
 _assets = importlib.import_module("cya.inventory.migrations.0043_property_assignment_rules")
-# The latest migration that extends the audit target (INSPECTION_ITEM_CATALOG_MAP, #610).
-_audit = importlib.import_module("cya.inventory.migrations.0047_item_catalog_map_rules")
+# The latest migration that extends the audit target (STOCK_HOLD, #595).
+_audit = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
 _tables = importlib.import_module("cya.inventory.migrations.0054_property_conditions_incidents")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
@@ -467,19 +467,18 @@ SQL = [
 
 # Audit targets ----------------------------------------------------------------------------------
 
-KEPT_TARGETS = (*_audit.KEPT_TARGETS, _audit.TARGET)
-_CHECK_TAIL = f"'PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY','{_audit.TARGET}')"
+KEPT_TARGETS = (*_audit.KEPT_TARGETS, "STOCK_HOLD")
+_CHECK_TAIL = "'INSPECTION_ITEM_CATALOG_MAP','STOCK_HOLD')"
 _GUARD_TAIL = (
-    f" SELECT 1 FROM {_audit.TABLE} m WHERE m.id=NEW.target_id AND "
-    "m.organization_id=NEW.organization_id)) THEN"
+    " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
+    "h.organization_id=NEW.organization_id)) THEN"
 )
 AUDIT_TARGET_CHECK = _rewrite(
     _audit.AUDIT_TARGET_CHECK,
     [
         (
             _CHECK_TAIL,
-            f"'PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY','{_audit.TARGET}',"
-            "'PROPERTY_CONDITION','PROPERTY_INCIDENT')",
+            "'INSPECTION_ITEM_CATALOG_MAP','STOCK_HOLD','PROPERTY_CONDITION','PROPERTY_INCIDENT')",
         )
     ],
     "audit target check",
@@ -489,8 +488,8 @@ CREATE_AUDIT_TARGET_GUARD = _rewrite(
     [
         (
             _GUARD_TAIL,
-            f" SELECT 1 FROM {_audit.TABLE} m WHERE m.id=NEW.target_id AND "
-            "m.organization_id=NEW.organization_id))\n"
+            " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
+            "h.organization_id=NEW.organization_id))\n"
             " OR (NEW.target_type = 'PROPERTY_CONDITION' AND NOT EXISTS (\n"
             " SELECT 1 FROM property_condition pc WHERE pc.id=NEW.target_id AND "
             "pc.organization_id=NEW.organization_id))\n"

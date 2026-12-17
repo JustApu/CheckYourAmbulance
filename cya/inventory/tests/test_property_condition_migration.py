@@ -18,7 +18,7 @@ from cya.inventory import property as assets
 from cya.inventory.models import PropertyAsset, PropertyAssetEvent, PropertyCondition
 from cya.inventory.tests.test_property import ASSET, PropertyCase
 
-BEFORE = [("cya_inventory", "0051_two_stage_transfer_rules")]
+BEFORE = [("cya_inventory", "0053_stock_hold_rules")]
 
 
 def _migrate(targets):
