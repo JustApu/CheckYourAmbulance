@@ -98,7 +98,7 @@ class EmailFirstSignInTests(TestCase):
         # The stylesheet is inline in the shared shell, so it needs no authenticated page.
         self.assertIn("--accent: #14305c", html)
         self.assertIn(".sign-in-card", html)
-        self.assertIn(":is(.admin-form, .form-fields) input", html)
+        self.assertIn(".form-fields input", html)
         self.assertIn(":focus-visible", html)
 
     @override_settings(CYA_GOOGLE_CLIENT_ID="")

@@ -846,10 +846,14 @@ class SharedFormStyleTests(SimpleTestCase):
     def test_form_fields_share_the_admin_form_control_styles(self):
         css = render_to_string("shell/shell.css")
         for selector in (
-            ":is(.admin-form, .form-fields) input",
-            ":is(.admin-form, .form-fields) select",
-            ":is(.admin-form, .form-fields) textarea",
-            ':is(.admin-form, .form-fields) [aria-invalid="true"]',
+            ".admin-form input",
+            ".form-fields input",
+            ".admin-form select",
+            ".form-fields select",
+            ".admin-form textarea",
+            ".form-fields textarea",
+            '.admin-form [aria-invalid="true"]',
+            '.form-fields [aria-invalid="true"]',
         ):
             with self.subTest(selector=selector):
                 self.assertIn(selector, css)
@@ -860,7 +864,7 @@ class SharedFormStyleTests(SimpleTestCase):
         self.assertIn("border-radius: var(--radius-card)", css)
         self.assertIn(".sign-in-actions .button { width: 100%; }", css)
         self.assertIn(
-            ':is(.admin-form, .form-fields) input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])',
+            '.form-fields input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])',
             css,
         )
 
