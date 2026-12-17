@@ -2967,8 +2967,10 @@ synthetic data and release `036d45c`. The installed files are in
    ```
 
    The marker's file kind names the object: `.jpg` for a deficiency photo or an incident photo,
-   `.pdf` for an incident document (issue #617). The routing action stays
-   `DEFICIENCY_PHOTO_ARCHIVE_DELETE` for both owners.
+   `.pdf` for an incident document (issue #617). The routing action follows the owner:
+   `DEFICIENCY_PHOTO_ARCHIVE_DELETE` for a deficiency photo, `PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE`
+   for an incident file (each with `_RETRY` for a recheck), and an incident file's snapshot also
+   names its owner kind, incident file id and file kind.
 
    The command deletes one deterministic archive object, verifies that it is absent, then records
    an append-only routing audit event and deletion receipt. A replay after deletion is safe; an

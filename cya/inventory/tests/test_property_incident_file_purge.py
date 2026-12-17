@@ -312,6 +312,48 @@ class IncidentFilePurgePipelineTests(IncidentFilePurgeCase):
             len(pending_records(self.spool_root, "restore-purges", self.org_id, limit=10)), 1
         )
 
+    def test_the_operator_archive_deletion_is_recorded_as_the_incident_files(self):
+        from io import StringIO
+
+        from cya.routing.management.commands.delete_deficiency_photo_archive_copy import Command
+        from cya.routing.models import RoutingAuditEvent, RoutingPhotoPurgeArchiveDeletion
+
+        self.purged_through_routing(1)
+        marker = RoutingPhotoPurge.objects.using(ROUTING_ALIAS).get()
+        module = "cya.routing.management.commands.delete_deficiency_photo_archive_copy"
+        for result in ("deleted", "already_absent"):
+            with mock.patch(f"{module}.delete_archive_object", return_value=result) as delete:
+                Command(stdout=StringIO()).handle(
+                    purge_id=str(marker.pk),
+                    operation_id=str(uuid4()),
+                    operator_label="Synthetic operator",
+                )
+            delete.assert_called_once_with(
+                marker.agency_id, marker.file_identifier, kind=marker.file_kind
+            )
+        receipt = RoutingPhotoPurgeArchiveDeletion.objects.using(ROUTING_ALIAS).get()
+        self.assertEqual(receipt.audit_event.action, "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE")
+        self.assertEqual(
+            {
+                key: receipt.audit_event.new_snapshot[key]
+                for key in ("owner_kind", "incident_file_id", "file_kind")
+            },
+            {
+                "owner_kind": OWNER,
+                "incident_file_id": str(marker.photo_id),
+                "file_kind": "PDF",
+            },
+        )
+        retry = RoutingAuditEvent.objects.using(ROUTING_ALIAS).get(
+            action="PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE_RETRY"
+        )
+        self.assertEqual(retry.new_snapshot["incident_file_id"], str(marker.photo_id))
+        self.assertFalse(
+            RoutingAuditEvent.objects.using(ROUTING_ALIAS)
+            .filter(action__startswith="DEFICIENCY_PHOTO_ARCHIVE_DELETE")
+            .exists()
+        )
+
     def test_a_photo_on_an_incident_is_exported_as_a_jpeg(self):
         self.purge(self.removed_file(kind="JPEG"))
         operation_id = str(PhotoPurgeOutbox.objects.get().operation_id)

@@ -548,6 +548,8 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
                     action__in=(
                         "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
                         "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
+                        "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE",
+                        "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE_RETRY",
                     ),
                     target_type="stored_file",
                     target_id=stored_file_id,

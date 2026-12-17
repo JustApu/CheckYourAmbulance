@@ -510,7 +510,7 @@ event and reject updates and deletes.
 | Table | Kind | Columns and keys |
 |---|---|---|
 | `routing_photo_purge` | Routing A | agency ref, file identifier, photo id (the owner's id), owner_kind (`DEFICIENCY_PHOTO` with file_kind `JPEG`, or `PROPERTY_INCIDENT_FILE` with `JPEG` or `PDF`; issue #617), file_kind, operation id, reason, recorded_at, routing audit event ref whose action matches the owner; unique agency/operation and agency/file identifier |
-| `routing_photo_purge_archive_deletion` | Routing A | purge ref unique, routing audit event ref, recorded_at |
+| `routing_photo_purge_archive_deletion` | Routing A | purge ref unique, routing audit event ref whose action matches the purge's owner (`DEFICIENCY_PHOTO_ARCHIVE_DELETE` or `PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE`; issue #617), recorded_at |
 
 The receipt reserves a client operation across **all** command kinds. A check,
 reading, deficiency creation or seal command also carries the same operation_id

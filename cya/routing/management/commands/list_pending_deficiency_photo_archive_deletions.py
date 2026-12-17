@@ -17,11 +17,13 @@ LATE_UPLOAD_ACTION = "DEFICIENCY_PHOTO_ARCHIVE_LATE_UPLOAD"
 DELETE_ACTIONS = (
     "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
     "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
+    "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE",
+    "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE_RETRY",
 )
 
 
 class Command(BaseCommand):
-    help = "List purged photo archive objects without an operator deletion receipt or recheck."
+    help = "List purged archive objects without an operator deletion receipt or recheck."
 
     def add_arguments(self, parser):
         parser.add_argument("--max-age-minutes", type=int, default=15)
