@@ -7,7 +7,7 @@ immutable and stock_hold_event records PLACED, RELEASED and DISPOSED. Disposing 
 the #594 disposition path, which already needs *adjust* and writes the DISPOSED events here.
 
 Quantities are base units. Scope is the agency, or one location and its descendants, like the
-grant paths in IAZ-1. ``holds_by_balance`` is the shared read used by stock, allocation and the
+grant paths in IAZ-1. ``held_quantities`` is the shared read used by stock, allocation and the
 ledger so all three agree on what is held; it is not a reservation and writes nothing.
 """
 
@@ -32,6 +32,7 @@ from cya.inventory.models import (
 )
 
 MAX_HOLD_GROUPS = 200
+MAX_HOLD_SCAN = 5000
 MAX_REASON = 1000
 
 
@@ -283,6 +284,8 @@ def _target(organization_id, target_kind, item_id, variant_id, lot, expiry, quan
         raise CommandRefused("VARIANT_REQUIRED")
     if item.kind != "INVENTORY":
         raise CommandRefused("ITEM_NOT_STOCKED")
+    if item.tracking_mode == "INDIVIDUAL":
+        raise CommandRefused("ITEM_IS_ASSET")
     if target_kind == "ITEM":
         if lot not in (None, "") or expiry not in (None, ""):
             raise CommandRefused("INVALID_HOLD_TARGET")
@@ -366,7 +369,11 @@ def _allocate_quantity(user, organization_id, *, item, variant, lot, expiry, loc
         rows = rows.filter(expiry=expiry)
     if location_ids is not None:
         rows = rows.filter(location_id__in=location_ids)
-    rows = list(rows.exclude(location__kind="IN_TRANSIT").select_related("location"))
+    rows = list(
+        rows.exclude(location__kind="IN_TRANSIT").select_related("location")[: MAX_HOLD_SCAN + 1]
+    )
+    if len(rows) > MAX_HOLD_SCAN:
+        raise CommandRefused("TOO_MANY_STOCK_GROUPS")
     if not rows:
         raise CommandRefused("INSUFFICIENT_STOCK")
     from cya.inventory import allocation

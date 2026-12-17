@@ -546,6 +546,7 @@ def prepare_posting(
     reason="",
     floor_at_zero=False,
     authored_costs=frozenset(),
+    hold_disposals=None,
 ):
     """Validate one posting and check its permissions for ``actor``; return its apply.
 
@@ -563,6 +564,9 @@ def prepare_posting(
     the ledger lines written, which leave out lines that removed nothing, and the quantity each
     requested line removed, in request order. When no line removes anything, no transaction is
     written and ``lines`` is empty.
+
+    ``hold_disposals`` is an optional list; for a DISPOSITION the hold quantities consumed are
+    appended to it for the caller's audit snapshot (MOV-12).
 
     ``authored_costs`` is for receiving only (MOV-1, CST-3, issue #667): the indexes of the
     receipt lines whose known cost was entered or last changed by a user with financial manage
@@ -665,6 +669,15 @@ def prepare_posting(
                 for line, movement in zip(created, movements, strict=True)
             ],
         )
+        if transaction_type == "DISPOSITION":
+            disposed = holds.consume_disposed(
+                receipt,
+                current,
+                created,
+                receipt.response_body.get("disposition_id") or transaction_id,
+            )
+            if hold_disposals is not None:
+                hold_disposals.extend(disposed)
         if floor_at_zero:
             return created, removed
         return created

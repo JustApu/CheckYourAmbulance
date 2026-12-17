@@ -1,0 +1,381 @@
+"""Stock holds, usability and disposal (SPEC 10.8 MOV-12, issue #595)."""
+
+import datetime
+import importlib
+from unittest import mock
+from uuid import uuid4
+
+from django.db import DatabaseError, connection, transaction
+from django.test import RequestFactory
+from django.utils import timezone
+
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.models import AuditEvent
+from cya.inventory import disposition_reasons, dispositions, holds, ledger, stock
+from cya.inventory.hold_views import hold_detail, hold_list, hold_new
+from cya.inventory.models import (
+    InventoryDispositionReason,
+    StockBalance,
+    StockHold,
+    StockHoldEvent,
+)
+from cya.inventory.tests.test_allocation import AllocationCase
+from cya.inventory.tests.test_ledger import LATER
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+
+class HoldCase(AllocationCase):
+    def place(self, **overrides):
+        values = {
+            "target_kind": "ITEM",
+            "scope": "AGENCY",
+            "item_id": self.item_id,
+            "reason": "Synthetic hold",
+        }
+        values.update(overrides)
+        return self.invoke(holds.place_hold, **values)
+
+    def hold(self, hold_id):
+        return StockHold.objects.get(pk=hold_id)
+
+    def balances(self, lot=None, expiry=None):
+        rows = StockBalance.objects.filter(organization=self.org, item_id=self.item_id)
+        if lot is not None:
+            rows = rows.filter(lot=lot)
+        if expiry is not None:
+            rows = rows.filter(expiry=datetime.date.fromisoformat(expiry))
+        return list(rows.order_by("location_id"))
+
+
+class HoldCommandTests(HoldCase):
+    def test_an_item_hold_covers_current_and_future_stock_until_release(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5), self.line(self.cabinet, 5)])
+        placed = self.place(scope="AGENCY", reason="Synthetic recall").body
+        hold_id = placed["hold_ids"][0]
+        self.assertEqual(placed["target_kind"], "ITEM")
+        self.assertEqual(self.hold(hold_id).target_kind, "ITEM")
+        groups, _more = stock.stock_groups(self.admin, item_id=self.item_id)
+        self.assertTrue(groups)
+        self.assertTrue(all(stock.HELD in group.reasons for group in groups))
+        self.assertEqual(stock.usable_quantity(self.org, item_id=self.item_id), 0)
+        self.assertEqual(self.suggest(1).lines, ())
+        self.assertEqual(
+            AuditEvent.objects.get(command__command_type="STOCK_HOLD_PLACE").target_type,
+            "STOCK_HOLD",
+        )
+
+        self.post("RECEIPT", [self.line(self.shelf, 3, lot="L2")])
+        self.assertEqual(stock.usable_quantity(self.org, item_id=self.item_id), 0)
+        self.invoke(holds.release_hold, hold_id=hold_id)
+        self.assertEqual(stock.usable_quantity(self.org, item_id=self.item_id), 13)
+        self.assertTrue(
+            StockHoldEvent.objects.filter(hold_id=hold_id, event_type="RELEASED").exists()
+        )
+        self.assertEqual(
+            stock.unusable_reasons(
+                expiry=None, location_kind="ORDINARY", today=self.today(), held=False
+            ),
+            (),
+        )
+
+    def test_a_lot_hold_is_exact_and_location_scope_covers_only_its_subtree(self):
+        self.post(
+            "RECEIPT",
+            [
+                self.line(self.shelf, 4, lot="A"),
+                self.line(self.shelf, 4, lot="B"),
+                self.line(self.cabinet, 4, lot="A"),
+            ],
+        )
+        self.place(
+            target_kind="LOT",
+            scope="LOCATION",
+            location_id=self.shelf,
+            lot="A",
+        )
+        shelf_a = self.group(lot="A")
+        shelf_b = self.group(lot="B")
+        cabinet_a = self.group(location_id=self.cabinet, lot="A")
+        held = holds.held_quantities([shelf_a, shelf_b, cabinet_a])
+        self.assertEqual(held[str(shelf_a.pk)], 4)
+        self.assertEqual(held[str(shelf_b.pk)], 0)
+        self.assertEqual(held[str(cabinet_a.pk)], 0)
+
+    def test_a_quantity_hold_allocates_fefo_and_releases_by_group(self):
+        self.post(
+            "RECEIPT",
+            [
+                self.line(self.shelf, 5, lot="A", expiry="2030-01-31"),
+                self.line(self.shelf, 5, lot="B", expiry="2031-01-31"),
+            ],
+        )
+        placed = self.place(
+            target_kind="QUANTITY",
+            scope="LOCATION",
+            location_id=self.shelf,
+            quantity=7,
+        ).body
+        rows = list(StockHold.objects.filter(batch_id=placed["hold_batch_id"]).order_by("lot"))
+        self.assertEqual([(row.lot, row.quantity) for row in rows], [("A", 5), ("B", 2)])
+        groups = {row.lot: row for row in self.balances()}
+        held = holds.held_quantities(groups.values())
+        self.assertEqual(held[str(groups["A"].pk)], 5)
+        self.assertEqual(held[str(groups["B"].pk)], 2)
+        available = holds.available_quantities(groups.values())
+        self.assertEqual(available[str(groups["A"].pk)], 0)
+        self.assertEqual(available[str(groups["B"].pk)], 3)
+        suggestion = self.suggest(10)
+        self.assertEqual([(line.lot, line.quantity) for line in suggestion.lines], [("B", 3)])
+        self.assertEqual(suggestion.shortfall, 7)
+
+        self.invoke(holds.release_hold, hold_id=str(rows[1].pk))
+        available = holds.available_quantities(groups.values())
+        self.assertEqual(available[str(groups["A"].pk)], 0)
+        self.assertEqual(available[str(groups["B"].pk)], 5)
+
+    def test_quantity_holds_never_overlap_and_need_view_stock(self):
+        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        self.place(target_kind="QUANTITY", scope="LOCATION", location_id=self.shelf, quantity=6)
+        with self.assertRaises(CommandRefused) as raised:
+            self.place(
+                target_kind="QUANTITY",
+                scope="LOCATION",
+                location_id=self.shelf,
+                quantity=6,
+            )
+        self.assertEqual(raised.exception.reason_code, "INSUFFICIENT_STOCK")
+
+        self.allow("adjust", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                holds.place_hold,
+                actor=self.supervisor,
+                target_kind="QUANTITY",
+                scope="LOCATION",
+                location_id=self.shelf,
+                item_id=self.item_id,
+                quantity=1,
+                reason="Synthetic hold",
+            )
+        self.allow("view_stock", self.shelf)
+        placed = self.invoke(
+            holds.place_hold,
+            actor=self.supervisor,
+            target_kind="QUANTITY",
+            scope="LOCATION",
+            location_id=self.shelf,
+            item_id=self.item_id,
+            quantity=1,
+            reason="Synthetic hold",
+        )
+        self.assertEqual(len(placed.body["hold_ids"]), 1)
+
+    def test_agency_scope_needs_root_adjust(self):
+        self.allow("adjust", self.shelf)
+        self.allow("view_stock", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                holds.place_hold,
+                actor=self.supervisor,
+                target_kind="ITEM",
+                scope="AGENCY",
+                item_id=self.item_id,
+                reason="Synthetic hold",
+            )
+        placed = self.invoke(
+            holds.place_hold,
+            actor=self.supervisor,
+            target_kind="ITEM",
+            scope="LOCATION",
+            location_id=self.shelf,
+            item_id=self.item_id,
+            reason="Synthetic hold",
+        )
+        self.assertEqual(placed.body["scope"], "LOCATION")
+
+    def test_invalid_hold_targets_and_quantities_are_refused(self):
+        cases = (
+            ({"reason": ""}, "HOLD_REASON_REQUIRED"),
+            ({"target_kind": "UNKNOWN"}, "INVALID_HOLD_TARGET"),
+            ({"item_id": str(uuid4())}, "CATALOG_ITEM_NOT_FOUND"),
+            ({"target_kind": "QUANTITY", "quantity": None}, "INVALID_QUANTITY"),
+            ({"target_kind": "QUANTITY", "quantity": 1000}, "INSUFFICIENT_STOCK"),
+        )
+        for overrides, reason in cases:
+            with self.subTest(reason=reason):
+                values = {
+                    "target_kind": "ITEM",
+                    "scope": "AGENCY",
+                    "item_id": self.item_id,
+                    "reason": "Synthetic hold",
+                }
+                values.update(overrides)
+                with self.assertRaises(CommandRefused) as raised:
+                    self.invoke(holds.place_hold, **values)
+                self.assertEqual(raised.exception.reason_code, reason)
+
+        item = self.create_item(tracking_mode="INDIVIDUAL")
+        with self.assertRaises(CommandRefused) as raised:
+            self.invoke(
+                holds.place_hold,
+                target_kind="ITEM",
+                scope="AGENCY",
+                item_id=item,
+                reason="Synthetic hold",
+            )
+        self.assertEqual(raised.exception.reason_code, "ITEM_IS_ASSET")
+
+    def test_the_ledger_rechecks_holds_for_withdrawal_and_transfer(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        self.place(scope="LOCATION", location_id=self.shelf)
+        line = {
+            "item_id": self.item_id,
+            "location_id": self.shelf,
+            "quantity": 1,
+            "lot": "L1",
+            "expiry": LATER,
+        }
+        with self.assertRaises(CommandRefused) as raised:
+            self.invoke(
+                ledger.post_transaction,
+                transaction_type="WITHDRAWAL",
+                lines=[line],
+                destination="OTHER",
+                destination_text="Synthetic recall check",
+            )
+        self.assertEqual(raised.exception.reason_code, "STOCK_HELD")
+        with self.assertRaises(CommandRefused) as raised:
+            self.invoke(
+                ledger.post_transaction,
+                transaction_type="TRANSFER",
+                lines=[{**line, "destination_location_id": self.cabinet}],
+            )
+        self.assertEqual(raised.exception.reason_code, "STOCK_HELD")
+
+    def test_a_direct_disposition_consumes_quantity_holds(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        placed = self.place(
+            target_kind="QUANTITY",
+            scope="LOCATION",
+            location_id=self.shelf,
+            quantity=3,
+        ).body
+        hold_id = placed["hold_ids"][0]
+        self.invoke(
+            ledger.post_transaction,
+            transaction_type="DISPOSITION",
+            lines=[
+                {
+                    "item_id": self.item_id,
+                    "location_id": self.shelf,
+                    "quantity": 2,
+                    "lot": "L1",
+                    "expiry": LATER,
+                }
+            ],
+            reason="Synthetic disposal",
+        )
+        event = StockHoldEvent.objects.get(hold_id=hold_id, event_type="DISPOSED")
+        self.assertEqual(event.quantity, 2)
+        self.assertEqual(holds.hold_states([self.hold(hold_id)])[0].outstanding, 1)
+
+    def test_a_disposition_of_an_item_hold_keeps_the_hold_for_future_stock(self):
+        disposition_reasons.ensure_default_disposition_reasons(self.org.pk)
+        reason = InventoryDispositionReason.objects.get(organization=self.org, seed_key="DAMAGED")
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        placed = self.place(scope="LOCATION", location_id=self.shelf).body
+        hold_id = placed["hold_ids"][0]
+        group = self.group()
+        draft = self.invoke(
+            dispositions.create_disposition,
+            header={"reason_id": str(reason.pk), "supplier_id": None, "notes": ""},
+            lines=[
+                {
+                    "item_id": self.item_id,
+                    "location_id": self.shelf,
+                    "quantity": 5,
+                    "picks": [{"balance_id": str(group.pk), "quantity": 5}],
+                }
+            ],
+        ).body["disposition_id"]
+        self.invoke(
+            dispositions.post_disposition,
+            disposition_id=draft,
+            revision=1,
+        )
+        self.assertEqual(self.balance(self.shelf), 0)
+        self.assertTrue(holds.hold_states([self.hold(hold_id)])[0].active)
+        self.assertFalse(
+            StockHoldEvent.objects.filter(hold_id=hold_id, event_type="RELEASED").exists()
+        )
+
+    def test_raw_hold_writes_and_updates_are_refused(self):
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a hold is placed by its command"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "INSERT INTO stock_hold "
+                "(id, organization_id, batch_id, scope, location_id, target_kind, item_id, "
+                "variant_id, lot, expiry, quantity, balance_id, reason, command_id, "
+                "actor_user_id, actor_roles_at_time, actor_custom_roles_at_time, recorded_at) "
+                "VALUES (%s, %s, %s, 'AGENCY', NULL, 'ITEM', %s, NULL, '', NULL, NULL, NULL, "
+                "'Synthetic raw', %s, %s, '[]', '[]', %s)",
+                [
+                    str(uuid4()),
+                    str(self.org.pk),
+                    str(uuid4()),
+                    str(self.item_id),
+                    str(uuid4()),
+                    str(self.admin.pk),
+                    timezone.now(),
+                ],
+            )
+        placed = self.place(scope="AGENCY").body
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "append-only table"),
+        ):
+            StockHold.objects.filter(pk=placed["hold_ids"][0]).update(reason="changed")
+
+    def test_reverse_guard_refuses_while_hold_history_exists(self):
+        rules = importlib.import_module("cya.inventory.migrations.0043_stock_hold_rules")
+        from django.apps import apps as live_apps
+
+        editor = mock.Mock(connection=connection)
+        rules.refuse_reverse_with_hold_rows(live_apps, editor)
+        self.place(scope="AGENCY")
+        with self.assertRaises(RuntimeError):
+            rules.refuse_reverse_with_hold_rows(live_apps, editor)
+
+
+class HoldPageTests(HoldCase):
+    def call(self, view, user, method="get", data=None, **kwargs):
+        factory = RequestFactory()
+        if method == "post":
+            request = factory.post("/inventory/holds/", data or {})
+        else:
+            request = factory.get("/inventory/holds/", data or {})
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return view(request, **kwargs)
+
+    def test_hold_pages_require_access_and_show_history(self):
+        self.post("RECEIPT", [self.line(self.shelf, 3)])
+        placed = self.place(scope="LOCATION", location_id=self.shelf).body
+        hold_id = placed["hold_ids"][0]
+        self.assertEqual(self.call(hold_list, self.supervisor).status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="VIEW_INVENTORY_HOLDS",
+                outcome="DENIED",
+                actor_user=self.supervisor,
+            ).exists()
+        )
+        response = self.call(hold_list, self.admin)
+        self.assertContains(response, "Stock holds")
+        response = self.call(hold_detail, self.admin, hold_id=hold_id)
+        self.assertContains(response, "Synthetic hold")
+        self.assertContains(response, "placed")
+        self.assertEqual(self.call(hold_new, self.admin).status_code, 200)

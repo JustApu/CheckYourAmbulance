@@ -1,0 +1,136 @@
+"""Recall traceability from the posted ledger (SPEC 10.8 MOV-12, issue #595)."""
+
+from django.test import RequestFactory
+
+from cya.core.models import AuditEvent
+from cya.inventory import recall
+from cya.inventory.recall_views import recall_trace
+from cya.inventory.tests.test_allocation import AllocationCase
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+
+class RecallTests(AllocationCase):
+    def test_issue_transfer_and_disposal_are_traced_from_the_ledger(self):
+        self.post(
+            "RECEIPT",
+            [
+                self.line(self.shelf, 10, lot="RCL"),
+                self.line(self.cabinet, 2, lot="RCL"),
+            ],
+        )
+        self.post(
+            "WITHDRAWAL",
+            [self.line(self.shelf, 2, lot="RCL")],
+            destination="AMBULANCE",
+            destination_text="Unit 1",
+        )
+        self.post(
+            "TRANSFER",
+            [
+                {
+                    **self.line(self.shelf, 3, lot="RCL"),
+                    "destination_location_id": self.cabinet,
+                }
+            ],
+        )
+        self.post(
+            "DISPOSITION",
+            [self.line(self.shelf, 1, lot="RCL")],
+            reason="Expired stock",
+        )
+        events, more = recall.trace(self.admin, item_id=self.item_id, lot="RCL")
+        self.assertFalse(more)
+        self.assertEqual(
+            {event["kind"] for event in events},
+            {"ISSUE", "TRANSFER", "DISPOSITION"},
+        )
+        by_kind = {event["kind"]: event for event in events}
+        issue, transfer, disposal = (
+            by_kind["ISSUE"],
+            by_kind["TRANSFER"],
+            by_kind["DISPOSITION"],
+        )
+        self.assertEqual((issue["quantity"], issue["destination_name"]), (2, "Ambulance: Unit 1"))
+        self.assertEqual(issue["source_name"], "Synthetic supply shelf")
+        self.assertEqual(transfer["quantity"], 3)
+        self.assertEqual(transfer["source_name"], "Synthetic supply shelf")
+        self.assertEqual(transfer["destination_name"], "Synthetic cabinet")
+        self.assertEqual(disposal["quantity"], 1)
+        self.assertEqual(disposal["reason"], "Expired stock")
+        self.assertEqual(disposal["destination_name"], "Synthetic supply shelf")
+
+    def test_transfer_needs_both_endpoints_and_lot_and_case_are_exact(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5, lot="RCL")])
+        self.post(
+            "TRANSFER",
+            [
+                {
+                    **self.line(self.shelf, 2, lot="RCL"),
+                    "destination_location_id": self.cabinet,
+                }
+            ],
+        )
+        self.allow("view_stock", self.shelf)
+        events, _more = recall.trace(self.supervisor, item_id=self.item_id, lot="RCL")
+        self.assertEqual(events, [])
+        self.allow("view_stock", self.cabinet)
+        events, _more = recall.trace(self.supervisor, item_id=self.item_id, lot="RCL")
+        self.assertEqual([event["kind"] for event in events], ["TRANSFER"])
+        self.assertEqual(
+            [
+                event["quantity"]
+                for event in recall.trace(self.admin, item_id=self.item_id, lot="rcl")[0]
+            ],
+            [],
+        )
+        self.assertEqual(
+            [
+                event["quantity"]
+                for event in recall.trace(self.admin, item_id=self.item_id, lot="RCL")[0]
+            ],
+            [2],
+        )
+
+    def test_historical_destination_text_is_used(self):
+        self.post("RECEIPT", [self.line(self.shelf, 4, lot="RCL")])
+        self.post(
+            "WITHDRAWAL",
+            [self.line(self.shelf, 1, lot="RCL")],
+            destination="CUSTOM",
+            destination_text="Synthetic old destination",
+        )
+        events, _more = recall.trace(self.admin, item_id=self.item_id, lot="RCL")
+        self.assertEqual(
+            events[0]["destination_name"], "Custom destination: Synthetic old destination"
+        )
+
+
+class RecallPageTests(AllocationCase):
+    def call(self, user, data=None):
+        request = RequestFactory().get("/inventory/recall/", data or {})
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return recall_trace(request)
+
+    def test_recall_page_requires_view_stock_and_disclaims_current_vehicle_contents(self):
+        self.assertEqual(self.call(self.supervisor).status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="VIEW_INVENTORY_RECALL",
+                outcome="DENIED",
+                actor_user=self.supervisor,
+            ).exists()
+        )
+        response = self.call(self.admin)
+        self.assertContains(response, "Recall trace")
+        self.assertContains(response, "does not show or estimate current vehicle contents")
+        self.post("RECEIPT", [self.line(self.shelf, 3, lot="RCL")])
+        self.post(
+            "WITHDRAWAL",
+            [self.line(self.shelf, 1, lot="RCL")],
+            destination="AMBULANCE",
+            destination_text="Unit 2",
+        )
+        response = self.call(self.admin, {"item_id": self.item_id, "lot": "RCL"})
+        self.assertContains(response, "Unit 2")
+        self.assertContains(response, "Historical movements")

@@ -89,7 +89,7 @@ IF NOT EXISTS (
  SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
   AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
   AND r.recorded_at=NEW.recorded_at
-  AND r.command_type IN ('STOCK_HOLD_PLACE','STOCK_HOLD_RELEASE','INVENTORY_DISPOSITION_POST'))
+  AND r.command_type IN ('STOCK_HOLD_PLACE','STOCK_HOLD_RELEASE','INVENTORY_DISPOSITION_POST','LEDGER_POST'))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a hold event needs its command'; END IF;
 IF NOT EXISTS (
  SELECT 1 FROM stock_hold h WHERE h.id=NEW.hold_id AND h.organization_id=NEW.organization_id)

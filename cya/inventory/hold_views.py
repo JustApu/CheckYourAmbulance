@@ -80,7 +80,7 @@ def _scope_visible(access, hold):
             "view_stock", str(hold.balance.location_id)
         )
     if hold.scope == "AGENCY":
-        return access.anywhere("view_stock")
+        return any(access.may("view_stock", pk) for pk in access.parents)
     if hold.location_id is None:
         return False
     return any(
