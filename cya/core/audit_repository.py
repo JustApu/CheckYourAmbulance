@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from cya.accounts.models import Organization, User
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.inventory.registry import AUDIT_TARGET_MODELS as INVENTORY_AUDIT_TARGETS
 from tools.command_identity import canonical_uuid, receipt_identity, worker_operation_id
 
 CANONICAL_ROLES = frozenset(
@@ -212,74 +213,12 @@ def append_audit(
             "ORGANIZATION": Organization,
             "COMMAND_RECEIPT": CommandReceipt,
         }
-        if target_type == "STORAGE_LOCATION":
-            from cya.inventory.models import StorageLocation
+        if target_type in INVENTORY_AUDIT_TARGETS:
+            # The inventory module registers its target types (issue #692); its models are
+            # imported only for their own target types, as below.
+            from cya.inventory import models as inventory_models
 
-            targets["STORAGE_LOCATION"] = StorageLocation
-        if target_type == "CATALOG_ITEM":
-            from cya.inventory.models import CatalogItem
-
-            targets["CATALOG_ITEM"] = CatalogItem
-        if target_type == "SUPPLIER":
-            from cya.inventory.models import Supplier
-
-            targets["SUPPLIER"] = Supplier
-        if target_type == "RECIPIENT":
-            from cya.inventory.models import Recipient
-
-            targets["RECIPIENT"] = Recipient
-        if target_type == "LEDGER_TRANSACTION":
-            from cya.inventory.models import LedgerTransaction
-
-            targets["LEDGER_TRANSACTION"] = LedgerTransaction
-        if target_type == "INVENTORY_RECEIPT":
-            from cya.inventory.models import InventoryReceipt
-
-            targets["INVENTORY_RECEIPT"] = InventoryReceipt
-        if target_type == "RECEIPT_TYPE":
-            from cya.inventory.models import ReceiptType
-
-            targets["RECEIPT_TYPE"] = ReceiptType
-        if target_type == "INVENTORY_DISCREPANCY":
-            from cya.inventory.models import InventoryDiscrepancy
-
-            targets["INVENTORY_DISCREPANCY"] = InventoryDiscrepancy
-        if target_type == "SCAN_LABEL":
-            from cya.inventory.models import ScanLabel
-
-            targets["SCAN_LABEL"] = ScanLabel
-        if target_type == "PROPERTY_ASSET":
-            from cya.inventory.models import PropertyAsset
-
-            targets["PROPERTY_ASSET"] = PropertyAsset
-        if target_type == "INVENTORY_WITHDRAWAL":
-            from cya.inventory.models import InventoryWithdrawal
-
-            targets["INVENTORY_WITHDRAWAL"] = InventoryWithdrawal
-        if target_type == "INVENTORY_DESTINATION":
-            from cya.inventory.models import InventoryDestination
-
-            targets["INVENTORY_DESTINATION"] = InventoryDestination
-        if target_type == "INVENTORY_TRANSFER":
-            from cya.inventory.models import InventoryTransfer
-
-            targets["INVENTORY_TRANSFER"] = InventoryTransfer
-        if target_type == "INVENTORY_COUNT":
-            from cya.inventory.models import InventoryCount
-
-            targets["INVENTORY_COUNT"] = InventoryCount
-        if target_type == "INVENTORY_RETURN":
-            from cya.inventory.models import InventoryReturn
-
-            targets["INVENTORY_RETURN"] = InventoryReturn
-        if target_type == "PROPERTY_ASSIGNMENT":
-            from cya.inventory.models import PropertyAssignment
-
-            targets["PROPERTY_ASSIGNMENT"] = PropertyAssignment
-        if target_type == "PROPERTY_RETURN_POLICY":
-            from cya.inventory.models import PropertyReturnPolicy
-
-            targets["PROPERTY_RETURN_POLICY"] = PropertyReturnPolicy
+            targets[target_type] = getattr(inventory_models, INVENTORY_AUDIT_TARGETS[target_type])
         if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
             # Import these models only for their target types so core's audit writer stays
             # independent of the deficiencies app for all existing audit events.

@@ -20,6 +20,7 @@ from cya.inventory import catalog, ledger, recipients
 from cya.inventory import property as assets
 from cya.inventory.commands import create_location, retire_location
 from cya.inventory.grants import set_inventory_grant
+from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import (
     CatalogItem,
     PropertyAsset,
@@ -29,7 +30,6 @@ from cya.inventory.models import (
 from cya.inventory.property_views import property_detail, property_list
 from cya.inventory.tests.test_catalog import GLOVES, CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
-from cya.shell.views import inventory as inventory_home
 from cya.testing.pages import page_text
 from cya.testing.property import record_asset
 

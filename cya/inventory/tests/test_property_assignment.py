@@ -20,6 +20,7 @@ from cya.inventory import assignment as assignments
 from cya.inventory import catalog, recipients
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import assignment_detail, my_property, return_policies
+from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import (
     PropertyAsset,
     PropertyAssetEvent,
@@ -31,7 +32,6 @@ from cya.inventory.property_views import property_detail
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_property import ASSET, MONITOR, PropertyCase
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
-from cya.shell.views import inventory as inventory_home
 from cya.testing.assignments import record_assignment
 
 
@@ -653,7 +653,7 @@ class AssignmentDatabaseTests(AssignmentCase):
         self.assertIsNotNone(receipt)
 
     def test_the_rules_migration_refuses_to_reverse_while_assignments_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0040_property_assignment_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0043_property_assignment_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

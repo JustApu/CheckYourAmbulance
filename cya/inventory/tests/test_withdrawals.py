@@ -2,12 +2,14 @@
 
 import importlib
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
+from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -36,8 +38,15 @@ from cya.inventory.withdrawal_views import (
     withdrawal_new,
 )
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.documents import create_command_in_flight
 
 TRAINING = {"destination": "TRAINING"}
+# A draft header written directly, as only its running create command may (issue #684).
+INSERT_WITHDRAWAL = (
+    "INSERT INTO inventory_withdrawal (id, organization_id, status, destination,"
+    " destination_text, notes, revision, created_by_id, created_at)"
+    " VALUES (%s, %s, 'DRAFT', %s, %s, '', 1, %s, %s)"
+)
 
 
 class WithdrawalCase(AllocationCase):
@@ -512,26 +521,103 @@ class WithdrawalDatabaseTests(WithdrawalCase):
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(sql, params)
 
-    def test_a_named_destination_carries_no_free_text(self):
-        # Codex finding on a563cb73: an empty draft header may be inserted directly (as the
-        # view-as seed does), so the database itself must refuse text on a destination whose
-        # kind uses none; posting would otherwise carry it into the ledger.
-        draft = self.wdraft([self.wline(1)])
-        header = InventoryWithdrawal.objects.get(pk=draft)
-        for destination in ("TRAINING", "STATION", "EVENT", "DONATION"):
-            with self.subTest(destination):
-                self.assertRefused(
-                    "INSERT INTO inventory_withdrawal (id, organization_id, status, destination,"
-                    " destination_text, notes, revision, created_by_id, created_at)"
-                    " VALUES (%s, %s, 'DRAFT', %s, 'Synthetic unsupported text', '', 1, %s, %s)",
-                    [new_id(), self.org.pk, destination, header.created_by_id, header.created_at],
-                )
-        # The same header without text is accepted.
-        InventoryWithdrawal.objects.create(
+    def in_flight_create(self, user=None):
+        """A new withdrawal id and the receipt of a running create command by ``user`` (the
+        administrator by default) naming it, as run_command appends it before the command writes
+        the header; the caller must be in a transaction."""
+        withdrawal_id = new_id()
+        receipt = create_command_in_flight(
             organization=self.org,
-            destination="TRAINING",
-            created_by_id=header.created_by_id,
-            created_at=header.created_at,
+            user=user or self.admin,
+            command_type="INVENTORY_WITHDRAWAL_CREATE",
+            response_body={"withdrawal_id": withdrawal_id},
+        )
+        return withdrawal_id, receipt
+
+    def test_a_named_destination_carries_no_free_text(self):
+        # Codex finding on a563cb73: a raw header insert under its create command's receipt
+        # must still be refused text on a destination whose kind uses none; posting would
+        # otherwise carry it into the ledger.
+        for destination in ("TRAINING", "STATION", "EVENT", "DONATION"):
+            with (
+                self.subTest(destination),
+                self.assertRaisesMessage(DatabaseError, "inv_withdrawal_dest_detail"),
+                transaction.atomic(),
+            ):
+                withdrawal_id, receipt = self.in_flight_create()
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        INSERT_WITHDRAWAL,
+                        [
+                            withdrawal_id,
+                            self.org.pk,
+                            destination,
+                            "Synthetic unsupported text",
+                            self.admin.pk,
+                            receipt.recorded_at,
+                        ],
+                    )
+        # The same header without text is accepted.
+        with transaction.atomic():
+            withdrawal_id, receipt = self.in_flight_create()
+            InventoryWithdrawal.objects.create(
+                id=withdrawal_id,
+                organization=self.org,
+                destination="TRAINING",
+                created_by=self.admin,
+                created_at=receipt.recorded_at,
+            )
+
+    def test_a_withdrawal_is_inserted_only_by_its_create_command_its_creator_and_time(self):
+        # Issue #684: the header's creator and creation time are its create command's actor and
+        # recorded_at, and the update trigger keeps them.
+        refused = "a new withdrawal needs its create command"
+
+        def insert(withdrawal_id, created_by, created_at):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    INSERT_WITHDRAWAL,
+                    [withdrawal_id, self.org.pk, "TRAINING", "", created_by.pk, created_at],
+                )
+
+        # No command: neither the ORM nor raw SQL inserts a withdrawal.
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            InventoryWithdrawal.objects.create(
+                organization=self.org,
+                destination="TRAINING",
+                created_by=self.admin,
+                created_at=timezone.now(),
+            )
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            insert(new_id(), self.admin, timezone.now())
+        # Under a running create command, another creator of the same agency, another time,
+        # another id or another command's receipt is refused.
+        for label, change in (
+            ("another creator", lambda w, r: (w, self.crew, r.recorded_at)),
+            ("another time", lambda w, r: (w, self.admin, r.recorded_at + timedelta(seconds=1))),
+            ("another id", lambda w, r: (new_id(), self.admin, r.recorded_at)),
+        ):
+            with (
+                self.subTest(label),
+                self.assertRaisesMessage(DatabaseError, refused),
+                transaction.atomic(),
+            ):
+                withdrawal_id, receipt = self.in_flight_create()
+                insert(*change(withdrawal_id, receipt))
+        # The command's own id, actor and time are accepted.
+        with transaction.atomic():
+            withdrawal_id, receipt = self.in_flight_create(self.crew)
+            insert(withdrawal_id, self.crew, receipt.recorded_at)
+        row = InventoryWithdrawal.objects.get(pk=withdrawal_id)
+        self.assertEqual((row.created_by_id, row.created_at), (self.crew.pk, receipt.recorded_at))
+        # The create command still writes its header.
+        draft = self.wdraft([self.wline(1)])
+        row = InventoryWithdrawal.objects.get(pk=draft)
+        command = CommandReceipt.objects.get(
+            command_type="INVENTORY_WITHDRAWAL_CREATE", response_body__withdrawal_id=draft
+        )
+        self.assertEqual(
+            (row.created_by_id, row.created_at), (command.actor_user_id, command.recorded_at)
         )
 
     def test_the_database_keeps_posted_withdrawals_lines_picks_and_history_unchanged(self):

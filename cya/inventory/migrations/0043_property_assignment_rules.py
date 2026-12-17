@@ -3,12 +3,11 @@ history and default return policies; the asset history learns the assignment com
 PROPERTY_ASSIGNMENT and PROPERTY_RETURN_POLICY audit targets (SPEC 10.13 PROP-2, PROP-5, PROP-6,
 AUD-1, issue #613 part A; MariaDB 11.8).
 
-Renumbering note (#613): this migration and 0039_property_assignments (formerly 0038 and 0037)
-follow 0038_transfer_rules on main at bfb211b4. If they are renumbered again, the audit rewrite
-below must start from the latest audit-target writer then (today 0038_transfer_rules), with
-KEPT_TARGETS extended to match, and the asset-event and asset-row triggers from their latest writer
-(today 0025_property_rules: no later migration redefines ``cya_property_asset_evt_bi`` or
-``cya_property_asset_bu``).
+Renumbering note (#613): this migration and 0042_property_assignments (formerly 0040 and 0039)
+follow main's 0041_document_creator_rules. The audit rewrite below starts from the latest
+audit-target writer, 0040_disposition_rules (#594), with KEPT_TARGETS extended to match. The
+asset-event and asset-row triggers start from their latest writer, 0025_property_rules. If these
+are renumbered again, re-check both.
 """
 
 import importlib
@@ -21,7 +20,7 @@ _property = importlib.import_module("cya.inventory.migrations.0025_property_rule
 # The shared helpers: command-bound writes, append-only triggers and event checks (#590).
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
 # The latest migration that extends the audit target (INVENTORY_TRANSFER, #591).
-_audit = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
+_audit = importlib.import_module("cya.inventory.migrations.0040_disposition_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
@@ -52,15 +51,15 @@ def _rewrite(sql, replacements, what):
 
 # Audit targets ----------------------------------------------------------------------------------
 
-KEPT_TARGETS = (*_audit.KEPT_TARGETS, "INVENTORY_TRANSFER")
+KEPT_TARGETS = (*_audit.KEPT_TARGETS, "INVENTORY_DISPOSITION", "INVENTORY_DISPOSITION_REASON")
 NEW_TARGETS = ("PROPERTY_ASSIGNMENT", "PROPERTY_RETURN_POLICY")
 
 AUDIT_TARGET_CHECK = _rewrite(
     _audit.AUDIT_TARGET_CHECK,
     [
         (
-            "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER')",
-            "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER',"
+            "'INVENTORY_TRANSFER','INVENTORY_DISPOSITION','INVENTORY_DISPOSITION_REASON')",
+            "'INVENTORY_TRANSFER','INVENTORY_DISPOSITION','INVENTORY_DISPOSITION_REASON',"
             "'PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY')",
         )
     ],
@@ -70,10 +69,10 @@ CREATE_AUDIT_TARGET_GUARD = _rewrite(
     _audit.CREATE_AUDIT_TARGET_GUARD,
     [
         (
-            " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
-            "t.organization_id=NEW.organization_id)) THEN",
-            " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
-            "t.organization_id=NEW.organization_id))\n"
+            " SELECT 1 FROM inventory_disposition_reason r WHERE r.id=NEW.target_id AND "
+            "r.organization_id=NEW.organization_id)) THEN",
+            " SELECT 1 FROM inventory_disposition_reason r WHERE r.id=NEW.target_id AND "
+            "r.organization_id=NEW.organization_id))\n"
             " OR (NEW.target_type = 'PROPERTY_ASSIGNMENT' AND NOT EXISTS (\n"
             " SELECT 1 FROM property_assignment y WHERE y.id=NEW.target_id AND "
             "y.organization_id=NEW.organization_id))\n"
@@ -509,8 +508,8 @@ def refuse_reverse_with_assignment_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#613): formerly 0038, after 0039_property_assignments (see the docstring).
-    dependencies = [("cya_inventory", "0039_property_assignments")]
+    # Renumbering note (#613): formerly 0040, after 0042_property_assignments (see the docstring).
+    dependencies = [("cya_inventory", "0042_property_assignments")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=ASSET_EVENT_SQL, reverse_sql=ASSET_EVENT_REVERSE_SQL),

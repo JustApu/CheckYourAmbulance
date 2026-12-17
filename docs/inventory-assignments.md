@@ -6,7 +6,7 @@ Code:
 - `cya/inventory/assignment.py`: commands, policy resolution and reads;
 - `cya/inventory/assignment_views.py`: the assignment, My property, recipient property and return policy pages; assigning an asset is on the asset page, and a quantity on the property page (`property_views.py`);
 - `cya/inventory/costs.py`: the layers a quantity assignment holds (`assignment_walk`, `assignment_layers`, `assignment_value`);
-- migrations `0039_property_assignments`, `0040_property_assignment_rules`, `0041_property_quantity_assignments` and `0042_property_quantity_rules` (after main's `0038_transfer_rules`, #591).
+- migrations `0042_property_assignments`, `0043_property_assignment_rules`, `0044_property_quantity_assignments` and `0045_property_quantity_rules` (after main's `0041_document_creator_rules`, #684; the audit-target and ledger rewrites start from `0040_disposition_rules`, #594).
 
 ## Assignments (PROP-5)
 

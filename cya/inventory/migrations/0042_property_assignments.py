@@ -2,9 +2,9 @@
 """Property assignments, their history and default return policies (SPEC 10.13 PROP-5, PROP-6,
 issue #613 part A); an asset event may now share its command with one other kind of asset event.
 
-Renumbering note (#613): renumbered from 0037 (with 0038_property_assignment_rules now
-0040_property_assignment_rules) to follow 0038_transfer_rules (#591, PR #682) on main at bfb211b4;
-the rules migration rebuilds the audit target from that latest writer.
+Renumbering note (#613): renumbered from 0039 (part A's rules from 0040 to
+0043_property_assignment_rules) to follow main's 0041_document_creator_rules (#684, PR #685), after
+0039_dispositions and 0040_disposition_rules (#594). It was 0037 before #591.
 """
 
 import django.db.models.deletion
@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
         ("cya_accounts", "0002_database_rules"),
         ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0038_transfer_rules"),
+        ("cya_inventory", "0041_document_creator_rules"),
     ]
 
     operations = [
