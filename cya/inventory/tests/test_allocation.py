@@ -19,6 +19,7 @@ from cya.inventory.models import (
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_lots import LotCase
+from cya.testing.transfers import record_transit_location
 
 
 class AllocationCase(LotCase):
@@ -196,8 +197,8 @@ class SuggestionTests(AllocationCase):
             self.assertEqual(self.suggest(1).lines, ())
 
     def test_in_transit_locations_are_not_selectable(self):
-        transit = StorageLocation.objects.create(
-            organization=self.org, name="Synthetic transit", kind="IN_TRANSIT"
+        transit = record_transit_location(
+            organization=self.org, user=self.supervisor, name="Synthetic transit"
         )
         with self.assertRaises(CommandRefused) as raised:
             self.suggest(1, location_id=str(transit.pk))
@@ -553,8 +554,8 @@ class MovementTests(AllocationCase):
                     operation="DISPOSITION",
                 )
             self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_POSTABLE")
-        transit = StorageLocation.objects.create(
-            organization=self.org, name="Synthetic transit", kind="IN_TRANSIT"
+        transit = record_transit_location(
+            organization=self.org, user=self.supervisor, name="Synthetic transit"
         )
         with self.assertRaises(CommandRefused) as raised:
             self.validate(

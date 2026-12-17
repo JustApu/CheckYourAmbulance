@@ -32,6 +32,7 @@ from cya.inventory.tests.test_catalog import GLOVES, CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.testing.pages import page_text
 from cya.testing.property import record_asset
+from cya.testing.transfers import record_transit_location
 
 MONITOR = {
     **GLOVES,
@@ -203,8 +204,8 @@ class PropertyCommandTests(PropertyCase):
                     **overrides,
                 }
                 self.assertEqual(self.refusal(assets.create_asset, values=values, **kwargs), code)
-        in_transit = StorageLocation.objects.create(
-            organization=self.org, name="Synthetic transit", kind="IN_TRANSIT"
+        in_transit = record_transit_location(
+            organization=self.org, user=self.supervisor, name="Synthetic transit"
         )
         self.assertEqual(
             self.refusal(

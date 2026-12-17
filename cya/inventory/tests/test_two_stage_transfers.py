@@ -917,8 +917,10 @@ class TwoStageVisibilityTests(TwoStagePageCase):
         transit = self.transit(transfer_id)
         transit_name = transfers.transit_name(transfer_id)
         self.assertIsNone(StorageLocation.objects.get(pk=transit).parent_id)
-        self.allow("view_stock", None, role="CREW")
-        root_viewer = self.crew
+        # Every user holds CREW, so the root grant goes to a role no endpoint class holds.
+        root_viewer = self.make_user("root-viewer")
+        self.grant(root_viewer, "VEHICLE_OFFICER")
+        self.allow("view_stock", None, role="VEHICLE_OFFICER")
         self.assertEqual(self.agency_total(), 10)
 
         def at_transit(user):
@@ -952,7 +954,7 @@ class TwoStageVisibilityTests(TwoStagePageCase):
         self.assertEqual(self.balance(self.shelf), 6)
         # Allocation refuses the in-transit location even to someone who manages stock at the
         # root, and finds it absent to grants at either end.
-        self.allow("manage_stock", None, role="CREW")
+        self.allow("manage_stock", None, role="VEHICLE_OFFICER")
         with self.assertRaises(CommandRefused) as raised:
             allocation._location(root_viewer, transit, "manage_stock")
         self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_POSTABLE")
@@ -1107,10 +1109,11 @@ class TwoStagePageTests(TwoStagePageCase):
             "group-0-quantity": "1",
             "notes": "",
         }
-        # Too much, a stale form, and an unknown action change nothing.
+        # Too much, a stale form, and an unknown action change nothing. A refusal by the command
+        # is 409, as on the other stock pages; a malformed form is 400.
         too_much = post({**receipt, "group-0-quantity": "9"}, 2)
-        self.assertEqual(too_much.status_code, 400)
-        self.assertContains(too_much, 'value="9"', status_code=400)
+        self.assertEqual(too_much.status_code, 409)
+        self.assertContains(too_much, 'value="9"', status_code=409)
         self.assertEqual(post({**receipt, "group_count": "2"}, 2).status_code, 409)
         self.assertEqual(post(receipt, 1).status_code, 409)
         self.assertEqual(post({**receipt, "action": "explode"}, 2).status_code, 400)
@@ -1120,7 +1123,7 @@ class TwoStagePageTests(TwoStagePageCase):
         self.assertEqual(first["Location"], self.receive_url(transfer_id) + "?saved=1")
         self.assertEqual(self.balance(self.cabinet), 1)
         # Closing needs a reason.
-        self.assertEqual(post({"action": "close", "reason": ""}, 3).status_code, 400)
+        self.assertEqual(post({"action": "close", "reason": ""}, 3).status_code, 409)
         closed = post({"action": "close", "reason": "Synthetic rest lost"}, 3)
         self.assertEqual(closed.status_code, 302)
         self.assertEqual(

@@ -702,6 +702,7 @@ def transfer_new(request):
             "title": "New transfer",
             "editing": True,
             "new": True,
+            "modes": MODES,
             "operation_id": str(uuid.uuid4()),
             "error": error,
             "message": message,

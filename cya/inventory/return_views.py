@@ -370,6 +370,7 @@ def _proposed_rows(lines):
                 "expiry": found["expiry"].isoformat() if found["expiry"] else "",
                 "wline": str(line.pk),
                 "wpick": str(found["pick"].pk) if found["pick"] else "",
+                "short": "",
             }
         )
     return rows
