@@ -116,9 +116,6 @@ REFUSALS = {
     "STALE_REVISION": "Someone else changed this asset. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
     "INVALID_CONDITION": "Choose one of the active condition values.",
-    "CONDITION_FIELD_RETIRED": (
-        "This form is out of date. Reload the page and choose the condition from the list."
-    ),
     "REHOME_WOULD_SHOW_COST": (
         "You have cost access at that home but not at this one, so you can't move the asset's"
         " home there."
@@ -177,7 +174,7 @@ def _optional(value):
 
 
 def _values(post):
-    values = {
+    return {
         "asset_tag": post.get("asset_tag", ""),
         "serial_number": post.get("serial_number", ""),
         "make": post.get("make", ""),
@@ -185,11 +182,6 @@ def _values(post):
         "barcode": post.get("barcode", "").strip() or None,
         "acquired_on": post.get("acquired_on", "").strip() or None,
     }
-    # A form from before PROP-12 (#617) posts a free-text condition. It goes to the command as
-    # posted, so that a retry of that form replays; the command refuses it unless it is empty.
-    if assets.LEGACY_CONDITION in post:
-        values[assets.LEGACY_CONDITION] = post[assets.LEGACY_CONDITION]
-    return values
 
 
 def _locations(organization_id):
