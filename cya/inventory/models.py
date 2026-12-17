@@ -2956,3 +2956,190 @@ class InventoryReturnEvent(models.Model):
 
     def __str__(self):
         return f"InventoryReturnEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Immediate transfers (SPEC 10.8 MOV-2, MOV-3, MOV-7, 10.7 LED-5, issue #591). A transfer is
+# drafted, then posted as one TRANSFER ledger transaction that moves the confirmed stock groups
+# from its source location to its destination with their lot, expiry and cost layers; a draft
+# holds nothing. Unlike a withdrawal there is no overdraw: posting moves every confirmed quantity
+# or nothing.
+TRANSFER_STATUSES = ("DRAFT", "POSTED", "DISCARDED")
+TRANSFER_EVENT_TYPES = ("CREATED", "UPDATED", "DISCARDED", "POSTED")
+MAX_TRANSFER_NOTES = 2000
+
+
+class InventoryTransfer(models.Model):
+    """One immediate transfer (MOV-3, MOV-7): its two locations and, once posted, its transaction.
+
+    Every line moves stock from ``source_location`` to ``destination_location``, which differ.
+    A posted transfer names the TRANSFER transaction its posting wrote and is never changed; a
+    discarded draft is kept.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    status = models.CharField(max_length=9, default="DRAFT")
+    source_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    destination_location = models.ForeignKey(
+        StorageLocation, on_delete=models.PROTECT, related_name="+"
+    )
+    notes = models.TextField(default="", blank=True)
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "inventory_transfer"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=TRANSFER_STATUSES), name="inv_transfer_status"
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(source_location=models.F("destination_location")),
+                name="inv_transfer_two_locations",
+            ),
+            # A posted transfer always moved something, so it names its transaction.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="POSTED",
+                        posted_transaction__isnull=False,
+                        posted_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(status="POSTED")
+                        & models.Q(posted_transaction__isnull=True, posted_at__isnull=True)
+                    )
+                ),
+                name="inv_transfer_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_transfer_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "created_at"], name="inv_transfer_status_at"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransfer {self.status} ({self.pk})"
+
+
+class InventoryTransferLine(models.Model):
+    """One line of a transfer: what moves and how much.
+
+    ``quantity`` is in the entered unit (``unit_conversion``; NULL is the base unit) and
+    ``base_quantity`` the same in base units; the line's confirmed groups (picks) add up to
+    exactly ``base_quantity``. ``physical_override`` records that they differ from the
+    suggestion (MOV-2). A line never changes: a draft's lines are replaced as a whole.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(InventoryTransfer, on_delete=models.PROTECT, related_name="lines")
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    base_quantity = models.BigIntegerField()
+    physical_override = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "inventory_transfer_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_line_org_id"),
+            models.UniqueConstraint(
+                fields=["transfer", "line_number"], name="inv_transfer_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_transfer_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, base_quantity__gte=1),
+                name="inv_transfer_line_quantity",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferLine #{self.line_number} ({self.pk})"
+
+
+class InventoryTransferPick(models.Model):
+    """One stock group at the transfer's source confirmed for a line, and how much from it, in
+    base units (MOV-2). A group is named once per transfer."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    line = models.ForeignKey(InventoryTransferLine, on_delete=models.PROTECT, related_name="picks")
+    pick_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="+")
+    quantity = models.BigIntegerField()
+
+    class Meta:
+        db_table = "inventory_transfer_pick"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_pick_org_id"),
+            models.UniqueConstraint(
+                fields=["line", "pick_number"], name="inv_transfer_pick_number"
+            ),
+            models.UniqueConstraint(fields=["line", "balance"], name="inv_transfer_pick_group"),
+            models.CheckConstraint(
+                condition=models.Q(pick_number__gte=1), name="inv_transfer_pick_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_transfer_pick_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferPick #{self.pick_number} ({self.pk})"
+
+
+class InventoryTransferEvent(models.Model):
+    """One immutable change to a transfer, with the header, lines and picks after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(InventoryTransfer, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=9)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_transfer_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["transfer", "sequence"], name="inv_transfer_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_transfer_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_transfer_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=TRANSFER_EVENT_TYPES),
+                name="inv_transfer_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferEvent {self.event_type} #{self.sequence} ({self.pk})"

@@ -3,12 +3,12 @@ history and default return policies; the asset history learns the assignment com
 PROPERTY_ASSIGNMENT and PROPERTY_RETURN_POLICY audit targets (SPEC 10.13 PROP-2, PROP-5, PROP-6,
 AUD-1, issue #613 part A; MariaDB 11.8).
 
-Renumbering note (#613): this migration and 0037_property_assignments are placeholders that follow
-0036_return_rules on main at 630fa1b0. They are renumbered at the final rebase, after #682, #683,
-#685, #688 and #689 merge. At that rebase the audit rewrite below must start from the latest
-audit-target writer then (today 0036_return_rules), with KEPT_TARGETS extended to match, and the
-asset-event trigger from its latest writer (today 0025_property_rules: no later migration redefines
-``cya_property_asset_evt_bi``).
+Renumbering note (#613): this migration and 0039_property_assignments (formerly 0038 and 0037)
+follow 0038_transfer_rules on main at bfb211b4. If they are renumbered again, the audit rewrite
+below must start from the latest audit-target writer then (today 0038_transfer_rules), with
+KEPT_TARGETS extended to match, and the asset-event and asset-row triggers from their latest writer
+(today 0025_property_rules: no later migration redefines ``cya_property_asset_evt_bi`` or
+``cya_property_asset_bu``).
 """
 
 import importlib
@@ -20,8 +20,8 @@ _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rul
 _property = importlib.import_module("cya.inventory.migrations.0025_property_rules")
 # The shared helpers: command-bound writes, append-only triggers and event checks (#590).
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
-# The latest migration that extends the audit target (INVENTORY_RETURN, #593).
-_audit = importlib.import_module("cya.inventory.migrations.0036_return_rules")
+# The latest migration that extends the audit target (INVENTORY_TRANSFER, #591).
+_audit = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
@@ -52,15 +52,16 @@ def _rewrite(sql, replacements, what):
 
 # Audit targets ----------------------------------------------------------------------------------
 
-KEPT_TARGETS = (*_audit.KEPT_TARGETS, "INVENTORY_RETURN")
+KEPT_TARGETS = (*_audit.KEPT_TARGETS, "INVENTORY_TRANSFER")
 NEW_TARGETS = ("PROPERTY_ASSIGNMENT", "PROPERTY_RETURN_POLICY")
 
 AUDIT_TARGET_CHECK = _rewrite(
     _audit.AUDIT_TARGET_CHECK,
     [
         (
-            "'INVENTORY_COUNT','INVENTORY_RETURN')",
-            "'INVENTORY_COUNT','INVENTORY_RETURN','PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY')",
+            "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER')",
+            "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER',"
+            "'PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY')",
         )
     ],
     "audit target check",
@@ -69,10 +70,10 @@ CREATE_AUDIT_TARGET_GUARD = _rewrite(
     _audit.CREATE_AUDIT_TARGET_GUARD,
     [
         (
-            " SELECT 1 FROM inventory_return n WHERE n.id=NEW.target_id AND "
-            "n.organization_id=NEW.organization_id)) THEN",
-            " SELECT 1 FROM inventory_return n WHERE n.id=NEW.target_id AND "
-            "n.organization_id=NEW.organization_id))\n"
+            " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
+            "t.organization_id=NEW.organization_id)) THEN",
+            " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
+            "t.organization_id=NEW.organization_id))\n"
             " OR (NEW.target_type = 'PROPERTY_ASSIGNMENT' AND NOT EXISTS (\n"
             " SELECT 1 FROM property_assignment y WHERE y.id=NEW.target_id AND "
             "y.organization_id=NEW.organization_id))\n"
@@ -508,8 +509,8 @@ def refuse_reverse_with_assignment_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#613): a placeholder after 0037_property_assignments (see the docstring).
-    dependencies = [("cya_inventory", "0037_property_assignments")]
+    # Renumbering note (#613): formerly 0038, after 0039_property_assignments (see the docstring).
+    dependencies = [("cya_inventory", "0039_property_assignments")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=ASSET_EVENT_SQL, reverse_sql=ASSET_EVENT_REVERSE_SQL),

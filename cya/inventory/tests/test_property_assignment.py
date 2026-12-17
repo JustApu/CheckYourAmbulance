@@ -653,7 +653,7 @@ class AssignmentDatabaseTests(AssignmentCase):
         self.assertIsNotNone(receipt)
 
     def test_the_rules_migration_refuses_to_reverse_while_assignments_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0038_property_assignment_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0040_property_assignment_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

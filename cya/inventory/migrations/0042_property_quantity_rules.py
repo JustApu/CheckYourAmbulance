@@ -3,11 +3,11 @@ CST-2, CST-5, AUD-1, issue #613 part B; MariaDB 11.8): tenant references of the 
 ledger's PROPERTY_ASSIGN and PROPERTY_RETURN transactions, quantity assignment rows and the
 quantities their events record. The audit target stays PROPERTY_ASSIGNMENT (0038).
 
-Renumbering note (#613): this migration and 0039_property_quantity_assignments are placeholders
-that follow 0038_property_assignment_rules (part A). They are renumbered at the final rebase. At
-that rebase the ledger trigger rewrite below must start from the latest writer of
-``cya_ledger_txn_bi`` then (today 0036_return_rules; neither 0037 nor 0038 redefines it), and the
-assignment triggers from their latest writer (today 0038_property_assignment_rules).
+Renumbering note (#613): this migration and 0041_property_quantity_assignments (formerly 0040
+and 0039) follow 0040_property_assignment_rules (part A). If they are renumbered again, the ledger
+trigger rewrite below must start from the latest writer of ``cya_ledger_txn_bi`` then (today
+0038_transfer_rules; neither 0039 nor 0040 redefines it), and the assignment triggers from their
+latest writer (today 0040_property_assignment_rules).
 """
 
 import importlib
@@ -16,10 +16,10 @@ from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
-# The latest definition of the ledger transaction trigger (INVENTORY_RETURN_POST, #593).
-_ledger = importlib.import_module("cya.inventory.migrations.0036_return_rules")
+# The latest definition of the ledger transaction trigger (INVENTORY_TRANSFER_POST, #591).
+_ledger = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
 # The latest definition of the assignment row and event triggers (#613 part A).
-_assignments = importlib.import_module("cya.inventory.migrations.0038_property_assignment_rules")
+_assignments = importlib.import_module("cya.inventory.migrations.0040_property_assignment_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 _rewrite = _assignments._rewrite
@@ -69,9 +69,9 @@ LEDGER_TRIGGER = _rewrite(
             f"   AND NEW.transaction_type NOT IN {_TYPES})\n",
         ),
         (
-            "  OR (r.command_type='INVENTORY_RETURN_POST' AND NEW.transaction_type='RETURN'\n"
+            "  OR (r.command_type='INVENTORY_TRANSFER_POST' AND NEW.transaction_type='TRANSFER'\n"
             f"   AND {_RESPONSE_TXN})))",
-            "  OR (r.command_type='INVENTORY_RETURN_POST' AND NEW.transaction_type='RETURN'\n"
+            "  OR (r.command_type='INVENTORY_TRANSFER_POST' AND NEW.transaction_type='TRANSFER'\n"
             f"   AND {_RESPONSE_TXN})\n"
             f"  OR (r.command_type='{ASSIGN}' AND NEW.transaction_type='PROPERTY_ASSIGN'\n"
             f"   AND {_RESPONSE_TXN})\n"
@@ -113,6 +113,7 @@ if (
             "INVENTORY_RECEIPT_POST",
             "INVENTORY_WITHDRAWAL_POST",
             "INVENTORY_RETURN_POST",
+            "INVENTORY_TRANSFER_POST",
         )
     )
     or "'a property ledger line names its assignment and fits it'" not in LEDGER_TRIGGER
@@ -335,8 +336,8 @@ def refuse_reverse_with_quantity_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#613): a placeholder after 0039_property_quantity_assignments.
-    dependencies = [("cya_inventory", "0039_property_quantity_assignments")]
+    # Renumbering note (#613): formerly 0040, after 0041_property_quantity_assignments.
+    dependencies = [("cya_inventory", "0041_property_quantity_assignments")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=LEDGER_SQL, reverse_sql=LEDGER_REVERSE_SQL),

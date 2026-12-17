@@ -476,7 +476,7 @@ class QuantityDatabaseTests(QuantityCase):
         self.assertEqual(self.latest(assignment_id), ("ASSIGNED", "INDEFINITE", 15, 0))
 
     def test_the_rules_migration_refuses_to_reverse_while_quantities_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0040_property_quantity_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0042_property_quantity_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

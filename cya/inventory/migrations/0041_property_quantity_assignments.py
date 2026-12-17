@@ -4,9 +4,9 @@ part B): an assignment's subject may be a quantity of a returnable item, its eve
 outstanding and what is permanently issued, and the ledger gains PROPERTY_ASSIGN and
 PROPERTY_RETURN transactions whose lines name the assignment.
 
-Renumbering note (#613): 0039 and 0040_property_quantity_rules are placeholders that follow
-0038_property_assignment_rules (part A, PR #691). They are renumbered at the final rebase, together
-with part A's migrations, after the queue ahead of them merges.
+Renumbering note (#613): renumbered from 0039 (with 0040_property_quantity_rules now
+0042_property_quantity_rules) to follow 0040_property_assignment_rules (part A, PR #691), after
+main's 0037_transfers and 0038_transfer_rules (#591).
 """
 
 import django.db.models.deletion
@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
         ("cya_accounts", "0002_database_rules"),
         ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0038_property_assignment_rules"),
+        ("cya_inventory", "0040_property_assignment_rules"),
     ]
 
     operations = [
