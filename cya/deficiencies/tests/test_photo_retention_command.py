@@ -102,13 +102,19 @@ class PhotoRetentionCommandTests(SimpleTestCase):
             f"{ORGANIZATION_ID}: removed=5 already={3 + others} skipped=5 errors=0",
         )
 
-    def test_an_error_in_a_registered_job_fails_the_command(self):
-        job = mock.Mock(return_value=PhotoRetentionReport(errors=1))
+    def test_errors_from_registered_jobs_add_up_and_fail_the_command(self):
+        first = mock.Mock(return_value=PhotoRetentionReport(removed=2, errors=2))
+        second = mock.Mock(return_value=PhotoRetentionReport(skipped=1, errors=3))
 
         with self.assertRaisesMessage(CommandError, "could not be removed safely"):
-            self.run_command(PhotoRetentionReport(removed=1), [job])
+            self.run_command(PhotoRetentionReport(removed=1, errors=1), [first, second])
 
-        self.assertIn("removed=1 already=0 skipped=0 errors=1", self.output)
+        first.assert_called_once_with(ORGANIZATION_ID, limit=7)
+        second.assert_called_once_with(ORGANIZATION_ID, limit=7)
+        self.assertEqual(
+            self.output.strip(),
+            f"{ORGANIZATION_ID}: removed=3 already=0 skipped=1 errors=6",
+        )
 
     def test_no_registered_jobs_keeps_the_photo_report(self):
         self.run_command(PhotoRetentionReport(skipped=2), [])
