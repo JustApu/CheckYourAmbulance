@@ -396,7 +396,8 @@ def _in_flight(organization, transfer, commands, message):
 
 STORAGE_SQL = [
     # LOT-4, MOV-8: an in-transit location is created only by its transfer's running dispatch,
-    # which names it, active and at the top level; no location is created inside one.
+    # which names it and its transfer: a two-stage draft of the same agency with no in-transit
+    # location yet. It is active and at the top level; no location is created inside one.
     r"""CREATE TRIGGER `cya_storage_location_transit_bi` BEFORE INSERT ON `storage_location`
 FOR EACH ROW BEGIN
 IF NEW.kind = 'IN_TRANSIT' AND (NEW.parent_id IS NOT NULL OR NEW.state <> 'ACTIVE'
@@ -405,7 +406,10 @@ IF NEW.kind = 'IN_TRANSIT' AND (NEW.parent_id IS NOT NULL OR NEW.state <> 'ACTIV
     + DISPATCH
     + r"""'
   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transit_location_id'))=NEW.id
-  AND NOT EXISTS (SELECT 1 FROM inventory_transfer_event e WHERE e.command_id=r.id)))
+  AND NOT EXISTS (SELECT 1 FROM inventory_transfer_event e WHERE e.command_id=r.id)
+  AND EXISTS (SELECT 1 FROM inventory_transfer t WHERE t.organization_id=NEW.organization_id
+   AND t.id=JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transfer_id'))
+   AND t.mode='TWO_STAGE' AND t.status='DRAFT' AND t.transit_location_id IS NULL)))
 THEN SIGNAL SQLSTATE '45000'
  SET MESSAGE_TEXT = 'an in-transit location is made by its transfer dispatch';
 END IF;

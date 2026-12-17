@@ -52,30 +52,74 @@ def record_transfer(*, organization, user, source, destination):
     return row
 
 
-def record_transit_location(*, organization, user, name):
-    """An active in-transit location of ``organization``, as a two-stage dispatch makes one
-    (issue #592), for tests that only need such a location to exist; returns it.
+def dispatch_two_stage_transfer(*, organization, context, quantity=1):
+    """A two-stage transfer of one synthetic consumable, dispatched through its commands (issue
+    #592); returns the transfer, now in transit, whose ``transit_location`` the dispatch made.
 
-    The database inserts an IN_TRANSIT location only for the receipt of a running
-    ``INVENTORY_TRANSFER_DISPATCH`` command whose response names it (migration
-    0051_two_stage_transfer_rules). This appends that receipt, by ``user``, and the location in the
-    caller's transaction; no transfer is dispatched and no stock moves. Tests of the dispatch
-    itself use ``cya.inventory.transfers.dispatch_transfer``.
+    The database creates an in-transit location only inside a running dispatch of a two-stage
+    draft (migration 0051_two_stage_transfer_rules), so tests that need one use this. It makes
+    its own item and two ordinary locations of ``organization``, receives ``quantity`` at the
+    source and dispatches it all. ``context`` gives the command context of a user who manages
+    stock at the source. Module availability is not what such a test is about, so it is skipped.
     """
-    from cya.inventory.models import StorageLocation
+    from unittest import mock
 
-    location_id = new_id()
-    with transaction.atomic():
-        append_receipt(
-            organization=organization,
-            operation_id=new_id(),
-            actor_user=user,
-            command_type="INVENTORY_TRANSFER_DISPATCH",
-            request_digest="0" * 64,
-            response_status=200,
-            response_body={"transit_location_id": location_id},
-            correlation_id=new_id(),
+    from cya.inventory import ledger, transfers
+    from cya.inventory.models import (
+        CatalogItem,
+        InventoryTransfer,
+        StockBalance,
+        StorageLocation,
+    )
+
+    tag = new_id()[:8]
+    item = CatalogItem.objects.create(
+        organization=organization,
+        internal_id=f"TRANSIT-{tag}",
+        name=f"Synthetic transit item {tag}",
+        base_unit="each",
+        kind="INVENTORY",
+        tracking_mode="CONSUMABLE",
+        lot_policy="NOT_TRACKED",
+        expiry_policy="NOT_TRACKED",
+    )
+    source, destination = (
+        StorageLocation.objects.create(organization=organization, name=f"Synthetic {end} {tag}")
+        for end in ("transfer source", "transfer destination")
+    )
+    with mock.patch("cya.routing.modules.available", return_value=True):
+        ledger.post_transaction(
+            transaction_type="RECEIPT",
+            lines=[
+                {
+                    "item_id": str(item.pk),
+                    "location_id": str(source.pk),
+                    "quantity": quantity,
+                    "lot": "",
+                    "expiry": None,
+                }
+            ],
+            **context(),
         )
-        return StorageLocation.objects.create(
-            id=location_id, organization=organization, parent=None, name=name, kind="IN_TRANSIT"
+        group = StockBalance.objects.get(item=item, location=source)
+        transfer_id = transfers.create_transfer(
+            header={
+                "source_location_id": str(source.pk),
+                "destination_location_id": str(destination.pk),
+                "mode": "TWO_STAGE",
+            },
+            lines=[
+                {
+                    "item_id": str(item.pk),
+                    "quantity": quantity,
+                    "picks": [{"balance_id": str(group.pk), "quantity": quantity}],
+                }
+            ],
+            **context(),
+        ).body["transfer_id"]
+        transfers.dispatch_transfer(
+            transfer_id=transfer_id,
+            revision=InventoryTransfer.objects.get(pk=transfer_id).revision,
+            **context(),
         )
+    return InventoryTransfer.objects.select_related("transit_location").get(pk=transfer_id)

@@ -465,12 +465,13 @@ def seed_view_as_records(*, organization, crew, admin_context):
     # A dispatched two-stage transfer (#592) for the receive page, which shows a delivery only
     # while it is in transit and only to those with manage stock at its destination; the
     # Administrator's grant at the root covers it. The database admits an in-transit location
-    # only from a dispatch command, so the stock, draft and dispatch go through their commands;
-    # module availability is not what this test is about, so that check is skipped.
-    incoming_transfer_id = _seed_incoming_transfer(organization, admin_context)
+    # only from a dispatch command, so the stock, draft and dispatch go through their commands.
+    from cya.testing.transfers import dispatch_two_stage_transfer
+
+    incoming = dispatch_two_stage_transfer(organization=organization, context=admin_context)
 
     return {
-        "incoming_transfer_id": incoming_transfer_id,
+        "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
         "receipt_id": str(receipt.pk),
         "withdrawal_id": str(withdrawal.pk),
@@ -484,62 +485,3 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
     }
-
-
-def _seed_incoming_transfer(organization, admin_context):
-    """A two-stage transfer of one consumable, dispatched by the Administrator; returns its id."""
-    from cya.inventory import ledger, transfers
-    from cya.inventory.models import CatalogItem, InventoryTransfer, StockBalance, StorageLocation
-
-    item = CatalogItem.objects.create(
-        organization=organization,
-        internal_id="VIEW-AS-TRANSIT-1",
-        name="Synthetic view-as transit item",
-        base_unit="each",
-        kind="INVENTORY",
-        tracking_mode="CONSUMABLE",
-        lot_policy="NOT_TRACKED",
-        expiry_policy="NOT_TRACKED",
-    )
-    source = StorageLocation.objects.create(
-        organization=organization, name="Synthetic view-as transfer source"
-    )
-    destination = StorageLocation.objects.create(
-        organization=organization, name="Synthetic view-as transfer destination"
-    )
-    with mock.patch("cya.routing.modules.available", return_value=True):
-        ledger.post_transaction(
-            transaction_type="RECEIPT",
-            lines=[
-                {
-                    "item_id": str(item.pk),
-                    "location_id": str(source.pk),
-                    "quantity": 2,
-                    "lot": "",
-                    "expiry": None,
-                }
-            ],
-            **admin_context(),
-        )
-        group = StockBalance.objects.get(item=item, location=source)
-        transfer_id = transfers.create_transfer(
-            header={
-                "source_location_id": str(source.pk),
-                "destination_location_id": str(destination.pk),
-                "mode": "TWO_STAGE",
-            },
-            lines=[
-                {
-                    "item_id": str(item.pk),
-                    "quantity": 2,
-                    "picks": [{"balance_id": str(group.pk), "quantity": 2}],
-                }
-            ],
-            **admin_context(),
-        ).body["transfer_id"]
-        transfers.dispatch_transfer(
-            transfer_id=transfer_id,
-            revision=InventoryTransfer.objects.get(pk=transfer_id).revision,
-            **admin_context(),
-        )
-    return str(transfer_id)

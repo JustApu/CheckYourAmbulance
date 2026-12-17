@@ -15,6 +15,7 @@ from django.utils.html import escape
 
 from cya.accounts.fields import new_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
 from cya.inventory import allocation, costs, returns, stock, transfers
 from cya.inventory.commands import create_location, rename_location, retire_location
@@ -43,6 +44,7 @@ from cya.inventory.transfer_views import (
 )
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.shell.templatetags.station_time import utc_iso
+from cya.testing.transfers import record_transfer
 
 SOURCE_NAME = "Synthetic supply shelf"
 DESTINATION_NAME = "Synthetic cabinet"
@@ -638,6 +640,50 @@ class TwoStageDatabaseTests(TwoStageCase):
                         kind="IN_TRANSIT",
                     )
         self.assertFalse(StorageLocation.objects.filter(kind="IN_TRANSIT").exists())
+
+    def test_a_dispatch_receipt_alone_does_not_admit_an_in_transit_location(self):
+        """The dispatch receipt must name a two-stage draft of the agency with no in-transit
+        location yet; a receipt with no such transfer leaves no orphan location."""
+        one_step = record_transfer(
+            organization=self.org,
+            user=self.supervisor,
+            source=StorageLocation.objects.get(pk=self.shelf),
+            destination=StorageLocation.objects.get(pk=self.cabinet),
+        )
+        dispatched = self.dispatched(4)
+        cases = {
+            "no transfer": None,
+            "unknown transfer": new_id(),
+            "one-step draft": str(one_step.pk),
+            "transfer already in transit": dispatched,
+        }
+        for name, transfer_id in cases.items():
+            location_id = new_id()
+            body = {"transit_location_id": location_id}
+            if transfer_id is not None:
+                body["transfer_id"] = transfer_id
+            with self.subTest(name), self.assertRaises(DatabaseError), transaction.atomic():
+                append_receipt(
+                    organization=self.org,
+                    operation_id=new_id(),
+                    actor_user=self.supervisor,
+                    command_type="INVENTORY_TRANSFER_DISPATCH",
+                    request_digest="0" * 64,
+                    response_status=200,
+                    response_body=body,
+                    correlation_id=new_id(),
+                )
+                StorageLocation.objects.create(
+                    id=location_id,
+                    organization=self.org,
+                    parent=None,
+                    name=f"Synthetic orphan transit {name}",
+                    kind="IN_TRANSIT",
+                )
+        self.assertEqual(
+            list(StorageLocation.objects.filter(kind="IN_TRANSIT").values_list("pk", flat=True)),
+            [InventoryTransfer.objects.get(pk=dispatched).transit_location_id],
+        )
 
     def test_no_other_transaction_posts_at_an_in_transit_location(self):
         transfer_id = self.dispatched(4)
