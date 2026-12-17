@@ -245,7 +245,7 @@ def _base_quantity(org_id, source, line):
     return entered["base_quantity"]
 
 
-def _validate(user, header, line, quantity, picks):
+def _validate(user, header, line, quantity, picks, effective_at=None):
     # A two-stage transfer's destination is checked but needs no permission (MOV-8).
     operation = "TRANSFER_DISPATCH" if header["mode"] == "TWO_STAGE" else "TRANSFER"
     return allocation.validate(
@@ -257,17 +257,20 @@ def _validate(user, header, line, quantity, picks):
         destination_location_id=header["destination_location_id"],
         quantity=quantity,
         picks=picks,
+        effective_at=effective_at,
     )
 
 
-def _select(user, org_id, header, lines):
-    """Each line's base quantity and confirmed groups, which must cover it exactly (MOV-2)."""
+def _select(user, org_id, header, lines, as_of=None):
+    """Each line's base quantity and confirmed groups, which must cover it exactly (MOV-2).
+
+    Expiry is judged at ``as_of`` when the draft is chosen for an earlier posting (LCR-3)."""
     groups = set()
     for line in lines:
         line["base_quantity"] = _base_quantity(org_id, header["source_location_id"], line)
         if not line["picks"]:
             raise CommandRefused("SELECTION_REQUIRED")
-        selection = _validate(user, header, line, line["base_quantity"], line["picks"])
+        selection = _validate(user, header, line, line["base_quantity"], line["picks"], as_of)
         if selection.shortfall:
             raise CommandRefused("SELECTION_SHORT")
         for pick in line["picks"]:
@@ -462,9 +465,10 @@ def _header_of(row):
     }
 
 
-def _revalidate(user, header, existing):
-    """MOV-3: every line is revalidated against stock now. Under the agency lock no other
-    posting moves these groups, and the ledger checks them again as it writes."""
+def _revalidate(user, header, existing, effective_at=None):
+    """MOV-3: every line is revalidated against stock now, with expiry judged at the posting's
+    effective instant (LCR-3). Under the agency lock no other posting moves these groups, and the
+    ledger checks them again as it writes."""
     for line in existing:
         values = {
             "item_id": str(line.item_id),
@@ -476,7 +480,7 @@ def _revalidate(user, header, existing):
         ]
         if not picks:
             raise CommandRefused("SELECTION_REQUIRED")
-        if _validate(user, header, values, line.base_quantity, picks).shortfall:
+        if _validate(user, header, values, line.base_quantity, picks, effective_at).shortfall:
             raise CommandRefused("SELECTION_SHORT")
 
 
@@ -493,8 +497,11 @@ def _group(pick):
 # Commands -------------------------------------------------------------------------------------
 
 
-def create_transfer(*, header, lines=(), **context):
-    """Create a draft transfer between two locations, with any lines (MOV-3, MOV-7)."""
+def create_transfer(*, header, lines=(), as_of=None, **context):
+    """Create a draft transfer between two locations, with any lines (MOV-3, MOV-7).
+
+    ``as_of`` chooses and checks the groups as they were at an earlier instant, for a posting to
+    be backdated there (LCR-3); the posting decides its own instant."""
     org_id = context["organization_id"]
     transfer_id = new_id()
 
@@ -504,7 +511,7 @@ def create_transfer(*, header, lines=(), **context):
         pair = (values["source_location_id"], values["destination_location_id"], values["mode"])
         _require_drafting(actor, Access(actor.user), [pair])
         _check_locations(org_id, values)
-        _select(actor.user, org_id, values, cleaned)
+        _select(actor.user, org_id, values, cleaned, backdating.as_of_instant(as_of))
         audit = {}
 
         def apply(receipt, current):
@@ -520,10 +527,15 @@ def create_transfer(*, header, lines=(), **context):
 
         return _plan(transfer_id, apply, audit)
 
-    return _run(context, "INVENTORY_TRANSFER_CREATE", {"header": header, "lines": lines}, build)
+    return _run(
+        context,
+        "INVENTORY_TRANSFER_CREATE",
+        {"header": header, "lines": lines, **backdating.as_of_field(as_of)},
+        build,
+    )
 
 
-def update_transfer(*, transfer_id, revision, header, lines, **context):
+def update_transfer(*, transfer_id, revision, header, lines, as_of=None, **context):
     """Replace a draft's locations, notes and all its lines; drafts only, at the current
     revision."""
     transfer_id = canonical_id(transfer_id)
@@ -537,7 +549,7 @@ def update_transfer(*, transfer_id, revision, header, lines, **context):
         pair = (values["source_location_id"], values["destination_location_id"], values["mode"])
         _require_drafting(actor, Access(actor.user), [_pair(row), pair])
         _check_locations(org_id, values)
-        _select(actor.user, org_id, values, cleaned)
+        _select(actor.user, org_id, values, cleaned, backdating.as_of_instant(as_of))
         prior = snapshot(row, existing)
         audit = {}
 
@@ -556,7 +568,13 @@ def update_transfer(*, transfer_id, revision, header, lines, **context):
     return _run(
         context,
         "INVENTORY_TRANSFER_UPDATE",
-        {"transfer_id": transfer_id, "revision": revision, "header": header, "lines": lines},
+        {
+            "transfer_id": transfer_id,
+            "revision": revision,
+            "header": header,
+            "lines": lines,
+            **backdating.as_of_field(as_of),
+        },
         build,
     )
 
@@ -609,7 +627,7 @@ def post_transfer(*, transfer_id, revision, effective_at=None, reason="", **cont
             raise CommandRefused("TRANSFER_IS_TWO_STAGE")
         header = _header_of(row)
         _check_locations(org_id, header)
-        _revalidate(actor.user, header, existing)
+        _revalidate(actor.user, header, existing, effective_at)
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
         post = ledger.prepare_posting(
             actor,
@@ -685,7 +703,7 @@ def dispatch_transfer(*, transfer_id, revision, effective_at=None, reason="", **
             raise CommandRefused("TRANSFER_NOT_TWO_STAGE")
         header = _header_of(row)
         _check_locations(org_id, header)
-        _revalidate(actor.user, header, existing)
+        _revalidate(actor.user, header, existing, effective_at)
         picks = [pick for line in existing for pick in _ordered_picks(line)]
         post = ledger.prepare_posting(
             actor,

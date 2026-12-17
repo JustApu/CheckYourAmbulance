@@ -417,13 +417,14 @@ def _whole(value):
     return int(value) if WHOLE.match(value) else value
 
 
-def _suggested_picks(user, header, line):
+def _suggested_picks(user, header, line, as_of=None):
     """The suggestion for a line, in base units as the service computes them; none on error.
 
     Where the usable stock falls short, the other groups this move may take fill the rest in the
     same order (LOT-3): quarantined stock leaving a quarantine source, and expired stock going
     into a quarantine destination, which a suggestion never holds (LOT-4). An error is left to the
-    service, which refuses the line with its reason.
+    service, which refuses the line with its reason. Expiry is judged as of ``as_of`` when the
+    draft is chosen for an earlier posting (LCR-3).
     """
     try:
         item = CatalogItem.objects.filter(
@@ -451,6 +452,7 @@ def _suggested_picks(user, header, line):
             "variant_id": line["variant_id"],
             "location_id": header["source_location_id"],
             "destination_location_id": header["destination_location_id"],
+            "effective_at": as_of,
         }
         selection = allocation.suggest(user, quantity=base, **where)
         picks = [
@@ -473,11 +475,12 @@ def _suggested_picks(user, header, line):
     return picks
 
 
-def _line_values(user, header, rows):
+def _line_values(user, header, rows, as_of=None):
     """The filled rows as command lines; a row with no item and no quantity is skipped.
 
     A row whose groups were chosen for what it still says, at the same source, keeps them (a zero
-    quantity removes one); otherwise its groups are the suggestion for it now (MOV-2).
+    quantity removes one); otherwise its groups are the suggestion for it now, or as of ``as_of``
+    (MOV-2, LCR-3).
     """
     source = header["source_location_id"] or ""
     lines = []
@@ -504,7 +507,7 @@ def _line_values(user, header, rows):
                 )
             line["picks"] = picks
         else:
-            line["picks"] = _suggested_picks(user, header, line)
+            line["picks"] = _suggested_picks(user, header, line, as_of)
         lines.append(line)
     return lines
 
@@ -565,8 +568,9 @@ def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
 
-def _decorate(user, access, header, rows, base_units):
-    """Each row's groups described, and the other groups at the source it may take from (MOV-2).
+def _decorate(user, access, header, rows, base_units, as_of=None):
+    """Each row's groups described, and the other groups at the source it may take from (MOV-2),
+    as of ``as_of`` when the draft is chosen for an earlier posting (LCR-3).
 
     Only groups at a location where the user may view stock are described (IAZ-5).
     """
@@ -608,6 +612,7 @@ def _decorate(user, access, header, rows, base_units):
                 variant_id=variant_id or None,
                 location_id=source,
                 destination_location_id=destination,
+                effective_at=as_of,
             )
         except (CommandRefused, CommandDenied, TypeError, ValueError):
             continue
@@ -627,11 +632,11 @@ def _decorate(user, access, header, rows, base_units):
     return rows
 
 
-def _editor(user, access, header, rows, lines=(), row=None):
+def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, header, rows, choices["base_units"]),
+        "rows": _decorate(user, access, header, rows, choices["base_units"], as_of),
         "row_count": len(rows),
         **choices,
     }
@@ -719,8 +724,12 @@ def transfer_new(request):
             try:
                 context = _context(user, _operation_id(request))
                 values = _header_command(header)
-                lines = _line_values(user, values, rows)
-            except (CommandRefused, ValueError):
+                as_of = backdating_entry.as_of(request.POST)
+                lines = _line_values(user, values, rows, as_of)
+            except CommandRefused as refusal:
+                error = backdating_entry.refusal_message(refusal, INVALID_REQUEST)
+                status = 400
+            except ValueError:
                 error, status = INVALID_REQUEST, 400
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/transfer.html")
@@ -731,19 +740,24 @@ def transfer_new(request):
                     error, refused, result = _run(
                         request,
                         user,
-                        lambda: transfers.create_transfer(header=values, lines=lines, **context),
+                        lambda: transfers.create_transfer(
+                            header=values, lines=lines, as_of=as_of, **context
+                        ),
                         REFUSALS,
                     )
                     if refused == 403:
                         return _forbidden(request)
                     if error is None:
                         target = reverse("inventory-transfer", args=[result.body["transfer_id"]])
-                        return HttpResponseRedirect(target + "?saved=1")
+                        query = backdating_entry.as_of_query(request.POST)
+                        return HttpResponseRedirect(f"{target}?saved=1{query}")
                     status = refused
     else:
         header, rows = _prefill(request.GET)
+    fields = request.POST if request.method == "POST" else request.GET
     try:
-        editor = _editor(user, access, header, rows)
+        editor = _editor(user, access, header, rows, as_of=backdating_entry.shown_as_of(fields))
+        entry = backdating_entry.context(user, fields)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("transfer form unavailable")
         return _unavailable(request, "inventory/transfer.html")
@@ -759,6 +773,7 @@ def transfer_new(request):
             "error": error,
             "message": message,
             **editor,
+            **entry,
         },
         status=status,
     )
@@ -935,9 +950,15 @@ def _command(request, user, access, row, action):
         header = _header_command(_header_form(request.POST))
         if _destination_refused(access, header):
             raise _NotManaged
-        values = _line_values(user, header, _posted_rows(request.POST))
+        as_of = backdating_entry.as_of(request.POST)
+        values = _line_values(user, header, _posted_rows(request.POST), as_of)
         return lambda: transfers.update_transfer(
-            transfer_id=str(row.pk), revision=revision, header=header, lines=values, **context
+            transfer_id=str(row.pk),
+            revision=revision,
+            header=header,
+            lines=values,
+            as_of=as_of,
+            **context,
         )
     if action == "post":
         return lambda: transfers.post_transfer(
@@ -1018,15 +1039,23 @@ def transfer_detail(request, transfer_id):
             except _NotManaged:
                 error, status = DESTINATION_NOT_MANAGED, 400
                 command = None
-            except (CommandRefused, ValueError):
+            except CommandRefused as refusal:
+                error = backdating_entry.refusal_message(refusal, INVALID_REQUEST)
+                status = 400
+                command = None
+            except ValueError:
                 error, status = INVALID_REQUEST, 400
                 command = None
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/transfer.html")
             if command is None:
-                if action == "save" and error == DESTINATION_NOT_MANAGED:
-                    rows = _posted_rows(request.POST)
-                    header = _header_form(request.POST)
+                if action == "save" and error != INVALID_REQUEST:
+                    # Keep what was entered, a refused effective date and time too.
+                    try:
+                        rows = _posted_rows(request.POST)
+                        header = _header_form(request.POST)
+                    except CommandRefused:
+                        rows = header = None
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
                 posting = action in ("post", "dispatch")
@@ -1042,7 +1071,8 @@ def transfer_detail(request, transfer_id):
                             return _unavailable(request, "inventory/transfer.html")
                     done = {"post": "posted", "discard": "discarded"}
                     target = reverse("inventory-transfer", args=[row.pk])
-                    return HttpResponseRedirect(f"{target}?saved={done.get(action, '1')}")
+                    query = backdating_entry.as_of_query(request.POST) if action == "save" else ""
+                    return HttpResponseRedirect(f"{target}?saved={done.get(action, '1')}{query}")
                 status = refused
                 if action == "save":
                     # Keep what was entered so it can be corrected.
@@ -1073,8 +1103,12 @@ def transfer_detail(request, transfer_id):
         if can_edit:
             if rows is None:
                 rows = _blank_rows(_saved_rows(row, lines), EMPTY_ROWS)
-            context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
-            context.update(backdating_entry.context(user, request.POST))
+            fields = request.POST if request.method == "POST" else request.GET
+            as_of = backdating_entry.shown_as_of(fields)
+            context.update(
+                _editor(user, access, header or _header_of(row), rows, lines, row, as_of)
+            )
+            context.update(backdating_entry.context(user, fields))
         context["history"] = _history(row, access)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("transfer page unavailable")

@@ -18,7 +18,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 
 ## Choosing stock groups (MOV-2)
 
-- **Suggested first.** The page pre-fills each new line with the groups the stock selection suggests (`allocation.suggest`, FEFO then FIFO among usable groups). The user may keep them or choose other usable groups at that location; a choice that differs from the suggestion is recorded as `physical_override`.
+- **Suggested first.** The page pre-fills each new line with the groups the stock selection suggests (`allocation.suggest`, FEFO then FIFO among usable groups). The user may keep them or choose other usable groups at that location; a choice that differs from the suggestion is recorded as `physical_override`. For a posting to be backdated, the editor can choose the groups as of an earlier date and time, judging expiry then ([backdating](inventory-backdating.md)).
 - **Checked when saved.** Saving checks the picks against current stock (`allocation.validate`): each group is usable, of the line's item or variant and location, holds what is picked, and appears once in the whole withdrawal (`DUPLICATE_STOCK_GROUP`). Picks short of the line are refused (`SELECTION_SHORT`) unless the location has no more usable stock than they cover.
 - **No groups only when there is no stock.** A line without picks is accepted only while the location has no usable stock of that target (otherwise `SELECTION_REQUIRED`), and posting checks this again.
 

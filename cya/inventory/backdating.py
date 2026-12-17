@@ -131,6 +131,23 @@ def ledger_effective_at(value):
     return value
 
 
+def as_of_instant(value):
+    """The instant a draft's groups are chosen for (part B): None for now, otherwise an aware
+    instant no later than now. It only chooses and checks groups as they were then; the posting's
+    own effective instant, window and permissions are decided when it posts."""
+    instant = ledger_effective_at(value)
+    if instant is not None and instant > timezone.now():
+        raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+    return instant
+
+
+def as_of_field(as_of):
+    """The ``as_of`` a draft command's request records: empty when groups are chosen for now."""
+    if as_of is None:
+        return {}
+    return {"as_of": as_of.isoformat() if isinstance(as_of, datetime.datetime) else as_of}
+
+
 def may_enter(user):
     """Whether entry pages offer ``user`` an effective date and time (LCR-3, part B).
 

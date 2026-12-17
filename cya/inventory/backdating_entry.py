@@ -6,7 +6,14 @@ The fields are shown when the window is above 0, or when the user holds *backdat
 somewhere (``backdating.may_enter``); the posting command still decides at each location.
 
 ``entered`` is called inside a page's command, so its refusals reach the page's own messages.
+
+A withdrawal or transfer draft's editor takes the same fields to choose its groups as of an
+earlier instant (``as_of``): groups are suggested and checked as they were then, so a posting to
+be backdated there can take a group that has expired since. The fields go with a save to the
+draft's page, which shows them again in the editor and in the posting form.
 """
+
+from urllib.parse import urlencode
 
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import backdating, ledger
@@ -71,6 +78,34 @@ def entered(post, *, reason=True):
     if not reason:
         return {"effective_at": effective_at}
     return {"effective_at": effective_at, "reason": why}
+
+
+def as_of(post):
+    """The instant a draft editor's fields choose groups for: None for now (part B).
+
+    Refused as ``entered`` refuses, so a malformed date and time is named on the page."""
+    return entered(post, reason=False)["effective_at"]
+
+
+def shown_as_of(query):
+    """The instant a page shows a draft's groups for, from the fields it was sent; a malformed
+    or missing one is now. Choosing groups only shows them: saving checks the fields again."""
+    try:
+        return as_of(query)
+    except CommandRefused:
+        return None
+
+
+def as_of_query(post):
+    """The editor's fields as a query to add after a save, so the draft's page keeps them."""
+    if not backdated(post):
+        return ""
+    return "&" + urlencode({"when": "at", "at": post.get("at", "")})
+
+
+def refusal_message(refusal, default):
+    """The page's message for a refusal of the editor's fields, else ``default``."""
+    return REFUSALS.get(refusal.reason_code, default)
 
 
 def context(user, post=None):

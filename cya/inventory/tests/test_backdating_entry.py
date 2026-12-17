@@ -2,9 +2,10 @@
 MOV-8, MOV-9, MOV-11; issue #597 part B)."""
 
 import datetime
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 from django.utils.html import escape
 
@@ -17,6 +18,7 @@ from cya.inventory import (
     dispositions,
     receiving,
     returns,
+    stock,
     transfers,
     withdrawals,
 )
@@ -34,7 +36,9 @@ from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.inventory.tests.test_returns import ReturnCase
 from cya.inventory.tests.test_two_stage_transfers import TwoStagePageCase
+from cya.inventory.tests.test_withdrawals import TRAINING
 from cya.inventory.transfer_views import transfer_detail, transfer_receive
+from cya.inventory.withdrawal_views import withdrawal_detail, withdrawal_new
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 WHY = "Synthetic paper record entered late"
@@ -98,6 +102,39 @@ class EntryFieldTests(SimpleTestCase):
         with self.assertRaises(CommandRefused) as caught:
             backdating.not_before("2026-03-01", instant, "EARLY")
         self.assertEqual(caught.exception.reason_code, "INVALID_EFFECTIVE_AT")
+
+
+class AsOfFieldTests(SimpleTestCase):
+    def test_a_draft_chooses_groups_now_or_as_of_an_instant_no_later_than_now(self):
+        self.assertIsNone(backdating.as_of_instant(None))
+        earlier = timezone.now() - datetime.timedelta(hours=3)
+        self.assertEqual(backdating.as_of_instant(earlier), earlier)
+        later = timezone.now() + datetime.timedelta(hours=1)
+        for value, code in (
+            (later, "EFFECTIVE_AT_IN_FUTURE"),
+            (earlier.replace(tzinfo=None), "INVALID_EFFECTIVE_AT"),
+            ("2026-03-01T08:30", "INVALID_EFFECTIVE_AT"),
+        ):
+            with self.subTest(value=value), self.assertRaises(CommandRefused) as caught:
+                backdating.as_of_instant(value)
+            self.assertEqual(caught.exception.reason_code, code)
+        # A request records as_of only when the draft is chosen as of an earlier instant.
+        self.assertEqual(backdating.as_of_field(None), {})
+        self.assertEqual(backdating.as_of_field(earlier), {"as_of": earlier.isoformat()})
+
+    def test_the_editor_fields_give_the_instant_and_keep_it_after_a_save(self):
+        with timezone.override(ZoneInfo("America/Chicago")):
+            fields = {"when": "at", "at": "2026-03-01T08:30"}
+            self.assertEqual(
+                backdating_entry.as_of(fields),
+                datetime.datetime(2026, 3, 1, 8, 30, tzinfo=ZoneInfo("America/Chicago")),
+            )
+            self.assertIsNone(backdating_entry.as_of({}))
+            self.assertIsNone(backdating_entry.shown_as_of({"when": "at", "at": "yesterday"}))
+            with self.assertRaises(CommandRefused):
+                backdating_entry.as_of({"when": "at", "at": "yesterday"})
+        self.assertEqual(backdating_entry.as_of_query(fields), "&when=at&at=2026-03-01T08%3A30")
+        self.assertEqual(backdating_entry.as_of_query({"when": "now"}), "")
 
 
 class BackdatingMixin:
@@ -332,6 +369,47 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
         self.assertEqual(self.effective(body["transaction_id"]), earlier)
         self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (3, 2))
 
+    def test_a_backdated_transfer_moves_a_group_usable_then_but_expired_now(self):
+        # LCR-3, LOT-4: the draft chooses and the posting revalidates its groups with expiry
+        # judged at the effective instant; each leg's ledger check agrees.
+        self.set_window(72)
+        yesterday = stock.agency_today(self.org) - datetime.timedelta(days=1)
+        group = self.stock(5, lot="L2", expiry=yesterday.isoformat())
+        lines = [self.tline(2, [self.pick(group, 2)])]
+        refused = self.refusal(transfers.create_transfer, header=self.header(), lines=lines)
+        self.assertEqual(refused, "STOCK_EXPIRED")
+        earlier = self.ago(hours=40)
+        transfer_id = self.invoke(
+            transfers.create_transfer, header=self.header(), lines=lines, as_of=earlier
+        ).body["transfer_id"]
+        now = self.refusal(
+            transfers.post_transfer, transfer_id=transfer_id, revision=self.revision(transfer_id)
+        )
+        self.assertEqual(now, "STOCK_EXPIRED")
+        body = self.invoke(
+            transfers.post_transfer,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+            effective_at=earlier,
+        ).body
+        self.assertEqual(self.effective(body["transaction_id"]), earlier)
+        self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (3, 2))
+        # A two-stage draft chosen as of then dispatches as of then, and not now.
+        two_stage = self.header(mode="TWO_STAGE")
+        lines = [self.tline(1, [self.pick(group, 1)])]
+        transfer_id = self.invoke(
+            transfers.create_transfer, header=two_stage, lines=lines, as_of=earlier
+        ).body["transfer_id"]
+        now = self.refusal(
+            transfers.dispatch_transfer,
+            transfer_id=transfer_id,
+            revision=self.revision(transfer_id),
+        )
+        self.assertEqual(now, "STOCK_EXPIRED")
+        body = self.dispatch_at(transfer_id, earlier, actor=self.admin)
+        self.assertEqual(self.effective(body["transaction_id"]), earlier)
+        self.assertEqual(self.balance(self.shelf), 2)
+
     def test_the_pages_offer_the_effective_fields_and_post_them(self):
         transfer_id = self.two_stage(4, actor=self.supervisor)
         page = self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
@@ -474,6 +552,93 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
         self.assertEqual(self.balance(self.shelf), 11)
         self.post_at(withdrawal_id, self.ago(minutes=30))
         self.assertEqual(self.balance(self.shelf), 8)
+
+    def expired_now(self, quantity):
+        """A group usable until yesterday, the agency's date, received three days ago."""
+        yesterday = stock.agency_today(self.org) - datetime.timedelta(days=1)
+        return self.stock(quantity, lot="L2", expiry=yesterday.isoformat())
+
+    def page(self, view, method="get", data=None, **kwargs):
+        factory = RequestFactory()
+        path = "/inventory/withdrawals/"
+        if method == "post":
+            request = factory.post(path, {"operation_id": str(uuid4()), **(data or {})})
+        else:
+            request = factory.get(path, data or {})
+        request.cya_user = self.admin
+        with test_agency_modules({INVENTORY}):
+            return view(request, **kwargs)
+
+    def test_a_backdated_withdrawal_takes_a_group_usable_then_but_expired_now(self):
+        # LCR-3, LOT-4: expiry is judged on the agency's date at the effective instant; held
+        # quantities and the location are as they are now.
+        self.set_window(72)
+        group = self.expired_now(5)
+        lines = [self.wline(2, [self.pick(group, 2)])]
+        refused = self.refusal(withdrawals.create_withdrawal, header=dict(TRAINING), lines=lines)
+        self.assertEqual(refused, "STOCK_EXPIRED")
+        earlier = self.ago(hours=40)
+        withdrawal_id = self.invoke(
+            withdrawals.create_withdrawal, header=dict(TRAINING), lines=lines, as_of=earlier
+        ).body["withdrawal_id"]
+        # Posted now the group is expired; posted as of then it was usable.
+        self.assertEqual(self.refused_at(withdrawal_id, None), "STOCK_EXPIRED")
+        body = self.post_at(withdrawal_id, earlier)
+        self.assertEqual(
+            LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, earlier
+        )
+        self.assertEqual(self.balance(self.shelf), 3)
+
+    def test_a_draft_may_not_choose_groups_as_of_a_later_instant(self):
+        group = self.stock(5)
+        lines = [self.wline(2, [self.pick(group, 2)])]
+        later = timezone.now() + datetime.timedelta(hours=1)
+        refused = self.refusal(
+            withdrawals.create_withdrawal, header=dict(TRAINING), lines=lines, as_of=later
+        )
+        self.assertEqual(refused, "EFFECTIVE_AT_IN_FUTURE")
+        self.assertFalse(InventoryWithdrawal.objects.exists())
+
+    def test_the_editor_chooses_groups_as_of_an_earlier_instant(self):
+        self.set_window(72)
+        group = self.expired_now(5)
+        local = timezone.localtime(self.ago(hours=40)).replace(second=0, microsecond=0)
+        at = local.strftime("%Y-%m-%dT%H:%M")
+        data = {
+            "destination": "TRAINING",
+            "row_count": "1",
+            "line-0-target": self.item_id,
+            "line-0-quantity": "2",
+            "line-0-location": self.shelf,
+            "action": "save",
+        }
+        page = self.page(withdrawal_new)
+        self.assertContains(page, "Choose stock groups as of")
+        bad = self.page(withdrawal_new, "post", {**data, "when": "at", "at": "yesterday"})
+        self.assertContains(bad, "Enter the date and time it took effect", status_code=400)
+        self.assertFalse(InventoryWithdrawal.objects.exists())
+        created = self.page(withdrawal_new, "post", {**data, "when": "at", "at": at})
+        self.assertEqual(created.status_code, 302)
+        self.assertIn("when=at", created["Location"])
+        row = InventoryWithdrawal.objects.get()
+        (line,) = self.lines_of(row.pk)
+        (pick,) = line.picks.all()
+        self.assertEqual((pick.balance_id, pick.quantity), (group.pk, 2))
+        # The draft's page keeps the date and time for posting.
+        shown = self.page(
+            withdrawal_detail, data={"when": "at", "at": at}, withdrawal_id=str(row.pk)
+        )
+        self.assertContains(shown, f'value="{at}"', count=2)
+        posted = self.page(
+            withdrawal_detail,
+            "post",
+            {"action": "post", "revision": "1", "when": "at", "at": at},
+            withdrawal_id=str(row.pk),
+        )
+        self.assertEqual(posted.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual(row.posted_transaction.effective_at, local)
+        self.assertEqual(self.balance(self.shelf), 3)
 
     def test_a_refused_backdated_withdrawal_leaves_held_cost_and_value_unchanged(self):
         self.set_window(24)

@@ -120,6 +120,7 @@
   </section>
   <section class="panel" aria-labelledby="withdrawal-editor">
     <h2 id="withdrawal-editor">Lines</h2>
+    {% include "inventory/as_of_fields.html" with prefix="withdrawal-lines" %}
     <p><label for="withdrawal-scan">Scan or enter a code</label>
     <input id="withdrawal-scan" name="scan_code" maxlength="200" autocomplete="off" aria-describedby="withdrawal-scan-hint">
     <button type="submit" class="button" name="action" value="scan">Add by code</button></p>

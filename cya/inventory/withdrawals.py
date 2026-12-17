@@ -359,7 +359,7 @@ def _base_quantity(org_id, line):
     return entered["base_quantity"]
 
 
-def _suggestion(user, line, quantity):
+def _suggestion(user, line, quantity, as_of=None):
     return allocation.suggest(
         user,
         operation="WITHDRAWAL",
@@ -367,17 +367,20 @@ def _suggestion(user, line, quantity):
         variant_id=line["variant_id"],
         location_id=line["location_id"],
         quantity=quantity,
+        effective_at=as_of,
     )
 
 
-def _select(user, org_id, lines):
-    """Each line's base quantity and confirmed groups, checked against current stock (MOV-2)."""
+def _select(user, org_id, lines, as_of=None):
+    """Each line's base quantity and confirmed groups, checked against current stock (MOV-2).
+
+    Expiry is judged at ``as_of`` when the draft is chosen for an earlier posting (LCR-3)."""
     groups = set()
     for line in lines:
         base = _base_quantity(org_id, line)
         line["base_quantity"] = base
         if not line["picks"]:
-            if _suggestion(user, line, base).lines:
+            if _suggestion(user, line, base, as_of).lines:
                 raise CommandRefused("SELECTION_REQUIRED")
             line["physical_override"] = False
             continue
@@ -389,8 +392,12 @@ def _select(user, org_id, lines):
             location_id=line["location_id"],
             quantity=base,
             picks=line["picks"],
+            effective_at=as_of,
         )
-        if selection.shortfall and _suggestion(user, line, base).shortfall < selection.shortfall:
+        if (
+            selection.shortfall
+            and _suggestion(user, line, base, as_of).shortfall < selection.shortfall
+        ):
             raise CommandRefused("SELECTION_SHORT")
         for pick in line["picks"]:
             if pick["balance_id"] in groups:
@@ -548,18 +555,22 @@ def _plan(withdrawal_id, apply, audit, prior=None, body=None):
 # Commands -------------------------------------------------------------------------------------
 
 
-def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
+def create_withdrawal(*, header, lines=(), deficiency_id=None, as_of=None, **context):
     """Create a draft withdrawal with its destination and any lines (MOV-3, MOV-4).
 
     ``deficiency_id`` links it to a problem (INT-3): only on create, only while the agency has
     both modules (LINK_NOT_OFFERED otherwise), and only to a problem about a mapped inspection
     item whose vehicle is the ambulance named (DEFICIENCY_NOT_FOUND otherwise).
+
+    ``as_of`` chooses and checks the groups as they were at an earlier instant, for a posting to
+    be backdated there (LCR-3); the posting decides its own instant.
     """
     org_id = context["organization_id"]
     withdrawal_id = new_id()
     request = {"header": header, "lines": lines}
     if deficiency_id is not None:
         request["deficiency_id"] = deficiency_id
+    request.update(backdating.as_of_field(as_of))
 
     def build(actor):
         values = _header(header)
@@ -572,7 +583,7 @@ def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
             else _check_link(actor.user, org_id, values, deficiency_id)
         )
         _check_header(org_id, values)
-        _select(actor.user, org_id, cleaned)
+        _select(actor.user, org_id, cleaned, backdating.as_of_instant(as_of))
         audit = {}
 
         def apply(receipt, current):
@@ -592,7 +603,7 @@ def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
     return _run(context, "INVENTORY_WITHDRAWAL_CREATE", request, build)
 
 
-def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
+def update_withdrawal(*, withdrawal_id, revision, header, lines, as_of=None, **context):
     """Replace a draft's destination and all its lines; drafts only, at the current revision.
 
     A problem link is kept as it is: the header cannot name one (INVALID_WITHDRAWAL), and a
@@ -610,7 +621,7 @@ def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
         # change cannot turn the answer into one about the destination's references.
         _keep_link(row, values)
         _check_header(org_id, values, row)
-        _select(actor.user, org_id, cleaned)
+        _select(actor.user, org_id, cleaned, backdating.as_of_instant(as_of))
         prior = snapshot(row, existing)
         audit = {}
 
@@ -628,7 +639,13 @@ def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
     return _run(
         context,
         "INVENTORY_WITHDRAWAL_UPDATE",
-        {"withdrawal_id": withdrawal_id, "revision": revision, "header": header, "lines": lines},
+        {
+            "withdrawal_id": withdrawal_id,
+            "revision": revision,
+            "header": header,
+            "lines": lines,
+            **backdating.as_of_field(as_of),
+        },
         build,
     )
 
@@ -687,8 +704,10 @@ def post_withdrawal(*, withdrawal_id, revision, effective_at=None, reason="", **
         if not existing:
             raise CommandRefused("WITHDRAWAL_HAS_NO_LINES")
         _require_drafting(actor, Access(actor.user), [], existing)
+        instant = backdating.ledger_effective_at(effective_at)
         for line in existing:
-            # A line that confirmed no group is posted only while there is still none (MOV-2).
+            # A line that confirmed no group is posted only while there is still none (MOV-2),
+            # judged at the effective instant (LCR-3).
             values = {
                 "item_id": str(line.item_id),
                 "variant_id": str(line.variant_id) if line.variant_id else None,
@@ -696,7 +715,7 @@ def post_withdrawal(*, withdrawal_id, revision, effective_at=None, reason="", **
             }
             if (
                 not _ordered_picks(line)
-                and _suggestion(actor.user, values, line.base_quantity).lines
+                and _suggestion(actor.user, values, line.base_quantity, instant).lines
             ):
                 raise CommandRefused("SELECTION_REQUIRED")
         # LED-6, STO-3: every line's target and source location are checked as a withdrawal
@@ -716,7 +735,10 @@ def post_withdrawal(*, withdrawal_id, revision, effective_at=None, reason="", **
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
         # LOT-4, MOV-6: a group that is no longer usable is refused, not floored; there is no
         # override that issues expired stock. The ledger checks expiry and quarantine again.
-        today = stock.agency_today(actor.user.organization)
+        # Expiry is judged on the agency's date at the effective instant (LCR-3): a backdated
+        # withdrawal may take a group expired now that was usable then. Holds and the location's
+        # kind are as they are now.
+        today = stock.agency_today(actor.user.organization, instant)
         held = holds.held_quantities([pick.balance for _line, pick in picks])
         for _line, pick in picks:
             held_quantity = held.get(str(pick.balance.pk), 0)

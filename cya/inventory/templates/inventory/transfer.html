@@ -117,6 +117,7 @@
   </section>
   <section class="panel" aria-labelledby="transfer-editor">
     <h2 id="transfer-editor">Lines</h2>
+    {% include "inventory/as_of_fields.html" with prefix="transfer-lines" %}
     <p><label for="transfer-scan">Scan or enter a code</label>
     <input id="transfer-scan" name="scan_code" maxlength="200" autocomplete="off" aria-describedby="transfer-scan-hint">
     <button type="submit" class="button" name="action" value="scan">Add by code</button></p>
