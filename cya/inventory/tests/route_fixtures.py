@@ -28,9 +28,25 @@ ISOLATION_MARKERS = frozenset(
         # #613: the agency-A assigned asset's tag.
         "ISO-ASSET-2",
         "Synthetic isolation monitor",
+        # #617: the agency-A incident's description.
+        "Synthetic isolation incident",
         "Synthetic isolation hold",  # #595: the agency-A hold reason
     }
 )
+
+
+def report_incident(context, asset_id, description):
+    """One damage report on ``asset_id`` through its command (#617), whose authorization and
+    module availability are not what the route tests are about, so both checks are skipped."""
+    from cya.inventory import incidents
+
+    with (
+        mock.patch("cya.routing.modules.available", return_value=True),
+        mock.patch.object(incidents, "_may_report"),
+    ):
+        return incidents.report_incident(
+            kind="DAMAGE", description=description, asset_id=asset_id, **context
+        ).body["incident_id"]
 
 
 class InventoryIsolationFixtures:
@@ -39,7 +55,7 @@ class InventoryIsolationFixtures:
 
     def inventory_objects_of_a(self):
         """Ids by route parameter name, created in this order."""
-        found = {
+        objects = {
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
             "asset_id": self.agency_a_asset(),
@@ -53,13 +69,22 @@ class InventoryIsolationFixtures:
             "disposition_id": self.agency_a_disposition(),
             "hold_id": self.agency_a_hold(),
         }
+        objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
         # #596: the posted return's RETURN transaction, for the transaction page route.
         from cya.inventory.models import InventoryReturn
 
-        found["transaction_id"] = str(
-            InventoryReturn.objects.get(pk=found["return_id"]).posted_transaction_id
+        objects["transaction_id"] = str(
+            InventoryReturn.objects.get(pk=objects["return_id"]).posted_transaction_id
         )
-        return found
+        return objects
+
+    def agency_a_incident(self, asset_id):
+        """One open damage report of agency A (#617) on its asset, for the incident page route.
+        The database admits an incident only from its report command."""
+        from cya.routing.modules import INVENTORY, test_agency_modules
+
+        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+            return report_incident(self.context(), asset_id, "Synthetic isolation incident")
 
     def inventory_route_objects_of_a(self):
         """Ids for routes whose parameter name means another kind of object elsewhere.
@@ -319,8 +344,15 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-recipient-property": (("recipient_id", "recipient_id"),),
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
+    "inventory-incident": (("incident_id", "incident_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
+}
+
+# Query values taken from the seeded values: (query key, key in the seed's values) by route name.
+# The report form (#617) names its subject in the query and reads as not found without one.
+VIEW_AS_ROUTE_QUERY = {
+    "inventory-incident-new": (("asset", "asset_id"),),
 }
 
 
@@ -380,6 +412,10 @@ def seed_view_as_records(*, organization, crew, admin_context):
     from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
 
     ensure_default_disposition_reasons(organization.pk)
+    # The agency's property condition values (#617) for the condition page.
+    from cya.inventory.conditions import ensure_default_conditions
+
+    ensure_default_conditions(organization.pk)
     # The database admits a header only from its create command (#684), so the drafts are
     # recorded the way their create commands write them.
     from cya.testing.documents import record_draft_receipt, record_draft_withdrawal
@@ -520,6 +556,11 @@ def seed_view_as_records(*, organization, crew, admin_context):
 
     incoming = dispatch_two_stage_transfer(organization=organization, context=admin_context)
 
+    # An open damage report on the asset (#617) for the incident page, which those with property
+    # at the asset's home see; the Administrator's grant at the root covers it. The report form
+    # names the same asset in its query (VIEW_AS_ROUTE_QUERY).
+    incident_id = report_incident(admin_context(), str(asset.pk), "Synthetic view-as incident")
+
     return {
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
@@ -534,6 +575,7 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "recipient_id": str(recipient.pk),
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
+        "incident_id": incident_id,
         "hold_id": str(hold.pk),
         # #596: the posted return's RETURN transaction, for the transaction page.
         "transaction_id": str(returned.posted_transaction_id),

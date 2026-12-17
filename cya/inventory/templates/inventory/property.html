@@ -128,6 +128,8 @@
     <p><label for="new-location">Where it is now</label>
     <select id="new-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if form.location_id == location.pk|stringformat:'s' %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
     {% include "inventory/property_fields.html" with prefix="new" values=form %}
+    <p><label for="new-condition">Condition</label>
+    <select id="new-condition" name="condition_id"><option value="">Not recorded</option>{% for value in conditions %}<option value="{{ value.pk }}"{% if form.condition_id == value.pk|stringformat:'s' %} selected{% endif %}>{{ value.name }}</option>{% endfor %}</select></p>
     {% if may_enter_cost %}
     <p><label for="new-cost">Acquisition cost (empty if unknown)</label>
     <input id="new-cost" name="acquisition_cost" inputmode="decimal" value="{{ form.acquisition_cost }}"></p>

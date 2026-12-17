@@ -1,6 +1,6 @@
 # Inventory ledger corrections
 
-SPEC 10.9 LCR-1 to LCR-4, 10.8 MOV-12, 10.10 DSC-1 (SPEC 18.6.0); [issue #596](https://github.com/JustApu/CheckYourAmbulance/issues/596). Code: `cya/inventory/corrections.py`, `cya/inventory/transaction_views.py`, migrations `0054_ledger_corrections` and `0055_ledger_correction_rules`, and the restore steps in `holds.py` and `costs.py`.
+SPEC 10.9 LCR-1 to LCR-4, 10.8 MOV-12, 10.10 DSC-1 (SPEC 18.6.0); [issue #596](https://github.com/JustApu/CheckYourAmbulance/issues/596). Code: `cya/inventory/corrections.py`, `cya/inventory/transaction_views.py`, migrations `0056_ledger_corrections` and `0057_ledger_correction_rules`, and the restore steps in `holds.py` and `costs.py`.
 
 ## What a correction is
 

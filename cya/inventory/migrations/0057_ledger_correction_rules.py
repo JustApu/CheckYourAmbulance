@@ -29,6 +29,7 @@ from django.db import migrations
 
 _transfers = importlib.import_module("cya.inventory.migrations.0051_two_stage_transfer_rules")
 _holds = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
+_audit = importlib.import_module("cya.inventory.migrations.0055_property_condition_incident_rules")
 _rewrite = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")._rewrite
 _tenant_fk = _holds._tenant_fk
 
@@ -258,15 +259,15 @@ HOLD_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_stock_hold_event_bi`", _holds.HOL
 
 # The audit target ---------------------------------------------------------------------------
 
-KEPT_TARGETS = (*_holds.KEPT_TARGETS, "STOCK_HOLD")
-AUDIT_TARGET_CHECK = _holds.AUDIT_TARGET_CHECK.replace(
-    "'STOCK_HOLD')", "'STOCK_HOLD','LEDGER_CORRECTION')"
+KEPT_TARGETS = (*_audit.KEPT_TARGETS, *_audit.TARGETS)
+AUDIT_TARGET_CHECK = _audit.AUDIT_TARGET_CHECK.replace(
+    "'PROPERTY_INCIDENT')", "'PROPERTY_INCIDENT','LEDGER_CORRECTION')"
 )
-CREATE_AUDIT_TARGET_GUARD = _holds.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
-    "h.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
-    "h.organization_id=NEW.organization_id))\n"
+CREATE_AUDIT_TARGET_GUARD = _audit.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM property_incident pi WHERE pi.id=NEW.target_id AND "
+    "pi.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM property_incident pi WHERE pi.id=NEW.target_id AND "
+    "pi.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'LEDGER_CORRECTION' AND NOT EXISTS (\n"
     " SELECT 1 FROM ledger_transaction t WHERE t.id=NEW.target_id AND "
     "t.organization_id=NEW.organization_id AND t.transaction_type='CORRECTION')) THEN",
@@ -289,9 +290,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _holds.CREATE_AUDIT_TARGET_GUARD,
+    _audit.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_holds.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_audit.AUDIT_TARGET_CHECK})",
 ]
 
 _TENANT_FKS = (
@@ -304,9 +305,14 @@ SQL = [
     *HOLD_TRIGGER_SQL,
     *AUDIT_SQL,
 ]
-# The composite tenant foreign keys go first: a surviving one would refuse 0054's column drops.
+# The composite tenant foreign keys go first: a surviving one would refuse 0056's column drops.
 REVERSE_SQL = [
     *(f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`" for table, _c, _t, name in _TENANT_FKS),
+    # InnoDB keeps the index it created for each foreign key; drop it too (#703).
+    *(
+        f"ALTER TABLE `{table}` DROP INDEX IF EXISTS `{name}`"
+        for table, _c, _t, name in _TENANT_FKS
+    ),
     *AUDIT_REVERSE_SQL,
     *HOLD_TRIGGER_REVERSE_SQL,
     *LEDGER_TRIGGER_REVERSE_SQL,
@@ -342,7 +348,7 @@ def refuse_reverse_with_corrections(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0054_ledger_corrections")]
+    dependencies = [("cya_inventory", "0056_ledger_corrections")]
     operations = [
         migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_corrections),

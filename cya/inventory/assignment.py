@@ -73,7 +73,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import allocation, costs, ledger
+from cya.inventory import allocation, conditions, costs, ledger
 from cya.inventory import property as assets
 from cya.inventory.commands import authorizer
 from cya.inventory.costs import MAX_REASON
@@ -523,15 +523,20 @@ def assign(
     variant_id=None,
     quantity=None,
     location_id=None,
+    condition_id=None,
     **context,
 ):
     """Assign an asset (PROP-5). ``revision`` is the asset's. Without ``kind`` the default return
     policy decides the terms; other terms than its default are an override and need
-    ``override_reason`` (PROP-6).
+    ``override_reason`` (PROP-6). ``condition_id``, if given, records the asset's condition at
+    issue: one of the agency's active values (PROP-12).
 
     Without ``asset_id``, assign ``quantity`` base units of the returnable ``item_id`` (and
     ``variant_id``) from the source ``location_id`` instead (part B; ``revision`` stays None)."""
     if asset_id is None:
+        if condition_id is not None:
+            # A condition value is recorded of an asset only (PROP-12).
+            raise CommandRefused("INVALID_SUBJECT")
         return _assign_quantity(
             item_id=item_id,
             variant_id=variant_id,
@@ -560,6 +565,9 @@ def assign(
         "expected_return_on": None if expected_return_on is None else str(expected_return_on),
         "override_reason": override_reason,
     }
+    if condition_id is not None:
+        # Without a condition the request keeps its earlier shape and replay digest.
+        request["condition_id"] = str(condition_id)
 
     def check(actor, row):
         homes = [row.home_location_id]
@@ -600,6 +608,7 @@ def assign(
             if row.status == "PERMANENTLY_ISSUED":
                 raise CommandRefused("ASSET_PERMANENTLY_ISSUED")
             assignee = _assignee(org_id, assignee_kind, target_id, text, row)
+            condition = conditions.chosen_condition(org_id, condition_id)
             today = assets._today(current, receipt)
             policy = policy_for(org_id, row.item)
             terms_kind, terms_expected, overridden = _assignment_terms(
@@ -637,6 +646,7 @@ def assign(
                 assets._save(receipt, current, row, ["custodian"], "CUSTODY_CHANGED")
             if terms_kind == "PERMANENT":
                 _issue(receipt, current, row, assignment.prior_status)
+            assets.record_condition(receipt, current, row, condition)
 
         return _plan(
             assignment_id,
@@ -956,9 +966,12 @@ def _return_quantity(receipt, actor, assignment, latest, cleaned, transaction_id
     )
 
 
-def return_assignment(*, assignment_id, revision, quantity=None, location_id=None, **context):
+def return_assignment(
+    *, assignment_id, revision, quantity=None, location_id=None, condition_id=None, **context
+):
     """Record that an assigned asset came back (PROP-5). A permanent issue's asset gets back its
-    prior status (PROP-6); the recipient stops being custodian if they still are.
+    prior status (PROP-6); the recipient stops being custodian if they still are. With
+    ``condition_id``, the asset's condition on return is recorded too (PROP-12).
 
     For a returnable quantity: bring back ``quantity`` base units (default: all of it) into
     ``location_id`` (default: its source location), posting a PROPERTY_RETURN transaction with
@@ -971,6 +984,7 @@ def return_assignment(*, assignment_id, revision, quantity=None, location_id=Non
     def prepare():
         cleaned["quantity"] = _quantity(quantity, required=False)
         cleaned["location"] = _id(location_id, "LOCATION_NOT_FOUND")
+        cleaned["condition"] = _id(condition_id, "INVALID_CONDITION")
 
     def where(assignment):
         # A quantity's return needs property at both ends: the source it was taken from, and
@@ -982,6 +996,9 @@ def return_assignment(*, assignment_id, revision, quantity=None, location_id=Non
 
     def change(receipt, actor, assignment, latest, asset):
         if assignment.quantity is not None:
+            if cleaned["condition"] is not None:
+                # A condition value is recorded of an asset only (PROP-12).
+                raise CommandRefused("INVALID_SUBJECT")
             _return_quantity(receipt, actor, assignment, latest, cleaned, transaction_id)
             return
         if cleaned["quantity"] is not None or cleaned["location"] is not None:
@@ -998,14 +1015,18 @@ def return_assignment(*, assignment_id, revision, quantity=None, location_id=Non
             prior=latest.prior_status,
             reason="",
         )
+        condition = conditions.chosen_condition(org_id, cleaned["condition"])
         if asset.status in assets.CLOSED_STATUSES:
             # A retired or written-off asset changes no further (PROP-12); the return is recorded.
+            if condition is not None:
+                raise CommandRefused("ASSET_CLOSED")
             return
         if latest.kind == "PERMANENT":
             _end_issue(receipt, actor, asset, latest.prior_status, PERMANENT_END_TEXT)
         if assignment.recipient_id is not None and asset.custodian_id == assignment.recipient_id:
             asset.custodian = None
             assets._save(receipt, actor, asset, ["custodian"], "CUSTODY_CHANGED")
+        assets.record_condition(receipt, actor, asset, condition)
 
     # An asset's request keeps its part A shape, so its replay digest is unchanged.
     request = {}
@@ -1014,6 +1035,8 @@ def return_assignment(*, assignment_id, revision, quantity=None, location_id=Non
             "quantity": quantity,
             "location_id": None if location_id is None else str(location_id),
         }
+    if condition_id is not None:
+        request["condition_id"] = str(condition_id)
     return _assignment_change(
         context,
         RETURN,

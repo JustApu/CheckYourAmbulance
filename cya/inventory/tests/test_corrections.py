@@ -418,7 +418,7 @@ class CorrectionDatabaseTests(CorrectionCase):
             self.direct_transaction(transaction_id, "RECEIPT", 1, posted)
 
     def test_reverse_guard_refuses_while_corrections_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0055_ledger_correction_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0057_ledger_correction_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

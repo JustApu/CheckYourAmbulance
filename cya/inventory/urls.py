@@ -8,12 +8,14 @@ from django.urls import path
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import assignment_views as inventory_assignment_views
 from cya.inventory import catalog_views as inventory_catalog_views
+from cya.inventory import condition_views as inventory_condition_views
 from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
+from cya.inventory import incident_views as inventory_incident_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
@@ -125,6 +127,11 @@ urlpatterns = [
         name="inventory-disposition-reasons",
     ),
     path(
+        "property-conditions/",
+        inventory_condition_views.condition_list,
+        name="inventory-property-conditions",
+    ),
+    path(
         "transfers/",
         inventory_transfer_views.transfer_list,
         name="inventory-transfers",
@@ -206,6 +213,18 @@ urlpatterns = [
         "return-policies/",
         inventory_assignment_views.return_policies,
         name="inventory-return-policies",
+    ),
+    path("incidents/", inventory_incident_views.incident_list, name="inventory-incidents"),
+    # Before the incident route, which would otherwise take ``new`` as an incident id.
+    path(
+        "incidents/new/",
+        inventory_incident_views.incident_new,
+        name="inventory-incident-new",
+    ),
+    path(
+        "incidents/<str:incident_id>/",
+        inventory_incident_views.incident_detail,
+        name="inventory-incident",
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),
