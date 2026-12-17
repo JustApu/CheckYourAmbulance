@@ -182,6 +182,11 @@ class ThresholdCommandTests(ThresholdCase):
                 action="STOCK_THRESHOLD_SET", outcome="DENIED", actor_user=self.supervisor
             ).exists()
         )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="STOCK_THRESHOLD_CLEAR", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
 
     def test_history_set_revise_clear_and_set_again(self):
         threshold_id = self.put(minimum=5, target=10)["threshold_id"]

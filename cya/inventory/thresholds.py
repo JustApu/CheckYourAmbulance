@@ -230,14 +230,17 @@ def _target(organization_id, item_id, variant_id):
     return item, variant
 
 
-def _scope(organization_id, scope, location_id, user):
+def _scope(organization_id, scope, location_id, actor):
+    """The threshold's location, refusing a scope the actor may not manage. A denial carries the
+    actor, so its DENIED audit event names them (as the authorization commands do)."""
+    user = actor.user
     if scope not in THRESHOLD_SCOPES:
         raise CommandRefused("INVALID_THRESHOLD_SCOPE")
     if scope == "AGENCY":
         if location_id not in (None, ""):
             raise CommandRefused("INVALID_THRESHOLD_SCOPE")
         if not stock.allowed_at_root(user, "manage_stock"):
-            raise CommandDenied()
+            raise CommandDenied(actor)
         return None
     location_id = _id(location_id, "LOCATION_NOT_FOUND")
     if location_id is None:
@@ -248,7 +251,7 @@ def _scope(organization_id, scope, location_id, user):
     if location is None:
         raise CommandRefused("LOCATION_NOT_FOUND")
     if not effective_access(user=user, permission="manage_stock", location_id=location_id).allowed:
-        raise CommandDenied()
+        raise CommandDenied(actor)
     if location.state != "ACTIVE" or location.kind != "ORDINARY":
         raise CommandRefused("LOCATION_NOT_ELIGIBLE")
     return location
@@ -326,7 +329,7 @@ def set_threshold(
 
     def build(actor):
         item, variant = _target(org_id, item_id, variant_id)
-        location = _scope(org_id, scope, location_id, actor.user)
+        location = _scope(org_id, scope, location_id, actor)
         existing = (
             StockThreshold.objects.select_for_update()
             .filter(organization_id=org_id, scope=scope, item=item, variant=variant)
@@ -407,7 +410,7 @@ def clear_threshold(*, threshold_id, revision, reason="", **context):
         if threshold is None:
             raise CommandRefused("THRESHOLD_NOT_FOUND")
         if not may_manage(actor.user, threshold):
-            raise CommandDenied()
+            raise CommandDenied(actor)
         latest = latest_event(threshold)
         if latest is None or latest.sequence != revision:
             raise CommandRefused("STALE_REVISION")
