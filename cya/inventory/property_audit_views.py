@@ -492,14 +492,16 @@ def audit_detail(request, audit_id):
         for finding in findings:
             finding.kind_label = property_audits.KIND_LABELS[finding.kind]
             finding.is_current = str(finding.pk) not in replaced
-            finding.resolution = resolutions.get(str(finding.pk))
-            if finding.resolution is not None:
-                finding.outcome_label = OUTCOME_LABELS[finding.resolution.outcome]
+            # Not ``finding.resolution``: that is the reverse one-to-one descriptor, which raises
+            # on read when set to None and no row exists.
+            finding.reconciled = resolutions.get(str(finding.pk))
+            if finding.reconciled is not None:
+                finding.outcome_label = OUTCOME_LABELS[finding.reconciled.outcome]
             finding.reconcilable = (
                 row.status == "FINISHED"
                 and finding.is_current
                 and finding.kind != "FOUND_OK"
-                and finding.resolution is None
+                and finding.reconciled is None
                 and property_audits.may_reconcile(access, row, finding)
             )
             finding.discrepancy_ids = [

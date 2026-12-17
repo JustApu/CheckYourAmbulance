@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from django.db import connection
 from django.test import RequestFactory
+from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
@@ -253,11 +254,13 @@ class AdjustmentTests(ReconciliationCase):
             "INVALID_TRANSACTION_TYPE",
         )
         adjustment = LedgerTransaction.objects.get(count_line_id=spot["line_id"])
+        (adjusted_line,) = LedgerLine.objects.filter(ledger_transaction_id=adjustment.pk)
+        # A well-formed correction, so the refusal is the type's (shape is checked first).
         refused = self.refusal(
             corrections.correct_transaction,
             transaction_id=str(adjustment.pk),
             revision=0,
-            reversals=[],
+            reversals=[{"line_id": str(adjusted_line.pk), "quantity": 1}],
             reason=WHY,
         )
         self.assertEqual(refused, "NOT_CORRECTABLE")
@@ -361,7 +364,12 @@ class RecountAndConflictTests(ReconciliationCase):
         self.spot(10)
         self.assertTrue(self.reviewed(spot["count_id"])[spot["line_id"]].recount_done)
         self.assertEqual(reconciliation.filtered_counts(self.admin, "recount")[0], [])
-        event = InventoryCountEvent.objects.filter(count_id=spot["count_id"]).last()
+        # Event ids are random: the latest is the highest sequence.
+        event = (
+            InventoryCountEvent.objects.filter(count_id=spot["count_id"])
+            .order_by("sequence")
+            .last()
+        )
         self.assertEqual(
             (event.event_type, event.snapshot["line_id"]), ("RECOUNT_REQUESTED", spot["line_id"])
         )
@@ -378,7 +386,13 @@ class RecountAndConflictTests(ReconciliationCase):
         self.assertTrue(self.reviewed(disagreeing["count_id"])[disagreeing["line_id"]].conflict)
 
     def test_the_list_filters_counts_awaiting_reconciliation_and_needing_review(self):
-        self.stock(10)
+        # Received an hour earlier, so the late withdrawal below never takes the shelf negative.
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 10)],
+            effective_at=timezone.now() - datetime.timedelta(hours=1),
+            reason="Synthetic earlier receipt",
+        )
         spot = self.spot(9)
         rows, _more = reconciliation.filtered_counts(self.admin, "unreconciled")
         self.assertEqual([str(row.pk) for row in rows], [spot["count_id"]])

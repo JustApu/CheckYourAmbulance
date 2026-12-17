@@ -93,7 +93,7 @@
   {{ finding.actor_user.display_name }}, <time datetime="{{ finding.recorded_at|utc_iso }}">{{ finding.recorded_at|station_time }}</time>.{% if not finding.is_current %} Replaced.{% endif %}</p>
   {% if finding.note %}<p>{{ finding.note|linebreaksbr }}</p>{% endif %}
   {% for discrepancy_id in finding.discrepancy_ids %}<p><a href="{% url 'inventory-discrepancy' discrepancy_id %}">Discrepancy</a></p>{% endfor %}
-  {% if finding.resolution %}<p>Reconciled: {{ finding.outcome_label }}{% if finding.resolution.reason %}: {{ finding.resolution.reason }}{% endif %}</p>{% endif %}
+  {% if finding.reconciled %}<p>Reconciled: {{ finding.outcome_label }}{% if finding.reconciled.reason %}: {{ finding.reconciled.reason }}{% endif %}</p>{% endif %}
   {% if finding.reconcilable %}
   <form method="post" aria-label="Reconcile finding {{ finding.finding_number }}">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="reconcile"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="finding_id" value="{{ finding.pk }}">

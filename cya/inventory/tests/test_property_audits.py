@@ -145,13 +145,15 @@ class ScopeTests(AuditCase):
         third = self.add(values={"asset_tag": "A-104", "serial_number": "SN-104"})
         self.assign_to(self.person, third)
         fourth = self.add(values={"asset_tag": "A-105", "serial_number": "SN-105"})
-        self.change(
-            assignments.assign,
-            fourth,
-            assignee_kind="VEHICLE",
-            vehicle_text="Synthetic Medic 7",
-            kind="INDEFINITE",
-        )
+        # A free-text ambulance needs an agency without vehicle checks (MOV-4).
+        with test_agency_modules({INVENTORY}, agency_id=self.org.pk):
+            self.change(
+                assignments.assign,
+                fourth,
+                assignee_kind="VEHICLE",
+                vehicle_text="Synthetic Medic 7",
+                kind="INDEFINITE",
+            )
         cases = (
             ({"home_location_id": self.other_station}, [self.second_id]),
             ({"category": category}, sorted([self.asset_id, self.second_id, third, fourth])),
@@ -192,7 +194,9 @@ class ScopeTests(AuditCase):
 
 class FindingTests(AuditCase):
     def test_two_auditors_record_together_and_each_is_attributed(self):
-        self.allow("property", self.other_station)
+        # A whole-agency audit is run with property at the root; the first station is denied.
+        self.allow("property")
+        self.deny("property", self.station)
         audit_id = self.open()
         self.record(audit_id, {"asset_code": "A-100"})
         self.record(audit_id, {"asset_code": "BC-101"}, actor=self.supervisor)
@@ -460,7 +464,7 @@ class ScheduleTests(AuditCase):
                 "AND TABLE_NAME = 'property_audit_schedule' "
                 "AND INDEX_NAME = 'prop_audit_sched_scope_key' GROUP BY NON_UNIQUE"
             )
-            self.assertEqual(cursor.fetchall(), [(0, "organization_id,scope_key")])
+            self.assertEqual(list(cursor.fetchall()), [(0, "organization_id,scope_key")])
 
     def test_two_first_sets_of_one_scope_have_one_winner(self):
         def set_one(actor):
