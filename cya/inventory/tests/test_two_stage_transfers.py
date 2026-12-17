@@ -41,6 +41,7 @@ from cya.inventory.transfer_views import (
     transfer_receive,
 )
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.shell.templatetags.station_time import utc_iso
 
 SOURCE_NAME = "Synthetic supply shelf"
 DESTINATION_NAME = "Synthetic cabinet"
@@ -713,7 +714,7 @@ class TwoStagePageCase(TwoStageCase):
 
 
 class TwoStageVisibilityTests(TwoStagePageCase):
-    """IAZ-5 with the owner's option A (OQ-107), for the four classes of user."""
+    """IAZ-5 with the owner's option B (OQ-107), for the four classes of user."""
 
     def read_paths(self, transfer_id, show):
         """Which reads of the transfer each class gets, as (list, detail and its history,
@@ -853,6 +854,60 @@ class TwoStageVisibilityTests(TwoStagePageCase):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, content)
 
+    def test_oq107_the_transfer_list_shows_exactly_four_fields_of_an_incoming_delivery(self):
+        """The owner's decision lets a destination-only receiver see, on /inventory/transfers/,
+        each incoming delivery's reference, dispatch time, source and destination, linking to its
+        receive page, and nothing from the both-ends view."""
+        transfer_id = self.dispatched(4, unit_cost="7.13")
+        self.receive(transfer_id, [1], notes="Synthetic receiver note")
+        row = InventoryTransfer.objects.get(pk=transfer_id)
+        (delivery,) = transfers.incoming_transfers(self.receiver)[0]
+        self.assertEqual(
+            delivery,
+            {
+                "transfer_id": transfer_id,
+                "reference": transfers.reference(transfer_id),
+                "dispatched_at": row.dispatched_at,
+                "source_name": SOURCE_NAME,
+                "destination_name": DESTINATION_NAME,
+            },
+        )
+        page = self.call(transfer_list, self.receiver)
+        self.assertEqual(page.status_code, 200)
+        content = page.content.decode()
+        start = content.index('id="incoming-deliveries"')
+        section = content[start : content.index("</section>", start)]
+        for present in (
+            self.receive_url(transfer_id),
+            transfers.reference(transfer_id),
+            SOURCE_NAME,
+            DESTINATION_NAME,
+            escape(utc_iso(row.dispatched_at)),
+        ):
+            with self.subTest(present=present):
+                self.assertIn(present, section)
+        # Nothing from the both-ends view, on the delivery's row or anywhere on the page: not the
+        # dispatcher, notes, items, quantities, costs, receipts, history or the transfer's page.
+        for absent in (
+            self.supervisor.display_name,
+            DISPATCH_NOTE,
+            "Synthetic receiver note",
+            "Synthetic exam glove",
+            "7.13",
+            "28.52",
+            'id="transfer-history"',
+            f'/inventory/transfers/{transfer_id}/"',
+        ):
+            with self.subTest(absent=absent):
+                self.assertNotIn(absent, content)
+        # Each row has four cells, and its one link is the receive page.
+        self.assertEqual(section.count("<td>"), 4)
+        self.assertEqual(section.count("<a "), 1)
+        # The transfer itself is still absent from every list filter.
+        for show in ("drafts", "in_transit", "posted", "received", "closed", "discarded"):
+            with self.subTest(show=show):
+                self.assertFalse(self.listed(self.receiver, transfer_id, show))
+
     def test_iaz5_the_source_only_dispatcher_sees_no_audit_of_the_transfer_in_transit(self):
         transfer_id = self.dispatched(4)
         # The audit was written, attributed to the dispatcher...
@@ -969,9 +1024,9 @@ class TwoStagePageTests(TwoStagePageCase):
         (pick,) = self.picks_of(transfer_id)
         listed = self.call(transfer_list, self.receiver)
         self.assertContains(listed, self.receive_url(transfer_id))
-        # The delivery names its origin (OQ-107, option B), but not the dispatch note.
+        # The list names the delivery's origin (OQ-107), but not its dispatcher or note.
         self.assertContains(listed, SOURCE_NAME)
-        self.assertContains(listed, self.supervisor.display_name)
+        self.assertNotContains(listed, self.supervisor.display_name)
         self.assertNotContains(listed, DISPATCH_NOTE)
 
         def post(data, revision):

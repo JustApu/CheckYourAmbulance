@@ -1008,8 +1008,10 @@ def reference(transfer_id):
 def incoming_transfers(user, *, limit=200):
     """Transfers in transit that ``user`` may receive, oldest dispatch first (MOV-8, OQ-107).
 
-    Returns (deliveries, more): each the incoming delivery's header only (``incoming``), never
-    the transfer itself, so a receiver without view stock at both ends learns nothing else.
+    Returns (deliveries, more), for the incoming deliveries on the transfer list. The owner's
+    decision allows that list exactly four fields of each delivery (LISTED_FIELDS): its reference,
+    when it was dispatched, the source and the destination, with the id its receive link needs.
+    Never the transfer itself or the dispatcher, which only the receive page shows.
     """
     access = Access(user)
     rows = list(
@@ -1017,9 +1019,15 @@ def incoming_transfers(user, *, limit=200):
         .select_related(*DELIVERY_RELATED)
         .order_by("dispatched_at", "id")[:LIST_SCAN]
     )
-    shown = [_delivery(row) for row in rows if may_receive(access, row)]
+    shown = [
+        {field: delivery[field] for field in ("transfer_id", *LISTED_FIELDS)}
+        for delivery in (_delivery(row) for row in rows if may_receive(access, row))
+    ]
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 
+
+# What the transfer list shows of an incoming delivery (OQ-107, owner 2026-12-17).
+LISTED_FIELDS = ("reference", "dispatched_at", "source_name", "destination_name")
 
 DELIVERY_RELATED = (
     "source_location",

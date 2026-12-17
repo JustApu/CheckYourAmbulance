@@ -18,7 +18,7 @@
     {% for delivery in deliveries %}
     <tr>
       <td><a href="{% url 'inventory-transfer-receive' delivery.transfer_id %}">Transfer {{ delivery.reference }}</a></td>
-      <td><time datetime="{{ delivery.dispatched_at|utc_iso }}">{{ delivery.dispatched_at|station_time }}</time> by {{ delivery.dispatched_by }}</td>
+      <td><time datetime="{{ delivery.dispatched_at|utc_iso }}">{{ delivery.dispatched_at|station_time }}</time></td>
       <td>{{ delivery.source_name }}</td>
       <td>{{ delivery.destination_name }}</td>
     </tr>
