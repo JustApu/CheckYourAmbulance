@@ -31,7 +31,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import allocation, ledger, units
+from cya.inventory import allocation, holds, ledger, units
 from cya.inventory.models import (
     MAX_DISPOSITION_NOTES,
     InventoryDisposition,
@@ -561,6 +561,9 @@ def post_disposition(*, disposition_id, revision, **context):
             for line in existing:
                 line.removed = line.base_quantity
                 line.save(update_fields=["removed"])
+            audit["holds_disposed"] = holds.consume_disposed(
+                receipt, current, created, disposition_id
+            )
             row.status = "POSTED"
             row.posted_transaction = LedgerTransaction.objects.get(pk=transaction_id)
             row.posted_at = receipt.recorded_at

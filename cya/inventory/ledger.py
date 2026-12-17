@@ -58,7 +58,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import catalog, costs, units
+from cya.inventory import catalog, costs, holds, units
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -437,6 +437,26 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
     return movements
 
 
+def _held_available(org_id, movements):
+    """MOV-12, LED-4: a routine outgoing movement may take only unheld stock.
+
+    ``_balances`` has already locked the groups, so this check sees the same hold state as the
+    posting that would move them. Disposition is deliberately excluded: it needs adjust and may
+    take held stock, and its command records the resulting hold events.
+    """
+    balances = [movement["balance"] for movement in movements if movement["delta"] < 0]
+    if not balances:
+        return
+    held = holds.held_quantities(balances)
+    for movement in movements:
+        if movement["delta"] >= 0:
+            continue
+        balance = movement["balance"]
+        available = max(0, balance.quantity - held.get(str(balance.pk), 0))
+        if -movement["delta"] > available:
+            raise CommandRefused("STOCK_HELD")
+
+
 def _balances(org_id, movements, floor_at_zero=False):
     """Lock each named stock group in key order, creating a group that stock enters (LED-4).
 
@@ -585,6 +605,8 @@ def prepare_posting(
         zone = ZoneInfo(current.user.organization.station_zone)
         requested = _movements(cleaned, targets, rows, transaction_type, instant, zone)
         _balances(org_id, requested, floor_at_zero)
+        if transaction_type in {"WITHDRAWAL", "TRANSFER"}:
+            _held_available(org_id, requested)
         if instant < recorded:
             for movement in requested:
                 _never_negative(movement, instant)

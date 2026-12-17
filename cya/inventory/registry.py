@@ -35,6 +35,10 @@ ROUTES = frozenset(
         "inventory-disposition-new",
         "inventory-disposition",
         "inventory-disposition-reasons",
+        "inventory-holds",
+        "inventory-hold-new",
+        "inventory-hold",
+        "inventory-recall",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -117,6 +121,14 @@ VIEW_AS_READABLE = frozenset(
         "inventory-disposition-new",
         "inventory-disposition",
         "inventory-disposition-reasons",
+        # Holds and recall (SPEC 10.8 MOV-12, issue #595): the hold list, placement form and
+        # history show only the holds whose scope the target user may see; release is a POST,
+        # refused under view-as. The recall trace is read-only and shows only ledger movements
+        # at locations where the target may view stock.
+        "inventory-holds",
+        "inventory-hold-new",
+        "inventory-hold",
+        "inventory-recall",
         # Transfers (SPEC 10.8 MOV-7, issue #591): the list and a transfer show only what the
         # target user may see, and the new-transfer form only to a target with manage stock at an
         # active location. Saving, posting and discarding are POSTs, refused under view-as by the
@@ -174,6 +186,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-disposition-new",
         "inventory-disposition",
         "inventory-disposition-reasons",
+        "inventory-holds",
+        "inventory-hold-new",
+        "inventory-hold",
+        "inventory-recall",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -211,6 +227,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "INVENTORY_RETURN": "InventoryReturn",
         "INVENTORY_DISPOSITION": "InventoryDisposition",
         "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
+        "STOCK_HOLD": "StockHold",
     }
 )
 
@@ -245,6 +262,8 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
         "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
         "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
+        "stock_hold",  # issue #595: immutable hold placements (MOV-12)
+        "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -319,6 +338,8 @@ TEST_TRUNCATE_TABLES = (
     "inventory_discrepancy",
     "ledger_line",
     "ledger_transaction",
+    "stock_hold_event",
+    "stock_hold",
     "stock_balance",
     "property_asset_event",
     "property_asset",

@@ -3084,3 +3084,151 @@ class InventoryDispositionEvent(models.Model):
 
     def __str__(self):
         return f"InventoryDispositionEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Holds (SPEC 10.8 MOV-12, issue #595). A stock_hold row is an immutable placement; release and
+# disposal are append-only events. Current state is read from the events, never stored on a mutable
+# header. Item/lot holds apply to current and future matching stock; a quantity hold names the
+# exact stock group its placement allocated.
+HOLD_SCOPES = ("AGENCY", "LOCATION")
+HOLD_TARGET_KINDS = ("ITEM", "LOT", "QUANTITY")
+HOLD_EVENT_TYPES = ("PLACED", "RELEASED", "DISPOSED")
+MAX_HOLD_REASON = 1000
+
+
+class StockHold(models.Model):
+    """One placed hold target (MOV-12). Append-only; release/disposal are events."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    batch_id = IdentityIDField()
+    scope = models.CharField(max_length=8)
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    target_kind = models.CharField(max_length=8)
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    quantity = models.PositiveIntegerField(null=True)
+    balance = models.ForeignKey(StockBalance, null=True, on_delete=models.PROTECT, related_name="+")
+    reason = models.TextField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "stock_hold"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="stock_hold_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(scope__in=HOLD_SCOPES), name="stock_hold_scope"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_kind__in=HOLD_TARGET_KINDS),
+                name="stock_hold_target_kind",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(scope="AGENCY", location__isnull=True)
+                    | models.Q(scope="LOCATION", location__isnull=False)
+                ),
+                name="stock_hold_scope_location",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        target_kind="ITEM",
+                        lot="",
+                        expiry__isnull=True,
+                        quantity__isnull=True,
+                        balance__isnull=True,
+                    )
+                    | models.Q(
+                        target_kind="LOT",
+                        expiry__isnull=True,
+                        quantity__isnull=True,
+                        balance__isnull=True,
+                    )
+                    | models.Q(
+                        target_kind="QUANTITY",
+                        quantity__isnull=False,
+                        balance__isnull=False,
+                    )
+                ),
+                name="stock_hold_target_fields",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__isnull=True) | models.Q(quantity__gte=1),
+                name="stock_hold_quantity_min",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="stock_hold_reason_required"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "batch_id"], name="stock_hold_batch"),
+            models.Index(
+                fields=["organization", "target_kind", "item", "variant", "lot"],
+                name="stock_hold_target",
+            ),
+            models.Index(fields=["organization", "balance"], name="stock_hold_balance"),
+        ]
+
+    def __str__(self):
+        return f"StockHold {self.target_kind} ({self.pk})"
+
+
+class StockHoldEvent(models.Model):
+    """One PLACED/RELEASED/DISPOSED transition of a hold (MOV-12). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    hold = models.ForeignKey(StockHold, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=8)
+    quantity = models.PositiveIntegerField(null=True)
+    reason = models.TextField(default="", blank=True)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "stock_hold_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="stock_hold_evt_org_id"),
+            models.UniqueConstraint(fields=["hold", "sequence"], name="stock_hold_evt_sequence"),
+            models.UniqueConstraint(
+                fields=["hold", "command", "event_type"],
+                name="stock_hold_evt_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="stock_hold_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=HOLD_EVENT_TYPES),
+                name="stock_hold_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__isnull=True) | models.Q(quantity__gte=1),
+                name="stock_hold_evt_quantity_min",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "hold", "sequence"], name="stock_hold_evt_order"),
+        ]
+
+    def __str__(self):
+        return f"StockHoldEvent {self.event_type} #{self.sequence} ({self.pk})"

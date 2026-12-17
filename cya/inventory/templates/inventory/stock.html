@@ -27,7 +27,7 @@
       <td>{% if group.lot %}{{ group.lot }}{% else %}No lot{% endif %}</td>
       <td>{% if group.expiry %}{{ group.expiry.isoformat }}{% else %}No date{% endif %}</td>
       <td>{{ group.quantity }} {{ summary.item.base_unit }}</td>
-      <td>{% if group.usable %}Usable{% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}{% if group.warning_days %}; expiring within {{ group.warning_days }} day{{ group.warning_days|pluralize }}{% endif %}</td>
+      <td>{% if group.usable %}Usable{% elif group.available_quantity %}{{ group.available_quantity }} of {{ group.quantity }} usable ({{ group.held_quantity }} held){% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}{% if group.warning_days %}; expiring within {{ group.warning_days }} day{{ group.warning_days|pluralize }}{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
