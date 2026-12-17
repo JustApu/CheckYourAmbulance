@@ -1,0 +1,195 @@
+"""The inventory module's URLs, included under inventory/ by cya/urls.py (issue #692).
+
+Every name here is marked in cya/inventory/registry.py (URL_NAMES).
+"""
+
+from django.urls import path
+
+from cya.inventory import access_views as inventory_access_views
+from cya.inventory import assignment_views as inventory_assignment_views
+from cya.inventory import catalog_views as inventory_catalog_views
+from cya.inventory import cost_views as inventory_cost_views
+from cya.inventory import count_views as inventory_count_views
+from cya.inventory import discrepancy_views as inventory_discrepancy_views
+from cya.inventory import disposition_views as inventory_disposition_views
+from cya.inventory import home_views as inventory_home_views
+from cya.inventory import property_views as inventory_property_views
+from cya.inventory import receipt_type_views as inventory_receipt_type_views
+from cya.inventory import receiving_views as inventory_receiving_views
+from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import return_views as inventory_return_views
+from cya.inventory import scan_views as inventory_scan_views
+from cya.inventory import stock_views as inventory_stock_views
+from cya.inventory import supplier_views as inventory_supplier_views
+from cya.inventory import transfer_views as inventory_transfer_views
+from cya.inventory import withdrawal_views as inventory_withdrawal_views
+
+urlpatterns = [
+    path("", inventory_home_views.home, name="inventory-home"),
+    path("access/", inventory_access_views.access, name="inventory-access"),
+    path("stock/", inventory_stock_views.stock_list, name="inventory-stock"),
+    path("value/", inventory_cost_views.stock_value, name="inventory-value"),
+    path("receipts/", inventory_receiving_views.receipt_list, name="inventory-receipts"),
+    path(
+        "receipts/new/",
+        inventory_receiving_views.receipt_new,
+        name="inventory-receipt-new",
+    ),
+    path(
+        "receipts/<str:receipt_id>/",
+        inventory_receiving_views.receipt_detail,
+        name="inventory-receipt",
+    ),
+    path("counts/", inventory_count_views.count_list, name="inventory-counts"),
+    path(
+        "counts/new/",
+        inventory_count_views.count_new,
+        name="inventory-count-new",
+    ),
+    # Before the count route, which would otherwise take ``spot`` as a count id.
+    path(
+        "counts/spot/",
+        inventory_count_views.spot_new,
+        name="inventory-count-spot",
+    ),
+    path(
+        "counts/<str:count_id>/",
+        inventory_count_views.count_detail,
+        name="inventory-count",
+    ),
+    path(
+        "withdrawals/",
+        inventory_withdrawal_views.withdrawal_list,
+        name="inventory-withdrawals",
+    ),
+    path(
+        "withdrawals/new/",
+        inventory_withdrawal_views.withdrawal_new,
+        name="inventory-withdrawal-new",
+    ),
+    path(
+        "withdrawals/<str:withdrawal_id>/",
+        inventory_withdrawal_views.withdrawal_detail,
+        name="inventory-withdrawal",
+    ),
+    path(
+        "returns/",
+        inventory_return_views.return_list,
+        name="inventory-returns",
+    ),
+    path(
+        "returns/new/",
+        inventory_return_views.return_new,
+        name="inventory-return-new",
+    ),
+    path(
+        "returns/<str:return_id>/",
+        inventory_return_views.return_detail,
+        name="inventory-return",
+    ),
+    path(
+        "destinations/",
+        inventory_withdrawal_views.destination_list,
+        name="inventory-destinations",
+    ),
+    path(
+        "dispositions/",
+        inventory_disposition_views.disposition_list,
+        name="inventory-dispositions",
+    ),
+    path(
+        "dispositions/new/",
+        inventory_disposition_views.disposition_new,
+        name="inventory-disposition-new",
+    ),
+    path(
+        "dispositions/<str:disposition_id>/",
+        inventory_disposition_views.disposition_detail,
+        name="inventory-disposition",
+    ),
+    path(
+        "disposition-reasons/",
+        inventory_disposition_views.disposition_reason_list,
+        name="inventory-disposition-reasons",
+    ),
+    path(
+        "transfers/",
+        inventory_transfer_views.transfer_list,
+        name="inventory-transfers",
+    ),
+    path(
+        "transfers/new/",
+        inventory_transfer_views.transfer_new,
+        name="inventory-transfer-new",
+    ),
+    path(
+        "transfers/<str:transfer_id>/",
+        inventory_transfer_views.transfer_detail,
+        name="inventory-transfer",
+    ),
+    path(
+        "discrepancies/",
+        inventory_discrepancy_views.discrepancy_list,
+        name="inventory-discrepancies",
+    ),
+    path(
+        "discrepancies/<str:discrepancy_id>/",
+        inventory_discrepancy_views.discrepancy_detail,
+        name="inventory-discrepancy",
+    ),
+    path("catalog/", inventory_catalog_views.catalog_list, name="inventory-catalog"),
+    path(
+        "catalog/<str:item_id>/",
+        inventory_catalog_views.catalog_item,
+        name="inventory-catalog-item",
+    ),
+    path("suppliers/", inventory_supplier_views.supplier_list, name="inventory-suppliers"),
+    path(
+        "suppliers/<str:supplier_id>/",
+        inventory_supplier_views.supplier_detail,
+        name="inventory-supplier",
+    ),
+    path(
+        "receipt-types/",
+        inventory_receipt_type_views.receipt_type_list,
+        name="inventory-receipt-types",
+    ),
+    path(
+        "recipients/",
+        inventory_recipient_views.recipient_list,
+        name="inventory-recipients",
+    ),
+    path(
+        "recipients/<str:recipient_id>/",
+        inventory_recipient_views.recipient_detail,
+        name="inventory-recipient",
+    ),
+    path("property/", inventory_property_views.property_list, name="inventory-property"),
+    path(
+        "property/<str:asset_id>/",
+        inventory_property_views.property_detail,
+        name="inventory-property-asset",
+    ),
+    path(
+        "recipients/<str:recipient_id>/property/",
+        inventory_assignment_views.recipient_property,
+        name="inventory-recipient-property",
+    ),
+    path(
+        "assignments/<str:assignment_id>/",
+        inventory_assignment_views.assignment_detail,
+        name="inventory-assignment",
+    ),
+    path(
+        "my-property/",
+        inventory_assignment_views.my_property,
+        name="inventory-my-property",
+    ),
+    path(
+        "return-policies/",
+        inventory_assignment_views.return_policies,
+        name="inventory-return-policies",
+    ),
+    path("scan/", inventory_scan_views.scan, name="inventory-scan"),
+    path("labels/", inventory_scan_views.labels, name="inventory-labels"),
+]

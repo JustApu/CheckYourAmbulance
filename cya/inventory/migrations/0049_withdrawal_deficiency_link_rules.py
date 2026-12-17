@@ -14,8 +14,10 @@ for all three; no later migration through 0041 rewrites them: returns (0036) and
 add their own triggers and leave these alone) and changed by exact, counted replacements;
 reversing restores that text.
 
-Renumbering note (#610): first written as placeholder 0038 after 0037_withdrawal_deficiency_link;
-renumbered to 0042 after 0041_withdrawal_deficiency_link, following main's 0038_transfer_rules.
+Renumbering note (#610): first written as placeholder 0038, then 0042; renumbered to 0049 after
+0048_withdrawal_deficiency_link. The insert trigger is rewritten from its latest writer,
+0041_document_creator_rules (#684, its creator check stays after the link check); the update and
+event triggers from 0031_withdrawal_rules, still their latest writer.
 """
 
 import importlib
@@ -24,8 +26,12 @@ from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _types = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
-# The latest writer of the three withdrawal triggers (#590).
+# The latest writer of the withdrawal update and event triggers, and the helpers (#590).
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
+# The latest writer of the withdrawal insert trigger (its creator check, #684).
+_creators = importlib.import_module("cya.inventory.migrations.0041_document_creator_rules")
+# The catalog mapping rules, whose reverse guard this one repeats (see below).
+_maps = importlib.import_module("cya.inventory.migrations.0047_item_catalog_map_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 _rewrite = _types._rewrite
@@ -36,7 +42,7 @@ def _created(name):
     return sql
 
 
-PREVIOUS_INSERT_TRIGGER = _created("cya_inv_withdrawal_bi")
+PREVIOUS_INSERT_TRIGGER = _creators.WITHDRAWAL_INSERT_TRIGGER
 PREVIOUS_UPDATE_TRIGGER = _created("cya_inv_withdrawal_bu")
 PREVIOUS_EVENT_TRIGGER = _withdrawals.WITHDRAWAL_EVENT_TRIGGER
 
@@ -141,7 +147,12 @@ def _history_records_the_link(connection):
 
 def refuse_reverse_with_links(apps, schema_editor):
     """Refuse to drop the column while any withdrawal is linked to a problem, or while any
-    withdrawal history records the link key."""
+    withdrawal history records the link key.
+
+    It also refuses whatever 0047's guard refuses (catalog mappings, their audit events or
+    receipts): this is the first migration a reverse past 0047 unapplies, and MariaDB does not
+    roll back DDL, so a refusal only at 0047 would come after this migration and 0048 were
+    already reversed (the #613 host finding, 2026-12-17)."""
     alias = schema_editor.connection.alias
     withdrawal = apps.get_model("cya_inventory", "InventoryWithdrawal")
     if withdrawal._default_manager.using(alias).filter(deficiency__isnull=False).exists():
@@ -155,11 +166,13 @@ def refuse_reverse_with_links(apps, schema_editor):
             f"cannot reverse withdrawal problem links while {table} history records them; "
             "restore a backup or rebuild the database instead"
         )
+    _maps.refuse_reverse_with_map_rows(apps, schema_editor)
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#610): follows 0041_withdrawal_deficiency_link (placeholder 0037 before).
-    dependencies = [("cya_inventory", "0041_withdrawal_deficiency_link")]
+    # Renumbering note (#610): follows 0048_withdrawal_deficiency_link (0041 before #594, #684
+    # and #613; placeholder 0037 before that).
+    dependencies = [("cya_inventory", "0048_withdrawal_deficiency_link")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=TRIGGER_SQL, reverse_sql=TRIGGER_REVERSE_SQL),

@@ -18,7 +18,10 @@ and corrections. It enforces what every posting shares:
 - the stock target (CAT-2): a variant when the item has variants, else the item; never a
   non-inventory item or an individually tracked asset, which is not a stock group (PROP-5); a
   withdrawal issues consumables only, because issuing returnable property is an assignment
-  (PROP-5) and a consumable issued leaves the ledger's balances (LED-6, INVM-3);
+  (PROP-5) and a consumable issued leaves the ledger's balances (LED-6, INVM-3); an assignment
+  posts a returnable quantity out (PROPERTY_ASSIGN) and back (PROPERTY_RETURN) through
+  ``prepare_posting`` with its ``property_assignment_id``, never through ``post_transaction``
+  (#613);
 - lot and expiry policies when stock enters (LOT-1): stock already held keeps its lot and expiry,
   so a policy changed later never strands it (issue #585);
 - the usable-through date (LOT-3): expired stock is never withdrawn, and enters a location, by
@@ -65,6 +68,7 @@ from cya.inventory.models import (
     LEDGER_DESTINATIONS,
     LEDGER_TRANSACTION_TYPES,
     MAX_LOT,
+    PROPERTY_LEDGER_TYPES,
     CatalogItem,
     CatalogVariant,
     LedgerLine,
@@ -73,8 +77,13 @@ from cya.inventory.models import (
     StorageLocation,
 )
 
-INTO = frozenset({"RECEIPT", "OPENING_BALANCE", "RETURN"})
-OUT_OF = frozenset({"WITHDRAWAL", "DISPOSITION"})
+# PROP-5, CST-2 (#613): a returnable quantity posted out to its assignment, and back from it.
+PROPERTY_TYPES = frozenset(PROPERTY_LEDGER_TYPES)
+INTO = frozenset({"RECEIPT", "OPENING_BALANCE", "RETURN", "PROPERTY_RETURN"})
+OUT_OF = frozenset({"WITHDRAWAL", "DISPOSITION", "PROPERTY_ASSIGN"})
+# LOT-1: stock entering Inventory as new stock. A property return brings back stock the
+# assignment took, with the lot and expiry it left with, as a transfer's incoming end does.
+ENTERING = frozenset({"RECEIPT", "OPENING_BALANCE", "RETURN"})
 PERMISSIONS = {
     "RECEIPT": "manage_stock",
     "OPENING_BALANCE": "manage_stock",
@@ -82,6 +91,9 @@ PERMISSIONS = {
     "WITHDRAWAL": "withdraw",
     "DISPOSITION": "adjust",
     "TRANSFER": "manage_stock",
+    # IAZ-2, PROP-5: property at the source location to assign, at the return location to return.
+    "PROPERTY_ASSIGN": "property",
+    "PROPERTY_RETURN": "property",
 }
 LINE_FIELDS = frozenset(
     {
@@ -321,15 +333,19 @@ def _targets(org_id, lines, transaction_type):
             raise CommandRefused("VARIANT_REQUIRED")
         if item.kind != "INVENTORY":
             raise CommandRefused("ITEM_NOT_STOCKED")
+        # PROP-5: only a returnable quantity is assigned through the ledger.
+        if transaction_type in PROPERTY_TYPES and item.tracking_mode != "RETURNABLE":
+            raise CommandRefused("ITEM_NOT_RETURNABLE")
         if item.tracking_mode == "INDIVIDUAL":
             raise CommandRefused("ITEM_IS_ASSET")
         if transaction_type == "WITHDRAWAL" and item.tracking_mode != "CONSUMABLE":
             raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
-        # CAT-1: an inactive item or variant is neither received nor issued; its stock can still
-        # be moved, counted or disposed of.
-        if (transaction_type in INTO or transaction_type == "WITHDRAWAL") and not (
-            item.active and (variant is None or variant.active)
-        ):
+        # CAT-1: an inactive item or variant is neither received nor issued, so no quantity of it
+        # is assigned either; its stock can still be moved, counted or disposed of, and property
+        # assigned before it was deactivated still comes back (PROP-4, PROP-6).
+        if (
+            transaction_type in ENTERING or transaction_type in ("WITHDRAWAL", "PROPERTY_ASSIGN")
+        ) and not (item.active and (variant is None or variant.active)):
             raise CommandRefused("CATALOG_ITEM_INACTIVE")
         targets.append((item, variant))
     return targets
@@ -359,7 +375,7 @@ def _locations(org_id, lines, transaction_type, quarantined=frozenset()):
         source = rows[line["location_id"]]
         if source.kind != "QUARANTINE":
             continue
-        if transaction_type == "WITHDRAWAL":
+        if transaction_type in ("WITHDRAWAL", "PROPERTY_ASSIGN"):
             raise CommandRefused("LOCATION_QUARANTINED")
         if transaction_type == "TRANSFER" and str(source.pk) not in quarantined:
             # The kind is fixed at creation; this only guards the permission check above.
@@ -372,9 +388,10 @@ def _check_policies(settings, line, transaction_type):
 
     Only stock entering Inventory is checked. A line that withdraws, transfers or disposes of
     stock names a group already held, with the lot and expiry it was received with; a policy
-    changed since never strands that stock (issue #585).
+    changed since never strands that stock (issue #585). A property return brings back stock an
+    assignment took, with its lot and expiry (#613).
     """
-    if transaction_type not in INTO:
+    if transaction_type not in ENTERING:
         return
     for field, value in (("lot", line["lot"]), ("expiry", line["expiry"])):
         policy = settings[f"{field}_policy"]
@@ -405,7 +422,7 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
         # LOT-3: expired stock is never issued, and stock enters a location already expired only
         # when that location is a quarantine location.
         arrives = destination if transaction_type == "TRANSFER" else line["location_id"]
-        if expired and transaction_type == "WITHDRAWAL":
+        if expired and transaction_type in ("WITHDRAWAL", "PROPERTY_ASSIGN"):
             raise CommandRefused("STOCK_EXPIRED")
         # LOT-3: expired stock leaves a quarantine location only by disposition.
         if (
@@ -530,6 +547,7 @@ def prepare_posting(
     reason="",
     floor_at_zero=False,
     authored_costs=frozenset(),
+    property_assignment_id=None,
 ):
     """Validate one posting and check its permissions for ``actor``; return its apply.
 
@@ -554,9 +572,19 @@ def prepare_posting(
     locked draft's lines. Those costs need no financial manage from the poster; every other
     known cost still does. ``post_transaction`` never passes it, and any other transaction type
     is refused.
+
+    ``property_assignment_id`` is for the assignment commands only (PROP-5, CST-2, issue #613):
+    a PROPERTY_ASSIGN or PROPERTY_RETURN posting names the assignment on every line, is
+    effective now, and needs property at every line's location. The command writes the
+    assignment row before the posting, and its response names the assignment and the
+    transaction (the transaction's trigger checks both).
     """
     if floor_at_zero and (transaction_type != "WITHDRAWAL" or effective_at is not None):
         raise ValueError("only a withdrawal effective now floors at zero")
+    if (transaction_type in PROPERTY_TYPES) != (property_assignment_id is not None):
+        raise ValueError("a property posting names its assignment, and only it does")
+    if property_assignment_id is not None and effective_at is not None:
+        raise ValueError("a property posting is effective now")
     authored_costs = frozenset(authored_costs)
     if authored_costs and (
         transaction_type != "RECEIPT"
@@ -621,6 +649,7 @@ def prepare_posting(
                 unit_conversion_id=movement["entered"]["unit_conversion_id"],
                 base_per_unit=movement["entered"]["base_per_unit"],
                 effective_at=instant,
+                property_assignment_id=property_assignment_id,
             )
             for number, movement in enumerate(movements, start=1)
         )
@@ -687,6 +716,9 @@ def post_transaction(
     }
 
     def build(actor):
+        if transaction_type in PROPERTY_TYPES:
+            # PROP-5: a returnable quantity moves only through its assignment's commands.
+            raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
         apply = prepare_posting(
             actor,
             org_id,

@@ -11,12 +11,15 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
+from django.utils import timezone
 
+from cya.accounts.fields import new_id
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, receipt_types, receiving, stock, suppliers
 from cya.inventory.commands import retire_location
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
     CatalogItem,
     CostLayer,
@@ -34,6 +37,7 @@ from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER, LedgerCase
 from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.documents import create_command_in_flight
 from cya.testing.pages import page_text
 
 
@@ -822,6 +826,79 @@ class ReceivingDatabaseTests(ReceivingCase):
             )
         self.assertEqual(self.row(receipt_id).status, "DRAFT")
 
+    def test_a_receipt_is_inserted_only_by_its_create_command_its_creator_and_time(self):
+        # Issue #684: the header's creator and creation time are its create command's actor and
+        # recorded_at, and the update trigger keeps them.
+        refused = "a new receipt needs its create command"
+
+        def insert(receipt_id, created_by, created_at):
+            InventoryReceipt.objects.create(
+                id=receipt_id,
+                organization=self.org,
+                source_type="OTHER",
+                source_text="Synthetic donor",
+                receipt_type_id=self.type_ids["OTHER"],
+                received_on=self.today(),
+                receiver=self.admin,
+                created_by=created_by,
+                created_at=created_at,
+            )
+
+        def in_flight(user):
+            receipt_id = new_id()
+            command = create_command_in_flight(
+                organization=self.org,
+                user=user,
+                command_type="INVENTORY_RECEIPT_CREATE",
+                response_body={"receipt_id": receipt_id},
+            )
+            return receipt_id, command
+
+        # No command: the header is refused, after the draft and receipt type checks.
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            insert(new_id(), self.admin, timezone.now())
+        # Under a running create command, another creator of the same agency, another time,
+        # another id or another command type's receipt is refused.
+        for label, change in (
+            ("another creator", lambda r, c: (r, self.crew, c.recorded_at)),
+            (
+                "another time",
+                lambda r, c: (r, self.admin, c.recorded_at + datetime.timedelta(seconds=1)),
+            ),
+            ("another id", lambda r, c: (new_id(), self.admin, c.recorded_at)),
+        ):
+            with (
+                self.subTest(label),
+                self.assertRaisesMessage(DatabaseError, refused),
+                transaction.atomic(),
+            ):
+                receipt_id, command = in_flight(self.admin)
+                insert(*change(receipt_id, command))
+        with self.assertRaisesMessage(DatabaseError, refused), transaction.atomic():
+            receipt_id = new_id()
+            command = create_command_in_flight(
+                organization=self.org,
+                user=self.admin,
+                command_type="INVENTORY_RECEIPT_UPDATE",
+                response_body={"receipt_id": receipt_id},
+            )
+            insert(receipt_id, self.admin, command.recorded_at)
+        # The command's own id, actor and time are accepted.
+        with transaction.atomic():
+            receipt_id, command = in_flight(self.crew)
+            insert(receipt_id, self.crew, command.recorded_at)
+        row = self.row(receipt_id)
+        self.assertEqual((row.created_by_id, row.created_at), (self.crew.pk, command.recorded_at))
+        # The create command still writes its header.
+        created = self.create([self.line(self.shelf, 1)])
+        row = self.row(created)
+        command = CommandReceipt.objects.get(
+            command_type="INVENTORY_RECEIPT_CREATE", response_body__receipt_id=created
+        )
+        self.assertEqual(
+            (row.created_by_id, row.created_at), (command.actor_user_id, command.recorded_at)
+        )
+
     def test_draft_lines_change_only_while_draft(self):
         receipt_id = self.create([self.line(self.shelf, 2)])
         with transaction.atomic(), connection.cursor() as cursor:
@@ -898,6 +975,44 @@ class ReceivingPageTests(ReceivingCase):
         self.assertContains(
             self.call(receipt_detail, self.admin, receipt_id=draft), "Add a supplier"
         )
+
+    def test_a_manage_only_receiver_sees_the_posted_receipt(self):
+        # IAZ-1, IAZ-4 (issue #686): manage stock includes view stock at the same location.
+        self.allow("manage_stock", self.shelf)
+        posted = self.create([self.line(self.shelf, 2)], actor=self.supervisor)
+        self.post_receipt(posted, actor=self.supervisor)
+        hidden = self.create([self.line(self.cabinet, 2)])
+        self.post_receipt(hidden)
+        listed = self.call(receipt_list, self.supervisor, data={"show": "posted"})
+        self.assertContains(listed, f"/inventory/receipts/{posted}/")
+        self.assertNotContains(listed, hidden)
+        page = self.call(receipt_detail, self.supervisor, receipt_id=posted)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Synthetic Medical Supply")
+        with self.assertRaises(Http404):
+            self.call(receipt_detail, self.supervisor, receipt_id=hidden)
+
+    def test_a_view_deny_hides_a_receipt_from_a_manager_and_refuses_receiving_there(self):
+        # Owner-decided 2026-12-16 (SPEC 18.3.0, #686): an explicit view-stock deny wins.
+        self.allow("manage_stock")
+        posted = self.create([self.line(self.shelf, 2)])
+        self.post_receipt(posted)
+        self.assertEqual(
+            self.call(receipt_detail, self.supervisor, receipt_id=posted).status_code, 200
+        )
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=self.shelf,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+        with self.assertRaises(Http404):
+            self.call(receipt_detail, self.supervisor, receipt_id=posted)
+        with self.assertRaises(CommandDenied):
+            self.create([self.line(self.shelf, 1)], actor=self.supervisor)
+        self.create([self.line(self.cabinet, 1)], actor=self.supervisor)
 
     def test_a_receiver_drafts_saves_and_posts_from_the_pages(self):
         new = self.call(receipt_new, self.admin)

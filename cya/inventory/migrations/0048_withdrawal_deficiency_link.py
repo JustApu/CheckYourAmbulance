@@ -6,8 +6,8 @@ withdrawal goes to an ambulance chosen from the vehicles (this CHECK) that is th
 vehicle (0042). Nothing about the problem changes (INT-4). ``withdrawal_deficiency_link_rules``
 (0042) adds the database rules and, last, the refuse-reverse guard.
 
-Renumbering note (#610): first written as placeholder 0037 after 0036_item_catalog_map_rules;
-renumbered to 0041 after 0040_item_catalog_map_rules, with 0042_withdrawal_deficiency_link_rules.
+Renumbering note (#610): first written as placeholder 0037, then 0041; renumbered to 0048 after
+0047_item_catalog_map_rules, with 0049_withdrawal_deficiency_link_rules.
 """
 
 import django.db.models.deletion
@@ -17,7 +17,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_deficiencies", "0010_vehicle_officer"),
-        ("cya_inventory", "0040_item_catalog_map_rules"),
+        ("cya_inventory", "0047_item_catalog_map_rules"),
     ]
 
     operations = [

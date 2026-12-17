@@ -9,11 +9,10 @@ UNMAPPED from a first MAPPED revision. A MAPPED revision names stocked catalog s
 item that is not individual property) and a variant of that item. Rows are never changed or
 deleted.
 
-Renumbering note (#610): first written as placeholder 0036 after 0034_count_rules; renumbered to
-0040 after 0039_item_catalog_map, which follows 0038_transfer_rules. The audit rewrite below
-starts from 0038_transfer_rules, the latest writer of the audit target CHECK and of
-``cya_audit_attribution_bi`` (it added INVENTORY_TRANSFER over 0036_return_rules'
-INVENTORY_RETURN), and the kept-target assert lists every target that migration admits.
+Renumbering note (#610): first written as placeholder 0036, then 0040; renumbered to 0047 after
+0046_item_catalog_map. The audit rewrite below starts from 0043_property_assignment_rules (#613),
+the latest writer of the audit target CHECK and of ``cya_audit_attribution_bi``, and the
+kept-target assert lists every target that migration admits (its kept and new targets).
 """
 
 import importlib
@@ -25,38 +24,27 @@ _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rul
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
 # The append-only helper and the attribution roles CHECK (#598).
 _counts = importlib.import_module("cya.inventory.migrations.0034_count_rules")
-# The latest migration that extends the audit target (INVENTORY_TRANSFER, #591).
-_audit = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
+# The latest migration that extends the audit target (PROPERTY_ASSIGNMENT and
+# PROPERTY_RETURN_POLICY, #613); it keeps every earlier target.
+_audit = importlib.import_module("cya.inventory.migrations.0043_property_assignment_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 _in_flight = _withdrawals._in_flight
 _append_only = _counts._append_only
 UUID = _suppliers.UUID
-# The CHECK on attribution roles (#611); no later migration through 0038 redefines it.
+# The CHECK on attribution roles (#611); no later migration through 0045 redefines it.
 ROLES = _counts.ROLES
 
 TABLE = "inspection_item_catalog_map"
 COMMAND_TYPE = "INSPECTION_ITEM_CATALOG_MAP_SET"
 TARGET = "INSPECTION_ITEM_CATALOG_MAP"
 
-KEPT_TARGETS = (
-    "CATALOG_ITEM",
-    "SUPPLIER",
-    "INVENTORY_DISCREPANCY",
-    "INVENTORY_RECEIPT",
-    "PROPERTY_ASSET",
-    "RECEIPT_TYPE",
-    "INVENTORY_WITHDRAWAL",
-    "INVENTORY_DESTINATION",
-    "INVENTORY_COUNT",
-    "INVENTORY_RETURN",
-    "INVENTORY_TRANSFER",
-)
+KEPT_TARGETS = ("CATALOG_ITEM", "SUPPLIER", *_audit.KEPT_TARGETS, *_audit.NEW_TARGETS)
 
-_CHECK_TAIL = "'INVENTORY_RETURN','INVENTORY_TRANSFER')"
+_CHECK_TAIL = "'PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY')"
 _GUARD_TAIL = (
-    " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
-    "t.organization_id=NEW.organization_id)) THEN"
+    " SELECT 1 FROM property_return_policy q WHERE q.id=NEW.target_id AND "
+    "q.organization_id=NEW.organization_id)) THEN"
 )
 if (
     _audit.AUDIT_TARGET_CHECK.count(_CHECK_TAIL) != 1
@@ -65,12 +53,12 @@ if (
     raise RuntimeError("inspection item catalog map audit target rewrite did not apply")
 AUDIT_TARGET_CHECK = _audit.AUDIT_TARGET_CHECK.replace(
     _CHECK_TAIL,
-    f"'INVENTORY_RETURN','INVENTORY_TRANSFER','{TARGET}')",
+    f"'PROPERTY_ASSIGNMENT','PROPERTY_RETURN_POLICY','{TARGET}')",
 )
 CREATE_AUDIT_TARGET_GUARD = _audit.CREATE_AUDIT_TARGET_GUARD.replace(
     _GUARD_TAIL,
-    " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
-    "t.organization_id=NEW.organization_id))\n"
+    " SELECT 1 FROM property_return_policy q WHERE q.id=NEW.target_id AND "
+    "q.organization_id=NEW.organization_id))\n"
     f" OR (NEW.target_type = '{TARGET}' AND NOT EXISTS (\n"
     f" SELECT 1 FROM {TABLE} m WHERE m.id=NEW.target_id AND "
     "m.organization_id=NEW.organization_id)) THEN",
@@ -214,8 +202,9 @@ def refuse_reverse_with_map_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#610): follows 0039_item_catalog_map (placeholder 0035 before the rebase).
-    dependencies = [("cya_inventory", "0039_item_catalog_map")]
+    # Renumbering note (#610): follows 0046_item_catalog_map (0039 before #594, #684 and #613;
+    # placeholder 0035 before that).
+    dependencies = [("cya_inventory", "0046_item_catalog_map")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
