@@ -453,11 +453,12 @@ def seed_view_as_records(*, organization, crew, admin_context):
         ),
     )
 
-    # Property assignment (#613): the asset assigned to its own station, indefinitely.
+    # Property assignment (#613): the asset assigned indefinitely to the recipient above, so the
+    # recipient's property page has a row to show (it reads as not found without one, IAZ-5).
     from cya.testing.assignments import record_assignment
 
     assignment = record_assignment(
-        organization=organization, user=crew, asset=asset, location=asset.home_location
+        organization=organization, user=crew, asset=asset, recipient=recipient
     )
 
     return {

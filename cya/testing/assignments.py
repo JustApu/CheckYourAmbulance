@@ -5,7 +5,9 @@ has no assignment event yet, and each assignment's history starts with its ``ASS
 (PROP-5). A fixture that only needs an assignment to exist therefore appends a synthetic
 ``PROPERTY_ASSIGNMENT_ASSIGN`` receipt, the row and its ``ASSIGNED`` event in the caller's
 transaction. It records an indefinite assignment to a storage location, which changes nothing on
-the asset. Tests of the commands themselves use ``cya.inventory.assignment``.
+the asset, or with ``recipient`` to that recipient, who becomes the asset's custodian in the same
+command (PROP-2), as the command does. Tests of the commands themselves use
+``cya.inventory.assignment``.
 """
 
 from types import SimpleNamespace
@@ -16,10 +18,16 @@ from cya.accounts.fields import new_id
 from cya.core.audit_repository import append_receipt
 
 
-def record_assignment(*, organization, user, asset, location):
-    """Assign ``asset`` to ``location`` indefinitely, attributed to ``user``; return the row."""
+def record_assignment(*, organization, user, asset, location=None, recipient=None):
+    """Assign ``asset`` indefinitely to ``location`` or to ``recipient``, attributed to ``user``;
+    return the row."""
+    from cya.inventory import property as assets
     from cya.inventory.assignment import ASSIGN, _event
     from cya.inventory.models import PropertyAssignment
+
+    if (location is None) == (recipient is None):
+        raise ValueError("record_assignment takes a location or a recipient")
+    actor = SimpleNamespace(user=user, roles=())
 
     assignment_id = new_id()
     with transaction.atomic():
@@ -38,13 +46,14 @@ def record_assignment(*, organization, user, asset, location):
             organization=organization,
             asset=asset,
             home_location_id=asset.home_location_id,
-            assignee_kind="LOCATION",
+            assignee_kind="LOCATION" if recipient is None else "RECIPIENT",
             location=location,
+            recipient=recipient,
             kind="INDEFINITE",
         )
         _event(
             receipt,
-            SimpleNamespace(user=user, roles=()),
+            actor,
             row,
             "ASSIGNED",
             kind="INDEFINITE",
@@ -53,4 +62,7 @@ def record_assignment(*, organization, user, asset, location):
             prior=None,
             reason="",
         )
+        if recipient is not None and asset.custodian_id != recipient.pk:
+            asset.custodian = recipient
+            assets._save(receipt, actor, asset, ["custodian"], "CUSTODY_CHANGED")
     return row
