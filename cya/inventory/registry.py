@@ -31,6 +31,10 @@ ROUTES = frozenset(
         "inventory-return-new",
         "inventory-return",
         "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -104,6 +108,15 @@ VIEW_AS_READABLE = frozenset(
         "inventory-return-new",
         "inventory-return",
         "inventory-destinations",
+        # Dispositions (SPEC 10.8 MOV-3, MOV-11, issue #594): the list and a disposition show only
+        # what the target user may see, the new-disposition form only to a target with adjust at an
+        # active location, and the reason list only to a target with inventory settings at the
+        # root. Saving, posting, discarding and reason changes are POSTs, refused under view-as by
+        # the middleware.
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
         # Transfers (SPEC 10.8 MOV-7, issue #591): the list and a transfer show only what the
         # target user may see, and the new-transfer form only to a target with manage stock at an
         # active location. Saving, posting and discarding are POSTs, refused under view-as by the
@@ -157,6 +170,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-return-new",
         "inventory-return",
         "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -192,6 +209,8 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "INVENTORY_TRANSFER": "InventoryTransfer",
         "INVENTORY_COUNT": "InventoryCount",
         "INVENTORY_RETURN": "InventoryReturn",
+        "INVENTORY_DISPOSITION": "InventoryDisposition",
+        "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
     }
 )
 
@@ -224,6 +243,8 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
         "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
         "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
+        "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
+        "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -250,6 +271,10 @@ MUTABLE_TABLES = frozenset(
         "inventory_transfer",  # issue #591: transfer header, frozen once posted (MOV-7)
         "inventory_transfer_line",  # issue #591: transfer lines, draft-only (MOV-3)
         "inventory_transfer_pick",  # issue #591: confirmed stock groups (MOV-2)
+        "inventory_disposition_reason",  # issue #594: agency disposition reasons (MOV-11)
+        "inventory_disposition",  # issue #594: disposition header, frozen once posted
+        "inventory_disposition_line",  # issue #594: disposition lines, draft-only
+        "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
     }
 )
 
@@ -259,6 +284,12 @@ MUTABLE_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "inventory_disposition_event",
+    "inventory_disposition_pick",
+    "inventory_disposition_line",
+    "inventory_disposition",
+    "inventory_disposition_reason_event",
+    "inventory_disposition_reason",
     "inventory_transfer_event",
     "inventory_transfer_pick",
     "inventory_transfer_line",

@@ -48,7 +48,7 @@ def choices(user, *, operation, item_id, location_id,
 | `TRANSFER`, ordinary source to ordinary destination | Usable groups only. |
 | `TRANSFER`, ordinary source to quarantine destination | Usable groups plus the LOT-3 expired-only exception. Held, quarantined and in-transit stock is excluded. |
 | `TRANSFER`, quarantine source | Only a group whose only reason is `QUARANTINED`: not expired, held or in transit. Manage stock is required at both ends and **adjust at the quarantine source**. Expired stock leaves quarantine only by disposition; held stock is not transferred. |
-| `DISPOSITION` | Usable groups and any non-transit unusable group, including `EXPIRED`, `HELD` and `QUARANTINED`, with **adjust at the source**. This is a physical-pick path; `suggest` stays usable-only. |
+| `DISPOSITION` | Usable groups and any non-transit unusable group, including `EXPIRED`, `HELD` and `QUARANTINED`, with **adjust at the source**. This is a physical-pick path; `suggest` stays usable-only. [Dispositions](inventory-dispositions.md) use it for their draft lines and require complete picks. |
 
 In-transit and retired locations are not selectable. The ledger remains the final guard and rechecks these rules under its locks.
 

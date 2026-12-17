@@ -46,6 +46,7 @@ class InventoryIsolationFixtures:
             "transfer_id": self.agency_a_transfer(),
             "count_id": self.agency_a_count(),
             "return_id": self.agency_a_return(),
+            "disposition_id": self.agency_a_disposition(),
         }
 
     def inventory_route_objects_of_a(self):
@@ -180,6 +181,21 @@ class InventoryIsolationFixtures:
             ),
         ).pk
 
+    def agency_a_disposition(self):
+        """One empty draft disposition of agency A (#594), for the disposition page route."""
+        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
+        from cya.inventory.models import InventoryDispositionReason
+        from cya.testing.dispositions import record_disposition
+
+        ensure_default_disposition_reasons(self.org.pk)
+        return record_disposition(
+            organization=self.org,
+            user=self.crew,
+            reason=InventoryDispositionReason.objects.get(
+                organization=self.org, seed_key="EXPIRED"
+            ),
+        ).pk
+
     def agency_a_discrepancy(self):
         """One discrepancy of agency A (#589), for the discrepancy page route."""
         from cya.inventory.models import InventoryDiscrepancy, StorageLocation
@@ -303,6 +319,10 @@ def seed_view_as_records(*, organization, crew, admin_context):
     dock = StorageLocation.objects.create(organization=organization, name="Synthetic view-as dock")
     # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
     ensure_default_receipt_types(organization.pk)
+    # The agency's disposition reasons (#594) for the disposition pages.
+    from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
+
+    ensure_default_disposition_reasons(organization.pk)
     receipt = InventoryReceipt.objects.create(
         organization=organization,
         source_type="OTHER",
@@ -336,8 +356,19 @@ def seed_view_as_records(*, organization, crew, admin_context):
     )
 
     # A posted return (#593) for the return page; a view_stock grant at the root covers it.
+    # A draft disposition (#594) for the disposition page: an empty draft is seen by those with
+    # adjust at an active location, which a grant at the root covers.
+    from cya.inventory.models import InventoryDispositionReason
+    from cya.testing.dispositions import record_disposition
     from cya.testing.returns import record_return
 
+    disposition = record_disposition(
+        organization=organization,
+        user=crew,
+        reason=InventoryDispositionReason.objects.get(
+            organization=organization, seed_key="EXPIRED"
+        ),
+    )
     returned = record_return(
         organization=organization,
         user=crew,
@@ -408,6 +439,7 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "transfer_id": str(transfer.pk),
         "count_id": str(count.pk),
         "return_id": str(returned.pk),
+        "disposition_id": str(disposition.pk),
         "catalog_item_id": str(catalog_item.pk),
         "supplier_id": str(supplier.pk),
         "recipient_id": str(recipient.pk),

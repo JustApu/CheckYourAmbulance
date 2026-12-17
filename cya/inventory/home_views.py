@@ -76,7 +76,12 @@ def home(request):
         )
         # Returns (#593): with manage stock or view stock somewhere, or at the agency root.
         can_return = can_receive
-        # Custom withdrawal destinations are inventory settings at the agency root (MOV-4).
+        # Dispositions (#594): with adjust or view stock somewhere, or at the agency root.
+        can_dispose = (
+            can_view_stock or Access(user).anywhere("adjust") or allowed_at_root(user, "adjust")
+        )
+        # Custom withdrawal destinations and disposition reasons are inventory settings at the
+        # agency root (MOV-4, MOV-11).
         can_manage_destinations = resolve_access(
             role_ids=inventory_roles,
             permission="inventory_settings",
@@ -93,7 +98,7 @@ def home(request):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
         can_use_property = can_withdraw = can_manage_destinations = can_count = False
-        can_return = can_transfer = False
+        can_return = can_transfer = can_dispose = False
     return render(
         request,
         "inventory/home.html",
@@ -108,6 +113,7 @@ def home(request):
             "can_withdraw": can_withdraw,
             "can_transfer": can_transfer,
             "can_return": can_return,
+            "can_dispose": can_dispose,
             "can_manage_destinations": can_manage_destinations,
             "can_count": can_count,
             "can_view_discrepancies": can_view_discrepancies,
