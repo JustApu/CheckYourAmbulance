@@ -311,14 +311,15 @@ def _target(organization_id, target_kind, item_id, variant_id, lot, expiry, quan
     return item, variant, lot, expiry, quantity
 
 
-def _scope(organization_id, scope, location_id, user):
+def _scope(organization_id, scope, location_id, actor):
+    user = actor.user
     if scope not in {"AGENCY", "LOCATION"}:
         raise CommandRefused("INVALID_HOLD_SCOPE")
     if scope == "AGENCY":
         if location_id not in (None, ""):
             raise CommandRefused("INVALID_HOLD_SCOPE")
         if not stock.allowed_at_root(user, "adjust"):
-            raise CommandDenied()
+            raise CommandDenied(actor)
         return None
     location_id = _required_id(location_id, "LOCATION_NOT_FOUND")
     location = StorageLocation.objects.filter(
@@ -329,7 +330,7 @@ def _scope(organization_id, scope, location_id, user):
     if location.state != "ACTIVE":
         raise CommandRefused("LOCATION_RETIRED")
     if not effective_access(user=user, permission="adjust", location_id=location_id).allowed:
-        raise CommandDenied()
+        raise CommandDenied(actor)
     return location
 
 
@@ -350,16 +351,17 @@ def location_subtree(organization_id, location):
     return found
 
 
-def _allocate_quantity(user, organization_id, *, item, variant, lot, expiry, location, quantity):
+def _allocate_quantity(actor, organization_id, *, item, variant, lot, expiry, location, quantity):
+    user = actor.user
     if location is None:
         if not stock.allowed_at_root(user, "view_stock"):
-            raise CommandDenied()
+            raise CommandDenied(actor)
         location_ids = None
     else:
         if not effective_access(
             user=user, permission="view_stock", location_id=str(location.pk)
         ).allowed:
-            raise CommandDenied()
+            raise CommandDenied(actor)
         location_ids = location_subtree(organization_id, location)
     rows = StockBalance.objects.filter(
         organization_id=organization_id,
@@ -479,10 +481,10 @@ def place_hold(
         item, variant, lot_value, expiry_value, quantity_value = _target(
             org_id, target_kind, item_id, variant_id, lot, expiry, quantity
         )
-        location = _scope(org_id, scope, location_id, actor.user)
+        location = _scope(org_id, scope, location_id, actor)
         if target_kind == "QUANTITY":
             allocations = _allocate_quantity(
-                actor.user,
+                actor,
                 org_id,
                 item=item,
                 variant=variant,
@@ -594,7 +596,7 @@ def release_hold(*, hold_id, **context):
         if hold is None:
             raise CommandRefused("HOLD_NOT_FOUND")
         if not has_active_hold_for_scope(hold, actor.user):
-            raise CommandDenied()
+            raise CommandDenied(actor)
         state = _release_state(hold)
         if not state.active:
             raise CommandRefused("HOLD_NOT_ACTIVE")
