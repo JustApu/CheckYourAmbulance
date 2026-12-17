@@ -428,7 +428,7 @@ def _write_event(receipt, current, row, event_type, audit):
     lines = _lines_of(row)
     previous = InventoryTransferEvent.objects.filter(transfer=row).order_by("-sequence").first()
     values = snapshot(row, lines)
-    InventoryTransferEvent.objects.create(
+    history = InventoryTransferEvent.objects.create(
         organization_id=row.organization_id,
         transfer=row,
         command=receipt,
@@ -441,6 +441,7 @@ def _write_event(receipt, current, row, event_type, audit):
         recorded_at=receipt.recorded_at,
     )
     audit.update(values)
+    return history
 
 
 def _plan(transfer_id, apply, audit, prior=None, body=None):
@@ -730,7 +731,11 @@ def dispatch_transfer(*, transfer_id, revision, **context):
                     "revision",
                 ]
             )
-            _write_event(receipt, current, row, "DISPATCHED", audit)
+            history = _write_event(receipt, current, row, "DISPATCHED", audit)
+            # IRP-1 (issue #602): awaiting receipt at the destination.
+            from cya.inventory import notices
+
+            notices.transfer_dispatched(receipt, row, history)
 
         return _plan(
             transfer_id,
@@ -942,6 +947,7 @@ def close_transfer(*, transfer_id, revision, reason, **context):
             created = post(receipt, current)
             transaction = LedgerTransaction.objects.get(pk=transaction_id)
             location = StorageLocation.objects.get(pk=destination)
+            opened = []
             for (pick, quantity), line in zip(short, created, strict=True):
                 found = discrepancies.open_discrepancy(
                     receipt,
@@ -967,13 +973,18 @@ def close_transfer(*, transfer_id, revision, reason, **context):
                     ledger_line=line,
                     discrepancy=found,
                 )
+                opened.append(found)
             _retire_transit(row)
             row.status = "CLOSED"
             row.closed_at = receipt.recorded_at
             row.close_reason = why
             row.revision += 1
             row.save(update_fields=["status", "closed_at", "close_reason", "revision"])
-            _write_event(receipt, current, row, "CLOSED", audit)
+            history = _write_event(receipt, current, row, "CLOSED", audit)
+            if opened:
+                from cya.inventory import notices
+
+                notices.transfer_received_short(receipt, row, history, opened)
 
         return _plan(transfer_id, apply, audit, prior, {"transaction_id": transaction_id})
 

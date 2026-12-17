@@ -258,6 +258,24 @@ def available_quantities(balances):
     return {str(row.pk): max(0, row.quantity - held.get(str(row.pk), 0)) for row in balances}
 
 
+def may_view(access, hold):
+    """Whether a user (their receiving.Access) may see a hold: view stock where it applies, at
+    the held stock group's location for a quantity hold, at any location for an agency hold,
+    else at the scope location or beneath it (IAZ-1, IAZ-5)."""
+    if hold.target_kind == "QUANTITY":
+        return hold.balance_id is not None and access.may(
+            "view_stock", str(hold.balance.location_id)
+        )
+    if hold.scope == "AGENCY":
+        return any(access.may("view_stock", pk) for pk in access.parents)
+    if hold.location_id is None:
+        return False
+    return any(
+        access.may("view_stock", location_id)
+        for location_id in location_subtree(hold.organization_id, hold.location_id)
+    )
+
+
 def has_active_hold_for_scope(hold, user):
     """Whether ``user`` may release a hold at its scope (MOV-12)."""
     if hold.scope == "AGENCY":
@@ -538,7 +556,7 @@ def place_hold(
                     recorded_at=receipt.recorded_at,
                 )
                 holds.append(hold)
-            for hold in holds:
+            placed = [
                 _append_event(
                     receipt,
                     current,
@@ -546,8 +564,14 @@ def place_hold(
                     "PLACED",
                     quantity=hold.quantity if target_kind == "QUANTITY" else None,
                 )
+                for hold in holds
+            ]
             audit["batch_id"] = str(batch_id)
             audit["holds"] = [snapshot(hold) for hold in holds]
+            # IRP-1 (issue #602): one notice for the placement, sourced to its first event.
+            from cya.inventory import notices
+
+            notices.hold(receipt, holds, placed[0], event="inventory.hold_placed")
 
         first_id = rows[0]["id"]
         return Plan(
@@ -614,6 +638,9 @@ def release_hold(*, hold_id, **context):
             audit["hold"] = snapshot(hold)
             audit["released_quantity"] = quantity
             audit["event_id"] = str(event.pk)
+            from cya.inventory import notices
+
+            notices.hold(receipt, [hold], event, event="inventory.hold_released")
 
         return Plan(
             response_body={"hold_id": str(hold.pk), "released_quantity": quantity},

@@ -117,7 +117,7 @@ def snapshot(row):
 
 
 def _event(receipt, actor, row, event_type, sequence):
-    PropertyIncidentEvent.objects.create(
+    return PropertyIncidentEvent.objects.create(
         organization_id=row.organization_id,
         incident=row,
         command=receipt,
@@ -257,7 +257,11 @@ def report_incident(
                 reported_by=current.user,
                 reported_at=receipt.recorded_at,
             )
-            _event(receipt, current, row, "REPORTED", 1)
+            history = _event(receipt, current, row, "REPORTED", 1)
+            # IRP-1 (issue #602): in the reporting command's transaction.
+            from cya.inventory import notices
+
+            notices.incident(receipt, row, history, event="inventory.incident_reported")
 
         return _plan(incident_id, holder["asset_id"], apply, {"kind": kind, "reported": True})
 
@@ -353,7 +357,7 @@ def resolve_incident(
             row.resolved_at = receipt.recorded_at
             row.revision += 1
             # The event comes first; the database lets the incident change only to it.
-            _event(receipt, current, row, "RESOLVED", 2)
+            history = _event(receipt, current, row, "RESOLVED", 2)
             row.save(
                 update_fields=[
                     "status",
@@ -369,6 +373,9 @@ def resolve_incident(
             if asset is not None and status is not None and asset.status != status:
                 asset.status = status
                 assets._save(receipt, current, asset, ["status"], "STATUS_CHANGED", text)
+            from cya.inventory import notices
+
+            notices.incident(receipt, row, history, event="inventory.incident_resolved")
 
         return _plan(
             incident_id,
