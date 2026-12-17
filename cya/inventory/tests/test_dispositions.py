@@ -763,7 +763,9 @@ class DispositionPageTests(DispositionCase):
         response = self.post_page(disposition_new, values)
         self.assertEqual(response.status_code, 302)
         draft = InventoryDisposition.objects.get()
-        self.assertEqual(response.headers["Location"], f"/inventory/dispositions/{draft.pk}/")
+        self.assertEqual(
+            response.headers["Location"], f"/inventory/dispositions/{draft.pk}/?saved=1"
+        )
         detail = self.call(disposition_detail, disposition_id=draft.pk)
         self.assertContains(detail, 'name="operation_id"')
         self.assertContains(detail, "Damaged")
