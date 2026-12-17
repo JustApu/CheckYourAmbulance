@@ -900,7 +900,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 )
 
                 def crash_after_upload_then_purge(
-                    organization_id, stored_file_id, _content, _content_hash
+                    organization_id, stored_file_id, _content, _content_hash, *, kind="JPEG"
                 ):
                     self.assertTrue(
                         CommandReceipt.objects.filter(
