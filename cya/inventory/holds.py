@@ -287,7 +287,9 @@ def _target(organization_id, target_kind, item_id, variant_id, lot, expiry, quan
     if item.tracking_mode == "INDIVIDUAL":
         raise CommandRefused("ITEM_IS_ASSET")
     if target_kind == "ITEM":
-        if lot not in (None, "") or expiry not in (None, ""):
+        # An item hold names no lot, expiry or quantity: a stale or malformed quantity is refused,
+        # never widened to the whole item.
+        if lot not in (None, "") or expiry not in (None, "") or quantity not in (None, ""):
             raise CommandRefused("INVALID_HOLD_TARGET")
         lot, expiry, quantity = "", None, None
     elif target_kind == "LOT":

@@ -203,6 +203,8 @@ class HoldCommandTests(HoldCase):
             ({"target_kind": "UNKNOWN"}, "INVALID_HOLD_TARGET"),
             ({"item_id": str(uuid4())}, "CATALOG_ITEM_NOT_FOUND"),
             ({"target_kind": "QUANTITY", "quantity": None}, "INVALID_QUANTITY"),
+            ({"target_kind": "ITEM", "quantity": 1}, "INVALID_HOLD_TARGET"),  # 7802094334
+            ({"target_kind": "ITEM", "quantity": "2"}, "INVALID_HOLD_TARGET"),
             ({"target_kind": "QUANTITY", "quantity": 1000}, "INSUFFICIENT_STOCK"),
         )
         for overrides, reason in cases:
