@@ -36,6 +36,8 @@ Anything else is refused as `INVALID_SCOPE`.
 | Record a finding | the above, and *property* at the finding's property's home location (`ASSET_NOT_VISIBLE` for an asset otherwise) |
 | Reconcile a finding | *property* at the scope's home location and *adjust* at the finding's home location, as working its discrepancy needs |
 
+Running an audit and settling what it finds are separate permissions on purpose (owner decision 2026-12-17). An agency that wants one role to do both grants that role *property* and *adjust* at the same locations, for example through a custom role (IAZ-3); an agency that wants a second person to settle findings grants *adjust* only to that role.
+
 On an audit's page, each expected entry and finding is shown only where the viewer has *property* at its home location. An audit the viewer may not see is not found.
 
 ## Opening and what is expected
