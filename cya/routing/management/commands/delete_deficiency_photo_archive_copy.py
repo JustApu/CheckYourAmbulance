@@ -1,4 +1,8 @@
-"""Operator action: delete one purged photo from the off-host archive and audit it."""
+"""Operator action: delete one purged file from the off-host archive and audit it.
+
+A purge marker names its owner: a deficiency photo, or a property incident's photo or document
+(issue #617). The routing audit action, and the snapshot, follow the owner, so an incident
+file's deletion is never recorded as a deficiency photo's."""
 
 from uuid import UUID
 
@@ -13,9 +17,34 @@ from cya.routing.photo_archive_deletion import (
     delete_archive_object,
 )
 
+DELETE_ACTIONS = {
+    "DEFICIENCY_PHOTO": "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
+    "PROPERTY_INCIDENT_FILE": "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE",
+}
+
+
+def _deletion_snapshot(purge, archive_result):
+    snapshot = {
+        "agency_id": purge.agency_id,
+        "file_identifier": purge.file_identifier,
+        "archive_object": archive_result,
+    }
+    if purge.owner_kind != "DEFICIENCY_PHOTO":
+        snapshot.update(
+            {
+                "owner_kind": purge.owner_kind,
+                "incident_file_id": str(purge.photo_id),
+                "file_kind": purge.file_kind,
+            }
+        )
+    return snapshot
+
 
 class Command(BaseCommand):
-    help = "Delete one purged photo archive object using the operator-only credential."
+    help = (
+        "Delete one purged archive object (a deficiency photo, or a property incident's photo or"
+        " document) using the operator-only credential."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--purge-id", required=True)
@@ -52,19 +81,22 @@ class Command(BaseCommand):
                     .filter(purge_id=purge_id)
                     .first()
                 )
-                archive_result = delete_archive_object(purge.agency_id, purge.file_identifier)
+                action = DELETE_ACTIONS.get(purge.owner_kind)
+                if action is None:
+                    raise CommandError("routing photo purge marker has an unknown owner")
+                archive_result = delete_archive_object(
+                    purge.agency_id, purge.file_identifier, kind=purge.file_kind
+                )
 
                 if existing is not None:
                     record_change(
                         operation_id=operation_id,
                         actor=RoutingActor.operator(operator_label),
-                        action="DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
+                        action=f"{action}_RETRY",
                         target=("stored_file", purge.file_identifier),
                         prior={"archive_deletion_receipt": str(existing.pk)},
                         new={
-                            "agency_id": purge.agency_id,
-                            "file_identifier": purge.file_identifier,
-                            "archive_object": archive_result,
+                            **_deletion_snapshot(purge, archive_result),
                             "reason": "late immutable archive upload after purge",
                         },
                         agency=purge.agency_id,
@@ -82,14 +114,10 @@ class Command(BaseCommand):
                 record_change(
                     operation_id=operation_id,
                     actor=RoutingActor.operator(operator_label),
-                    action="DEFICIENCY_PHOTO_ARCHIVE_DELETE",
+                    action=action,
                     target=("stored_file", purge.file_identifier),
                     prior=None,
-                    new={
-                        "agency_id": purge.agency_id,
-                        "file_identifier": purge.file_identifier,
-                        "archive_object": archive_result,
-                    },
+                    new=_deletion_snapshot(purge, archive_result),
                     agency=purge.agency_id,
                     apply=apply,
                     apply_event=True,

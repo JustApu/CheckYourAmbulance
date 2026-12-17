@@ -10,7 +10,7 @@
   <h2 id="return-facts">Posted return</h2>
   <dl>
     <dt>Came back from</dt><dd>{{ row.source_label }}</dd>
-    <dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time> by {{ row.posted_by.display_name }}; transaction <code>{{ row.posted_transaction_id }}</code></dd>
+    <dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time> by {{ row.posted_by.display_name }}; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>
     {% if withdrawal %}<dt>Original withdrawal</dt><dd><a href="{% url 'inventory-withdrawal' withdrawal.pk %}">The withdrawal this stock came from</a></dd>{% endif %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>

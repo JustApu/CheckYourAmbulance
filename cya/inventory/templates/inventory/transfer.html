@@ -18,7 +18,7 @@
     <dt>To</dt><dd>{{ row.destination_location.name }}</dd>
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
     <dt>How</dt><dd>{% if row.mode == "TWO_STAGE" %}Sent in two stages{% else %}Moved in one step{% endif %}</dd>
-    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <code>{{ row.posted_transaction_id }}</code></dd>{% endif %}
+    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>{% endif %}
     {% if row.dispatched_at %}<dt>Dispatched</dt><dd><time datetime="{{ row.dispatched_at|utc_iso }}">{{ row.dispatched_at|station_time }}</time>; transaction <code>{{ row.dispatch_transaction_id }}</code></dd>{% endif %}
     {% if row.closed_at %}<dt>{% if row.status == "CLOSED" %}Closed short{% else %}Received in full{% endif %}</dt><dd><time datetime="{{ row.closed_at|utc_iso }}">{{ row.closed_at|station_time }}</time></dd>{% endif %}
     {% if row.close_reason %}<dt>Why the rest did not arrive</dt><dd>{{ row.close_reason|linebreaksbr }}</dd>{% endif %}

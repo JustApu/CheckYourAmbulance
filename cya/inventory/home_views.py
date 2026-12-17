@@ -84,8 +84,8 @@ def home(request):
         # need adjust at the hold's scope, checked by the hold pages.
         can_hold = can_dispose
         can_recall = can_view_stock
-        # Custom withdrawal destinations and disposition reasons are inventory settings at the
-        # agency root (MOV-4, MOV-11).
+        # Custom withdrawal destinations, disposition reasons and property condition values are
+        # inventory settings at the agency root (MOV-4, MOV-11, PROP-12).
         can_manage_destinations = resolve_access(
             role_ids=inventory_roles,
             permission="inventory_settings",

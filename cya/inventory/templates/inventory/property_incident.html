@@ -1,0 +1,118 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if saved %}<p class="banner" role="status">{{ saved }}</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<section aria-labelledby="incident-heading">
+  <h2 id="incident-heading">{{ incident.kind_label }}: {{ incident.subject }}</h2>
+  <dl>
+    <dt>Status</dt><dd>{{ incident.state_label }}{% if incident.outcome %}: {{ incident.outcome_label }}{% if incident.recovered_status %}, {{ incident.recovered_label|lower }}{% endif %}{% endif %}</dd>
+    <dt>Asset or assignment</dt><dd>{% if asset_visible %}<a href="{% url 'inventory-property-asset' incident.asset_id %}">{{ incident.subject }}</a>{% elif assignment_visible %}<a href="{% url 'inventory-assignment' incident.assignment_id %}">{{ incident.subject }}</a>{% else %}{{ incident.subject }}{% endif %}</dd>
+    <dt>What happened</dt><dd>{{ incident.description|linebreaksbr }}</dd>
+    {% if reported_condition %}<dt>Condition seen</dt><dd>{{ reported_condition }}</dd>{% endif %}
+    <dt>Reported</dt><dd><time datetime="{{ incident.reported_at|utc_iso }}">{{ incident.reported_at|station_time }}</time> by {{ incident.reported_by.display_name }}</dd>
+    {% if incident.resolved_at %}<dt>Resolved</dt><dd><time datetime="{{ incident.resolved_at|utc_iso }}">{{ incident.resolved_at|station_time }}</time> by {{ incident.resolved_by.display_name }}</dd>
+    {% if incident.resolution_reason %}<dt>Reason</dt><dd>{{ incident.resolution_reason }}</dd>{% endif %}{% endif %}
+  </dl>
+</section>
+{% if outcomes %}
+<section aria-labelledby="incident-resolve-heading">
+  <h2 id="incident-resolve-heading">Resolve</h2>
+  {% if outcomes|length == 1 %}<p>This incident can only be recorded: the asset is permanently issued, retired or written off, or the report is about stock.</p>{% endif %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="resolve"><input type="hidden" name="revision" value="{{ incident.revision }}">
+    <fieldset><legend>Outcome</legend>
+    {% for value, label in outcomes %}
+    <p><input type="radio" id="outcome-{{ value|lower }}" name="outcome" value="{{ value }}" required{% if outcomes|length == 1 %} checked{% endif %}> <label for="outcome-{{ value|lower }}">{{ label }}</label></p>
+    {% endfor %}
+    </fieldset>
+    {% if incident.kind == "LOSS" and outcomes|length > 1 %}
+    <p><label for="recovered-status">If found, the asset is</label>
+    <select id="recovered-status" name="recovered_status">{% for value, label in recovered_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+    {% endif %}
+    <p><label for="resolve-reason">Reason (required to retire, write off or record only)</label>
+    <input id="resolve-reason" name="reason" maxlength="{{ max_reason }}"></p>
+    <button type="submit" class="button">Resolve</button>
+  </form>
+</section>
+{% endif %}
+{% if files_visible %}
+<section aria-labelledby="incident-files-heading">
+  <h2 id="incident-files-heading">Files</h2>
+  {% if troubleshooting %}<p>Files are not shown while you view as another user. The list shows only who added each file and when.</p>{% endif %}
+  {% if files %}
+  <ul>
+    {% for file in files %}
+    <li>{{ file.kind_label }} {{ file.sequence }}, added <time datetime="{{ file.recorded_at|utc_iso }}">{{ file.recorded_at|station_time }}</time> by {{ file.actor_user.display_name }}{% if not troubleshooting %}: {% if file.stored_file.kind == "JPEG" %}<a href="{% url 'inventory-incident-file' incident.pk file.pk %}">view</a> or {% endif %}<a href="{% url 'inventory-incident-file' incident.pk file.pk %}?download=1">download</a>{% endif %}
+    {% if file.may_remove %}
+      <form method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+        <p><label for="remove-reason-{{ file.pk }}">Reason for removing {{ file.kind_label|lower }} {{ file.sequence }}</label>
+        <input id="remove-reason-{{ file.pk }}" name="reason" maxlength="{{ max_reason }}" required>
+        <button type="submit" class="button">Remove</button></p>
+      </form>
+    {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p>No files.</p>{% endif %}
+  {% if may_add_file %}
+  <form method="post" enctype="multipart/form-data" action="{% url 'inventory-incident-files' incident.pk %}">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p id="incident-file-limits">Add a photo (JPEG, PNG or HEIC) or a PDF document of up to 20 MB. An incident holds up to {{ max_files }} files; this one has {{ files|length }}.</p>
+    <p id="incident-file-warning"><strong>{{ file_warning }}</strong></p>
+    <p><label for="incident-file">File</label><br>
+    <input id="incident-file" name="file" type="file" accept="image/jpeg,image/png,image/heic,image/heif,application/pdf" required aria-describedby="incident-file-limits incident-file-warning"></p>
+    <button type="submit" class="button">Add file</button>
+  </form>
+  {% elif incident.status == "OPEN" and not troubleshooting %}<p>This incident holds {{ max_files }} files, the most it can. Remove one to add another.</p>{% endif %}
+  {% if removed_files %}
+  <details>
+    <summary>Removed files ({{ removed_files|length }})</summary>
+    <p>A removed file is not shown. Its record stays with the incident's history. An Administrator can purge a removed file, which deletes it for good.</p>
+    <ul>
+      {% for event in removed_files %}
+      <li>{{ event.kind_label }} {{ event.file.sequence }}, added by {{ event.file.actor_user.display_name }}, removed <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {% if event.actor_user %}{{ event.actor_user.display_name }}{% else %}the restore process{% endif %}{% if not troubleshooting %}: {{ event.reason }}{% endif %}
+      {% if event.purge %}<br>Purged <time datetime="{{ event.purge.recorded_at|utc_iso }}">{{ event.purge.recorded_at|station_time }}</time> by {% if event.purge.actor_user %}{{ event.purge.actor_user.display_name }}{% else %}the restore process{% endif %}{% if not troubleshooting %}: {{ event.purge.reason }}{% endif %}{% endif %}
+      {% if event.may_purge %}
+        <form method="post" action="{% url 'inventory-incident-file-purge' incident.pk event.file_id %}">
+          {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+          <p><label for="purge-reason-{{ event.file_id }}">Reason for purging {{ event.kind_label|lower }} {{ event.file.sequence }}</label>
+          <input id="purge-reason-{{ event.file_id }}" name="reason" maxlength="{{ max_reason }}" required aria-describedby="purge-note-{{ event.file_id }}">
+          <span id="purge-note-{{ event.file_id }}">Purging deletes the file from the server and the archive. It can't be undone.</span>
+          <button type="submit" class="button">Purge</button></p>
+        </form>
+      {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% elif own_files %}
+<section aria-labelledby="incident-own-files-heading">
+  <h2 id="incident-own-files-heading">Files you added</h2>
+  <p>You can no longer open this incident's files, but you can remove one you added.</p>
+  <ul>
+    {% for file in own_files %}
+    <li>{{ file.kind_label }} {{ file.sequence }}, added <time datetime="{{ file.recorded_at|utc_iso }}">{{ file.recorded_at|station_time }}</time>
+      <form method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+        <p><label for="remove-reason-{{ file.pk }}">Reason for removing {{ file.kind_label|lower }} {{ file.sequence }}</label>
+        <input id="remove-reason-{{ file.pk }}" name="reason" maxlength="{{ max_reason }}" required>
+        <button type="submit" class="button">Remove</button></p>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+<section aria-labelledby="incident-history-heading">
+  <h2 id="incident-history-heading">History</h2>
+  {% for event in events %}
+  <p><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }} by {{ event.actor_user.display_name }}</p>
+  {% empty %}<p>No history.</p>{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

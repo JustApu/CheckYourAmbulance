@@ -27,6 +27,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
+from cya.inventory import conditions
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
 from cya.inventory.models import (
@@ -35,6 +36,7 @@ from cya.inventory.models import (
     PropertyAsset,
     PropertyAssetEvent,
     PropertyAssignment,
+    PropertyIncident,
     Recipient,
     StorageLocation,
 )
@@ -43,6 +45,8 @@ from cya.routing.modules import INVENTORY, require_module
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 100
 CHOICE_LIMIT = 1000
+# What a property incident reports (PROP-12, #617).
+INCIDENT_KIND_LABELS = {"LOSS": "Lost", "DAMAGE": "Damaged", "MALFUNCTION": "Not working"}
 STATUS_LABELS = {
     "IN_SERVICE": "In service",
     "OUT_OF_SERVICE": "Out of service",
@@ -61,6 +65,7 @@ EVENT_LABELS = {
     "DETACHED": "Detached",
     "STATUS_CHANGED": "Status changed",
     "COST_CORRECTED": "Acquisition cost corrected",
+    "CONDITION_CHANGED": "Condition recorded",
 }
 FIELD_LABELS = {
     "asset_tag": "Asset ID",
@@ -71,7 +76,6 @@ FIELD_LABELS = {
     "model_name": "Model",
     "barcode": "Barcode",
     "acquired_on": "Acquired on",
-    "condition": "Condition",
     "revision": "Revision",
 }
 INVALID = "The request was not valid. Reload the page and try again."
@@ -80,7 +84,6 @@ REFUSALS = {
     "INVALID_ASSET_SERIAL_NUMBER": "Enter a serial number of up to 100 characters.",
     "INVALID_ASSET_MAKE": "Enter a make of up to 100 characters.",
     "INVALID_ASSET_MODEL_NAME": "Enter a model of up to 100 characters.",
-    "INVALID_ASSET_CONDITION": "Enter a condition of up to 100 characters.",
     "INVALID_ASSET_BARCODE": "Enter a barcode of up to 128 printable characters without spaces.",
     "INVALID_ASSET_ACQUIRED_ON": "Enter the acquisition date as a date, or leave it empty.",
     "INVALID_ASSET": INVALID,
@@ -112,6 +115,7 @@ REFUSALS = {
     ),
     "STALE_REVISION": "Someone else changed this asset. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
+    "INVALID_CONDITION": "Choose one of the active condition values.",
     "REHOME_WOULD_SHOW_COST": (
         "You have cost access at that home but not at this one, so you can't move the asset's"
         " home there."
@@ -177,7 +181,6 @@ def _values(post):
         "model_name": post.get("model_name", ""),
         "barcode": post.get("barcode", "").strip() or None,
         "acquired_on": post.get("acquired_on", "").strip() or None,
-        "condition": post.get("condition", ""),
     }
 
 
@@ -273,6 +276,7 @@ def property_list(request):
             home_id = str(uuid.UUID(request.POST.get("home_location_id", "")))
             location_id = _optional(request.POST.get("location_id"))
             cost = request.POST.get("acquisition_cost", "").strip() or None
+            condition_id = _optional(request.POST.get("condition_id"))
         except (CommandRefused, ValueError):
             error, status = INVALID, 400
         else:
@@ -286,6 +290,7 @@ def property_list(request):
                     location_id=location_id,
                     values=_values(request.POST),
                     acquisition_cost=cost,
+                    condition_id=condition_id,
                     **context,
                 ),
                 REFUSALS,
@@ -326,6 +331,7 @@ def property_list(request):
         homes = _homes(access, locations)
         cost_homes = {str(row.pk) for row in _homes(access, locations, "financial_manage")}
         items = _item_choices(user.organization_id)
+        condition_choices = conditions.active_conditions(user.organization_id)
         quantities = _quantity_context(user, access, locations)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property list unavailable (%s)", type(failure).__name__)
@@ -349,6 +355,7 @@ def property_list(request):
             "homes": homes,
             "locations": locations,
             "may_enter_cost": bool(cost_homes),
+            "conditions": condition_choices,
             **quantities,
             "operation_id": str(uuid.uuid4()),
         },
@@ -365,6 +372,7 @@ def _recorded(event, names, show_cost):
         ("Custodian", _name(names, event.custodian_id)),
         ("Responsible party", _name(names, event.responsible_id)),
         ("Attached to", _name(names, event.parent_id)),
+        ("Condition", _condition_name(names, event)),
     ]
     if show_cost:
         cost = event.acquisition_cost
@@ -385,6 +393,13 @@ def _recorded(event, names, show_cost):
     return shown
 
 
+def _condition_name(names, event):
+    # The value's name when the event was recorded (PROP-12), keyed as conditions.names_at keys it.
+    if event.condition_id is None:
+        return "(none)"
+    return names.get((str(event.condition_id), event.recorded_at), "(not shown)")
+
+
 def _name(names, pk):
     if pk is None:
         return "(none)"
@@ -393,8 +408,10 @@ def _name(names, pk):
 
 def _names(organization_id, events, access):
     """Names for the locations, recipients and assets the events refer to."""
-    locations, recipients, parents = set(), set(), set()
+    locations, recipients, parents, values = set(), set(), set(), set()
     for event in events:
+        if event.condition_id:
+            values.add((event.condition_id, event.recorded_at))
         locations.update(pk for pk in (event.home_location_id, event.location_id) if pk)
         recipients.update(pk for pk in (event.custodian_id, event.responsible_id) if pk)
         if event.parent_id:
@@ -411,6 +428,9 @@ def _names(organization_id, events, access):
             organization_id=organization_id, pk__in=recipients
         ).values_list("pk", "name")
     )
+    # A condition value is an agency setting, so its name is shown to anyone who sees the asset,
+    # as it was named when each event was recorded (PROP-12).
+    names.update(conditions.names_at(organization_id, values))
     names.update(
         (str(pk), tag)
         for pk, tag, home in PropertyAsset.objects.filter(
@@ -479,7 +499,13 @@ def _asset_command(request, user, access, row):
         return lambda: assets.update_asset(values=values, **common)
     if action == "move":
         location_id = _optional(post.get("location_id"))
-        return lambda: assets.move_asset(location_id=location_id, **common)
+        condition_id = _optional(post.get("condition_id"))
+        return lambda: assets.move_asset(
+            location_id=location_id, condition_id=condition_id, **common
+        )
+    if action == "condition":
+        condition_id = _optional(post.get("condition_id"))
+        return lambda: assets.set_condition(condition_id=condition_id, **common)
     if action in {"custodian", "responsible"}:
         recipient_id = _optional(post.get("recipient_id"))
         command = assets.set_custodian if action == "custodian" else assets.set_responsible
@@ -625,7 +651,9 @@ def _assign_command(post, user, access, common):
     from cya.inventory import assignment as assignments
 
     values = _assignee_values(post, user, access)
-    return lambda: assignments.assign(**values, **common)
+    # The condition at issue (PROP-12, #617), one of the agency's active values, or none.
+    condition_id = _optional(post.get("condition_id"))
+    return lambda: assignments.assign(**values, condition_id=condition_id, **common)
 
 
 @never_cache
@@ -647,6 +675,7 @@ def property_detail(request, asset_id):
                 "custodian",
                 "responsible",
                 "parent",
+                "condition",
             )
             .filter(organization_id=user.organization_id, pk=asset_id)
             .first()
@@ -724,12 +753,21 @@ def property_detail(request, asset_id):
             "property", row.parent.home_location_id
         )
         assigning = _assignment_context(user, access, row)
+        condition_choices = conditions.active_conditions(user.organization_id)
+        # Its incidents (PROP-12, #617): readable here, as the asset is.
+        incident_rows = list(
+            PropertyIncident.objects.filter(organization_id=user.organization_id, asset=row)
+            .select_related("reported_by")
+            .order_by("status", "-reported_at", "-id")[:PAGE_SIZE]
+        )
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property asset unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
     for event in events:
         event.label = EVENT_LABELS.get(event.event_type, event.event_type)
         event.values = _recorded(event, names, show_cost)
+    for incident in incident_rows:
+        incident.kind_label = INCIDENT_KIND_LABELS.get(incident.kind, incident.kind)
     return render(
         request,
         template,
@@ -753,6 +791,8 @@ def property_detail(request, asset_id):
                 if key != "PERMANENTLY_ISSUED"
             ],
             "permanently_issued": row.status == "PERMANENTLY_ISSUED",
+            "conditions": condition_choices,
+            "incidents": incident_rows,
             **assigning,
             "error": error,
             "operation_id": str(uuid.uuid4()),

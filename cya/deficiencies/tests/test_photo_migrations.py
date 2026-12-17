@@ -60,3 +60,22 @@ class PhotoMigrationReverseGuardTests(SimpleTestCase):
             module.refuse_reverse_with_photo_rows(apps, editor)
         models["DeficiencyPhoto"].objects.has_rows = False
         module.refuse_reverse_with_photo_rows(apps, editor)
+
+
+class IncidentFileOutboxReverseTests(SimpleTestCase):
+    def test_the_incident_file_key_takes_its_index_with_it(self):
+        # MariaDB keeps a dropped foreign key's index; once the column goes it stays on
+        # organization_id under the key's name and the next forward run fails (error 1061).
+        module = import_module("cya.deficiencies.migrations.0012_incident_file_purge_outbox")
+        (operation,) = [
+            op
+            for op in module.Migration.operations
+            if getattr(op, "sql", None) == module.INCIDENT_FILE_FK
+        ]
+        self.assertEqual(
+            operation.reverse_sql,
+            [
+                "ALTER TABLE `photo_purge_outbox` DROP FOREIGN KEY `cya_photopurge_fk_03`",
+                "DROP INDEX IF EXISTS `cya_photopurge_fk_03` ON `photo_purge_outbox`",
+            ],
+        )

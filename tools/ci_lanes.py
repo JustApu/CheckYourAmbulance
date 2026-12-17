@@ -64,6 +64,11 @@ MIGRATION_TEST_INPUTS = frozenset(
     {
         # The audit schema lifecycle tests drop and recreate guards on a disposable schema.
         "cya/tests/test_audit_integrity_db.py",
+        # Issue #617: inventory 0054 migrates a populated database, on the property test fixtures.
+        "cya/inventory/tests/test_property_condition_migration.py",
+        "cya/inventory/tests/test_property.py",
+        "cya/inventory/tests/test_catalog.py",
+        "cya/checklists/tests/support.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and

@@ -19,7 +19,7 @@ Quantity placement is refused with `INSUFFICIENT_STOCK` unless the whole request
 - Placement needs **adjust** at the scope: agency root for agency scope, or the location for location scope. Quantity allocation also needs **view_stock** at that scope because it reads stock groups.
 - Release needs **adjust** at the hold's scope. A quantity row releases its full outstanding quantity; an item/lot hold releases the whole target.
 - Disposing of held stock needs **adjust** at the stock location, through the existing [disposition](inventory-dispositions.md) path. A posted disposition consumes quantity holds in placement order and appends their `DISPOSED` events, reducing outstanding held quantity. Item/lot holds stay active for future matching stock until released; a disposition does not silently release them.
-- Placement and release are audited commands with operation-id replay. `stock_hold` rows are immutable; `stock_hold_event` is append-only `PLACED`, `RELEASED`, `DISPOSED` history. State is derived from events: an item/lot hold is active until released, and a quantity hold is active while its outstanding quantity is positive. A refused or replayed command writes no new hold.
+- Placement and release are audited commands with operation-id replay. `stock_hold` rows are immutable; `stock_hold_event` is append-only `PLACED`, `RELEASED`, `DISPOSED` history, plus `RESTORED` and `UNRESTORED` when a [ledger correction](inventory-corrections.md) takes back a disposition (#596). State is derived from events: an item/lot hold is active until released, and a quantity hold is active while its outstanding quantity is positive. A refused or replayed command writes no new hold.
 
 ## Effect on stock and movements
 

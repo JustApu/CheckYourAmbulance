@@ -595,7 +595,7 @@ class ThresholdDatabaseTests(ThresholdCase):
         self.assertFalse(StockThreshold.objects.exists())
 
     def test_reverse_guard_refuses_while_threshold_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0055_stock_threshold_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0062_stock_threshold_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

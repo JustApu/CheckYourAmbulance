@@ -3,7 +3,7 @@ issue #600).
 
 stock_threshold is the immutable identity of one threshold, written only by the running
 ``STOCK_THRESHOLD_SET`` command whose response names it, before that command's first event. Its
-scope shape is a CHECK and its key a stored generated column with a unique index (0054), so one
+scope shape is a CHECK and its key a stored generated column with a unique index (0061), so one
 threshold exists per scope, location, item and variant, AGENCY and parent-item ones included.
 The trigger also keeps it to a stock item, a variant of that item and an active ordinary location.
 
@@ -12,7 +12,7 @@ the command runs (every command writes its audit row last, so a command with an 
 completed). SET belongs to ``STOCK_THRESHOLD_SET`` and CLEARED to ``STOCK_THRESHOLD_CLEAR``, each
 naming the threshold in its response; sequences are consecutive, the first event is the creating
 command's SET, CLEARED follows only a SET, and a SET needs the threshold's location still active
-and ordinary. The levels themselves are CHECKs from 0054: non-negative, ordered where set, at
+and ordinary. The levels themselves are CHECKs from 0061: non-negative, ordered where set, at
 least one on a SET and none on a CLEARED.
 """
 
@@ -29,20 +29,20 @@ _append_only = _withdrawals._append_only
 _event_checks = _withdrawals._event_checks
 
 # --- Audit target rewrite: the one place to re-anchor at a rebase ---------------------------------
-# The audit target CHECK and guard are rewritten from their latest writer, #595's 0053, keeping
+# The audit target CHECK and guard are rewritten from their latest writer, #617 B1's 0059, keeping
 # every target it allows. If another migration rewrites them first, point _latest, the KEPT_TARGETS
 # addition and the two anchors below at that migration instead.
-_latest = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
-KEPT_TARGETS = (*_latest.KEPT_TARGETS, "STOCK_HOLD")
+_latest = importlib.import_module("cya.inventory.migrations.0059_property_incident_file_rules")
+KEPT_TARGETS = (*_latest.KEPT_TARGETS, *_latest.TARGETS)
 AUDIT_TARGET_CHECK = _latest.AUDIT_TARGET_CHECK.replace(
-    "'STOCK_HOLD')",
-    "'STOCK_HOLD','STOCK_THRESHOLD')",
+    "'LEDGER_CORRECTION','PROPERTY_INCIDENT_FILE')",
+    "'LEDGER_CORRECTION','PROPERTY_INCIDENT_FILE','STOCK_THRESHOLD')",
 )
 CREATE_AUDIT_TARGET_GUARD = _latest.CREATE_AUDIT_TARGET_GUARD.replace(
-    " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
-    "h.organization_id=NEW.organization_id)) THEN",
-    " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
-    "h.organization_id=NEW.organization_id))\n"
+    " SELECT 1 FROM property_incident_file pf WHERE pf.id=NEW.target_id AND "
+    "pf.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM property_incident_file pf WHERE pf.id=NEW.target_id AND "
+    "pf.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'STOCK_THRESHOLD' AND NOT EXISTS (\n"
     " SELECT 1 FROM stock_threshold t WHERE t.id=NEW.target_id AND "
     "t.organization_id=NEW.organization_id)) THEN",
@@ -208,7 +208,7 @@ def refuse_reverse_with_threshold_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0054_stock_thresholds")]
+    dependencies = [("cya_inventory", "0061_stock_thresholds")]
     operations = [
         migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_threshold_rows),

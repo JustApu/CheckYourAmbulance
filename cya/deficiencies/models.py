@@ -1569,15 +1569,20 @@ class DeficiencyRequirementMap(Evidence):
 
 
 class StoredFile(Evidence):
-    """One private image file belonging to exactly one record (SPEC §17.10, FS-2)."""
+    """One private file belonging to exactly one record (SPEC §17.10, FS-2): a processed JPEG
+    photo, or a PDF document kept unaltered for a property incident (PHO-10), which has no
+    pixel size."""
+
+    JPEG = "JPEG"
+    PDF = "PDF"
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     content_hash = models.CharField(max_length=64)
     kind = models.CharField(max_length=10, default="JPEG")
     size_bytes = models.PositiveBigIntegerField()
-    width = models.PositiveIntegerField()
-    height = models.PositiveIntegerField()
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "stored_file"
@@ -1587,16 +1592,22 @@ class StoredFile(Evidence):
                 condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
                 name="storedfile_sha256",
             ),
-            models.CheckConstraint(condition=models.Q(kind="JPEG"), name="storedfile_kind"),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=("JPEG", "PDF")), name="storedfile_kind"
+            ),
             models.CheckConstraint(
                 condition=models.Q(size_bytes__gt=0, size_bytes__lte=20_000_000),
                 name="storedfile_size",
             ),
             models.CheckConstraint(
-                condition=models.Q(width__gte=1, width__lte=2048), name="storedfile_width"
+                condition=models.Q(kind="JPEG", width__gte=1, width__lte=2048)
+                | models.Q(kind="PDF", width__isnull=True),
+                name="storedfile_width",
             ),
             models.CheckConstraint(
-                condition=models.Q(height__gte=1, height__lte=2048), name="storedfile_height"
+                condition=models.Q(kind="JPEG", height__gte=1, height__lte=2048)
+                | models.Q(kind="PDF", height__isnull=True),
+                name="storedfile_height",
             ),
         ]
 
@@ -1721,11 +1732,19 @@ class StoredFileEvent(models.Model):
 
 
 class PhotoPurgeOutbox(Evidence):
-    """Agency-only purge intent; the routing marker is delivered from a durable server spool."""
+    """Agency-only purge intent; the routing marker is delivered from a durable server spool.
+
+    Its owner is exactly one of a deficiency photo and a property incident file (PHO-7, PHO-10).
+    """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
-    photo = models.OneToOneField(DeficiencyPhoto, on_delete=models.PROTECT, related_name="+")
+    photo = models.OneToOneField(
+        DeficiencyPhoto, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    incident_file = models.OneToOneField(
+        "cya_inventory.PropertyIncidentFile", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     stored_file = models.OneToOneField(StoredFile, on_delete=models.PROTECT, related_name="+")
     operation_id = IdentityIDField()
     # Original human requester survives replay into a snapshot that predates the purge.
@@ -1751,6 +1770,11 @@ class PhotoPurgeOutbox(Evidence):
                 name="photopurgeout_org_source_operation",
             ),
             models.CheckConstraint(condition=non_blank("reason"), name="photopurgeout_reason"),
+            models.CheckConstraint(
+                condition=models.Q(photo__isnull=False, incident_file__isnull=True)
+                | models.Q(photo__isnull=True, incident_file__isnull=False),
+                name="photopurgeout_one_owner",
+            ),
         ]
 
 

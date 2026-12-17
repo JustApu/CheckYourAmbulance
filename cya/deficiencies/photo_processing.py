@@ -1,4 +1,5 @@
-"""Bounded upload staging, malware scan and isolated image conversion (SPEC PHO-1–4)."""
+"""Bounded upload staging, malware scan and isolated image conversion (SPEC PHO-1–4), and the
+unaltered, scanned PDF documents of property incidents (PHO-10)."""
 
 import hashlib
 import json
@@ -15,6 +16,7 @@ MAX_RESPONSE_HEADER_BYTES = 256
 MAX_PIXELS = 50_000_000
 MAX_EDGE = 2048
 DECODE_TIMEOUT_SECONDS = 15
+PDF_SIGNATURE = b"%PDF-"
 
 
 class PhotoRejected(Exception):
@@ -49,6 +51,11 @@ class PhotoScanUnavailable(Exception):
 
 class PhotoProcessingUnavailable(Exception):
     """The isolated decoder was unavailable or did not return a valid response."""
+
+
+def is_pdf(prefix):
+    """A PDF document is recognized by its content, never by its name or browser type."""
+    return prefix.startswith(PDF_SIGNATURE)
 
 
 def accepted_content_kind(prefix):
@@ -206,15 +213,7 @@ def process_upload(source, *, scanner_socket, decoder_socket, temp_root=None, sc
         original_position = source.tell()
         source.seek(0)
         with tempfile.TemporaryDirectory(prefix="cya-photo-", dir=temp_root) as scratch:
-            source_path = Path(scratch, "upload.bin")
-            with source_path.open("xb") as target:
-                os.chmod(source_path, 0o600)
-                total = 0
-                while chunk := source.read(64 * 1024):
-                    total += len(chunk)
-                    if total > MAX_UPLOAD_BYTES:
-                        raise PhotoTooLarge("photo exceeds the upload size limit")
-                    target.write(chunk)
+            source_path = _stage(source, scratch)
             with source_path.open("rb") as staged:
                 prefix = staged.read(64)
                 kind = accepted_content_kind(prefix)
@@ -235,6 +234,68 @@ def process_upload(source, *, scanner_socket, decoder_socket, temp_root=None, sc
         raise PhotoProcessingUnavailable("photo staging is unavailable") from exc
     except (ValueError, TypeError) as exc:
         raise PhotoRejected("photo upload could not be processed") from exc
+    finally:
+        try:
+            source.seek(original_position)
+        except (OSError, UnboundLocalError):
+            pass
+
+
+def _stage(source, scratch):
+    """Copy the upload in bounded chunks to a private file in ``scratch``."""
+    source_path = Path(scratch, "upload.bin")
+    with source_path.open("xb") as target:
+        os.chmod(source_path, 0o600)
+        total = 0
+        while chunk := source.read(64 * 1024):
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES:
+                raise PhotoTooLarge("photo exceeds the upload size limit")
+            target.write(chunk)
+    return source_path
+
+
+def stage_document(source, *, scanner_socket, temp_root=None, scanner=None):
+    """Return a PDF document's bytes unaltered, or refuse without storing anything (PHO-10).
+
+    The upload is staged in bounded chunks to a private temporary directory, recognized by its
+    ``%PDF-`` signature and scanned, failing closed, as a photo is (PHO-3). It is not decoded
+    or converted. The temporary copy is removed on every exit path.
+    """
+    from cya.deficiencies.photo_scan import (
+        PhotoFlagged,
+        scan_upload,
+    )
+    from cya.deficiencies.photo_scan import (
+        PhotoScanUnavailable as ScannerFailure,
+    )
+
+    scan = scanner or scan_upload
+    try:
+        original_position = source.tell()
+        source.seek(0)
+        with tempfile.TemporaryDirectory(prefix="cya-document-", dir=temp_root) as scratch:
+            source_path = _stage(source, scratch)
+            with source_path.open("rb") as staged:
+                if not is_pdf(staged.read(len(PDF_SIGNATURE))):
+                    raise PhotoTypeNotAccepted("unsupported document format")
+                staged.seek(0)
+                scan(staged, socket_path=scanner_socket)
+                staged.seek(0)
+                content = staged.read(MAX_UPLOAD_BYTES + 1)
+            if not 0 < len(content) <= MAX_UPLOAD_BYTES:
+                raise PhotoTooLarge("document exceeds the upload size limit")
+            return content
+    except PhotoFlagged as exc:
+        raise PhotoRefusedByScan("document was refused by the malware scanner") from exc
+    except ScannerFailure as exc:
+        raise PhotoScanUnavailable("malware scanner did not confirm a clean result") from exc
+    except PhotoRejected:
+        raise
+    except OSError as exc:
+        raise PhotoProcessingUnavailable("document staging is unavailable") from exc
+    except (ValueError, TypeError) as exc:
+        raise PhotoRejected("document upload could not be processed") from exc
     finally:
         try:
             source.seek(original_position)

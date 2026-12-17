@@ -143,5 +143,58 @@ class PhotoPurgeRecordingTests(unittest.TestCase):
         remove_purge.assert_called_once()
 
 
+class PurgeOwnerTests(unittest.TestCase):
+    """Spool records name their owner (issue #617 part B2); older ones are a photo's JPEG."""
+
+    def test_a_record_without_owner_fields_is_a_deficiency_photo(self):
+        self.assertEqual(photo_purge._owner({"photo_id": PHOTO_ID}), ("DEFICIENCY_PHOTO", "JPEG"))
+
+    def test_an_incident_file_may_be_a_photo_or_a_document(self):
+        for kind in ("JPEG", "PDF"):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    photo_purge._owner({"owner_kind": "PROPERTY_INCIDENT_FILE", "file_kind": kind}),
+                    ("PROPERTY_INCIDENT_FILE", kind),
+                )
+
+    def test_an_unknown_owner_or_kind_is_refused(self):
+        for payload in (
+            {"owner_kind": "DEFICIENCY_PHOTO", "file_kind": "PDF"},
+            {"owner_kind": "SOMETHING_ELSE", "file_kind": "JPEG"},
+            {"owner_kind": "PROPERTY_INCIDENT_FILE", "file_kind": "PNG"},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                photo_purge._owner(payload)
+
+    def test_only_both_owner_fields_or_neither_are_accepted(self):
+        expected = {"photo_id", "reason"}
+        self.assertTrue(photo_purge._has_fields({"photo_id": 1, "reason": 2}, expected))
+        self.assertTrue(
+            photo_purge._has_fields(
+                {"photo_id": 1, "reason": 2, "owner_kind": 3, "file_kind": 4}, expected
+            )
+        )
+        self.assertFalse(
+            photo_purge._has_fields({"photo_id": 1, "reason": 2, "owner_kind": 3}, expected)
+        )
+
+    def test_a_marker_snapshot_names_its_owner(self):
+        values = {"reason": "Synthetic"}
+        self.assertEqual(
+            photo_purge._marker_snapshot("DEFICIENCY_PHOTO", "JPEG", PHOTO_ID, values),
+            {"photo_id": PHOTO_ID, "reason": "Synthetic"},
+        )
+        self.assertEqual(
+            photo_purge._marker_snapshot("PROPERTY_INCIDENT_FILE", "PDF", PHOTO_ID, values),
+            {"incident_file_id": PHOTO_ID, "file_kind": "PDF", "reason": "Synthetic"},
+        )
+
+    def test_an_outbox_row_names_its_owner(self):
+        photo = SimpleNamespace(incident_file_id=None, photo_id=PHOTO_ID)
+        incident = SimpleNamespace(incident_file_id=FILE_ID, photo_id=None)
+        self.assertEqual(photo_purge._outbox_owner(photo), ("DEFICIENCY_PHOTO", PHOTO_ID))
+        self.assertEqual(photo_purge._outbox_owner(incident), ("PROPERTY_INCIDENT_FILE", FILE_ID))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -26,9 +26,15 @@ asset part of itself is refused (``ASSET_CYCLE``); the database refuses it again
 permanently issued, retired or written off. Only in service and out of service are
 *outstanding*: counted as accountable and valued (``outstanding``). A permanent issue is an
 assignment (PROP-6, #613, ``cya.inventory.assignment``): the status command neither sets nor
-clears it (``PERMANENT_ISSUE_VIA_ASSIGNMENT``). Retiring and writing off belong to property
-incidents (PROP-12, #617); this module refuses them (``STATUS_NOT_AVAILABLE``). A retired or
-written-off asset changes no further except its home location and cost (``ASSET_CLOSED``).
+clears it (``PERMANENT_ISSUE_VIA_ASSIGNMENT``). Retiring and writing off are outcomes of property
+incidents (PROP-12, #617, ``cya.inventory.incidents``); this module refuses them
+(``STATUS_NOT_AVAILABLE``). A retired or written-off asset changes no further except its home
+location and cost (``ASSET_CLOSED``).
+
+**Condition (PROP-12, #617).** An asset's condition is one of the agency's condition values
+(``cya.inventory.conditions``), or none. It is recorded by its own command, and optionally when
+the asset is added, moved, assigned or returned, each time as a CONDITION_CHANGED event of that
+command.
 
 **Permissions.** Every command needs ``property`` at the asset's home location; re-homing needs it
 at both homes, and attaching at both assets' homes. Entering or correcting the acquisition cost
@@ -52,7 +58,7 @@ from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import scanning
+from cya.inventory import conditions, scanning
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.costs import CENT, MAX_REASON, parse_cost
@@ -72,7 +78,6 @@ FIELDS = {
     "serial_number": (100, False),
     "make": (100, False),
     "model_name": (100, False),
-    "condition": (100, False),
 }
 VALUE_KEYS = frozenset({*FIELDS, "barcode", "acquired_on"})
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -229,7 +234,6 @@ def snapshot(row):
         "model_name": row.model_name,
         "barcode": row.barcode,
         "acquired_on": row.acquired_on.isoformat() if row.acquired_on else None,
-        "condition": row.condition,
         "revision": row.revision,
     }
 
@@ -253,6 +257,7 @@ def record_event(receipt, actor, row, event_type, reason=""):
         responsible_id=row.responsible_id,
         parent_id=row.parent_id,
         acquisition_cost=row.acquisition_cost,
+        condition_id=row.condition_id,
         snapshot=snapshot(row),
         reason=reason,
         recorded_at=receipt.recorded_at,
@@ -384,9 +389,11 @@ def create_asset(
     variant_id=None,
     location_id=None,
     acquisition_cost=None,
+    condition_id=None,
     **context,
 ):
-    """Add an asset of an individually tracked item (PROP-1, PROP-2) at its home location."""
+    """Add an asset of an individually tracked item (PROP-1, PROP-2) at its home location, with
+    an active condition value of the agency or none (PROP-12)."""
     canonical_id(item_id)
     canonical_id(home_location_id)
     _optional_id(variant_id)
@@ -428,6 +435,7 @@ def create_asset(
             if cleaned["acquired_on"] and cleaned["acquired_on"] > _today(current, receipt):
                 raise CommandRefused("ACQUIRED_IN_FUTURE")
             _check_identity(org_id, cleaned)
+            condition = conditions.chosen_condition(org_id, condition_id)
             row = PropertyAsset.objects.create(
                 id=asset_id,
                 organization_id=org_id,
@@ -436,6 +444,7 @@ def create_asset(
                 home_location=home,
                 location=place,
                 acquisition_cost=cost,
+                condition=condition,
                 **cleaned,
             )
             record_event(receipt, current, row, "CREATED")
@@ -452,6 +461,9 @@ def create_asset(
         else values,
         "acquisition_cost": None if acquisition_cost is None else str(acquisition_cost),
     }
+    # Only when given, so a retry of an operation from before PROP-12 still replays.
+    if condition_id is not None:
+        request["condition_id"] = str(condition_id)
     return _run(context, "PROPERTY_ASSET_CREATE", request, build)
 
 
@@ -484,7 +496,7 @@ def _change(
 
 
 def update_asset(*, asset_id, revision, values, **context):
-    """Change the asset id, serial number, make, model, barcode, acquisition date or condition."""
+    """Change the asset id, serial number, make, model, barcode or acquisition date."""
     org_id = context["organization_id"]
     cleaned = None
 
@@ -522,8 +534,9 @@ def update_asset(*, asset_id, revision, values, **context):
     )
 
 
-def move_asset(*, asset_id, revision, location_id, **context):
-    """Record where the asset physically is: a storage location, or none (PROP-2)."""
+def move_asset(*, asset_id, revision, location_id, condition_id=None, **context):
+    """Record where the asset physically is: a storage location, or none (PROP-2); and, if
+    given, its condition on arrival (PROP-12), as a second event of the same command."""
     _optional_id(location_id)
     org_id = context["organization_id"]
 
@@ -535,18 +548,61 @@ def move_asset(*, asset_id, revision, location_id, **context):
         place = _place(org_id, location_id)
         if row.location_id == (place.pk if place else None):
             raise CommandRefused("NO_CHANGE")
+        condition = conditions.chosen_condition(org_id, condition_id)
         row.location = place
         _save(receipt, actor, row, ["location"], "MOVED")
+        record_condition(receipt, actor, row, condition)
 
     return _change(
         context,
         "PROPERTY_ASSET_MOVE",
         asset_id,
         revision,
-        {"location_id": location_id},
+        {"location_id": location_id}
+        if condition_id is None
+        else {"location_id": location_id, "condition_id": str(condition_id)},
         check,
         change,
         {"asset_moved": True},
+    )
+
+
+def record_condition(receipt, actor, row, condition):
+    """Set the asset's condition value as part of ``receipt``'s command (PROP-12): a
+    CONDITION_CHANGED event, or nothing when ``condition`` is None or already the asset's. The
+    caller has checked the command's own permission, the revision and that the asset is open."""
+    if condition is None or row.condition_id == condition.pk:
+        return False
+    row.condition = condition
+    _save(receipt, actor, row, ["condition"], "CONDITION_CHANGED")
+    return True
+
+
+def set_condition(*, asset_id, revision, condition_id, **context):
+    """Record the asset's condition: one of the agency's active values (PROP-12)."""
+    org_id = context["organization_id"]
+
+    def check(actor, row):
+        if condition_id is None:
+            raise CommandRefused("INVALID_CONDITION")
+        _require(actor, "property", row.home_location_id)
+
+    def change(receipt, actor, row):
+        _open(row)
+        if not record_condition(
+            receipt, actor, row, conditions.chosen_condition(org_id, condition_id)
+        ):
+            raise CommandRefused("NO_CHANGE")
+
+    return _change(
+        context,
+        "PROPERTY_ASSET_CONDITION",
+        asset_id,
+        revision,
+        {"condition_id": condition_id},
+        check,
+        change,
+        {"condition_recorded": True},
     )
 
 

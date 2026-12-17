@@ -1288,6 +1288,9 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   event are tied to an audited worker receipt while the deficiency lock is held, so a concurrent
   reopen cannot race the removal. Missing archive confirmation or a failed unlink leaves the
   event absent and retries on the next run. The service can write only the private photo store.
+  The same pass also removes the server copies of files on property incidents resolved 30 days
+  ago or more, once archived (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, PHO-10, issue #617),
+  up to `--limit` more per agency per pass.
 - **Photo server-copy restoration** (FS-4, issue #343): run
   `manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies
   --organization-id {agency} --limit 100` every 5 minutes (`cya-photo-restore`). For active
@@ -1297,6 +1300,10 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   failed write/receipt leaves the lifecycle event unchanged and alerts; the next pass retries.
   The job keeps its rotating page cursor in `/var/lib/cya/photo-restore-state` and can write only
   that folder and the private photo store, never the purge spool (issue #558).
+  The same pass also fetches the missing server copies of files on open property incidents and on
+  incidents resolved within the last 30 days, checked by SHA-256 and their JPEG or PDF signature
+  (`PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE`, FS-8, issue #617), up to `--limit` more per
+  agency per pass. A purged file is never fetched.
 - **Photo purge replay during restore** (PHO-7, issue #343): before a restored agency is
   reachable, keep its routing maintenance reason at `MANUAL` for the entire replay. From the
   routing deployment, export that agency's committed purge markers to the private shared spool;
@@ -1316,9 +1323,16 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
 
   The agency command refuses to run without the manual fence. It records any missing purge
   receipt, confirms delivery, removes the local server copy, and consumes each spool record only
-  after cleanup succeeds. If either command fails or reports fewer records than expected, keep the
-  fence in place and investigate; do not expose the restored agency. Release the fence only after
+  after cleanup succeeds. `--limit` is a page size: each command pages until every marker is
+  exported or applied, and the agency command checks the fence again for each page and fails if
+  any spool record remains. If either command fails, or the export count differs from the
+  agency's routing purge markers or from the apply count, keep the fence in place, investigate,
+  and run the agency command again; do not expose the restored agency. Release the fence only after
   checking the export/apply counts and logs. These are one-time restore steps, not timers.
+  The same commands carry purges of property incident files (issue #617): the agency command
+  replays them as the service `worker.photo_purge_restore`, first marking a file the backup
+  still shows as current removed, and deletes a restored local copy whose file the backup
+  predates.
 - **Overdue problem notices:** run `manage.py notify_overdue --limit 50` every
   5 minutes (`cya-notify-overdue`). Each pass covers every active organization and
   notifies each overdue deficiency once per governing deadline, so a late or
@@ -2951,6 +2965,12 @@ synthetic data and release `036d45c`. The installed files are in
      --purge-id <routing-photo-purge-id> --operation-id "$(uuidgen | tr '[:upper:]' '[:lower:]')" \
      --operator-label "<operator identity and ticket>"
    ```
+
+   The marker's file kind names the object: `.jpg` for a deficiency photo or an incident photo,
+   `.pdf` for an incident document (issue #617). The routing action follows the owner:
+   `DEFICIENCY_PHOTO_ARCHIVE_DELETE` for a deficiency photo, `PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE`
+   for an incident file (each with `_RETRY` for a recheck), and an incident file's snapshot also
+   names its owner kind, incident file id and file kind.
 
    The command deletes one deterministic archive object, verifies that it is absent, then records
    an append-only routing audit event and deletion receipt. A replay after deletion is safe; an

@@ -3,7 +3,6 @@ outstanding value and history (SPEC 10.13 PROP-1 to PROP-3, CST-3 to CST-5, STO-
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -16,7 +15,7 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import catalog, ledger, recipients
+from cya.inventory import catalog, conditions, incidents, ledger, recipients
 from cya.inventory import property as assets
 from cya.inventory.commands import create_location, retire_location
 from cya.inventory.grants import set_inventory_grant
@@ -25,6 +24,7 @@ from cya.inventory.models import (
     CatalogItem,
     PropertyAsset,
     PropertyAssetEvent,
+    PropertyCondition,
     StorageLocation,
 )
 from cya.inventory.property_views import property_detail, property_list
@@ -53,6 +53,8 @@ class PropertyCase(CatalogCase):
         self.other_station = self.location("Synthetic station 2")
         self.person = self.recipient("Synthetic Medic")
         self.unit = self.recipient("Synthetic Unit", kind="ORGANIZATION")
+        conditions.ensure_default_conditions(self.org.pk)
+        self.good = str(PropertyCondition.objects.get(organization=self.org, seed_key="GOOD").pk)
 
     def location(self, name, kind="ORDINARY"):
         return self.invoke(create_location, name=name, kind=kind).body["location_id"]
@@ -118,8 +120,9 @@ class PropertyCase(CatalogCase):
 class PropertyCommandTests(PropertyCase):
     def test_an_asset_keeps_its_identity_and_complete_history(self):
         asset_id = self.add(
-            values={"barcode": "ASSET-BC-1", "acquired_on": "2026-01-02", "condition": "Good"},
+            values={"barcode": "ASSET-BC-1", "acquired_on": "2026-01-02"},
             location_id=self.other_station,
+            condition_id=self.good,
             acquisition_cost="1250.50",
         )
         row = self.row(asset_id)
@@ -127,7 +130,9 @@ class PropertyCommandTests(PropertyCase):
             (row.asset_tag, row.serial_number, row.make, row.model_name, row.barcode),
             ("A-100", "SN-100", "Synthetic", "M1", "ASSET-BC-1"),
         )
-        self.assertEqual((row.status, row.revision, row.condition), ("IN_SERVICE", 1, "Good"))
+        self.assertEqual(
+            (row.status, row.revision, str(row.condition_id)), ("IN_SERVICE", 1, self.good)
+        )
         self.assertEqual(str(row.home_location_id), self.station)
         self.assertEqual(str(row.location_id), self.other_station)
         self.assertEqual(row.acquisition_cost, Decimal("1250.5000"))
@@ -374,10 +379,17 @@ class PropertyCommandTests(PropertyCase):
                     self.refused(assets.set_status, asset_id, status=status, reason="x"),
                     "STATUS_NOT_AVAILABLE",
                 )
-        # A closed asset (closed through the status command here, as #617's incidents will)
-        # changes only its home and cost.
-        with mock.patch.object(assets, "SETTABLE_STATUSES", (*assets.SETTABLE_STATUSES, "RETIRED")):
-            self.change(assets.set_status, asset_id, status="RETIRED", reason="Synthetic")
+        # A closed asset (retired by resolving an incident, #617) changes only its home and cost.
+        incident_id = self.invoke(
+            incidents.report_incident, asset_id=asset_id, kind="DAMAGE", description="Synthetic"
+        ).body["incident_id"]
+        self.invoke(
+            incidents.resolve_incident,
+            incident_id=incident_id,
+            revision=1,
+            outcome="RETIRED",
+            reason="Synthetic",
+        )
         self.assertEqual(self.row(asset_id).status, "RETIRED")
         self.assertEqual(
             self.refused(assets.move_asset, asset_id, location_id=self.other_station),
@@ -522,7 +534,7 @@ class PropertyCommandTests(PropertyCase):
             {**following, "item_id": str(uuid4())},
             {**following, "serial_number": 100},
             {**following, "cost": "1"},
-            {k: v for k, v in following.items() if k != "condition"},
+            {k: v for k, v in following.items() if k != "barcode"},
         ):
             with self.subTest(snapshot=snapshot):
                 with self.assertRaisesRegex(DatabaseError, "does not match the asset"):
@@ -659,7 +671,7 @@ class PropertyCommandTests(PropertyCase):
             "model_name": "RAW",
             "barcode": "RAW-BC",
             "acquired_on": "2026-01-05",
-            "condition": "RAW",
+            "condition_id": self.good,
             "status": "OUT_OF_SERVICE",
             "home_location_id": self.other_station,
             "location_id": self.other_station,
