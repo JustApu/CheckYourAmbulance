@@ -368,6 +368,10 @@ def _after_source(effective_at, withdrawal, lines):
     earlier = []
     if withdrawal is not None and withdrawal.posted_transaction_id is not None:
         earlier.append(withdrawal.posted_transaction.effective_at)
+    elif withdrawal is not None:
+        # All overdraw: it removed no recorded stock and posted no ledger transaction, so it
+        # took effect when it was posted.
+        earlier.append(withdrawal.posted_at)
     named = {line["transfer_shortfall_id"] for line in lines if line["transfer_shortfall_id"]}
     if named:
         earlier.extend(

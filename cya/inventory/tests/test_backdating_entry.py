@@ -503,6 +503,35 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
             LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, earlier
         )
 
+    def test_a_return_of_an_overdraw_is_never_before_the_withdrawal_was_posted(self):
+        self.set_window(24)
+        group = self.stock(5)
+        withdrawal_id = self.wdraft([self.wline(5, [self.pick(group, 5)])])
+        self.post("WITHDRAWAL", [self.line(self.shelf, 5)])
+        self.submit(withdrawal_id)
+        withdrawn = InventoryWithdrawal.objects.get(pk=withdrawal_id)
+        self.assertIsNone(withdrawn.posted_transaction_id)
+        (line,) = self.lines_of(withdrawal_id)
+        self.assertEqual(line.overdrawn, 5)
+        header = self.linked(withdrawal_id)
+        lines = [self.rline(1, line)]
+        self.assertEqual(
+            self.refusal(
+                returns.post_return,
+                header=header,
+                lines=lines,
+                effective_at=withdrawn.posted_at - datetime.timedelta(minutes=1),
+            ),
+            "EFFECTIVE_BEFORE_SOURCE",
+        )
+        body = self.invoke(
+            returns.post_return, header=header, lines=lines, effective_at=withdrawn.posted_at
+        ).body
+        self.assertEqual(
+            LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at,
+            withdrawn.posted_at,
+        )
+
 
 class BackdatedDispositionTests(BackdatingMixin, DispositionCase):
     def stock(self, quantity=5, **extra):

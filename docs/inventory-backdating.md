@@ -41,7 +41,7 @@ Some postings follow another one, and may not be effective before it:
 |---|---|---|
 | Transfer receipt or close | The dispatch | `EFFECTIVE_BEFORE_DISPATCH` |
 | Transfer close | A receipt of that transfer already recorded | `EFFECTIVE_BEFORE_RECEIPT` |
-| Return naming a withdrawal or a transit shortfall | That withdrawal's or shortfall's posting | `EFFECTIVE_BEFORE_SOURCE` |
+| Return naming a withdrawal or a transit shortfall | That withdrawal's effective instant (when it was posted, if it was all overdraw and posted nothing to the ledger) or the shortfall's posting | `EFFECTIVE_BEFORE_SOURCE` |
 
 A backdated withdrawal does not floor at zero. Every line must be fully picked, and each group must have held its pick at the effective instant and at every later one; otherwise the withdrawal is refused (`INSUFFICIENT_STOCK`) and stays a draft. It never opens an overdraw. A withdrawal effective now still floors and opens one (MOV-6).
 
