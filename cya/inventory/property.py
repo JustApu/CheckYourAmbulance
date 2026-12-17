@@ -80,6 +80,9 @@ FIELDS = {
     "model_name": (100, False),
 }
 VALUE_KEYS = frozenset({*FIELDS, "barcode", "acquired_on"})
+# The free-text condition that a form from before PROP-12 still posts (#617). It is kept in the
+# request so that a retry of such a form replays its receipt, and is refused unless empty.
+LEGACY_CONDITION = "condition"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CODE = re.compile(r"^[!-~]{1,128}$")
 # PERMANENTLY_ISSUED stays a known status so the command names its own refusal for it.
@@ -188,8 +191,12 @@ def _date(value):
 
 
 def _values(values):
-    if not isinstance(values, dict) or set(values) - VALUE_KEYS:
+    if not isinstance(values, dict) or set(values) - VALUE_KEYS - {LEGACY_CONDITION}:
         raise CommandRefused("INVALID_ASSET")
+    legacy = values.get(LEGACY_CONDITION)
+    if legacy is not None and (not isinstance(legacy, str) or legacy.strip()):
+        # A condition is now one of the agency's values; a new write never drops the text.
+        raise CommandRefused("CONDITION_FIELD_RETIRED")
     cleaned = {
         field: _text(field, values.get(field), limit, required)
         for field, (limit, required) in FIELDS.items()
