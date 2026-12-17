@@ -36,7 +36,6 @@ from cya.inventory.models import (
     PropertyAsset,
     PropertyAssetEvent,
     PropertyAssignment,
-    PropertyCondition,
     PropertyIncident,
     Recipient,
     StorageLocation,
@@ -373,7 +372,7 @@ def _recorded(event, names, show_cost):
         ("Custodian", _name(names, event.custodian_id)),
         ("Responsible party", _name(names, event.responsible_id)),
         ("Attached to", _name(names, event.parent_id)),
-        ("Condition", _name(names, event.condition_id)),
+        ("Condition", _condition_name(names, event)),
     ]
     if show_cost:
         cost = event.acquisition_cost
@@ -394,6 +393,13 @@ def _recorded(event, names, show_cost):
     return shown
 
 
+def _condition_name(names, event):
+    # The value's name when the event was recorded (PROP-12), keyed as conditions.names_at keys it.
+    if event.condition_id is None:
+        return "(none)"
+    return names.get((str(event.condition_id), event.recorded_at), "(not shown)")
+
+
 def _name(names, pk):
     if pk is None:
         return "(none)"
@@ -405,7 +411,7 @@ def _names(organization_id, events, access):
     locations, recipients, parents, values = set(), set(), set(), set()
     for event in events:
         if event.condition_id:
-            values.add(event.condition_id)
+            values.add((event.condition_id, event.recorded_at))
         locations.update(pk for pk in (event.home_location_id, event.location_id) if pk)
         recipients.update(pk for pk in (event.custodian_id, event.responsible_id) if pk)
         if event.parent_id:
@@ -422,13 +428,9 @@ def _names(organization_id, events, access):
             organization_id=organization_id, pk__in=recipients
         ).values_list("pk", "name")
     )
-    # A condition value is an agency setting, so its name is shown to anyone who sees the asset.
-    names.update(
-        (str(pk), name)
-        for pk, name in PropertyCondition.objects.filter(
-            organization_id=organization_id, pk__in=values
-        ).values_list("pk", "name")
-    )
+    # A condition value is an agency setting, so its name is shown to anyone who sees the asset,
+    # as it was named when each event was recorded (PROP-12).
+    names.update(conditions.names_at(organization_id, values))
     names.update(
         (str(pk), tag)
         for pk, tag, home in PropertyAsset.objects.filter(
