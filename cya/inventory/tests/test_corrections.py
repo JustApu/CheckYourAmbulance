@@ -41,7 +41,7 @@ class CorrectionCase(HoldCase):
             if quantity is not None
         ]
 
-    def _kwargs(self, transaction_id, quantities, extra):
+    def _correction_kwargs(self, transaction_id, quantities, extra):
         original = LedgerTransaction.objects.get(pk=transaction_id)
         values = {
             "transaction_id": transaction_id,
@@ -53,11 +53,11 @@ class CorrectionCase(HoldCase):
         return values
 
     def correct(self, transaction_id, *quantities, actor=None, **extra):
-        kwargs = self._kwargs(transaction_id, quantities, extra)
+        kwargs = self._correction_kwargs(transaction_id, quantities, extra)
         return self.invoke(corrections.correct_transaction, actor, **kwargs).body
 
     def correction_refused(self, transaction_id, *quantities, actor=None, **extra):
-        kwargs = self._kwargs(transaction_id, quantities, extra)
+        kwargs = self._correction_kwargs(transaction_id, quantities, extra)
         return self.refusal(corrections.correct_transaction, actor, **kwargs)
 
     def quantity_hold(self, quantity, location_id=None):
@@ -237,9 +237,7 @@ class CorrectionCommandTests(CorrectionCase):
         self.assertEqual(self.balance(self.shelf), 2)
 
     def test_two_stage_legs_are_not_corrected_here(self):
-        transfer = dispatch_two_stage_transfer(
-            organization=self.org, context=self.context(self.admin)
-        )
+        transfer = dispatch_two_stage_transfer(organization=self.org, context=self.context)
         dispatch = LedgerTransaction.objects.get(pk=transfer.dispatch_transaction_id)
         self.assertEqual(corrections.workflow(dispatch), "TWO_STAGE_TRANSFER")
         self.assertEqual(self.correction_refused(str(dispatch.pk), 1, 1), "NOT_CORRECTABLE")
