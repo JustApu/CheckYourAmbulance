@@ -177,7 +177,7 @@ class ResolveAccessTests(TestCase):
         )
 
     def test_a_view_deny_beneath_a_manage_allow_hides_stock_and_refuses_managing_it(self):
-        # Assumption awaiting owner confirmation (#686): an explicit view-stock deny wins.
+        # Owner-decided 2026-12-16 (SPEC 18.3.0, #686): an explicit view-stock deny wins.
         entries = (
             GrantEntry("SUPERVISOR", "manage_stock", "parent", "ALLOW", "manage"),
             GrantEntry("SUPERVISOR", "view_stock", "location", "DENY", "view-deny"),
