@@ -1,0 +1,52 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Place a stock hold</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The hold was placed.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+<section class="panel" aria-labelledby="hold-form-title">
+  <h2 id="hold-form-title">Hold target</h2>
+  <p>Item and lot holds apply to matching stock now and in the future. A quantity hold is allocated once, in first-expiry/first-received order, to the stock groups in scope. Leave the lot and expiry blank to use every lot and date.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label>Hold kind
+      <select name="target_kind">
+        <option value="ITEM" {% if form.target_kind == "ITEM" %}selected{% endif %}>Item</option>
+        <option value="LOT" {% if form.target_kind == "LOT" %}selected{% endif %}>Lot</option>
+        <option value="QUANTITY" {% if form.target_kind == "QUANTITY" %}selected{% endif %}>Quantity</option>
+      </select>
+    </label></p>
+    <p><label>Scope
+      <select name="scope">
+        {% if can_agency %}<option value="AGENCY" {% if form.scope == "AGENCY" %}selected{% endif %}>Whole agency</option>{% endif %}
+        <option value="LOCATION" {% if form.scope == "LOCATION" %}selected{% endif %}>Location and its children</option>
+      </select>
+    </label>
+    <label>Location
+      <select name="location_id">
+        <option value="">Choose for location scope</option>
+        {% for location in locations %}<option value="{{ location.pk }}" {% if form.location_id == location.pk|stringformat:"s" %}selected{% endif %}>{{ location.name }}</option>{% endfor %}
+      </select>
+    </label></p>
+    <p><label>Item
+      <select name="item_id" required>
+        <option value="">Choose an item</option>
+        {% for item in items %}<option value="{{ item.pk }}" {% if form.item_id == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }} ({{ item.internal_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Variant
+      <select name="variant_id">
+        <option value="">All variants for an item hold; no variant for quantity</option>
+        {% for variant in variants %}<option value="{{ variant.pk }}" {% if form.variant_id == variant.pk|stringformat:"s" %}selected{% endif %}>{{ variant.item.name }} — {{ variant.internal_id }}</option>{% endfor %}
+      </select>
+    </label></p>
+    <p><label>Lot <input name="lot" value="{{ form.lot }}" maxlength="100" placeholder="Blank means every lot for quantity"></label>
+       <label>Expiry <input name="expiry" value="{{ form.expiry }}" placeholder="YYYY-MM-DD"></label>
+       <label>Quantity <input name="quantity" value="{{ form.quantity }}" inputmode="numeric" placeholder="Required for quantity"></label></p>
+    <p><label>Reason <textarea name="reason" required maxlength="1000">{{ form.reason }}</textarea></label></p>
+    <p><button type="submit">Place hold</button> <a href="{% url 'inventory-holds' %}">Cancel</a></p>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

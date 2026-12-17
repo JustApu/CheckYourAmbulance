@@ -530,6 +530,7 @@ def post_disposition(*, disposition_id, revision, **context):
         stored = _stored_lines(existing)
         _select(actor.user, org_id, stored)
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
+        disposed = []
         post = ledger.prepare_posting(
             actor,
             org_id,
@@ -547,6 +548,7 @@ def post_disposition(*, disposition_id, revision, **context):
                 for line, pick in picks
             ],
             reason=_ledger_reason(row),
+            hold_disposals=disposed,
         )
         prior = snapshot(row, existing)
         audit = {}
@@ -561,6 +563,7 @@ def post_disposition(*, disposition_id, revision, **context):
             for line in existing:
                 line.removed = line.base_quantity
                 line.save(update_fields=["removed"])
+            audit["holds_disposed"] = disposed
             row.status = "POSTED"
             row.posted_transaction = LedgerTransaction.objects.get(pk=transaction_id)
             row.posted_at = receipt.recorded_at

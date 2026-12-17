@@ -360,27 +360,43 @@ def _candidate_groups(user, access, line):
     item = CatalogItem.objects.filter(organization_id=user.organization_id, pk=item_id).first()
     if item is None:
         return []
-    rows = StockBalance.objects.filter(
-        organization_id=user.organization_id,
-        item=item,
-        variant_id=variant_id,
-        location_id=location_id,
-        quantity__gt=0,
-    ).select_related("location")
+    from cya.inventory import holds
+
+    rows = list(
+        StockBalance.objects.filter(
+            organization_id=user.organization_id,
+            item=item,
+            variant_id=variant_id,
+            location_id=location_id,
+            quantity__gt=0,
+        )
+        .select_related("location")
+        .order_by("expiry", "lot", "id")
+    )
     today = stock.agency_today(user.organization)
-    return [
-        {
-            "balance_id": str(row.pk),
-            "label": (
-                f"{row.lot or 'No lot'} / {row.expiry.isoformat() if row.expiry else 'No expiry'}"
-                f" — {row.quantity} {item.base_unit}"
-                f"{', ' if stock.unusable_reasons(expiry=row.expiry, location_kind=row.location.kind, today=today) else ''}"
-                f"{', '.join(stock.REASON_LABELS[reason] for reason in stock.unusable_reasons(expiry=row.expiry, location_kind=row.location.kind, today=today))}"
-            ),
-            "quantity": row.quantity,
-        }
-        for row in rows.order_by("expiry", "lot", "id")
-    ]
+    held = holds.held_quantities(rows)
+    found = []
+    for row in rows:
+        reasons = stock.unusable_reasons(
+            expiry=row.expiry,
+            location_kind=row.location.kind,
+            today=today,
+            held=held.get(str(row.pk), 0) > 0,
+        )
+        labels = ", ".join(stock.REASON_LABELS[reason] for reason in reasons)
+        found.append(
+            {
+                "balance_id": str(row.pk),
+                "label": (
+                    f"{row.lot or 'No lot'} / {row.expiry.isoformat() if row.expiry else 'No expiry'}"
+                    f" — {row.quantity} {item.base_unit}"
+                    f"{', ' if labels else ''}{labels}"
+                ),
+                "quantity": row.quantity,
+                "held_quantity": held.get(str(row.pk), 0),
+            }
+        )
+    return found
 
 
 def _blank_row():

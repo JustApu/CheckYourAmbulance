@@ -37,7 +37,7 @@ from collections import namedtuple
 
 from cya.core.audit_commands import CommandRefused
 from cya.deficiencies.models import DeficiencyEvidence
-from cya.inventory import allocation, item_catalog_map, stock, units, withdrawals
+from cya.inventory import allocation, holds, item_catalog_map, stock, units, withdrawals
 from cya.inventory.models import CatalogVariant, StockBalance, StorageLocation
 
 Suggestion = namedtuple("Suggestion", "quantity unit target observed")
@@ -151,12 +151,20 @@ def _usable(user, targets, locations):
         .select_related("location")
         .order_by("location__name", "location_id", "expiry", "lot")
     )
+    rows = list(rows)
+    held = holds.held_quantities(rows) if rows else {}
     for row in rows:
         key = (str(row.item_id), str(row.variant_id) if row.variant_id else None)
         if key not in found:
             continue
         if stock.unusable_reasons(expiry=row.expiry, location_kind=row.location.kind, today=today):
             continue
+        # Held stock is not usable (LOT-4, MOV-12, issue #595): a group shows only its unheld
+        # part, and a fully held group is left out. These rows are read here, never saved.
+        unheld = row.quantity - held.get(str(row.pk), 0)
+        if unheld <= 0:
+            continue
+        row.quantity = unheld
         found[key].append(row)
     return found
 

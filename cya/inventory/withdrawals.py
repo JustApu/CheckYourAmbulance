@@ -57,7 +57,15 @@ from cya.authorization.persistence import current_custom_role_ids
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
 from cya.deficiencies.models import Deficiency
-from cya.inventory import allocation, discrepancies, item_catalog_map, ledger, stock, units
+from cya.inventory import (
+    allocation,
+    discrepancies,
+    holds,
+    item_catalog_map,
+    ledger,
+    stock,
+    units,
+)
 from cya.inventory.models import (
     LEDGER_DESTINATIONS,
     MAX_DESTINATION_NAME,
@@ -703,14 +711,23 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
         # LOT-4, MOV-6: a group that is no longer usable is refused, not floored; there is no
         # override that issues expired stock. The ledger checks expiry and quarantine again.
         today = stock.agency_today(actor.user.organization)
+        held = holds.held_quantities([pick.balance for _line, pick in picks])
         for _line, pick in picks:
+            held_quantity = held.get(str(pick.balance.pk), 0)
             reasons = stock.unusable_reasons(
                 expiry=pick.balance.expiry,
                 location_kind=pick.balance.location.kind,
                 today=today,
+                held=held_quantity > 0,
             )
-            if reasons:
+            if stock.HELD in reasons and held_quantity <= 0:
+                raise CommandRefused("STOCK_HELD")
+            if any(reason != stock.HELD for reason in reasons):
                 raise CommandRefused(allocation._reason_refusal(reasons))
+            # Only a held group caps the pick at its unheld part; an unheld pick may still exceed
+            # the group and floor at zero with an overdraw (AC-47(3)).
+            if held_quantity > 0 and pick.quantity > max(0, pick.balance.quantity - held_quantity):
+                raise CommandRefused("STOCK_HELD")
         # Under the agency lock no other posting moves these groups, so whether anything will be
         # removed is known now, and the command's response names a transaction only when one is
         # written (MOV-6).
