@@ -16,7 +16,7 @@ from django.utils.html import escape
 from cya.accounts.fields import new_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
-from cya.inventory import allocation, costs, returns, transfers
+from cya.inventory import allocation, costs, returns, stock, transfers
 from cya.inventory.commands import create_location, rename_location, retire_location
 from cya.inventory.models import (
     InventoryReturnLine,
@@ -31,6 +31,7 @@ from cya.inventory.models import (
     StorageLocation,
 )
 from cya.inventory.return_views import return_new
+from cya.inventory.stock_views import stock_list
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_transfers import TransferCase
 from cya.inventory.transfer_views import (
@@ -907,6 +908,48 @@ class TwoStageVisibilityTests(TwoStagePageCase):
         for show in ("drafts", "in_transit", "posted", "received", "closed", "discarded"):
             with self.subTest(show=show):
                 self.assertFalse(self.listed(self.receiver, transfer_id, show))
+
+    def test_lot4_stock_in_transit_counts_at_the_root_and_nowhere_else_and_is_unusable(self):
+        """The in-transit location has no parent, so only a view-stock grant at the agency root
+        reaches it: root viewers see the in-transit group and agency totals include it, while
+        grants at the source, the destination or both do not expose it. It is never usable."""
+        transfer_id = self.dispatched(4, stock=10)
+        transit = self.transit(transfer_id)
+        transit_name = transfers.transit_name(transfer_id)
+        self.assertIsNone(StorageLocation.objects.get(pk=transit).parent_id)
+        self.allow("view_stock", None, role="CREW")
+        root_viewer = self.crew
+        self.assertEqual(self.agency_total(), 10)
+
+        def at_transit(user):
+            groups, _more = stock.stock_groups(user, item_id=self.item_id)
+            return [group for group in groups if str(group.location.pk) == transit]
+
+        # The root viewer sees the in-transit group, counted in the item's total, not usable.
+        (group,) = at_transit(root_viewer)
+        self.assertEqual((group.quantity, group.reasons), (4, (stock.IN_TRANSIT,)))
+        self.assertFalse(group.usable)
+        groups, _more = stock.stock_groups(root_viewer, item_id=self.item_id)
+        self.assertEqual(sum(found.quantity for found in groups), self.agency_total())
+        self.assertIn(transit, {str(pk) for pk in stock.viewable_location_ids(root_viewer)})
+        page = self.call(stock_list, root_viewer, data={"item": self.item_id})
+        self.assertContains(page, escape(transit_name))
+        self.assertContains(page, "In transit")
+        # Grants at either end, or both, do not reach the parentless in-transit location.
+        for name in ("source only", "destination only", "both ends"):
+            user = self.classes[name]
+            with self.subTest(user=name):
+                self.assertEqual(at_transit(user), [])
+                self.assertNotIn(transit, {str(pk) for pk in stock.viewable_location_ids(user)})
+                self.assertNotContains(
+                    self.call(stock_list, user, data={"item": self.item_id}), escape(transit_name)
+                )
+        # Usable stock is only what is left at the source: in transit counts at neither end.
+        self.assertEqual(
+            stock.usable_quantity(self.admin.organization, item_id=self.item_id),
+            self.balance(self.shelf),
+        )
+        self.assertEqual(self.balance(self.shelf), 6)
 
     def test_iaz5_the_source_only_dispatcher_sees_no_audit_of_the_transfer_in_transit(self):
         transfer_id = self.dispatched(4)
