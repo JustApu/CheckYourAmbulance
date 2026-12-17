@@ -1264,4 +1264,7 @@ class LinkedVisibilityTests(LinkedCase):
         self.assertNotContains(page, deficiency.summary)
         self.assertNotContains(page, "Restocks problem")
         self.assertNotContains(page, "Posting this withdrawal does not change the problem")
+        # The editable draft explains its fixed destination without naming a problem.
+        self.assertContains(page, "This withdrawal's destination is fixed and cannot be changed.")
+        self.assertNotContains(page, "linked to a problem")
         self.assertContains(shown, "Posting this withdrawal does not change the problem")

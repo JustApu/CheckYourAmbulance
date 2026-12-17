@@ -138,9 +138,7 @@ REFUSALS = {
     "TOO_MANY_STOCK_GROUPS": "There are too many stock groups at that location to choose from.",
     "LINK_NOT_OFFERED": "A withdrawal can be linked to a problem only with Ambulance checks.",
     "DEFICIENCY_NOT_FOUND": "That problem was not found, or its item is not mapped to stock.",
-    "LINKED_DESTINATION_FIXED": (
-        "A withdrawal linked to a problem goes to that problem's ambulance."
-    ),
+    "LINKED_DESTINATION_FIXED": ("This withdrawal's destination is fixed and cannot be changed."),
 }
 DESTINATION_REFUSALS = {
     "INVALID_DESTINATION_NAME": "Enter a destination name of up to 100 characters on one line.",

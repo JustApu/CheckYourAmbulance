@@ -78,7 +78,7 @@
     <h2 id="withdrawal-header">Destination</h2>
     {% if destination_fixed %}
     <p>{{ row.destination_label }}<input type="hidden" name="destination" value="AMBULANCE"><input type="hidden" name="vehicle_id" value="{{ row.vehicle_id|default:'' }}"></p>
-    <p class="hint">A withdrawal linked to a problem goes to that problem's ambulance.</p>
+    <p class="hint">{% if linked_problem %}A withdrawal linked to a problem goes to that problem's ambulance.{% else %}This withdrawal's destination is fixed and cannot be changed.{% endif %}</p>
     {% else %}
     <fieldset><legend>Where the stock went</legend>
       {% for value, label in destinations %}<label><input type="radio" name="destination" value="{{ value }}"{% if header.destination == value %} checked{% endif %}> {{ label }}</label> {% endfor %}
