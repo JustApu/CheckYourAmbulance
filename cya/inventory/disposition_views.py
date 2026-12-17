@@ -422,12 +422,13 @@ def _editor(user, access, rows, lines=(), *, reason=None, supplier=None):
         row = dict(line)
         row["candidates"] = _candidate_groups(user, access, line)
         shown.append(row)
+    candidates = [row["candidates"] for row in shown]
     shown = _pad_rows(shown)
     return {
         "rows": shown,
         "reason_choices": _reasons(user.organization_id, reason),
         "supplier_choices": _suppliers(user.organization_id, supplier),
-        "candidates": [row["candidates"] for row in shown],
+        "candidates": candidates,
         **_choices(user, lines),
     }
 
