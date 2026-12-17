@@ -106,8 +106,10 @@ def _values(values, *, sort_required):
 
 
 def snapshot(row):
+    """The complete record after a change, including the derived name key its history binds."""
     return {
         "name": row.name,
+        "name_key": row.name_key,
         "seed_key": row.seed_key,
         "sort_order": row.sort_order,
         "active": row.active,

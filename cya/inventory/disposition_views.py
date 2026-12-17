@@ -19,8 +19,8 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
-from cya.core.audit_commands import CommandRefused
-from cya.inventory import allocation, disposition_reasons, dispositions, stock
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.inventory import allocation, disposition_reasons, dispositions, stock, units
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     CatalogItem,
@@ -172,12 +172,12 @@ def _header_command(form):
     }
 
 
-def _whole(value):
+def _whole(value, limit):
     try:
         number = int(value)
     except (TypeError, ValueError):
         raise CommandRefused("INVALID_QUANTITY") from None
-    if not 0 <= number <= 1000000:
+    if not 0 <= number <= limit:
         raise CommandRefused("INVALID_QUANTITY")
     return number
 
@@ -191,12 +191,18 @@ def _picks(post, index):
             continue
         if len(parts) != 2:
             raise CommandRefused("INVALID_PICKS")
-        picks.append({"balance_id": parts[0], "quantity": _whole(parts[1])})
+        picks.append(
+            {"balance_id": parts[0], "quantity": _whole(parts[1], allocation.MAX_QUANTITY)}
+        )
     return picks
 
 
 def _line_rows(post):
-    """The filled line rows: item, variant, unit, entered quantity, location and picks."""
+    """The filled line rows: item, variant, unit, entered quantity, location and picks.
+
+    Only a wholly empty row is padding. A partly filled row is kept so validation refuses it rather
+    than silently dropping what the user entered.
+    """
     try:
         count = int(post.get("line_count", "0"))
     except ValueError:
@@ -206,19 +212,59 @@ def _line_rows(post):
     lines = []
     for index in range(count):
         item_id = post.get(f"line-{index}-item", "")
-        if not item_id:
+        variant_id = post.get(f"line-{index}-variant", "")
+        unit_id = post.get(f"line-{index}-unit", "")
+        quantity = post.get(f"line-{index}-quantity", "")
+        location_id = post.get(f"line-{index}-location", "")
+        raw_picks = post.get(f"line-{index}-picks", "")
+        if not any(
+            value.strip()
+            for value in (item_id, variant_id, unit_id, quantity, location_id, raw_picks)
+        ):
             continue
         lines.append(
             {
                 "item_id": item_id,
-                "variant_id": post.get(f"line-{index}-variant", "") or None,
-                "unit_conversion_id": post.get(f"line-{index}-unit", "") or None,
-                "quantity": _whole(post.get(f"line-{index}-quantity", "")),
-                "location_id": post.get(f"line-{index}-location", ""),
+                "variant_id": variant_id or None,
+                "unit_conversion_id": unit_id or None,
+                "quantity": _whole(quantity, units.MAX_ENTERED_QUANTITY),
+                "location_id": location_id,
                 "picks": _picks(post, index),
             }
         )
     return lines
+
+
+def _raw_line_rows(post):
+    """The entered rows without validation, for redisplay after a malformed submission."""
+    try:
+        count = int(post.get("line_count", "0"))
+    except ValueError:
+        count = 0
+    count = max(0, min(count, dispositions.MAX_LINES))
+    rows = []
+    for index in range(count):
+        item_id = post.get(f"line-{index}-item", "")
+        variant_id = post.get(f"line-{index}-variant", "")
+        unit_id = post.get(f"line-{index}-unit", "")
+        quantity = post.get(f"line-{index}-quantity", "")
+        location_id = post.get(f"line-{index}-location", "")
+        picks = post.get(f"line-{index}-picks", "")
+        if not any(
+            value.strip() for value in (item_id, variant_id, unit_id, quantity, location_id, picks)
+        ):
+            continue
+        rows.append(
+            {
+                "item_id": item_id,
+                "variant_id": variant_id,
+                "unit_conversion_id": unit_id,
+                "quantity": quantity,
+                "location_id": location_id,
+                "picks": picks,
+            }
+        )
+    return rows
 
 
 def _with_suggestions(user, lines):
@@ -370,12 +416,18 @@ def _line_values(rows):
     return values
 
 
-def _editor(user, access, rows, lines=()):
+def _editor(user, access, rows, lines=(), *, reason=None, supplier=None):
+    shown = []
+    for line in rows:
+        row = dict(line)
+        row["candidates"] = _candidate_groups(user, access, line)
+        shown.append(row)
+    shown = _pad_rows(shown)
     return {
-        "rows": rows,
-        "reason_choices": _reasons(user.organization_id),
-        "supplier_choices": _suppliers(user.organization_id),
-        "candidates": [_candidate_groups(user, access, line) for line in rows],
+        "rows": shown,
+        "reason_choices": _reasons(user.organization_id, reason),
+        "supplier_choices": _suppliers(user.organization_id, supplier),
+        "candidates": [row["candidates"] for row in shown],
         **_choices(user, lines),
     }
 
@@ -434,15 +486,19 @@ def _history(access, row):
     )
     shown = []
     for event in events:
-        # IAZ-5: an earlier version may name a location this viewer cannot see.
+        # IAZ-5: an earlier version may name locations this viewer cannot see. A version whose
+        # lines are all absent is itself absent, not a redacted shell; a genuinely empty version
+        # has no location to leak. Number the versions shown consecutively so gaps reveal nothing.
         lines = [
             line
             for line in event.snapshot["lines"]
             if access.may("view_stock", line["location_id"])
         ]
+        if event.snapshot["lines"] and not lines:
+            continue
         shown.append(
             {
-                "sequence": event.sequence,
+                "sequence": len(shown) + 1,
                 "label": EVENT_LABELS.get(event.event_type, event.event_type),
                 "recorded_at": event.recorded_at,
                 "actor": event.actor_user.display_name,
@@ -526,11 +582,15 @@ def disposition_new(request):
                 raise CommandRefused("INVALID_ACTION")
             lines = _with_suggestions(user, rows)
             context = _context(user, _operation_id(request))
+        except CommandDenied:
+            return _forbidden(request)
         except (DatabaseError, AuthorizationUnavailable):
             logger.error("disposition form unavailable")
             return _unavailable(request)
         except (CommandRefused, ValueError):
             error, status = INVALID_REQUEST, 400
+            if not rows:
+                rows = _raw_line_rows(request.POST)
         else:
 
             def command():
@@ -552,6 +612,7 @@ def disposition_new(request):
         return _unavailable(request)
     context = {
         "title": "New disposition",
+        "editing": True,
         "header": header,
         "error": error,
         "saved": request.GET.get("saved") if error is None else None,
@@ -618,13 +679,15 @@ def disposition_detail(request, disposition_id):
                             disposition_id=str(row.pk), revision=revision, **context
                         )
 
+            except CommandDenied:
+                return _forbidden(request)
             except (DatabaseError, AuthorizationUnavailable):
                 logger.error("disposition change unavailable")
                 return _unavailable(request)
             except (CommandRefused, ValueError):
                 error, status = INVALID_REQUEST, 400
-                if action == "save" and rows is None:
-                    rows = []
+                if action == "save" and not rows:
+                    rows = _raw_line_rows(request.POST)
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
                 if refused == 403:
@@ -654,8 +717,17 @@ def disposition_detail(request, disposition_id):
         if can_edit:
             if rows is None:
                 rows = _line_values(lines)
+            context["line_count"] = max(5, len(rows))
             context.update(
-                _editor(user, access, rows, lines) | {"header": header or _header_of(row)}
+                _editor(
+                    user,
+                    access,
+                    rows,
+                    lines,
+                    reason=row.reason,
+                    supplier=row.supplier,
+                )
+                | {"header": header or _header_of(row)}
             )
         context["may_manage_reasons"] = stock.allowed_at_root(user, "inventory_settings")
     except (DatabaseError, AuthorizationUnavailable, ValueError):
@@ -681,6 +753,8 @@ def _reasons_unavailable(request):
 
 
 def _reason_command(request, user, action):
+    if action not in {"add", "update", "set_active"}:
+        raise CommandRefused("INVALID_ACTION")
     context = _context(user, _operation_id(request))
     if action == "add":
         return lambda: disposition_reasons.create_disposition_reason(

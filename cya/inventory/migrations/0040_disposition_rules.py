@@ -100,33 +100,26 @@ LEDGER_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", _latest.LEDGER
 # Disposition reasons ---------------------------------------------------------------------------
 
 
-def _reason_snapshot_is(doc, *, name, seed_key, sort_order, active, revision):
-    """SQL that is true when the reason snapshot ``doc`` holds exactly these five values."""
-    return " AND ".join(
-        [
-            f"IFNULL(json_length({doc}) = 5, FALSE)",
-            _snapshot_text(doc, "$.name", name),
-            _snapshot_text(doc, "$.seed_key", seed_key)
-            if seed_key == "seed_key"  # replaced below for nullable values
-            else _snapshot_text(doc, "$.seed_key", seed_key),
-            _snapshot_integer(doc, "$.sort_order", sort_order),
-            _snapshot_boolean(doc, "$.active", active),
-            _snapshot_integer(doc, "$.revision", revision),
-        ]
+REASON_SNAPSHOT_LENGTH = 6
+
+
+def _name_key_is(doc, key):
+    """The snapshot's name key is text and equals the live expression ``key``."""
+    return (
+        f"IFNULL(json_type(json_extract({doc},'$.name_key'))='STRING'"
+        f" AND BINARY json_unquote(json_extract({doc},'$.name_key')) = BINARY {key}, FALSE)"
     )
 
 
-def _reason_seed_is(doc, seed_key, name, name_key, sort_order):
-    """SQL that is true when the seed snapshot ``doc`` matches its frozen default."""
-    return " AND ".join(
-        [
-            f"IFNULL(json_length({doc}) = 5, FALSE)",
-            _snapshot_text(doc, "$.name", f"'{name}'"),
-            _snapshot_text(doc, "$.seed_key", f"'{seed_key}'"),
-            _snapshot_integer(doc, "$.sort_order", str(sort_order)),
-            _snapshot_boolean(doc, "$.active", "TRUE"),
-            _snapshot_integer(doc, "$.revision", "1"),
-        ]
+def _name_key_text(doc):
+    return f"IFNULL(json_type(json_extract({doc},'$.name_key'))='STRING', FALSE)"
+
+
+def _seed_key_is(doc, seed):
+    return (
+        f"IFNULL(IF({seed} IS NULL, json_type(json_extract({doc},'$.seed_key'))='NULL',"
+        f" json_type(json_extract({doc},'$.seed_key'))='STRING'"
+        f" AND BINARY json_unquote(json_extract({doc},'$.seed_key')) = BINARY {seed}), FALSE)"
     )
 
 
@@ -148,7 +141,7 @@ IF NEW.seed_key IS NULL THEN
  IF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT EXISTS (
   SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
    AND r.command_type='INVENTORY_DISPOSITION_REASON_CREATE'
-   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.reason_id'))=NEW.id)
+   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.reason_id'))=NEW.id)"
  THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new disposition reason needs its command';
  END IF;
 ELSEIF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT ({_SEEDED_DEFAULT})
@@ -156,8 +149,9 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a seeded disposition reason mus
 END IF;
 END"""
 
-# The reason snapshot's five values, checked against a live row alias (name, seed_key, sort_order,
-# active, revision). The seed key is immutable; it is checked with NULL-safe text comparison.
+# The reason snapshot's six values, checked against a live row alias (name, name_key, seed_key,
+# sort_order, active, revision). The seed key is immutable; it is checked with NULL-safe text
+# comparison, and the derived name key is bound byte for byte.
 REASON_UPDATE_TRIGGER = rf"""CREATE TRIGGER `cya_inv_disposition_reason_bu`
 BEFORE UPDATE ON `inventory_disposition_reason`
 FOR EACH ROW BEGIN
@@ -173,11 +167,10 @@ IF NOT (BINARY NEW.name <=> BINARY OLD.name)
   WHERE e.reason_id=NEW.id AND e.organization_id=NEW.organization_id
    AND e.sequence=(SELECT MAX(m.sequence) FROM inventory_disposition_reason_event m
     WHERE m.reason_id=NEW.id)
-   AND IFNULL(json_length(e.snapshot) = 5, FALSE)
+   AND IFNULL(json_length(e.snapshot) = {REASON_SNAPSHOT_LENGTH}, FALSE)
    AND {_snapshot_text("e.snapshot", "$.name", "NEW.name")}
-   AND IFNULL(IF(NEW.seed_key IS NULL, json_type(json_extract(e.snapshot,'$.seed_key'))='NULL',
-    json_type(json_extract(e.snapshot,'$.seed_key'))='STRING'
-    AND BINARY json_unquote(json_extract(e.snapshot,'$.seed_key')) = BINARY NEW.seed_key), FALSE)
+   AND {_name_key_is("e.snapshot", "NEW.name_key")}
+   AND {_seed_key_is("e.snapshot", "NEW.seed_key")}
    AND {_snapshot_integer("e.snapshot", "$.sort_order", "NEW.sort_order")}
    AND {_snapshot_boolean("e.snapshot", "$.active", "NEW.active")}
    AND {_snapshot_integer("e.snapshot", "$.revision", "NEW.revision")})
@@ -188,42 +181,41 @@ END"""
 
 
 def _reason_event_matches(alias, event_type, prefix):
-    """The snapshot's five values for a command event, against the live reason ``alias``."""
+    """The snapshot's six values for a command event, against the live reason ``alias``."""
     name = f"{alias}.name"
+    name_key = f"{alias}.name_key"
     seed = f"{alias}.seed_key"
     sort = f"{alias}.sort_order"
     active = f"{alias}.active"
     revision = f"{alias}.revision"
-    checks = [
-        f"IFNULL(json_length({prefix}.snapshot) = 5, FALSE)",
-        _snapshot_text(f"{prefix}.snapshot", "$.name", name),
-        f"IFNULL(IF({seed} IS NULL, json_type(json_extract({prefix}.snapshot,'$.seed_key'))='NULL',"
-        f" json_type(json_extract({prefix}.snapshot,'$.seed_key'))='STRING'"
-        f" AND BINARY json_unquote(json_extract({prefix}.snapshot,'$.seed_key')) = BINARY {seed}), FALSE)",
-        _snapshot_integer(f"{prefix}.snapshot", "$.sort_order", sort),
-        _snapshot_boolean(f"{prefix}.snapshot", "$.active", active),
-        _snapshot_integer(f"{prefix}.snapshot", "$.revision", revision),
-    ]
     if event_type == "CREATED":
-        return " AND ".join(checks)
+        return " AND ".join(
+            [
+                f"IFNULL(json_length({prefix}.snapshot) = {REASON_SNAPSHOT_LENGTH}, FALSE)",
+                _snapshot_text(f"{prefix}.snapshot", "$.name", name),
+                _name_key_is(f"{prefix}.snapshot", name_key),
+                _seed_key_is(f"{prefix}.snapshot", seed),
+                _snapshot_integer(f"{prefix}.snapshot", "$.sort_order", sort),
+                _snapshot_boolean(f"{prefix}.snapshot", "$.active", active),
+                _snapshot_integer(f"{prefix}.snapshot", "$.revision", revision),
+            ]
+        )
     if event_type == "UPDATED":
         return (
-            f"IFNULL(json_length({prefix}.snapshot) = 5, FALSE)"
+            f"IFNULL(json_length({prefix}.snapshot) = {REASON_SNAPSHOT_LENGTH}, FALSE)"
             f" AND IFNULL(json_type(json_extract({prefix}.snapshot,'$.name'))='STRING', FALSE)"
-            f" AND IFNULL(IF({seed} IS NULL, json_type(json_extract({prefix}.snapshot,'$.seed_key'))='NULL',"
-            f" json_type(json_extract({prefix}.snapshot,'$.seed_key'))='STRING'"
-            f" AND BINARY json_unquote(json_extract({prefix}.snapshot,'$.seed_key')) = BINARY {seed}), FALSE)"
+            f" AND {_name_key_text(prefix + '.snapshot')}"
+            f" AND {_seed_key_is(prefix + '.snapshot', seed)}"
             f" AND IFNULL(json_type(json_extract({prefix}.snapshot,'$.sort_order'))='INTEGER', FALSE)"
             f" AND {_snapshot_boolean(prefix + '.snapshot', '$.active', active)}"
             f" AND {_snapshot_integer(prefix + '.snapshot', '$.revision', f'{revision} + 1')}"
         )
     wanted = "FALSE" if event_type == "DEACTIVATED" else "TRUE"
     return (
-        f"IFNULL(json_length({prefix}.snapshot) = 5, FALSE)"
+        f"IFNULL(json_length({prefix}.snapshot) = {REASON_SNAPSHOT_LENGTH}, FALSE)"
         f" AND {_snapshot_text(prefix + '.snapshot', '$.name', name)}"
-        f" AND IFNULL(IF({seed} IS NULL, json_type(json_extract({prefix}.snapshot,'$.seed_key'))='NULL',"
-        f" json_type(json_extract({prefix}.snapshot,'$.seed_key'))='STRING'"
-        f" AND BINARY json_unquote(json_extract({prefix}.snapshot,'$.seed_key')) = BINARY {seed}), FALSE)"
+        f" AND {_name_key_is(prefix + '.snapshot', name_key)}"
+        f" AND {_seed_key_is(prefix + '.snapshot', seed)}"
         f" AND {_snapshot_integer(prefix + '.snapshot', '$.sort_order', sort)}"
         f" AND {_snapshot_boolean(prefix + '.snapshot', '$.active', wanted)}"
         f" AND {_snapshot_integer(prefix + '.snapshot', '$.revision', f'{revision} + 1')}"

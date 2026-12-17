@@ -7,6 +7,7 @@
 {% if editing %}
 <form method="post" class="panel" aria-labelledby="disposition-edit">
   {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ row.revision|default:1 }}">
   <h2 id="disposition-edit">Reason and notes</h2>
   <p><label>Reason
@@ -36,9 +37,7 @@
     <p><label>Groups (balance id and base-unit quantity, one per line)
       <textarea name="line-{{ forloop.counter0 }}-picks" rows="3">{{ row.picks }}</textarea>
     </label></p>
-    {% with candidates|slice:forloop.counter0|first as groups %}
-    {% if groups %}<ul>{% for group in groups %}<li><code>{{ group.balance_id }}</code> — {{ group.label }}</li>{% endfor %}</ul>{% endif %}
-    {% endwith %}
+    {% if row.candidates %}<ul>{% for group in row.candidates %}<li><code>{{ group.balance_id }}</code> — {{ group.label }}</li>{% endfor %}</ul>{% endif %}
   </fieldset>
   {% endfor %}
   <p><button type="submit" name="action" value="save">Save draft</button>
@@ -52,7 +51,7 @@
   {% if row.notes %}<p>{{ row.notes }}</p>{% endif %}
   {% for line in lines %}
   <h3>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</h3>
-  <p>{{ line.quantity }} {{ line.unit.unit|default:line.item.base_unit }} from {{ line.location.name }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% if line.physical_override %}; physical override{% endif %}</p>
+  <p>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }}{% else %}{{ line.item.base_unit }}{% endif %} from {{ line.location.name }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% if line.physical_override %}; physical override{% endif %}</p>
   <ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }} — {{ pick.quantity }} base units{% if pick.removed is not None %}; removed {{ pick.removed }}{% endif %}</li>{% empty %}<li>No groups.</li>{% endfor %}</ul>
   {% endfor %}
 </section>

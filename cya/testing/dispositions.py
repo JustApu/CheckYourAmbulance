@@ -9,6 +9,7 @@ itself use ``cya.inventory.dispositions.create_disposition``.
 from django.db import transaction
 
 from cya.accounts.fields import new_id
+from cya.authorization.persistence import current_custom_role_ids, current_role_codes
 from cya.core.audit_repository import append_receipt
 
 
@@ -43,6 +44,8 @@ def record_disposition(*, organization, user, reason, supplier=None, notes=""):
             disposition=row,
             command=receipt,
             actor_user=user,
+            actor_roles_at_time=list(current_role_codes(user)),
+            actor_custom_roles_at_time=sorted(current_custom_role_ids(user)),
             sequence=1,
             event_type="CREATED",
             snapshot=dispositions.snapshot(row, []),

@@ -79,4 +79,4 @@ Refusals include `INVALID_DISPOSITION`, `DISPOSITION_REASON_REQUIRED`, `DISPOSIT
 
 ## Tests
 
-Host tests (`cya.inventory.tests.test_dispositions`, `cya.inventory.tests.test_disposition_reasons`) cover draft lifecycle, reasons and suppliers, exact picks/no overdraw, expired/held/quarantine stock, shrunken or newly unusable groups at posting, permissions and tenant isolation, cost-layer FIFO, replay, pages, reason settings, event/audit binding, and migration reverse guards.
+Host tests (`cya.inventory.tests.test_dispositions`, `cya.inventory.tests.test_disposition_reasons`) cover draft lifecycle, reasons and suppliers, exact picks/no overdraw, expired/held/quarantine stock, shrunken or newly unusable groups at posting, permissions and tenant isolation, replay, pages, reason settings, event/audit binding, and the candidate/history visibility regressions. The cumulative CI run exercises cost replay and the migration rollback suites separately.

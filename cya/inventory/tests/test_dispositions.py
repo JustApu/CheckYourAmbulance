@@ -9,7 +9,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
-from cya.core.audit_commands import CommandDenied
+from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import disposition_reasons, dispositions, ledger, suppliers
 from cya.inventory.disposition_views import (
@@ -85,6 +85,12 @@ class DispositionCase(AllocationCase):
             header=header,
             lines=list(lines),
         )
+
+    def add_reason(self, name):
+        with test_agency_modules({INVENTORY}):
+            return disposition_reasons.create_disposition_reason(
+                values={"name": name, "sort_order": ""}, **self.context(self.admin)
+            ).body["reason_id"]
 
     def submit(self, disposition_id, actor=None):
         row = InventoryDisposition.objects.get(pk=disposition_id)
@@ -603,7 +609,7 @@ class DispositionPageTests(DispositionCase):
         cabinet_item = self.create_item(internal_id="CABINET-DISP")
         self.post("RECEIPT", [self.line(self.cabinet, 2, item_id=cabinet_item)])
         cabinet_group = self.group(item_id=cabinet_item, location_id=self.cabinet)
-        draft = self.ddraft([self.dline(1, [self.pick(shelf_group, 1)])])
+        draft = self.ddraft([self.dline(1, [self.pick(shelf_group, 1)])], notes="hidden old notes")
         self.update(
             draft,
             [
@@ -614,13 +620,16 @@ class DispositionPageTests(DispositionCase):
                     location_id=self.cabinet,
                 )
             ],
+            notes="visible new notes",
         )
         self.allow("view_stock", self.cabinet)
         self.allow("adjust", self.cabinet)
         response = self.call(disposition_detail, user=self.supervisor, disposition_id=draft)
         self.assertEqual(response.status_code, 200)
         history = response.context_data["history"]
-        self.assertEqual(history[0]["lines"], [])
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["sequence"], 1)
+        self.assertEqual(history[0]["notes"], "visible new notes")
         self.assertTrue(
             all(
                 line["location_id"] != str(self.shelf)
@@ -632,6 +641,7 @@ class DispositionPageTests(DispositionCase):
         self.assertNotIn(str(self.shelf), body)
         self.assertNotIn(str(shelf_item), body)
         self.assertNotIn(str(shelf_group.pk), body)
+        self.assertNotIn("hidden old notes", body)
         self.assertIn(str(cabinet_item), body)
 
     def test_candidate_groups_are_absent_without_view_stock_at_the_line_location(self):
@@ -639,16 +649,124 @@ class DispositionPageTests(DispositionCase):
         self.post(
             "RECEIPT",
             [
-                self.line(
-                    quarantine,
-                    731,
-                    lot="LEAK-LOT",
-                    expiry="2030-01-31",
-                )
+                self.line(quarantine, 731, lot="LEAK-LOT", expiry="2030-01-31"),
+                self.line(self.shelf, 7, lot="PUBLIC-LOT", expiry="2031-02-03"),
             ],
         )
-        group = self.group(location_id=quarantine, lot="LEAK-LOT", expiry="2030-01-31")
+        hidden = self.group(location_id=quarantine, lot="LEAK-LOT", expiry="2030-01-31")
+        shown = self.group(location_id=self.shelf, lot="PUBLIC-LOT", expiry="2031-02-03")
         self.allow("adjust", quarantine)
+        self.allow("adjust", self.shelf)
+        self.allow("view_stock", self.shelf)
+        values = {
+            "action": "save",
+            "reason_id": str(self.reasons["DAMAGED"].pk),
+            "supplier_id": "",
+            "notes": "",
+            "line_count": "2",
+            "line-0-item": self.item_id,
+            "line-0-variant": "",
+            "line-0-unit": "",
+            "line-0-quantity": "1",
+            "line-0-location": quarantine,
+            "line-0-picks": "",
+            "line-1-item": self.item_id,
+            "line-1-variant": "",
+            "line-1-unit": "",
+            "line-1-quantity": "1",
+            "line-1-location": self.shelf,
+            "line-1-picks": "",
+        }
+        draft = self.ddraft([])
+        new_form = self.call(disposition_new, user=self.supervisor)
+        detail_form = self.call(disposition_detail, user=self.supervisor, disposition_id=draft)
+        new_values = values | {"operation_id": new_form.context_data["operation_id"]}
+        detail_values = values | {
+            "operation_id": detail_form.context_data["operation_id"],
+            "revision": "1",
+        }
+        with mock.patch(
+            "cya.inventory.disposition_views.allocation.suggest",
+            side_effect=CommandRefused("LOCATION_NOT_FOUND"),
+        ):
+            responses = (
+                self.post_page(disposition_new, new_values, user=self.supervisor),
+                self.post_page(
+                    disposition_detail,
+                    detail_values,
+                    user=self.supervisor,
+                    disposition_id=draft,
+                ),
+            )
+        for response in responses:
+            with self.subTest(status=response.status_code):
+                self.assertEqual(response.status_code, 400)
+                rows = response.context_data["rows"]
+                self.assertEqual(rows[0]["candidates"], [])
+                self.assertEqual(
+                    [candidate["balance_id"] for candidate in rows[1]["candidates"]],
+                    [str(shown.pk)],
+                )
+                body = response.content.decode()
+                self.assertNotIn(str(hidden.pk), body)
+                self.assertNotIn("LEAK-LOT", body)
+                self.assertNotIn("2030-01-31", body)
+                self.assertNotIn("731 each", body)
+                self.assertNotIn("In quarantine", body)
+                self.assertIn(str(shown.pk), body)
+                self.assertIn("PUBLIC-LOT", body)
+
+    def test_forms_carry_operation_ids_and_normal_saves_succeed(self):
+        self.stock(5)
+        form = self.call(disposition_new)
+        self.assertContains(form, 'name="operation_id"')
+        values = {
+            "action": "save",
+            "operation_id": form.context_data["operation_id"],
+            "reason_id": str(self.reasons["DAMAGED"].pk),
+            "supplier_id": "",
+            "notes": "",
+            "line_count": "1",
+            "line-0-item": self.item_id,
+            "line-0-variant": "",
+            "line-0-unit": "",
+            "line-0-quantity": "1",
+            "line-0-location": self.shelf,
+            "line-0-picks": "",
+        }
+        response = self.post_page(disposition_new, values)
+        self.assertEqual(response.status_code, 302)
+        draft = InventoryDisposition.objects.get()
+        self.assertEqual(response.headers["Location"], f"/inventory/dispositions/{draft.pk}/")
+        detail = self.call(disposition_detail, disposition_id=draft.pk)
+        self.assertContains(detail, 'name="operation_id"')
+        self.assertContains(detail, "Damaged")
+
+        reasons = self.call(disposition_reason_list)
+        self.assertContains(reasons, 'name="operation_id"')
+        response = self.post_page(
+            disposition_reason_list,
+            {
+                "action": "add",
+                "operation_id": reasons.context_data["operation_id"],
+                "name": "Synthetic training",
+                "sort_order": "50",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            InventoryDispositionReason.objects.filter(
+                organization=self.org, name="Synthetic training"
+            ).exists()
+        )
+
+    def test_a_denied_suggestion_is_a_forbidden_response_not_a_server_error(self):
+        self.stock(1)
+        self.allow("adjust", self.shelf)
+        self.allow("view_stock", self.cabinet)
+        form = self.call(disposition_new, user=self.supervisor)
+        detail = self.ddraft([])
+        detail_form = self.call(disposition_detail, user=self.supervisor, disposition_id=detail)
         values = {
             "action": "save",
             "reason_id": str(self.reasons["DAMAGED"].pk),
@@ -659,25 +777,129 @@ class DispositionPageTests(DispositionCase):
             "line-0-variant": "",
             "line-0-unit": "",
             "line-0-quantity": "1",
-            "line-0-location": quarantine,
+            "line-0-location": self.cabinet,
             "line-0-picks": "",
         }
-        draft = self.ddraft([])
         responses = (
-            self.post_page(disposition_new, values, user=self.supervisor),
+            self.post_page(
+                disposition_new,
+                values | {"operation_id": form.context_data["operation_id"]},
+                user=self.supervisor,
+            ),
             self.post_page(
                 disposition_detail,
-                values | {"revision": "1"},
+                values
+                | {
+                    "operation_id": detail_form.context_data["operation_id"],
+                    "revision": "1",
+                },
                 user=self.supervisor,
-                disposition_id=draft,
+                disposition_id=detail,
             ),
         )
         for response in responses:
             with self.subTest(status=response.status_code):
-                self.assertEqual(response.status_code, 400)
-                body = response.content.decode()
-                self.assertNotIn(str(group.pk), body)
-                self.assertNotIn("LEAK-LOT", body)
-                self.assertNotIn("2030-01-31", body)
-                self.assertNotIn("731 each", body)
-                self.assertNotIn("In quarantine", body)
+                self.assertEqual(response.status_code, 403)
+        self.assertFalse(InventoryDisposition.objects.exclude(pk=detail).exists())
+
+    def test_a_partly_filled_row_is_not_silently_dropped(self):
+        self.stock(5)
+        form = self.call(disposition_new)
+        response = self.post_page(
+            disposition_new,
+            {
+                "action": "save",
+                "operation_id": form.context_data["operation_id"],
+                "reason_id": str(self.reasons["DAMAGED"].pk),
+                "supplier_id": "",
+                "notes": "",
+                "line_count": "2",
+                "line-0-item": self.item_id,
+                "line-0-variant": "",
+                "line-0-unit": "",
+                "line-0-quantity": "1",
+                "line-0-location": self.shelf,
+                "line-0-picks": "",
+                "line-1-item": "",
+                "line-1-variant": "",
+                "line-1-unit": "",
+                "line-1-quantity": "1",
+                "line-1-location": self.shelf,
+                "line-1-picks": "",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryDisposition.objects.exists())
+
+    def test_a_malformed_row_is_preserved_for_correction(self):
+        self.stock(5)
+        form = self.call(disposition_new)
+        response = self.post_page(
+            disposition_new,
+            {
+                "action": "save",
+                "operation_id": form.context_data["operation_id"],
+                "reason_id": str(self.reasons["DAMAGED"].pk),
+                "supplier_id": "",
+                "notes": "",
+                "line_count": "1",
+                "line-0-item": self.item_id,
+                "line-0-variant": "",
+                "line-0-unit": "",
+                "line-0-quantity": "",
+                "line-0-location": self.shelf,
+                "line-0-picks": "",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.context_data["rows"][0]["item_id"], self.item_id)
+        self.assertEqual(response.context_data["rows"][0]["quantity"], "")
+        self.assertFalse(InventoryDisposition.objects.exists())
+
+    def test_an_inactive_current_reason_is_still_a_choice_on_the_edit_form(self):
+        reason_id = self.add_reason("Temporary reason")
+        self.stock(1)
+        with test_agency_modules({INVENTORY}):
+            draft = self.invoke(
+                dispositions.create_disposition,
+                header={"reason_id": reason_id, "supplier_id": None, "notes": ""},
+                lines=[self.dline(1, self.suggested(1))],
+            ).body["disposition_id"]
+            self.invoke(
+                disposition_reasons.set_disposition_reason_active,
+                reason_id=reason_id,
+                revision=InventoryDispositionReason.objects.get(pk=reason_id).revision,
+                active=False,
+            )
+        response = self.call(disposition_detail, disposition_id=draft)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Temporary reason (inactive)")
+        self.assertContains(response, f'value="{reason_id}"')
+
+    def test_a_posted_line_shows_its_packaging_unit(self):
+        box = self.add_unit(self.item_id, "box", 10)
+        self.stock(10)
+        draft = self.ddraft([self.dline(1, self.suggested(10), unit_conversion_id=box)])
+        self.submit(draft)
+        response = self.call(disposition_detail, disposition_id=draft)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "1 box from")
+
+    def test_an_unknown_reason_action_changes_nothing(self):
+        reason_id = self.add_reason("Keep this name")
+        form = self.call(disposition_reason_list)
+        response = self.post_page(
+            disposition_reason_list,
+            {
+                "action": "delete",
+                "operation_id": form.context_data["operation_id"],
+                "reason_id": reason_id,
+                "revision": "1",
+                "name": "Changed by a bad action",
+                "sort_order": "1",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            InventoryDispositionReason.objects.get(pk=reason_id).name, "Keep this name"
+        )

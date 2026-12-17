@@ -6,8 +6,10 @@ from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase
 
+from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
+from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
 from cya.inventory import disposition_reasons
 from cya.inventory.models import InventoryDispositionReason, InventoryDispositionReasonEvent
@@ -89,6 +91,7 @@ class DispositionReasonTests(DispositionReasonCase):
         event = InventoryDispositionReasonEvent.objects.get(reason_id=reason_id)
         self.assertEqual(event.event_type, "CREATED")
         self.assertEqual(event.snapshot, disposition_reasons.snapshot(row))
+        self.assertEqual(event.snapshot["name_key"], row.name_key)
         self.assertTrue(
             AuditEvent.objects.filter(
                 target_type="INVENTORY_DISPOSITION_REASON", target_id=reason_id
@@ -161,6 +164,48 @@ class DispositionReasonTests(DispositionReasonCase):
                 values={"name": "Expired", "sort_order": 1},
             ),
             "DISPOSITION_REASON_NAME_EXISTS",
+        )
+
+    def test_a_row_name_key_must_match_the_latest_events_name_key(self):
+        reason_id = self.add("Key bound reason")
+        self.rename(reason_id, "Key bound renamed")
+        row = InventoryDispositionReason.objects.get(pk=reason_id)
+        with transaction.atomic():
+            receipt = append_receipt(
+                organization=self.org,
+                operation_id=new_id(),
+                actor_user=self.admin,
+                command_type="INVENTORY_DISPOSITION_REASON_UPDATE",
+                request_digest="0" * 64,
+                response_status=200,
+                response_body={"reason_id": reason_id},
+                correlation_id=new_id(),
+            )
+            row.name_key = "event key"
+            row.revision += 1
+            InventoryDispositionReasonEvent.objects.create(
+                organization=self.org,
+                reason=row,
+                command=receipt,
+                actor_user=self.admin,
+                actor_roles_at_time=[],
+                actor_custom_roles_at_time=[],
+                sequence=3,
+                event_type="UPDATED",
+                snapshot=disposition_reasons.snapshot(row),
+                recorded_at=receipt.recorded_at,
+            )
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "disposition reason change needs its event"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "UPDATE inventory_disposition_reason SET name_key=%s, revision=%s WHERE id=%s",
+                ["forged key", row.revision, reason_id],
+            )
+        self.assertNotEqual(
+            InventoryDispositionReason.objects.get(pk=reason_id).name_key, "forged key"
         )
 
 

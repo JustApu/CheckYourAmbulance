@@ -8,6 +8,7 @@
   <h2 id="reason-add">Add a reason</h2>
   <form method="post">
     {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="add">
     <p><label>Name <input name="name" value="{{ form.name }}" maxlength="100" required></label>
        <label>Sort order <input name="sort_order" value="{{ form.sort_order }}" inputmode="numeric"></label></p>
@@ -19,6 +20,7 @@
   {% for row in rows %}
   <form method="post">
     {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="update">
     <input type="hidden" name="reason_id" value="{{ row.pk }}">
     <input type="hidden" name="revision" value="{{ row.revision }}">
@@ -29,6 +31,7 @@
   </form>
   <form method="post">
     {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="set_active">
     <input type="hidden" name="reason_id" value="{{ row.pk }}">
     <input type="hidden" name="revision" value="{{ row.revision }}">
