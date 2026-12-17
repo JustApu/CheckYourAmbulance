@@ -286,12 +286,21 @@ def _candidates(context):
     rows = list(rows.select_related("location").order_by("pk")[: MAX_CANDIDATES + 1])
     if len(rows) > MAX_CANDIDATES:
         raise CommandRefused("TOO_MANY_STOCK_GROUPS")
+    from cya.inventory import holds
+
+    held = holds.held_quantities(rows)
+    for row in rows:
+        row.held_quantity = held.get(str(row.pk), 0)
+        row.available_quantity = max(0, row.quantity - row.held_quantity)
     return rows
 
 
 def _reasons(context, balance):
     return stock.unusable_reasons(
-        expiry=balance.expiry, location_kind=balance.location.kind, today=context.today
+        expiry=balance.expiry,
+        location_kind=balance.location.kind,
+        today=context.today,
+        held=getattr(balance, "held_quantity", 0) > 0,
     )
 
 
@@ -307,12 +316,27 @@ def _reason_refusal(reasons):
     return "STOCK_NOT_USABLE"
 
 
-def _permitted_reasons(context, reasons):
-    """Whether a physical pick's usability reasons fit this operation and direction."""
-    if context.operation in ("WITHDRAWAL", "PROPERTY_ASSIGN"):
-        return not reasons
+def _available(context, balance, reasons):
+    """The unheld physical quantity, with a synthetic HELD reason still failing closed."""
+    available = getattr(balance, "available_quantity", balance.quantity)
+    if stock.HELD in reasons and getattr(balance, "held_quantity", 0) <= 0:
+        return 0
+    return max(0, min(balance.quantity, available))
+
+
+def _permitted_reasons(context, reasons, available):
+    """Whether a physical pick's usability reasons fit this operation and direction.
+
+    HELD is a quantity restriction, not a reason to reject the unheld part of a partial quantity
+    hold. Full item/lot holds have no available quantity and are rejected by the caller.
+    """
     if context.operation == "DISPOSITION":
         return stock.IN_TRANSIT not in reasons
+    if available <= 0:
+        return False
+    reasons = tuple(reason for reason in reasons if reason != stock.HELD)
+    if context.operation in ("WITHDRAWAL", "PROPERTY_ASSIGN"):
+        return not reasons
     if context.source.kind == "QUARANTINE":
         return tuple(reasons) == (stock.QUARANTINED,)
     if context.destination.kind == "QUARANTINE":
@@ -412,19 +436,20 @@ def _suggested(context, rows):
     usable = []
     for balance in rows:
         reasons = _reasons(context, balance)
-        if not reasons:
-            usable.append(balance)
-    keys = _fifo_keys(usable)
-    ordered = sorted(usable, key=lambda balance: keys[str(balance.pk)])
+        available = _available(context, balance, reasons)
+        if available and not tuple(reason for reason in reasons if reason != stock.HELD):
+            usable.append((balance, reasons, available))
+    keys = _fifo_keys([balance for balance, _reasons_of, _available_of in usable])
+    ordered = sorted(usable, key=lambda found: keys[str(found[0].pk)])
     lines = []
     remaining = context.quantity
-    for balance in ordered:
+    for balance, reasons, available in ordered:
         if remaining <= 0:
             break
         if len(lines) == ledger.MAX_LINES:
             raise CommandRefused("TOO_MANY_STOCK_GROUPS")
-        quantity = min(remaining, balance.quantity)
-        lines.append(_allocation(context, balance, quantity, ()))
+        quantity = min(remaining, available)
+        lines.append(_allocation(context, balance, quantity, reasons))
         remaining -= quantity
     return Selection(
         requested=context.quantity,
@@ -496,13 +521,15 @@ def choices(
     permitted = []
     for balance in _candidates(context):
         reasons = _reasons(context, balance)
-        if _permitted_reasons(context, reasons):
-            permitted.append((balance, reasons))
-    keys = _fifo_keys([balance for balance, _reasons_of in permitted])
+        available = _available(context, balance, reasons)
+        if _permitted_reasons(context, reasons, available):
+            quantity = balance.quantity if context.operation == "DISPOSITION" else available
+            permitted.append((balance, reasons, quantity))
+    keys = _fifo_keys([balance for balance, _reasons_of, _quantity in permitted])
     permitted.sort(key=lambda found: keys[str(found[0].pk)])
     return [
-        _allocation(context, balance, balance.quantity, tuple(reasons))
-        for balance, reasons in permitted
+        _allocation(context, balance, quantity, tuple(reasons))
+        for balance, reasons, quantity in permitted
     ]
 
 
@@ -553,9 +580,10 @@ def validate(
         if balance is None:
             raise CommandRefused("STOCK_GROUP_NOT_FOUND")
         reasons = _reasons(context, balance)
-        if not _permitted_reasons(context, reasons):
+        available = _available(context, balance, reasons)
+        if not _permitted_reasons(context, reasons, available):
             raise CommandRefused(_reason_refusal(reasons))
-        if quantity > balance.quantity:
+        if quantity > (balance.quantity if context.operation == "DISPOSITION" else available):
             raise CommandRefused("INSUFFICIENT_STOCK")
         total += quantity
         if total > context.quantity:

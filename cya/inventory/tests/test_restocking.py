@@ -17,7 +17,16 @@ from cya.core.audit_commands import CommandRefused
 from cya.deficiencies.closure import close_administrator
 from cya.deficiencies.models import Deficiency, DeficiencyEvent, DeficiencyProjection
 from cya.deficiencies.tests.support import DeficiencyCase
-from cya.inventory import catalog, item_catalog_map, ledger, restocking, stock, units, withdrawals
+from cya.inventory import (
+    catalog,
+    holds,
+    item_catalog_map,
+    ledger,
+    restocking,
+    stock,
+    units,
+    withdrawals,
+)
 from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import CatalogItem, CatalogVariant, InventoryWithdrawalLine
@@ -233,6 +242,32 @@ class PanelTests(RestockingCase):
         found = self.panel(self.problem())
         self.assertEqual(self.totals(found), {"Synthetic exam glove (GLV-1)": 4})
         self.assertEqual([row.lot for row in found.targets[0].rows], ["L1"])
+
+    def test_held_stock_is_left_out_of_the_panel_and_the_linked_withdrawal(self):  # 7798288576
+        self.map()
+        self.receive(self.shelf, 5)
+        self.receive(self.back_room, 3)
+        self.invoke(
+            holds.place_hold,
+            target_kind="QUANTITY",
+            scope="LOCATION",
+            location_id=self.shelf,
+            item_id=self.gloves,
+            quantity=4,
+            reason="Synthetic hold",
+        )
+        deficiency = self.problem(quantity=4)
+        found = self.panel(deficiency)
+        self.assertEqual(self.totals(found), {"Synthetic exam glove (GLV-1)": 4})
+        self.assertEqual(
+            sorted((row.location, row.quantity) for row in found.targets[0].rows),
+            [("Synthetic back room", 3), ("Synthetic supply shelf", 1)],
+        )
+        # The shelf has more stock, but most is held: the line goes to the back room.
+        plan = restocking.link_plan(self.admin, deficiency)
+        (line,) = plan.lines
+        self.assertEqual(line["location_id"], self.back_room)
+        self.assertEqual(sum(pick["quantity"] for pick in line["picks"]), 2)
 
     def test_a_whole_item_mapping_shows_each_active_variant_on_its_own_row(self):
         gowns = self.catalog_item(GOWNS)

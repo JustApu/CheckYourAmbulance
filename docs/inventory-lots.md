@@ -49,7 +49,7 @@ Stock in a quarantine location is never usable, and is never withdrawn (`LOCATIO
 
   Without adjust there, the request is denied and the denial is audited.
 
-Holds also keep stock from leaving (MOV-12), and they arrive with #595, along with recall.
+Holds also keep stock from being usable and from leaving by routine issue (MOV-12). Item and lot holds cover their scope; a quantity hold covers exact groups and may be partial. See [holds](inventory-holds.md) and [recall](inventory-recall.md).
 
 A location's kind is fixed when it is created. The posting reads the kind before it takes the agency lock, to know whether adjust is needed. It checks the kind again under the lock, and refuses the transfer if the kind no longer matches.
 
@@ -57,7 +57,7 @@ A location's kind is fixed when it is created. The posting reads the kind before
 
 A stock group is **usable** unless it is in one of these states:
 - **expired:** the agency's date is after its expiration date;
-- **held:** with #595;
+- **held:** an active item/lot hold covers its scope, or the held part of a quantity hold (MOV-12, #595);
 - **in quarantine:** its location is a quarantine location;
 - **in transit:** its location is an in-transit location (MOV-8, #592).
 
@@ -84,7 +84,7 @@ A stock group is **usable** unless it is in one of these states:
 
 All of this belongs to Inventory (TEN-7). It covers what the ledger's posting rules and the stock view need. These belong to other issues:
 - expiration warnings (EXW, #601);
-- holds and recall (#595);
+- holds and recall ([holds](inventory-holds.md), [recall](inventory-recall.md));
 - allocation suggestions and physical picks (#588, [selection and allocation](inventory-selection.md));
 - dispositions of stock, including expired, held and quarantined physical stock (#594, [dispositions](inventory-dispositions.md));
 - counts (#598).
