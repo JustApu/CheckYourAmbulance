@@ -33,6 +33,7 @@ from cya.kits import (
 from cya.kits import views as kit_views
 from cya.notifications import api as notifications_api
 from cya.notifications import expiry_views, relay_views
+from cya.notifications import views as notification_views
 from cya.odometer import api as odometer_api
 from cya.operations import api as operations_api
 from cya.operations import (
@@ -199,6 +200,7 @@ urlpatterns = [
         inspection_settings_views.resume_limit_settings,
         name="inspection-session-settings",
     ),
+    path("notifications/", notification_views.my_notifications, name="my-notifications"),
     path(
         "administration/expiration-warnings/",
         expiry_views.expiry_warning_settings,
@@ -665,6 +667,11 @@ urlpatterns = [
         "api/v1/notification-recipients",
         notifications_api.recipient_rules,
         name="api-notification-recipients",
+    ),
+    path(
+        "api/v1/notification-recipient-targets",
+        notifications_api.recipient_targets,
+        name="api-notification-recipient-targets",
     ),
     path(
         "api/v1/notification-failures", notifications_api.failures, name="api-notification-failures"

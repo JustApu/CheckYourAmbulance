@@ -69,7 +69,12 @@ def preferences(user):
         event_type__in=notification_events(user.organization_id),
     ).order_by("event_type", "channel")[: MAX_LIMIT + 1]
     return [
-        {"event_type": row.event_type, "channel": row.channel, "enabled": row.enabled}
+        {
+            "event_type": row.event_type,
+            "channel": row.channel,
+            "enabled": row.enabled,
+            "frequency": row.frequency,
+        }
         for row in rows[:MAX_LIMIT]
     ]
 

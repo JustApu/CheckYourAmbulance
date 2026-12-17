@@ -60,8 +60,10 @@ CORE_ROUTES = frozenset(
         "api-notification-preferences",
         "api-notification-policy",
         "api-notification-recipients",
+        "api-notification-recipient-targets",
         "api-notification-failures",
         "expiry-warning-settings",
+        "my-notifications",
         "sign-in-status",
         "sign-out",
         "system-admin-home",
@@ -270,6 +272,19 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle.expiration_warning": VEHICLE_CHECKS,
         "seal_audit.selected": VEHICLE_CHECKS,
         "seal_audit.fulfilled": VEHICLE_CHECKS,
+        # SPEC IRP-1, NOT-6 (issue #602): inventory and accountable-property events.
+        "inventory.discrepancy_opened": INVENTORY,
+        "inventory.discrepancy_assigned": INVENTORY,
+        "inventory.count_opened": INVENTORY,
+        "inventory.count_awaiting_review": INVENTORY,
+        "inventory.hold_placed": INVENTORY,
+        "inventory.hold_released": INVENTORY,
+        "inventory.transfer_dispatched": INVENTORY,
+        "inventory.transfer_received_short": INVENTORY,
+        "inventory.asset_assigned": INVENTORY,
+        "inventory.assignment_returned": INVENTORY,
+        "inventory.incident_reported": INVENTORY,
+        "inventory.incident_resolved": INVENTORY,
     }
 )
 
@@ -415,6 +430,9 @@ JOB_MODULES = MappingProxyType(
         "notify_expiration_warnings": VEHICLE_CHECKS,
         "notify_overdue": VEHICLE_CHECKS,
         "select_kit_audits": VEHICLE_CHECKS,
+        # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has
+        # Inventory (INVM-5); its held emails wait meanwhile.
+        "send_inventory_digests": INVENTORY,
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,
         "sweep_deficiency_photo_orphans": CORE,
