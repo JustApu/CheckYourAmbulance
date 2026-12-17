@@ -36,8 +36,8 @@ REFUSALS = {
     "CATALOG_ITEM_NOT_FOUND": "That catalog item was not found.",
     "VARIANT_NOT_FOUND": "That variant was not found on the chosen catalog item.",
     "NOT_STOCKED": (
-        "Only a stocked catalog item can be mapped: an inventory item that is not individually "
-        "tracked property."
+        "Only a consumable inventory item can be mapped: returnable stock and individually "
+        "tracked property cannot restock a vehicle."
     ),
     "ALREADY_MAPPED": "The item is already mapped to that catalog item or variant.",
     "NOT_MAPPED": "The item is not mapped to that catalog item or variant. Reload the page.",
@@ -93,11 +93,14 @@ def _command(request, user, item):
 
 
 def _choices(organization_id):
-    """Stocked catalog items and their variants, the targets a mapping may name (CAT-3)."""
+    """Consumable catalog items and their variants, the targets a mapping may name (CAT-3)."""
     items = list(
-        CatalogItem.objects.filter(organization_id=organization_id, active=True, kind="INVENTORY")
-        .exclude(tracking_mode="INDIVIDUAL")
-        .order_by("name", "internal_id", "id")[:CHOICE_LIMIT]
+        CatalogItem.objects.filter(
+            organization_id=organization_id,
+            active=True,
+            kind="INVENTORY",
+            tracking_mode="CONSUMABLE",
+        ).order_by("name", "internal_id", "id")[:CHOICE_LIMIT]
     )
     variants = {}
     for variant in CatalogVariant.objects.filter(

@@ -43,7 +43,7 @@
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="action" value="map">
-  <p><label for="map-catalog-item">Catalog item (stocked items only)</label><br>
+  <p><label for="map-catalog-item">Catalog item (consumable items only)</label><br>
   <select id="map-catalog-item" name="catalog_item_id" required>
     <option value="">Choose a catalog item</option>
     {% for choice in choices %}<option value="{{ choice.pk }}">{{ choice.name }} ({{ choice.internal_id }})</option>{% endfor %}
@@ -58,7 +58,7 @@
 </form>
 {% if choices|length >= choice_limit %}<p>Only the first {{ choice_limit }} stocked catalog items are listed.</p>{% endif %}
 {% else %}
-<p>The catalog has no active stocked items to map to.</p>
+<p>The catalog has no active consumable items to map to.</p>
 {% endif %}
 
 <h2>History</h2>

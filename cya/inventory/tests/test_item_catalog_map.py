@@ -40,6 +40,14 @@ MONITOR = {
     "lot_policy": "NOT_TRACKED",
     "expiry_policy": "NOT_TRACKED",
 }
+KIT_BAG = {
+    **GLOVES,
+    "internal_id": "BAG-1",
+    "name": "Synthetic kit bag",
+    "tracking_mode": "RETURNABLE",
+    "lot_policy": "NOT_TRACKED",
+    "expiry_policy": "NOT_TRACKED",
+}
 SERVICE = {
     "internal_id": "SVC-1",
     "name": "Synthetic oxygen refill service",
@@ -180,6 +188,7 @@ class MapCommandTests(ItemCatalogMapCase):
         )
         service = self.catalog_item(SERVICE)
         monitor = self.catalog_item(MONITOR)
+        kit_bag = self.catalog_item(KIT_BAG)
         unknown = str(uuid4())
         cases = {
             "ITEM_NOT_FOUND": [
@@ -206,6 +215,8 @@ class MapCommandTests(ItemCatalogMapCase):
             "NOT_STOCKED": [
                 lambda: self.map(catalog_item=service),
                 lambda: self.map(catalog_item=monitor),
+                # Returnable stock is assigned, not withdrawn, so it cannot restock (#610 review).
+                lambda: self.map(catalog_item=kit_bag),
             ],
             "NOT_MAPPED": [lambda: self.unmap(), lambda: self.unmap(variant_id=self.small)],
             "INVALID_REVISION": [lambda: self.map(expected_revision=-1)],
@@ -463,7 +474,7 @@ class MapDatabaseTests(ItemCatalogMapCase):
 
     def test_the_command_writes_exactly_its_own_row(self):
         """Within its command, a row must still be the response's row, at the next revision,
-        of stocked stock and a variant of the item."""
+        of consumable stock and a variant of the item."""
         written = []
         real_create = InspectionItemCatalogMap.objects.create
 
@@ -472,6 +483,7 @@ class MapDatabaseTests(ItemCatalogMapCase):
             return real_create(**{**values, **self.tampering})
 
         monitor = CatalogItem.objects.get(pk=self.catalog_item(MONITOR))
+        kit_bag = CatalogItem.objects.get(pk=self.catalog_item(KIT_BAG))
         masks = CatalogItem.objects.get(pk=self.oxygen_masks)
         small = CatalogVariant.objects.get(pk=self.small)
         for tampering, message in (
@@ -480,7 +492,8 @@ class MapDatabaseTests(ItemCatalogMapCase):
                 {"catalog_item": masks, "catalog_variant": small, "variant_key": self.small},
                 "belongs to the catalog item",
             ),
-            ({"catalog_item": monitor}, "maps only to stocked items"),
+            ({"catalog_item": monitor}, "maps only to consumable stock"),
+            ({"catalog_item": kit_bag}, "maps only to consumable stock"),
             ({"id": str(uuid4())}, "written only by its command"),
             ({"actor_user": self.supervisor}, "receipt attribution mismatch"),
         ):

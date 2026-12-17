@@ -183,7 +183,14 @@ def _mappings(user, deficiency):
         return []
     if not withdrawals.links_offered(user.organization_id):
         return []
-    return item_catalog_map.current_mappings(user.organization_id, deficiency.item_id)
+    # A catalog item's tracking mode may still change before it has stock; only a consumable
+    # can be withdrawn to restock (issue #610 review), so any other mapping is left out.
+    return [
+        mapping
+        for mapping in item_catalog_map.current_mappings(user.organization_id, deficiency.item_id)
+        if mapping.catalog_item.kind == "INVENTORY"
+        and mapping.catalog_item.tracking_mode == "CONSUMABLE"
+    ]
 
 
 def _distinct_targets(organization_id, mappings):

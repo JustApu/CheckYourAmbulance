@@ -123,8 +123,8 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a mapped variant belongs to the
 END IF;
 IF NEW.effect='MAPPED' AND NOT EXISTS (SELECT 1 FROM catalog_item i WHERE i.id=NEW.catalog_item_id
  AND i.organization_id=NEW.organization_id AND i.kind='INVENTORY'
- AND NOT (i.tracking_mode <=> 'INDIVIDUAL'))
-THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an inspection item maps only to stocked items';
+ AND i.tracking_mode='CONSUMABLE')
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an inspection item maps only to consumable stock';
 END IF;
 SELECT COALESCE(MAX(g.revision),0)+1 INTO expected FROM {TABLE} g
  WHERE """

@@ -132,8 +132,10 @@ def _set(effect, inspection_item_id, catalog_item_id, variant_id, expected_revis
             raise CommandRefused("STALE")
         current_effect = current.effect if current else UNMAPPED
         if effect == MAPPED:
-            # Only stock can restock a vehicle: an inventory item, not individual property.
-            if item.kind != "INVENTORY" or item.tracking_mode == "INDIVIDUAL":
+            # Only consumable stock can restock a vehicle: the linked withdrawal (MOV-4) takes
+            # consumables only; returnable stock is assigned (PROP-5) and individual items are
+            # property, so neither can be a restocking target (issue #610 review).
+            if item.kind != "INVENTORY" or item.tracking_mode != "CONSUMABLE":
                 raise CommandRefused("NOT_STOCKED")
             if current_effect == MAPPED:
                 raise CommandRefused("ALREADY_MAPPED")
