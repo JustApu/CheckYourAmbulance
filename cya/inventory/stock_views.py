@@ -15,7 +15,7 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
-from cya.inventory import stock
+from cya.inventory import stock, thresholds
 from cya.inventory.models import CatalogItem, StorageLocation
 from cya.routing.modules import INVENTORY, require_module
 
@@ -49,8 +49,10 @@ def _id(value):
         return None
 
 
-def _summaries(groups):
-    """Per item or variant: its groups, total and usable quantity (LOT-3: expired is counted)."""
+def _summaries(groups, here=None):
+    """Per item or variant: its groups, total and usable quantity (LOT-3: expired is counted), and
+    each group's direct thresholds at its location (RPL-1, issue #600)."""
+    here = here or {}
     summaries = []
     for group in groups:
         target = (group.item.pk, group.variant.pk if group.variant else None)
@@ -61,12 +63,14 @@ def _summaries(groups):
                     "item": group.item,
                     "variant": group.variant,
                     "groups": [],
+                    "rows": [],
                     "total": 0,
                     "usable": 0,
                 }
             )
         summary = summaries[-1]
         summary["groups"].append(group)
+        summary["rows"].append((group, here.get(group.balance_id, ())))
         summary["total"] += group.quantity
         summary["usable"] += group.available_quantity
     return summaries
@@ -106,6 +110,7 @@ def stock_list(request):
         groups, more = stock.stock_groups(
             user, item_id=item.pk if item else None, location_id=location_id
         )
+        here = thresholds.direct_statuses(user, groups)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("stock list unavailable (%s)", type(error).__name__)
         return _unavailable(request)
@@ -114,7 +119,7 @@ def stock_list(request):
         "inventory/stock.html",
         {
             "title": "Stock",
-            "summaries": _summaries(groups),
+            "summaries": _summaries(groups, here),
             "more": more,
             "locations": locations,
             "location_id": location_id,

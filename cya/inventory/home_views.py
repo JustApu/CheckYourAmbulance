@@ -122,6 +122,7 @@ def home(request):
             "can_dispose": can_dispose,
             "can_hold": can_hold,
             "can_recall": can_recall,
+            "can_view_thresholds": can_view_stock,
             "can_manage_destinations": can_manage_destinations,
             "can_count": can_count,
             "can_view_discrepancies": can_view_discrepancies,

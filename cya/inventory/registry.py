@@ -40,6 +40,10 @@ ROUTES = frozenset(
         "inventory-hold",
         "inventory-recall",
         "inventory-transaction",
+        "inventory-thresholds",
+        "inventory-threshold-new",
+        "inventory-threshold",
+        "inventory-replenishment",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -169,6 +173,15 @@ VIEW_AS_READABLE = frozenset(
         # A posted transaction (SPEC 10.9 LCR-1, issue #596) shows only when the target user may
         # view stock wherever it moved stock; correcting it is a POST, refused under view-as.
         "inventory-transaction",
+        # Thresholds and replenishment (SPEC 10.11 RPL-1 to RPL-3, issue #600): the list and a
+        # threshold show only thresholds where the target user may view stock (at the root for an
+        # agency threshold), the new-threshold form only to a target who may manage stock
+        # somewhere, and the suggestions only what the target may see and act on (IAZ-5). Setting
+        # and clearing are POSTs, refused under view-as by the middleware.
+        "inventory-thresholds",
+        "inventory-threshold-new",
+        "inventory-threshold",
+        "inventory-replenishment",
         # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
         # what the target user may see, the new-transfer form only to a target with manage stock at
         # an active location, and a receive page only the incoming delivery to a target who
@@ -243,6 +256,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-hold",
         "inventory-recall",
         "inventory-transaction",
+        "inventory-thresholds",
+        "inventory-threshold-new",
+        "inventory-threshold",
+        "inventory-replenishment",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -290,6 +307,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "STOCK_HOLD": "StockHold",
         # A guided correction's CORRECTION transaction (LCR-1, issue #596).
         "LEDGER_CORRECTION": "LedgerTransaction",
+        "STOCK_THRESHOLD": "StockThreshold",
     }
 )
 
@@ -375,6 +393,8 @@ MUTABLE_TABLES = frozenset(
 VERSIONED_TABLES = frozenset(
     {
         "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
+        "stock_threshold",  # issue #600: threshold identities, never changed (RPL-1, RPL-2)
+        "stock_threshold_event",  # issue #600: SET/CLEARED level revisions (RPL-1, AUD-4)
     }
 )
 
@@ -430,6 +450,8 @@ TEST_TRUNCATE_TABLES = (
     "inventory_discrepancy",
     "ledger_line",
     "ledger_transaction",
+    "stock_threshold_event",
+    "stock_threshold",
     "stock_hold_event",
     "stock_hold",
     "stock_balance",

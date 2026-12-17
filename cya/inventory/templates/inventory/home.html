@@ -11,6 +11,7 @@
   {% if can_dispose %}<p><a class="button" href="{% url 'inventory-dispositions' %}">Dispositions</a></p>{% endif %}
   {% if can_hold %}<p><a class="button" href="{% url 'inventory-holds' %}">Holds</a></p>{% endif %}
   {% if can_recall %}<p><a class="button" href="{% url 'inventory-recall' %}">Recall trace</a></p>{% endif %}
+  {% if can_view_thresholds %}<p><a class="button" href="{% url 'inventory-thresholds' %}">Thresholds</a> <a class="button" href="{% url 'inventory-replenishment' %}">Replenishment</a></p>{% endif %}
   {% if can_transfer %}<p><a class="button" href="{% url 'inventory-transfers' %}">Transfers</a></p>{% endif %}
   {% if can_count %}<p><a class="button" href="{% url 'inventory-counts' %}">Counts</a></p>{% endif %}
   {% if can_return %}<p><a class="button" href="{% url 'inventory-returns' %}">Returns</a></p>{% endif %}
