@@ -86,6 +86,19 @@ class CountCase(AllocationCase):
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(sql, params)
 
+    def grant(self, permission, location_id, effect, role="SUPERVISOR"):
+        """Set an ALLOW, DENY or NONE revision of one grant."""
+        from cya.inventory.grants import set_inventory_grant
+
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role=role,
+                permission=permission,
+                location_id=location_id,
+                effect=effect,
+                **self.context(self.admin),
+            )
+
 
 class OpeningTests(CountCase):
     def test_opening_captures_a_blind_worklist_of_the_groups_in_scope(self):
@@ -169,18 +182,24 @@ class OpeningTests(CountCase):
         self.stock(5)
         with self.assertRaises(CommandDenied):
             self.open(self.supervisor)
-        # Manage stock alone is not enough: the sheet lists the location's stock groups, which
-        # only view stock shows (CNT-1, IAZ-1).
+        # The sheet lists the location's stock groups, which only view stock shows (CNT-1,
+        # IAZ-1). Manage stock includes view stock (#686), but a view-stock deny at the location
+        # takes both away, so manage stock there is not enough.
+        self.grant("view_stock", self.cabinet, "DENY")
         self.allow("manage_stock", self.cabinet)
         with self.assertRaises(CommandDenied):
             self.open(self.supervisor, location_id=self.cabinet)
         self.assertFalse(InventoryCount.objects.exists())
+        # View stock alone is not enough either.
         self.allow("view_stock", self.shelf)
         with self.assertRaises(CommandDenied):
             self.open(self.supervisor)
         self.allow("manage_stock", self.shelf)
         body = self.open(self.supervisor)
         self.assertEqual(body["group_count"], 1)
+        # Once the deny is cleared, manage stock alone at the cabinet opens a count there.
+        self.grant("view_stock", self.cabinet, "NONE")
+        self.assertIn("count_id", self.open(self.supervisor, location_id=self.cabinet))
 
     def test_another_agencys_location_item_and_count_are_not_found(self):
         other = Organization.objects.create(name="Other Agency", station_zone="UTC")
@@ -545,7 +564,8 @@ class SpotCountTests(CountCase):
     def test_a_spot_count_needs_manage_stock_and_a_valid_line(self):
         with self.assertRaises(CommandDenied):
             self.invoke(counts.spot_count, self.supervisor, line=self.identity(1))
-        # Manage stock without view stock at the location is refused too (CNT-1, IAZ-1).
+        # Manage stock where view stock is denied is refused too (CNT-1, IAZ-1, #686).
+        self.grant("view_stock", self.shelf, "DENY")
         self.allow("manage_stock", self.shelf)
         with self.assertRaises(CommandDenied):
             self.invoke(counts.spot_count, self.supervisor, line=self.identity(1))
@@ -1267,11 +1287,14 @@ class CountPageTests(CountCase):
         with test_agency_modules({INVENTORY}):
             return inventory_home(request)
 
-    def test_a_manager_without_view_stock_gets_no_count_entry_point_and_cannot_open_one(self):
-        # Codex finding on #679: manage stock alone once opened a count its opener could not
-        # see (the detail page needs view stock), so it could never be recorded or finished.
-        # Every count action needs manage stock and view stock at its location (CNT-1, IAZ-1).
+    def test_a_manager_denied_view_stock_gets_no_count_entry_point_and_cannot_open_one(self):
+        # Codex finding on #679: a manager who cannot see a location's stock once opened a count
+        # there that the detail page (which needs view stock) never showed, so it could never be
+        # recorded or finished. Every count action needs manage stock and view stock at its
+        # location (CNT-1, IAZ-1). Manage stock includes view stock (#686), so this manager has
+        # view stock explicitly denied.
         self.stock(5)
+        self.grant("view_stock", self.shelf, "DENY")
         self.allow("manage_stock", self.shelf)
         self.assertNotContains(self.home(self.supervisor), "/inventory/counts/")
         self.assertEqual(self.call(count_list, self.supervisor).status_code, 403)
@@ -1300,8 +1323,9 @@ class CountPageTests(CountCase):
                 self.invoke(command, self.supervisor, count_id=other, revision=1, **kwargs)
         self.assertFalse(InventoryCountLine.objects.exists())
         self.invoke(counts.cancel_count, count_id=other, revision=1, reason="Synthetic")
-        # With view stock as well, the whole session works from the pages.
-        self.allow("view_stock", self.shelf)
+        # Once the deny is cleared, manage stock alone gives view stock (#686), and the whole
+        # session works from the pages.
+        self.grant("view_stock", self.shelf, "NONE")
         self.assertContains(self.home(self.supervisor), "/inventory/counts/")
         self.assertContains(self.call(count_list, self.supervisor), "/inventory/counts/new/")
         self.assertContains(self.call(count_new, self.supervisor), f'value="{self.shelf}"')
