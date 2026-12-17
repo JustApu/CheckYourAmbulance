@@ -126,6 +126,9 @@ class DispositionCase(AllocationCase):
     def suggested(self, quantity, **extra):
         return self.picks(self.suggest(quantity, operation="DISPOSITION", **extra))
 
+    def pick(self, group, quantity):
+        return {"balance_id": str(group.pk), "quantity": quantity}
+
 
 class DispositionCommandTests(DispositionCase):
     def test_a_draft_holds_nothing_and_posting_removes_exactly_the_picks(self):
