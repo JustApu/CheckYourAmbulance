@@ -125,3 +125,27 @@ class ConditionMigrationTests(PropertyCase):
             list(events.values_list("event_type", flat=True)), ["CREATED", "CONDITION_CHANGED"]
         )
         self.assertEqual(events.first().snapshot["condition"], "Fair")
+
+    def test_the_round_trip_restores_each_schemas_asset_triggers(self):
+        # 0055's reverse drops its triggers and 0054's restores 0043's once the text column is
+        # back (PR #697 host gate): both directions leave every trigger valid for its columns.
+        names = ("cya_property_asset_evt_bi", "cya_property_asset_bu")
+        latest = self.asset_triggers(names)
+        try:
+            _migrate(BEFORE)
+            before = self.asset_triggers(names)
+            self.assertEqual(set(before), set(names))
+            for name in names:
+                self.assertNotEqual(before[name], latest[name])
+        finally:
+            _migrate(_latest())
+        self.assertEqual(self.asset_triggers(names), latest)
+
+    def asset_triggers(self, names):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT TRIGGER_NAME, ACTION_STATEMENT FROM information_schema.TRIGGERS"
+                " WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME IN (%s, %s)",
+                list(names),
+            )
+            return dict(cursor.fetchall())

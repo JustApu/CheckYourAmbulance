@@ -133,13 +133,6 @@
   </form>
   {% endif %}
 </section>
-<section aria-labelledby="asset-incidents-heading">
-  <h2 id="asset-incidents-heading">Incidents</h2>
-  {% if not closed %}<p><a class="button" href="{% url 'inventory-incident-new' %}?asset={{ asset.pk }}">Report a problem</a></p>{% endif %}
-  {% for incident in incidents %}
-  <p><a href="{% url 'inventory-incident' incident.pk %}">{{ incident.kind_label }}, reported <time datetime="{{ incident.reported_at|utc_iso }}">{{ incident.reported_at|station_time }}</time></a>{% if incident.status == "OPEN" %} (open){% endif %}</p>
-  {% empty %}<p>No incidents.</p>{% endfor %}
-</section>
 <section aria-labelledby="asset-attach-heading">
   <h2 id="asset-attach-heading">Attachment</h2>
   <form method="post">
@@ -164,6 +157,13 @@
   </form>
 </section>
 {% endif %}
+<section aria-labelledby="asset-incidents-heading">
+  <h2 id="asset-incidents-heading">Incidents</h2>
+  {% if not closed %}<p><a class="button" href="{% url 'inventory-incident-new' %}?asset={{ asset.pk }}">Report a problem</a></p>{% endif %}
+  {% for incident in incidents %}
+  <p><a href="{% url 'inventory-incident' incident.pk %}">{{ incident.kind_label }}, reported <time datetime="{{ incident.reported_at|utc_iso }}">{{ incident.reported_at|station_time }}</time></a>{% if incident.status == "OPEN" %} (open){% endif %}</p>
+  {% empty %}<p>No incidents.</p>{% endfor %}
+</section>
 <section aria-labelledby="asset-home-heading">
   <h2 id="asset-home-heading">Home location</h2>
   <p>The home location decides who may manage the asset and view its cost. Moving it needs property at both locations.</p>

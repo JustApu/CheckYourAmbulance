@@ -55,8 +55,9 @@ class IncidentCase(PropertyCase):
         return str(PropertyCondition.objects.get(organization=self.org, seed_key=seed_key).pk)
 
     def report(self, actor=None, kind="DAMAGE", description="Synthetic crack", **subject):
-        if not subject:
-            subject = {"asset_id": self.asset_id}
+        # The asset is the default subject; other keyword arguments (a condition) go with it.
+        if "asset_id" not in subject and "assignment_id" not in subject:
+            subject = {"asset_id": self.asset_id, **subject}
         return self.invoke(
             incidents.report_incident, actor, kind=kind, description=description, **subject
         ).body["incident_id"]
@@ -654,8 +655,7 @@ class QuantityIncidentTests(QuantityCase):
             user_id=str(self.crew.pk),
         ).body["recipient_id"]
         assignment_id = self.assign_quantity(5, assignee_id=mine)["assignment_id"]
-        before = self.fixed(assignment_id)
-        self.assertEqual(before[3], ("ASSIGNED", "INDEFINITE", 5, 0))
+        self.assertEqual(self.latest(assignment_id), ("ASSIGNED", "INDEFINITE", 5, 0))
         # A malfunction is an asset's (OQ-110); someone else's quantity is not theirs to report.
         with self.assertRaises(CommandRefused) as raised:
             self.report_on(assignment_id, self.crew, kind="MALFUNCTION")
@@ -663,6 +663,8 @@ class QuantityIncidentTests(QuantityCase):
         other = self.assign_quantity(2)["assignment_id"]
         with self.assertRaises(CommandDenied):
             self.report_on(other, self.crew)
+        # Taken after the second assignment, which moves the shelf and the ledger itself.
+        before = self.fixed(assignment_id)
         for kind in ("LOSS", "DAMAGE"):
             with self.subTest(kind=kind):
                 incident_id = self.report_on(assignment_id, self.crew, kind=kind)
