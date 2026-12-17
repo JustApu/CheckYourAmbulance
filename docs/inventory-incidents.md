@@ -89,7 +89,7 @@ An open incident takes photos and PDF documents (SPEC PHO-10), from the incident
 
 **Serving.** A photo is shown inline or downloaded. A PDF is always downloaded, never shown in the browser. Every response sends `nosniff` and a sandboxing content security policy. A file outside the user's audience reads as not found; a removed file answers `410`.
 
-**View-as and offboarding.** Under view-as the page lists only who added each file and when, with no links, and the file route refuses (`403`). While an agency offboards, its Administrators can still download a file whose server copy is kept. A file read only from the archive is refused then, as for deficiency photos, because offboarding refuses outbound calls and file writes (TEN-14). Adding and removing are POSTs, refused in both.
+**View-as and offboarding.** Under view-as the page lists only who added each file and when, with no links, and the file route refuses (`403`). While an agency offboards, its Administrators can still download a file whose server copy is kept. A file read only from the archive is refused then (`503`), with no call to the archive, because offboarding refuses outbound calls and file writes (TEN-14). Adding and removing are POSTs, refused in both.
 
 **Copies.** The archive job copies each file from upload, as for deficiency photos, under an object name ending `.jpg` or `.pdf`. The server copy is kept while the incident is open and for 30 days after it is resolved; then the retention command removes it (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, a `SERVER_COPY_REMOVED` event). `prune_closed_deficiency_photo_copies` runs this as well. After that the file is read from the archive.
 

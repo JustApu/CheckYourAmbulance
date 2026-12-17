@@ -221,8 +221,9 @@ if (
     or ASSET_EVENT_TRIGGER.count(f"'{RESOLVE}'") != 2
 ):
     raise RuntimeError("asset event trigger rewrite did not apply")
-ASSET_EVENT_SQL = ["DROP TRIGGER `cya_property_asset_evt_bi`", ASSET_EVENT_TRIGGER]
-ASSET_EVENT_REVERSE_SQL = ["DROP TRIGGER `cya_property_asset_evt_bi`", _assets.ASSET_EVENT_TRIGGER]
+# 0054 dropped 0043's trigger with the text column; its reverse restores it (PR #697 host gate).
+ASSET_EVENT_SQL = [ASSET_EVENT_TRIGGER]
+ASSET_EVENT_REVERSE_SQL = ["DROP TRIGGER `cya_property_asset_evt_bi`"]
 
 ASSET_ROW_TRIGGER = _rewrite(
     _assets.ASSET_ROW_TRIGGER,
@@ -246,8 +247,8 @@ ASSET_ROW_TRIGGER = _rewrite(
 )
 if "condition`" in ASSET_ROW_TRIGGER or "$.condition" in ASSET_ROW_TRIGGER:
     raise RuntimeError("asset row trigger rewrite did not apply")
-ASSET_ROW_SQL = ["DROP TRIGGER `cya_property_asset_bu`", ASSET_ROW_TRIGGER]
-ASSET_ROW_REVERSE_SQL = ["DROP TRIGGER `cya_property_asset_bu`", _assets.ASSET_ROW_TRIGGER]
+ASSET_ROW_SQL = [ASSET_ROW_TRIGGER]
+ASSET_ROW_REVERSE_SQL = ["DROP TRIGGER `cya_property_asset_bu`"]
 
 
 # Property incidents (PROP-12, OQ-110) -----------------------------------------------------------
