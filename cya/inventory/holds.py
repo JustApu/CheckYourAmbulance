@@ -4,7 +4,10 @@ A hold is placed by a user with *adjust* at its scope. Item and lot holds cover 
 matching stock; a quantity hold is allocated to exact stock groups when it is placed and can cover
 only part of a group. Every placement and transition is append-only history: the stock_hold row is
 immutable and stock_hold_event records PLACED, RELEASED and DISPOSED. Disposing held stock remains
-the #594 disposition path, which already needs *adjust* and writes the DISPOSED events here.
+the #594 disposition path, which already needs *adjust* and writes the DISPOSED events here. A
+guided correction (#596) that takes a disposition back gives the held units it disposed back to
+their hold (RESTORED), and one that takes that back again removes them (UNRESTORED); a quantity
+hold's outstanding amount is its quantity less released, disposed and unrestored, plus restored.
 
 Quantities are base units. Scope is the agency, or one location and its descendants, like the
 grant paths in IAZ-1. ``held_quantities`` is the shared read used by stock, allocation and the
@@ -138,8 +141,8 @@ def hold_states(holds):
             used = sum(
                 event.quantity or 0
                 for event in history
-                if event.event_type in {"RELEASED", "DISPOSED"}
-            )
+                if event.event_type in {"RELEASED", "DISPOSED", "UNRESTORED"}
+            ) - sum(event.quantity or 0 for event in history if event.event_type == "RESTORED")
             outstanding = max(0, (hold.quantity or 0) - used)
             states.append(HoldState(hold, outstanding > 0, outstanding))
             continue
@@ -426,7 +429,9 @@ def snapshot(hold):
     }
 
 
-def _append_event(receipt, current, hold, event_type, *, quantity=None, reason="", extra=None):
+def _append_event(
+    receipt, current, hold, event_type, *, quantity=None, reason="", extra=None, restores=None
+):
     previous = StockHoldEvent.objects.filter(hold=hold).order_by("-sequence").first()
     values = snapshot(hold)
     if extra:
@@ -444,6 +449,7 @@ def _append_event(receipt, current, hold, event_type, *, quantity=None, reason="
         reason=reason,
         snapshot=values,
         recorded_at=receipt.recorded_at,
+        restores_event=restores,
     )
 
 
@@ -687,3 +693,142 @@ def consume_disposed(receipt, current, ledger_lines, disposition_id):
         )
         removals[str(state.hold.balance_id)] = remaining - amount
     return consumed
+
+
+# Corrections (#596) -----------------------------------------------------------------------------
+
+
+def _released(hold_ids):
+    return {
+        str(pk)
+        for pk in StockHoldEvent.objects.filter(
+            hold_id__in=list(hold_ids), event_type="RELEASED"
+        ).values_list("hold_id", flat=True)
+    }
+
+
+def _net(events, restored):
+    """What of each event is still in force: a DISPOSED event's restored less unrestored units,
+    or a RESTORED event's unrestored units (``restored`` False)."""
+    found = {str(event.pk): 0 for event in events}
+    if not found:
+        return found
+    if restored:
+        rows = StockHoldEvent.objects.filter(
+            restores_event_id__in=list(found), event_type="RESTORED"
+        )
+        restorations = list(rows)
+        for row in restorations:
+            found[str(row.restores_event_id)] += row.quantity
+        if restorations:
+            undone = StockHoldEvent.objects.filter(
+                restores_event_id__in=[row.pk for row in restorations], event_type="UNRESTORED"
+            ).values_list("restores_event_id", "quantity")
+            parent = {str(row.pk): str(row.restores_event_id) for row in restorations}
+            for restored_id, quantity in undone:
+                found[parent[str(restored_id)]] -= quantity
+        return found
+    for restored_id, quantity in StockHoldEvent.objects.filter(
+        restores_event_id__in=list(found), event_type="UNRESTORED"
+    ).values_list("restores_event_id", "quantity"):
+        found[str(restored_id)] += quantity
+    return found
+
+
+def plan_restorations(balance_id, disposition_command_id, quantity):
+    """The holds a correction gives back ``quantity`` units of a disposition's stock group to.
+
+    Held units come back first, in the reverse of the order the disposition took them (MOV-12):
+    each DISPOSED event of that disposition in the group gives back what it disposed and has not
+    had back yet. A hold released since gets nothing back; its stock returns unheld. Returns
+    ``(restorations, not_restored)``: (DISPOSED event, quantity) pairs and the released holds' ids.
+    """
+    events = list(
+        StockHoldEvent.objects.filter(
+            command_id=disposition_command_id,
+            event_type="DISPOSED",
+            hold__balance_id=balance_id,
+        )
+        .select_related("hold")
+        .order_by("-hold__recorded_at", "-hold_id")
+    )
+    released = _released(event.hold_id for event in events)
+    restored = _net(events, restored=True)
+    plan, not_restored = [], []
+    for event in events:
+        if quantity <= 0:
+            break
+        if str(event.hold_id) in released:
+            not_restored.append(str(event.hold_id))
+            continue
+        amount = min(quantity, event.quantity - restored[str(event.pk)])
+        if amount > 0:
+            plan.append((event, amount))
+            quantity -= amount
+    return plan, sorted(set(not_restored))
+
+
+def plan_unrestorations(balance_id, correction_command_id, quantity):
+    """What a correction takes back of the holds an earlier correction restored in one group.
+
+    Restored held units come off first, newest first: each RESTORED event of that correction in
+    the group gives up what it restored and has not given up yet, at most the hold's outstanding
+    amount. A hold released since needs nothing: its release already covered the restored units.
+    Returns ``(unrestorations, not_unrestored)``: (RESTORED event, quantity) pairs and the released
+    holds' ids.
+    """
+    events = list(
+        StockHoldEvent.objects.filter(
+            command_id=correction_command_id,
+            event_type="RESTORED",
+            hold__balance_id=balance_id,
+        )
+        .select_related("hold")
+        .order_by("-hold__recorded_at", "-hold_id")
+    )
+    released = _released(event.hold_id for event in events)
+    undone = _net(events, restored=False)
+    states = {str(state.hold.pk): state for state in hold_states(event.hold for event in events)}
+    plan, not_unrestored = [], []
+    for event in events:
+        if quantity <= 0:
+            break
+        if str(event.hold_id) in released:
+            not_unrestored.append(str(event.hold_id))
+            continue
+        outstanding = states[str(event.hold_id)].outstanding or 0
+        amount = min(quantity, event.quantity - undone[str(event.pk)], outstanding)
+        if amount > 0:
+            plan.append((event, amount))
+            quantity -= amount
+    return plan, sorted(set(not_unrestored))
+
+
+def write_restorations(receipt, current, correction_id, restorations, unrestorations):
+    """Write a running correction's RESTORED and UNRESTORED events, after its CORRECTION
+    transaction; returns them for its audit snapshot."""
+    written = []
+    for event_type, rows in (("RESTORED", restorations), ("UNRESTORED", unrestorations)):
+        for source, amount in rows:
+            hold = StockHold.objects.get(pk=source.hold_id)
+            _append_event(
+                receipt,
+                current,
+                hold,
+                event_type,
+                quantity=amount,
+                reason="Restored by correction"
+                if event_type == "RESTORED"
+                else "Restoration taken back by correction",
+                extra={"correction_id": str(correction_id), "quantity": amount},
+                restores=source,
+            )
+            written.append(
+                {
+                    "event_type": event_type,
+                    "hold_id": str(hold.pk),
+                    "balance_id": str(hold.balance_id),
+                    "quantity": amount,
+                }
+            )
+    return written

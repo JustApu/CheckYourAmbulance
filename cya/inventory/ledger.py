@@ -209,7 +209,8 @@ def _line(value, transaction_type):
 
 
 def _request(transaction_type, lines, effective_at, destination, destination_text, reason):
-    if transaction_type not in LEDGER_TRANSACTION_TYPES:
+    # A CORRECTION takes back named lines; only cya.inventory.corrections writes one (#596).
+    if transaction_type not in LEDGER_TRANSACTION_TYPES or transaction_type == "CORRECTION":
         raise CommandRefused("INVALID_TRANSACTION_TYPE")
     if not isinstance(lines, list | tuple) or not 1 <= len(lines) <= MAX_LINES:
         raise CommandRefused("INVALID_LINES")
@@ -601,6 +602,7 @@ def prepare_posting(
     hold_disposals=None,
     transit=None,
     property_assignment_id=None,
+    corrects_id=None,
 ):
     """Validate one posting and check its permissions for ``actor``; return its apply.
 
@@ -618,6 +620,9 @@ def prepare_posting(
     the ledger lines written, which leave out lines that removed nothing, and the quantity each
     requested line removed, in request order. When no line removes anything, no transaction is
     written and ``lines`` is empty.
+
+    ``corrects_id`` is for a guided correction's replacement only (LCR-1, #596): the transaction
+    it replaces, of the same type, posted by ``INVENTORY_CORRECT`` (cya.inventory.corrections).
 
     ``hold_disposals`` is an optional list; for a DISPOSITION the hold quantities consumed are
     appended to it for the caller's audit snapshot (MOV-12).
@@ -758,6 +763,7 @@ def prepare_posting(
             destination_text=text,
             reason=why,
             line_count=len(movements),
+            corrects_id=corrects_id,
         )
         # CST-2: the incoming lines' cost layers, once the transaction has sealed them.
         costs.record_layers(

@@ -177,6 +177,26 @@ def _take(queue, quantity, pad=True):
     return taken
 
 
+def _take_back(queue, quantity, layers):
+    """Take ``quantity`` from ``queue``, the entries of ``layers`` (newest first) before the rest
+    (FIFO): a correction takes back the stock its reversed line brought in (#596)."""
+    taken = []
+    if layers:
+        for entry in reversed(queue):
+            if quantity <= 0:
+                break
+            if entry.layer is None or entry.layer.pk not in layers:
+                continue
+            used = min(entry.quantity, quantity)
+            taken.append(Held(entry.layer, used, entry.received_at, entry.transferred))
+            entry.quantity -= used
+            quantity -= used
+        kept = [entry for entry in queue if entry.quantity > 0]
+        queue.clear()
+        queue.extend(kept)
+    return taken + _take(queue, quantity)
+
+
 def identity(line):
     """A ledger line's stock identity, without its location: item, variant, lot and expiry."""
     return (
@@ -289,6 +309,10 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines])
     }
     queues = {}
+    # Per line (#596): the layers each incoming line brought in, and what each outgoing line took
+    # and has not been brought back by a correction yet.
+    brought = {}
+    took = {}
     # Returnable assignments of this identity (CST-2): their pools, and their steps not yet run.
     pools = {}
     pending = {}
@@ -338,9 +362,22 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         moving = {}
         for line in batch:
             if line.base_quantity < 0:
-                taken = _take(queues.setdefault(line.balance_id, deque()), -line.base_quantity)
+                queue = queues.setdefault(line.balance_id, deque())
                 kind = line.ledger_transaction.transaction_type
-                if kind == "TRANSFER":
+                if kind == "CORRECTION":
+                    # A reversal of an incoming line takes back that line's own stock first.
+                    taken = _take_back(
+                        queue, -line.base_quantity, brought.get(str(line.reverses_line_id))
+                    )
+                else:
+                    taken = _take(queue, -line.base_quantity)
+                took[str(line.pk)] = deque(
+                    Held(held.layer, held.quantity, held.received_at, held.transferred)
+                    for held in taken
+                )
+                if kind == "TRANSFER" or (
+                    kind == "CORRECTION" and line.counterpart_location_id is not None
+                ):
                     # A queue per pair of locations, so nothing taken is ever overwritten (the
                     # ledger also refuses two lines of one stock group in a posting).
                     moving.setdefault(
@@ -353,8 +390,29 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
                 continue
             queue = queues.setdefault(line.balance_id, deque())
             kind = line.ledger_transaction.transaction_type
-            if kind == "TRANSFER" or (kind == RETURN_IN and line.property_assignment_id):
-                if kind == "TRANSFER":
+            paired = kind == "TRANSFER" or (
+                kind == "CORRECTION" and line.counterpart_location_id is not None
+            )
+            if kind == "CORRECTION" and not paired:
+                # A reversal of an outgoing line brings back what that line took, newest first.
+                source = took.get(str(line.reverses_line_id), deque())
+                taken = []
+                remaining = line.base_quantity
+                while remaining > 0 and source:
+                    last = source[-1]
+                    used = min(last.quantity, remaining)
+                    taken.append(Held(last.layer, used, last.received_at, True))
+                    last.quantity -= used
+                    remaining -= used
+                    if last.quantity == 0:
+                        source.pop()
+                for held in reversed(taken):
+                    queue.append(held)
+                if remaining > 0:
+                    queue.append(Held(None, remaining, line.effective_at, True))
+                brought[str(line.pk)] = {held.layer.pk for held in taken if held.layer}
+            elif paired or (kind == RETURN_IN and line.property_assignment_id):
+                if paired:
                     source = moving.get((line.counterpart_location_id, line.location_id), deque())
                     taken = _take(source, line.base_quantity, pad=False)
                 else:
@@ -365,8 +423,11 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
                 missing = line.base_quantity - sum(held.quantity for held in taken)
                 if missing > 0:
                     queue.append(Held(None, missing, line.effective_at, True))
+                brought[str(line.pk)] = {held.layer.pk for held in taken if held.layer}
             else:
-                queue.append(Held(layers.get(line.pk), line.base_quantity, line.effective_at))
+                layer = layers.get(line.pk)
+                queue.append(Held(layer, line.base_quantity, line.effective_at))
+                brought[str(line.pk)] = {layer.pk} if layer else set()
     # The conversions after an assignment's last line of this identity.
     for assignment_id in list(pending):
         run(assignment_id, identity(lines[0]), None)

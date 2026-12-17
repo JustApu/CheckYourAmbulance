@@ -39,7 +39,7 @@ class InventoryIsolationFixtures:
 
     def inventory_objects_of_a(self):
         """Ids by route parameter name, created in this order."""
-        return {
+        found = {
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
             "asset_id": self.agency_a_asset(),
@@ -53,6 +53,13 @@ class InventoryIsolationFixtures:
             "disposition_id": self.agency_a_disposition(),
             "hold_id": self.agency_a_hold(),
         }
+        # #596: the posted return's RETURN transaction, for the transaction page route.
+        from cya.inventory.models import InventoryReturn
+
+        found["transaction_id"] = str(
+            InventoryReturn.objects.get(pk=found["return_id"]).posted_transaction_id
+        )
+        return found
 
     def inventory_route_objects_of_a(self):
         """Ids for routes whose parameter name means another kind of object elsewhere.
@@ -528,4 +535,6 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
         "hold_id": str(hold.pk),
+        # #596: the posted return's RETURN transaction, for the transaction page.
+        "transaction_id": str(returned.posted_transaction_id),
     }
