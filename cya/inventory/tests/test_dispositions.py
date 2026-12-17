@@ -147,7 +147,9 @@ class DispositionCommandTests(DispositionCase):
             AuditEvent.objects.filter(target_type="INVENTORY_DISPOSITION", target_id=draft).exists()
         )
 
-        body = self.submit(draft)
+        context = self.context(self.admin)
+        with test_agency_modules({INVENTORY}):
+            body = dispositions.post_disposition(disposition_id=draft, revision=1, **context).body
         row.refresh_from_db()
         self.assertEqual((row.status, row.revision), ("POSTED", 2))
         self.assertEqual(str(row.posted_transaction_id), body["transaction_id"])
@@ -170,9 +172,8 @@ class DispositionCommandTests(DispositionCase):
             ["CREATED", "POSTED"],
         )
 
-        context = self.context(self.admin)
         with test_agency_modules({INVENTORY}):
-            again = dispositions.post_disposition(disposition_id=draft, revision=2, **context)
+            again = dispositions.post_disposition(disposition_id=draft, revision=1, **context)
         self.assertEqual(again.body, body)
         self.assertEqual(self.balance(self.shelf), 6)
         self.assertEqual(
