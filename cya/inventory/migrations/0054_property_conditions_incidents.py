@@ -7,12 +7,24 @@ event, and each asset's history keeps the text in its event snapshots. Assets st
 condition recorded.
 """
 
+import importlib
 import uuid
 
 import django.db.models.deletion
 from django.db import migrations, models
 
 import cya.accounts.fields
+
+_assets = importlib.import_module("cya.inventory.migrations.0043_property_assignment_rules")
+
+# 0043's asset triggers name the text column this migration replaces, so they are dropped before
+# it goes and 0055 writes their successors. Reversing restores them after the text column is back:
+# 0055's reverse only drops its own, which MariaDB could not otherwise replace on this shape.
+OLD_ASSET_TRIGGERS_DROP = [
+    "DROP TRIGGER `cya_property_asset_evt_bi`",
+    "DROP TRIGGER `cya_property_asset_bu`",
+]
+OLD_ASSET_TRIGGERS_RESTORE = [_assets.ASSET_EVENT_TRIGGER, _assets.ASSET_ROW_TRIGGER]
 
 # (seed_key, name, name_key, sort_order), as issue #617 seeds them (PROP-12, OQ-110).
 SEEDS = (
@@ -210,6 +222,7 @@ class Migration(migrations.Migration):
                 to="cya_inventory.propertycondition",
             ),
         ),
+        migrations.RunSQL(sql=OLD_ASSET_TRIGGERS_DROP, reverse_sql=OLD_ASSET_TRIGGERS_RESTORE),
         migrations.RemoveField(model_name="propertyasset", name="condition"),
         migrations.AddField(
             model_name="propertyasset",
