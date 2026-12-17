@@ -14,6 +14,7 @@ from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import home_views as inventory_home_views
+from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
@@ -213,6 +214,21 @@ urlpatterns = [
         "incidents/<str:incident_id>/",
         inventory_incident_views.incident_detail,
         name="inventory-incident",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/",
+        inventory_incident_file_views.incident_file_add,
+        name="inventory-incident-files",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/<str:file_id>/",
+        inventory_incident_file_views.incident_file,
+        name="inventory-incident-file",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/<str:file_id>/remove/",
+        inventory_incident_file_views.incident_file_remove,
+        name="inventory-incident-file-remove",
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),

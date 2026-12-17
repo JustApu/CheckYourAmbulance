@@ -1027,7 +1027,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
 
                 with mock.patch(
                     "cya.deficiencies.photo_lifecycle.archive_file",
-                    side_effect=lambda _org, file_id, _content, _digest: (
+                    side_effect=lambda _org, file_id, _content, _digest, kind="JPEG": (
                         f"photos:bucket/prefix/{file_id}.jpg"
                     ),
                 ):

@@ -1288,6 +1288,9 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   event are tied to an audited worker receipt while the deficiency lock is held, so a concurrent
   reopen cannot race the removal. Missing archive confirmation or a failed unlink leaves the
   event absent and retries on the next run. The service can write only the private photo store.
+  The same pass also removes the server copies of files on property incidents resolved 30 days
+  ago or more, once archived (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, PHO-10, issue #617),
+  up to `--limit` more per agency per pass.
 - **Photo server-copy restoration** (FS-4, issue #343): run
   `manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies
   --organization-id {agency} --limit 100` every 5 minutes (`cya-photo-restore`). For active

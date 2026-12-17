@@ -1,12 +1,13 @@
 # Property conditions and incidents
 
-SPEC 10.13 PROP-12, 10.5 IAZ-2 and IAZ-5, OQ-110; [issue #617](https://github.com/JustApu/CheckYourAmbulance/issues/617) part A.
+SPEC 10.13 PROP-12, 10.5 IAZ-2 and IAZ-5, OQ-110; [issue #617](https://github.com/JustApu/CheckYourAmbulance/issues/617) parts A and B1.
 
 Code:
 - `cya/inventory/conditions.py` and `cya/inventory/condition_views.py`: the agency's condition values;
 - `cya/inventory/incidents.py` and `cya/inventory/incident_views.py`: reporting and resolving incidents;
 - `cya/inventory/property.py` and `cya/inventory/assignment.py`: recording an asset's condition;
-- migrations `0054_property_conditions_incidents` and `0055_property_condition_incident_rules`.
+- migrations `0054_property_conditions_incidents` and `0055_property_condition_incident_rules`;
+- `cya/inventory/incident_files.py`, `cya/inventory/incident_file_views.py` and `cya/inventory/incident_file_lifecycle.py`: an incident's files, with migrations `0056_property_incident_files`, `0057_property_incident_file_rules` and `cya_deficiencies` `0011_stored_file_documents`.
 
 ## Condition values
 
@@ -73,6 +74,28 @@ The database repeats the rules that do not depend on grants:
 
 Refusal codes: `INVALID_SUBJECT`, `INVALID_KIND`, `INVALID_DESCRIPTION`, `DESCRIPTION_REQUIRED`, `INVALID_CONDITION`, `ASSET_NOT_FOUND`, `ASSIGNMENT_NOT_FOUND`, `ASSIGNMENT_RETURNED`, `ASSET_CLOSED`, `INCIDENT_NOT_FOUND`, `INCIDENT_RESOLVED`, `INVALID_OUTCOME`, `INVALID_REASON`, `REASON_REQUIRED`, `INVALID_RECOVERED_STATUS`, `RECOVERY_NEEDS_LOSS`, `OUTCOME_NOT_ALLOWED`, `STALE_REVISION`, `NO_CHANGE`.
 
+## Files
+
+An open incident takes photos and PDF documents (SPEC PHO-10), from the incident page.
+
+**Who.** Those who may view the asset's property record: a user with **property** at the subject's home, and the holder of the incident's assignment. A reporter who is neither sees no files. The uploader, or a user with property at the subject's home, removes a file, with a reason.
+
+**What is kept.**
+- A photo (JPEG, PNG or HEIC) is scanned and processed as a deficiency photo is (PHO-3, PHO-4): metadata stripped, re-encoded as JPEG, at most 2048 pixels on its longest edge.
+- A document is a PDF, recognized by its `%PDF-` signature, not its name or declared type. It is scanned the same way, failing closed, and kept unaltered.
+- Each file is at most 20 MB. An incident holds at most ten files that are not removed; removing one frees a place.
+- A removed file keeps its record, its stored file and its archive copy. The page lists who removed it, when and why.
+
+**Serving.** A photo is shown inline or downloaded. A PDF is always downloaded, never shown in the browser. Every response sends `nosniff` and a sandboxing content security policy. A file outside the user's audience reads as not found; a removed file answers `410`.
+
+**View-as and offboarding.** Under view-as the page lists only who added each file and when, with no links, and the file route refuses (`403`). While an agency offboards, its Administrators can still download files. Adding and removing are POSTs, refused in both.
+
+**Copies.** The archive job copies each file from upload, as for deficiency photos, under an object name ending `.jpg` or `.pdf`. The server copy is kept while the incident is open and for 30 days after it is resolved; then the retention command removes it (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, a `SERVER_COPY_REMOVED` event). `prune_closed_deficiency_photo_copies` runs this as well. After that the file is read from the archive.
+
+Adding and removing are audited commands (`PROPERTY_INCIDENT_FILE_ADD`, `PROPERTY_INCIDENT_FILE_REMOVE`; audit target `PROPERTY_INCIDENT_FILE`). The database admits a file only from its add command, to an open incident with fewer than ten files, as the stored file that command wrote, next in sequence; a removal only from its remove command, once. Both tables are append-only.
+
+Refusal codes: `INVALID_FILE`, `INCIDENT_NOT_FOUND`, `INCIDENT_RESOLVED`, `FILE_LIMIT_REACHED`, `FILE_NOT_FOUND`, `FILE_REMOVED`, `REASON_REQUIRED`, `REASON_TOO_LONG`.
+
 ## Not here yet
 
-- Attaching photos and documents to an incident: issue #617 part B.
+- Purging an incident file and restoring its server copy: issue #617 part B2.

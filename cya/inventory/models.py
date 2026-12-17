@@ -2427,6 +2427,99 @@ class PropertyIncidentEvent(models.Model):
         return f"PropertyIncidentEvent {self.event_type} ({self.pk})"
 
 
+# Files on a property incident (SPEC PHO-10, issue #617): photos re-encoded as JPEGs and PDF
+# documents kept unaltered, each in its own stored_file row (§17.10 FS-2). A file is removed with
+# a reason; it is never changed or deleted here.
+PROPERTY_INCIDENT_MAX_FILES = 10
+PROPERTY_INCIDENT_FILE_EVENT_TYPES = ("REMOVE",)
+
+
+class PropertyIncidentFile(models.Model):
+    """One file attached to an incident, one-to-one with its stored file (PHO-10)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    incident = models.ForeignKey(PropertyIncident, on_delete=models.PROTECT, related_name="files")
+    stored_file = models.OneToOneField(
+        "cya_deficiencies.StoredFile", on_delete=models.PROTECT, related_name="+"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    operation_id = IdentityIDField()
+    sequence = models.PositiveBigIntegerField()
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_incident_file"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_incident_file_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "operation_id"], name="property_incident_file_operation"
+            ),
+            models.UniqueConstraint(
+                fields=["incident", "sequence"], name="property_incident_file_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="property_incident_file_seq"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyIncidentFile {self.sequence} ({self.pk})"
+
+
+class PropertyIncidentFileEvent(models.Model):
+    """The append-only removal of one incident file, with its reason (PHO-10, PHO-7)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    file = models.ForeignKey(PropertyIncidentFile, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    operation_id = IdentityIDField()
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=10)
+    reason = models.TextField()
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_incident_file_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_incident_fevt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "operation_id"], name="property_incident_fevt_operation"
+            ),
+            models.UniqueConstraint(
+                fields=["file", "sequence"], name="property_incident_fevt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence=1), name="property_incident_fevt_seq"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=PROPERTY_INCIDENT_FILE_EVENT_TYPES),
+                name="property_incident_fevt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="property_incident_fevt_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyIncidentFileEvent {self.event_type} ({self.pk})"
+
+
 # Agency-defined withdrawal destinations (SPEC 10.8 MOV-4, issue #590). They are inventory
 # settings (IAZ-2): managed with inventory settings at the agency root, deactivated and never
 # deleted; a withdrawal keeps the destination it named.
