@@ -29,8 +29,6 @@ It is recorded by a `CONDITION_CHANGED` event, from:
 
 A returnable quantity has no condition. A retired or written-off asset keeps its last condition.
 
-A create or update form opened before this change still posts the old free-text `condition`. The commands keep it in the request, so a retry of that form replays its first result. A new write refuses it with `CONDITION_FIELD_RETIRED` unless it is empty, so the text is never silently dropped.
-
 ## Incidents
 
 An incident reports that an asset, or stock on an open returnable-quantity assignment, was **lost**, **damaged** or, for an asset, **not working**. It names one subject: an asset, or an open assignment. The report can add the condition the reporter saw (assets only).

@@ -7,7 +7,7 @@ from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
-from django.http import Http404, QueryDict
+from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization, User
@@ -17,7 +17,7 @@ from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import assignment as assignments
-from cya.inventory import conditions, incidents, property_views, recipients
+from cya.inventory import conditions, incidents, recipients
 from cya.inventory import property as assets
 from cya.inventory.condition_views import condition_list
 from cya.inventory.grants import set_inventory_grant
@@ -227,72 +227,6 @@ class AssetConditionTests(IncidentCase):
             moved.request_digest,
             digest({"asset_id": self.asset_id, "revision": 1, "location_id": self.other_station}),
         )
-
-    def legacy(self, command, operation_id, **kwargs):
-        context = {**self.context(), "operation_id": operation_id}
-        with test_agency_modules({INVENTORY}):
-            return command(**kwargs, **context)
-
-    def test_a_retried_form_from_before_prop_12_replays_and_a_new_one_keeps_no_text(self):
-        # The old form posted a free-text condition with every create and update (Codex, PR #697).
-        create = {"item_id": self.item_id, "home_location_id": self.station}
-        accepting = mock.patch.object(
-            assets,
-            "_values",
-            side_effect=lambda values, real=assets._values: real(
-                {k: v for k, v in values.items() if k != "condition"}
-            ),
-        )
-        for command, kwargs, key in (
-            (assets.create_asset, create, "asset_tag"),
-            (assets.update_asset, {"asset_id": self.asset_id}, "make"),
-        ):
-            with self.subTest(command=command.__name__):
-                if "asset_id" in kwargs:
-                    kwargs = {**kwargs, "revision": self.row(self.asset_id).revision}
-                values = {**ASSET, key: f"Legacy {command.__name__}", "condition": "Scuffed"}
-                operation_id = str(uuid4())
-                # The first attempt is recorded as the command took it before PROP-12.
-                with accepting:
-                    first = self.legacy(command, operation_id, values=values, **kwargs)
-                retried = self.legacy(command, operation_id, values=values, **kwargs)
-                self.assertFalse(retried.operation_reused)
-                self.assertEqual(retried.body, first.body)
-                receipt = CommandReceipt.objects.get(operation_id=operation_id)
-                self.assertEqual(
-                    receipt.request_digest,
-                    digest(
-                        {
-                            **kwargs,
-                            "values": values,
-                            **(
-                                {"variant_id": None, "location_id": None, "acquisition_cost": None}
-                                if "item_id" in kwargs
-                                else {}
-                            ),
-                        }
-                    ),
-                )
-                # A new write never drops the text; an empty field is the form left blank.
-                kwargs = (
-                    {**kwargs, "revision": self.row(self.asset_id).revision}
-                    if "asset_id" in kwargs
-                    else kwargs
-                )
-                with self.assertRaises(CommandRefused) as raised:
-                    self.legacy(command, str(uuid4()), values={**values, key: "New"}, **kwargs)
-                self.assertEqual(raised.exception.reason_code, "CONDITION_FIELD_RETIRED")
-                blank = {**values, key: "Blank", "condition": ""}
-                self.legacy(command, str(uuid4()), values=blank, **kwargs)
-        self.assertIsNone(self.row(self.asset_id).condition_id)
-
-    def test_the_form_sends_the_old_condition_field_only_when_posted(self):
-        old = QueryDict(mutable=True)
-        old.update({**ASSET, "condition": "Scuffed"})
-        self.assertEqual(property_views._values(old)["condition"], "Scuffed")
-        new = QueryDict(mutable=True)
-        new.update(ASSET)
-        self.assertNotIn("condition", property_views._values(new))
 
     def test_the_database_binds_the_condition_to_its_event(self):
         with self.assertRaises(DatabaseError):
