@@ -41,6 +41,9 @@
     <input id="return-quantity" name="quantity" type="number" min="1" max="{{ assignment.outstanding|add:assignment.issued }}" step="1"></p>
     <p><label for="return-location">Return to</label>
     <select id="return-location" name="return_location_id">{% for location in return_places %}<option value="{{ location.pk }}"{% if location.pk == assignment.home_location_id %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    {% else %}
+    <p><label for="return-condition">Condition on return (optional)</label>
+    <select id="return-condition" name="condition_id"><option value="">Not recorded</option>{% for condition in conditions %}<option value="{{ condition.pk }}">{{ condition.name }}</option>{% endfor %}</select></p>
     {% endif %}
     <button type="submit" class="button">Record the return</button>
   </form>

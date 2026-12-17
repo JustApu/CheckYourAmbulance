@@ -31,7 +31,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import assignment as assignments
-from cya.inventory import costs
+from cya.inventory import conditions, costs
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
 from cya.inventory.models import (
@@ -122,6 +122,7 @@ REFUSALS = {
     # Returnable quantities (#613 part B).
     "INVALID_REVISION": INVALID,
     "INVALID_SUBJECT": INVALID,
+    "INVALID_CONDITION": "Choose one of the active condition values.",
     "INVALID_QUANTITY": "Enter a whole number of 1 or more.",
     "CATALOG_ITEM_NOT_FOUND": "That catalog item was not found.",
     "CATALOG_VARIANT_NOT_FOUND": "That variant was not found.",
@@ -252,6 +253,10 @@ def assignment_command(post, context, assignment_id):
         location = (post.get("return_location_id") or "").strip()
         if location:
             extra["location_id"] = str(uuid.UUID(location))
+        # An asset's condition on return (PROP-12, #617), or none.
+        condition = (post.get("condition_id") or "").strip()
+        if condition:
+            extra["condition_id"] = str(uuid.UUID(condition))
         return lambda: assignments.return_assignment(**extra, **common)
     if action in {"convert", "override"}:
         kind = post.get("kind", "")
@@ -337,6 +342,9 @@ def assignment_detail(request, assignment_id):
         with_value(row, access, {})
         # Where a quantity may come back: active locations that grant the viewer property.
         return_places = _homes(access, _locations(user.organization_id)) if row.is_quantity else []
+        condition_choices = (
+            [] if row.is_quantity else list(conditions.active_conditions(user.organization_id))
+        )
         recipient_page = row.recipient_id is not None
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property assignment unavailable (%s)", type(failure).__name__)
@@ -354,6 +362,7 @@ def assignment_detail(request, assignment_id):
             "subject": subject_text(row),
             "assignment": row,
             "return_places": return_places,
+            "conditions": condition_choices,
             "recipient_page": recipient_page,
             "assignee": describe(row, names),
             "assignee_label": ASSIGNEE_LABELS.get(row.assignee_kind, row.assignee_kind),

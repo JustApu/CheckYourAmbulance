@@ -10,5 +10,3 @@
 <input id="{{ prefix }}-barcode" name="barcode" maxlength="128" value="{{ values.barcode|default:'' }}"></p>
 <p><label for="{{ prefix }}-acquired">Acquired on</label>
 <input id="{{ prefix }}-acquired" name="acquired_on" type="date" value="{% if values.acquired_on.isoformat %}{{ values.acquired_on.isoformat }}{% else %}{{ values.acquired_on|default:'' }}{% endif %}"></p>
-<p><label for="{{ prefix }}-condition">Condition</label>
-<input id="{{ prefix }}-condition" name="condition" maxlength="100" value="{{ values.condition|default:'' }}"></p>

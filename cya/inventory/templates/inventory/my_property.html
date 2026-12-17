@@ -9,16 +9,17 @@
   {% elif assignments %}
   <table>
     <caption>Assets and quantities assigned to you and not yet returned</caption>
-    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th></tr></thead>
+    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Problem</th></tr></thead>
     <tbody>
     {% for row in assignments %}
-      <tr>{% if row.is_quantity %}<th scope="row">{{ row.outstanding|add:row.issued }}{% if row.issued and row.outstanding %} ({{ row.issued }} permanently issued){% endif %}</th><td>{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}</td>{% else %}<th scope="row">{{ row.asset.asset_tag }}</th><td>{{ row.asset.item.name }}</td>{% endif %}<td>{{ row.kind_label }}</td><td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td></tr>
+      <tr>{% if row.is_quantity %}<th scope="row">{{ row.outstanding|add:row.issued }}{% if row.issued and row.outstanding %} ({{ row.issued }} permanently issued){% endif %}</th><td>{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}</td>{% else %}<th scope="row">{{ row.asset.asset_tag }}</th><td>{{ row.asset.item.name }}</td>{% endif %}<td>{{ row.kind_label }}</td><td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td><td><a href="{% url 'inventory-incident-new' %}?assignment={{ row.pk }}">Report a problem</a></td></tr>
     {% endfor %}
     </tbody>
   </table>
   {% else %}
   <p>No property is assigned to you.</p>
   {% endif %}
+  <p><a href="{% url 'inventory-incidents' %}">Problems you have reported</a></p>
 </section>
 {% endif %}
 {% endblock %}

@@ -15,6 +15,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization
 from cya.deficiencies.categories import ensure_default_categories
 from cya.deficiencies.severity import ensure_default_severities
+from cya.inventory.conditions import ensure_default_conditions
 from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
 from cya.inventory.receipt_types import ensure_default_receipt_types
 
@@ -52,4 +53,6 @@ class Command(BaseCommand):
             ensure_default_receipt_types(organization.pk)
             # Dispositions need their reasons, including returned to supplier (#594).
             ensure_default_disposition_reasons(organization.pk)
+            # Property condition values: Good, Fair, Damaged and Unserviceable (#617).
+            ensure_default_conditions(organization.pk)
         self.stdout.write(f"Created organization {organization.name!r} ({organization.id}).")

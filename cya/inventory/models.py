@@ -1650,6 +1650,9 @@ PROPERTY_ASSET_EVENT_TYPES = (
     "DETACHED",
     "STATUS_CHANGED",
     "COST_CORRECTED",
+    # PROP-12 (#617): the asset's condition value, recorded on its own or with a move, an
+    # assignment, a return or an incident's resolution.
+    "CONDITION_CHANGED",
 )
 
 
@@ -1681,7 +1684,10 @@ class PropertyAsset(models.Model):
     # Per asset, in the agency's currency; NULL is unknown, not zero (CST-1).
     acquisition_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
     acquired_on = models.DateField(null=True)
-    condition = models.CharField(max_length=100, default="", blank=True)
+    # PROP-12 (#617): one of the agency's condition values, or none recorded.
+    condition = models.ForeignKey(
+        "PropertyCondition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     status = models.CharField(max_length=20, default="IN_SERVICE")
     home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
     location = models.ForeignKey(
@@ -1770,6 +1776,10 @@ class PropertyAssetEvent(models.Model):
     )
     parent = models.ForeignKey(PropertyAsset, null=True, on_delete=models.PROTECT, related_name="+")
     acquisition_cost = models.DecimalField(max_digits=14, decimal_places=COST_PLACES, null=True)
+    # PROP-12 (#617): the asset's condition value after the change.
+    condition = models.ForeignKey(
+        "PropertyCondition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     snapshot = models.JSONField()
     reason = models.TextField(default="", blank=True)
     recorded_at = models.DateTimeField()
@@ -2149,6 +2159,272 @@ class PropertyAssignmentEvent(models.Model):
 
     def __str__(self):
         return f"PropertyAssignmentEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Condition values (SPEC 10.13 PROP-12, OQ-110, issue #617). They are inventory settings (IAZ-2):
+# four seeded values plus agency-added ones, renamed, deactivated and reactivated, never deleted;
+# an asset and its history keep the value they named.
+MAX_PROPERTY_CONDITION_NAME = 100
+MAX_PROPERTY_CONDITION_SORT_ORDER = 1000000
+PROPERTY_CONDITION_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+PROPERTY_CONDITION_SEED_KEYS = ("GOOD", "FAIR", "DAMAGED", "UNSERVICEABLE")
+
+
+class PropertyCondition(models.Model):
+    """One agency condition value (PROP-12): a seeded value or an agency-added one (IAZ-2)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=MAX_PROPERTY_CONDITION_NAME)
+    name_key = models.CharField(max_length=300, db_collation="utf8mb4_bin")
+    seed_key = models.CharField(  # noqa: DJ001 (null means an agency-added value)
+        max_length=16, null=True, db_collation="utf8mb4_bin"
+    )
+    active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "property_condition"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_condition_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "name_key"], name="property_condition_name"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "seed_key"], name="property_condition_seed"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="property_condition_named"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(seed_key__isnull=True)
+                | models.Q(seed_key__in=PROPERTY_CONDITION_SEED_KEYS),
+                name="property_condition_seed_key",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sort_order__lte=MAX_PROPERTY_CONDITION_SORT_ORDER),
+                name="property_condition_sort_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="property_condition_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyCondition {self.name} ({self.pk})"
+
+
+class PropertyConditionEvent(models.Model):
+    """One immutable change to a condition value, with its record after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    condition = models.ForeignKey(
+        PropertyCondition, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_condition_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_condition_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["condition", "sequence"], name="property_condition_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="property_condition_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="property_condition_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=PROPERTY_CONDITION_EVENT_TYPES),
+                name="property_condition_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyConditionEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Property incidents (SPEC 10.13 PROP-12, OQ-110, issue #617). A loss, damage or malfunction
+# report about an asset, or a loss or damage report about a returnable quantity assignment; open
+# until resolved with exactly one outcome. Reporting changes nothing else; a resolution changes
+# the asset's status only through its outcome, and never returns or ends an assignment.
+PROPERTY_INCIDENT_KINDS = ("LOSS", "DAMAGE", "MALFUNCTION")
+PROPERTY_INCIDENT_QUANTITY_KINDS = ("LOSS", "DAMAGE")
+PROPERTY_INCIDENT_STATUSES = ("OPEN", "RESOLVED")
+PROPERTY_INCIDENT_OUTCOMES = (
+    "AVAILABLE",
+    "UNAVAILABLE",
+    "RECOVERED",
+    "RETIRED",
+    "WRITTEN_OFF",
+    "RECORDED",
+)
+# The outcomes that need a reason (PROP-12, OQ-110).
+PROPERTY_INCIDENT_REASON_OUTCOMES = ("RETIRED", "WRITTEN_OFF", "RECORDED")
+PROPERTY_INCIDENT_EVENT_TYPES = ("REPORTED", "RESOLVED")
+MAX_INCIDENT_DESCRIPTION = 2000
+MAX_INCIDENT_REASON = 2000
+
+
+class PropertyIncident(models.Model):
+    """One property incident (PROP-12): its subject, what was reported and how it ended.
+
+    The subject is an asset (``asset``; ``assignment`` names the recipient's assignment when they
+    reported it), or a returnable quantity assignment (``assignment``, no asset). The report's
+    fields never change; resolving sets ``status``, ``outcome``, ``recovered_status`` (the status
+    a recovered asset returns to), ``resolution_reason``, ``resolved_by`` and ``resolved_at``
+    once, each written as the incident's RESOLVED event first.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    asset = models.ForeignKey(
+        PropertyAsset, null=True, on_delete=models.PROTECT, related_name="incidents"
+    )
+    assignment = models.ForeignKey(
+        PropertyAssignment, null=True, on_delete=models.PROTECT, related_name="incidents"
+    )
+    kind = models.CharField(max_length=11)
+    description = models.TextField()
+    reported_condition = models.ForeignKey(
+        PropertyCondition, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    reported_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    reported_at = models.DateTimeField()
+    status = models.CharField(max_length=8, default="OPEN")
+    outcome = models.CharField(max_length=11, null=True)  # noqa: DJ001 (NULL while open)
+    recovered_status = models.CharField(max_length=14, null=True)  # noqa: DJ001
+    resolution_reason = models.TextField(default="", blank=True)
+    resolved_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    resolved_at = models.DateTimeField(null=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "property_incident"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="property_incident_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(asset__isnull=False) | models.Q(assignment__isnull=False),
+                name="property_incident_subject",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=PROPERTY_INCIDENT_KINDS)
+                & (
+                    models.Q(asset__isnull=False)
+                    | models.Q(kind__in=PROPERTY_INCIDENT_QUANTITY_KINDS)
+                ),
+                name="property_incident_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(description__regex=r"\S"),
+                name="property_incident_description",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="OPEN",
+                        outcome__isnull=True,
+                        recovered_status__isnull=True,
+                        resolution_reason="",
+                        resolved_by__isnull=True,
+                        resolved_at__isnull=True,
+                    )
+                    | models.Q(
+                        status="RESOLVED",
+                        outcome__in=PROPERTY_INCIDENT_OUTCOMES,
+                        resolved_by__isnull=False,
+                        resolved_at__isnull=False,
+                    )
+                ),
+                name="property_incident_resolution",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        outcome="RECOVERED", recovered_status__in=PROPERTY_OUTSTANDING_STATUSES
+                    )
+                    | (~models.Q(outcome="RECOVERED") & models.Q(recovered_status__isnull=True))
+                    | models.Q(outcome__isnull=True)
+                ),
+                name="property_incident_recovered",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(outcome__isnull=True)
+                | ~models.Q(outcome__in=PROPERTY_INCIDENT_REASON_OUTCOMES)
+                | models.Q(resolution_reason__regex=r"\S"),
+                name="property_incident_reason",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(outcome__isnull=True)
+                | ~models.Q(outcome="RECOVERED")
+                | models.Q(kind="LOSS"),
+                name="property_incident_recovery_loss",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__in=(1, 2)), name="property_incident_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyIncident {self.kind} {self.status} ({self.pk})"
+
+
+class PropertyIncidentEvent(models.Model):
+    """One immutable step of an incident: its report or its resolution, with the record after."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    incident = models.ForeignKey(PropertyIncident, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=8)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_incident_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_incident_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["incident", "sequence"], name="property_incident_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="property_incident_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__in=(1, 2)), name="property_incident_evt_seq"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type="REPORTED", sequence=1)
+                | models.Q(event_type="RESOLVED", sequence=2),
+                name="property_incident_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyIncidentEvent {self.event_type} ({self.pk})"
 
 
 # Agency-defined withdrawal destinations (SPEC 10.8 MOV-4, issue #590). They are inventory
