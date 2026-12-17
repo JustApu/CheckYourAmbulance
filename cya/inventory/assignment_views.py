@@ -1,14 +1,19 @@
-"""Property assignment pages (SPEC 10.13 PROP-5, PROP-6, IAZ-2, IAZ-5; issue #613 part A).
+"""Property assignment pages (SPEC 10.13 PROP-5, PROP-6, IAZ-2, IAZ-5, CST-3; issue #613).
 
 - ``/inventory/assignments/<id>/``: one assignment, its current terms and its history, with forms
   to return it, convert it and override its policy's terms. It needs ``property`` at the asset's
-  home location; another assignment reads as not found (IAZ-5).
+  home location, or at a returnable quantity's source location; another assignment reads as not
+  found (IAZ-5). A quantity's outstanding and issued values show only with ``financial view`` at
+  its source location (CST-3).
 - ``/inventory/my-property/``: the open assignments to the recipient records linked to the
-  signed-in user. It needs no grant and shows nobody else's.
+  signed-in user, assets and quantities. It needs no grant and shows nobody else's.
+- ``/inventory/recipients/<id>/property/``: what one recipient has, the open assignments to them
+  whose asset's home or quantity's source grants the viewer ``property`` (IAZ-5). A viewer with
+  ``property`` nowhere gets "not found", so the page does not confirm the recipient exists.
 - ``/inventory/return-policies/``: the default return policy of each category and item, with a
   form to set or remove one. It needs ``catalog`` at the agency root.
 
-Assigning is on the asset's own page (``property_views``). Writes go through
+Assigning is on the asset's own page, and a quantity on the property page (``property_views``). Writes go through
 cya.inventory.assignment, which checks every grant again under its own lock.
 """
 
@@ -26,6 +31,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import assignment as assignments
+from cya.inventory import costs
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
 from cya.inventory.models import (
@@ -35,7 +41,7 @@ from cya.inventory.models import (
     PropertyAssignmentEvent,
     Recipient,
 )
-from cya.inventory.property_views import STATUS_LABELS, _forbidden, _require
+from cya.inventory.property_views import STATUS_LABELS, _forbidden, _homes, _locations, _require
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -113,6 +119,31 @@ REFUSALS = {
     "ITEM_NOT_ASSIGNABLE": "Only a returnable or individually tracked inventory item has a policy.",
     "INVALID_RETURN_POLICY": "Choose a number of days, indefinite, never returned or no default.",
     "INVALID_RETURN_DAYS": f"Enter a whole number of days from 1 to {MAX_RETURN_POLICY_DAYS:,}.",
+    # Returnable quantities (#613 part B).
+    "INVALID_REVISION": INVALID,
+    "INVALID_SUBJECT": INVALID,
+    "INVALID_QUANTITY": "Enter a whole number of 1 or more.",
+    "CATALOG_ITEM_NOT_FOUND": "That catalog item was not found.",
+    "CATALOG_VARIANT_NOT_FOUND": "That variant was not found.",
+    "ITEM_NOT_RETURNABLE": "Only a returnable inventory item can be assigned as a quantity.",
+    "ITEM_INACTIVE": "That catalog item is inactive.",
+    "VARIANT_INACTIVE": "That variant is inactive.",
+    "VARIANT_REQUIRED": "That item has variants. Choose one.",
+    "LOCATION_NOT_FOUND": "That storage location was not found.",
+    "LOCATION_INACTIVE": "That storage location is inactive. Choose another.",
+    "LOCATION_QUARANTINED": "Stock cannot be assigned out of a quarantine location.",
+    "INSUFFICIENT_STOCK": "There is not that much of this item at that location.",
+    "STOCK_NOT_USABLE": (
+        "Not enough of this item at that location is usable: some is expired, quarantined or in"
+        " transit."
+    ),
+    "TOO_MANY_STOCK_GROUPS": (
+        "That quantity would take stock from too many lots at once. Assign a smaller quantity."
+    ),
+    "RETURN_EXCEEDS_OUTSTANDING": "That is more than this assignment still has out.",
+    "NOTHING_OUTSTANDING": "Nothing of this assignment is outstanding.",
+    "CONVERSION_EXCEEDS_QUANTITY": "That is more than this assignment has to convert.",
+    "EXPIRED_STOCK": "Expired stock can be returned only into a quarantine location.",
 }
 
 
@@ -153,7 +184,55 @@ def terms(assignment, latest):
     """The current terms of an assignment, from its latest event."""
     assignment.current = latest
     assignment.kind_label = KIND_LABELS.get(latest.kind, latest.kind)
-    assignment.returned = latest.event_type == "RETURNED"
+    assignment.returned = assignments.is_closed(latest)
+    assignment.is_quantity = assignment.asset_id is None
+    return assignment
+
+
+def subject_place(assignment):
+    """Where an assignment's ``property`` grant is read (IAZ-2): the asset's home, or the
+    quantity's source location."""
+    if assignment.asset_id is not None:
+        return assignment.asset.home_location_id
+    return assignment.home_location_id
+
+
+def subject_text(assignment):
+    """What was assigned, in words: an asset's ID, or a quantity of an item."""
+    if assignment.asset_id is not None:
+        return assignment.asset.asset_tag
+    name = assignment.item.name
+    if assignment.variant_id is not None:
+        name = f"{name}, {assignment.variant.internal_id}"
+    return f"{assignment.quantity:,} of {name}"
+
+
+def with_value(assignment, access, cache):
+    """Attach a quantity's outstanding and issued quantities and, with financial view at its
+    source location only (CST-3), their values (CST-2, CST-5). An asset's outstanding value, with
+    financial view at its home, is its acquisition cost, or none once permanently issued."""
+    assignment.show_value = False
+    if assignment.asset_id is not None:
+        if access is not None and access.allows(
+            "financial_view", assignment.asset.home_location_id
+        ):
+            assignment.show_value = True
+            value = costs.Value()
+            if assignment.current.kind != "PERMANENT":
+                cost = assignment.asset.acquisition_cost
+                if cost is None:
+                    value.unknown_quantity = 1
+                else:
+                    value.known, value.known_quantity = cost, 1
+            assignment.outstanding_value = value
+    else:
+        assignment.outstanding = assignment.current.outstanding_quantity
+        assignment.issued = assignment.current.issued_quantity
+        if access is not None and access.allows("financial_view", assignment.home_location_id):
+            assignment.show_value = True
+            assignment.outstanding_value, assignment.issued_value = costs.assignment_value(
+                assignment, cache
+            )
     return assignment
 
 
@@ -162,16 +241,29 @@ def assignment_command(post, context, assignment_id):
     action = post.get("action", "")
     revision = int(post.get("assignment_revision", ""))
     common = {"assignment_id": str(assignment_id), "revision": revision, **context}
+    # A returnable quantity's forms may name how much and where (#613 part B); an asset's never
+    # do, so its commands keep their part A requests.
+    extra = {}
+    quantity = (post.get("quantity") or "").strip()
+    if quantity:
+        extra["quantity"] = int(quantity)
     if action == "return":
-        return lambda: assignments.return_assignment(**common)
+        location = (post.get("return_location_id") or "").strip()
+        if location:
+            extra["location_id"] = str(uuid.UUID(location))
+        return lambda: assignments.return_assignment(**extra, **common)
     if action in {"convert", "override"}:
         kind = post.get("kind", "")
         reason = post.get("reason", "")
         expected = _date(post.get("expected_return_on"))
+        if action == "override":
+            extra = {}
         command = (
             assignments.convert_assignment if action == "convert" else assignments.override_policy
         )
-        return lambda: command(kind=kind, reason=reason, expected_return_on=expected, **common)
+        return lambda: command(
+            kind=kind, reason=reason, expected_return_on=expected, **extra, **common
+        )
     raise ValueError("unknown action")
 
 
@@ -189,6 +281,8 @@ def assignment_detail(request, assignment_id):
             PropertyAssignment.objects.select_related(
                 "asset",
                 "asset__item",
+                "item",
+                "variant",
                 "home_location",
                 "recipient",
                 "vehicle",
@@ -198,8 +292,9 @@ def assignment_detail(request, assignment_id):
             .filter(organization_id=user.organization_id, pk=assignment_id)
             .first()
         )
-        # An assignment whose asset's home does not grant property reads as not found (IAZ-5).
-        if row is not None and not access.allows("property", row.asset.home_location_id):
+        # An assignment whose asset's home (or quantity's source) does not grant property reads as
+        # not found (IAZ-5).
+        if row is not None and not access.allows("property", subject_place(row)):
             row = None
     except ValueError:
         row = None
@@ -237,6 +332,11 @@ def assignment_detail(request, assignment_id):
         target_visible = row.target_asset is not None and access.allows(
             "property", row.target_asset.home_location_id
         )
+        terms(row, latest)
+        with_value(row, access, {})
+        # Where a quantity may come back: active locations that grant the viewer property.
+        return_places = _homes(access, _locations(user.organization_id)) if row.is_quantity else []
+        recipient_page = row.recipient_id is not None
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property assignment unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template, "Assignment unavailable")
@@ -249,8 +349,11 @@ def assignment_detail(request, assignment_id):
         request,
         template,
         {
-            "title": f"Assignment of {row.asset.asset_tag}",
-            "assignment": terms(row, latest),
+            "title": f"Assignment of {subject_text(row)}",
+            "subject": subject_text(row),
+            "assignment": row,
+            "return_places": return_places,
+            "recipient_page": recipient_page,
             "assignee": describe(row, names),
             "assignee_label": ASSIGNEE_LABELS.get(row.assignee_kind, row.assignee_kind),
             "target_visible": target_visible,
@@ -282,12 +385,13 @@ def my_property(request):
             )
         )
         rows = list(
-            assignments.assignments_of(user, recipient_ids=mine).order_by("asset__asset_tag", "id")[
-                :CHOICE_LIMIT
-            ]
+            assignments.assignments_of(user, recipient_ids=mine).order_by(
+                "asset__asset_tag", "item__name", "id"
+            )[:CHOICE_LIMIT]
         )
         for row in rows:
-            terms(row, assignments.latest_event(row))
+            # No grant is read here, so no value is shown (CST-3).
+            with_value(terms(row, assignments.latest_event(row)), None, None)
     except (DatabaseError, AuthorizationUnavailable) as failure:
         logger.error("my property unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template, "My property unavailable")
@@ -295,6 +399,61 @@ def my_property(request):
         request,
         template,
         {"title": "My property", "assignments": rows, "linked": bool(mine)},
+    )
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD"])
+def recipient_property(request, recipient_id):
+    """What one recipient has (PROP-5): their open assignments, assets and quantities, whose
+    asset's home or quantity's source location grants the viewer ``property`` (IAZ-2, IAZ-5); the
+    outstanding value only with financial view there (CST-3)."""
+    template = "inventory/recipient_property.html"
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    try:
+        access = assets.Access(user)
+        # A viewer with property nowhere sees no assignment, so the page would only confirm the
+        # recipient exists: it reads as not found (IAZ-5).
+        if not access.anywhere("property"):
+            raise Http404
+        uuid.UUID(recipient_id)
+        recipient = Recipient.objects.filter(
+            organization_id=user.organization_id, pk=recipient_id
+        ).first()
+        if recipient is None:
+            raise Http404
+        rows = []
+        cache = {}
+        for row in assignments.assignments_of(user, recipient_ids=[recipient.pk]).order_by(
+            "asset__asset_tag", "item__name", "id"
+        ):
+            if not access.allows("property", subject_place(row)):
+                continue
+            rows.append(with_value(terms(row, assignments.latest_event(row)), access, cache))
+            if len(rows) >= CHOICE_LIMIT:
+                break
+    except ValueError:
+        raise Http404 from None
+    except (DatabaseError, AuthorizationUnavailable) as failure:
+        logger.error("recipient property unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, template, "Property unavailable")
+    total = costs.Value()
+    valued = [row for row in rows if row.show_value]
+    for row in valued:
+        total.add(row.outstanding_value)
+    return render(
+        request,
+        template,
+        {
+            "title": f"What {recipient.name} has",
+            "recipient": recipient,
+            "assignments": rows,
+            "total": total if valued else None,
+            "partial_total": len(valued) != len(rows),
+        },
     )
 
 

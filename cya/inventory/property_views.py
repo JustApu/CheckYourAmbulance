@@ -1,6 +1,10 @@
 """Accountable property pages (SPEC 10.13 PROP-1 to PROP-3, CST-3, CST-5, IAZ-2; issue #611;
 assigning, returning and converting an asset, PROP-5 and PROP-6, issue #613).
 
+The property page also assigns a returnable quantity from a source location and lists the open
+quantity assignments taken from locations that grant ``property`` (PROP-5, CST-2, #613 part B),
+their outstanding value only with ``financial view`` at the source (CST-3).
+
 Both pages need the ``property`` grant somewhere (at the agency root or at a location); a user
 without it is refused, and the refusal is audited (section 3.4). Each page shows only the assets
 whose home location grants the user ``property``; another asset reads as not found. A cost is
@@ -192,13 +196,13 @@ def _homes(access, locations, permission="property"):
     ]
 
 
-def _item_choices(organization_id):
-    """Individually tracked items, each with its active variants (CAT-2)."""
+def _item_choices(organization_id, tracking_mode="INDIVIDUAL"):
+    """Individually tracked (or returnable) items, each with its active variants (CAT-2)."""
     items = list(
         CatalogItem.objects.filter(
             organization_id=organization_id,
             kind="INVENTORY",
-            tracking_mode="INDIVIDUAL",
+            tracking_mode=tracking_mode,
             active=True,
         ).order_by("name", "id")[:CHOICE_LIMIT]
     )
@@ -241,7 +245,27 @@ def property_list(request):
         return response
     error = status = None
     form = {}
-    if request.method == "POST":
+    if request.method == "POST" and request.POST.get("action") == "assign_quantity":
+        from cya.inventory.assignment_views import REFUSALS as ASSIGNMENT_REFUSALS
+
+        form = request.POST
+        try:
+            command = _quantity_command(request, user, access)
+        except CommandRefused as refusal:
+            if refusal.reason_code == "ASSIGNEE_ASSET_NOT_FOUND":
+                error, status = ASSIGNMENT_REFUSALS[refusal.reason_code], 409
+            else:
+                error, status = INVALID, 400
+        except ValueError:
+            error, status = INVALID, 400
+        else:
+            error, status, result = _run(request, user, command, ASSIGNMENT_REFUSALS)
+            if status == 403:
+                return _forbidden(request)
+            if error is None:
+                target = reverse("inventory-assignment", args=[result.body["assignment_id"]])
+                return HttpResponseRedirect(target + "?saved=1")
+    elif request.method == "POST":
         form = request.POST
         try:
             context = _context(user, _operation_id(request))
@@ -302,6 +326,7 @@ def property_list(request):
         homes = _homes(access, locations)
         cost_homes = {str(row.pk) for row in _homes(access, locations, "financial_manage")}
         items = _item_choices(user.organization_id)
+        quantities = _quantity_context(user, access, locations)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property list unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -324,6 +349,7 @@ def property_list(request):
             "homes": homes,
             "locations": locations,
             "may_enter_cost": bool(cost_homes),
+            **quantities,
             "operation_id": str(uuid.uuid4()),
         },
         status=status or 200,
@@ -499,10 +525,69 @@ def _asset_command(request, user, access, row):
     raise ValueError("unknown action")
 
 
-def _assign_command(post, user, access, common):
-    """The assign command of the asset page's form (PROP-5, #613)."""
+def _quantity_context(user, access, locations):
+    """The quantity assign form's choices and the open quantity assignments taken from locations
+    that grant ``property`` (PROP-5, IAZ-5), with their value only where financial view allows
+    (CST-3)."""
+    from cya.inventory import assignment as assignments
+    from cya.inventory.assignment_views import KIND_LABELS, describe, terms, with_value
+    from cya.inventory.withdrawals import vehicles_offered
+
+    org_id = user.organization_id
+    rows = list(
+        assignments.quantity_assignments(user, access).order_by("item__name", "id")[:PAGE_SIZE]
+    )
+    cache = {}
+    for row in rows:
+        with_value(terms(row, assignments.latest_event(row)), access, cache)
+        row.assignee_text = describe(row)
+    offered = vehicles_offered(org_id)
+    vehicles = []
+    if offered:
+        from cya.checklists.models import Vehicle
+
+        vehicles = list(
+            Vehicle.objects.filter(organization_id=org_id, active=True).order_by(
+                "display_name", "id"
+            )[:CHOICE_LIMIT]
+        )
+    return {
+        "quantity_assignments": rows,
+        "returnable_items": _item_choices(org_id, "RETURNABLE"),
+        "sources": _homes(access, locations),
+        "recipients": list(
+            Recipient.objects.filter(organization_id=org_id, active=True).order_by("name", "id")[
+                :CHOICE_LIMIT
+            ]
+        ),
+        "vehicles_offered": offered,
+        "vehicles": vehicles,
+        "assignment_kinds": list(KIND_LABELS.items()),
+    }
+
+
+def _quantity_command(request, user, access):
+    """The quantity assign command of the property page's form (PROP-5, CST-2, #613 part B)."""
     from cya.inventory import assignment as assignments
 
+    post = request.POST
+    context = _context(user, _operation_id(request))
+    item_id, variant_id = _item_choice(post.get("item", ""))
+    source = str(uuid.UUID(post.get("source_location_id", "")))
+    quantity = int(post.get("quantity", ""))
+    values = _assignee_values(post, user, access)
+    return lambda: assignments.assign(
+        item_id=item_id,
+        variant_id=variant_id,
+        quantity=quantity,
+        location_id=source,
+        **values,
+        **context,
+    )
+
+
+def _assignee_values(post, user, access):
+    """The assignee and terms an assign form posted (PROP-5, #613)."""
     kind_of_assignee = post.get("assignee_kind", "")
     assignee_id, vehicle_text = None, ""
     if kind_of_assignee == "RECIPIENT":
@@ -525,18 +610,22 @@ def _assign_command(post, user, access, common):
         if target is None or not access.allows("property", target[1]):
             raise CommandRefused("ASSIGNEE_ASSET_NOT_FOUND")
         assignee_id = str(target[0])
-    kind = post.get("kind", "") or None
-    expected = post.get("expected_return_on", "").strip() or None
-    reason = post.get("override_reason", "")
-    return lambda: assignments.assign(
-        assignee_kind=kind_of_assignee,
-        assignee_id=assignee_id,
-        vehicle_text=vehicle_text,
-        kind=kind,
-        expected_return_on=expected,
-        override_reason=reason,
-        **common,
-    )
+    return {
+        "assignee_kind": kind_of_assignee,
+        "assignee_id": assignee_id,
+        "vehicle_text": vehicle_text,
+        "kind": post.get("kind", "") or None,
+        "expected_return_on": post.get("expected_return_on", "").strip() or None,
+        "override_reason": post.get("override_reason", ""),
+    }
+
+
+def _assign_command(post, user, access, common):
+    """The assign command of the asset page's form (PROP-5, #613)."""
+    from cya.inventory import assignment as assignments
+
+    values = _assignee_values(post, user, access)
+    return lambda: assignments.assign(**values, **common)
 
 
 @never_cache

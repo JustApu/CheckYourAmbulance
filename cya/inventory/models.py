@@ -705,7 +705,12 @@ LEDGER_TRANSACTION_TYPES = (
     "WITHDRAWAL",
     "TRANSFER",
     "DISPOSITION",
+    # A returnable quantity posted out of a location to its assignment, and back from it
+    # (PROP-5, CST-2, issue #613). Only the assignment commands post them.
+    "PROPERTY_ASSIGN",
+    "PROPERTY_RETURN",
 )
+PROPERTY_LEDGER_TYPES = ("PROPERTY_ASSIGN", "PROPERTY_RETURN")
 # MOV-4 destinations of a withdrawal. CUSTOM is one of the agency's own destinations
 # (inventory_destination); the withdrawal document names which, and the vehicle of an AMBULANCE
 # destination when the agency has vehicle checks (issue #590).
@@ -872,6 +877,12 @@ class LedgerLine(models.Model):
     )
     base_per_unit = models.PositiveIntegerField()
     effective_at = models.DateTimeField()
+    # The assignment a returnable quantity is posted out to or back from (PROP-5, CST-2, issue
+    # #613): set exactly on PROPERTY_ASSIGN and PROPERTY_RETURN lines, which the transaction's
+    # trigger checks when it seals them (a line is written before its transaction).
+    property_assignment = models.ForeignKey(
+        "PropertyAssignment", null=True, on_delete=models.PROTECT, related_name="ledger_lines"
+    )
 
     class Meta:
         db_table = "ledger_line"
@@ -1783,9 +1794,10 @@ class PropertyAssetEvent(models.Model):
 
 
 # Property assignment and default return policies (SPEC 10.13 PROP-5, PROP-6, issue #613). An
-# assignment issues an asset to a recipient, a vehicle, a location or another asset; it is written
-# once and never changed, and its events (assigned, returned, converted, policy overridden) carry
-# its current terms. Returnable quantities (#613 part B) will use the reserved ``quantity`` column.
+# assignment issues an asset or a returnable quantity to a recipient, a vehicle, a location or
+# another asset; it is written once and never changed, and its events (assigned, returned,
+# converted, policy overridden) carry its current terms and, for a quantity, what is outstanding
+# and what is permanently issued.
 PROPERTY_ASSIGNEE_KINDS = ("RECIPIENT", "VEHICLE", "LOCATION", "ASSET")
 PROPERTY_ASSIGNMENT_KINDS = ("TEMPORARY", "INDEFINITE", "PERMANENT")
 PROPERTY_ASSIGNMENT_EVENT_TYPES = ("ASSIGNED", "RETURNED", "CONVERTED", "POLICY_OVERRIDDEN")
@@ -1865,10 +1877,14 @@ class PropertyReturnPolicy(models.Model):
 
 
 class PropertyAssignment(models.Model):
-    """One assignment of an asset (PROP-5), written by its assign command and never changed.
+    """One assignment of an asset or a returnable quantity (PROP-5), written by its assign command
+    and never changed.
 
-    ``home_location`` is the asset's home when it was assigned; it scopes the ``property`` grant
-    for the assignment (IAZ-2). The assignee is exactly one of a recipient, a vehicle (one of the
+    The subject is an asset, or a returnable quantity: ``item`` (and ``variant`` when the item has
+    variants) and ``quantity`` in base units, posted out of ``home_location`` (its source
+    location) by a PROPERTY_ASSIGN ledger transaction whose lines name this assignment (CST-2).
+    ``home_location`` is the asset's home when it was assigned, or a quantity's source location;
+    it scopes the ``property`` grant for the assignment (IAZ-2). The assignee is exactly one of a recipient, a vehicle (one of the
     agency's vehicles when it has Ambulance checks, otherwise ``vehicle_text``), a location or
     another asset. ``kind``, ``expected_return_on`` and ``policy_overridden`` are the terms it was
     assigned on; its events carry the current terms. ``return_policy`` is the default policy in
@@ -1881,7 +1897,12 @@ class PropertyAssignment(models.Model):
     asset = models.ForeignKey(
         PropertyAsset, null=True, on_delete=models.PROTECT, related_name="assignments"
     )
-    # Reserved for a returnable quantity (#613 part B); NULL for an asset.
+    # A returnable quantity (#613 part B): the item or variant and the base quantity assigned;
+    # all NULL for an asset.
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
     quantity = models.BigIntegerField(null=True)
     home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
     assignee_kind = models.CharField(max_length=9)
@@ -1916,9 +1937,15 @@ class PropertyAssignment(models.Model):
             models.UniqueConstraint(
                 fields=["organization", "id"], name="property_assignment_org_id"
             ),
-            # An asset in this version; a returnable quantity comes with #613 part B.
+            # An asset, or a returnable quantity of an item (#613 part B).
             models.CheckConstraint(
-                condition=models.Q(asset__isnull=False, quantity__isnull=True),
+                condition=models.Q(
+                    asset__isnull=False,
+                    item__isnull=True,
+                    variant__isnull=True,
+                    quantity__isnull=True,
+                )
+                | models.Q(asset__isnull=True, item__isnull=False, quantity__gte=1),
                 name="property_assignment_subject",
             ),
             models.CheckConstraint(
@@ -1998,9 +2025,17 @@ class PropertyAssignment(models.Model):
                 | models.Q(policy_overridden=True, override_reason__regex=r"\S"),
                 name="property_assignment_override",
             ),
+            # An asset's status before its permanent issue; a quantity has no status.
             models.CheckConstraint(
-                condition=models.Q(kind="PERMANENT", prior_status__in=PROPERTY_OUTSTANDING_STATUSES)
-                | (~models.Q(kind="PERMANENT") & models.Q(prior_status__isnull=True)),
+                condition=models.Q(
+                    kind="PERMANENT",
+                    asset__isnull=False,
+                    prior_status__in=PROPERTY_OUTSTANDING_STATUSES,
+                )
+                | (
+                    ~models.Q(kind="PERMANENT", asset__isnull=False)
+                    & models.Q(prior_status__isnull=True)
+                ),
                 name="property_assignment_prior_status",
             ),
         ]
@@ -2015,7 +2050,13 @@ class PropertyAssignmentEvent(models.Model):
     ``kind``, ``expected_return_on``, ``policy_overridden`` and ``prior_status`` are the
     assignment's terms after the change: the latest event's are the current ones. ``reason`` is
     required for a conversion and a policy override, and is the override reason of an ASSIGNED
-    event. ``snapshot`` repeats the assignment's fixed record. A RETURNED event is the last.
+    event. ``snapshot`` repeats the assignment's fixed record.
+
+    For a returnable quantity (CST-2, CST-5), ``quantity`` is what the event moved: assigned,
+    returned, or converted between returnable and permanently issued (NULL for a policy
+    override), and ``outstanding_quantity`` and ``issued_quantity`` are what is still accountable
+    and what is permanently issued after it; all three are NULL for an asset. An asset's RETURNED
+    event is its last; a quantity's is its last when nothing is left outstanding or issued.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -2040,6 +2081,10 @@ class PropertyAssignmentEvent(models.Model):
     reason = models.TextField(default="", blank=True)
     snapshot = models.JSONField()
     recorded_at = models.DateTimeField()
+    # A returnable quantity's movement and state after this event (#613 part B); NULL for an asset.
+    quantity = models.BigIntegerField(null=True)
+    outstanding_quantity = models.BigIntegerField(null=True)
+    issued_quantity = models.BigIntegerField(null=True)
 
     class Meta:
         db_table = "property_assignment_event"
@@ -2074,6 +2119,18 @@ class PropertyAssignmentEvent(models.Model):
                 condition=~models.Q(event_type__in=("CONVERTED", "POLICY_OVERRIDDEN"))
                 | models.Q(reason__regex=r"\S"),
                 name="property_assignment_evt_reason",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    quantity__isnull=True,
+                    outstanding_quantity__isnull=True,
+                    issued_quantity__isnull=True,
+                )
+                | (
+                    models.Q(outstanding_quantity__gte=0, issued_quantity__gte=0)
+                    & (models.Q(quantity__isnull=True) | models.Q(quantity__gte=1))
+                ),
+                name="property_assignment_evt_quantity",
             ),
         ]
 

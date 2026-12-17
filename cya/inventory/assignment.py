@@ -1,5 +1,5 @@
-"""Property assignment and default return policies (SPEC 10.13 PROP-5, PROP-6, IAZ-2; issue #613
-part A: individually tracked assets).
+"""Property assignment and default return policies (SPEC 10.13 PROP-5, PROP-6, IAZ-2, 10.7 CST-2,
+CST-5; issue #613: individually tracked assets in part A, returnable quantities in part B).
 
 **Assignment (PROP-5).** An asset is assigned to exactly one of a recipient, a vehicle, a storage
 location or another asset. A vehicle is one of the agency's vehicles when it has Ambulance checks,
@@ -38,15 +38,42 @@ assigning to another asset also at that asset's home. Policies need ``catalog`` 
 root. Each command runs under the agency row lock and checks a revision: the asset's for
 ``assign``, the assignment's (its latest event's sequence) otherwise.
 
-Returnable quantities (#613 part B) will use the reserved ``PropertyAssignment.quantity`` column.
+**Returnable quantities (part B; PROP-5, CST-2, CST-5).** ``assign`` with ``item_id``,
+``variant_id``, ``quantity`` (base units) and ``location_id`` (the source) instead of an asset
+assigns a quantity of a returnable item: under the lock it takes usable stock first expiring
+first, then first received first (MOV-2, LOT-4, ``allocation.suggest``) and posts it out of the
+source location as one PROPERTY_ASSIGN transaction, one line per stock group, whose lines name
+the assignment; the assignment keeps those layers (``costs.assignment_walk``). It needs property
+at the source location, and has no revision (``revision`` is None). Each event records what is
+*outstanding* (accountable) and what is *permanently issued* after it:
+
+- ``return_assignment`` with a ``quantity`` (default: all of it) and a ``location_id`` (default:
+  the source) posts one PROPERTY_RETURN transaction into that location, which needs property
+  there. It takes outstanding stock first, then permanently issued stock (a voluntary return,
+  PROP-6), each identity in the order the assignment took them, and brings back the same layers
+  at their cost. A return of the last of it ends the assignment.
+- ``convert_assignment`` with ``kind`` PERMANENT and a ``quantity`` (default: all outstanding) is
+  a permanent issue: a posted, audited event that moves that quantity from outstanding to issued
+  with no stock movement (CST-5); with a returnable kind it converts issued stock back under
+  those terms. When nothing is left outstanding the assignment's kind is PERMANENT.
+- ``override_policy`` changes the terms of what is outstanding.
+
+Refusals: ``ITEM_NOT_RETURNABLE``, ``INVALID_QUANTITY``, ``INSUFFICIENT_STOCK`` (not that much
+stock at the source), ``STOCK_NOT_USABLE`` (enough stock, but not enough of it usable: expired,
+quarantined or in transit), ``TOO_MANY_STOCK_GROUPS`` (more than ``ledger.MAX_LINES`` groups),
+``RETURN_EXCEEDS_OUTSTANDING`` and ``NOTHING_OUTSTANDING``. Write-off (#617) will take from the
+same outstanding and issued quantities.
 """
 
 import datetime
+
+from django.db.models import Exists, OuterRef, Q, Sum
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
+from cya.inventory import allocation, costs, ledger
 from cya.inventory import property as assets
 from cya.inventory.commands import authorizer
 from cya.inventory.costs import MAX_REASON
@@ -62,6 +89,7 @@ from cya.inventory.models import (
     PropertyAssignment,
     PropertyAssignmentEvent,
     PropertyReturnPolicy,
+    StockBalance,
     StorageLocation,
 )
 
@@ -148,6 +176,19 @@ def _category(value):
     return value
 
 
+def _quantity(value, *, required=True):
+    """A whole base quantity of at least one, or None when it may be left out."""
+    if value is None and not required:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 1 <= value <= allocation.MAX_QUANTITY
+    ):
+        raise CommandRefused("INVALID_QUANTITY")
+    return value
+
+
 def _terms(kind, expected, today):
     """Check a kind and its expected return date together."""
     if kind == "TEMPORARY":
@@ -209,6 +250,9 @@ def snapshot(row):
 
     return {
         "asset_id": text(row.asset_id),
+        "item_id": text(row.item_id),
+        "variant_id": text(row.variant_id),
+        "quantity": row.quantity,
         "home_location_id": str(row.home_location_id),
         "assignee_kind": row.assignee_kind,
         "recipient_id": text(row.recipient_id),
@@ -221,7 +265,21 @@ def snapshot(row):
     }
 
 
-def _event(receipt, actor, assignment, event_type, *, kind, expected, overridden, prior, reason):
+def _event(
+    receipt,
+    actor,
+    assignment,
+    event_type,
+    *,
+    kind,
+    expected,
+    overridden,
+    prior,
+    reason,
+    quantity=None,
+    outstanding=None,
+    issued=None,
+):
     previous = latest_event(assignment)
     return PropertyAssignmentEvent.objects.create(
         organization_id=assignment.organization_id,
@@ -239,6 +297,9 @@ def _event(receipt, actor, assignment, event_type, *, kind, expected, overridden
         reason=reason,
         snapshot=snapshot(assignment),
         recorded_at=receipt.recorded_at,
+        quantity=quantity,
+        outstanding_quantity=outstanding,
+        issued_quantity=issued,
     )
 
 
@@ -246,6 +307,22 @@ def latest_event(assignment):
     return (
         PropertyAssignmentEvent.objects.filter(assignment=assignment).order_by("-sequence").first()
     )
+
+
+def is_closed(event):
+    """Whether an assignment's latest event ends it: an asset's return, or the return of the last
+    of a quantity (nothing outstanding and nothing permanently issued)."""
+    return event.event_type == "RETURNED" and not (
+        event.outstanding_quantity or event.issued_quantity
+    )
+
+
+def still_open(rows):
+    """``rows`` (assignments) without those a return has ended."""
+    ending = PropertyAssignmentEvent.objects.filter(
+        assignment=OuterRef("pk"), event_type="RETURNED"
+    ).filter(Q(outstanding_quantity__isnull=True) | Q(outstanding_quantity=0, issued_quantity=0))
+    return rows.filter(~Exists(ending))
 
 
 def open_assignment(org_id, asset_id):
@@ -271,11 +348,17 @@ def _run(context, command_type, request, build):
     )
 
 
-def _plan(assignment_id, asset_id, apply, values):
+def _plan(assignment_id, asset_id, apply, values, transaction_id=None):
+    # The database reads these: the assignment's rows and events name the assignment, the asset's
+    # own events name the asset (cya_property_asset_evt_bi), and a quantity's ledger transaction
+    # names the transaction (cya_ledger_txn_bi).
+    body = {"assignment_id": assignment_id}
+    if asset_id is not None:
+        body["asset_id"] = asset_id
+    if transaction_id is not None:
+        body["transaction_id"] = transaction_id
     return Plan(
-        # The database reads both: the assignment's rows and events name the assignment, and the
-        # asset's own events name the asset (cya_property_asset_evt_bi).
-        response_body={"assignment_id": assignment_id, "asset_id": asset_id},
+        response_body=body,
         apply=apply,
         target_type="PROPERTY_ASSIGNMENT",
         target_id=assignment_id,
@@ -298,7 +381,9 @@ def would_be_part_of_itself(org_id, asset_id, target_id):
     ).values_list("pk", "parent_id"):
         links.setdefault(str(pk), set()).add(str(parent))
     for pk, target in (
-        PropertyAssignment.objects.filter(organization_id=org_id, target_asset__isnull=False)
+        PropertyAssignment.objects.filter(
+            organization_id=org_id, asset__isnull=False, target_asset__isnull=False
+        )
         .exclude(events__event_type="RETURNED")
         .values_list("asset_id", "target_asset_id")
     ):
@@ -321,7 +406,8 @@ def would_be_part_of_itself(org_id, asset_id, target_id):
 
 
 def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
-    """The assignee's fields, checked under the lock."""
+    """The assignee's fields, checked under the lock; ``asset`` is None for a quantity, which can
+    never make an asset part of itself."""
     fields = {
         "recipient": None,
         "vehicle": None,
@@ -364,7 +450,7 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
     else:
         if assignee_id is None:
             raise CommandRefused("ASSIGNEE_REQUIRED")
-        if str(assignee_id) == str(asset.pk):
+        if asset is not None and str(assignee_id) == str(asset.pk):
             raise CommandRefused("ASSIGNEE_INVALID")
         target = (
             PropertyAsset.objects.filter(organization_id=org_id, pk=assignee_id)
@@ -375,7 +461,7 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
             raise CommandRefused("ASSIGNEE_ASSET_NOT_FOUND")
         if target.status in assets.CLOSED_STATUSES:
             raise CommandRefused("ASSIGNEE_ASSET_CLOSED")
-        if would_be_part_of_itself(org_id, asset.pk, target.pk):
+        if asset is not None and would_be_part_of_itself(org_id, asset.pk, target.pk):
             raise CommandRefused("ASSIGNMENT_CYCLE")
         fields["target_asset"] = target
     if kind != "VEHICLE" and vehicle_text:
@@ -398,25 +484,70 @@ def _end_issue(receipt, actor, row, prior, reason):
         assets._save(receipt, actor, row, ["status"], "STATUS_CHANGED", reason)
 
 
+def _assignment_terms(policy, chosen_kind, chosen_expected, reason, today, assignee_kind):
+    """The kind, expected return date and override flag of a new assignment (PROP-6)."""
+    default_kind, default_expected = default_terms(policy, today)
+    terms_kind = chosen_kind or default_kind
+    if terms_kind is None:
+        raise CommandRefused("KIND_REQUIRED")
+    terms_expected = chosen_expected
+    if terms_expected is None and terms_kind == "TEMPORARY" and default_kind == "TEMPORARY":
+        terms_expected = default_expected
+    _terms(terms_kind, terms_expected, today)
+    overridden = policy is not None and (terms_kind, terms_expected) != (
+        default_kind,
+        default_expected,
+    )
+    if overridden and not reason:
+        raise CommandRefused("OVERRIDE_REASON_REQUIRED")
+    if terms_kind == "PERMANENT" and assignee_kind != "RECIPIENT":
+        # A never-returned default applies to a person; other assignees need an override.
+        raise CommandRefused("PERMANENT_NEEDS_RECIPIENT")
+    return terms_kind, terms_expected, overridden
+
+
 # Commands -------------------------------------------------------------------------------------
 
 
 def assign(
     *,
-    asset_id,
-    revision,
+    asset_id=None,
+    revision=None,
     assignee_kind,
     assignee_id=None,
     vehicle_text="",
     kind=None,
     expected_return_on=None,
     override_reason="",
+    item_id=None,
+    variant_id=None,
+    quantity=None,
+    location_id=None,
     **context,
 ):
     """Assign an asset (PROP-5). ``revision`` is the asset's. Without ``kind`` the default return
     policy decides the terms; other terms than its default are an override and need
-    ``override_reason`` (PROP-6)."""
+    ``override_reason`` (PROP-6).
+
+    Without ``asset_id``, assign ``quantity`` base units of the returnable ``item_id`` (and
+    ``variant_id``) from the source ``location_id`` instead (part B; ``revision`` stays None)."""
+    if asset_id is None:
+        return _assign_quantity(
+            item_id=item_id,
+            variant_id=variant_id,
+            quantity=quantity,
+            location_id=location_id,
+            revision=revision,
+            assignee_kind=assignee_kind,
+            assignee_id=assignee_id,
+            vehicle_text=vehicle_text,
+            kind=kind,
+            expected_return_on=expected_return_on,
+            override_reason=override_reason,
+            context=context,
+        )
     canonical_id(asset_id)
+    subject_extras = (item_id, variant_id, quantity, location_id)
     org_id = context["organization_id"]
     assignment_id = new_id()
     request = {
@@ -445,6 +576,9 @@ def assign(
     def build(actor):
         nonlocal target_id
         expected_revision = assets._revision(revision)
+        if any(value is not None for value in subject_extras):
+            # An asset is its own subject: no item, quantity or source location besides it.
+            raise CommandRefused("INVALID_SUBJECT")
         if assignee_kind not in PROPERTY_ASSIGNEE_KINDS:
             raise CommandRefused("ASSIGNEE_INVALID")
         target_id = _id(assignee_id, "ASSIGNEE_INVALID")
@@ -468,23 +602,9 @@ def assign(
             assignee = _assignee(org_id, assignee_kind, target_id, text, row)
             today = assets._today(current, receipt)
             policy = policy_for(org_id, row.item)
-            default_kind, default_expected = default_terms(policy, today)
-            terms_kind = chosen_kind or default_kind
-            if terms_kind is None:
-                raise CommandRefused("KIND_REQUIRED")
-            terms_expected = chosen_expected
-            if terms_expected is None and terms_kind == "TEMPORARY" and default_kind == "TEMPORARY":
-                terms_expected = default_expected
-            _terms(terms_kind, terms_expected, today)
-            overridden = policy is not None and (terms_kind, terms_expected) != (
-                default_kind,
-                default_expected,
+            terms_kind, terms_expected, overridden = _assignment_terms(
+                policy, chosen_kind, chosen_expected, reason, today, assignee_kind
             )
-            if overridden and not reason:
-                raise CommandRefused("OVERRIDE_REASON_REQUIRED")
-            if terms_kind == "PERMANENT" and assignee_kind != "RECIPIENT":
-                # A never-returned default applies to a person; other assignees need an override.
-                raise CommandRefused("PERMANENT_NEEDS_RECIPIENT")
             assignment = PropertyAssignment.objects.create(
                 id=assignment_id,
                 organization_id=org_id,
@@ -529,6 +649,176 @@ def assign(
     return _run(context, ASSIGN, request, build)
 
 
+def _location_known(org_id, location_id):
+    """Refuse a location that is not the agency's before its grants are read."""
+    if not StorageLocation.objects.filter(organization_id=org_id, pk=location_id).exists():
+        raise CommandRefused("LOCATION_NOT_FOUND")
+
+
+def _shortfall(org_id, item_id, variant_id, location_id, amount):
+    """Why the source cannot give ``amount``: not that much stock there, or not enough of it
+    usable (LOT-4: expired, quarantined or in transit)."""
+    held = (
+        StockBalance.objects.filter(
+            organization_id=org_id, item_id=item_id, variant_id=variant_id, location_id=location_id
+        ).aggregate(total=Sum("quantity"))["total"]
+        or 0
+    )
+    raise CommandRefused("STOCK_NOT_USABLE" if held >= amount else "INSUFFICIENT_STOCK")
+
+
+def _assign_quantity(
+    *,
+    item_id,
+    variant_id,
+    quantity,
+    location_id,
+    revision,
+    assignee_kind,
+    assignee_id,
+    vehicle_text,
+    kind,
+    expected_return_on,
+    override_reason,
+    context,
+):
+    """Assign a returnable quantity (PROP-5, CST-2): take usable stock FIFO at the source and post
+    it out to the new assignment in one PROPERTY_ASSIGN transaction. Needs property at the source
+    location, and at the target asset's home when assigned to an asset (IAZ-2)."""
+    org_id = context["organization_id"]
+    assignment_id = new_id()
+    transaction_id = new_id()
+    request = {
+        "item_id": None if item_id is None else str(item_id),
+        "variant_id": None if variant_id is None else str(variant_id),
+        "quantity": quantity,
+        "location_id": None if location_id is None else str(location_id),
+        "revision": revision,
+        "assignee_kind": assignee_kind,
+        "assignee_id": None if assignee_id is None else str(assignee_id),
+        "vehicle_text": vehicle_text,
+        "kind": kind,
+        "expected_return_on": None if expected_return_on is None else str(expected_return_on),
+        "override_reason": override_reason,
+    }
+    cleaned = {}
+
+    def check(actor):
+        places = [cleaned["source"]]
+        if assignee_kind == "ASSET" and cleaned["target"] is not None:
+            home = (
+                PropertyAsset.objects.filter(organization_id=org_id, pk=cleaned["target"])
+                .values_list("home_location_id", flat=True)
+                .first()
+            )
+            if home is not None:
+                places.append(home)
+        assets._require(actor, "property", *places)
+
+    def build(actor):
+        if revision is not None:
+            # A quantity has no row to version; the agency lock serializes its assignments.
+            raise CommandRefused("INVALID_REVISION")
+        if assignee_kind not in PROPERTY_ASSIGNEE_KINDS:
+            raise CommandRefused("ASSIGNEE_INVALID")
+        cleaned["item"] = _id(item_id, "CATALOG_ITEM_NOT_FOUND")
+        cleaned["variant"] = _id(variant_id, "CATALOG_VARIANT_NOT_FOUND")
+        cleaned["source"] = _id(location_id, "LOCATION_NOT_FOUND")
+        if cleaned["item"] is None:
+            raise CommandRefused("CATALOG_ITEM_NOT_FOUND")
+        if cleaned["source"] is None:
+            raise CommandRefused("LOCATION_NOT_FOUND")
+        amount = _quantity(quantity)
+        cleaned["target"] = _id(assignee_id, "ASSIGNEE_INVALID")
+        chosen_kind = _kind(kind, required=False)
+        chosen_expected = _date(expected_return_on)
+        text = _vehicle_text(vehicle_text)
+        reason = _reason(override_reason, required=False)
+        _location_known(org_id, cleaned["source"])
+        check(actor)
+
+        def apply(receipt, current):
+            assets._lock(org_id)
+            # The lock is taken after authorization; authorize again under it.
+            check(current)
+            # MOV-2, LOT-4: usable stock only, first expiring first, then first received first.
+            # Read under the lock, so a concurrent assignment of the same stock either fits or
+            # leaves this one short (LED-4).
+            selection = allocation.suggest(
+                current.user,
+                operation="PROPERTY_ASSIGN",
+                item_id=cleaned["item"],
+                variant_id=cleaned["variant"],
+                location_id=cleaned["source"],
+                quantity=amount,
+            )
+            if selection.shortfall:
+                _shortfall(org_id, cleaned["item"], cleaned["variant"], cleaned["source"], amount)
+            item = CatalogItem.objects.get(organization_id=org_id, pk=cleaned["item"])
+            assignee = _assignee(org_id, assignee_kind, cleaned["target"], text, None)
+            today = assets._today(current, receipt)
+            policy = policy_for(org_id, item)
+            terms_kind, terms_expected, overridden = _assignment_terms(
+                policy, chosen_kind, chosen_expected, reason, today, assignee_kind
+            )
+            assignment = PropertyAssignment.objects.create(
+                id=assignment_id,
+                organization_id=org_id,
+                item_id=cleaned["item"],
+                variant_id=cleaned["variant"],
+                quantity=amount,
+                home_location_id=cleaned["source"],
+                assignee_kind=assignee_kind,
+                **assignee,
+                kind=terms_kind,
+                expected_return_on=terms_expected,
+                return_policy=policy[0] if policy else None,
+                return_policy_days=policy[1] if policy else None,
+                policy_overridden=overridden,
+                override_reason=reason if overridden else "",
+            )
+            # CST-2: one line per stock group taken, each naming the assignment.
+            post = ledger.prepare_posting(
+                current,
+                org_id,
+                transaction_id,
+                transaction_type="PROPERTY_ASSIGN",
+                lines=[line.as_ledger_line() for line in selection.lines],
+                property_assignment_id=assignment_id,
+            )
+            post(receipt, current)
+            permanent = terms_kind == "PERMANENT"
+            _event(
+                receipt,
+                current,
+                assignment,
+                "ASSIGNED",
+                kind=terms_kind,
+                expected=terms_expected,
+                overridden=overridden,
+                prior=None,
+                reason=assignment.override_reason,
+                quantity=amount,
+                outstanding=0 if permanent else amount,
+                issued=amount if permanent else 0,
+            )
+
+        return _plan(
+            assignment_id,
+            None,
+            apply,
+            {
+                "assignee_kind": assignee_kind,
+                "kind": chosen_kind,
+                "quantity": amount,
+                "assigned": True,
+            },
+            transaction_id,
+        )
+
+    return _run(context, ASSIGN, request, build)
+
+
 def _assignment(org_id, assignment_id, *, lock=False):
     rows = PropertyAssignment.objects.filter(organization_id=org_id, pk=assignment_id)
     row = (rows.select_for_update() if lock else rows).select_related("asset").first()
@@ -537,22 +827,42 @@ def _assignment(org_id, assignment_id, *, lock=False):
     return row
 
 
-def _assignment_change(context, command_type, assignment_id, revision, request, prepare, change):
+def _assignment_change(
+    context,
+    command_type,
+    assignment_id,
+    revision,
+    request,
+    prepare,
+    change,
+    *,
+    where=None,
+    transaction_id=None,
+):
     """One change to an existing assignment: ``prepare()`` checks the request before the lock;
-    ``change(receipt, actor, assignment, latest, asset)`` makes it under the lock. Needs
-    ``property`` at the asset's home location (IAZ-2)."""
+    ``change(receipt, actor, assignment, latest, asset)`` makes it under the lock (``asset`` is
+    None for a quantity). Needs ``property`` at the asset's home location, or at a quantity's
+    source location, or, with ``where(assignment)``, at the locations it names for a quantity
+    (IAZ-2). A quantity's change that posts a ledger transaction names it ``transaction_id``."""
     canonical_id(assignment_id)
     org_id = context["organization_id"]
     holder = {}
 
     def check(actor, assignment):
-        assets._require(actor, "property", assignment.asset.home_location_id)
+        if assignment.asset_id is not None:
+            places = [assignment.asset.home_location_id]
+        elif where is not None:
+            places = where(assignment)
+        else:
+            places = [assignment.home_location_id]
+        assets._require(actor, "property", *places)
 
     def build(actor):
         expected = assets._revision(revision)
         prepare()
         assignment = _assignment(org_id, assignment_id)
-        holder["asset_id"] = str(assignment.asset_id)
+        holder["asset_id"] = str(assignment.asset_id) if assignment.asset_id else None
+        holder["transaction_id"] = transaction_id if assignment.quantity is not None else None
         check(actor, assignment)
 
         def apply(receipt, current):
@@ -562,12 +872,20 @@ def _assignment_change(context, command_type, assignment_id, revision, request, 
             latest = latest_event(assignment)
             if latest.sequence != expected:
                 raise CommandRefused("STALE_REVISION")
-            if latest.event_type == "RETURNED":
+            if is_closed(latest):
                 raise CommandRefused("ASSIGNMENT_RETURNED")
-            asset = assets._asset(org_id, assignment.asset_id, lock=True)
+            asset = None
+            if assignment.asset_id is not None:
+                asset = assets._asset(org_id, assignment.asset_id, lock=True)
             change(receipt, current, assignment, latest, asset)
 
-        return _plan(assignment_id, holder["asset_id"], apply, {"command": command_type})
+        return _plan(
+            assignment_id,
+            holder["asset_id"],
+            apply,
+            {"command": command_type},
+            holder["transaction_id"],
+        )
 
     return _run(
         context,
@@ -577,14 +895,94 @@ def _assignment_change(context, command_type, assignment_id, revision, request, 
     )
 
 
-def return_assignment(*, assignment_id, revision, **context):
+def _return_lines(assignment, amount, place):
+    """The PROPERTY_RETURN lines of a return of ``amount`` into ``place`` (CST-2): outstanding
+    stock first, then permanently issued stock, each in the order the assignment took its stock
+    identities, one line per identity."""
+    walk = costs.assignment_walk(assignment.pk)
+    taking = {}
+    remaining = amount
+    for pool in (walk.outstanding, walk.issued):
+        for key in walk.identities:
+            moving = min(pool.get(key, 0), remaining)
+            if moving > 0:
+                taking[key] = taking.get(key, 0) + moving
+                remaining -= moving
+    if remaining:
+        raise CommandRefused("RETURN_EXCEEDS_OUTSTANDING")
+    return [
+        {
+            "item_id": item_id,
+            "variant_id": variant_id,
+            "location_id": place,
+            "quantity": moving,
+            "lot": lot,
+            "expiry": expiry.isoformat() if expiry else None,
+        }
+        for (item_id, variant_id, lot, expiry), moving in taking.items()
+    ]
+
+
+def _return_quantity(receipt, actor, assignment, latest, cleaned, transaction_id):
+    """Bring back part or all of a returnable quantity (PROP-5, PROP-6, CST-2)."""
+    outstanding, issued = latest.outstanding_quantity, latest.issued_quantity
+    amount = cleaned["quantity"] or outstanding + issued
+    if amount > outstanding + issued:
+        raise CommandRefused("RETURN_EXCEEDS_OUTSTANDING")
+    place = cleaned["location"] or str(assignment.home_location_id)
+    post = ledger.prepare_posting(
+        actor,
+        assignment.organization_id,
+        transaction_id,
+        transaction_type="PROPERTY_RETURN",
+        lines=_return_lines(assignment, amount, place),
+        property_assignment_id=str(assignment.pk),
+    )
+    post(receipt, actor)
+    from_outstanding = min(outstanding, amount)
+    _event(
+        receipt,
+        actor,
+        assignment,
+        "RETURNED",
+        kind=latest.kind,
+        expected=latest.expected_return_on,
+        overridden=latest.policy_overridden,
+        prior=None,
+        reason="",
+        quantity=amount,
+        outstanding=outstanding - from_outstanding,
+        issued=issued - (amount - from_outstanding),
+    )
+
+
+def return_assignment(*, assignment_id, revision, quantity=None, location_id=None, **context):
     """Record that an assigned asset came back (PROP-5). A permanent issue's asset gets back its
-    prior status (PROP-6); the recipient stops being custodian if they still are."""
+    prior status (PROP-6); the recipient stops being custodian if they still are.
+
+    For a returnable quantity: bring back ``quantity`` base units (default: all of it) into
+    ``location_id`` (default: its source location), posting a PROPERTY_RETURN transaction with
+    the layers it took, at their cost (CST-2). It needs property at that location (IAZ-2)."""
+    org_id = context["organization_id"]
+    transaction_id = new_id()
+    cleaned = {}
 
     def prepare():
-        return None
+        cleaned["quantity"] = _quantity(quantity, required=False)
+        cleaned["location"] = _id(location_id, "LOCATION_NOT_FOUND")
+
+    def where(assignment):
+        place = cleaned["location"] or str(assignment.home_location_id)
+        _location_known(org_id, place)
+        return [place]
 
     def change(receipt, actor, assignment, latest, asset):
+        if assignment.quantity is not None:
+            _return_quantity(receipt, actor, assignment, latest, cleaned, transaction_id)
+            return
+        if cleaned["quantity"] is not None or cleaned["location"] is not None:
+            # An asset comes back whole; where it is kept is its own command (PROP-2).
+            raise CommandRefused("INVALID_SUBJECT")
         _event(
             receipt,
             actor,
@@ -605,22 +1003,96 @@ def return_assignment(*, assignment_id, revision, **context):
             asset.custodian = None
             assets._save(receipt, actor, asset, ["custodian"], "CUSTODY_CHANGED")
 
-    return _assignment_change(context, RETURN, assignment_id, revision, {}, prepare, change)
+    # An asset's request keeps its part A shape, so its replay digest is unchanged.
+    request = {}
+    if quantity is not None or location_id is not None:
+        request = {
+            "quantity": quantity,
+            "location_id": None if location_id is None else str(location_id),
+        }
+    return _assignment_change(
+        context,
+        RETURN,
+        assignment_id,
+        revision,
+        request,
+        prepare,
+        change,
+        where=where,
+        transaction_id=transaction_id,
+    )
+
+
+def _convert_quantity(receipt, actor, assignment, latest, cleaned):
+    """A permanent issue of part or all of what is outstanding, or a conversion of permanently
+    issued stock back to returnable terms (PROP-6, CST-5): no stock moves."""
+    new_kind, expected = cleaned["kind"], cleaned["expected"]
+    outstanding, issued = latest.outstanding_quantity, latest.issued_quantity
+    today = assets._today(actor, receipt)
+    if new_kind == "PERMANENT":
+        if assignment.assignee_kind != "RECIPIENT":
+            raise CommandRefused("PERMANENT_NEEDS_RECIPIENT")
+        if outstanding == 0:
+            raise CommandRefused("NOTHING_OUTSTANDING")
+        amount = cleaned["quantity"] or outstanding
+        if amount > outstanding:
+            raise CommandRefused("CONVERSION_EXCEEDS_QUANTITY")
+        _terms(new_kind, expected, today)
+        outstanding, issued = outstanding - amount, issued + amount
+        if outstanding == 0:
+            kind, expected = "PERMANENT", None
+        else:
+            # The rest stays outstanding on its terms.
+            kind, expected = latest.kind, latest.expected_return_on
+    else:
+        if issued == 0:
+            raise CommandRefused("NOT_A_CONVERSION")
+        amount = cleaned["quantity"] or issued
+        if amount > issued:
+            raise CommandRefused("CONVERSION_EXCEEDS_QUANTITY")
+        # The terms given apply to everything outstanding afterwards.
+        _terms(new_kind, expected, today)
+        outstanding, issued = outstanding + amount, issued - amount
+        kind = new_kind
+    _event(
+        receipt,
+        actor,
+        assignment,
+        "CONVERTED",
+        kind=kind,
+        expected=expected,
+        overridden=latest.policy_overridden,
+        prior=None,
+        reason=cleaned["reason"],
+        quantity=amount,
+        outstanding=outstanding,
+        issued=issued,
+    )
 
 
 def convert_assignment(
-    *, assignment_id, revision, kind, reason, expected_return_on=None, **context
+    *, assignment_id, revision, kind, reason, expected_return_on=None, quantity=None, **context
 ):
     """Convert a returnable assignment to a permanent issue, or a permanent issue back to a
-    returnable assignment, with a reason (PROP-6)."""
+    returnable assignment, with a reason (PROP-6).
+
+    For a returnable quantity, ``quantity`` (default: all outstanding, or all issued when
+    converting back) is what converts; a permanent issue removes it from outstanding value with no
+    stock movement (CST-5)."""
     cleaned = {}
 
     def prepare():
         cleaned["kind"] = _kind(kind, required=True)
         cleaned["expected"] = _date(expected_return_on)
         cleaned["reason"] = _reason(reason, required=True)
+        cleaned["quantity"] = _quantity(quantity, required=False)
 
     def change(receipt, actor, assignment, latest, asset):
+        if assignment.quantity is not None:
+            _convert_quantity(receipt, actor, assignment, latest, cleaned)
+            return
+        if cleaned["quantity"] is not None:
+            raise CommandRefused("INVALID_SUBJECT")
         new_kind, expected = cleaned["kind"], cleaned["expected"]
         if new_kind == latest.kind:
             raise CommandRefused("NO_CHANGE")
@@ -662,6 +1134,8 @@ def convert_assignment(
         "reason": reason,
         "expected_return_on": None if expected_return_on is None else str(expected_return_on),
     }
+    if quantity is not None:
+        request["quantity"] = quantity
     return _assignment_change(context, CONVERT, assignment_id, revision, request, prepare, change)
 
 
@@ -681,6 +1155,9 @@ def override_policy(*, assignment_id, revision, kind, reason, expected_return_on
             raise CommandRefused("ASSIGNMENT_PERMANENT")
         if new_kind == "PERMANENT":
             raise CommandRefused("NOT_AN_OVERRIDE")
+        if assignment.quantity is not None and latest.outstanding_quantity == 0:
+            # Only what is outstanding has return terms.
+            raise CommandRefused("NOTHING_OUTSTANDING")
         _terms(new_kind, expected, assets._today(actor, receipt))
         if (new_kind, expected) == (latest.kind, latest.expected_return_on):
             raise CommandRefused("NO_CHANGE")
@@ -694,6 +1171,8 @@ def override_policy(*, assignment_id, revision, kind, reason, expected_return_on
             overridden=True,
             prior=latest.prior_status,
             reason=cleaned["reason"],
+            outstanding=latest.outstanding_quantity,
+            issued=latest.issued_quantity,
         )
 
     request = {
@@ -820,11 +1299,26 @@ def current_policies(org_id):
 
 
 def assignments_of(user, *, recipient_ids):
-    """The open assignments to the given recipients, with their current terms."""
-    return (
+    """The open assignments to the given recipients, with their current terms: assets and
+    returnable quantities (a quantity stays open until the last of it is returned)."""
+    return still_open(
         PropertyAssignment.objects.filter(
             organization_id=user.organization_id, recipient_id__in=recipient_ids
         )
-        .exclude(events__event_type="RETURNED")
-        .select_related("asset", "asset__item", "recipient")
+    ).select_related("asset", "asset__item", "item", "variant", "recipient")
+
+
+def quantity_assignments(user, access, *, open_only=True):
+    """Returnable quantity assignments whose source location grants ``user`` property (IAZ-2,
+    IAZ-5); others are absent."""
+    places = access.locations("property")
+    rows = PropertyAssignment.objects.filter(
+        organization_id=user.organization_id,
+        asset__isnull=True,
+        home_location_id__in=places,
+    )
+    if open_only:
+        rows = still_open(rows)
+    return rows.select_related(
+        "item", "variant", "home_location", "recipient", "vehicle", "location"
     )

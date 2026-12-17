@@ -1,22 +1,33 @@
 {% extends "shell/base.html" %}
 {% load station_time %}
 {% block content %}
-{% if not unavailable %}<p><a href="{% url 'inventory-property-asset' assignment.asset_id %}">Back to the asset</a></p>{% endif %}
+{% if not unavailable %}<p>{% if assignment.is_quantity %}<a href="{% url 'inventory-property' %}">Back to property</a>{% else %}<a href="{% url 'inventory-property-asset' assignment.asset_id %}">Back to the asset</a>{% endif %}</p>{% endif %}
 {% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The assignment was saved.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <section aria-labelledby="assignment-summary-heading" class="panel">
-  <h2 id="assignment-summary-heading">Assignment of {{ assignment.asset.asset_tag }}</h2>
+  <h2 id="assignment-summary-heading">Assignment of {{ subject }}</h2>
   <dl>
+    {% if assignment.is_quantity %}
+    <dt>Item</dt><dd>{{ assignment.item.name }}{% if assignment.variant %}, {{ assignment.variant.internal_id }}{% endif %}</dd>
+    <dt>Quantity assigned</dt><dd>{{ assignment.quantity }}</dd>
+    <dt>Outstanding</dt><dd>{{ assignment.outstanding }}</dd>
+    <dt>Permanently issued</dt><dd>{{ assignment.issued }}</dd>
+    {% if assignment.show_value %}
+    <dt>Outstanding value</dt><dd>{{ assignment.outstanding_value.rounded }}{% if not assignment.outstanding_value.complete %} (incomplete: {{ assignment.outstanding_value.unknown_quantity }} with an unknown cost){% endif %}</dd>
+    <dt>Permanently issued value</dt><dd>{{ assignment.issued_value.rounded }}{% if not assignment.issued_value.complete %} (incomplete: {{ assignment.issued_value.unknown_quantity }} with an unknown cost){% endif %}</dd>
+    {% endif %}
+    {% else %}
     <dt>Asset</dt><dd><a href="{% url 'inventory-property-asset' assignment.asset_id %}">{{ assignment.asset.asset_tag }}</a>, {{ assignment.asset.item.name }}</dd>
-    <dt>Assigned to</dt><dd>{{ assignee_label }}: {% if assignment.assignee_kind == "ASSET" and target_visible %}<a href="{% url 'inventory-property-asset' assignment.target_asset_id %}">{{ assignee }}</a>{% else %}{{ assignee }}{% endif %}</dd>
+    {% endif %}
+    <dt>Assigned to</dt><dd>{{ assignee_label }}: {% if assignment.assignee_kind == "ASSET" and target_visible %}<a href="{% url 'inventory-property-asset' assignment.target_asset_id %}">{{ assignee }}</a>{% elif recipient_page %}<a href="{% url 'inventory-recipient-property' assignment.recipient_id %}">{{ assignee }}</a>{% else %}{{ assignee }}{% endif %}</dd>
     <dt>Kind</dt><dd>{{ assignment.kind_label }}</dd>
     {% if assignment.current.expected_return_on %}<dt>Expected return</dt><dd><time>{{ assignment.current.expected_return_on.isoformat }}</time></dd>{% endif %}
     <dt>State</dt><dd>{% if assignment.returned %}Returned{% else %}Open{% endif %}</dd>
     <dt>Default return policy when assigned</dt><dd>{{ policy_label }}{% if assignment.return_policy == "DAYS" %} ({{ assignment.return_policy_days }} days){% endif %}</dd>
     <dt>Policy overridden</dt><dd>{% if assignment.current.policy_overridden %}Yes{% else %}No{% endif %}</dd>
     {% if prior_label %}<dt>Status before the permanent issue</dt><dd>{{ prior_label }}</dd>{% endif %}
-    <dt>Home location when assigned</dt><dd>{{ assignment.home_location.name }}</dd>
+    <dt>{% if assignment.is_quantity %}Taken from{% else %}Home location when assigned{% endif %}</dt><dd>{{ assignment.home_location.name }}</dd>
   </dl>
 </section>
 {% if not assignment.returned %}
@@ -24,10 +35,47 @@
   <h2 id="assignment-return-heading">Return</h2>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="return"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}">
+    {% if assignment.is_quantity %}
+    <p>Outstanding stock comes back first, then permanently issued stock. It comes back at the cost it left with.</p>
+    <p><label for="return-quantity">Quantity (empty for all {{ assignment.outstanding|add:assignment.issued }})</label>
+    <input id="return-quantity" name="quantity" type="number" min="1" max="{{ assignment.outstanding|add:assignment.issued }}" step="1"></p>
+    <p><label for="return-location">Return to</label>
+    <select id="return-location" name="return_location_id">{% for location in return_places %}<option value="{{ location.pk }}"{% if location.pk == assignment.home_location_id %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    {% endif %}
     <button type="submit" class="button">Record the return</button>
   </form>
 </section>
 <section aria-labelledby="assignment-convert-heading">
+  {% if assignment.is_quantity %}
+  <h2 id="assignment-convert-heading">Permanent issue</h2>
+  <p>A permanent issue removes the stock from the outstanding value; no stock moves. Only an assignment to a person can be permanently issued. Permanently issued stock can still be returned.</p>
+  {% if assignment.outstanding and assignment.assignee_kind == "RECIPIENT" %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}"><input type="hidden" name="kind" value="PERMANENT">
+    <p><label for="issue-quantity">Quantity to issue permanently (empty for all {{ assignment.outstanding }})</label>
+    <input id="issue-quantity" name="quantity" type="number" min="1" max="{{ assignment.outstanding }}" step="1"></p>
+    <p><label for="issue-reason">Reason</label>
+    <input id="issue-reason" name="reason" maxlength="2000" required></p>
+    <button type="submit" class="button">Issue permanently</button>
+  </form>
+  {% endif %}
+  {% if assignment.issued %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}">
+    <fieldset><legend>Convert permanently issued stock back to returnable</legend>
+    <p><label for="unissue-quantity">Quantity (empty for all {{ assignment.issued }})</label>
+    <input id="unissue-quantity" name="quantity" type="number" min="1" max="{{ assignment.issued }}" step="1"></p>
+    <p><label for="unissue-kind">Kind of what is outstanding afterwards</label>
+    <select id="unissue-kind" name="kind"><option value="INDEFINITE">Indefinite</option><option value="TEMPORARY">Temporary</option></select></p>
+    <p><label for="unissue-expected">Expected return date (temporary only)</label>
+    <input id="unissue-expected" name="expected_return_on" type="date"></p>
+    <p><label for="unissue-reason">Reason</label>
+    <input id="unissue-reason" name="reason" maxlength="2000" required></p>
+    <button type="submit" class="button">Convert back</button></fieldset>
+  </form>
+  {% endif %}
+</section>
+{% else %}
   <h2 id="assignment-convert-heading">{% if assignment.current.kind == "PERMANENT" %}Convert back to a returnable assignment{% else %}Convert to a permanent issue{% endif %}</h2>
   {% if assignment.current.kind == "PERMANENT" %}<p>The asset gets back the status it had before the permanent issue.</p>{% else %}<p>Only an assignment to a person who is the asset's custodian can become a permanent issue.</p>{% endif %}
   <form method="post">
@@ -43,6 +91,7 @@
     <button type="submit" class="button">Convert</button>
   </form>
 </section>
+{% endif %}
 {% if assignment.current.kind != "PERMANENT" %}
 <section aria-labelledby="assignment-override-heading">
   <h2 id="assignment-override-heading">Override the return terms</h2>
@@ -66,6 +115,8 @@
   {% for event in events %}
     <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
       <dl><dt>Kind</dt><dd>{{ event.kind_label }}</dd>
+      {% if event.quantity is not None %}<dt>Quantity</dt><dd>{{ event.quantity }}</dd>{% endif %}
+      {% if event.outstanding_quantity is not None %}<dt>Outstanding afterwards</dt><dd>{{ event.outstanding_quantity }}</dd><dt>Permanently issued afterwards</dt><dd>{{ event.issued_quantity }}</dd>{% endif %}
       {% if event.expected_return_on %}<dt>Expected return</dt><dd><time>{{ event.expected_return_on.isoformat }}</time></dd>{% endif %}
       {% if event.prior_label %}<dt>Status before the permanent issue</dt><dd>{{ event.prior_label }}</dd>{% endif %}
       {% if event.reason %}<dt>Reason</dt><dd>{{ event.reason }}</dd>{% endif %}</dl></li>

@@ -174,6 +174,11 @@ urlpatterns = [
         inventory_recipient_views.recipient_detail,
         name="inventory-recipient",
     ),
+    path(
+        "inventory/recipients/<str:recipient_id>/property/",
+        inventory_assignment_views.recipient_property,
+        name="inventory-recipient-property",
+    ),
     path("inventory/property/", inventory_property_views.property_list, name="inventory-property"),
     path(
         "inventory/property/<str:asset_id>/",

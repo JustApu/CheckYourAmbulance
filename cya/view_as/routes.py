@@ -40,6 +40,7 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-recipient-property",
         "inventory-property",
         "inventory-property-asset",
         "inventory-assignment",
@@ -270,6 +271,9 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         # under view-as by the middleware.
         "inventory-assignment",
         "inventory-my-property",
+        # What a recipient has (#613): only the assignments whose asset's home or quantity's
+        # source grants the target user property, values only with financial view there.
+        "inventory-recipient-property",
         "inventory-return-policies",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
@@ -435,6 +439,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-receipt-types",
         "inventory-recipients",
         "inventory-recipient",
+        "inventory-recipient-property",
         "inventory-property",
         "inventory-property-asset",
         "inventory-assignment",

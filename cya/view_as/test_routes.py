@@ -174,7 +174,7 @@ def _route_path(name, pattern, route_values=None):
         kwargs["item_id"] = route_values.get("catalog_item_id", kwargs["item_id"])
     if name == "inventory-supplier":
         kwargs["supplier_id"] = route_values.get("supplier_id", kwargs["supplier_id"])
-    if name == "inventory-recipient":
+    if name in {"inventory-recipient", "inventory-recipient-property"}:
         kwargs["recipient_id"] = route_values.get("recipient_id", kwargs["recipient_id"])
     if name == "inventory-property-asset":
         kwargs["asset_id"] = route_values.get("asset_id", kwargs["asset_id"])
