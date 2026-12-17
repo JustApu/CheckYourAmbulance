@@ -3,9 +3,16 @@
 from django.test import RequestFactory
 
 from cya.core.models import AuditEvent
-from cya.inventory import recall
+from cya.inventory import recall, returns
+from cya.inventory.models import InventoryTransferShortfall
 from cya.inventory.recall_views import recall_trace
 from cya.inventory.tests.test_allocation import AllocationCase
+from cya.inventory.tests.test_ledger import LATER
+from cya.inventory.tests.test_two_stage_transfers import (
+    DESTINATION_NAME,
+    SOURCE_NAME,
+    TwoStagePageCase,
+)
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
@@ -134,3 +141,58 @@ class RecallPageTests(AllocationCase):
         response = self.call(self.admin, {"item_id": self.item_id, "lot": "RCL"})
         self.assertContains(response, "Unit 2")
         self.assertContains(response, "Historical movements")
+
+
+class TwoStageRecallTests(TwoStagePageCase):
+    """Recall through a two-stage transfer's in-transit location (MOV-8, IAZ-5; 7797907525)."""
+
+    def traced(self, user):
+        events, more = recall.trace(user, item_id=self.item_id, lot="L1")
+        self.assertFalse(more)
+        return [
+            (event["kind"], event["quantity"], event["source_name"], event["destination_name"])
+            for event in events
+        ]
+
+    def test_dispatch_receipt_and_close_short_are_traced_only_with_both_endpoints(self):
+        received = self.dispatched(4)
+        self.receive(received, [4])
+        closed = self.dispatched(2)
+        self.close(closed, reason="Synthetic loss in transit")
+        legs = [
+            ("DISPATCH", 4, SOURCE_NAME, DESTINATION_NAME),
+            ("TRANSFER_RECEIPT", 4, SOURCE_NAME, DESTINATION_NAME),
+            ("DISPATCH", 2, SOURCE_NAME, DESTINATION_NAME),
+            ("TRANSIT_SHORTFALL", 2, SOURCE_NAME, DESTINATION_NAME),
+        ]
+        self.assertEqual(
+            {name: self.traced(user) for name, user in self.classes.items()},
+            {"source only": [], "destination only": [], "both ends": legs, "neither": []},
+        )
+        self.assertEqual(self.traced(self.admin), legs)
+        events, _more = recall.trace(self.both, item_id=self.item_id, lot="L1")
+        shortfall = events[-1]
+        self.assertEqual(shortfall["reason"], "Synthetic loss in transit")
+        self.assertEqual(shortfall["label"], "Closed short in transit")
+
+    def test_a_later_return_of_found_stock_leaves_the_transit_history_unchanged(self):
+        closed = self.dispatched(2)
+        self.close(closed)
+        before = self.traced(self.both)
+        shortfall = InventoryTransferShortfall.objects.get(transfer_id=closed)
+        self.invoke(
+            returns.post_return,
+            header={"source": "OTHER", "source_text": "Synthetic found later"},
+            lines=[
+                {
+                    "item_id": self.item_id,
+                    "location_id": self.cabinet,
+                    "quantity": 1,
+                    "lot": "L1",
+                    "expiry": LATER,
+                    "transfer_shortfall_id": str(shortfall.pk),
+                }
+            ],
+        )
+        self.assertEqual(self.traced(self.both), before)
+        self.assertEqual([row[0] for row in before], ["DISPATCH", "TRANSIT_SHORTFALL"])

@@ -3,13 +3,19 @@
 A recall trace is a read of history, not a statement about current stock. It lists where an exact
 item/lot was issued, transferred and disposed of, as the ledger recorded it. Consumable stock
 issued to a destination leaves Inventory (LED-6); nothing here infers what is on a vehicle now.
+
+A two-stage transfer (MOV-8, issue #592) moves stock through its own parentless in-transit
+location. Its legs are read through the transfer's actual endpoints, as IAZ-5 reads the transfer:
+with *view stock* at both its source and its destination the dispatch (source to in transit), each
+receipt (in transit to the destination) and a close-short write-off (TRANSIT_SHORTFALL, with the
+close reason) are shown; with either end hidden none of them is.
 """
 
 import datetime
 
 from cya.authorization.backend import canonical_id
 from cya.inventory import ledger
-from cya.inventory.models import CatalogItem, LedgerLine
+from cya.inventory.models import CatalogItem, InventoryTransfer, LedgerLine
 from cya.inventory.receiving import Access
 
 MAX_EVENTS = 2000
@@ -22,6 +28,16 @@ KIND_LABELS = {
     "DONATION": "Donation",
     "CUSTOM": "Custom destination",
     "OTHER": "Other",
+}
+
+
+EVENT_LABELS = {
+    "ISSUE": "Issue",
+    "TRANSFER": "Transfer",
+    "DISPOSITION": "Disposition",
+    "DISPATCH": "Dispatched (in transit)",
+    "TRANSFER_RECEIPT": "Received from transit",
+    "TRANSIT_SHORTFALL": "Closed short in transit",
 }
 
 
@@ -50,6 +66,7 @@ def _identity(line):
 def _event(line, kind, quantity, *, source, destination, reason="", document=None):
     return {
         "kind": kind,
+        "label": EVENT_LABELS[kind],
         "effective_at": line.effective_at,
         "recorded_at": line.ledger_transaction.recorded_at,
         "item": line.item,
@@ -71,11 +88,24 @@ def _event(line, kind, quantity, *, source, destination, reason="", document=Non
     }
 
 
+def _transits(organization_id, viewable):
+    """{in-transit location id: its two-stage transfer} for transfers whose source and destination
+    are both viewable (IAZ-5); the in-transit location itself is parentless (MOV-8)."""
+    rows = InventoryTransfer.objects.filter(
+        organization_id=organization_id,
+        transit_location__isnull=False,
+        source_location_id__in=viewable,
+        destination_location_id__in=viewable,
+    ).select_related("source_location", "destination_location")
+    return {str(row.transit_location_id): row for row in rows}
+
+
 def trace(user, *, item_id, lot, variant_id=None, expiry=None, limit=MAX_EVENTS):
     """Historical issues, transfers and disposals of one exact item/lot visible to ``user``.
 
     ``variant_id=None`` includes every variant of the item. A transfer appears once, and only
-    when both of its stock locations are visible. Results are ordered like the ledger replay and
+    when both of its stock locations are visible; a two-stage transfer's legs, through its
+    in-transit location, when both of its endpoints are. Results are ordered like the ledger replay and
     bounded; ``more`` says when the bound was reached.
     """
     try:
@@ -102,12 +132,13 @@ def trace(user, *, item_id, lot, variant_id=None, expiry=None, limit=MAX_EVENTS)
     viewable = {pk for pk in access.parents if access.may("view_stock", pk)}
     if not viewable:
         return [], False
+    transits = _transits(user.organization_id, viewable)
     base = ledger.posted_lines().filter(
         organization_id=user.organization_id,
         ledger_transaction__organization_id=user.organization_id,
         item_id=item_id,
         lot=lot,
-        location_id__in=viewable,
+        location_id__in=viewable | set(transits),
     )
     if variant_id is not None:
         base = base.filter(variant_id=variant_id)
@@ -185,14 +216,8 @@ def trace(user, *, item_id, lot, variant_id=None, expiry=None, limit=MAX_EVENTS)
             destination_id = (
                 str(line.counterpart_location_id) if line.counterpart_location_id else None
             )
-            if (
-                destination_id is None
-                or source_id not in viewable
-                or destination_id not in viewable
-            ):
+            if destination_id is None:
                 continue
-            source = line.location
-            destination = line.counterpart_location
             quantity = -line.base_quantity
             key = (
                 str(line.ledger_transaction_id),
@@ -202,13 +227,55 @@ def trace(user, *, item_id, lot, variant_id=None, expiry=None, limit=MAX_EVENTS)
             )
             if transfer_legs.get(key, 0) != quantity:
                 continue
+            if destination_id in transits:
+                # A dispatch: from the source into the transfer's own in-transit location.
+                moved = transits[destination_id]
+                found.append(
+                    _event(
+                        line,
+                        "DISPATCH",
+                        quantity,
+                        source=line.location,
+                        destination=moved.destination_location,
+                    )
+                )
+            elif source_id in transits:
+                # A receipt: from the in-transit location to the transfer's destination.
+                moved = transits[source_id]
+                found.append(
+                    _event(
+                        line,
+                        "TRANSFER_RECEIPT",
+                        quantity,
+                        source=moved.source_location,
+                        destination=line.counterpart_location,
+                    )
+                )
+            elif source_id in viewable and destination_id in viewable:
+                found.append(
+                    _event(
+                        line,
+                        "TRANSFER",
+                        quantity,
+                        source=line.location,
+                        destination=line.counterpart_location,
+                    )
+                )
+        elif (
+            kind == "TRANSIT_SHORTFALL"
+            and line.base_quantity < 0
+            and str(line.location_id) in transits
+        ):
+            # What of a dispatch never arrived, written off when the transfer was closed short.
+            moved = transits[str(line.location_id)]
             found.append(
                 _event(
                     line,
-                    "TRANSFER",
-                    quantity,
-                    source=source,
-                    destination=destination,
+                    "TRANSIT_SHORTFALL",
+                    -line.base_quantity,
+                    source=moved.source_location,
+                    destination=moved.destination_location,
+                    reason=moved.close_reason or transaction.reason,
                 )
             )
         elif kind == "WITHDRAWAL" and line.base_quantity < 0:

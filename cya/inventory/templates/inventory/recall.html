@@ -36,7 +36,7 @@
       <tr>
         <td><time datetime="{{ event.effective_at|utc_iso }}">{{ event.effective_at|station_time }}</time></td>
         <td><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time></td>
-        <td>{{ event.kind|title }}</td>
+        <td>{{ event.label }}</td>
         <td>{{ event.item.name }}{% if event.variant %} — {{ event.variant.internal_id }}{% endif %}; lot {{ event.lot|default:"(blank)" }}{% if event.expiry %}; expires {{ event.expiry.isoformat }}{% endif %}</td>
         <td>{{ event.quantity }} {{ event.unit }}</td>
         <td>{{ event.source_name }}</td>
