@@ -19,15 +19,16 @@
   <p>{{ summary.usable }} {{ summary.item.base_unit }} usable of {{ summary.total }} {{ summary.item.base_unit }} shown.</p>
   <table>
     <caption class="visually-hidden">Stock groups of {{ summary.item.name }}{% if summary.variant %} {{ summary.variant.internal_id }}{% endif %}</caption>
-    <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th></tr></thead>
+    <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Threshold here</th></tr></thead>
     <tbody>
-    {% for group in summary.groups %}
+    {% for group, here in summary.rows %}
     <tr>
       <td>{{ group.location.name }}</td>
       <td>{% if group.lot %}{{ group.lot }}{% else %}No lot{% endif %}</td>
       <td>{% if group.expiry %}{{ group.expiry.isoformat }}{% else %}No date{% endif %}</td>
       <td>{{ group.quantity }} {{ summary.item.base_unit }}</td>
       <td>{% if group.usable %}Usable{% elif group.available_quantity %}{{ group.available_quantity }} of {{ group.quantity }} usable ({{ group.held_quantity }} held){% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}{% if group.warning_days %}; expiring within {{ group.warning_days }} day{{ group.warning_days|pluralize }}{% endif %}</td>
+      <td>{% for state in here %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.variant %}Variant{% else %}Whole item{% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% empty %}None{% endfor %}</td>
     </tr>
     {% endfor %}
     </tbody>

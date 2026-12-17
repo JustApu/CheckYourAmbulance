@@ -23,7 +23,7 @@ Quantity placement is refused with `INSUFFICIENT_STOCK` unless the whole request
 
 ## Effect on stock and movements
 
-`stock.unusable_reasons(..., held=True)` adds `HELD` after `EXPIRED` and before the location reasons. `stock_groups`, `usable_quantity`, thresholds and stock pages use the same hold state. A partly held group reports its held and unheld quantities rather than calling the whole group unusable.
+`stock.unusable_reasons(..., held=True)` adds `HELD` after `EXPIRED` and before the location reasons. `stock_groups`, `usable_quantity`, [thresholds](inventory-thresholds.md) and stock pages use the same hold state. A partly held group reports its held and unheld quantities rather than calling the whole group unusable.
 
 Allocation suggests and accepts only the unheld part of a group for withdrawals and transfers, and still applies the expiry, quarantine and in-transit rules. Disposition keeps its physical-pick exception: usable, expired, held and quarantined stock may be disposed of with adjust, but never in-transit stock. Receipts, returns and inbound transfer legs are not blocked because their destination is held; the stock is held when read afterwards.
 

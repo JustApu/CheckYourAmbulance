@@ -3880,3 +3880,175 @@ class StockHoldEvent(models.Model):
 
     def __str__(self):
         return f"StockHoldEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Thresholds (SPEC 10.11 RPL-1 to RPL-3, issue #600). A stock_threshold row is the immutable
+# identity of one threshold: its scope (one location, a location and everything beneath it, or the
+# agency), item and optional variant. Its levels are versioned in append-only events: SET carries
+# the levels in force from then on, CLEARED ends them, and a later SET revives the threshold.
+THRESHOLD_SCOPES = ("DIRECT", "SUBTREE", "AGENCY")
+THRESHOLD_EVENT_TYPES = ("SET", "CLEARED")
+MAX_THRESHOLD_REASON = 1000
+
+
+def _threshold_key():
+    """scope:location:item:variant, never NULL, so the unique key covers AGENCY and parent rows
+    (MariaDB lets a UNIQUE index hold many NULLs)."""
+    from django.db.models.functions import Coalesce, Concat
+
+    text = models.CharField(max_length=128, db_collation="ascii_bin")
+    return Concat(
+        models.F("scope"),
+        models.Value(":"),
+        Coalesce(models.F("location"), models.Value("-"), output_field=text),
+        models.Value(":"),
+        models.F("item"),
+        models.Value(":"),
+        Coalesce(models.F("variant"), models.Value("-"), output_field=text),
+        output_field=text,
+    )
+
+
+class StockThreshold(models.Model):
+    """The identity of one threshold (RPL-1, RPL-2). Append-only; its levels are events."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    scope = models.CharField(max_length=8, db_collation="ascii_bin")
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    threshold_key = models.GeneratedField(
+        expression=_threshold_key(),
+        output_field=models.CharField(max_length=128, db_collation="ascii_bin"),
+        db_persist=True,
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "stock_threshold"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="stock_threshold_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "threshold_key"], name="stock_threshold_key"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(scope__in=THRESHOLD_SCOPES), name="stock_threshold_scope"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(scope="AGENCY", location__isnull=True)
+                    | models.Q(scope__in=("DIRECT", "SUBTREE"), location__isnull=False)
+                ),
+                name="stock_threshold_scope_location",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "item", "variant"], name="stock_threshold_item"),
+        ]
+
+    def __str__(self):
+        return f"StockThreshold {self.scope} ({self.pk})"
+
+
+class StockThresholdEvent(models.Model):
+    """One SET or CLEARED revision of a threshold's levels (RPL-1, AUD-4). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    threshold = models.ForeignKey(StockThreshold, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=8)
+    minimum = models.BigIntegerField(null=True)
+    target = models.BigIntegerField(null=True)
+    maximum = models.BigIntegerField(null=True)
+    reason = models.TextField(default="", blank=True)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "stock_threshold_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="stock_threshold_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["threshold", "sequence"], name="stock_threshold_evt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="stock_threshold_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=THRESHOLD_EVENT_TYPES),
+                name="stock_threshold_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(minimum__isnull=True) | models.Q(minimum__gte=0))
+                    & (models.Q(target__isnull=True) | models.Q(target__gte=0))
+                    & (models.Q(maximum__isnull=True) | models.Q(maximum__gte=0))
+                ),
+                name="stock_threshold_evt_levels_min",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (
+                        models.Q(minimum__isnull=True)
+                        | models.Q(target__isnull=True)
+                        | models.Q(minimum__lte=models.F("target"))
+                    )
+                    & (
+                        models.Q(target__isnull=True)
+                        | models.Q(maximum__isnull=True)
+                        | models.Q(target__lte=models.F("maximum"))
+                    )
+                    & (
+                        models.Q(minimum__isnull=True)
+                        | models.Q(maximum__isnull=True)
+                        | models.Q(minimum__lte=models.F("maximum"))
+                    )
+                ),
+                name="stock_threshold_evt_levels_order",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(event_type="SET")
+                    & (
+                        models.Q(minimum__isnull=False)
+                        | models.Q(target__isnull=False)
+                        | models.Q(maximum__isnull=False)
+                    )
+                )
+                | models.Q(
+                    event_type="CLEARED",
+                    minimum__isnull=True,
+                    target__isnull=True,
+                    maximum__isnull=True,
+                ),
+                name="stock_threshold_evt_levels_set",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "threshold", "sequence"], name="stock_threshold_evt_order"
+            ),
+        ]
+
+    def __str__(self):
+        return f"StockThresholdEvent {self.event_type} #{self.sequence} ({self.pk})"

@@ -29,6 +29,9 @@ ISOLATION_MARKERS = frozenset(
         "ISO-ASSET-2",
         "Synthetic isolation monitor",
         "Synthetic isolation hold",  # #595: the agency-A hold reason
+        # #600: the agency-A threshold item's name and internal id.
+        "Synthetic isolation threshold item",
+        "ISO-THR-1",
     }
 )
 
@@ -52,6 +55,7 @@ class InventoryIsolationFixtures:
             "return_id": self.agency_a_return(),
             "disposition_id": self.agency_a_disposition(),
             "hold_id": self.agency_a_hold(),
+            "threshold_id": self.agency_a_threshold(),
         }
 
     def inventory_route_objects_of_a(self):
@@ -245,6 +249,29 @@ class InventoryIsolationFixtures:
             reason="Synthetic isolation hold",
         ).pk
 
+    def agency_a_threshold(self):
+        """One agency threshold of agency A (#600), recorded the way its command writes it."""
+        from cya.inventory.models import CatalogItem
+        from cya.testing.thresholds import record_threshold
+
+        return record_threshold(
+            organization=self.org,
+            user=self.crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="ISO-THR-1",
+                name="Synthetic isolation threshold item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            minimum=5,
+            target=10,
+            reason="Synthetic isolation threshold",
+        ).pk
+
     def agency_a_discrepancy(self):
         """One discrepancy of agency A (#589), for the discrepancy page route."""
         from cya.inventory.models import InventoryDiscrepancy, StorageLocation
@@ -313,6 +340,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
+    "inventory-threshold": (("threshold_id", "threshold_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
 }
 
@@ -452,6 +480,29 @@ def seed_view_as_records(*, organization, crew, admin_context):
         reason="Synthetic view-as hold",
     )
 
+    # A threshold (#600) for the threshold page: an agency threshold is seen with view_stock at
+    # the root, which the grant there covers. The database admits one only from its set command,
+    # so it is recorded the way that command writes it.
+    from cya.testing.thresholds import record_threshold
+
+    threshold = record_threshold(
+        organization=organization,
+        user=crew,
+        item=CatalogItem.objects.create(
+            organization=organization,
+            internal_id="VIEW-AS-THR-1",
+            name="Synthetic view-as threshold item",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="CONSUMABLE",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        ),
+        minimum=5,
+        target=10,
+        reason="Synthetic view-as threshold",
+    )
+
     # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
     discrepancy = InventoryDiscrepancy.objects.create(
         organization=organization,
@@ -528,4 +579,5 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
         "hold_id": str(hold.pk),
+        "threshold_id": str(threshold.pk),
     }

@@ -521,6 +521,36 @@ def _blank_rows(rows, count):
     return [*rows, *(_blank() for _ in range(count))]
 
 
+def _prefill(query):
+    """A new transfer started from a replenishment suggestion (RPL-3, issue #600): its source,
+    destination and one row, shown for the user to check and save. Nothing is saved, and a value
+    that is not valid is left out; saving checks everything again."""
+
+    def valid(value):
+        try:
+            return canonical_id(value) if value else None
+        except (TypeError, ValueError):
+            return None
+
+    header = {}
+    for field, key in (
+        ("source_location_id", "source"),
+        ("destination_location_id", "destination"),
+    ):
+        value = valid(query.get(key))
+        if value:
+            header[field] = value
+    rows = []
+    item_id, _slash, variant_id = query.get("target", "").partition("/")
+    item_id, quantity = valid(item_id), query.get("quantity", "").strip()
+    if item_id and (not variant_id or valid(variant_id)) and re.match(r"^[0-9]{1,12}$", quantity):
+        row = _blank()
+        row["target"] = item_id + (f"/{valid(variant_id)}" if variant_id else "")
+        row["quantity"] = quantity
+        rows.append(row)
+    return header, _blank_rows(rows, EMPTY_ROWS - len(rows))
+
+
 def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
@@ -701,8 +731,7 @@ def transfer_new(request):
                         return HttpResponseRedirect(target + "?saved=1")
                     status = refused
     else:
-        header = {}
-        rows = _blank_rows([], EMPTY_ROWS)
+        header, rows = _prefill(request.GET)
     try:
         editor = _editor(user, access, header, rows)
     except (DatabaseError, AuthorizationUnavailable, ValueError):

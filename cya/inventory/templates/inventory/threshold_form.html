@@ -1,0 +1,45 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>New stock threshold</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+<section class="panel" aria-labelledby="threshold-form-title">
+  <h2 id="threshold-form-title">Threshold</h2>
+  <p>Levels are whole base units of usable stock. Set at least one, with minimum ≤ target ≤ maximum. A threshold never blocks a receipt.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label>Applies to
+      <select name="scope">
+        <option value="DIRECT" {% if form.scope == "DIRECT" %}selected{% endif %}>This location only</option>
+        <option value="SUBTREE" {% if form.scope == "SUBTREE" %}selected{% endif %}>This location and everything beneath it</option>
+        {% if can_agency %}<option value="AGENCY" {% if form.scope == "AGENCY" %}selected{% endif %}>The whole agency</option>{% endif %}
+      </select>
+    </label>
+    <label>Location
+      <select name="location_id">
+        <option value="">None for the whole agency</option>
+        {% for location in locations %}<option value="{{ location.pk }}" {% if form.location_id == location.pk|stringformat:"s" %}selected{% endif %}>{{ location.name }}</option>{% endfor %}
+      </select>
+    </label></p>
+    <p><label>Item
+      <select name="item_id" required>
+        <option value="">Choose an item</option>
+        {% for item in items %}<option value="{{ item.pk }}" {% if form.item_id == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }} ({{ item.internal_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Variant
+      <select name="variant_id">
+        <option value="">Whole item (all its variants)</option>
+        {% for variant in variants %}<option value="{{ variant.pk }}" {% if form.variant_id == variant.pk|stringformat:"s" %}selected{% endif %}>{{ variant.item.name }} — {{ variant.internal_id }}</option>{% endfor %}
+      </select>
+    </label></p>
+    <p><label>Minimum <input name="minimum" value="{{ form.minimum }}" inputmode="numeric"></label>
+       <label>Target <input name="target" value="{{ form.target }}" inputmode="numeric"></label>
+       <label>Maximum <input name="maximum" value="{{ form.maximum }}" inputmode="numeric"></label></p>
+    <p><label>Reason (optional) <textarea name="reason" maxlength="1000">{{ form.reason }}</textarea></label></p>
+    <p><button type="submit">Set threshold</button> <a href="{% url 'inventory-thresholds' %}">Cancel</a></p>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

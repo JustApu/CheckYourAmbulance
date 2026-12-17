@@ -23,6 +23,7 @@ from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
+from cya.inventory import threshold_views as inventory_threshold_views
 from cya.inventory import transfer_views as inventory_transfer_views
 from cya.inventory import withdrawal_views as inventory_withdrawal_views
 
@@ -113,6 +114,22 @@ urlpatterns = [
     path("holds/new/", inventory_holds_views.hold_new, name="inventory-hold-new"),
     path("holds/<str:hold_id>/", inventory_holds_views.hold_detail, name="inventory-hold"),
     path("recall/", inventory_recall_views.recall_trace, name="inventory-recall"),
+    path("thresholds/", inventory_threshold_views.threshold_list, name="inventory-thresholds"),
+    path(
+        "thresholds/new/",
+        inventory_threshold_views.threshold_new,
+        name="inventory-threshold-new",
+    ),
+    path(
+        "thresholds/<str:threshold_id>/",
+        inventory_threshold_views.threshold_detail,
+        name="inventory-threshold",
+    ),
+    path(
+        "replenishment/",
+        inventory_threshold_views.replenishment,
+        name="inventory-replenishment",
+    ),
     path(
         "disposition-reasons/",
         inventory_disposition_views.disposition_reason_list,
