@@ -40,7 +40,13 @@ from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
+from cya.inventory.access import (
+    current_entries,
+    current_role_ids,
+    granting_permissions,
+    location_path,
+    resolve_access,
+)
 from cya.inventory.catalog import effective_settings
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -292,11 +298,15 @@ class Viewer:
         ).allowed
 
     def anywhere(self, permissions):
-        """Whether any of ``permissions`` is allowed at the root or at a location an entry names."""
+        """Whether any of ``permissions`` is allowed at the root or at a location an entry names.
+
+        A manage-stock allow names a place where view stock may be allowed (IAZ-4, #686).
+        """
+        granting = granting_permissions(permissions)
         places = {None} | {
             entry.location_id
             for entry in self.entries
-            if entry.permission in permissions and entry.effect == "ALLOW"
+            if entry.permission in granting and entry.effect == "ALLOW"
         }
         return any(
             self.allowed(permission, place) for permission in permissions for place in places

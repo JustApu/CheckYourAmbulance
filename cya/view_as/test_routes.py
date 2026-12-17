@@ -42,6 +42,8 @@ from cya.deficiencies.commands import record_correction, start_work
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
 from cya.inspections.commands import open_or_join_session
+from cya.inventory.tests.route_fixtures import VIEW_AS_ROUTE_KWARGS as INVENTORY_ROUTE_KWARGS
+from cya.inventory.tests.route_fixtures import seed_view_as_records
 from cya.kits.commands import add_kit_instance
 from cya.kits.definitions import (
     create_kit_definition,
@@ -170,14 +172,8 @@ def _route_path(name, pattern, route_values=None):
         kwargs["template_id"] = route_values.get("legacy_template_id", kwargs["template_id"])
     if name.startswith("kit-definition-content") and "item_id" in kwargs:
         kwargs["item_id"] = route_values.get("kit_content_item_id", kwargs["item_id"])
-    if name == "inventory-catalog-item":
-        kwargs["item_id"] = route_values.get("catalog_item_id", kwargs["item_id"])
-    if name == "inventory-supplier":
-        kwargs["supplier_id"] = route_values.get("supplier_id", kwargs["supplier_id"])
-    if name == "inventory-recipient":
-        kwargs["recipient_id"] = route_values.get("recipient_id", kwargs["recipient_id"])
-    if name == "inventory-property-asset":
-        kwargs["asset_id"] = route_values.get("asset_id", kwargs["asset_id"])
+    for key, value_key in INVENTORY_ROUTE_KWARGS.get(name, ()):
+        kwargs[key] = route_values.get(value_key, kwargs[key])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -696,105 +692,13 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
-        from cya.inventory.models import (
-            CatalogItem,
-            InventoryDiscrepancy,
-            InventoryReceipt,
-            InventoryWithdrawal,
-            ReceiptType,
-            Recipient,
-            StorageLocation,
-            Supplier,
-        )
-        from cya.inventory.receipt_types import ensure_default_receipt_types
-        from cya.testing.property import record_asset
-
-        catalog_item = CatalogItem.objects.create(
-            organization=self.org,
-            internal_id="VIEW-AS-1",
-            name="Synthetic view-as item",
-            base_unit="each",
-            kind="SERVICE",
-        )
-
-        supplier = Supplier.objects.create(
-            organization=self.org,
-            name="Synthetic view-as supplier",
-            name_key="synthetic view-as supplier",
-        )
-
-        recipient = Recipient.objects.create(
-            organization=self.org,
-            kind="ORGANIZATION",
-            external=True,
-            name="Synthetic view-as recipient",
-            name_key="synthetic view-as recipient",
-        )
-
-        # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
-        # stock at an active location, which a grant at the root covers.
-        StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
-        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
-        ensure_default_receipt_types(self.org.pk)
-        receipt = InventoryReceipt.objects.create(
-            organization=self.org,
-            source_type="OTHER",
-            source_text="Synthetic view-as donor",
-            receipt_type=ReceiptType.objects.get(organization=self.org, seed_key="DONATION"),
-            received_on=timezone.now().date(),
-            receiver_id=crew_id,
-            created_by_id=crew_id,
-            created_at=timezone.now(),
-        )
-
-        # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
-        # withdraw at an active location, which a grant at the root covers.
-        withdrawal = InventoryWithdrawal.objects.create(
-            organization=self.org,
-            destination="TRAINING",
-            created_by_id=crew_id,
-            created_at=timezone.now(),
-        )
-
-        # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
-        discrepancy = InventoryDiscrepancy.objects.create(
-            organization=self.org,
-            kind="OVERDRAW",
-            location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as shelf"
-            ),
-            summary="Synthetic view-as discrepancy",
-            opened_at=timezone.now(),
-        )
-
-        # Accountable property (#611): one asset at a storage location.
-        asset = record_asset(
-            organization=self.org,
-            user=crew,
-            asset_tag="VIEW-AS-ASSET-1",
-            item=CatalogItem.objects.create(
-                organization=self.org,
-                internal_id="VIEW-AS-AED",
-                name="Synthetic view-as monitor",
-                base_unit="each",
-                kind="INVENTORY",
-                tracking_mode="INDIVIDUAL",
-                lot_policy="NOT_TRACKED",
-                expiry_policy="NOT_TRACKED",
-            ),
-            home_location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as station"
-            ),
+        # The inventory module's records (cya/inventory/tests/route_fixtures.py; issue #692).
+        inventory_values = seed_view_as_records(
+            organization=self.org, crew=crew, admin_context=lambda: context(admin_id)
         )
 
         return {
-            "discrepancy_id": str(discrepancy.pk),
-            "receipt_id": str(receipt.pk),
-            "withdrawal_id": str(withdrawal.pk),
-            "catalog_item_id": str(catalog_item.pk),
-            "supplier_id": str(supplier.pk),
-            "recipient_id": str(recipient.pk),
-            "asset_id": str(asset.pk),
+            **inventory_values,
             "vehicle_id": vehicle_id,
             "template_id": template_id,
             "legacy_template_id": str(legacy_template.pk),

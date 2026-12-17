@@ -1,0 +1,403 @@
+"""What the inventory module registers with core (issue #692).
+
+Core collects these entries instead of listing inventory's own: the route marks
+(cya.routing.modules), the view-as and offboarding marks (cya.view_as.routes), the audit target
+types (cya.core.audit_repository), the audit table classification (tools/audit_enforcement.py)
+and the test registries that name inventory tables. An inventory feature changes this module, not
+the core files. The URL patterns themselves are in cya/inventory/urls.py.
+
+Plain data only: importing this module loads no model and needs no settings, because
+tools/audit_enforcement.py imports it outside Django.
+"""
+
+from types import MappingProxyType
+
+# Routes ---------------------------------------------------------------------------------------
+
+# The inventory module's routes (SPEC 16.0.0 TEN-7): answered only for an agency that has the
+# module (cya.routing.modules.ModuleMiddleware).
+ROUTES = frozenset(
+    {
+        "inventory-home",
+        "inventory-stock",
+        "inventory-value",
+        "inventory-receipts",
+        "inventory-receipt-new",
+        "inventory-receipt",
+        "inventory-withdrawals",
+        "inventory-withdrawal-new",
+        "inventory-withdrawal",
+        "inventory-returns",
+        "inventory-return-new",
+        "inventory-return",
+        "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
+        "inventory-holds",
+        "inventory-hold-new",
+        "inventory-hold",
+        "inventory-recall",
+        "inventory-transfers",
+        "inventory-transfer-new",
+        "inventory-transfer",
+        "inventory-transfer-receive",
+        "inventory-counts",
+        "inventory-count-new",
+        "inventory-count-spot",
+        "inventory-count",
+        "inventory-discrepancies",
+        "inventory-discrepancy",
+        "inventory-scan",
+        "inventory-labels",
+        "inventory-catalog",
+        "inventory-catalog-item",
+        "inventory-suppliers",
+        "inventory-supplier",
+        "inventory-receipt-types",
+        "inventory-recipients",
+        "inventory-recipient",
+        "inventory-property",
+        "inventory-property-asset",
+        "inventory-recipient-property",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
+    }
+)
+# The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
+# (cya.routing.modules.CORE_ROUTES), so a module cannot make one of its routes core.
+ACCESS_ROUTE = "inventory-access"
+# Every URL name cya/inventory/urls.py defines.
+URL_NAMES = ROUTES | {ACCESS_ROUTE}
+
+# View-as (SPEC TEN-15, issue #414) and offboarding (TEN-14, issue #335) marks, collected by
+# cya.view_as.routes; a URL name listed in neither set is refused there.
+VIEW_AS_READABLE = frozenset(
+    {
+        "inventory-home",
+        # The catalog (SPEC 10.6, issue #580) is readable as the target user; its writes are
+        # POSTs, refused under view-as by the middleware.
+        "inventory-catalog",
+        "inventory-catalog-item",
+        "inventory-suppliers",
+        "inventory-supplier",
+        "inventory-receipt-types",
+        "inventory-recipients",
+        "inventory-recipient",
+        # Accountable property (SPEC 10.13 PROP-1 to PROP-3, issue #611) shows only the assets whose
+        # home location grants the target user property, and costs only with financial view; its
+        # changes are POSTs, refused under view-as by the middleware.
+        "inventory-property",
+        "inventory-property-asset",
+        # Property assignments (SPEC 10.13 PROP-5, PROP-6, issue #613): an assignment shows only
+        # where the target user has property at its asset's home or its quantity's source; My
+        # property shows only the target user's own assignments; what a recipient has shows only
+        # the assignments the target user may see, values only with financial view there; the
+        # return policies need catalog at the agency root. Assigning, returning, converting,
+        # overriding and policy changes are POSTs, refused under view-as by the middleware.
+        "inventory-recipient-property",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
+        # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
+        # locations where the target user may view stock.
+        "inventory-stock",
+        # Stock value (SPEC 10.7 CST-3, issue #586): readable where the target user has financial
+        # view; corrections are POSTs, refused under view-as by the middleware.
+        "inventory-value",
+        # Receiving (SPEC 10.8 MOV-1, issue #587): the list and a receipt show only what the target
+        # user may see, and the new-receipt form is shown only to a target who may receive;
+        # saving, posting and discarding are POSTs, refused under view-as by the middleware.
+        "inventory-receipts",
+        "inventory-receipt-new",
+        "inventory-receipt",
+        # Withdrawals (SPEC 10.8 MOV-2 to MOV-6, issue #590): the list and a withdrawal show only
+        # what the target user may see, and the new-withdrawal form only to a target who may
+        # withdraw; the agency's destinations (MOV-4) only to a target with inventory settings at
+        # the root. Saving, posting, discarding and destination changes are POSTs, refused under
+        # view-as by the middleware. Returns (SPEC 10.8 MOV-9, issue #593) likewise: the list and
+        # a return show only what the target user may see, the new-return form only to a target
+        # who may return stock somewhere; posting is a POST, refused under view-as.
+        "inventory-withdrawals",
+        "inventory-withdrawal-new",
+        "inventory-withdrawal",
+        "inventory-returns",
+        "inventory-return-new",
+        "inventory-return",
+        "inventory-destinations",
+        # Dispositions (SPEC 10.8 MOV-3, MOV-11, issue #594): the list and a disposition show only
+        # what the target user may see, the new-disposition form only to a target with adjust at an
+        # active location, and the reason list only to a target with inventory settings at the
+        # root. Saving, posting, discarding and reason changes are POSTs, refused under view-as by
+        # the middleware.
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
+        # Holds and recall (SPEC 10.8 MOV-12, issue #595): the hold list, placement form and
+        # history show only the holds whose scope the target user may see; release is a POST,
+        # refused under view-as. The recall trace is read-only and shows only ledger movements
+        # at locations where the target may view stock.
+        "inventory-holds",
+        "inventory-hold-new",
+        "inventory-hold",
+        "inventory-recall",
+        # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
+        # what the target user may see, the new-transfer form only to a target with manage stock at
+        # an active location, and a receive page only the incoming delivery to a target who
+        # manages stock at its destination (OQ-108). Saving, posting, dispatching, discarding,
+        # receiving and closing are POSTs, refused under view-as by the middleware.
+        "inventory-transfers",
+        "inventory-transfer-new",
+        "inventory-transfer",
+        "inventory-transfer-receive",
+        # Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598): the list and a count show only what
+        # the target user may view stock at, and the count forms only to a target who may manage
+        # stock somewhere. Opening, recording, finishing and cancelling are POSTs, refused under
+        # view-as by the middleware.
+        "inventory-counts",
+        "inventory-count-new",
+        "inventory-count-spot",
+        "inventory-count",
+        # Discrepancies (SPEC 10.10 DSC-1, issue #589): readable where the target user may view
+        # stock; their changes are POSTs, refused under view-as by the middleware.
+        "inventory-discrepancies",
+        "inventory-discrepancy",
+        # Scanning and labels (SPEC 10.6 CAT-9, issue #583): looking a code up and issuing a
+        # label are POSTs, refused under view-as by the middleware; the pages themselves only
+        # show what the target user may see.
+        "inventory-scan",
+        "inventory-labels",
+        ACCESS_ROUTE,
+    }
+)
+# While offboarding, the inventory pages an Administrator could read stay readable, so the agency
+# can take its records (the access page is not listed).
+READABLE_WHILE_OFFBOARDING = frozenset(
+    {
+        "inventory-home",
+        "inventory-catalog",
+        "inventory-catalog-item",
+        "inventory-suppliers",
+        "inventory-supplier",
+        "inventory-receipt-types",
+        "inventory-recipients",
+        "inventory-recipient",
+        "inventory-property",
+        "inventory-property-asset",
+        "inventory-recipient-property",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
+        "inventory-stock",
+        "inventory-value",
+        "inventory-receipts",
+        "inventory-receipt-new",
+        "inventory-receipt",
+        "inventory-withdrawals",
+        "inventory-withdrawal-new",
+        "inventory-withdrawal",
+        "inventory-returns",
+        "inventory-return-new",
+        "inventory-return",
+        "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
+        "inventory-holds",
+        "inventory-hold-new",
+        "inventory-hold",
+        "inventory-recall",
+        "inventory-transfers",
+        "inventory-transfer-new",
+        "inventory-transfer",
+        "inventory-transfer-receive",
+        "inventory-counts",
+        "inventory-count-new",
+        "inventory-count-spot",
+        "inventory-count",
+        "inventory-discrepancies",
+        "inventory-discrepancy",
+        "inventory-scan",
+        "inventory-labels",
+    }
+)
+
+# Audit ----------------------------------------------------------------------------------------
+
+# Audit event target types and the cya.inventory.models class each names. The audit writer
+# (cya.core.audit_repository.append_audit) imports the model only for its own target type.
+AUDIT_TARGET_MODELS = MappingProxyType(
+    {
+        "STORAGE_LOCATION": "StorageLocation",
+        "CATALOG_ITEM": "CatalogItem",
+        "SUPPLIER": "Supplier",
+        "RECIPIENT": "Recipient",
+        "LEDGER_TRANSACTION": "LedgerTransaction",
+        "INVENTORY_RECEIPT": "InventoryReceipt",
+        "RECEIPT_TYPE": "ReceiptType",
+        "INVENTORY_DISCREPANCY": "InventoryDiscrepancy",
+        "SCAN_LABEL": "ScanLabel",
+        "PROPERTY_ASSET": "PropertyAsset",
+        "INVENTORY_WITHDRAWAL": "InventoryWithdrawal",
+        "INVENTORY_DESTINATION": "InventoryDestination",
+        "INVENTORY_TRANSFER": "InventoryTransfer",
+        "INVENTORY_COUNT": "InventoryCount",
+        "INVENTORY_RETURN": "InventoryReturn",
+        "INVENTORY_DISPOSITION": "InventoryDisposition",
+        "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
+        "INSPECTION_ITEM_CATALOG_MAP": "InspectionItemCatalogMap",
+        "PROPERTY_ASSIGNMENT": "PropertyAssignment",
+        "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
+        "STOCK_HOLD": "StockHold",
+    }
+)
+
+# The audit classification of inventory's tables (tools/audit_enforcement.py; the A and M rows of
+# docs/data-model-contracts.md; the V row for VERSIONED_TABLES). The database guards themselves
+# stay migration-owned (cya/inventory/migrations).
+APPEND_ONLY_TABLES = frozenset(
+    {
+        "storage_location_event",  # issue #578: immutable location history (SPEC 10.4 STO-4)
+        "inventory_grant",  # issue #579: append-only, effective-dated permission revisions
+        "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
+        "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
+        "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
+        # issue #610: inspection item to catalog item mapping revisions (SPEC 10.16 INT-2)
+        "inspection_item_catalog_map",
+        "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
+        "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
+        "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
+        "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
+        "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
+        "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
+        "inventory_receipt_event",  # issue #587: receipt history (SPEC 10.8 MOV-1, AUD-1)
+        "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
+        "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
+        "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
+        "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
+        "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
+        "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
+        "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
+        "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
+        "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
+        "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
+        "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
+        "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
+        "inventory_transfer_receipt",  # issue #592: two-stage receipts (SPEC 10.8 MOV-8)
+        "inventory_transfer_receipt_line",  # issue #592: what each receipt took in (MOV-8)
+        "inventory_transfer_shortfall",  # issue #592: written off when closed short (MOV-8)
+        "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
+        "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
+        "property_assignment",  # issue #613: assignments, written once (SPEC 10.13 PROP-5)
+        "property_assignment_event",  # issue #613: assignment history (PROP-5, PROP-6, AUD-1)
+        "stock_hold",  # issue #595: immutable hold placements (MOV-12)
+        "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
+    }
+)
+MUTABLE_TABLES = frozenset(
+    {
+        "storage_location",  # issue #578: audited current location projection (SPEC 10.4 STO-1)
+        "catalog_item",  # issue #580: shared catalog items (SPEC 10.6 CAT-1)
+        "catalog_variant",  # issue #580: item variants (SPEC 10.6 CAT-2)
+        "catalog_barcode",  # issue #580: barcodes, retired never edited (SPEC 10.6 CAT-1, CAT-9)
+        "supplier",  # issue #582: shared supplier directory, never deleted (SPEC 10.6 CAT-8)
+        "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
+        "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
+        "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
+        "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
+        "receipt_type",  # issue #668: agency receipt types, never deleted (SPEC 10.8 MOV-1)
+        "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
+        "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
+        "inventory_discrepancy",  # issue #589: current discrepancy state (SPEC 10.10 DSC-1)
+        "property_asset",  # issue #611: asset record, never deleted (SPEC 10.13 PROP-2, PROP-3)
+        "inventory_destination",  # issue #590: custom destinations, never deleted (MOV-4)
+        "inventory_withdrawal",  # issue #590: withdrawal header, frozen once posted (MOV-3)
+        "inventory_withdrawal_line",  # issue #590: withdrawal lines, draft-only (MOV-3, MOV-6)
+        "inventory_withdrawal_pick",  # issue #590: confirmed stock groups (MOV-2)
+        "inventory_count",  # issue #598: count header, closed once (SPEC 10.10 CNT-1, CNT-2)
+        "inventory_transfer",  # issue #591: transfer header, frozen once posted (MOV-7)
+        "inventory_transfer_line",  # issue #591: transfer lines, draft-only (MOV-3)
+        "inventory_transfer_pick",  # issue #591: confirmed stock groups (MOV-2)
+        "inventory_disposition_reason",  # issue #594: agency disposition reasons (MOV-11)
+        "inventory_disposition",  # issue #594: disposition header, frozen once posted
+        "inventory_disposition_line",  # issue #594: disposition lines, draft-only
+        "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
+    }
+)
+# Versioned tables: each change is a new revision row that names its prior one.
+VERSIONED_TABLES = frozenset(
+    {
+        "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
+    }
+)
+
+# Tests ----------------------------------------------------------------------------------------
+
+# The inventory tables a test that commits rows empties before its flush, in this order: the
+# append-only ones refuse the flush's DELETE, and the others refer to them
+# (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
+TEST_TRUNCATE_TABLES = (
+    "inspection_item_catalog_map",
+    "property_assignment_event",
+    "property_assignment",
+    "property_return_policy",
+    "inventory_disposition_event",
+    "inventory_disposition_pick",
+    "inventory_disposition_line",
+    "inventory_disposition",
+    "inventory_disposition_reason_event",
+    "inventory_disposition_reason",
+    "inventory_transfer_receipt_line",
+    "inventory_transfer_receipt",
+    "inventory_transfer_shortfall",
+    "inventory_transfer_event",
+    "inventory_transfer_pick",
+    "inventory_transfer_line",
+    "inventory_transfer",
+    "inventory_return_event",
+    "inventory_return_line",
+    "inventory_return",
+    "inventory_withdrawal_event",
+    "inventory_withdrawal_pick",
+    "inventory_withdrawal_line",
+    "inventory_withdrawal",
+    "inventory_destination_event",
+    "inventory_destination",
+    "inventory_count_event",
+    "inventory_count_line",
+    "inventory_count_group",
+    "inventory_count",
+    "inventory_receipt_event",
+    "inventory_receipt_line",
+    "inventory_receipt",
+    "receipt_type_event",
+    "receipt_type",
+    "catalog_supplier_quote",
+    "cost_correction",
+    "cost_layer",
+    "inventory_discrepancy_event",
+    "inventory_discrepancy",
+    "ledger_line",
+    "ledger_transaction",
+    "stock_hold_event",
+    "stock_hold",
+    "stock_balance",
+    "property_asset_event",
+    "property_asset",
+    "scan_label",
+    "recipient_event",
+    "recipient",
+    "supplier_event",
+    "catalog_event",
+    "catalog_supplier_item",
+    "supplier",
+    "catalog_barcode",
+    "unit_conversion",
+    "catalog_variant",
+    "catalog_item",
+    "inventory_grant",
+)

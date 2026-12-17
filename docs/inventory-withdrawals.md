@@ -14,6 +14,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **notes** (optional, up to 2,000 characters).
 - **lines** (up to 50), each with an item (and a variant when the item has variants), an optional packaging unit, the quantity **actually taken** in entered units, and the source location.
 - **picks:** each line names the stock groups (lot and expiry) it was taken from, with a base-unit quantity for each, covering the line.
+- **Only active consumable stock is issued (CAT-1).** A line's item and variant must be active when the draft is created, saved and posted (`CATALOG_ITEM_INACTIVE`), so a draft made before its item or variant was deactivated is refused until the line is changed; the stock itself stays readable and can still be moved, counted or disposed of.
 
 ## Choosing stock groups (MOV-2)
 
@@ -25,13 +26,14 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 
 - **Drafts hold nothing.** A draft or a discarded withdrawal changes no balance, reserves no stock and writes nothing to the ledger. Another posting may take the same stock first.
 - **Concurrency.** Every command holds the agency lock and checks the revision: a stale revision is refused with `STALE_REVISION`, and only a draft changes (`WITHDRAWAL_NOT_DRAFT`). An empty draft is refused when posted (`WITHDRAWAL_HAS_NO_LINES`).
-- **Posting does not revalidate the picks against the balance.** It checks that each confirmed group is still usable and refuses with the selection's reason otherwise (`STOCK_EXPIRED`, `STOCK_HELD`, `LOCATION_QUARANTINED`, `LOCATION_NOT_POSTABLE`): unusable stock is never issued by flooring. Then, under the lock, it removes from each group the smaller of the picked quantity and what the group holds (the ledger's floor-at-zero mode, `prepare_posting(floor_at_zero=True)`).
+- **Posting revalidates usability and holds, but not the picked quantity against the balance.** It checks that each confirmed group has no expiry, quarantine or in-transit reason and that the pick is within the group's unheld quantity, refusing with `STOCK_EXPIRED`, `STOCK_HELD`, `LOCATION_QUARANTINED` or `LOCATION_NOT_POSTABLE` as applicable. Unusable stock is never issued by flooring. Then, under the lock, it removes from each group the smaller of the picked quantity and what the group holds (the ledger's floor-at-zero mode, `prepare_posting(floor_at_zero=True)`).
 - **The document keeps what was taken.** Each pick records `removed`; each line records `removed` (the sum of its picks) and `overdrawn` (the line's base quantity less what was removed).
 - **Overdraw (DSC-1).** Every line with an overdrawn quantity opens one `OVERDRAW` discrepancy at the line's location for the line's item and variant and exactly that quantity, naming the posting transaction as its source when there is one, with the summary "Overdraw on withdrawal *id* line *n*: *q* taken beyond the recorded balance". The line links to it.
 - **One transaction or none.** The groups that removed something form one `WITHDRAWAL` transaction to the withdrawal's destination, effective when posted, one ledger line per such pick. For `CUSTOM` the transaction's `destination_text` is the custom destination's name; for an ambulance chosen from the vehicles, the vehicle's name. When nothing at all was removed, no transaction is written: the withdrawal is still posted, with no `posted_transaction`, and its discrepancies have no source transaction. They are traced through the posting command, which wrote both the `POSTED` event and each discrepancy's `OPENED` event, and through their summary. Under the agency lock, posting knows before it writes anything whether any group will give stock, so the command's response names the `transaction_id` only when that transaction is written, and is `null` otherwise.
 - **Example (AC-47(3)).** A group holds 10. Two drafts each pick 8. The first posted removes 8. The second keeps 8 on its document, removes 2 and opens an `OVERDRAW` discrepancy of 6.
 - **Replay (REC-4).** Sending a command again with the same operation id returns the original result and changes nothing.
 - **Posted is final.** A posted or discarded withdrawal, its lines and picks are never changed or deleted.
+- **Returns (MOV-9).** Stock that comes back is recorded as a [return](inventory-returns.md), which may name the posted withdrawal and is capped by what each pick removed and by each line's overdraw. A return never changes the withdrawal; the withdrawal page lists its returns and links to a new one.
 
 ## Custom destinations (MOV-4)
 
@@ -42,7 +44,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 ## Permissions (MOV-5, IAZ-1, IAZ-2)
 
 - **Drafting, editing, discarding and posting** need *withdraw* and *view stock* at every location the draft names, before and after the change.
-- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations, and lines and history at other locations are left out. Others find it absent (404), not denied (IAZ-5).
+- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations. Whatever the status, a draft's included, history lines at locations where the viewer lacks *view stock* are left out, and so are lines at other locations. Others find it absent (404), not denied (IAZ-5).
 - **Custom destinations** are managed with *inventory settings* at the agency root.
 
 ## History (AUD-1)
@@ -59,6 +61,10 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **`/inventory/destinations/`** lists and manages the custom destinations for users with *inventory settings* at the root.
 - **View-as and offboarding:** the pages are readable; every change is a POST, which is refused there.
 
+## Linked to a problem (INT-3, INT-4)
+
+While an agency has Inventory and Ambulance checks, a withdrawal may be created from a problem's restocking panel and name that problem (`deficiency_id`). The link is set only on create, never changed or cleared, and keeps the withdrawal going to the problem's ambulance. Posting is unchanged and leaves the problem, its obligations and checks alone. The detail page shows "Restocks problem" with a link while both modules are on, and only to a user who may view problems (the Problems section role the problem page requires). See [Inventory and Ambulance checks together](inventory-ambulance-integration.md) for the panel, the starting line and its unit, and the failure behavior.
+
 ## Database rules (`withdrawal_rules`)
 
 - **Tenant references:** every reference stays in the agency.
@@ -68,5 +74,6 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **`inventory_withdrawal_event` and `inventory_destination_event`:** append-only; one event per command; each comes from its command, matched to its event type, actor and time; the sequence is the next, and 1 exactly for `CREATED`; the snapshot is bound to the live rows when inserted.
 - **`inventory_destination`:** starts active at revision 1; each change adds 1 to the revision; never deleted.
 - **`cya_ledger_txn_bi`** also accepts a `WITHDRAWAL` transaction from an `INVENTORY_WITHDRAWAL_POST` command when its id is the `transaction_id` in that command's response.
+- **Problem link (`0049_withdrawal_deficiency_link_rules`):** `deficiency_id` is a tenant reference; a linked withdrawal is `AMBULANCE` to its problem's vehicle; the link never changes; the event snapshot has eleven header keys, its `deficiency_id` equal to the row's.
 - **Audit:** `INVENTORY_WITHDRAWAL` and `INVENTORY_DESTINATION` are added to the audit target check and guard.
 - **Reversing:** `withdrawal_rules` refuses to reverse while withdrawals, destinations, their lines, picks or events, audit events with either target, command receipts of their commands, or ledger transactions to a `CUSTOM` destination exist; restore a backup or rebuild the database instead.

@@ -7,7 +7,8 @@ or in transit (LOT-4). Expired stock is still physical stock and is still counte
 - Expired: the agency's date, in its time zone (TIME-5), is after the expiration date (LOT-3).
   Stock without an expiration date never expires.
 - Quarantine and in transit: the kind of the group's location (STO-3, MOV-8).
-- Held: holds arrive with #595, which adds them to ``unusable_reasons``.
+- Held: an active item/lot hold covers its whole scope, and a quantity hold covers its exact
+  stock groups (MOV-12, #595).
 
 Reading stock is not audited, because it changes nothing. ``stock_groups`` shows a user only the
 groups at locations where they have *view stock* (IAZ-1); other groups are absent, not redacted
@@ -26,9 +27,15 @@ from cya.inventory.access import current_entries, current_role_ids, resolve_acce
 from cya.inventory.models import StockBalance, StorageLocation
 
 EXPIRED = "EXPIRED"
+HELD = "HELD"
 QUARANTINED = "QUARANTINED"
 IN_TRANSIT = "IN_TRANSIT"
-REASON_LABELS = {EXPIRED: "Expired", QUARANTINED: "In quarantine", IN_TRANSIT: "In transit"}
+REASON_LABELS = {
+    EXPIRED: "Expired",
+    HELD: "Held",
+    QUARANTINED: "In quarantine",
+    IN_TRANSIT: "In transit",
+}
 MAX_GROUPS = 2000
 
 
@@ -64,11 +71,13 @@ def expiry_warning(expiry, today, *, item, inventory_days):
     return classify((expiry - today).days, intervals)
 
 
-def unusable_reasons(*, expiry, location_kind, today):
+def unusable_reasons(*, expiry, location_kind, today, held=False):
     """Why a stock group is not usable (LOT-4), in a fixed order; empty when it is usable."""
     reasons = []
     if is_expired(expiry, today):
         reasons.append(EXPIRED)
+    if held:
+        reasons.append(HELD)
     if location_kind == "QUARANTINE":
         reasons.append(QUARANTINED)
     elif location_kind == "IN_TRANSIT":
@@ -88,10 +97,18 @@ class StockGroup:
     reasons: tuple
     # EXW-2 (issue #601): the smallest warning interval the group is within, or None.
     warning_days: int | None = None
+    held_quantity: int = 0
 
     @property
     def usable(self):
         return not self.reasons
+
+    @property
+    def available_quantity(self):
+        """The part a routine operation may use: unheld and otherwise usable (LOT-4)."""
+        if any(reason != HELD for reason in self.reasons):
+            return 0
+        return max(0, self.quantity - self.held_quantity)
 
     @property
     def reason_labels(self):
@@ -174,6 +191,10 @@ def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_
         )[: limit + 1]
     )
     inventory_days = warning_intervals(user.organization_id)
+    shown = rows[:limit]
+    from cya.inventory import holds
+
+    held = holds.held_quantities(shown)
     groups = [
         StockGroup(
             balance_id=str(row.pk),
@@ -184,13 +205,17 @@ def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_
             expiry=row.expiry,
             quantity=row.quantity,
             reasons=unusable_reasons(
-                expiry=row.expiry, location_kind=row.location.kind, today=today
+                expiry=row.expiry,
+                location_kind=row.location.kind,
+                today=today,
+                held=held.get(str(row.pk), 0) > 0,
             ),
             warning_days=expiry_warning(
                 row.expiry, today, item=row.item, inventory_days=inventory_days
             ),
+            held_quantity=held.get(str(row.pk), 0),
         )
-        for row in rows[:limit]
+        for row in shown
     ]
     return groups, len(rows) > limit
 
@@ -202,14 +227,19 @@ def usable_quantity(organization, *, item_id, variant_id=None, today=None):
     allocation (MOV-2) compare against this, never against total stock.
     """
     today = today or agency_today(organization)
-    rows = StockBalance.objects.filter(
-        organization_id=organization.pk,
-        item_id=item_id,
-        variant_id=variant_id,
-        quantity__gt=0,
-        location__kind="ORDINARY",
-    ).exclude(expiry__lt=today)
-    return sum(rows.values_list("quantity", flat=True))
+    rows = list(
+        StockBalance.objects.filter(
+            organization_id=organization.pk,
+            item_id=item_id,
+            variant_id=variant_id,
+            quantity__gt=0,
+            location__kind="ORDINARY",
+        ).exclude(expiry__lt=today)
+    )
+    from cya.inventory import holds
+
+    held = holds.held_quantities(rows)
+    return sum(max(0, row.quantity - held.get(str(row.pk), 0)) for row in rows)
 
 
 def allowed_at_root(user, permission):

@@ -21,6 +21,23 @@ from cya.kits.views import UNAVAILABLE, _context_ids
 
 logger = logging.getLogger(__name__)
 
+
+def _catalog_map_link(user):
+    """Whether to link the item's catalog mapping page: only while the agency has both modules
+    and the user may map (SPEC 10.16 INT-1, INT-2; issue #610). The page checks again."""
+    from cya.routing.modules import BOTH, module_is_subscribed
+
+    if not module_is_subscribed(BOTH):
+        return False
+    from cya.inventory.item_catalog_map import may_map
+
+    try:
+        return may_map(user)
+    except Exception as error:  # noqa: BLE001 - a link only; the page reports its own failure
+        logger.error("catalog mapping link unavailable (%s)", type(error).__name__)
+        return False
+
+
 DENIAL = "MANAGE_ITEM_ALTERNATE_NAMES"
 LIST_LIMIT = 200
 MAX_QUERY = 100
@@ -90,6 +107,7 @@ def item_names(request, item_id):
             "errors": errors or [],
             "saved": saved,
             "entered": entered,
+            "catalog_map_link": _catalog_map_link(user),
         }
         return render(request, "kits/item_alias_detail.html", context, status=status)
 

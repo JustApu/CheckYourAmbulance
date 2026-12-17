@@ -54,6 +54,11 @@ class StorageLocation(models.Model):
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, default="ORDINARY")
     state = models.CharField(max_length=10, default="ACTIVE")
+    # The two-stage transfer whose dispatch made this in-transit location (MOV-8, issue #592):
+    # set exactly when the kind is IN_TRANSIT, and never changed.
+    transfer = models.OneToOneField(
+        "InventoryTransfer", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "storage_location"
@@ -70,6 +75,11 @@ class StorageLocation(models.Model):
                 condition=models.Q(state__in=LOCATION_STATES), name="storage_loc_state"
             ),
             models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="storage_loc_name"),
+            models.CheckConstraint(
+                condition=models.Q(kind="IN_TRANSIT", transfer__isnull=False)
+                | (~models.Q(kind="IN_TRANSIT") & models.Q(transfer__isnull=True)),
+                name="storage_loc_transit_transfer",
+            ),
         ]
 
     def __str__(self):
@@ -705,7 +715,15 @@ LEDGER_TRANSACTION_TYPES = (
     "WITHDRAWAL",
     "TRANSFER",
     "DISPOSITION",
+    # MOV-8 (#592): closing a two-stage transfer removes what never arrived from its in-transit
+    # location; the transfer records the shortfall and opens a TRANSFER_SHORT discrepancy.
+    "TRANSIT_SHORTFALL",
+    # A returnable quantity posted out of a location to its assignment, and back from it
+    # (PROP-5, CST-2, issue #613). Only the assignment commands post them.
+    "PROPERTY_ASSIGN",
+    "PROPERTY_RETURN",
 )
+PROPERTY_LEDGER_TYPES = ("PROPERTY_ASSIGN", "PROPERTY_RETURN")
 # MOV-4 destinations of a withdrawal. CUSTOM is one of the agency's own destinations
 # (inventory_destination); the withdrawal document names which, and the vehicle of an AMBULANCE
 # destination when the agency has vehicle checks (issue #590).
@@ -872,6 +890,12 @@ class LedgerLine(models.Model):
     )
     base_per_unit = models.PositiveIntegerField()
     effective_at = models.DateTimeField()
+    # The assignment a returnable quantity is posted out to or back from (PROP-5, CST-2, issue
+    # #613): set exactly on PROPERTY_ASSIGN and PROPERTY_RETURN lines, which the transaction's
+    # trigger checks when it seals them (a line is written before its transaction).
+    property_assignment = models.ForeignKey(
+        "PropertyAssignment", null=True, on_delete=models.PROTECT, related_name="ledger_lines"
+    )
 
     class Meta:
         db_table = "ledger_line"
@@ -1759,8 +1783,12 @@ class PropertyAssetEvent(models.Model):
             models.UniqueConstraint(
                 fields=["asset", "sequence"], name="property_asset_evt_sequence"
             ),
-            # One command writes one event (PROP-2).
-            models.UniqueConstraint(fields=["command"], name="property_asset_evt_command"),
+            # One command writes at most one event of each kind (PROP-2). An asset's own commands
+            # write one event; an assignment command (#613) may write a custody change and a
+            # status change of its asset, as a permanent issue to a person or its return does.
+            models.UniqueConstraint(
+                fields=["command", "event_type"], name="property_asset_evt_command_type"
+            ),
             models.CheckConstraint(
                 condition=models.Q(sequence__gte=1), name="property_asset_evt_seq_min"
             ),
@@ -1776,6 +1804,351 @@ class PropertyAssetEvent(models.Model):
 
     def __str__(self):
         return f"PropertyAssetEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Property assignment and default return policies (SPEC 10.13 PROP-5, PROP-6, issue #613). An
+# assignment issues an asset or a returnable quantity to a recipient, a vehicle, a location or
+# another asset; it is written once and never changed, and its events (assigned, returned,
+# converted, policy overridden) carry its current terms and, for a quantity, what is outstanding
+# and what is permanently issued.
+PROPERTY_ASSIGNEE_KINDS = ("RECIPIENT", "VEHICLE", "LOCATION", "ASSET")
+PROPERTY_ASSIGNMENT_KINDS = ("TEMPORARY", "INDEFINITE", "PERMANENT")
+PROPERTY_ASSIGNMENT_EVENT_TYPES = ("ASSIGNED", "RETURNED", "CONVERTED", "POLICY_OVERRIDDEN")
+# A default return policy (owner decisions 2026-12-16 and 2026-12-17): a number of days, indefinite
+# or never returned. NONE records that a scope no longer has its own default.
+PROPERTY_RETURN_POLICIES = ("DAYS", "INDEFINITE", "NEVER_RETURNED")
+PROPERTY_RETURN_POLICY_VALUES = (*PROPERTY_RETURN_POLICIES, "NONE")
+PROPERTY_RETURN_POLICY_SCOPES = ("CATEGORY", "ITEM")
+MAX_RETURN_POLICY_DAYS = 3650
+MAX_ASSIGNMENT_VEHICLE_TEXT = 200
+MAX_ASSIGNMENT_REASON = 2000
+
+
+class PropertyReturnPolicy(models.Model):
+    """One version of a default return policy (PROP-6), for a category or an item.
+
+    A category's policy is keyed on the category's exact text (``category``, binary collation, so
+    the match is case-sensitive; renaming a category leaves its policy behind). An item's policy
+    wins over its category's. Each change is a new version of its scope (``revision`` counts from
+    1), written by its command and never changed; the newest version is the policy in force.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    scope = models.CharField(max_length=8)
+    category = models.CharField(  # noqa: DJ001 (NULL for an item's policy)
+        max_length=100, null=True, db_collation="utf8mb4_bin"
+    )
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    revision = models.PositiveIntegerField()
+    policy = models.CharField(max_length=14)
+    days = models.PositiveIntegerField(null=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_return_policy"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_return_policy_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "category", "revision"],
+                name="property_return_policy_cat_rev",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "item", "revision"],
+                name="property_return_policy_item_rev",
+            ),
+            # One command writes one version.
+            models.UniqueConstraint(fields=["command"], name="property_return_policy_command"),
+            models.CheckConstraint(
+                condition=models.Q(scope="CATEGORY", item__isnull=True, category__regex=r"\S")
+                | models.Q(scope="ITEM", item__isnull=False, category__isnull=True),
+                name="property_return_policy_scope",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(policy="DAYS", days__gte=1, days__lte=MAX_RETURN_POLICY_DAYS)
+                | models.Q(policy__in=("INDEFINITE", "NEVER_RETURNED", "NONE"), days__isnull=True),
+                name="property_return_policy_value",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="property_return_policy_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "scope"], name="property_policy_scope_idx"),
+        ]
+
+    def __str__(self):
+        return f"PropertyReturnPolicy {self.scope} r{self.revision} ({self.pk})"
+
+
+class PropertyAssignment(models.Model):
+    """One assignment of an asset or a returnable quantity (PROP-5), written by its assign command
+    and never changed.
+
+    The subject is an asset, or a returnable quantity: ``item`` (and ``variant`` when the item has
+    variants) and ``quantity`` in base units, posted out of ``home_location`` (its source
+    location) by a PROPERTY_ASSIGN ledger transaction whose lines name this assignment (CST-2).
+    ``home_location`` is the asset's home when it was assigned, or a quantity's source location;
+    it scopes the ``property`` grant for the assignment (IAZ-2). The assignee is exactly one of a recipient, a vehicle (one of the
+    agency's vehicles when it has Ambulance checks, otherwise ``vehicle_text``), a location or
+    another asset. ``kind``, ``expected_return_on`` and ``policy_overridden`` are the terms it was
+    assigned on; its events carry the current terms. ``return_policy`` is the default policy in
+    force at assignment (NULL when none applied). ``prior_status`` is the asset's status just
+    before a permanent issue, restored when it ends (PROP-6).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    asset = models.ForeignKey(
+        PropertyAsset, null=True, on_delete=models.PROTECT, related_name="assignments"
+    )
+    # A returnable quantity (#613 part B): the item or variant and the base quantity assigned;
+    # all NULL for an asset.
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.BigIntegerField(null=True)
+    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    assignee_kind = models.CharField(max_length=9)
+    recipient = models.ForeignKey(
+        Recipient, null=True, on_delete=models.PROTECT, related_name="property_assignments"
+    )
+    vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle_text = models.CharField(max_length=MAX_ASSIGNMENT_VEHICLE_TEXT, default="", blank=True)
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    target_asset = models.ForeignKey(
+        PropertyAsset, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    kind = models.CharField(max_length=10)
+    expected_return_on = models.DateField(null=True)
+    return_policy = models.CharField(  # noqa: DJ001 (NULL when no default applied)
+        max_length=14, null=True
+    )
+    return_policy_days = models.PositiveIntegerField(null=True)
+    policy_overridden = models.BooleanField(default=False)
+    override_reason = models.TextField(default="", blank=True)
+    prior_status = models.CharField(  # noqa: DJ001 (NULL unless permanently issued)
+        max_length=20, null=True
+    )
+
+    class Meta:
+        db_table = "property_assignment"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_assignment_org_id"
+            ),
+            # An asset, or a returnable quantity of an item (#613 part B).
+            models.CheckConstraint(
+                condition=models.Q(
+                    asset__isnull=False,
+                    item__isnull=True,
+                    variant__isnull=True,
+                    quantity__isnull=True,
+                )
+                | models.Q(asset__isnull=True, item__isnull=False, quantity__gte=1),
+                name="property_assignment_subject",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        assignee_kind="RECIPIENT",
+                        recipient__isnull=False,
+                        vehicle__isnull=True,
+                        vehicle_text="",
+                        location__isnull=True,
+                        target_asset__isnull=True,
+                    )
+                    | models.Q(
+                        assignee_kind="VEHICLE",
+                        recipient__isnull=True,
+                        vehicle__isnull=False,
+                        vehicle_text="",
+                        location__isnull=True,
+                        target_asset__isnull=True,
+                    )
+                    | models.Q(
+                        assignee_kind="VEHICLE",
+                        recipient__isnull=True,
+                        vehicle__isnull=True,
+                        vehicle_text__regex=r"\S",
+                        location__isnull=True,
+                        target_asset__isnull=True,
+                    )
+                    | models.Q(
+                        assignee_kind="LOCATION",
+                        recipient__isnull=True,
+                        vehicle__isnull=True,
+                        vehicle_text="",
+                        location__isnull=False,
+                        target_asset__isnull=True,
+                    )
+                    | models.Q(
+                        assignee_kind="ASSET",
+                        recipient__isnull=True,
+                        vehicle__isnull=True,
+                        vehicle_text="",
+                        location__isnull=True,
+                        target_asset__isnull=False,
+                    )
+                ),
+                name="property_assignment_assignee",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(target_asset=models.F("asset")),
+                name="property_assignment_not_itself",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind="TEMPORARY", expected_return_on__isnull=False)
+                | models.Q(kind__in=("INDEFINITE", "PERMANENT"), expected_return_on__isnull=True),
+                name="property_assignment_kind",
+            ),
+            # A permanent issue is to a recipient, who becomes the custodian (PROP-6).
+            models.CheckConstraint(
+                condition=~models.Q(kind="PERMANENT") | models.Q(assignee_kind="RECIPIENT"),
+                name="property_assignment_permanent_recipient",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(return_policy__isnull=True, return_policy_days__isnull=True)
+                | models.Q(
+                    return_policy="DAYS",
+                    return_policy_days__gte=1,
+                    return_policy_days__lte=MAX_RETURN_POLICY_DAYS,
+                )
+                | models.Q(
+                    return_policy__in=("INDEFINITE", "NEVER_RETURNED"),
+                    return_policy_days__isnull=True,
+                ),
+                name="property_assignment_policy",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(policy_overridden=False, override_reason="")
+                | models.Q(policy_overridden=True, override_reason__regex=r"\S"),
+                name="property_assignment_override",
+            ),
+            # An asset's status before its permanent issue; a quantity has no status.
+            models.CheckConstraint(
+                condition=models.Q(
+                    kind="PERMANENT",
+                    asset__isnull=False,
+                    prior_status__in=PROPERTY_OUTSTANDING_STATUSES,
+                )
+                | (
+                    ~models.Q(kind="PERMANENT", asset__isnull=False)
+                    & models.Q(prior_status__isnull=True)
+                ),
+                name="property_assignment_prior_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAssignment {self.kind} ({self.pk})"
+
+
+class PropertyAssignmentEvent(models.Model):
+    """One immutable change to an assignment (PROP-5, PROP-6, AUD-1).
+
+    ``kind``, ``expected_return_on``, ``policy_overridden`` and ``prior_status`` are the
+    assignment's terms after the change: the latest event's are the current ones. ``reason`` is
+    required for a conversion and a policy override, and is the override reason of an ASSIGNED
+    event. ``snapshot`` repeats the assignment's fixed record.
+
+    For a returnable quantity (CST-2, CST-5), ``quantity`` is what the event moved: assigned,
+    returned, or converted between returnable and permanently issued (NULL for a policy
+    override), and ``outstanding_quantity`` and ``issued_quantity`` are what is still accountable
+    and what is permanently issued after it; all three are NULL for an asset. An asset's RETURNED
+    event is its last; a quantity's is its last when nothing is left outstanding or issued.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    assignment = models.ForeignKey(
+        PropertyAssignment, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=17)
+    kind = models.CharField(max_length=10)
+    expected_return_on = models.DateField(null=True)
+    policy_overridden = models.BooleanField(default=False)
+    prior_status = models.CharField(  # noqa: DJ001 (NULL unless a permanent issue is involved)
+        max_length=20, null=True
+    )
+    reason = models.TextField(default="", blank=True)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+    # A returnable quantity's movement and state after this event (#613 part B); NULL for an asset.
+    quantity = models.BigIntegerField(null=True)
+    outstanding_quantity = models.BigIntegerField(null=True)
+    issued_quantity = models.BigIntegerField(null=True)
+
+    class Meta:
+        db_table = "property_assignment_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="property_assignment_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["assignment", "sequence"], name="property_assignment_evt_seq"
+            ),
+            # One command writes one assignment event.
+            models.UniqueConstraint(fields=["command"], name="property_assignment_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="property_assignment_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=PROPERTY_ASSIGNMENT_EVENT_TYPES),
+                name="property_assignment_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind="TEMPORARY", expected_return_on__isnull=False)
+                | models.Q(kind__in=("INDEFINITE", "PERMANENT"), expected_return_on__isnull=True),
+                name="property_assignment_evt_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(prior_status__isnull=True)
+                | models.Q(prior_status__in=PROPERTY_OUTSTANDING_STATUSES),
+                name="property_assignment_evt_prior",
+            ),
+            # PROP-6: a conversion and an override each give a reason.
+            models.CheckConstraint(
+                condition=~models.Q(event_type__in=("CONVERTED", "POLICY_OVERRIDDEN"))
+                | models.Q(reason__regex=r"\S"),
+                name="property_assignment_evt_reason",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    quantity__isnull=True,
+                    outstanding_quantity__isnull=True,
+                    issued_quantity__isnull=True,
+                )
+                | (
+                    models.Q(outstanding_quantity__gte=0, issued_quantity__gte=0)
+                    & (models.Q(quantity__isnull=True) | models.Q(quantity__gte=1))
+                ),
+                name="property_assignment_evt_quantity",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAssignmentEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
 # Agency-defined withdrawal destinations (SPEC 10.8 MOV-4, issue #590). They are inventory
@@ -1899,6 +2272,12 @@ class InventoryWithdrawal(models.Model):
         LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
     )
     posted_at = models.DateTimeField(null=True)
+    # SPEC 10.16 INT-3 (issue #610): the problem a restocking withdrawal was started from, set
+    # only when it is created and never changed. It goes to that problem's vehicle. Nothing here
+    # changes the problem (INT-4); migration 0042 holds the link, its tenant and its vehicle.
+    deficiency = models.ForeignKey(
+        "cya_deficiencies.Deficiency", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "inventory_withdrawal"
@@ -1960,6 +2339,13 @@ class InventoryWithdrawal(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(revision__gte=1), name="inv_withdrawal_revision"
+            ),
+            # INT-3: a withdrawal linked to a problem goes to an ambulance chosen from the
+            # vehicles; the rules migration checks that it is the problem's vehicle.
+            models.CheckConstraint(
+                condition=models.Q(deficiency__isnull=True)
+                | models.Q(destination="AMBULANCE", vehicle__isnull=False),
+                name="inv_withdrawal_link_vehicle",
             ),
         ]
         indexes = [
@@ -2129,3 +2515,1368 @@ class InventoryWithdrawalEvent(models.Model):
 
     def __str__(self):
         return f"InventoryWithdrawalEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598). A **spot count** is one direct observation,
+# recorded and finished by one command. A **count session** is opened over a scope (a location and
+# everything beneath it, optionally narrowed to a category or to an item or variant), counted by
+# several people whose progress is saved as they go, and finished or cancelled. Counting takes no
+# stock lock and never writes the ledger, so movements continue (CNT-2); finishing changes no
+# balance (CNT-3). Expected quantities, reconciliation and adjustments are CNT-4 (issue #599),
+# which computes each line's expected quantity from the ledger at that line's counted_at.
+COUNT_KINDS = ("SPOT", "SESSION")
+COUNT_STATUSES = ("OPEN", "FINISHED", "CANCELLED")
+COUNT_FINDINGS = ("COUNTED", "UNEXPECTED", "NOT_FOUND")
+COUNT_EVENT_TYPES = ("OPENED", "LINES_RECORDED", "FINISHED", "CANCELLED")
+MAX_COUNT_TITLE = 200
+MAX_COUNT_NOTE = 2000
+MAX_COUNT_CANCEL_REASON = 2000
+MAX_COUNT_CATEGORY = 100  # as catalog_item.category
+MAX_COUNTED_QUANTITY = 10_000_000  # base units
+
+
+class InventoryCount(models.Model):
+    """One spot count or count session (CNT-1) and its fixed scope.
+
+    ``location`` is the scope: it and every location beneath it. ``category`` (a catalog item
+    category, matched exactly) or ``item`` (with an optional ``variant``) narrows it; the scope
+    never changes once opened. A spot count is created ``FINISHED`` by its one command; a session
+    starts ``OPEN`` and is finished or cancelled (with a reason). It holds no quantity of its own.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=7)
+    status = models.CharField(max_length=9, default="OPEN")
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    category = models.CharField(
+        max_length=MAX_COUNT_CATEGORY, default="", blank=True, db_collation="utf8mb4_bin"
+    )
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    title = models.CharField(max_length=MAX_COUNT_TITLE, default="", blank=True)
+    note = models.TextField(default="", blank=True)
+    opened_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    opened_at = models.DateTimeField()
+    finished_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    finished_at = models.DateTimeField(null=True)
+    cancelled_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    cancelled_at = models.DateTimeField(null=True)
+    cancel_reason = models.TextField(default="", blank=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "inventory_count"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_org_id"),
+            models.CheckConstraint(condition=models.Q(kind__in=COUNT_KINDS), name="inv_count_kind"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=COUNT_STATUSES), name="inv_count_status"
+            ),
+            # A spot count is finished by the command that records it.
+            models.CheckConstraint(
+                condition=~models.Q(kind="SPOT") | models.Q(status="FINISHED"),
+                name="inv_count_spot_finished",
+            ),
+            # The scope narrows by a category or by an item (and variant), never both.
+            models.CheckConstraint(
+                condition=models.Q(category="") | models.Q(item__isnull=True),
+                name="inv_count_scope_one",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(variant__isnull=True) | models.Q(item__isnull=False),
+                name="inv_count_scope_variant",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="OPEN",
+                        finished_by__isnull=True,
+                        finished_at__isnull=True,
+                        cancelled_by__isnull=True,
+                        cancelled_at__isnull=True,
+                        cancel_reason="",
+                    )
+                    | models.Q(
+                        status="FINISHED",
+                        finished_by__isnull=False,
+                        finished_at__isnull=False,
+                        cancelled_by__isnull=True,
+                        cancelled_at__isnull=True,
+                        cancel_reason="",
+                    )
+                    | models.Q(
+                        status="CANCELLED",
+                        finished_by__isnull=True,
+                        finished_at__isnull=True,
+                        cancelled_by__isnull=False,
+                        cancelled_at__isnull=False,
+                        cancel_reason__regex=r"\S",
+                    )
+                ),
+                name="inv_count_closed",
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="inv_count_revision"),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "opened_at"], name="inv_count_status_at"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCount {self.kind} {self.status} ({self.pk})"
+
+
+class InventoryCountGroup(models.Model):
+    """One stock group on a session's opening worklist (CNT-1, CNT-2).
+
+    The worklist is captured when the session is opened, so the sheet stays stable while
+    movements continue, and never changes. It is only the blind worklist, a membership
+    snapshot: it holds no quantity and is not a reconciliation baseline. Issue #599 computes each
+    count line's expected quantity from the ledger at that line's ``counted_at`` (CNT-4).
+    Stock found that is not on it is recorded as an ``UNEXPECTED`` line, never added here.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="groups")
+    group_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="+")
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+
+    class Meta:
+        db_table = "inventory_count_group"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_group_org_id"),
+            models.UniqueConstraint(
+                fields=["count", "group_number"], name="inv_count_group_number"
+            ),
+            models.UniqueConstraint(fields=["count", "balance"], name="inv_count_group_balance"),
+            models.CheckConstraint(
+                condition=models.Q(group_number__gte=1), name="inv_count_group_num_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountGroup #{self.group_number} ({self.pk})"
+
+
+class InventoryCountLine(models.Model):
+    """One counted line (CNT-1): who counted what, where, when, and how many, in base units.
+
+    ``finding`` is ``COUNTED`` (a worklist group, or for a spot count an existing stock group),
+    ``UNEXPECTED`` (stock not on the worklist, or not an existing group) or ``NOT_FOUND`` (a
+    worklist group marked missing, at quantity 0). ``counter`` and ``counted_at`` are the
+    recording command's actor and instant; ``command`` is that command's receipt. A line is never
+    edited or deleted: a correction is a new line naming the line it ``replaces``, and a line is
+    replaced at most once. Expected quantities are not recorded here (CNT-4, issue #599).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="lines")
+    line_number = models.PositiveIntegerField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    counted_quantity = models.BigIntegerField()
+    finding = models.CharField(max_length=10)
+    group = models.ForeignKey(
+        InventoryCountGroup, null=True, on_delete=models.PROTECT, related_name="lines"
+    )
+    balance = models.ForeignKey(StockBalance, null=True, on_delete=models.PROTECT, related_name="+")
+    # The columns carry the standard receipt-attribution names, so the uniform command-receipt
+    # guard check (cya.core.audit_schema) covers this table like every other command table.
+    counter = models.ForeignKey(
+        "cya_accounts.User",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_column="actor_user_id",
+    )
+    counted_at = models.DateTimeField(db_column="recorded_at")
+    replaces = models.OneToOneField(
+        "self", null=True, on_delete=models.PROTECT, related_name="replaced_by"
+    )
+
+    class Meta:
+        db_table = "inventory_count_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_line_org_id"),
+            models.UniqueConstraint(fields=["count", "line_number"], name="inv_count_line_number"),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_count_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    counted_quantity__gte=0, counted_quantity__lte=MAX_COUNTED_QUANTITY
+                ),
+                name="inv_count_line_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(finding__in=COUNT_FINDINGS), name="inv_count_line_finding"
+            ),
+            # NOT_FOUND is a worklist group at zero; UNEXPECTED is never a worklist group.
+            models.CheckConstraint(
+                condition=~models.Q(finding="NOT_FOUND")
+                | models.Q(counted_quantity=0, group__isnull=False),
+                name="inv_count_line_not_found",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(finding="UNEXPECTED") | models.Q(group__isnull=True),
+                name="inv_count_line_unexpected",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(replaces__isnull=True) | ~models.Q(replaces=models.F("id")),
+                name="inv_count_line_not_self",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountLine #{self.line_number} ({self.pk})"
+
+
+class InventoryCountEvent(models.Model):
+    """One immutable command on a count, with its header after the command, the worklist it
+    captured (``OPENED`` only) and the lines it recorded."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=14)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_count_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_evt_org_id"),
+            models.UniqueConstraint(fields=["count", "sequence"], name="inv_count_evt_sequence"),
+            models.UniqueConstraint(fields=["command"], name="inv_count_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_count_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=COUNT_EVENT_TYPES), name="inv_count_evt_type"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Returns (SPEC 10.8 MOV-9, 10.7 CST-2, LOT-1, issue #593). A return brings stock back into a
+# location in one command: it is posted as one RETURN ledger transaction when it is recorded, has
+# no draft (MOV-3, LED-5 list none), and is never changed. It may link to the posted withdrawal
+# the stock came from; the withdrawal is never changed by it (AC-50 item 4).
+MAX_RETURN_SOURCE_TEXT = 200
+MAX_RETURN_NOTES = 2000
+RETURN_EVENT_TYPES = ("POSTED",)
+
+
+class InventoryReturn(models.Model):
+    """One posted return (MOV-9): where the stock came back from, and its transaction.
+
+    ``source`` is one of the MOV-4 kinds, read as where the stock came back from: CUSTOM names
+    ``custom_destination``; AMBULANCE names ``vehicle`` when the agency has vehicle checks,
+    otherwise the ambulance in ``source_text``; OTHER explains itself in ``source_text``.
+    ``withdrawal`` is the posted withdrawal the stock came from, when linked; every line of a
+    linked return then names a line of that withdrawal.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    source = models.CharField(max_length=9)
+    custom_destination = models.ForeignKey(
+        InventoryDestination, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    source_text = models.CharField(max_length=MAX_RETURN_SOURCE_TEXT, default="", blank=True)
+    notes = models.TextField(default="", blank=True)
+    withdrawal = models.ForeignKey(
+        InventoryWithdrawal, null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    posted_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_return"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_return_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(source__in=LEDGER_DESTINATIONS), name="inv_return_source"
+            ),
+            # MOV-4 kinds as sources: the detail each kind uses, and only that detail.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        source="CUSTOM",
+                        custom_destination__isnull=False,
+                        vehicle__isnull=True,
+                        source_text="",
+                    )
+                    | models.Q(
+                        source="AMBULANCE",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=False,
+                        source_text="",
+                    )
+                    | models.Q(
+                        source="AMBULANCE",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        source_text__regex=r"\S",
+                    )
+                    | models.Q(
+                        source="OTHER",
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        source_text__regex=r"\S",
+                    )
+                    | models.Q(
+                        source__in=("TRAINING", "STATION", "EVENT", "DONATION"),
+                        custom_destination__isnull=True,
+                        vehicle__isnull=True,
+                        source_text="",
+                    )
+                ),
+                name="inv_return_source_detail",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "posted_at"], name="inv_return_posted_at"),
+        ]
+
+    def __str__(self):
+        return f"InventoryReturn {self.source} ({self.pk})"
+
+
+class InventoryReturnLine(models.Model):
+    """One line of a return: what came back, into which location and stock group.
+
+    ``quantity`` is in the entered unit (``unit_conversion``; NULL is the base unit) and
+    ``base_quantity`` in base units. ``ledger_line`` is the RETURN ledger line it posted.
+    A line of a linked return names ``withdrawal_line``; with ``withdrawal_pick`` it returns
+    stock that pick removed (same lot and expiry, at most what it removed), and without one it
+    returns stock the line took beyond the record (its overdraw). A line of an unlinked return
+    may instead name ``transfer_shortfall``: it returns stock a closed transfer wrote off as never
+    arriving (same item or variant, lot and expiry, at most the shortfall; MOV-8, MOV-9).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    inventory_return = models.ForeignKey(
+        InventoryReturn, on_delete=models.PROTECT, related_name="lines"
+    )
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    base_quantity = models.BigIntegerField()
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    withdrawal_line = models.ForeignKey(
+        InventoryWithdrawalLine, null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+    withdrawal_pick = models.ForeignKey(
+        InventoryWithdrawalPick, null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="+")
+    # MOV-8, MOV-9 (#592): stock a closed transfer wrote off as never arriving, found later.
+    transfer_shortfall = models.ForeignKey(
+        "InventoryTransferShortfall", null=True, on_delete=models.PROTECT, related_name="returns"
+    )
+
+    class Meta:
+        db_table = "inventory_return_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_return_line_org_id"),
+            models.UniqueConstraint(
+                fields=["inventory_return", "line_number"], name="inv_return_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_return_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, base_quantity__gte=1),
+                name="inv_return_line_quantity",
+            ),
+            # A pick is named only with its withdrawal line.
+            models.CheckConstraint(
+                condition=models.Q(withdrawal_pick__isnull=True)
+                | models.Q(withdrawal_line__isnull=False),
+                name="inv_return_line_pick_line",
+            ),
+            # A line returns against a withdrawal or a transfer's shortfall, not both.
+            models.CheckConstraint(
+                condition=models.Q(withdrawal_line__isnull=True)
+                | models.Q(transfer_shortfall__isnull=True),
+                name="inv_return_line_one_source",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReturnLine #{self.line_number} ({self.pk})"
+
+
+class InventoryReturnEvent(models.Model):
+    """The immutable record of a return as its posting command wrote it (AUD-1)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    inventory_return = models.ForeignKey(
+        InventoryReturn, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=6)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_return_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_return_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["inventory_return", "sequence"], name="inv_return_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_return_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_return_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=RETURN_EVENT_TYPES),
+                name="inv_return_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryReturnEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Transfers (SPEC 10.8 MOV-2, MOV-3, MOV-7, MOV-8, 10.7 LED-5, issues #591 and #592). A transfer
+# is drafted, then either posted as one TRANSFER ledger transaction that moves the confirmed stock
+# groups from its source location to its destination with their lot, expiry and cost layers, or
+# dispatched in two stages (MOV-8): dispatching moves them into the transfer's own in-transit
+# location, each receipt moves what arrived on to the destination, and the transfer is RECEIVED
+# once nothing is left in transit or CLOSED when what never arrived is written off as its
+# shortfall. A draft holds nothing. Unlike a withdrawal there is no overdraw: posting or
+# dispatching moves every confirmed quantity or nothing.
+TRANSFER_STATUSES = ("DRAFT", "POSTED", "DISCARDED", "IN_TRANSIT", "RECEIVED", "CLOSED")
+TRANSFER_DISPATCHED_STATUSES = ("IN_TRANSIT", "RECEIVED", "CLOSED")
+# MOV-8: chosen on the draft. An IMMEDIATE transfer is posted; a TWO_STAGE one is dispatched.
+TRANSFER_MODES = ("IMMEDIATE", "TWO_STAGE")
+TRANSFER_EVENT_TYPES = (
+    "CREATED",
+    "UPDATED",
+    "DISCARDED",
+    "POSTED",
+    "DISPATCHED",
+    "RECEIVED",
+    "CLOSED",
+)
+MAX_TRANSFER_NOTES = 2000
+
+
+class InventoryTransfer(models.Model):
+    """One transfer (MOV-3, MOV-7, MOV-8): its two locations and what posting or dispatch wrote.
+
+    Every line moves stock from ``source_location`` to ``destination_location``, which differ.
+    A posted transfer names the TRANSFER transaction its posting wrote and is never changed; a
+    discarded draft is kept. A dispatched transfer (MOV-8) names its own in-transit location and
+    the TRANSFER transaction that moved its stock there; its receipts and shortfall are
+    ``receipts`` and ``shortfalls``. ``closed_at`` is when it became RECEIVED or CLOSED, and
+    ``close_reason`` why a CLOSED transfer was closed short. ``mode`` is chosen on the draft:
+    an IMMEDIATE transfer is posted and a TWO_STAGE one dispatched (MOV-8); it never changes
+    once the draft is posted, dispatched or discarded.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    status = models.CharField(max_length=10, default="DRAFT")
+    mode = models.CharField(max_length=9, default="IMMEDIATE")
+    source_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    destination_location = models.ForeignKey(
+        StorageLocation, on_delete=models.PROTECT, related_name="+"
+    )
+    notes = models.TextField(default="", blank=True)
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_at = models.DateTimeField(null=True)
+    transit_location = models.OneToOneField(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    dispatch_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    dispatched_at = models.DateTimeField(null=True)
+    closed_at = models.DateTimeField(null=True)
+    close_reason = models.TextField(default="", blank=True)
+
+    class Meta:
+        db_table = "inventory_transfer"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=TRANSFER_STATUSES), name="inv_transfer_status"
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(source_location=models.F("destination_location")),
+                name="inv_transfer_two_locations",
+            ),
+            # A posted transfer always moved something, so it names its transaction.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="POSTED",
+                        posted_transaction__isnull=False,
+                        posted_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(status="POSTED")
+                        & models.Q(posted_transaction__isnull=True, posted_at__isnull=True)
+                    )
+                ),
+                name="inv_transfer_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_transfer_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mode__in=TRANSFER_MODES), name="inv_transfer_mode"
+            ),
+            # MOV-8: only a two-stage transfer is dispatched, and only an immediate one posted.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(status__in=TRANSFER_DISPATCHED_STATUSES) | models.Q(mode="TWO_STAGE")
+                )
+                & (~models.Q(status="POSTED") | models.Q(mode="IMMEDIATE")),
+                name="inv_transfer_mode_status",
+            ),
+            # MOV-8: a dispatched transfer names its in-transit location and dispatch.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status__in=TRANSFER_DISPATCHED_STATUSES,
+                        transit_location__isnull=False,
+                        dispatch_transaction__isnull=False,
+                        dispatched_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(status__in=TRANSFER_DISPATCHED_STATUSES)
+                        & models.Q(
+                            transit_location__isnull=True,
+                            dispatch_transaction__isnull=True,
+                            dispatched_at__isnull=True,
+                        )
+                    )
+                ),
+                name="inv_transfer_dispatched",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status__in=("RECEIVED", "CLOSED"), closed_at__isnull=False)
+                    | (
+                        ~models.Q(status__in=("RECEIVED", "CLOSED"))
+                        & models.Q(closed_at__isnull=True)
+                    )
+                ),
+                name="inv_transfer_closed",
+            ),
+            # Only a transfer closed short says why.
+            models.CheckConstraint(
+                condition=models.Q(status="CLOSED", close_reason__regex=r"\S")
+                | (~models.Q(status="CLOSED") & models.Q(close_reason="")),
+                name="inv_transfer_close_reason",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "created_at"], name="inv_transfer_status_at"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransfer {self.status} ({self.pk})"
+
+
+class InventoryTransferLine(models.Model):
+    """One line of a transfer: what moves and how much.
+
+    ``quantity`` is in the entered unit (``unit_conversion``; NULL is the base unit) and
+    ``base_quantity`` the same in base units; the line's confirmed groups (picks) add up to
+    exactly ``base_quantity``. ``physical_override`` records that they differ from the
+    suggestion (MOV-2). A line never changes: a draft's lines are replaced as a whole.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(InventoryTransfer, on_delete=models.PROTECT, related_name="lines")
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    base_quantity = models.BigIntegerField()
+    physical_override = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "inventory_transfer_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_line_org_id"),
+            models.UniqueConstraint(
+                fields=["transfer", "line_number"], name="inv_transfer_line_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_transfer_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, base_quantity__gte=1),
+                name="inv_transfer_line_quantity",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferLine #{self.line_number} ({self.pk})"
+
+
+class InventoryTransferPick(models.Model):
+    """One stock group at the transfer's source confirmed for a line, and how much from it, in
+    base units (MOV-2). A group is named once per transfer."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    line = models.ForeignKey(InventoryTransferLine, on_delete=models.PROTECT, related_name="picks")
+    pick_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="+")
+    quantity = models.BigIntegerField()
+
+    class Meta:
+        db_table = "inventory_transfer_pick"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_pick_org_id"),
+            models.UniqueConstraint(
+                fields=["line", "pick_number"], name="inv_transfer_pick_number"
+            ),
+            models.UniqueConstraint(fields=["line", "balance"], name="inv_transfer_pick_group"),
+            models.CheckConstraint(
+                condition=models.Q(pick_number__gte=1), name="inv_transfer_pick_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_transfer_pick_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferPick #{self.pick_number} ({self.pk})"
+
+
+class InventoryTransferEvent(models.Model):
+    """One immutable change to a transfer, with the header, lines and picks after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(InventoryTransfer, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=10)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_transfer_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_transfer_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["transfer", "sequence"], name="inv_transfer_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_transfer_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_transfer_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=TRANSFER_EVENT_TYPES),
+                name="inv_transfer_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class InventoryTransferReceipt(models.Model):
+    """One receipt of a dispatched transfer at its destination (MOV-8).
+
+    ``ledger_transaction`` is the TRANSFER transaction that moved what arrived from the transfer's
+    in-transit location to its destination; its actor and recorded instant are who received it
+    and when. ``receipt_number`` counts the transfer's receipts from 1. Append-only.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(
+        InventoryTransfer, on_delete=models.PROTECT, related_name="receipts"
+    )
+    receipt_number = models.PositiveIntegerField()
+    ledger_transaction = models.OneToOneField(
+        LedgerTransaction, on_delete=models.PROTECT, related_name="+"
+    )
+    notes = models.TextField(default="", blank=True)
+
+    class Meta:
+        db_table = "inventory_transfer_receipt"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_transfer_receipt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["transfer", "receipt_number"], name="inv_transfer_receipt_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(receipt_number__gte=1), name="inv_transfer_receipt_num_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferReceipt #{self.receipt_number} ({self.pk})"
+
+
+class InventoryTransferReceiptLine(models.Model):
+    """How much of one dispatched pick a receipt took in, in base units (MOV-8). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    receipt = models.ForeignKey(
+        InventoryTransferReceipt, on_delete=models.PROTECT, related_name="lines"
+    )
+    pick = models.ForeignKey(
+        InventoryTransferPick, on_delete=models.PROTECT, related_name="received"
+    )
+    quantity = models.BigIntegerField()
+
+    class Meta:
+        db_table = "inventory_transfer_receipt_line"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_transfer_rcpt_line_org_id"
+            ),
+            models.UniqueConstraint(fields=["receipt", "pick"], name="inv_transfer_rcpt_line_pick"),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_transfer_rcpt_line_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferReceiptLine {self.quantity} ({self.pk})"
+
+
+class InventoryTransferShortfall(models.Model):
+    """What of one dispatched pick never arrived, written off when its transfer was closed short
+    (MOV-8): ``ledger_line`` is the TRANSIT_SHORTFALL line that removed it from the in-transit
+    location and ``discrepancy`` the TRANSFER_SHORT discrepancy it opened. A return of stock
+    found later may name it (MOV-9). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    transfer = models.ForeignKey(
+        InventoryTransfer, on_delete=models.PROTECT, related_name="shortfalls"
+    )
+    pick = models.OneToOneField(
+        InventoryTransferPick, on_delete=models.PROTECT, related_name="shortfall"
+    )
+    quantity = models.BigIntegerField()
+    ledger_line = models.OneToOneField(LedgerLine, on_delete=models.PROTECT, related_name="+")
+    discrepancy = models.OneToOneField(
+        InventoryDiscrepancy, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_transfer_shortfall"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_transfer_short_org_id"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_transfer_short_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryTransferShortfall {self.quantity} ({self.pk})"
+
+
+# Dispositions (SPEC 10.8 MOV-3, MOV-11, 10.7 LED-5, issue #594). A disposition is drafted, then
+# posted as one DISPOSITION ledger transaction; a draft holds nothing. Its lines name the stock
+# groups the user confirmed, and posting removes exactly those quantities (there is no overdraw).
+# Reasons are agency inventory settings (IAZ-2): four seeded kinds plus agency-added ones. The
+# supplier-return seed is the only reason that names a supplier (MOV-11).
+DISPOSITION_STATUSES = ("DRAFT", "POSTED", "DISCARDED")
+DISPOSITION_EVENT_TYPES = ("CREATED", "UPDATED", "DISCARDED", "POSTED")
+DISPOSITION_REASON_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+DISPOSITION_REASON_SEED_KEYS = (
+    "EXPIRED",
+    "DAMAGED",
+    "DISCARDED",
+    "RETURNED_TO_SUPPLIER",
+)
+MAX_DISPOSITION_REASON_NAME = 100
+MAX_DISPOSITION_REASON_SORT_ORDER = 1000000
+MAX_DISPOSITION_NOTES = 2000
+
+
+class InventoryDispositionReason(models.Model):
+    """One agency disposition reason (MOV-11): a seeded kind or an agency-added one (IAZ-2)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=MAX_DISPOSITION_REASON_NAME)
+    name_key = models.CharField(max_length=300, db_collation="utf8mb4_bin")
+    seed_key = models.CharField(  # noqa: DJ001 (null means an agency-added reason)
+        max_length=24, null=True, db_collation="utf8mb4_bin"
+    )
+    active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "inventory_disposition_reason"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_disposition_reason_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "name_key"], name="inv_disposition_reason_name"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "seed_key"], name="inv_disposition_reason_seed"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="inv_disposition_reason_named"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(seed_key__isnull=True)
+                | models.Q(seed_key__in=DISPOSITION_REASON_SEED_KEYS),
+                name="inv_disposition_reason_seed_key",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sort_order__lte=MAX_DISPOSITION_REASON_SORT_ORDER),
+                name="inv_disposition_reason_sort_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_disposition_reason_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDispositionReason {self.name} ({self.pk})"
+
+    @property
+    def supplier_required(self):
+        """MOV-11: only the supplier-return seed names a supplier."""
+        return self.seed_key == "RETURNED_TO_SUPPLIER"
+
+
+class InventoryDispositionReasonEvent(models.Model):
+    """One immutable change to a disposition reason, with its record after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    reason = models.ForeignKey(
+        InventoryDispositionReason, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_disposition_reason_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_disposition_reason_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["reason", "sequence"], name="inv_disposition_reason_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_disposition_reason_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_disposition_reason_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=DISPOSITION_REASON_EVENT_TYPES),
+                name="inv_disposition_reason_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDispositionReasonEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class InventoryDisposition(models.Model):
+    """One disposition document (MOV-3, MOV-11): its reason and, once posted, transaction."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    status = models.CharField(max_length=9, default="DRAFT")
+    reason = models.ForeignKey(
+        InventoryDispositionReason, on_delete=models.PROTECT, related_name="+"
+    )
+    supplier = models.ForeignKey(Supplier, null=True, on_delete=models.PROTECT, related_name="+")
+    notes = models.TextField(default="", blank=True)
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+    posted_transaction = models.OneToOneField(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    posted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "inventory_disposition"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_disposition_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=DISPOSITION_STATUSES),
+                name="inv_disposition_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="POSTED",
+                        posted_transaction__isnull=False,
+                        posted_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(status="POSTED")
+                        & models.Q(posted_transaction__isnull=True, posted_at__isnull=True)
+                    )
+                ),
+                name="inv_disposition_posted",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_disposition_revision"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "created_at"],
+                name="inv_disposition_status_at",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDisposition {self.status} ({self.pk})"
+
+
+class InventoryDispositionLine(models.Model):
+    """One line of a disposition: item, entered quantity, location and confirmed groups."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    disposition = models.ForeignKey(
+        InventoryDisposition, on_delete=models.PROTECT, related_name="lines"
+    )
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    unit_conversion = models.ForeignKey(
+        UnitConversion, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    quantity = models.PositiveIntegerField()
+    base_quantity = models.BigIntegerField()
+    location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    physical_override = models.BooleanField(default=False)
+    removed = models.BigIntegerField(null=True)
+
+    class Meta:
+        db_table = "inventory_disposition_line"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_disposition_line_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["disposition", "line_number"],
+                name="inv_disposition_line_number",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1), name="inv_disposition_line_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, base_quantity__gte=1),
+                name="inv_disposition_line_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(removed__isnull=True)
+                | models.Q(removed__gte=0, removed__lte=models.F("base_quantity")),
+                name="inv_disposition_line_removed",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDispositionLine #{self.line_number} ({self.pk})"
+
+
+class InventoryDispositionPick(models.Model):
+    """One stock group a disposition line confirms, with its base-unit quantity (MOV-2)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    line = models.ForeignKey(
+        InventoryDispositionLine, on_delete=models.PROTECT, related_name="picks"
+    )
+    pick_number = models.PositiveIntegerField()
+    balance = models.ForeignKey(StockBalance, on_delete=models.PROTECT, related_name="+")
+    quantity = models.BigIntegerField()
+    removed = models.BigIntegerField(null=True)
+
+    class Meta:
+        db_table = "inventory_disposition_pick"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_disposition_pick_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["line", "pick_number"], name="inv_disposition_pick_number"
+            ),
+            models.UniqueConstraint(fields=["line", "balance"], name="inv_disposition_pick_group"),
+            models.CheckConstraint(
+                condition=models.Q(pick_number__gte=1), name="inv_disposition_pick_num_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1), name="inv_disposition_pick_quantity"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(removed__isnull=True)
+                | models.Q(removed__gte=0, removed__lte=models.F("quantity")),
+                name="inv_disposition_pick_removed",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDispositionPick #{self.pick_number} ({self.pk})"
+
+
+class InventoryDispositionEvent(models.Model):
+    """One immutable change to a disposition, with header, lines and picks after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    disposition = models.ForeignKey(
+        InventoryDisposition, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=9)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_disposition_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inv_disposition_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["disposition", "sequence"], name="inv_disposition_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="inv_disposition_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="inv_disposition_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=DISPOSITION_EVENT_TYPES),
+                name="inv_disposition_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryDispositionEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Inventory and Ambulance checks together (SPEC 10.16 INT-1, INT-2; issue #610).
+ITEM_CATALOG_MAP_EFFECTS = ("MAPPED", "UNMAPPED")
+
+
+class InspectionItemCatalogMap(models.Model):
+    """Append-only revisions mapping an inspection item (SPEC 4) to an equivalent catalog item,
+    or one of its variants (INT-2).
+
+    One series per inspection item, catalog item and variant (``variant_key`` is the variant id,
+    or empty for the whole item); revisions are consecutive from 1, each naming its prior. The
+    latest revision of a series is current: the item is mapped there while it is ``MAPPED``. Rows
+    are written only by cya.inventory.item_catalog_map, one per command (the database repeats
+    every rule: migration 0040). Nothing is substituted automatically (CAT-3).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    inspection_item = models.ForeignKey(
+        "cya_checklists.Item", on_delete=models.PROTECT, related_name="+"
+    )
+    catalog_item = models.ForeignKey(
+        CatalogItem, on_delete=models.PROTECT, related_name="inspection_item_maps"
+    )
+    catalog_variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="inspection_item_maps"
+    )
+    variant_key = models.CharField(max_length=36, default="", blank=True)
+    effect = models.CharField(max_length=8)
+    revision = models.PositiveIntegerField()
+    prior_map = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inspection_item_catalog_map"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="item_catalog_map_org_id"),
+            models.UniqueConstraint(
+                fields=[
+                    "organization",
+                    "inspection_item",
+                    "catalog_item",
+                    "variant_key",
+                    "revision",
+                ],
+                name="item_catalog_map_revision_once",
+            ),
+            models.UniqueConstraint(fields=["command"], name="item_catalog_map_command"),
+            models.CheckConstraint(
+                condition=models.Q(effect__in=ITEM_CATALOG_MAP_EFFECTS),
+                name="item_catalog_map_effect",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="item_catalog_map_revision"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(revision=1, prior_map__isnull=True)
+                    | models.Q(revision__gt=1, prior_map__isnull=False)
+                ),
+                name="item_catalog_map_prior_revision",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InspectionItemCatalogMap {self.effect} r{self.revision} ({self.pk})"
+
+
+# Holds (SPEC 10.8 MOV-12, issue #595). A stock_hold row is an immutable placement; release and
+# disposal are append-only events. Current state is read from the events, never stored on a mutable
+# header. Item/lot holds apply to current and future matching stock; a quantity hold names the
+# exact stock group its placement allocated.
+HOLD_SCOPES = ("AGENCY", "LOCATION")
+HOLD_TARGET_KINDS = ("ITEM", "LOT", "QUANTITY")
+HOLD_EVENT_TYPES = ("PLACED", "RELEASED", "DISPOSED")
+MAX_HOLD_REASON = 1000
+
+
+class StockHold(models.Model):
+    """One placed hold target (MOV-12). Append-only; release/disposal are events."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    batch_id = IdentityIDField()
+    scope = models.CharField(max_length=8)
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    target_kind = models.CharField(max_length=8)
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
+    expiry = models.DateField(null=True)
+    quantity = models.BigIntegerField(null=True)
+    balance = models.ForeignKey(StockBalance, null=True, on_delete=models.PROTECT, related_name="+")
+    reason = models.TextField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "stock_hold"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="stock_hold_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(scope__in=HOLD_SCOPES), name="stock_hold_scope"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_kind__in=HOLD_TARGET_KINDS),
+                name="stock_hold_target_kind",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(scope="AGENCY", location__isnull=True)
+                    | models.Q(scope="LOCATION", location__isnull=False)
+                ),
+                name="stock_hold_scope_location",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        target_kind="ITEM",
+                        lot="",
+                        expiry__isnull=True,
+                        quantity__isnull=True,
+                        balance__isnull=True,
+                    )
+                    | models.Q(
+                        target_kind="LOT",
+                        expiry__isnull=True,
+                        quantity__isnull=True,
+                        balance__isnull=True,
+                    )
+                    | models.Q(
+                        target_kind="QUANTITY",
+                        quantity__isnull=False,
+                        balance__isnull=False,
+                    )
+                ),
+                name="stock_hold_target_fields",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__isnull=True) | models.Q(quantity__gte=1),
+                name="stock_hold_quantity_min",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="stock_hold_reason_required"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "batch_id"], name="stock_hold_batch"),
+            models.Index(
+                fields=["organization", "target_kind", "item", "variant", "lot"],
+                name="stock_hold_target",
+            ),
+            models.Index(fields=["organization", "balance"], name="stock_hold_balance"),
+        ]
+
+    def __str__(self):
+        return f"StockHold {self.target_kind} ({self.pk})"
+
+
+class StockHoldEvent(models.Model):
+    """One PLACED/RELEASED/DISPOSED transition of a hold (MOV-12). Append-only."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    hold = models.ForeignKey(StockHold, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=8)
+    quantity = models.BigIntegerField(null=True)
+    reason = models.TextField(default="", blank=True)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "stock_hold_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="stock_hold_evt_org_id"),
+            models.UniqueConstraint(fields=["hold", "sequence"], name="stock_hold_evt_sequence"),
+            models.UniqueConstraint(
+                fields=["hold", "command", "event_type"],
+                name="stock_hold_evt_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="stock_hold_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=HOLD_EVENT_TYPES),
+                name="stock_hold_evt_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__isnull=True) | models.Q(quantity__gte=1),
+                name="stock_hold_evt_quantity_min",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "hold", "sequence"], name="stock_hold_evt_order"),
+        ]
+
+    def __str__(self):
+        return f"StockHoldEvent {self.event_type} #{self.sequence} ({self.pk})"

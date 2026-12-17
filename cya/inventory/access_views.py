@@ -350,6 +350,11 @@ def _page(
                     if item["location_id"] is not None
                     else "Agency root",
                 ),
+                # IAZ-6 (issue #686): name the other stock permission when it decided.
+                "reason": {
+                    "manage_stock": "allowed through manage stock",
+                    "view_stock": "denied because view stock is denied",
+                }.get(item.get("via"), ""),
             }
             for item in explanation["roles"]
         )

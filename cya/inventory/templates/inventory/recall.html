@@ -1,0 +1,54 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block page_heading %}<h1>Recall trace</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+<section class="panel" aria-labelledby="recall-title">
+  <h2 id="recall-title">Trace a lot through the ledger</h2>
+  <p>This is historical posted Inventory movement only. It shows where the lot was issued, transferred and disposed of at the recorded times. Consumable stock issued to a destination left Inventory then; this trace does not show or estimate current vehicle contents.</p>
+  <form method="get">
+    <p><label>Item
+      <select name="item_id" required>
+        <option value="">Choose an item</option>
+        {% for item in items %}<option value="{{ item.pk }}" {% if selected_item == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }} ({{ item.internal_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Variant
+      <select name="variant_id">
+        <option value="">All variants</option>
+        {% for variant in variants %}<option value="{{ variant.pk }}" {% if selected_variant == variant.pk|stringformat:"s" %}selected{% endif %}>{{ variant.item.name }} — {{ variant.internal_id }}</option>{% endfor %}
+      </select>
+    </label></p>
+    <p><label>Lot <input name="lot" value="{{ lot }}" maxlength="100" required></label>
+       <label>Expiry <input name="expiry" value="{{ expiry }}" placeholder="YYYY-MM-DD (optional)"></label>
+       <button type="submit">Trace lot</button></p>
+  </form>
+</section>
+{% if searched %}
+<section class="panel" aria-labelledby="recall-results">
+  <h2 id="recall-results">Historical movements</h2>
+  {% if more %}<p role="status">Only the first 2,000 movements are shown. Narrow the lot or expiry to see the rest.</p>{% endif %}
+  <table>
+    <caption>Issues, transfers and disposals visible to you</caption>
+    <thead><tr><th scope="col">Effective</th><th scope="col">Recorded</th><th scope="col">Event</th><th scope="col">Stock</th><th scope="col">Quantity</th><th scope="col">From</th><th scope="col">To / destination</th><th scope="col">Actor / reason</th></tr></thead>
+    <tbody>
+    {% for event in events %}
+      <tr>
+        <td><time datetime="{{ event.effective_at|utc_iso }}">{{ event.effective_at|station_time }}</time></td>
+        <td><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time></td>
+        <td>{{ event.label }}</td>
+        <td>{{ event.item.name }}{% if event.variant %} — {{ event.variant.internal_id }}{% endif %}; lot {{ event.lot|default:"(blank)" }}{% if event.expiry %}; expires {{ event.expiry.isoformat }}{% endif %}</td>
+        <td>{{ event.quantity }} {{ event.unit }}</td>
+        <td>{{ event.source_name }}</td>
+        <td>{{ event.destination_name }}</td>
+        <td>{{ event.actor }}{% if event.reason %}; {{ event.reason }}{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td>No matching posted movements are visible.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

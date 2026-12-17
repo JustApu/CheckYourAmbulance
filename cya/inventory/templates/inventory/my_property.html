@@ -1,0 +1,24 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<section aria-labelledby="my-property-heading">
+  <h2 id="my-property-heading">Property assigned to you</h2>
+  {% if not linked %}
+  <p>Your account is not linked to a recipient record, so no property is shown. Ask your supply officer to link it.</p>
+  {% elif assignments %}
+  <table>
+    <caption>Assets and quantities assigned to you and not yet returned</caption>
+    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th></tr></thead>
+    <tbody>
+    {% for row in assignments %}
+      <tr>{% if row.is_quantity %}<th scope="row">{{ row.outstanding|add:row.issued }}{% if row.issued and row.outstanding %} ({{ row.issued }} permanently issued){% endif %}</th><td>{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}</td>{% else %}<th scope="row">{{ row.asset.asset_tag }}</th><td>{{ row.asset.item.name }}</td>{% endif %}<td>{{ row.kind_label }}</td><td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No property is assigned to you.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

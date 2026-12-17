@@ -68,8 +68,7 @@ def _summaries(groups):
         summary = summaries[-1]
         summary["groups"].append(group)
         summary["total"] += group.quantity
-        if group.usable:
-            summary["usable"] += group.quantity
+        summary["usable"] += group.available_quantity
     return summaries
 
 

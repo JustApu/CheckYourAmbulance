@@ -1,0 +1,68 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>{{ title }}</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">{% if saved == "posted" %}The disposition was posted.{% elif saved == "discarded" %}The draft was discarded.{% else %}The disposition was saved.{% endif %}</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if editing %}
+<form method="post" class="panel" aria-labelledby="disposition-edit">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="revision" value="{{ row.revision|default:1 }}">
+  <h2 id="disposition-edit">Reason and notes</h2>
+  <p><label>Reason
+    <select name="reason_id" required>
+      <option value="">Choose a reason</option>
+      {% for reason in reason_choices %}<option value="{{ reason.pk }}" {% if header.reason_id == reason.pk|stringformat:"s" %}selected{% endif %}>{{ reason.name }}{% if not reason.active %} (inactive){% endif %}</option>{% endfor %}
+    </select>
+  </label></p>
+  <p><label>Supplier (only for returned to supplier)
+    <select name="supplier_id">
+      <option value="">No supplier</option>
+      {% for supplier in supplier_choices %}<option value="{{ supplier.pk }}" {% if header.supplier_id == supplier.pk|stringformat:"s" %}selected{% endif %}>{{ supplier.name }}{% if not supplier.active %} (inactive){% endif %}</option>{% endfor %}
+    </select>
+  </label></p>
+  <p><label>Notes <textarea name="notes" rows="3">{{ header.notes }}</textarea></label></p>
+  <h2>Lines</h2>
+  <p>Enter the item, optional variant and unit, quantity and location. To choose groups, enter one <code>balance id quantity</code> per line in the groups box. The groups available for each saved line are listed below it.</p>
+  <input type="hidden" name="line_count" value="{{ line_count|default:5 }}">
+  {% for row in rows %}
+  <fieldset>
+    <legend>Line {{ forloop.counter }}</legend>
+    <p><label>Item id <input name="line-{{ forloop.counter0 }}-item" value="{{ row.item_id }}"></label>
+       <label>Variant id <input name="line-{{ forloop.counter0 }}-variant" value="{{ row.variant_id }}"></label>
+       <label>Unit id <input name="line-{{ forloop.counter0 }}-unit" value="{{ row.unit_conversion_id }}"></label></p>
+    <p><label>Quantity <input name="line-{{ forloop.counter0 }}-quantity" value="{{ row.quantity }}" inputmode="numeric"></label>
+       <label>Location id <input name="line-{{ forloop.counter0 }}-location" value="{{ row.location_id }}"></label></p>
+    <p><label>Groups (balance id and base-unit quantity, one per line)
+      <textarea name="line-{{ forloop.counter0 }}-picks" rows="3">{{ row.picks }}</textarea>
+    </label></p>
+    {% if row.candidates %}<ul>{% for group in row.candidates %}<li><code>{{ group.balance_id }}</code> — {{ group.label }}</li>{% endfor %}</ul>{% endif %}
+  </fieldset>
+  {% endfor %}
+  <p><button type="submit" name="action" value="save">Save draft</button>
+     {% if row %}<button type="submit" name="action" value="post">Post disposition</button>
+     <button type="submit" name="action" value="discard">Discard draft</button>{% endif %}</p>
+</form>
+{% else %}
+<section class="panel" aria-labelledby="disposition-summary">
+  <h2 id="disposition-summary">{{ row.reason_name }}{% if row.supplier_name %} — {{ row.supplier_name }}{% endif %}</h2>
+  <p>Status: {{ row.status_label }}{% if row.posted_at %}; posted {{ row.posted_at }}{% endif %}</p>
+  {% if row.notes %}<p>{{ row.notes }}</p>{% endif %}
+  {% for line in lines %}
+  <h3>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</h3>
+  <p>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }}{% else %}{{ line.item.base_unit }}{% endif %} from {{ line.location.name }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% if line.physical_override %}; physical override{% endif %}</p>
+  <ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }} — {{ pick.quantity }} base units{% if pick.removed is not None %}; removed {{ pick.removed }}{% endif %}</li>{% empty %}<li>No groups.</li>{% endfor %}</ul>
+  {% endfor %}
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="disposition-history">
+  <h2 id="disposition-history">History</h2>
+  {% for event in history %}
+  <h3>{{ event.sequence }}. {{ event.label }} — {{ event.actor }} at {{ event.recorded_at }}</h3>
+  <p>{{ event.reason }}{% if event.supplier %} — {{ event.supplier }}{% endif %}; {{ event.status }}</p>
+  {% if event.notes %}<p>{{ event.notes }}</p>{% endif %}
+  {% empty %}<p>No history.</p>{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

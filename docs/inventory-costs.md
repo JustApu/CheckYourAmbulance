@@ -22,18 +22,19 @@ A receipt or opening-balance line may carry `unit_cost`: the cost of one entered
 Posting stores one **cost layer** for each receipt, opening-balance or return line, in the same transaction. A layer:
 - covers the whole line;
 - has the cost entered, or unknown;
-- for a return, always has an unknown cost: a return is not linked to its issue yet **[P]** (#593).
+- for a return, always has an unknown cost, also when the return is linked to its withdrawal ([returns](inventory-returns.md), #593): the withdrawal's layers are not traced back. A cost may be given later with `COST_CORRECT`. A returned layer is the newest of its group, so later withdrawals take it last.
 
 **Opening balances** are "recorded like receipts" (MOV-10), so they take a cost the same way.
 
 **Nothing else is stored.** Which layers each group holds, and which a withdrawal, disposition or transfer took, are derived by replaying the stock's ledger lines in effective order (`held`). The order is effective instant, then recording, then transaction and line.
 - Every outgoing line takes its group's oldest layers first.
 - A transfer's incoming end receives exactly what its outgoing end took, keeping each layer and its cost (MOV-7).
+- A returnable quantity's assignment (`PROPERTY_ASSIGN`, #613) takes layers first in, first out like a withdrawal, but they stay **held by the assignment** instead of leaving the books. A permanent issue moves them, first taken first, from the assignment's outstanding layers to its issued layers (no ledger line, CST-5). A `PROPERTY_RETURN` brings back the assignment's own layers at their cost, outstanding first, like a transfer's incoming end: no new cost layer. `assignment_value` gives the outstanding and issued values; outstanding value is shown only with financial view at the assignment's source location (CST-3).
 - A backdated posting (LCR-2) therefore also changes which layers later withdrawals and transfers took, just as it changes the balances. Example: a withdrawal backdated before a transfer takes the oldest layer, and the transfer then carried the next one.
 
 **Stock posted before costs were kept** has no layer. It counts as *unrecorded* stock of unknown cost, in ledger order.
 
-**Not here yet:** returnable assignments (PROP-5), linked returns and write-offs arrive with property (#613 onward), and follow the same replay. Individually tracked assets and their outstanding value are in [accountable property](inventory-property.md).
+**Not here yet:** returnable assignments (PROP-5) and write-offs arrive with property (#613 onward), and follow the same replay. Individually tracked assets and their outstanding value are in [accountable property](inventory-property.md).
 
 ## Corrections (CST-3, LCR-1)
 
@@ -91,3 +92,4 @@ A catalog item's supplier link may carry **quoted prices**: a price per base uni
 - **Cost columns** in reports and exports (IRP-3) come with those features, which must apply the same financial view rule (CST-3).
 - **Receiving** (MOV-1, #587) enters costs on draft receipt lines and records their layers when the receipt is posted, through the same posting core (`prepare_posting`); see [inventory-receiving.md](inventory-receiving.md).
 - **Withdrawals** (MOV-6, #590) post through the same core in floor-at-zero mode and record any overdraw as a discrepancy; see [inventory-withdrawals.md](inventory-withdrawals.md).
+- **Transfers** (MOV-7, #591) post through the same core as `TRANSFER` transactions, so each group's cost layers follow it to the destination in the ledger's replay; see [inventory-transfers.md](inventory-transfers.md).

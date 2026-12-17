@@ -37,6 +37,7 @@ from cya.authorization.commands import change_role
 from cya.authorization.roles import grant_initial_crew
 from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
+from cya.inventory.tests.route_fixtures import ISOLATION_MARKERS, InventoryIsolationFixtures
 from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
 from cya.routing.context import ROUTING_ALIAS
@@ -300,7 +301,7 @@ def organization_rows(organization_id):
 
 
 @override_settings(**real_collaborator_settings())
-class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
+class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCleanup, CrewUiCase):
     def setUp(self):
         super().setUp()
         self.objects_of_a = self.agency_a_objects()
@@ -406,38 +407,14 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "reading_id": reading.body["entry_id"],
             "request_id": request.body["request_id"],
             "selection_id": self.agency_a_audit_selection(),
-            "supplier_id": self.agency_a_supplier(),
-            "recipient_id": self.agency_a_recipient(),
-            "asset_id": self.agency_a_asset(),
-            "receipt_id": self.agency_a_receipt(),
-            "discrepancy_id": self.agency_a_discrepancy(),
-            "withdrawal_id": self.agency_a_withdrawal(),
+            # The inventory module's objects (cya/inventory/tests/route_fixtures.py; issue #692).
+            **self.inventory_objects_of_a(),
         }
 
     def agency_a_route_objects(self):
-        """Ids for routes whose parameter name means another kind of object elsewhere.
-
-        ``item_id`` is a checklist item on most routes, but the catalog item page (#580, #581)
-        takes a catalog item, so it gets one of agency A.
-        """
-        from cya.inventory.models import CatalogItem
-
-        item = CatalogItem.objects.create(
-            organization=self.org,
-            internal_id="ISO-CAT-1",
-            name="Synthetic isolation catalog item",
-            base_unit="each",
-            kind="SERVICE",
-        )
-        return {"inventory-catalog-item": {"item_id": str(item.pk)}}
-
-    def agency_a_supplier(self):
-        """One supplier of agency A (#582), for the supplier page route."""
-        from cya.inventory.models import Supplier
-        from cya.inventory.suppliers import name_key
-
-        name = "Synthetic isolation supplier"
-        return Supplier.objects.create(organization=self.org, name=name, name_key=name_key(name)).pk
+        """Ids for routes whose parameter name means another kind of object elsewhere, by route
+        name. Only inventory routes need any (cya/inventory/tests/route_fixtures.py)."""
+        return self.inventory_route_objects_of_a()
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -524,108 +501,6 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             if not set(parameters) - LITERAL_PARAMETERS and name not in NOT_ORGANIZATION_VIEWS:
                 yield route, name, parameters
 
-    def agency_a_receipt(self):
-        """One draft receipt of agency A (#587), for the receipt page route."""
-        from django.utils import timezone
-
-        from cya.inventory import receipt_types
-        from cya.inventory.models import InventoryReceipt
-        from cya.routing.modules import INVENTORY, test_agency_modules
-
-        # Agency A's own receipt type (#668); its name must not reach agency B's pages. The
-        # database admits an added type only from its create command; catalog access and the
-        # selected agency's modules are not what this test is about, so both checks are skipped.
-        with (
-            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
-            mock.patch("cya.routing.modules.available", return_value=True),
-            mock.patch.object(receipt_types, "_require_catalog"),
-        ):
-            receipt_type_id = receipt_types.create_receipt_type(
-                values={"name": "Synthetic isolation receipt type"}, **self.context()
-            ).body["receipt_type_id"]
-        return InventoryReceipt.objects.create(
-            organization=self.org,
-            source_type="OTHER",
-            source_text="Synthetic isolation donor",
-            receipt_type_id=receipt_type_id,
-            received_on=timezone.now().date(),
-            receiver=self.crew,
-            created_by=self.crew,
-            created_at=timezone.now(),
-        ).pk
-
-    def agency_a_withdrawal(self):
-        """One empty draft withdrawal of agency A (#590), for the withdrawal page route. The
-        database admits an empty draft header without its command, as the view-as seed does."""
-        from django.utils import timezone
-
-        from cya.inventory.models import InventoryWithdrawal
-
-        return InventoryWithdrawal.objects.create(
-            organization=self.org,
-            destination="TRAINING",
-            created_by=self.crew,
-            created_at=timezone.now(),
-        ).pk
-
-    def agency_a_discrepancy(self):
-        """One discrepancy of agency A (#589), for the discrepancy page route."""
-        from django.utils import timezone
-
-        from cya.inventory.models import InventoryDiscrepancy, StorageLocation
-
-        return InventoryDiscrepancy.objects.create(
-            organization=self.org,
-            kind="OVERDRAW",
-            location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic isolation shelf"
-            ),
-            summary="Synthetic isolation discrepancy",
-            opened_at=timezone.now(),
-        ).pk
-
-    def agency_a_recipient(self):
-        """One recipient of agency A (#612), for the recipient page route, with contact details."""
-        from cya.inventory.models import Recipient
-        from cya.inventory.recipients import email_key
-        from cya.inventory.suppliers import name_key
-
-        name, email = "Synthetic isolation recipient", "isolation-recipient@example.invalid"
-        return Recipient.objects.create(
-            organization=self.org,
-            kind="PERSON",
-            external=True,
-            name=name,
-            name_key=name_key(name),
-            email=email,
-            email_key=email_key(email),
-        ).pk
-
-    def agency_a_asset(self):
-        """One accountable asset of agency A (#611), for the property asset page route."""
-        from cya.inventory.models import CatalogItem, StorageLocation
-        from cya.testing.property import record_asset
-
-        item = CatalogItem.objects.create(
-            organization=self.org,
-            internal_id="ISO-AED-1",
-            name="Synthetic isolation monitor",
-            base_unit="each",
-            kind="INVENTORY",
-            tracking_mode="INDIVIDUAL",
-            lot_policy="NOT_TRACKED",
-            expiry_policy="NOT_TRACKED",
-        )
-        home = StorageLocation.objects.create(organization=self.org, name="Synthetic isolation bay")
-        return record_asset(
-            organization=self.org,
-            user=self.crew,
-            asset_tag="ISO-ASSET-1",
-            serial_number="ISO-SERIAL-1",
-            item=item,
-            home_location=home,
-        ).pk
-
     def markers_of_a(self):
         """Strings that appear only in agency A's data: its object ids and its names."""
         return {
@@ -633,18 +508,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             *(value for objects in self.route_objects_of_a.values() for value in objects.values()),
             self.vehicle.display_name,
             self.org.name,
-            "Synthetic isolation supplier",  # #582: the agency-A supplier's name
-            "Synthetic isolation receipt type",  # #668: the agency-A receipt type's name
-            # #612: the agency-A recipient's name and email.
-            "Synthetic isolation recipient",
-            "isolation-recipient@example.invalid",
-            # #581: the catalog item fixture's name and internal id.
-            "Synthetic isolation catalog item",
-            "ISO-CAT-1",
-            # #611: the agency-A asset's ids, serial number and item.
-            "ISO-ASSET-1",
-            "ISO-SERIAL-1",
-            "Synthetic isolation monitor",
+            *ISOLATION_MARKERS,  # the inventory module's names and ids
         } - {""}
 
     # Tests -------------------------------------------------------------------------------------

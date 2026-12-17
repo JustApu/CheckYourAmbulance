@@ -17,6 +17,8 @@ from cya.inventory.access import (
     GrantEntry,
     RoleDecision,
     current_entries,
+    effective_access,
+    granting_permissions,
     require_grant_change,
     require_transfer_access,
     resolve_access,
@@ -147,6 +149,168 @@ class ResolveAccessTests(TestCase):
             effect="NONE",
             entries=entries,
         )
+
+    def test_manage_stock_includes_view_stock_at_the_location_and_beneath(self):
+        # IAZ-1, IAZ-4 (issue #686): a manage-only role views stock where it manages it.
+        entries = (GrantEntry("SUPERVISOR", "manage_stock", "parent", "ALLOW", "manage"),)
+        for path in (("parent", None), self.path):
+            with self.subTest(path=path):
+                result = resolve_access(
+                    role_ids={"SUPERVISOR"},
+                    permission="view_stock",
+                    location_path=path,
+                    entries=entries,
+                )
+                self.assertTrue(result.allowed)
+                self.assertEqual(
+                    result.role_decisions,
+                    (RoleDecision("SUPERVISOR", "ALLOW", "parent", "manage", via="manage_stock"),),
+                )
+        # Not above the manage-stock entry.
+        self.assertFalse(
+            resolve_access(
+                role_ids={"SUPERVISOR"},
+                permission="view_stock",
+                location_path=(None,),
+                entries=entries,
+            ).allowed
+        )
+
+    def test_a_view_deny_beneath_a_manage_allow_hides_stock_and_refuses_managing_it(self):
+        # Owner-decided 2026-12-16 (SPEC 18.3.0, #686): an explicit view-stock deny wins.
+        entries = (
+            GrantEntry("SUPERVISOR", "manage_stock", "parent", "ALLOW", "manage"),
+            GrantEntry("SUPERVISOR", "view_stock", "location", "DENY", "view-deny"),
+        )
+
+        def decide(permission, path):
+            return resolve_access(
+                role_ids={"SUPERVISOR"},
+                permission=permission,
+                location_path=path,
+                entries=entries,
+            )
+
+        view = decide("view_stock", self.path)
+        manage = decide("manage_stock", self.path)
+        self.assertFalse(view.allowed)
+        self.assertEqual(
+            view.role_decisions, (RoleDecision("SUPERVISOR", "DENY", "location", "view-deny"),)
+        )
+        self.assertFalse(manage.allowed)
+        self.assertEqual(
+            manage.role_decisions,
+            (RoleDecision("SUPERVISOR", "DENY", "location", "view-deny", via="view_stock"),),
+        )
+        # The parent keeps both.
+        self.assertTrue(decide("view_stock", ("parent", None)).allowed)
+        self.assertTrue(decide("manage_stock", ("parent", None)).allowed)
+
+    def test_a_view_deny_above_a_more_specific_manage_allow_still_wins(self):
+        # The role's view-stock decision at the location is the deny, so it decides both.
+        entries = (
+            GrantEntry("SUPERVISOR", "manage_stock", "location", "ALLOW", "manage"),
+            GrantEntry("SUPERVISOR", "view_stock", "parent", "DENY", "view-deny"),
+        )
+        for permission in ("view_stock", "manage_stock"):
+            with self.subTest(permission=permission):
+                self.assertFalse(
+                    resolve_access(
+                        role_ids={"SUPERVISOR"},
+                        permission=permission,
+                        location_path=self.path,
+                        entries=entries,
+                    ).allowed
+                )
+
+    def test_view_stock_allowed_by_one_role_wins_over_another_roles_deny(self):
+        entries = (
+            GrantEntry("SUPERVISOR", "manage_stock", "parent", "ALLOW", "manage"),
+            GrantEntry("SUPERVISOR", "view_stock", "location", "DENY", "view-deny"),
+            GrantEntry("custom-role", "view_stock", None, "ALLOW", "custom-view"),
+        )
+        roles = {"SUPERVISOR", "custom-role"}
+        view = resolve_access(
+            role_ids=roles, permission="view_stock", location_path=self.path, entries=entries
+        )
+        self.assertTrue(view.allowed)
+        self.assertEqual(view.allowing_roles, ("custom-role",))
+        # The custom role has no manage stock, and the supervisor's view deny removes its own.
+        self.assertFalse(
+            resolve_access(
+                role_ids=roles,
+                permission="manage_stock",
+                location_path=self.path,
+                entries=entries,
+            ).allowed
+        )
+        # A manage-only role and a view-denied role: the manage-only role still views (and
+        # manages), because the deny is in the other role (IAZ-4 (3)).
+        other = (
+            GrantEntry("SUPERVISOR", "view_stock", "location", "DENY", "view-deny"),
+            GrantEntry("custom-role", "manage_stock", None, "ALLOW", "custom-manage"),
+        )
+        for permission in ("view_stock", "manage_stock"):
+            with self.subTest(permission=permission):
+                result = resolve_access(
+                    role_ids=roles,
+                    permission=permission,
+                    location_path=self.path,
+                    entries=other,
+                )
+                self.assertTrue(result.allowed)
+                self.assertEqual(result.allowing_roles, ("custom-role",))
+
+    def test_a_manage_deny_takes_no_view_away_and_gives_none(self):
+        manage_deny = GrantEntry("SUPERVISOR", "manage_stock", None, "DENY", "manage-deny")
+        view_allow = GrantEntry("SUPERVISOR", "view_stock", None, "ALLOW", "view")
+        for entries, expected in (((manage_deny,), False), ((manage_deny, view_allow), True)):
+            with self.subTest(entries=len(entries)):
+                self.assertEqual(
+                    resolve_access(
+                        role_ids={"SUPERVISOR"},
+                        permission="view_stock",
+                        location_path=self.path,
+                        entries=entries,
+                    ).allowed,
+                    expected,
+                )
+
+    def test_removing_a_view_deny_that_restores_manage_stock_requires_manage_stock(self):
+        entries = (
+            GrantEntry("ADMINISTRATOR", "manage_access", None, "ALLOW", "admin-access"),
+            GrantEntry("ADMINISTRATOR", "view_stock", None, "ALLOW", "admin-view"),
+            GrantEntry("SUPERVISOR", "manage_stock", None, "ALLOW", "supervisor-manage"),
+            GrantEntry("SUPERVISOR", "view_stock", "location", "DENY", "local-deny"),
+        )
+        for effect in ("NONE", "ALLOW"):
+            with (
+                self.subTest(effect=effect),
+                self.assertRaisesRegex(PermissionError, "cannot grant a permission"),
+            ):
+                require_grant_change(
+                    actor_role_ids={"ADMINISTRATOR"},
+                    target_role_id="SUPERVISOR",
+                    permission="view_stock",
+                    location_path=self.path,
+                    effect=effect,
+                    entries=entries,
+                )
+        require_grant_change(
+            actor_role_ids={"ADMINISTRATOR"},
+            target_role_id="SUPERVISOR",
+            permission="view_stock",
+            location_path=self.path,
+            effect="NONE",
+            entries=(
+                *entries,
+                GrantEntry("ADMINISTRATOR", "manage_stock", None, "ALLOW", "admin-manage"),
+            ),
+        )
+
+    def test_anywhere_shortcuts_count_manage_stock_entries_for_view_stock(self):
+        self.assertEqual(granting_permissions(("view_stock",)), {"view_stock", "manage_stock"})
+        self.assertEqual(granting_permissions(("withdraw",)), {"withdraw"})
 
     def test_transfer_requires_manage_stock_at_both_endpoints(self):
         allowed = AccessDecision(True, (), ("SUPERVISOR",))
@@ -511,6 +675,81 @@ class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
                     **self.context(self.admin),
                 )
         self.assertEqual(caught.exception.reason_code, "LOCATION_NOT_FOUND")
+
+    def _manage_only_station_with_denied_cabinet(self):
+        """Supervisor: manage stock at Station; view stock denied at its child Cabinet B."""
+        with test_agency_modules({INVENTORY}):
+            station = create_location(name="Synthetic Station 2", **self.context(self.admin)).body[
+                "location_id"
+            ]
+            shelf = create_location(
+                name="Synthetic Shelf 1", parent_id=station, **self.context(self.admin)
+            ).body["location_id"]
+            cabinet = create_location(
+                name="Synthetic Cabinet B", parent_id=station, **self.context(self.admin)
+            ).body["location_id"]
+        self.grant_inventory(permission="manage_stock", location_id=station)
+        self.grant_inventory(permission="view_stock", location_id=cabinet, effect="DENY")
+        return station, shelf, cabinet
+
+    def test_manage_only_users_view_stock_where_they_manage_it_unless_view_is_denied(self):
+        from cya.inventory.receiving import Access
+        from cya.inventory.stock import viewable_location_ids
+
+        station, shelf, cabinet = self._manage_only_station_with_denied_cabinet()
+        with test_agency_modules({INVENTORY}):
+
+            def decide(permission, location_id):
+                return effective_access(
+                    user=self.supervisor, permission=permission, location_id=location_id
+                ).allowed
+
+            for location_id in (station, shelf):
+                with self.subTest(location_id=location_id):
+                    self.assertTrue(decide("view_stock", location_id))
+                    self.assertTrue(decide("manage_stock", location_id))
+            self.assertFalse(decide("view_stock", cabinet))
+            self.assertFalse(decide("manage_stock", cabinet))
+            self.assertFalse(decide("view_stock", None))
+            # The bulk paths agree with the single decision.
+            self.assertEqual(
+                {str(pk) for pk in viewable_location_ids(self.supervisor)}, {station, shelf}
+            )
+            access = Access(self.supervisor)
+            self.assertTrue(access.anywhere("view_stock"))
+            self.assertFalse(access.may("manage_stock", cabinet))
+            with self.assertRaisesRegex(PermissionError, "both transfer endpoints"):
+                require_transfer_access(
+                    user=self.supervisor,
+                    source_location_id=shelf,
+                    destination_location_id=cabinet,
+                )
+
+    def test_explain_access_names_manage_stock_and_the_view_deny(self):
+        station, _shelf, cabinet = self._manage_only_station_with_denied_cabinet()
+
+        def explain(permission, location_id):
+            request = RequestFactory().post(
+                "/inventory/access/",
+                {
+                    "stage": "explain",
+                    "location_id": location_id,
+                    "permission": permission,
+                    "subject_email": self.supervisor.email,
+                },
+            )
+            request.cya_user = self.admin
+            with test_agency_modules({INVENTORY}):
+                return inventory_access(request)
+
+        allowed = explain("view_stock", station)
+        self.assertEqual(allowed.status_code, 200)
+        self.assertContains(allowed, "Decision: Allowed")
+        self.assertContains(allowed, "allowed through manage stock")
+        denied = explain("manage_stock", cabinet)
+        self.assertContains(denied, "Decision: Denied")
+        self.assertContains(denied, "denied because view stock is denied")
+        self.assertContains(denied, "Synthetic Cabinet B")
 
     def test_root_only_permissions_refuse_a_location_scope(self):
         with test_agency_modules({INVENTORY}):

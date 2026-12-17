@@ -10,6 +10,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization, User
 from cya.core.audit_schema import inspect_audit_guards, inspect_command_receipt_guards
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.inventory import registry as inventory_registry
 from tools.audit_enforcement import (
     APPEND_ONLY,
     IMMUTABLE_HEADERS,
@@ -270,22 +271,6 @@ class AuditIntegrityTests(TestCase):
         "A": {
             "custom_role_event",  # issue #579: custom-role identity history
             "custom_role_assignment",  # issue #579: receipt-linked user membership history
-            "inventory_grant",  # issue #579: append-only, effective-dated permission revisions
-            "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
-            "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
-            "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
-            "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
-            "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
-            "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
-            "cost_correction",  # issue #586: audited cost corrections (SPEC 10.7 CST-3)
-            "catalog_supplier_quote",  # issue #586: dated quoted prices (SPEC 10.6 CAT-8)
-            "inventory_receipt_event",  # issue #587: receipt history (SPEC 10.8 MOV-1, AUD-1)
-            "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
-            "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
-            "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
-            "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
-            "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
-            "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
             "shared_satisfaction_rule_member",  # issue 74 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/74): audited rule membership evidence
             # issue 97 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/97): classified now so the contracts catalogue and the manifest agree; the
@@ -324,7 +309,6 @@ class AuditIntegrityTests(TestCase):
             "paper_entry_performer",  # issue #9 Part B: attributed paper performers (LATE-3)
             "paper_entry_kit_version",  # issue #9 Part B: printed kit-definition versions (LATE-4)
             "paper_entry_invalidation_event",  # issue #9 Part B5: batch invalidation (INV-8)
-            "storage_location_event",  # issue #578: immutable location history (SPEC 10.4 STO-4)
             "item_requirement_cutover",  # issue #256: SPEC 6.0.0 item requirements (CHK-11, 18.3)
             "item_requirement_map",  # issue #256: SPEC 6.0.0 item requirements (CHK-11, 18.3)
             "deficiency_place",  # issue #256: place of a loose-item deficiency (18.3 item 2)
@@ -344,7 +328,8 @@ class AuditIntegrityTests(TestCase):
             "stored_file_event",
             "photo_purge_outbox",
             "photo_purge_delivery",
-        },
+        }
+        | inventory_registry.APPEND_ONLY_TABLES,
         # issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147): administrator-set mandatory event/channel pairs
         # issue 14 (https://github.com/JustApu/CheckYourAmbulance/issues/14): administrator overrides of the default recipients
         "M": {
@@ -354,25 +339,8 @@ class AuditIntegrityTests(TestCase):
             "mail_relay",  # issue #8: the organization's outgoing-mail relay (SPEC DEP-13)
             "obligation_projection",
             "kit_definition",  # issue #129: kit types, key immutable
-            "storage_location",  # issue #578: audited current location projection (SPEC 10.4 STO-1)
-            "catalog_item",  # issue #580: shared catalog items (SPEC 10.6 CAT-1)
-            "catalog_variant",  # issue #580: item variants (SPEC 10.6 CAT-2)
-            "catalog_barcode",  # issue #580: barcodes, retired never edited (SPEC 10.6 CAT-1, CAT-9)
-            "supplier",  # issue #582: shared supplier directory, never deleted (SPEC 10.6 CAT-8)
-            "catalog_supplier_item",  # issue #582: an item's suppliers, never deleted (CAT-8)
-            "unit_conversion",  # issue #581: packaging units, retired never edited (CAT-6, CAT-7)
-            "recipient",  # issue #612: recipient directory, never deleted (SPEC 10.13 PROP-4)
-            "property_asset",  # issue #611: asset record, never deleted (SPEC 10.13 PROP-2, PROP-3)
-            "stock_balance",  # issue #584: stock-group balance, moved only by ledger lines (LED-3)
-            "receipt_type",  # issue #668: agency receipt types, never deleted (SPEC 10.8 MOV-1)
-            "inventory_receipt",  # issue #587: receipt header, frozen once posted (SPEC 10.8 MOV-1)
-            "inventory_receipt_line",  # issue #587: receipt lines, draft-only changes (MOV-1)
-            "inventory_discrepancy",  # issue #589: current discrepancy state (SPEC 10.10 DSC-1)
-            "inventory_destination",  # issue #590: custom destinations, never deleted (MOV-4)
-            "inventory_withdrawal",  # issue #590: withdrawal header, frozen once posted (MOV-3)
-            "inventory_withdrawal_line",  # issue #590: withdrawal lines, draft-only (MOV-3, MOV-6)
-            "inventory_withdrawal_pick",  # issue #590: confirmed stock groups (MOV-2)
-        },
+        }
+        | inventory_registry.MUTABLE_TABLES,
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
             "deficiency_severity",
@@ -382,7 +350,8 @@ class AuditIntegrityTests(TestCase):
             "vehicle_kit_list_version",  # issue #129: a vehicle's kit list, frozen once published
             "vehicle_kit_requirement",  # issue #129: kit list lines (definition, slot, count)
             "kit_audit_program",  # issue #608: audit program revisions (KAUD-1)
-        },
+        }
+        | inventory_registry.VERSIONED_TABLES,
     }
 
     def test_manifest_is_the_frozen_baseline_plus_the_declared_additions(self):
@@ -513,24 +482,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_invalidation_event",
                         "custom_role_event",
                         "custom_role_assignment",
-                        "inventory_grant",
-                        "storage_location_event",
-                        "catalog_event",
-                        "supplier_event",
-                        "recipient_event",
-                        "ledger_transaction",
-                        "ledger_line",
-                        "cost_layer",
-                        "cost_correction",
-                        "catalog_supplier_quote",
-                        "inventory_discrepancy_event",
-                        "scan_label",
-                        "property_asset_event",
-                        "inventory_receipt_event",
-                        "receipt_type_event",
-                        "inventory_withdrawal_event",
-                        "inventory_destination_event",
-                    },
+                    }
+                    | inventory_registry.APPEND_ONLY_TABLES,
                 )
             finally:
                 for suffix in ("bu", "bd"):
@@ -662,24 +615,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_invalidation_event",
                     "custom_role_event",
                     "custom_role_assignment",
-                    "inventory_grant",
-                    "storage_location_event",
-                    "catalog_event",
-                    "supplier_event",
-                    "recipient_event",
-                    "ledger_transaction",
-                    "ledger_line",
-                    "cost_layer",
-                    "cost_correction",
-                    "catalog_supplier_quote",
-                    "inventory_discrepancy_event",
-                    "scan_label",
-                    "property_asset_event",
-                    "inventory_receipt_event",
-                    "receipt_type_event",
-                    "inventory_withdrawal_event",
-                    "inventory_destination_event",
-                },
+                }
+                | inventory_registry.APPEND_ONLY_TABLES,
             )
             cursor.execute(
                 "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('receipt_actor_org_fk','audit_actor_org_fk','audit_command_org_fk')"

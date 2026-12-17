@@ -1,0 +1,232 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if message %}<p class="banner" role="status">{{ message }}</p>{% endif %}
+{% if saved == "posted" %}<p class="banner" role="status">The transfer was posted.</p>
+{% elif saved == "discarded" %}<p class="banner" role="status">The draft was discarded.</p>
+{% elif saved == "dispatched" %}<p class="banner" role="status">The transfer was dispatched. Its stock is in transit until it is received at the destination.</p>
+{% elif saved == "received" %}<p class="banner" role="status">The delivery was recorded.</p>
+{% elif saved %}<p class="banner" role="status">Saved.</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-transfers' %}">All transfers</a></p>
+{% if row %}
+<section class="panel" aria-labelledby="transfer-facts">
+  <h2 id="transfer-facts">{{ row.status_label }} transfer</h2>
+  <dl>
+    <dt>From</dt><dd>{{ row.source_location.name }}</dd>
+    <dt>To</dt><dd>{{ row.destination_location.name }}</dd>
+    <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
+    <dt>How</dt><dd>{% if row.mode == "TWO_STAGE" %}Sent in two stages{% else %}Moved in one step{% endif %}</dd>
+    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <code>{{ row.posted_transaction_id }}</code></dd>{% endif %}
+    {% if row.dispatched_at %}<dt>Dispatched</dt><dd><time datetime="{{ row.dispatched_at|utc_iso }}">{{ row.dispatched_at|station_time }}</time>; transaction <code>{{ row.dispatch_transaction_id }}</code></dd>{% endif %}
+    {% if row.closed_at %}<dt>{% if row.status == "CLOSED" %}Closed short{% else %}Received in full{% endif %}</dt><dd><time datetime="{{ row.closed_at|utc_iso }}">{{ row.closed_at|station_time }}</time></dd>{% endif %}
+    {% if row.close_reason %}<dt>Why the rest did not arrive</dt><dd>{{ row.close_reason|linebreaksbr }}</dd>{% endif %}
+    {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
+  </dl>
+  {% if row.status == "POSTED" %}<p class="hint">A posted transfer is never changed. Its stock left the source and arrived at the destination at the same instant, with the same lots and expiration dates.</p>{% endif %}
+  {% if row.status == "DRAFT" %}<p class="hint">A draft changes no stock and holds none until it is {% if row.mode == "TWO_STAGE" %}dispatched, and is checked again when dispatched{% else %}posted, and is checked again when posted{% endif %}.</p>{% endif %}
+  {% if row.status == "IN_TRANSIT" %}<p class="hint">The stock left the source when it was dispatched. Until it is received it is still the agency's stock, counted in its totals, but usable at neither location.</p>{% endif %}
+  {% if may_receive %}<p><a class="button" href="{% url 'inventory-transfer-receive' row.pk %}">Receive this delivery</a></p>{% endif %}
+</section>
+{% if not editing %}
+<section class="panel" aria-labelledby="transfer-lines">
+  <h2 id="transfer-lines">Lines</h2>
+  {% if lines %}
+  <table>
+    <caption class="visually-hidden">Transfer lines</caption>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">{% if dispatched %}Dispatched{% else %}Moved{% endif %}</th><th scope="col">Stock groups</th></tr></thead>
+    <tbody>
+    {% for line in lines %}
+    <tr>
+      <td>{{ line.line_number }}</td>
+      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
+      <td>{% if line.ordered_picks %}<ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.item.base_unit }}{% if dispatched %}; received {{ pick.received_quantity }}{% if pick.short_quantity %}, written off {{ pick.short_quantity }}{% endif %}{% if pick.remaining_quantity %}, still in transit {{ pick.remaining_quantity }}{% endif %}{% endif %}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.physical_override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No lines to show.</p>
+  {% endif %}
+</section>
+{% if dispatched %}
+<section class="panel" aria-labelledby="transfer-receipts">
+  <h2 id="transfer-receipts">Receipts</h2>
+  {% if receipts %}
+  <table>
+    <caption class="visually-hidden">Receipts at the destination</caption>
+    <thead><tr><th scope="col">Receipt</th><th scope="col">Received</th><th scope="col">Quantity</th><th scope="col">Notes</th></tr></thead>
+    <tbody>
+    {% for receipt in receipts %}
+    <tr>
+      <td>{{ receipt.receipt_number }}</td>
+      <td><time datetime="{{ receipt.ledger_transaction.recorded_at|utc_iso }}">{{ receipt.ledger_transaction.recorded_at|station_time }}</time> by {{ receipt.ledger_transaction.actor_user.display_name }}; transaction <code>{{ receipt.ledger_transaction_id }}</code></td>
+      <td>{{ receipt.quantity }}</td>
+      <td>{{ receipt.notes|default:"—"|linebreaksbr }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Nothing has been received yet.</p>
+  {% endif %}
+</section>
+{% if shortfalls %}
+<section class="panel" aria-labelledby="transfer-shortfalls">
+  <h2 id="transfer-shortfalls">Written off as never arriving</h2>
+  <p class="hint">Closing the transfer took what never arrived out of transit and opened a discrepancy at the destination for each group. Stock found later is posted as a return against its group.</p>
+  <table>
+    <caption class="visually-hidden">Transit shortfalls</caption>
+    <thead><tr><th scope="col">Item</th><th scope="col">Lot and expiry</th><th scope="col">Written off</th><th scope="col">Follow up</th></tr></thead>
+    <tbody>
+    {% for shortfall in shortfalls %}
+    <tr>
+      <td>{{ shortfall.pick.balance.item.name }}{% if shortfall.pick.balance.variant %} — {{ shortfall.pick.balance.variant.internal_id }}{% endif %}</td>
+      <td>{% if shortfall.pick.balance.lot %}Lot {{ shortfall.pick.balance.lot }}{% else %}Lot none{% endif %}, expires {% if shortfall.pick.balance.expiry %}{{ shortfall.pick.balance.expiry.isoformat }}{% else %}unknown{% endif %}</td>
+      <td>{{ shortfall.quantity }} {{ shortfall.pick.balance.item.base_unit }}</td>
+      <td><a href="{% url 'inventory-discrepancy' shortfall.discrepancy_id %}">Discrepancy</a> · <a href="{% url 'inventory-return-new' %}?shortfall={{ shortfall.pk }}">Return stock found later</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endif %}
+{% if editing %}
+<form method="post" aria-label="{% if new %}New transfer{% else %}Edit the draft{% endif %}">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
+  <section class="panel" aria-labelledby="transfer-header">
+    <h2 id="transfer-header">Locations</h2>
+    <fieldset aria-describedby="transfer-mode-hint"><legend>How the stock moves</legend>
+      {% for value, label in modes %}<label><input type="radio" name="mode" value="{{ value }}"{% if header.mode == value or not header.mode and value == "IMMEDIATE" %} checked{% endif %}> {{ label }}</label> {% endfor %}
+    </fieldset>
+    <p id="transfer-mode-hint" class="hint">Moving it now takes the stock from the source and puts it at the destination at the same instant, and needs you to manage stock at both. Sending it in two stages dispatches it now and someone who manages stock at the destination receives it later, perhaps in parts; any active location can be the destination.</p>
+    <p><label for="transfer-source">From</label>
+    <select id="transfer-source" name="source_location_id"><option value="">Choose a location</option>{% for value, label in sources %}<option value="{{ value }}"{% if header.source_location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="transfer-destination">To</label>
+    <select id="transfer-destination" name="destination_location_id" aria-describedby="transfer-destination-hint"><option value="">Choose a location</option>{% for value, label in destinations %}<option value="{{ value }}"{% if header.destination_location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p id="transfer-destination-hint" class="hint">Expired stock moves only into a quarantine location. A location marked two stages only is one where you do not manage stock. Changing where the stock comes from chooses its stock groups again.</p>
+    <p><label for="transfer-notes">Notes (optional)</label>
+    <textarea id="transfer-notes" name="notes" maxlength="2000">{{ header.notes|default:'' }}</textarea></p>
+  </section>
+  <section class="panel" aria-labelledby="transfer-editor">
+    <h2 id="transfer-editor">Lines</h2>
+    <p><label for="transfer-scan">Scan or enter a code</label>
+    <input id="transfer-scan" name="scan_code" maxlength="200" autocomplete="off" aria-describedby="transfer-scan-hint">
+    <button type="submit" class="button" name="action" value="scan">Add by code</button></p>
+    <p id="transfer-scan-hint" class="hint">An item code fills the next empty row; a location code fills From, then To, when it is empty. Nothing is saved until you save the draft.</p>
+    <p class="hint">Fill one row per item with the quantity moved. Empty rows are ignored. When a row is saved for the first time, or its item, quantity, unit or the From location changes, its stock groups are filled from the suggestion: first expiring first, then first received first. Change them to match what was physically moved; together they must make up the whole quantity.</p>
+    <table>
+      <caption class="visually-hidden">Transfer lines</caption>
+      <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Unit</th></tr></thead>
+      <tbody>
+      {% for line in rows %}
+      {% with index=forloop.counter0 number=forloop.counter %}
+      <tr>
+        <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-basis" value="{{ line.basis }}"><input type="hidden" name="line-{{ index }}-pick_count" value="{{ line.picks|length }}"></th>
+        <td><label class="visually-hidden" for="line-{{ index }}-target">Item, row {{ number }}</label>
+          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity moved, row {{ number }}</label>
+          <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>
+          <select id="line-{{ index }}-unit" name="line-{{ index }}-unit"><option value="">Base unit</option>{% for value, label in units %}<option value="{{ value }}"{% if line.unit == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+      </tr>
+      {% if line.basis %}
+      <tr>
+        <td></td>
+        <td colspan="3">
+          <fieldset><legend>Stock groups moved, row {{ number }}</legend>
+            {% if line.override %}<p class="hint">Differs from the suggestion.</p>{% endif %}
+            {% for pick in line.picks %}
+            <p><input type="hidden" name="line-{{ index }}-pick-{{ forloop.counter0 }}-balance" value="{{ pick.balance }}">
+            <label for="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity">{{ pick.label }}{% if line.base_unit %}, {{ line.base_unit }}{% endif %}</label>
+            <input id="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity" name="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity" inputmode="numeric" size="6" value="{{ pick.quantity }}" aria-describedby="line-{{ index }}-picks-hint">{% if pick.held is not None %} <span class="hint">{{ pick.held }} recorded now</span>{% endif %}</p>
+            {% empty %}
+            <p>No stock group is confirmed.</p>
+            {% endfor %}
+            <p id="line-{{ index }}-picks-hint" class="hint">Quantities are in the base unit. Enter 0 to remove a group.</p>
+            {% if line.candidates %}
+            <p><label for="line-{{ index }}-add_group">Add another group</label>
+            <select id="line-{{ index }}-add_group" name="line-{{ index }}-add_group"><option value="">—</option>{% for value, label in line.candidates %}<option value="{{ value }}"{% if line.add_group == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            <label for="line-{{ index }}-add_quantity">Quantity from it{% if line.base_unit %}, {{ line.base_unit }}{% endif %}</label>
+            <input id="line-{{ index }}-add_quantity" name="line-{{ index }}-add_quantity" inputmode="numeric" size="6" value="{{ line.add_quantity|default:'' }}"></p>
+            {% endif %}
+            <p><input id="line-{{ index }}-resuggest" name="line-{{ index }}-resuggest" type="checkbox" value="1"{% if line.resuggest %} checked{% endif %}> <label for="line-{{ index }}-resuggest">Use the suggestion again when saving</label></p>
+          </fieldset>
+        </td>
+      </tr>
+      {% endif %}
+      {% endwith %}
+      {% endfor %}
+      </tbody>
+    </table>
+    <p><button type="submit" class="button" name="action" value="more">Add 5 more rows</button></p>
+  </section>
+  <p><button type="submit" class="button" name="action" value="save">{% if new %}Create the draft{% else %}Save the draft{% endif %}</button></p>
+</form>
+{% if row %}
+<section class="panel" aria-labelledby="transfer-finish">
+  {% if row.mode == "TWO_STAGE" %}
+  <h2 id="transfer-finish">Dispatch or discard</h2>
+  <p class="hint">Save your changes first. Dispatching takes the saved groups out of the source as one transaction, effective now, and puts them in transit until they are received at the destination; it cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it is never dispatched.</p>
+  <form method="post" aria-label="Dispatch the transfer">
+    {% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">Dispatch the transfer</button></p>
+  </form>
+  {% else %}
+  <h2 id="transfer-finish">Post or discard</h2>
+  <p class="hint">Save your changes first. Posting moves the saved groups from the source to the destination as one transaction, effective now, and cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it never posts.</p>
+  <form method="post" aria-label="Post the transfer">
+    {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">Post the transfer</button></p>
+  </form>
+  {% endif %}
+  <form method="post" aria-label="Discard the draft">
+    {% csrf_token %}<input type="hidden" name="action" value="discard"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">Discard the draft</button></p>
+  </form>
+</section>
+{% endif %}
+{% endif %}
+{% if history %}
+<section class="panel" aria-labelledby="transfer-history">
+  <h2 id="transfer-history">History</h2>
+  {% for event in history %}
+  <details>
+    <summary>{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    <dl>
+      <dt>Status</dt><dd>{{ event.status }}</dd>
+      <dt>How</dt><dd>{% if event.mode == "TWO_STAGE" %}Sent in two stages{% else %}Moved in one step{% endif %}</dd>
+      <dt>From</dt><dd>{{ event.source }}</dd>
+      <dt>To</dt><dd>{{ event.destination }}</dd>
+      {% if event.notes %}<dt>Notes</dt><dd>{{ event.notes|linebreaksbr }}</dd>{% endif %}
+      {% if event.close_reason %}<dt>Why the rest did not arrive</dt><dd>{{ event.close_reason|linebreaksbr }}</dd>{% endif %}
+    </dl>
+    {% if event.lines %}
+    <table>
+      <caption class="visually-hidden">Lines after change {{ forloop.counter }}</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Moved</th><th scope="col">Stock groups</th></tr></thead>
+      <tbody>
+      {% for line in event.lines %}
+      <tr>
+        <td>{{ line.number }}</td>
+        <td>{{ line.item }}{% if line.variant %} — {{ line.variant }}{% endif %}</td>
+        <td>{{ line.quantity }} {{ line.unit }}{% if line.unit != line.base_unit %} ({{ line.base_quantity }} {{ line.base_unit }}){% endif %}</td>
+        <td>{% if line.picks %}<ul>{% for pick in line.picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.base_unit }}{% if pick.received or pick.short %}; received {{ pick.received }}{% if pick.short %}, written off {{ pick.short }}{% endif %}{% endif %}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No lines to show.</p>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -78,10 +78,10 @@ def socket_agency(session):
 
 def _socket_module_available(agency_id):
     """Whether the agency has the module of the live-update socket (SPEC 16.0.0 TEN-7)."""
-    from cya.routing.modules import CORE, agency_modules, route_module
+    from cya.routing.modules import CORE, agency_modules, has_module, route_module
 
     module = route_module(SOCKET_ROUTE)
-    return module is not None and (module == CORE or module in agency_modules(agency_id))
+    return module is not None and (module == CORE or has_module(agency_modules(agency_id), module))
 
 
 SOCKET_ROUTE = "vehicle-live-updates"

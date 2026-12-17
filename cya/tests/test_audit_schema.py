@@ -9,6 +9,7 @@ from cya.core.audit_schema import (
     inspect_audit_guards,
     inspect_command_receipt_guards,
 )
+from cya.inventory import registry as inventory_registry
 
 
 class PhysicalAuditManifestTests(TestCase):
@@ -22,7 +23,6 @@ class PhysicalAuditManifestTests(TestCase):
                     "role_grant",
                     "custom_role_event",
                     "custom_role_assignment",
-                    "inventory_grant",
                     "checklist_publication",
                     "checklist_cutover",
                     "legacy_checklist_map",
@@ -107,23 +107,8 @@ class PhysicalAuditManifestTests(TestCase):
                     "paper_entry_performer",
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
-                    "storage_location_event",
-                    "catalog_event",
-                    "supplier_event",
-                    "recipient_event",
-                    "ledger_transaction",
-                    "ledger_line",
-                    "cost_layer",
-                    "cost_correction",
-                    "catalog_supplier_quote",
-                    "inventory_discrepancy_event",
-                    "scan_label",
-                    "property_asset_event",
-                    "inventory_receipt_event",
-                    "receipt_type_event",
-                    "inventory_withdrawal_event",
-                    "inventory_destination_event",
-                },
+                }
+                | inventory_registry.APPEND_ONLY_TABLES,
             )
 
     def test_every_table_with_command_id_has_receipt_insert_guard(self):
