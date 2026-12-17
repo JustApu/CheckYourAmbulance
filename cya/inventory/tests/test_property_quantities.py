@@ -20,6 +20,7 @@ from cya.inventory import assignment as assignments
 from cya.inventory import costs, ledger, recipients
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import assignment_detail, my_property, recipient_property
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
     CostLayer,
     LedgerLine,
@@ -297,6 +298,61 @@ class QuantityCommandTests(QuantityCase):
         self.assertEqual(self.latest(assignment_id), ("ASSIGNED", "INDEFINITE", 4, 0))
         self.give_back(assignment_id, actor=self.supervisor, quantity=1, location_id=self.cabinet)
         self.assertEqual(self.balance(self.cabinet), 1)
+
+    def without_view_stock(self, *locations):
+        """The supervisor's role has property at ``locations`` and is denied view stock there."""
+        for location_id in locations:
+            self.allow("property", location_id)
+            with test_agency_modules({INVENTORY}):
+                set_inventory_grant(
+                    built_in_role="SUPERVISOR",
+                    permission="view_stock",
+                    location_id=location_id,
+                    effect="DENY",
+                    **self.context(self.admin),
+                )
+            access = assets.Access(self.supervisor)
+            self.assertTrue(access.allows("property", location_id))
+            self.assertFalse(access.allows("view_stock", location_id))
+
+    def test_property_without_view_stock_assigns_a_quantity(self):
+        # Decision 2: taking stock for an assignment needs property at the source, not view
+        # stock (allocation._prepare, require_view=False for PROPERTY_ASSIGN).
+        self.without_view_stock(self.shelf)
+        body = self.assign_quantity(3, actor=self.supervisor)
+        row = PropertyAssignment.objects.get(pk=body["assignment_id"])
+        self.assertEqual((str(row.item_id), row.quantity), (self.item_id, 3))
+        posted = LedgerTransaction.objects.get(pk=body["transaction_id"])
+        self.assertEqual(
+            (posted.transaction_type, posted.actor_user_id),
+            ("PROPERTY_ASSIGN", self.supervisor.pk),
+        )
+        lines = LedgerLine.objects.filter(ledger_transaction=posted)
+        self.assertEqual({str(line.property_assignment_id) for line in lines}, {str(row.pk)})
+        self.assertEqual(sum(line.base_quantity for line in lines), -3)
+        self.assertEqual(self.balance(self.shelf), 19)
+        self.assertEqual(self.latest(row.pk), ("ASSIGNED", "INDEFINITE", 3, 0))
+
+    def test_property_without_view_stock_returns_a_quantity(self):
+        assignment_id = self.assign_quantity(3)["assignment_id"]
+        self.without_view_stock(self.cabinet)
+        body = self.give_back(
+            assignment_id, actor=self.supervisor, quantity=2, location_id=self.cabinet
+        ).body
+        returned = LedgerTransaction.objects.get(pk=body["transaction_id"])
+        self.assertEqual(
+            (returned.transaction_type, returned.actor_user_id),
+            ("PROPERTY_RETURN", self.supervisor.pk),
+        )
+        self.assertEqual(
+            {
+                str(line.property_assignment_id)
+                for line in LedgerLine.objects.filter(ledger_transaction=returned)
+            },
+            {assignment_id},
+        )
+        self.assertEqual(self.balance(self.cabinet), 2)
+        self.assertEqual(self.latest(assignment_id), ("RETURNED", "INDEFINITE", 1, 0))
 
     def test_a_replayed_assignment_posts_once(self):
         context = self.context(self.admin)
