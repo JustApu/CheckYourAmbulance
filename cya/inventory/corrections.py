@@ -12,9 +12,11 @@ touches corrects it with one ``INVENTORY_CORRECT`` command:
 - optionally a **replacement**, a transaction of the corrected one's type that names it too and is
   posted through the ledger with that type's own rules (a CORRECTION is not replaced).
 
-Both are effective at the corrected transaction's effective instant (LCR-1). Until the agency
-backdating window exists (#597) it is zero, so a correction needs *backdate beyond window* at every
-location it touches too (LCR-3), and always a reason. A correction that would take a stock group
+Both are effective at the corrected transaction's effective instant (LCR-1), so a correction is a
+backdated posting: when that instant is earlier than the agency's backdating window allows before
+the correction's recorded instant, it needs *backdate beyond window* at every location it touches
+too (LCR-3, #597; cya.inventory.backdating), judged when it is built and again against its
+recorded instant. It always needs a reason, which is the reason LCR-3 asks for. A correction that would take a stock group
 below zero at that instant or any later one, or below what is held in it now, is refused
 (``WOULD_GO_NEGATIVE``, ``STOCK_HELD``) and writes nothing (LCR-2); the page then offers to record
 the reversal for reconciliation instead: ``record_reversal_impossible`` opens a
@@ -43,7 +45,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import discrepancies, holds, ledger
+from cya.inventory import backdating, discrepancies, holds, ledger
 from cya.inventory.commands import authorizer
 from cya.inventory.models import LedgerLine, LedgerTransaction, StockBalance, StorageLocation
 
@@ -187,13 +189,13 @@ def _replacement(value):
 # Authorization --------------------------------------------------------------------------------
 
 
-def _require(actor, org_id, location_ids, backdated):
-    """LCR-1, LCR-3: adjust, and backdate beyond window when backdated, at every location."""
+def _require(actor, org_id, location_ids, beyond_window):
+    """LCR-1, LCR-3: adjust, and backdate beyond window when beyond it, at every location."""
     for location_id in sorted(location_ids):
         if not ledger._decide(actor, org_id, "adjust", location_id):
             raise CommandDenied(actor)
-        if backdated and not ledger._decide(actor, org_id, "backdate_beyond_window", location_id):
-            raise CommandDenied(actor)
+    if beyond_window:
+        ledger.require_beyond_window(actor, org_id, location_ids)
 
 
 def _replacement_locations(lines):
@@ -401,8 +403,10 @@ def correct_transaction(
                 locations.add(str(line.counterpart_location_id))
         if wanted is not None:
             locations |= _replacement_locations(wanted["lines"])
-        backdated = original.effective_at < timezone.now()
-        _require(actor, org_id, locations, backdated)
+        # LCR-3 (#597): the window in force, judged now and again at the recorded instant.
+        window = backdating.window_hours(org_id)
+        beyond_window = backdating.beyond(original.effective_at, timezone.now(), window)
+        _require(actor, org_id, locations, beyond_window)
         restorations, unrestorations, not_restored, not_unrestored = _hold_plans(chosen)
         disposed = []
         post_replacement = None
@@ -431,9 +435,16 @@ def correct_transaction(
             "not_restored": not_restored,
             "not_unrestored": not_unrestored,
             "reason": why,
+            "window_hours": window,
+            "beyond_window": beyond_window,
         }
 
         def apply(receipt, current):
+            if not beyond_window and backdating.beyond(
+                original.effective_at, receipt.recorded_at, window
+            ):
+                ledger.require_beyond_window(current, org_id, locations)
+                values["beyond_window"] = True
             replace_first = (
                 post_replacement is not None and original.transaction_type in INCOMING_TYPES
             )

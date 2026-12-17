@@ -17,7 +17,7 @@ Not corrected here (`NOT_CORRECTABLE`): two-stage transfer legs and transit shor
 
 ## Permissions and refusals
 
-A correction needs **adjust** and **backdate beyond window** at every location it touches, and a reason. The replacement also needs its own type's posting permission. The command refuses with:
+A correction needs **adjust** at every location it touches, and a reason. When the original's effective instant is beyond the agency's [backdating window](inventory-backdating.md), it also needs **backdate beyond window** at each of those locations. The replacement also needs its own type's posting permission. The command refuses with:
 
 | Reason | When |
 |---|---|

@@ -48,6 +48,11 @@
   <h2 id="transaction-workflow">Correcting this transaction</h2>
   <p>{{ workflow.0 }} <a href="{% url workflow.1 %}">Go there</a>.</p>
 </section>
+{% elif needs_override %}
+<section class="panel" aria-labelledby="transaction-override">
+  <h2 id="transaction-override">Correcting this transaction</h2>
+  <p>A correction takes this transaction's effective date, which is earlier than the agency's backdating window allows. Correcting it needs the <em>backdate beyond the configured window</em> permission at every location it touched.</p>
+</section>
 {% elif can_correct %}
 <form method="post" class="panel" aria-labelledby="transaction-correct">
   {% csrf_token %}

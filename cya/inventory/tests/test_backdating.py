@@ -1,0 +1,345 @@
+"""The agency backdating window and its rule for every posting (SPEC 10.9 LCR-3, LCR-4, OQ-99,
+AC-51(2); issue #597)."""
+
+import datetime
+from types import SimpleNamespace
+from unittest import mock
+from uuid import uuid4
+
+from django.db import DatabaseError, transaction
+from django.test import RequestFactory, SimpleTestCase
+from django.utils import timezone
+
+from cya.checks.models import CheckRecord
+from cya.core.audit_commands import CommandDenied
+from cya.core.models import AuditEvent
+from cya.inventory import backdating, thresholds
+from cya.inventory.backdating_views import backdating_window
+from cya.inventory.models import InventoryBackdatingWindow, LedgerTransaction
+from cya.inventory.tests.test_corrections import CorrectionCase, CorrectionPageTests
+from cya.notifications.models import NotificationOutbox
+from cya.obligations.models import Obligation
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+WHY = "Synthetic paper record entered late"
+
+
+class BackdatingRuleTests(SimpleTestCase):
+    def test_the_edge_of_the_window_is_within_it(self):
+        recorded = datetime.datetime(2026, 3, 8, 12, 0, tzinfo=datetime.UTC)
+        tick = datetime.timedelta(microseconds=1)
+        day = datetime.timedelta(hours=24)
+        self.assertFalse(backdating.beyond(None, recorded, 0))
+        self.assertFalse(backdating.beyond(recorded, recorded, 0))
+        self.assertTrue(backdating.beyond(recorded - tick, recorded, 0))
+        self.assertFalse(backdating.beyond(recorded - day, recorded, 24))
+        self.assertTrue(backdating.beyond(recorded - day - tick, recorded, 24))
+        # A later instant is never beyond the window; the posting refuses it as in the future.
+        self.assertFalse(backdating.beyond(recorded + day, recorded, 0))
+
+
+class BackdatingCase(CorrectionCase):
+    def set_window(self, hours, revision=None, actor=None):
+        if revision is None:
+            revision = backdating.current_window(self.org.pk)
+            revision = 0 if revision is None else revision.revision
+        return self.invoke(backdating.set_window, actor, window_hours=hours, revision=revision).body
+
+    def ago(self, **delta):
+        return timezone.now() - datetime.timedelta(**delta)
+
+
+class BackdatingWindowTests(BackdatingCase):
+    def test_the_window_starts_at_zero_and_each_change_is_a_revision(self):
+        self.assertEqual(backdating.window_hours(self.org.pk), 0)
+        self.assertEqual(self.set_window(24)["revision"], 1)
+        self.assertEqual(backdating.window_hours(self.org.pk), 24)
+        self.assertEqual(
+            self.refusal(backdating.set_window, window_hours=48, revision=0), "STALE_REVISION"
+        )
+        self.assertEqual(
+            self.refusal(backdating.set_window, window_hours=24, revision=1), "NO_CHANGE"
+        )
+        for value in (-1, 721, True, "24", 2.5, None):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.refusal(backdating.set_window, window_hours=value, revision=1),
+                    "INVALID_WINDOW",
+                )
+        self.assertEqual(
+            self.refusal(backdating.set_window, window_hours=48, revision=-1), "INVALID_REVISION"
+        )
+        self.set_window(0)
+        self.assertEqual(backdating.window_hours(self.org.pk), 0)
+        rows = backdating.history(self.org.pk)
+        self.assertEqual([(row.revision, row.window_hours) for row in rows], [(2, 0), (1, 24)])
+        self.assertEqual(rows[0].actor_user, self.admin)
+        event = AuditEvent.objects.get(
+            target_type="INVENTORY_BACKDATING_WINDOW", target_id=rows[0].pk
+        )
+        self.assertEqual(event.prior_snapshot["values"], {"window_hours": 24, "revision": 1})
+        self.assertEqual(event.new_snapshot["values"], {"window_hours": 0, "revision": 2})
+
+    def test_only_inventory_settings_at_the_agency_root_changes_it(self):
+        with self.assertRaises(CommandDenied):
+            self.set_window(24, actor=self.supervisor)
+        self.allow("inventory_settings", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.set_window(24, actor=self.supervisor)
+        self.allow("inventory_settings")
+        self.set_window(24, actor=self.supervisor)
+        self.assertEqual(backdating.window_hours(self.org.pk), 24)
+
+    def test_replaying_an_operation_writes_one_revision(self):
+        context = self.context(self.admin)
+        with test_agency_modules({INVENTORY}):
+            first = backdating.set_window(window_hours=12, revision=0, **context)
+            again = backdating.set_window(window_hours=12, revision=0, **context)
+        self.assertEqual(first.body, again.body)
+        self.assertTrue(again.replayed)
+        self.assertEqual(InventoryBackdatingWindow.objects.count(), 1)
+
+    def test_the_database_keeps_revisions_to_their_command(self):
+        self.set_window(24)
+        row = InventoryBackdatingWindow.objects.get()
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            InventoryBackdatingWindow.objects.create(
+                organization=self.org,
+                revision=2,
+                window_hours=48,
+                command=row.command,
+                actor_user=self.admin,
+                recorded_at=row.recorded_at,
+            )
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            InventoryBackdatingWindow.objects.filter(pk=row.pk).update(window_hours=48)
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            InventoryBackdatingWindow.objects.filter(pk=row.pk).delete()
+        self.assertEqual(InventoryBackdatingWindow.objects.get().window_hours, 24)
+
+
+class BackdatedPostingTests(BackdatingCase):
+    def test_within_the_window_a_posting_needs_neither_the_override_nor_a_reason(self):
+        self.set_window(24)
+        self.allow("manage_stock", self.shelf)
+        earlier = self.ago(hours=2)
+        transaction_id = self.post(
+            "RECEIPT", [self.line(self.shelf, 3)], actor=self.supervisor, effective_at=earlier
+        )
+        row = LedgerTransaction.objects.get(pk=transaction_id)
+        self.assertEqual(row.effective_at, earlier)
+        self.assertGreater(row.recorded_at, earlier)
+        self.assertEqual(row.reason, "")
+        self.assertEqual(self.balance(self.shelf), 3)
+        event = AuditEvent.objects.get(target_type="LEDGER_TRANSACTION", target_id=transaction_id)
+        self.assertEqual(
+            event.new_snapshot["values"]["backdating"],
+            {"window_hours": 24, "beyond_window": False},
+        )
+
+    def test_beyond_the_window_a_posting_needs_a_reason_and_the_override(self):
+        self.set_window(24)
+        self.allow("manage_stock", self.shelf)
+        earlier = self.ago(hours=25)
+        lines = [self.line(self.shelf, 3)]
+        self.assertEqual(
+            self.refused("RECEIPT", lines, actor=self.supervisor, effective_at=earlier),
+            "BACKDATING_REASON_REQUIRED",
+        )
+        with self.assertRaises(CommandDenied):
+            self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
+        self.allow("backdate_beyond_window", self.shelf)
+        transaction_id = self.post(
+            "RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY
+        )
+        self.assertEqual(LedgerTransaction.objects.get(pk=transaction_id).reason, WHY)
+        event = AuditEvent.objects.get(target_type="LEDGER_TRANSACTION", target_id=transaction_id)
+        self.assertTrue(event.new_snapshot["values"]["backdating"]["beyond_window"])
+
+    def test_a_transfer_beyond_the_window_needs_the_override_at_both_ends(self):
+        self.set_window(1)
+        self.post("RECEIPT", [self.line(self.shelf, 5)], effective_at=self.ago(hours=6), reason=WHY)
+        self.allow("manage_stock", self.shelf)
+        self.allow("manage_stock", self.cabinet)
+        self.allow("backdate_beyond_window", self.shelf)
+        line = self.line(self.shelf, 2, destination_location_id=self.cabinet)
+        # Within the window it needs only manage stock at both ends.
+        self.post("TRANSFER", [line], actor=self.supervisor, effective_at=self.ago(minutes=30))
+        why = {"effective_at": self.ago(hours=3), "reason": WHY}
+        with self.assertRaises(CommandDenied):
+            self.post("TRANSFER", [line], actor=self.supervisor, **why)
+        self.allow("backdate_beyond_window", self.cabinet)
+        self.post("TRANSFER", [line], actor=self.supervisor, **why)
+        self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (1, 4))
+
+    def test_with_a_window_of_zero_any_earlier_instant_needs_the_override(self):
+        self.allow("manage_stock", self.shelf)
+        earlier = self.ago(minutes=1)
+        lines = [self.line(self.shelf, 1)]
+        self.assertEqual(
+            self.refused("RECEIPT", lines, actor=self.supervisor, effective_at=earlier),
+            "BACKDATING_REASON_REQUIRED",
+        )
+        with self.assertRaises(CommandDenied):
+            self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
+        self.assertFalse(LedgerTransaction.objects.exists())
+
+    def test_a_future_instant_is_refused_inside_the_window_too(self):
+        self.set_window(24)
+        self.assertEqual(
+            self.refused("RECEIPT", [self.line(self.shelf, 1)], effective_at=self.ago(hours=-1)),
+            "EFFECTIVE_AT_IN_FUTURE",
+        )
+
+    def test_a_posting_that_crosses_the_edge_before_it_is_recorded_is_checked_again(self):
+        self.set_window(1)
+        self.allow("manage_stock", self.shelf)
+        # The build reads the clock ten minutes early, so the instant looks within the window;
+        # the receipt's recorded instant puts it beyond.
+        early = SimpleNamespace(now=lambda: timezone.now() - datetime.timedelta(minutes=10))
+        earlier = self.ago(minutes=65)
+        lines = [self.line(self.shelf, 1)]
+        with mock.patch("cya.inventory.ledger.timezone", early):
+            self.assertEqual(
+                self.refused("RECEIPT", lines, actor=self.supervisor, effective_at=earlier),
+                "BACKDATING_REASON_REQUIRED",
+            )
+            with self.assertRaises(CommandDenied):
+                self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
+        self.assertFalse(LedgerTransaction.objects.exists())
+        self.allow("backdate_beyond_window", self.shelf)
+        with mock.patch("cya.inventory.ledger.timezone", early):
+            transaction_id = self.post(
+                "RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY
+            )
+        event = AuditEvent.objects.get(target_type="LEDGER_TRANSACTION", target_id=transaction_id)
+        self.assertTrue(event.new_snapshot["values"]["backdating"]["beyond_window"])
+
+    def test_a_backdated_withdrawal_is_checked_at_every_later_instant(self):
+        self.set_window(24)
+        self.post("RECEIPT", [self.line(self.shelf, 5)], effective_at=self.ago(hours=3))
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4)], effective_at=self.ago(hours=1))
+        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        # 11 are there now, but taking 3 two hours ago would leave the withdrawal an hour ago
+        # short (LCR-2, MOV-6: a backdated withdrawal is refused, never floored).
+        self.assertEqual(
+            self.refused("WITHDRAWAL", [self.line(self.shelf, 3)], effective_at=self.ago(hours=2)),
+            "INSUFFICIENT_STOCK",
+        )
+        self.assertEqual(self.balance(self.shelf), 11)
+        self.post("WITHDRAWAL", [self.line(self.shelf, 1)], effective_at=self.ago(hours=2))
+        self.assertEqual(self.balance(self.shelf), 10)
+
+    def test_backdating_sends_nothing_for_the_past_and_alerts_read_the_present(self):
+        """LCR-4, AC-51(2): no notification, check or obligation; the threshold reads now."""
+        self.set_window(24)
+        self.invoke(
+            thresholds.set_threshold,
+            scope="DIRECT",
+            location_id=self.shelf,
+            item_id=self.item_id,
+            minimum=5,
+            revision=0,
+        )
+        before = (
+            NotificationOutbox.objects.count(),
+            Obligation.objects.count(),
+            CheckRecord.objects.count(),
+        )
+        self.post("RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(hours=3))
+        self.post("WITHDRAWAL", [self.line(self.shelf, 8)], effective_at=self.ago(hours=2))
+        self.post(
+            "RECEIPT", [self.line(self.shelf, 1)], effective_at=self.ago(hours=30), reason=WHY
+        )
+        after = (
+            NotificationOutbox.objects.count(),
+            Obligation.objects.count(),
+            CheckRecord.objects.count(),
+        )
+        self.assertEqual(after, before)
+        states, _visibility = thresholds.states_for(self.admin)
+        (state,) = states
+        self.assertEqual((state.usable, state.status), (3, thresholds.BELOW_MINIMUM))
+
+
+class BackdatedCorrectionTests(BackdatingCase):
+    def test_a_correction_inside_the_window_needs_only_adjust(self):
+        self.set_window(24)
+        receipt = self.post("RECEIPT", [self.line(self.shelf, 10)])
+        self.allow("adjust", self.shelf)
+        self.correct(receipt, 1, actor=self.supervisor)
+        self.assertEqual(self.balance(self.shelf), 9)
+        event = AuditEvent.objects.filter(target_type="LEDGER_CORRECTION").get()
+        self.assertEqual(event.new_snapshot["values"]["beyond_window"], False)
+
+    def test_a_correction_beyond_the_window_needs_the_override(self):
+        self.set_window(1)
+        receipt = self.post(
+            "RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(hours=2), reason=WHY
+        )
+        self.allow("adjust", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.correct(receipt, 1, actor=self.supervisor)
+        self.allow("backdate_beyond_window", self.shelf)
+        self.correct(receipt, 1, actor=self.supervisor)
+        self.assertEqual(self.balance(self.shelf), 9)
+
+    def test_a_correction_that_crosses_the_edge_is_checked_again(self):
+        self.set_window(1)
+        receipt = self.post(
+            "RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(minutes=65), reason=WHY
+        )
+        self.allow("adjust", self.shelf)
+        early = SimpleNamespace(now=lambda: timezone.now() - datetime.timedelta(minutes=10))
+        with mock.patch("cya.inventory.corrections.timezone", early):
+            with self.assertRaises(CommandDenied):
+                self.correct(receipt, 1, actor=self.supervisor)
+        self.assertEqual(self.balance(self.shelf), 10)
+
+
+class BackdatedCorrectionPageTests(BackdatingCase):
+    call = CorrectionPageTests.call
+
+    def test_the_page_says_when_a_correction_needs_the_override(self):
+        receipt = self.post("RECEIPT", [self.line(self.shelf, 10)])
+        self.allow("view_stock", self.shelf)
+        self.allow("adjust", self.shelf)
+        response = self.call(self.supervisor, receipt)
+        self.assertContains(response, "earlier than the agency's backdating window allows")
+        self.assertNotContains(response, "Correct this transaction")
+        self.set_window(24)
+        response = self.call(self.supervisor, receipt)
+        self.assertContains(response, "Correct this transaction")
+
+
+class BackdatingPageTests(BackdatingCase):
+    def call(self, user, data=None):
+        factory = RequestFactory()
+        path = "/inventory/backdating/"
+        request = factory.post(path, data) if data is not None else factory.get(path)
+        request.cya_user = user
+        with test_agency_modules({INVENTORY}):
+            return backdating_window(request)
+
+    def test_the_page_needs_inventory_settings_at_the_root(self):
+        self.assertEqual(self.call(self.supervisor).status_code, 403)
+        page = self.call(self.admin)
+        self.assertContains(page, "The window is <strong>0 hours</strong>", html=False)
+        self.assertContains(page, "has never been changed")
+
+    def test_the_page_changes_the_window_and_shows_its_history(self):
+        data = {"operation_id": str(uuid4()), "window_hours": "36", "revision": "0"}
+        response = self.call(self.admin, data)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(backdating.window_hours(self.org.pk), 36)
+        page = self.call(self.admin)
+        self.assertContains(page, "36 hours")
+        self.assertContains(page, "revision 1")
+        stale = {"operation_id": str(uuid4()), "window_hours": "12", "revision": "0"}
+        self.assertContains(self.call(self.admin, stale), "Someone else changed", status_code=409)
+        for bad in ("", "x", "-1", "721", "1.5"):
+            with self.subTest(bad=bad):
+                data = {"operation_id": str(uuid4()), "window_hours": bad, "revision": "1"}
+                response = self.call(self.admin, data)
+                self.assertIn(response.status_code, (400, 409))
+        self.assertEqual(backdating.window_hours(self.org.pk), 36)

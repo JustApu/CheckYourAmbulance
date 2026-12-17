@@ -31,8 +31,10 @@ and corrections. It enforces what every posting shares:
   group's balance is refused here, except a withdrawal effective now posted with
   ``floor_at_zero``, which removes only what each group holds (MOV-6: the withdrawal records the
   overdraw and opens its discrepancy, #590);
-- the effective instant: now, or, with the *backdate beyond window* permission at every affected
-  location and a reason, earlier (LCR-3; the agency backdating window, #597, is zero until set);
+- the effective instant (LCR-3, #597): now, or earlier within the agency's backdating window with
+  the posting's own permissions, or earlier still with *backdate beyond window* at every affected
+  location and a reason (cya.inventory.backdating). The window is judged when the posting is
+  built and again against its recorded instant when it is applied;
 - serialized postings (LED-4): every Inventory command holds the agency lock, and each posting
   revalidates permissions, catalog state and balances inside it; a replayed operation id returns
   the original result (REC-4).
@@ -58,11 +60,13 @@ import hashlib
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from django.utils import timezone
+
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import catalog, costs, holds, units
+from cya.inventory import backdating, catalog, costs, holds, units
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -229,8 +233,6 @@ def _request(transaction_type, lines, effective_at, destination, destination_tex
         raise CommandRefused("INVALID_DESTINATION")
     reason = _text(reason, limit=MAX_REASON, reason="INVALID_REASON", multiline=True)
     effective_at = _effective_at(effective_at)
-    if effective_at is not None and not reason:
-        raise CommandRefused("BACKDATING_REASON_REQUIRED")
     if transaction_type == "DISPOSITION" and not reason:
         # MOV-11: a disposal needs a reason; #594 adds its categories and supplier attribution.
         raise CommandRefused("DISPOSITION_REASON_REQUIRED")
@@ -269,27 +271,13 @@ def _quarantine_sources(organization_id, lines, transaction_type):
     )
 
 
-def _require(
-    actor,
-    organization_id,
-    transaction_type,
-    lines,
-    backdated,
-    quarantined=(),
-    authored=(),
-    transit=None,
-):
-    """IAZ-1 and CST-3 permissions for a posting.
+def _affected(lines, transit=None):
+    """The user-authorized locations a posting affects (IAZ-1, IAZ-2).
 
     With ``transit`` (a two-stage transfer, MOV-8, #592), nobody holds permissions at the
-    in-transit location, so it is not checked. A dispatch is checked at the source only
+    in-transit location, so it is left out. A dispatch is checked at the source only
     (``authority_id`` is None); a receipt or close is checked at the destination,
     ``transit["authority_id"]``.
-
-    ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
-    manage at the line's location entered or last changed, with no cost-affecting change since
-    (MOV-1, issue #667); posting those costs is not changing them, so they need no financial
-    manage from the poster. Every other known cost does.
     """
     locations = set()
     for line in lines:
@@ -300,12 +288,42 @@ def _require(
         locations.discard(transit["location_id"])
         if transit["authority_id"] is not None:
             locations.add(transit["authority_id"])
+    return locations
+
+
+def require_beyond_window(actor, organization_id, location_ids):
+    """LCR-3, IAZ-2: *backdate beyond window* at every affected location."""
+    for location_id in sorted(location_ids):
+        if not _decide(actor, organization_id, "backdate_beyond_window", location_id):
+            raise CommandDenied(actor)
+
+
+def _require(
+    actor,
+    organization_id,
+    transaction_type,
+    lines,
+    beyond_window,
+    quarantined=(),
+    authored=(),
+    transit=None,
+):
+    """IAZ-1 and CST-3 permissions for a posting, at the locations ``_affected`` names.
+
+    ``beyond_window`` adds *backdate beyond window* at each of them (LCR-3).
+
+    ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
+    manage at the line's location entered or last changed, with no cost-affecting change since
+    (MOV-1, issue #667); posting those costs is not changing them, so they need no financial
+    manage from the poster. Every other known cost does.
+    """
+    locations = _affected(lines, transit)
     permission = PERMISSIONS[transaction_type]
     for location_id in sorted(locations):
         if not _decide(actor, organization_id, permission, location_id):
             raise CommandDenied(actor)
-        if backdated and not _decide(actor, organization_id, "backdate_beyond_window", location_id):
-            raise CommandDenied(actor)
+    if beyond_window:
+        require_beyond_window(actor, organization_id, locations)
     # CST-3: entering a cost needs financial manage at the line's location; posting a receipt
     # cost finance authored does not (MOV-1, option B).
     for location_id in sorted(
@@ -694,12 +712,19 @@ def prepare_posting(
     ):
         raise ValueError("every line of a two-stage transfer posting moves stock in transit")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
+    # LCR-3 (#597): the window in force; its command holds the agency lock this posting holds, so
+    # it is the same when the posting is applied.
+    window = backdating.window_hours(org_id) if effective is not None else 0
+    beyond_window = backdating.beyond(effective, timezone.now(), window)
+    if beyond_window and not why:
+        raise CommandRefused("BACKDATING_REASON_REQUIRED")
+    decided = {"window_hours": window, "beyond_window": beyond_window}
     _require(
         actor,
         org_id,
         transaction_type,
         cleaned,
-        effective is not None,
+        beyond_window,
         quarantined,
         authored_costs,
         transit,
@@ -710,6 +735,13 @@ def prepare_posting(
         instant = effective or recorded
         if instant > recorded:
             raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+        if not beyond_window and backdating.beyond(effective, recorded, window):
+            # The posting crossed the window's edge between build and its recorded instant: it is
+            # beyond the window now, so it needs what that takes (LCR-3).
+            if not why:
+                raise CommandRefused("BACKDATING_REASON_REQUIRED")
+            require_beyond_window(current, org_id, _affected(cleaned, transit))
+            decided["beyond_window"] = True
         targets = _targets(org_id, cleaned, transaction_type)
         rows = _locations(org_id, cleaned, transaction_type, quarantined, transit)
         zone = ZoneInfo(current.user.organization.station_zone)
@@ -790,6 +822,9 @@ def prepare_posting(
             return created, removed
         return created
 
+    # The window decision, for the caller's audit snapshot; apply updates it if the posting
+    # crossed the window's edge.
+    apply.backdating = decided
     return apply
 
 
@@ -810,7 +845,9 @@ def post_transaction(
     ``lot`` and ``expiry`` as the item's policies allow, and on a receipt or opening balance an
     optional ``unit_cost`` per entered unit (CST-1; it needs financial manage, CST-3). A transfer line also names
     ``destination_location_id``. A withdrawal names a MOV-4 ``destination``; *OTHER* needs
-    ``destination_text``. ``effective_at`` (aware) backdates the posting and needs ``reason``.
+    ``destination_text``. ``effective_at`` (aware) backdates the posting; beyond the agency's
+    backdating window it needs *backdate beyond window* at every affected location and ``reason``
+    (LCR-3, cya.inventory.backdating).
     """
     org_id = context["organization_id"]
     transaction_id = new_id()
@@ -851,6 +888,7 @@ def post_transaction(
                 "values": {
                     "transaction_type": transaction_type,
                     "backdated": effective_at is not None,
+                    "backdating": apply.backdating,
                 },
             },
         )

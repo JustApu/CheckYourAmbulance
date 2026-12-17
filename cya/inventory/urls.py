@@ -7,6 +7,7 @@ from django.urls import path
 
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import assignment_views as inventory_assignment_views
+from cya.inventory import backdating_views as inventory_backdating_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import condition_views as inventory_condition_views
 from cya.inventory import cost_views as inventory_cost_views
@@ -149,6 +150,11 @@ urlpatterns = [
         "property-conditions/",
         inventory_condition_views.condition_list,
         name="inventory-property-conditions",
+    ),
+    path(
+        "backdating/",
+        inventory_backdating_views.backdating_window,
+        name="inventory-backdating",
     ),
     path(
         "transfers/",

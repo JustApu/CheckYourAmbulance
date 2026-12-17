@@ -56,6 +56,7 @@ ROUTES = frozenset(
         "inventory-discrepancy",
         "inventory-scan",
         "inventory-labels",
+        "inventory-backdating",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -218,6 +219,10 @@ VIEW_AS_READABLE = frozenset(
         "inventory-property-audit-new",
         "inventory-property-audit-schedules",
         "inventory-property-audit",
+        # The backdating window (SPEC 10.9 LCR-3, issue #597) shows the window in force and its
+        # history only to a target user with inventory settings at the agency root; changing it
+        # is a POST, refused under view-as by the middleware.
+        "inventory-backdating",
         ACCESS_ROUTE,
     }
 )
@@ -286,6 +291,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-property-audit-new",
         "inventory-property-audit-schedules",
         "inventory-property-audit",
+        "inventory-backdating",
     }
 )
 
@@ -325,6 +331,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         # Property audits and their schedules (PROP-10, PROP-11, issue #616).
         "PROPERTY_AUDIT": "PropertyAudit",
         "PROPERTY_AUDIT_SCHEDULE": "PropertyAuditSchedule",
+        "INVENTORY_BACKDATING_WINDOW": "InventoryBackdatingWindow",
     }
 )
 
@@ -422,6 +429,7 @@ VERSIONED_TABLES = frozenset(
         "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
         "stock_threshold",  # issue #600: threshold identities, never changed (RPL-1, RPL-2)
         "stock_threshold_event",  # issue #600: SET/CLEARED level revisions (RPL-1, AUD-4)
+        "inventory_backdating_window",  # issue #597: window revisions (LCR-3, OQ-99)
     }
 )
 
@@ -446,6 +454,7 @@ TEST_TRUNCATE_TABLES = (
     "property_assignment_event",
     "property_assignment",
     "property_return_policy",
+    "inventory_backdating_window",
     "inventory_disposition_event",
     "inventory_disposition_pick",
     "inventory_disposition_line",

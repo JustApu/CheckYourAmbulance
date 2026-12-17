@@ -21,13 +21,14 @@ from django.db import DatabaseError
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import corrections, costs, counts, recall
+from cya.inventory import backdating, corrections, costs, counts, recall
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     LEDGER_DESTINATIONS,
@@ -279,6 +280,16 @@ def transaction_detail(request, transaction_id):
         locations = _locations(lines)
         workflow = corrections.workflow(row)
         can_correct = workflow is None and all(access.may("adjust", pk) for pk in locations)
+        # LCR-3 (#597): a correction is effective at this transaction's instant, so beyond the
+        # agency's backdating window it also needs the override at every location.
+        needs_override = (
+            can_correct
+            and backdating.beyond(
+                row.effective_at, timezone.now(), backdating.window_hours(user.organization_id)
+            )
+            and not all(access.may("backdate_beyond_window", pk) for pk in locations)
+        )
+        can_correct = can_correct and not needs_override
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("transaction unavailable (%s)", type(failure).__name__)
         return _unavailable(request)
@@ -365,6 +376,7 @@ def transaction_detail(request, transaction_id):
             "adjusted_count": adjusted_count,
             "workflow": WORKFLOWS.get(workflow) if workflow else None,
             "can_correct": can_correct,
+            "needs_override": needs_override,
             "can_replace": can_correct and row.transaction_type != "CORRECTION",
             "revision": corrections.correction_count(row),
             "destinations": LEDGER_DESTINATIONS,

@@ -1,0 +1,152 @@
+"""The agency backdating window and the rule every ledger posting follows (SPEC 10.9 LCR-3, LCR-4,
+OQ-99; issue #597).
+
+**The window.** An agency sets how far before its recorded instant a posting may be effective,
+in whole hours from 0 to 720 (30 days; the unit and ceiling are this implementation's choice, the
+SPEC sets only the default and that the agency can change it). Each change is a new revision of
+``inventory_backdating_window``, written by the audited ``INVENTORY_BACKDATING_WINDOW_SET``
+command with *inventory settings* at the agency root (§10.5), with a revision against lost updates
+and operation-id replay. The newest revision is in force; an agency with none has a window of 0,
+so no posting is backdated without the override (OQ-99).
+
+**The rule.** A posting's effective instant is its recorded instant unless one is given. A given
+instant later than the recorded one is refused (``EFFECTIVE_AT_IN_FUTURE``). One no earlier than
+the recorded instant less the window is **within** the window: the posting needs only its own
+permissions and no reason. One earlier than that is **beyond** the window: it needs *backdate
+beyond window* at every location it affects (IAZ-2) and a reason (LCR-3). With a window of 0,
+every instant before the recorded one is beyond it.
+
+The recorded instant exists only once the command's receipt is written, after its permissions are
+checked. So a posting is judged twice: when it is built, against the clock, and again in ``apply``
+against the receipt's recorded instant, which can only be later. A posting that crosses the edge in
+between is checked then, under the same agency lock, so it is never let through on the earlier
+reading. The window cannot change in between, because its command holds that lock too.
+
+What backdating cannot do (LCR-4) is enforced where postings are made: balances are checked at
+the effective instant and every later one (cya.inventory.ledger), costs are replayed in effective
+order (cya.inventory.costs), and no posting touches an inspection, an obligation or a
+notification; alerts are computed from the current state when read.
+"""
+
+import datetime
+
+from cya.accounts.fields import new_id
+from cya.authorization.persistence import current_custom_role_ids
+from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
+from cya.inventory import stock
+from cya.inventory.models import MAX_BACKDATING_WINDOW_HOURS, InventoryBackdatingWindow
+
+COMMAND = "INVENTORY_BACKDATING_WINDOW_SET"
+TARGET = "INVENTORY_BACKDATING_WINDOW"
+MAX_HISTORY = 200
+
+
+def current_window(organization_id):
+    """The revision in force, or None when the agency has never set one (a window of 0)."""
+    return (
+        InventoryBackdatingWindow.objects.filter(organization_id=organization_id)
+        .order_by("-revision")
+        .first()
+    )
+
+
+def window_hours(organization_id):
+    """The window in force, in whole hours; 0 when the agency has never set one (OQ-99)."""
+    row = current_window(organization_id)
+    return 0 if row is None else row.window_hours
+
+
+def beyond(effective_at, recorded_at, hours):
+    """Whether ``effective_at`` is earlier than a window of ``hours`` before ``recorded_at``.
+
+    ``effective_at`` None means now, which is never beyond. The edge itself is within.
+    """
+    if effective_at is None:
+        return False
+    return effective_at < recorded_at - datetime.timedelta(hours=hours)
+
+
+def history(organization_id, *, limit=MAX_HISTORY):
+    """The agency's revisions, newest first."""
+    return list(
+        InventoryBackdatingWindow.objects.filter(organization_id=organization_id)
+        .select_related("actor_user", "command")
+        .order_by("-revision")[:limit]
+    )
+
+
+def may_manage(user):
+    """Whether ``user`` may change the window: inventory settings at the agency root."""
+    return stock.allowed_at_root(user, "inventory_settings")
+
+
+def _hours(value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 <= value <= MAX_BACKDATING_WINDOW_HOURS
+    ):
+        raise CommandRefused("INVALID_WINDOW")
+    return value
+
+
+def _revision(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise CommandRefused("INVALID_REVISION")
+    return value
+
+
+def set_window(*, window_hours, revision, **context):
+    """Set the agency's backdating window to ``window_hours`` (0 to 720).
+
+    ``revision`` is the revision the user saw, 0 when none was set; a stale one is refused
+    (``STALE_REVISION``), as is a value equal to the window in force (``NO_CHANGE``).
+    """
+    from cya.inventory.receiving import _run
+
+    org_id = context["organization_id"]
+    window_id = new_id()
+    request = {"window_hours": window_hours, "revision": revision}
+
+    def build(actor):
+        if not may_manage(actor.user):
+            raise CommandDenied(actor)
+        value = _hours(window_hours)
+        expected = _revision(revision)
+        latest = current_window(org_id)
+        seen = 0 if latest is None else latest.revision
+        if seen != expected:
+            raise CommandRefused("STALE_REVISION")
+        before = 0 if latest is None else latest.window_hours
+        if value == before:
+            raise CommandRefused("NO_CHANGE")
+
+        def apply(receipt, current):
+            InventoryBackdatingWindow.objects.create(
+                id=window_id,
+                organization_id=org_id,
+                revision=seen + 1,
+                window_hours=value,
+                command=receipt,
+                actor_user=current.user,
+                actor_roles_at_time=list(current.roles),
+                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+                recorded_at=receipt.recorded_at,
+            )
+
+        return Plan(
+            response_body={"window_id": window_id, "revision": seen + 1},
+            apply=apply,
+            target_type=TARGET,
+            target_id=window_id,
+            prior_snapshot={
+                "schema_version": 1,
+                "values": {"window_hours": before, "revision": seen},
+            },
+            new_snapshot={
+                "schema_version": 1,
+                "values": {"window_hours": value, "revision": seen + 1},
+            },
+        )
+
+    return _run(context, COMMAND, request, build)
