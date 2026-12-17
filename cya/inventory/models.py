@@ -3113,7 +3113,7 @@ class StockHold(models.Model):
     )
     lot = models.CharField(max_length=MAX_LOT, default="", blank=True, db_collation="utf8mb4_bin")
     expiry = models.DateField(null=True)
-    quantity = models.PositiveIntegerField(null=True)
+    quantity = models.BigIntegerField(null=True)
     balance = models.ForeignKey(StockBalance, null=True, on_delete=models.PROTECT, related_name="+")
     reason = models.TextField()
     command = models.ForeignKey(
@@ -3200,7 +3200,7 @@ class StockHoldEvent(models.Model):
     actor_custom_roles_at_time = models.JSONField(default=list)
     sequence = models.PositiveBigIntegerField()
     event_type = models.CharField(max_length=8)
-    quantity = models.PositiveIntegerField(null=True)
+    quantity = models.BigIntegerField(null=True)
     reason = models.TextField(default="", blank=True)
     snapshot = models.JSONField()
     recorded_at = models.DateTimeField()

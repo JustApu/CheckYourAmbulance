@@ -4,6 +4,10 @@ stock_hold is an immutable placement. stock_hold_event is append-only PLACED/REL
 history; a quantity hold's outstanding amount is its placed quantity less released/disposed
 quantities. Placement rows and PLACED events belong to STOCK_HOLD_PLACE; release events to
 STOCK_HOLD_RELEASE; a posted disposition writes DISPOSED events for the quantity holds it consumes.
+A DISPOSED event needs a DISPOSITION ledger transaction of its own command, recorded no earlier
+than the hold, and the command's DISPOSED events for a stock group never exceed what that
+transaction removed from the group, so a completed receipt (a placement's, say) cannot be reused
+to reduce a hold without moving stock.
 The placement trigger checks every row against its command's response batch, actor and instant,
 with no event yet, so all rows of a multi-group quantity hold are inserted before its events.
 """
@@ -114,6 +118,22 @@ ELSEIF NEW.event_type='DISPOSED' THEN
  IF (SELECT h.target_kind FROM stock_hold h WHERE h.id=NEW.hold_id)<>'QUANTITY'
   OR NEW.quantity IS NULL OR NEW.quantity<1
  THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'only quantity holds are disposed'; END IF;
+ IF NOT EXISTS (
+  SELECT 1 FROM ledger_transaction t JOIN stock_hold h ON h.id=NEW.hold_id
+   WHERE t.command_id=NEW.command_id AND t.organization_id=NEW.organization_id
+    AND t.transaction_type='DISPOSITION' AND h.recorded_at<=t.recorded_at)
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a hold disposal needs its disposition'; END IF;
+ IF (SELECT IFNULL(SUM(e.quantity),0) FROM stock_hold_event e JOIN stock_hold x ON x.id=e.hold_id
+      WHERE e.command_id=NEW.command_id AND e.event_type='DISPOSED'
+       AND x.balance_id=(SELECT h.balance_id FROM stock_hold h WHERE h.id=NEW.hold_id))
+    + NEW.quantity > (
+     SELECT IFNULL(-SUM(l.base_quantity),0) FROM ledger_line l
+      JOIN ledger_transaction t ON t.id=l.ledger_transaction_id
+      WHERE t.command_id=NEW.command_id AND t.transaction_type='DISPOSITION'
+       AND l.base_quantity<0
+       AND l.balance_id=(SELECT h.balance_id FROM stock_hold h WHERE h.id=NEW.hold_id))
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a hold disposal exceeds its disposed stock';
+ END IF;
 END IF;
 IF NEW.event_type IN ('RELEASED','DISPOSED')
  AND (SELECT h.target_kind FROM stock_hold h WHERE h.id=NEW.hold_id)='QUANTITY' THEN

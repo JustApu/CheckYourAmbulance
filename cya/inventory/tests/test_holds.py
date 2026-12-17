@@ -12,6 +12,8 @@ from django.utils import timezone
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import disposition_reasons, dispositions, holds, ledger, stock
+from cya.inventory.commands import create_location
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.hold_views import hold_detail, hold_list, hold_new
 from cya.inventory.models import (
     InventoryDispositionReason,
@@ -308,6 +310,141 @@ class HoldCommandTests(HoldCase):
         self.assertFalse(
             StockHoldEvent.objects.filter(hold_id=hold_id, event_type="RELEASED").exists()
         )
+
+    def test_a_quantity_hold_above_the_32_bit_range_is_kept_and_released(self):  # 7798072224
+        big = 2**32 + 1
+        box = self.add_unit(self.item_id, "pallet", 1_000_000)
+        self.post("RECEIPT", [self.line(self.shelf, 5_000, unit_conversion_id=box)])
+        placed = self.place(
+            target_kind="QUANTITY", scope="LOCATION", location_id=self.shelf, quantity=big
+        ).body
+        hold_id = placed["hold_ids"][0]
+        self.assertEqual(self.hold(hold_id).quantity, big)
+        self.assertEqual(
+            StockHoldEvent.objects.get(hold_id=hold_id, event_type="PLACED").quantity, big
+        )
+        self.invoke(holds.release_hold, hold_id=hold_id)
+        state = holds.hold_states([self.hold(hold_id)])[0]
+        self.assertFalse(state.active)
+        self.assertEqual(
+            StockHoldEvent.objects.get(hold_id=hold_id, event_type="RELEASED").quantity, big
+        )
+
+    def test_quantity_placement_skips_a_descendant_the_actor_may_not_view(self):  # 7797874615
+        bin_id = self.invoke(
+            create_location, name="Synthetic denied bin", parent_id=self.shelf
+        ).body["location_id"]
+        self.post("RECEIPT", [self.line(self.shelf, 5), self.line(bin_id, 5)])
+        self.allow("adjust", self.shelf)
+        self.allow("view_stock", self.shelf)
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=bin_id,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+
+        def place(quantity):
+            return self.invoke(
+                holds.place_hold,
+                actor=self.supervisor,
+                target_kind="QUANTITY",
+                scope="LOCATION",
+                location_id=self.shelf,
+                item_id=self.item_id,
+                quantity=quantity,
+                reason="Synthetic hold",
+            )
+
+        with self.assertRaises(CommandRefused) as raised:
+            place(6)
+        self.assertEqual(raised.exception.reason_code, "INSUFFICIENT_STOCK")
+        placed = place(5).body
+        held = StockHold.objects.filter(pk__in=placed["hold_ids"])
+        self.assertEqual({str(h.balance.location_id) for h in held}, {str(self.shelf)})
+
+    def test_a_posted_disposition_consumes_quantity_holds_and_audits_them(self):  # 7798038440
+        disposition_reasons.ensure_default_disposition_reasons(self.org.pk)
+        reason = InventoryDispositionReason.objects.get(organization=self.org, seed_key="DAMAGED")
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        hold_id = self.place(
+            target_kind="QUANTITY", scope="LOCATION", location_id=self.shelf, quantity=3
+        ).body["hold_ids"][0]
+        group = self.group()
+        draft = self.invoke(
+            dispositions.create_disposition,
+            header={"reason_id": str(reason.pk), "supplier_id": None, "notes": ""},
+            lines=[
+                {
+                    "item_id": self.item_id,
+                    "location_id": self.shelf,
+                    "quantity": 2,
+                    "picks": [{"balance_id": str(group.pk), "quantity": 2}],
+                }
+            ],
+        ).body["disposition_id"]
+        self.invoke(dispositions.post_disposition, disposition_id=draft, revision=1)
+        event = StockHoldEvent.objects.get(hold_id=hold_id, event_type="DISPOSED")
+        self.assertEqual(event.quantity, 2)
+        self.assertEqual(holds.hold_states([self.hold(hold_id)])[0].outstanding, 1)
+        posted = AuditEvent.objects.filter(
+            target_type="INVENTORY_DISPOSITION", target_id=draft, command_id=event.command_id
+        ).get()
+        self.assertEqual(
+            posted.new_snapshot["values"]["holds_disposed"],
+            [{"hold_id": hold_id, "balance_id": str(group.pk), "quantity": 2}],
+        )
+
+    def test_a_disposed_event_needs_its_own_disposition(self):  # 7797888169
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        hold_id = self.place(
+            target_kind="QUANTITY", scope="LOCATION", location_id=self.shelf, quantity=3
+        ).body["hold_ids"][0]
+        hold = self.hold(hold_id)
+
+        def raw_disposed(command_id, quantity):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO stock_hold_event (id, organization_id, hold_id, command_id, "
+                    "actor_user_id, actor_roles_at_time, actor_custom_roles_at_time, sequence, "
+                    "event_type, quantity, reason, snapshot, recorded_at) "
+                    "SELECT %s, r.organization_id, %s, r.id, r.actor_user_id, '[]', '[]', "
+                    "(SELECT MAX(e.sequence)+1 FROM stock_hold_event e WHERE e.hold_id=%s), "
+                    "'DISPOSED', %s, 'Synthetic raw', '{}', r.recorded_at "
+                    "FROM command_receipt r WHERE r.id=%s",
+                    [str(uuid4()), hold_id, hold_id, quantity, str(command_id)],
+                )
+
+        # The placement's own completed receipt is not a disposition.
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a hold disposal needs its disposition"),
+        ):
+            raw_disposed(hold.command_id, 1)
+        # A real disposition's receipt cannot be reused beyond what it removed from the group.
+        self.invoke(
+            ledger.post_transaction,
+            transaction_type="DISPOSITION",
+            lines=[
+                {
+                    "item_id": self.item_id,
+                    "location_id": self.shelf,
+                    "quantity": 1,
+                    "lot": "L1",
+                    "expiry": LATER,
+                }
+            ],
+            reason="Synthetic disposal",
+        )
+        disposed = StockHoldEvent.objects.get(hold_id=hold_id, event_type="DISPOSED")
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a hold disposal exceeds its disposed stock"),
+        ):
+            raw_disposed(disposed.command_id, 1)
+        self.assertEqual(holds.hold_states([self.hold(hold_id)])[0].outstanding, 2)
 
     def test_raw_hold_writes_and_updates_are_refused(self):
         with (

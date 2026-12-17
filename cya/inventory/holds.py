@@ -367,8 +367,14 @@ def _allocate_quantity(user, organization_id, *, item, variant, lot, expiry, loc
         rows = rows.filter(lot=lot)
     if expiry is not None:
         rows = rows.filter(expiry=expiry)
-    if location_ids is not None:
-        rows = rows.filter(location_id__in=location_ids)
+    # IAZ-1: every balance read needs view stock at its own location; an explicit DENY at a
+    # descendant overrides access inherited from the scope (#686), so the scope check above is
+    # not enough on its own.
+    viewable = set(stock.viewable_location_ids(user))
+    location_ids = [
+        pk for pk in (viewable if location_ids is None else location_ids) if pk in viewable
+    ]
+    rows = rows.filter(location_id__in=location_ids)
     rows = list(
         rows.exclude(location__kind="IN_TRANSIT").select_related("location")[: MAX_HOLD_SCAN + 1]
     )
