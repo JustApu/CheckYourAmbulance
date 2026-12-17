@@ -10,7 +10,7 @@
     <dt>Status</dt><dd>{{ incident.state_label }}{% if incident.outcome %}: {{ incident.outcome_label }}{% if incident.recovered_status %}, {{ incident.recovered_label|lower }}{% endif %}{% endif %}</dd>
     <dt>Asset or assignment</dt><dd>{% if asset_visible %}<a href="{% url 'inventory-property-asset' incident.asset_id %}">{{ incident.subject }}</a>{% elif assignment_visible %}<a href="{% url 'inventory-assignment' incident.assignment_id %}">{{ incident.subject }}</a>{% else %}{{ incident.subject }}{% endif %}</dd>
     <dt>What happened</dt><dd>{{ incident.description|linebreaksbr }}</dd>
-    {% if incident.reported_condition %}<dt>Condition seen</dt><dd>{{ incident.reported_condition.name }}</dd>{% endif %}
+    {% if reported_condition %}<dt>Condition seen</dt><dd>{{ reported_condition }}</dd>{% endif %}
     <dt>Reported</dt><dd><time datetime="{{ incident.reported_at|utc_iso }}">{{ incident.reported_at|station_time }}</time> by {{ incident.reported_by.display_name }}</dd>
     {% if incident.resolved_at %}<dt>Resolved</dt><dd><time datetime="{{ incident.resolved_at|utc_iso }}">{{ incident.resolved_at|station_time }}</time> by {{ incident.resolved_by.display_name }}</dd>
     {% if incident.resolution_reason %}<dt>Reason</dt><dd>{{ incident.resolution_reason }}</dd>{% endif %}{% endif %}
