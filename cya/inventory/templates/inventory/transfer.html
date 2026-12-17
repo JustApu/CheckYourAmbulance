@@ -134,6 +134,9 @@
   {% for event in history %}
   <details>
     <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    {% if event.withheld %}
+    <p>Status: {{ event.status }}. This change was made at locations where you can't view stock, so its details aren't shown.</p>
+    {% else %}
     <dl>
       <dt>Status</dt><dd>{{ event.status }}</dd>
       <dt>From</dt><dd>{{ event.source }}</dd>
@@ -157,6 +160,7 @@
     </table>
     {% else %}
     <p>No lines to show.</p>
+    {% endif %}
     {% endif %}
   </details>
   {% endfor %}

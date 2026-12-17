@@ -16,7 +16,7 @@ from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
-from cya.inventory import costs, transfers
+from cya.inventory import allocation, costs, transfers
 from cya.inventory.commands import retire_location
 from cya.inventory.models import (
     CatalogItem,
@@ -421,6 +421,37 @@ class TransferCommandTests(TransferCase):
         self.assertEqual(self.balance(quarantine, **expired), 2)
         self.assertEqual(self.balance(self.shelf, **expired), 1)
 
+    def test_lot3_the_choices_offer_what_each_direction_allows(self):
+        quarantine = self.location("Synthetic quarantine", kind="QUARANTINE")
+        usable = self.stock(2)
+        expired = self.group(**self.expired_on_shelf())
+        self.post("RECEIPT", [self.line(quarantine, 4, lot="Q")])
+        held = self.group(location_id=quarantine, lot="Q")
+
+        def offered(source, destination, actor=None):
+            return [
+                (found.balance_id, found.quantity, found.unusable_reasons)
+                for found in allocation.choices(
+                    actor or self.admin,
+                    operation="TRANSFER",
+                    item_id=self.item_id,
+                    location_id=source,
+                    destination_location_id=destination,
+                )
+            ]
+
+        # Between ordinary locations only usable stock; into quarantine expired stock too, first
+        # expiring first; out of quarantine only its unexpired stock.
+        self.assertEqual(offered(self.shelf, self.cabinet), [(str(usable.pk), 2, ())])
+        self.assertEqual(
+            offered(self.shelf, quarantine),
+            [(str(expired.pk), 3, ("EXPIRED",)), (str(usable.pk), 2, ())],
+        )
+        self.assertEqual(offered(quarantine, self.shelf), [(str(held.pk), 4, ("QUARANTINED",))])
+        # The same rights as a suggestion: nothing for a user without them.
+        with self.assertRaises((CommandDenied, CommandRefused)):
+            offered(self.shelf, self.cabinet, self.supervisor)
+
     def test_lot3_leaving_quarantine_needs_adjust_there(self):
         quarantine = self.location("Synthetic quarantine", kind="QUARANTINE")
         self.post("RECEIPT", [self.line(quarantine, 4, lot="Q")])
@@ -805,6 +836,94 @@ class TransferPageTests(TransferCase):
         self.assertEqual(again.status_code, 403)
         listed = self.call(transfer_list, self.admin, data={"show": "posted"})
         self.assertContains(listed, f"/inventory/transfers/{row.pk}/")
+
+    def page_save(self, source, destination, quantity):
+        data = {
+            "source_location_id": source,
+            "destination_location_id": destination,
+            "notes": "",
+            "row_count": "1",
+            "line-0-target": self.item_id,
+            "line-0-quantity": str(quantity),
+            "action": "save",
+        }
+        self.assertEqual(self.call(transfer_new, self.admin, "post", data).status_code, 302)
+        return InventoryTransfer.objects.get(status="DRAFT")
+
+    def page_post(self, row):
+        response = self.call(
+            transfer_detail,
+            self.admin,
+            "post",
+            {"action": "post", "revision": str(row.revision)},
+            transfer_id=str(row.pk),
+        )
+        self.assertEqual(response.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual(row.status, "POSTED")
+
+    def test_lot3_the_pages_move_expired_stock_in_and_quarantined_stock_out(self):
+        quarantine = self.location("Synthetic quarantine", kind="QUARANTINE")
+        # Only expired stock on the shelf: a suggestion holds none (LOT-4), so the page takes
+        # the expired group this move allows, into quarantine.
+        expired = self.expired_on_shelf()
+        row = self.page_save(self.shelf, quarantine, 2)
+        ((line, picks),) = [
+            (line, list(InventoryTransferPick.objects.filter(line=line)))
+            for line in self.lines_of(row.pk)
+        ]
+        self.assertEqual(
+            [(pick.balance_id, pick.quantity) for pick in picks],
+            [(self.group(**expired).pk, 2)],
+        )
+        self.assertTrue(line.physical_override)
+        self.page_post(row)
+        self.assertEqual(self.balance(quarantine, **expired), 2)
+        # Out of quarantine: its stock is never suggested, and the expired stock stays there.
+        self.post("RECEIPT", [self.line(quarantine, 4, lot="Q")])
+        row = self.page_save(quarantine, self.shelf, 3)
+        (line,) = self.lines_of(row.pk)
+        self.assertEqual(
+            [
+                (pick.balance_id, pick.quantity)
+                for pick in InventoryTransferPick.objects.filter(line=line)
+            ],
+            [(self.group(location_id=quarantine, lot="Q").pk, 3)],
+        )
+        self.page_post(row)
+        self.assertEqual(
+            (self.balance(quarantine, lot="Q"), self.balance(self.shelf, lot="Q")), (1, 3)
+        )
+        # With usable stock the suggestion comes first, and the expired group is offered by name.
+        row = self.page_save(self.shelf, quarantine, 1)
+        (line,) = self.lines_of(row.pk)
+        (pick,) = InventoryTransferPick.objects.filter(line=line)
+        self.assertEqual(pick.balance_id, self.group(lot="Q").pk)
+        page = self.call(transfer_detail, self.admin, transfer_id=str(row.pk))
+        self.assertContains(page, f'<option value="{self.group(**expired).pk}">')
+        self.assertContains(page, "(expired)")
+
+    def test_iaz5_the_history_withholds_earlier_ends_the_viewer_cannot_see(self):
+        group = self.stock(4)
+        lines = [self.tline(1, [self.pick(group, 1)])]
+        draft = self.tdraft(lines)
+        later = self.location("Synthetic later destination")
+        self.invoke(
+            transfers.update_transfer,
+            self.admin,
+            transfer_id=draft,
+            revision=1,
+            header=self.header(destination=later),
+            lines=lines,
+        )
+        self.submit(draft)
+        # A viewer who may view stock only at the final destination sees the transfer, but not
+        # the first version's destination, which they cannot view.
+        self.allow("view_stock", later)
+        page = self.call(transfer_detail, self.supervisor, transfer_id=draft)
+        self.assertContains(page, "Synthetic later destination")
+        self.assertNotContains(page, StorageLocation.objects.get(pk=self.cabinet).name)
+        self.assertContains(page, "its details aren't shown", count=1)
 
     def test_a_refused_save_keeps_what_was_entered(self):
         self.stock(2)

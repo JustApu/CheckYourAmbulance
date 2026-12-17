@@ -324,7 +324,10 @@ def _whole(value):
 def _suggested_picks(user, header, line):
     """The suggestion for a line, in base units as the service computes them; none on error.
 
-    An error is left to the service, which refuses the line with its reason.
+    Where the usable stock falls short, the other groups this move may take fill the rest in the
+    same order (LOT-3): quarantined stock leaving a quarantine source, and expired stock going
+    into a quarantine destination, which a suggestion never holds (LOT-4). An error is left to the
+    service, which refuses the line with its reason.
     """
     try:
         item = CatalogItem.objects.filter(
@@ -346,20 +349,32 @@ def _suggested_picks(user, header, line):
             quantity=line["quantity"],
             unit_conversion_id=canonical_id(unit) if unit else None,
         )["base_quantity"]
-        selection = allocation.suggest(
-            user,
-            operation="TRANSFER",
-            item_id=line["item_id"],
-            variant_id=line["variant_id"],
-            location_id=header["source_location_id"],
-            destination_location_id=header["destination_location_id"],
-            quantity=base,
-        )
+        where = {
+            "operation": "TRANSFER",
+            "item_id": line["item_id"],
+            "variant_id": line["variant_id"],
+            "location_id": header["source_location_id"],
+            "destination_location_id": header["destination_location_id"],
+        }
+        selection = allocation.suggest(user, quantity=base, **where)
+        picks = [
+            {"balance_id": found.balance_id, "quantity": found.quantity}
+            for found in selection.lines
+        ]
+        remaining = selection.shortfall
+        if remaining > 0:
+            taken = {pick["balance_id"] for pick in picks}
+            for found in allocation.choices(user, **where):
+                if remaining <= 0:
+                    break
+                if found.balance_id in taken:
+                    continue
+                quantity = min(remaining, found.quantity)
+                picks.append({"balance_id": found.balance_id, "quantity": quantity})
+                remaining -= quantity
     except (CommandRefused, CommandDenied, TypeError, ValueError):
         return []
-    return [
-        {"balance_id": found.balance_id, "quantity": found.quantity} for found in selection.lines
-    ]
+    return picks
 
 
 def _line_values(user, header, rows):
@@ -460,24 +475,27 @@ def _decorate(user, access, header, rows, base_units):
         ):
             continue
         try:
-            selection = allocation.suggest(
+            found_groups = allocation.choices(
                 user,
                 operation="TRANSFER",
                 item_id=item_id,
                 variant_id=variant_id or None,
                 location_id=source,
                 destination_location_id=destination,
-                quantity=allocation.MAX_QUANTITY,
             )
         except (CommandRefused, CommandDenied, TypeError, ValueError):
             continue
         picked = {pick["balance"] for pick in row["picks"]}
+        # Every group this move may take, the unusable ones it allows named as such (LOT-3).
         row["candidates"] = [
             (
                 found.balance_id,
-                f"{_group_text(found.lot, found.expiry)}: {found.quantity} {row['base_unit']}",
+                f"{_group_text(found.lot, found.expiry)}: {found.quantity} {row['base_unit']}"
+                + "".join(
+                    f" ({stock.REASON_LABELS[reason].lower()})" for reason in found.unusable_reasons
+                ),
             )
-            for found in selection.lines
+            for found in found_groups
             if found.balance_id not in picked
         ]
     return rows
@@ -654,9 +672,13 @@ def _shown_lines(lines):
     return lines
 
 
-def _history(row):
-    """The transfer's events, oldest first, each with its header and lines. Whoever may see the
-    transfer sees all of it: every line moves between the same two ends (IAZ-5)."""
+def _history(row, access):
+    """The transfer's events, oldest first, each with its header and lines.
+
+    Within one event every line moves between that event's two ends, so a viewer who may view
+    stock at either end sees all of it. A draft's ends can change, so an earlier event may name
+    other ends: one at locations where the viewer may view stock at neither end shows only who
+    changed what when, without its ends, notes or lines (IAZ-5)."""
     events = list(
         InventoryTransferEvent.objects.filter(transfer=row)
         .select_related("actor_user")
@@ -690,6 +712,19 @@ def _history(row):
     shown = []
     for event in events:
         values = event.snapshot
+        entry = {
+            "sequence": event.sequence,
+            "label": EVENT_LABELS[event.event_type],
+            "recorded_at": event.recorded_at,
+            "actor": event.actor_user.display_name,
+            "status": STATUS_LABELS[values["status"]],
+        }
+        if not (
+            access.may("view_stock", values["source_location_id"])
+            or access.may("view_stock", values["destination_location_id"])
+        ):
+            shown.append({**entry, "withheld": True})
+            continue
         lines = []
         for line in values["lines"]:
             item = items.get(line["item_id"])
@@ -723,11 +758,8 @@ def _history(row):
         destination = locations.get(values["destination_location_id"])
         shown.append(
             {
-                "sequence": event.sequence,
-                "label": EVENT_LABELS[event.event_type],
-                "recorded_at": event.recorded_at,
-                "actor": event.actor_user.display_name,
-                "status": STATUS_LABELS[values["status"]],
+                **entry,
+                "withheld": False,
                 "source": source.name if source else "",
                 "destination": destination.name if destination else "",
                 "notes": values["notes"],
@@ -836,7 +868,7 @@ def transfer_detail(request, transfer_id):
             if rows is None:
                 rows = _blank_rows(_saved_rows(row, lines), EMPTY_ROWS)
             context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
-        context["history"] = _history(row)
+        context["history"] = _history(row, access)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("transfer page unavailable")
         return _unavailable(request, "inventory/transfer.html")
