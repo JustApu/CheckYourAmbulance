@@ -352,7 +352,8 @@ def inventory(request):
             entries=inventory_entries,
         ).allowed
         # Counts (#598): with view stock somewhere. Counting needs manage stock and view stock
-        # at the same location (CNT-1, IAZ-1), so manage stock alone gives no entry point.
+        # at the same location (CNT-1, IAZ-1); manage stock includes view stock (#686) unless
+        # view stock is denied there.
         can_count = can_view_stock
         from cya.inventory.property import Access as PropertyAccess
 

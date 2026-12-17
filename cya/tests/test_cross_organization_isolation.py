@@ -559,8 +559,8 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
         from django.utils import timezone
 
         from cya.inventory import receipt_types
-        from cya.inventory.models import InventoryReceipt
         from cya.routing.modules import INVENTORY, test_agency_modules
+        from cya.testing.documents import record_draft_receipt
 
         # Agency A's own receipt type (#668); its name must not reach agency B's pages. The
         # database admits an added type only from its create command; catalog access and the
@@ -573,30 +573,21 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             receipt_type_id = receipt_types.create_receipt_type(
                 values={"name": "Synthetic isolation receipt type"}, **self.context()
             ).body["receipt_type_id"]
-        return InventoryReceipt.objects.create(
+        # The database admits a receipt only from its create command (#684).
+        return record_draft_receipt(
             organization=self.org,
-            source_type="OTHER",
-            source_text="Synthetic isolation donor",
+            user=self.crew,
             receipt_type_id=receipt_type_id,
             received_on=timezone.now().date(),
-            receiver=self.crew,
-            created_by=self.crew,
-            created_at=timezone.now(),
+            source_text="Synthetic isolation donor",
         ).pk
 
     def agency_a_withdrawal(self):
-        """One empty draft withdrawal of agency A (#590), for the withdrawal page route. The
-        database admits an empty draft header without its command, as the view-as seed does."""
-        from django.utils import timezone
+        """One empty draft withdrawal of agency A (#590), for the withdrawal page route, recorded
+        the way its create command writes it (the database admits no other header, #684)."""
+        from cya.testing.documents import record_draft_withdrawal
 
-        from cya.inventory.models import InventoryWithdrawal
-
-        return InventoryWithdrawal.objects.create(
-            organization=self.org,
-            destination="TRAINING",
-            created_by=self.crew,
-            created_at=timezone.now(),
-        ).pk
+        return record_draft_withdrawal(organization=self.org, user=self.crew).pk
 
     def agency_a_disposition(self):
         """One empty draft disposition of agency A (#594), for the disposition page route."""
