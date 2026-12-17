@@ -3,7 +3,7 @@
 
 The database inserts an ``inventory_receipt`` or ``inventory_withdrawal`` header only for the
 receipt of its running create command, whose actor and recorded_at are the header's creator and
-creation time (migration 0039_document_creator_rules). A fixture that only needs an empty draft to
+creation time (migration 0041_document_creator_rules). A fixture that only needs an empty draft to
 exist therefore appends that receipt, the header and its ``CREATED`` event in the caller's
 transaction, with no grants needed. Tests of the commands themselves use
 ``cya.inventory.receiving.create_receipt`` and ``cya.inventory.withdrawals.create_withdrawal``.
