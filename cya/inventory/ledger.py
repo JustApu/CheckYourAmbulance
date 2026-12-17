@@ -44,7 +44,8 @@ manage: when finance entered it on the draft and no cost-affecting field changed
 CST-3, issue #667, ``authored_costs``).
 
 Locations: a posting names active locations; an in-transit location is managed by two-stage
-transfers (#592) and is never named directly. Stock in a quarantine location (STO-3) is never
+transfers (#592) and is named only by their dispatch, receive and close commands, through
+``transit``, never directly. Stock in a quarantine location (STO-3) is never
 withdrawn. It leaves by disposition, or, when it is not expired, by a transfer made by a user
 who also has adjust at the quarantine location (LOT-3, issue #585). Holds, which also keep stock
 in quarantine, and recall arrive with #595.
@@ -91,10 +92,13 @@ PERMISSIONS = {
     "WITHDRAWAL": "withdraw",
     "DISPOSITION": "adjust",
     "TRANSFER": "manage_stock",
+    "TRANSIT_SHORTFALL": "manage_stock",
     # IAZ-2, PROP-5: property at the source location to assign, at the return location to return.
     "PROPERTY_ASSIGN": "property",
     "PROPERTY_RETURN": "property",
 }
+# MOV-8 (#592): the transaction types that may name a two-stage transfer's in-transit location.
+TRANSIT_TYPES = frozenset({"TRANSFER", "TRANSIT_SHORTFALL"})
 LINE_FIELDS = frozenset(
     {
         "item_id",
@@ -261,9 +265,21 @@ def _quarantine_sources(organization_id, lines, transaction_type):
 
 
 def _require(
-    actor, organization_id, transaction_type, lines, backdated, quarantined=(), authored=()
+    actor,
+    organization_id,
+    transaction_type,
+    lines,
+    backdated,
+    quarantined=(),
+    authored=(),
+    transit=None,
 ):
     """IAZ-1 and CST-3 permissions for a posting.
+
+    With ``transit`` (a two-stage transfer, MOV-8, #592), nobody holds permissions at the
+    in-transit location, so it is not checked. A dispatch is checked at the source only
+    (``authority_id`` is None); a receipt or close is checked at the destination,
+    ``transit["authority_id"]``.
 
     ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
     manage at the line's location entered or last changed, with no cost-affecting change since
@@ -275,6 +291,10 @@ def _require(
         locations.add(line["location_id"])
         if line["destination_location_id"] is not None:
             locations.add(line["destination_location_id"])
+    if transit is not None:
+        locations.discard(transit["location_id"])
+        if transit["authority_id"] is not None:
+            locations.add(transit["authority_id"])
     permission = PERMISSIONS[transaction_type]
     for location_id in sorted(locations):
         if not _decide(actor, organization_id, permission, location_id):
@@ -351,12 +371,16 @@ def _targets(org_id, lines, transaction_type):
     return targets
 
 
-def _locations(org_id, lines, transaction_type, quarantined=frozenset()):
+def _locations(org_id, lines, transaction_type, quarantined=frozenset(), transit=None):
     ids = set()
     for line in lines:
         ids.add(line["location_id"])
         if line["destination_location_id"] is not None:
             ids.add(line["destination_location_id"])
+    if transit is not None:
+        # The transfer's destination is checked too: stock dispatched to it must be able to
+        # arrive there (LOT-3), and it must still be active.
+        ids.add(transit["destination_id"])
     rows = {
         row.pk: row for row in StorageLocation.objects.filter(organization_id=org_id, pk__in=ids)
     }
@@ -367,7 +391,11 @@ def _locations(org_id, lines, transaction_type, quarantined=frozenset()):
         if row.state != "ACTIVE":
             raise CommandRefused("LOCATION_RETIRED")
         if row.kind == "IN_TRANSIT":
-            raise CommandRefused("LOCATION_NOT_POSTABLE")
+            # Only the named two-stage transfer's own in-transit location (MOV-8, LOT-4).
+            if transit is None or location_id != transit["location_id"]:
+                raise CommandRefused("LOCATION_NOT_POSTABLE")
+        elif transit is not None and location_id == transit["location_id"]:
+            raise ValueError("a transit location is an in-transit location")
     # STO-3, LOT-3: stock in quarantine is not usable, so it is never withdrawn. Receipts,
     # returns, opening balances, transfers in and disposals are allowed there, and a transfer out
     # of stock that is not expired (checked per line) by a user with adjust there.
@@ -407,7 +435,7 @@ def _expired(expiry, effective_at, zone):
     return expiry is not None and effective_at.astimezone(zone).date() > expiry
 
 
-def _movements(lines, targets, rows, transaction_type, effective_at, zone):
+def _movements(lines, targets, rows, transaction_type, effective_at, zone, transit=None):
     movements = []
     for line, (item, variant) in zip(lines, targets, strict=True):
         _check_policies(catalog.effective_settings(item, variant), line, transaction_type)
@@ -422,6 +450,9 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone):
         # LOT-3: expired stock is never issued, and stock enters a location already expired only
         # when that location is a quarantine location.
         arrives = destination if transaction_type == "TRANSFER" else line["location_id"]
+        if transit is not None and arrives == transit["location_id"]:
+            # MOV-8: stock dispatched into transit is bound for the transfer's destination.
+            arrives = transit["destination_id"]
         if expired and transaction_type in ("WITHDRAWAL", "PROPERTY_ASSIGN"):
             raise CommandRefused("STOCK_EXPIRED")
         # LOT-3: expired stock leaves a quarantine location only by disposition.
@@ -547,6 +578,7 @@ def prepare_posting(
     reason="",
     floor_at_zero=False,
     authored_costs=frozenset(),
+    transit=None,
     property_assignment_id=None,
 ):
     """Validate one posting and check its permissions for ``actor``; return its apply.
@@ -573,12 +605,36 @@ def prepare_posting(
     known cost still does. ``post_transaction`` never passes it, and any other transaction type
     is refused.
 
+    ``transit`` is for two-stage transfers only (MOV-8, #592): ``{"location_id": ...,
+    "destination_id": ..., "authority_id": ...}``, the transfer's in-transit location, its
+    destination, and where the permission is checked besides the lines' other locations (None
+    for a dispatch, which is checked at the source only; the destination for a receipt or a
+    close). Every line
+    then moves stock into or out of that in-transit location: a TRANSFER from the source into it
+    (the dispatch) or from it to the destination (a receipt), or a TRANSIT_SHORTFALL out of it
+    (the close). An expired group may
+    be dispatched only when the destination is a quarantine location (LOT-3). The caller locks
+    the transfer and creates the location before ``apply`` runs.
+
     ``property_assignment_id`` is for the assignment commands only (PROP-5, CST-2, issue #613):
     a PROPERTY_ASSIGN or PROPERTY_RETURN posting names the assignment on every line, is
     effective now, and needs property at every line's location. The command writes the
     assignment row before the posting, and its response names the assignment and the
     transaction (the transaction's trigger checks both).
     """
+    if (transaction_type == "TRANSIT_SHORTFALL") and transit is None:
+        raise CommandRefused("INVALID_TRANSACTION_TYPE")
+    if transit is not None:
+        if transaction_type not in TRANSIT_TYPES or floor_at_zero or authored_costs:
+            raise ValueError("only a two-stage transfer names an in-transit location")
+        if set(transit) != {"location_id", "destination_id", "authority_id"}:
+            raise ValueError("a transit names its location, destination and authority")
+        authority = transit["authority_id"]
+        transit = {
+            "location_id": canonical_id(transit["location_id"]),
+            "destination_id": canonical_id(transit["destination_id"]),
+            "authority_id": None if authority is None else canonical_id(authority),
+        }
     if floor_at_zero and (transaction_type != "WITHDRAWAL" or effective_at is not None):
         raise ValueError("only a withdrawal effective now floors at zero")
     if (transaction_type in PROPERTY_TYPES) != (property_assignment_id is not None):
@@ -596,6 +652,14 @@ def prepare_posting(
     )
     if floor_at_zero and any(line["unit_conversion_id"] for line in cleaned):
         raise ValueError("a floored withdrawal posts base units")
+    if transit is not None and (
+        effective is not None
+        or any(
+            transit["location_id"] not in (line["location_id"], line["destination_location_id"])
+            for line in cleaned
+        )
+    ):
+        raise ValueError("every line of a two-stage transfer posting moves stock in transit")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
     _require(
         actor,
@@ -605,6 +669,7 @@ def prepare_posting(
         effective is not None,
         quarantined,
         authored_costs,
+        transit,
     )
 
     def apply(receipt, current):
@@ -613,9 +678,9 @@ def prepare_posting(
         if instant > recorded:
             raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
         targets = _targets(org_id, cleaned, transaction_type)
-        rows = _locations(org_id, cleaned, transaction_type, quarantined)
+        rows = _locations(org_id, cleaned, transaction_type, quarantined, transit)
         zone = ZoneInfo(current.user.organization.station_zone)
-        requested = _movements(cleaned, targets, rows, transaction_type, instant, zone)
+        requested = _movements(cleaned, targets, rows, transaction_type, instant, zone, transit)
         _balances(org_id, requested, floor_at_zero)
         if instant < recorded:
             for movement in requested:

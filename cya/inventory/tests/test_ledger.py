@@ -24,6 +24,7 @@ from cya.inventory.models import (
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_units import UnitCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.transfers import dispatch_two_stage_transfer
 
 LATER = "2030-01-31"
 PLAIN = {"lot": "", "expiry": None}
@@ -618,9 +619,9 @@ class LedgerCommandTests(LedgerCase):
     def test_postings_name_active_locations_and_a_location_with_stock_stays_active(self):
         retired = self.location("Synthetic old shelf")
         self.invoke(retire_location, location_id=retired)
-        in_transit = StorageLocation.objects.create(
-            organization=self.org, name="Synthetic in transit", kind="IN_TRANSIT"
-        )
+        in_transit = dispatch_two_stage_transfer(
+            organization=self.org, context=self.context
+        ).transit_location
         other = Organization.objects.create(name="Other Agency", station_zone="UTC")
         foreign = StorageLocation.objects.create(organization=other, name="Other shelf")
         for location_id, reason in (

@@ -38,6 +38,7 @@ ROUTES = frozenset(
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         "inventory-counts",
         "inventory-count-new",
         "inventory-count-spot",
@@ -131,13 +132,15 @@ VIEW_AS_READABLE = frozenset(
         "inventory-disposition-new",
         "inventory-disposition",
         "inventory-disposition-reasons",
-        # Transfers (SPEC 10.8 MOV-7, issue #591): the list and a transfer show only what the
-        # target user may see, and the new-transfer form only to a target with manage stock at an
-        # active location. Saving, posting and discarding are POSTs, refused under view-as by the
-        # middleware.
+        # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
+        # what the target user may see, the new-transfer form only to a target with manage stock at
+        # an active location, and a receive page only the incoming delivery to a target who
+        # manages stock at its destination (OQ-108). Saving, posting, dispatching, discarding,
+        # receiving and closing are POSTs, refused under view-as by the middleware.
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         # Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598): the list and a count show only what
         # the target user may view stock at, and the count forms only to a target who may manage
         # stock somewhere. Opening, recording, finishing and cancelling are POSTs, refused under
@@ -195,6 +198,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         "inventory-counts",
         "inventory-count-new",
         "inventory-count-spot",
@@ -266,6 +270,9 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
         "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
         "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
+        "inventory_transfer_receipt",  # issue #592: two-stage receipts (SPEC 10.8 MOV-8)
+        "inventory_transfer_receipt_line",  # issue #592: what each receipt took in (MOV-8)
+        "inventory_transfer_shortfall",  # issue #592: written off when closed short (MOV-8)
         "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
         "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
         "property_assignment",  # issue #613: assignments, written once (SPEC 10.13 PROP-5)
@@ -325,6 +332,9 @@ TEST_TRUNCATE_TABLES = (
     "inventory_disposition",
     "inventory_disposition_reason_event",
     "inventory_disposition_reason",
+    "inventory_transfer_receipt_line",
+    "inventory_transfer_receipt",
+    "inventory_transfer_shortfall",
     "inventory_transfer_event",
     "inventory_transfer_pick",
     "inventory_transfer_line",

@@ -1,4 +1,5 @@
-"""Transfer pages (SPEC 10.8 MOV-2, MOV-3, MOV-7, 10.7 LED-5, IAZ-1, IAZ-5; issue #591).
+"""Transfer pages (SPEC 10.8 MOV-2, MOV-3, MOV-7, MOV-8, 10.7 LED-5, IAZ-1, IAZ-5; issues #591,
+#592).
 
 The list shows the drafts a user may edit and the posted or discarded transfers with an end where
 they may view stock. A transfer the user may not see is not found (IAZ-5). Every change goes
@@ -11,6 +12,13 @@ FEFO/FIFO suggestion (``allocation.suggest``), the same base quantity the servic
 saved draft each group's quantity can be changed (zero removes it) and another group at the source
 added. A draft holds nothing (LED-5). A refused list or new transfer page is audited (section
 3.4); reading is not.
+
+A draft is either moved now (posted) or sent in two stages (MOV-8): dispatched from the source
+into an in-transit location of its own, then received at the destination, perhaps in parts and by
+someone else, or closed short. A two-stage draft needs rights only at the source, so it may name
+any active location as its destination. Once dispatched, the transfer page needs view stock at
+both ends like any other; a user who manages stock at the destination sees only the incoming
+delivery, with its source and dispatcher, on its receive page (OQ-108).
 """
 
 import logging
@@ -31,11 +39,14 @@ from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import allocation, ledger, scanning, stock, transfers, units
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
+    TRANSFER_DISPATCHED_STATUSES,
     CatalogItem,
     CatalogVariant,
     InventoryTransfer,
     InventoryTransferEvent,
     InventoryTransferLine,
+    InventoryTransferReceipt,
+    InventoryTransferShortfall,
     StockBalance,
     StorageLocation,
     UnitConversion,
@@ -45,16 +56,52 @@ from cya.routing.modules import INVENTORY, require_module
 logger = logging.getLogger(__name__)
 EMPTY_ROWS = 5
 MORE_ROWS = 5
-STATUS_LABELS = {"DRAFT": "Draft", "POSTED": "Posted", "DISCARDED": "Discarded"}
+STATUS_LABELS = {
+    "DRAFT": "Draft",
+    "POSTED": "Posted",
+    "DISCARDED": "Discarded",
+    "IN_TRANSIT": "In transit",
+    "RECEIVED": "Received",
+    "CLOSED": "Closed short",
+}
 EVENT_LABELS = {
     "CREATED": "Created",
     "UPDATED": "Saved",
     "DISCARDED": "Discarded",
     "POSTED": "Posted",
+    "DISPATCHED": "Dispatched",
+    "RECEIVED": "Received",
+    "CLOSED": "Closed short",
 }
+MODES = (("IMMEDIATE", "Move it now"), ("TWO_STAGE", "Send it in two stages"))
 NEW_ACTIONS = frozenset({"save", "more", "scan"})
-TRANSFER_ACTIONS = frozenset({"save", "more", "scan", "post", "discard"})
-FILTERS = {"drafts": "DRAFT", "posted": "POSTED", "discarded": "DISCARDED"}
+TRANSFER_ACTIONS = frozenset({"save", "more", "scan", "post", "dispatch", "discard"})
+RECEIVE_ACTIONS = frozenset({"receive", "close"})
+# Receive-page refusals that only say what was entered is wrong: 400, as for a malformed form. A
+# stale revision or a race stays 409.
+RECEIVE_FORM_REFUSALS = frozenset(
+    {
+        "INVALID_RECEIPT",
+        "INVALID_QUANTITY",
+        "INVALID_NOTES",
+        "RECEIPT_EXCEEDS_TRANSIT",
+        "NOTHING_RECEIVED",
+        "CLOSE_REASON_REQUIRED",
+        "INVALID_CLOSE_REASON",
+    }
+)
+FILTERS = {
+    "drafts": "DRAFT",
+    "in_transit": "IN_TRANSIT",
+    "posted": "POSTED",
+    "received": "RECEIVED",
+    "closed": "CLOSED",
+    "discarded": "DISCARDED",
+}
+DESTINATION_NOT_MANAGED = (
+    "You do not manage stock at that destination. Send the stock in two stages, so that someone "
+    "who manages stock there receives it, or choose another destination."
+)
 WHOLE = re.compile(r"^-?[0-9]{1,12}$")
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
@@ -82,7 +129,8 @@ REFUSALS = {
     "UNIT_NOT_AVAILABLE": "A unit is not available for its item.",
     "LOCATION_NOT_FOUND": "A location was not found.",
     "LOCATION_RETIRED": "A location is retired.",
-    "LOCATION_NOT_POSTABLE": "An in-transit location is not used for an immediate transfer.",
+    "LOCATION_NOT_POSTABLE": "An in-transit location is not a transfer's source or destination.",
+    "LOCATION_IN_TRANSIT": "An in-transit location is changed only by its transfer.",
     "LOCATION_QUARANTINED": "Stock in quarantine moves only with adjust permission there.",
     "STOCK_GROUP_NOT_FOUND": "A stock group is no longer at the source. Choose another group.",
     "DUPLICATE_STOCK_GROUP": "A stock group is named twice. Combine its quantities.",
@@ -97,6 +145,16 @@ REFUSALS = {
     "STOCK_HELD": "A stock group is held and cannot be moved.",
     "STOCK_NOT_USABLE": "A stock group cannot be moved to that destination.",
     "TOO_MANY_STOCK_GROUPS": "There are too many stock groups to move in one transfer.",
+    "INVALID_TRANSFER_MODE": "Choose whether to move the stock now or send it in two stages.",
+    "TRANSFER_IS_TWO_STAGE": "This transfer is sent in two stages. Dispatch it instead.",
+    "TRANSFER_NOT_TWO_STAGE": "This transfer moves the stock now. Post it instead.",
+    "TRANSFER_NOT_IN_TRANSIT": "This transfer is no longer in transit.",
+    "INVALID_RECEIPT": "The receipt was not valid. Reload the page and try again.",
+    "RECEIPT_EXCEEDS_TRANSIT": "A quantity is more than what is still in transit for that group.",
+    "NOTHING_RECEIVED": "Enter a quantity above zero for at least one group.",
+    "CLOSE_REASON_REQUIRED": "Say why the rest will not arrive.",
+    "INVALID_CLOSE_REASON": "Enter a reason of up to 2,000 characters.",
+    "NOTHING_IN_TRANSIT": "Nothing is left in transit to write off.",
 }
 SCAN_ERRORS = {
     "INVALID_CODE": "Enter or scan a code.",
@@ -161,6 +219,7 @@ def transfer_list(request):
             shown = "drafts"
         rows, more = transfers.visible_transfers(user, FILTERS[shown])
         rows = [_label(row) for row in rows]
+        deliveries, more_deliveries = transfers.incoming_transfers(user)
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(
@@ -181,6 +240,10 @@ def transfer_list(request):
             "more": more,
             "shown": shown,
             "may_transfer": may_transfer,
+            "deliveries": deliveries,
+            "more_deliveries": more_deliveries,
+            "dispatched": request.GET.get("dispatched") == "1",
+            "received": request.GET.get("received") == "1",
         },
     )
 
@@ -239,8 +302,11 @@ def _choices(user, access, lines=(), row=None):
             and (found.kind != "QUARANTINE" or access.may("adjust", key))
         ) or key in current:
             sources.append((key, label))
-        if (postable and access.may("manage_stock", key)) or key in current:
-            destinations.append((key, label))
+        if postable or key in current:
+            # Any active location may receive a two-stage transfer; a move now needs manage
+            # stock there too (MOV-7, MOV-8).
+            managed = postable and access.may("manage_stock", key)
+            destinations.append((key, label if managed else f"{label} (two stages only)"))
     return {
         "targets": targets,
         "base_units": {str(item.pk): item.base_unit for item in items},
@@ -254,7 +320,7 @@ def _header_form(post):
     """The header as entered, to show it again."""
     return {
         field: post.get(field, "")
-        for field in ("source_location_id", "destination_location_id", "notes")
+        for field in ("source_location_id", "destination_location_id", "notes", "mode")
     }
 
 
@@ -263,6 +329,7 @@ def _header_command(form):
         "source_location_id": form["source_location_id"] or None,
         "destination_location_id": form["destination_location_id"] or None,
         "notes": form["notes"],
+        "mode": form.get("mode") or "IMMEDIATE",
     }
 
 
@@ -271,7 +338,26 @@ def _header_of(row):
         "source_location_id": str(row.source_location_id),
         "destination_location_id": str(row.destination_location_id),
         "notes": row.notes,
+        "mode": row.mode,
     }
+
+
+def _operation(header):
+    """The allocation operation a draft's groups are chosen for: a two-stage draft needs no
+    rights at its destination (MOV-8)."""
+    return "TRANSFER_DISPATCH" if header.get("mode") == "TWO_STAGE" else "TRANSFER"
+
+
+def _destination_refused(access, values):
+    """A move now to a destination the user does not manage, said plainly before the service
+    denies it."""
+    destination = values["destination_location_id"]
+    if values["mode"] != "IMMEDIATE" or not destination:
+        return False
+    try:
+        return not access.may("manage_stock", canonical_id(destination))
+    except (TypeError, ValueError):
+        return False
 
 
 def _count(post, key, limit):
@@ -350,7 +436,7 @@ def _suggested_picks(user, header, line):
             unit_conversion_id=canonical_id(unit) if unit else None,
         )["base_quantity"]
         where = {
-            "operation": "TRANSFER",
+            "operation": _operation(header),
             "item_id": line["item_id"],
             "variant_id": line["variant_id"],
             "location_id": header["source_location_id"],
@@ -477,7 +563,7 @@ def _decorate(user, access, header, rows, base_units):
         try:
             found_groups = allocation.choices(
                 user,
-                operation="TRANSFER",
+                operation=_operation(header),
                 item_id=item_id,
                 variant_id=variant_id or None,
                 location_id=source,
@@ -599,18 +685,21 @@ def transfer_new(request):
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/transfer.html")
             else:
-                error, refused, result = _run(
-                    request,
-                    user,
-                    lambda: transfers.create_transfer(header=values, lines=lines, **context),
-                    REFUSALS,
-                )
-                if refused == 403:
-                    return _forbidden(request)
-                if error is None:
-                    target = reverse("inventory-transfer", args=[result.body["transfer_id"]])
-                    return HttpResponseRedirect(target + "?saved=1")
-                status = refused
+                if _destination_refused(access, values):
+                    error, status = DESTINATION_NOT_MANAGED, 400
+                else:
+                    error, refused, result = _run(
+                        request,
+                        user,
+                        lambda: transfers.create_transfer(header=values, lines=lines, **context),
+                        REFUSALS,
+                    )
+                    if refused == 403:
+                        return _forbidden(request)
+                    if error is None:
+                        target = reverse("inventory-transfer", args=[result.body["transfer_id"]])
+                        return HttpResponseRedirect(target + "?saved=1")
+                    status = refused
     else:
         header = {}
         rows = _blank_rows([], EMPTY_ROWS)
@@ -626,6 +715,7 @@ def transfer_new(request):
             "title": "New transfer",
             "editing": True,
             "new": True,
+            "modes": MODES,
             "operation_id": str(uuid.uuid4()),
             "error": error,
             "message": message,
@@ -654,7 +744,7 @@ def _visible(user, access, transfer_id):
     lines = list(
         InventoryTransferLine.objects.filter(transfer=row)
         .select_related("item", "variant", "unit_conversion")
-        .prefetch_related("picks__balance")
+        .prefetch_related("picks__balance", "picks__received", "picks__shortfall")
         .order_by("line_number")
     )
     return _label(row), lines
@@ -669,7 +759,32 @@ def _shown_lines(lines):
         line.ordered_picks = sorted(line.picks.all(), key=lambda pick: pick.pick_number)
         for pick in line.ordered_picks:
             pick.label = _group_text(pick.balance.lot, pick.balance.expiry)
+            pick.received_quantity = transfers.received_quantity(pick)
+            pick.short_quantity = transfers.short_quantity(pick)
+            pick.remaining_quantity = transfers.remaining_quantity(pick)
     return lines
+
+
+def _receipts(row):
+    """A dispatched transfer's receipts, oldest first, with who received each and when."""
+    receipts = list(
+        InventoryTransferReceipt.objects.filter(transfer=row)
+        .select_related("ledger_transaction__actor_user")
+        .prefetch_related("lines")
+        .order_by("receipt_number")
+    )
+    for receipt in receipts:
+        receipt.quantity = sum(line.quantity for line in receipt.lines.all())
+    return receipts
+
+
+def _shortfalls(row):
+    """What a closed transfer wrote off, each with the discrepancy it opened (MOV-8)."""
+    return list(
+        InventoryTransferShortfall.objects.filter(transfer=row)
+        .select_related("pick__balance__item", "pick__balance__variant", "discrepancy")
+        .order_by("pick__line__line_number", "pick__pick_number")
+    )
 
 
 def _history(row, access):
@@ -731,6 +846,9 @@ def _history(row, access):
                         if balance
                         else "Stock group",
                         "quantity": pick["quantity"],
+                        # Absent from events written before issue #592.
+                        "received": pick.get("received", 0),
+                        "short": pick.get("short", 0),
                     }
                 )
             lines.append(
@@ -757,17 +875,25 @@ def _history(row, access):
                 "source": source.name if source else "",
                 "destination": destination.name if destination else "",
                 "notes": values["notes"],
+                "mode": values.get("mode", "IMMEDIATE"),
+                "close_reason": values.get("close_reason") or "",
                 "lines": lines,
             }
         )
     return shown
 
 
-def _command(request, user, row, action):
+class _NotManaged(Exception):
+    """A move now to a destination the user does not manage."""
+
+
+def _command(request, user, access, row, action):
     context = _context(user, _operation_id(request))
     revision = int(request.POST.get("revision") or 0)
     if action == "save":
         header = _header_command(_header_form(request.POST))
+        if _destination_refused(access, header):
+            raise _NotManaged
         values = _line_values(user, header, _posted_rows(request.POST))
         return lambda: transfers.update_transfer(
             transfer_id=str(row.pk), revision=revision, header=header, lines=values, **context
@@ -776,11 +902,28 @@ def _command(request, user, row, action):
         return lambda: transfers.post_transfer(
             transfer_id=str(row.pk), revision=revision, **context
         )
+    if action == "dispatch":
+        return lambda: transfers.dispatch_transfer(
+            transfer_id=str(row.pk), revision=revision, **context
+        )
     if action == "discard":
         return lambda: transfers.discard_transfer(
             transfer_id=str(row.pk), revision=revision, **context
         )
     raise CommandRefused("INVALID_ACTION")
+
+
+def _after_dispatch(user, access, row):
+    """Where a dispatcher goes next: the transfer, if they may still see it now that it is in
+    transit (view stock at both ends), else the list (IAZ-5)."""
+    current = (
+        InventoryTransfer.objects.filter(organization_id=user.organization_id, pk=row.pk)
+        .select_related("source_location", "destination_location")
+        .first()
+    )
+    if current is not None and transfers.may_view(access, current):
+        return reverse("inventory-transfer", args=[row.pk]) + "?saved=dispatched"
+    return reverse("inventory-transfers") + "?show=drafts&dispatched=1"
 
 
 @never_cache
@@ -824,16 +967,29 @@ def transfer_detail(request, transfer_id):
                 return _unavailable(request, "inventory/transfer.html")
         else:
             try:
-                command = _command(request, user, row, action)
+                command = _command(request, user, access, row, action)
+            except _NotManaged:
+                error, status = DESTINATION_NOT_MANAGED, 400
+                command = None
             except (CommandRefused, ValueError):
                 error, status = INVALID_REQUEST, 400
+                command = None
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/transfer.html")
+            if command is None:
+                if action == "save" and error == DESTINATION_NOT_MANAGED:
+                    rows = _posted_rows(request.POST)
+                    header = _header_form(request.POST)
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
                 if refused == 403:
                     return _forbidden(request)
                 if error is None:
+                    if action == "dispatch":
+                        try:
+                            return HttpResponseRedirect(_after_dispatch(user, access, row))
+                        except (DatabaseError, AuthorizationUnavailable, ValueError):
+                            return _unavailable(request, "inventory/transfer.html")
                     done = {"post": "posted", "discard": "discarded"}
                     target = reverse("inventory-transfer", args=[row.pk])
                     return HttpResponseRedirect(f"{target}?saved={done.get(action, '1')}")
@@ -857,7 +1013,13 @@ def transfer_detail(request, transfer_id):
             "error": error,
             "message": message,
             "saved": request.GET.get("saved") if error is None and message is None else None,
+            "modes": MODES,
+            "dispatched": row.status in TRANSFER_DISPATCHED_STATUSES,
+            "may_receive": transfers.may_receive(access, row),
         }
+        if context["dispatched"]:
+            context["receipts"] = _receipts(row)
+            context["shortfalls"] = _shortfalls(row)
         if can_edit:
             if rows is None:
                 rows = _blank_rows(_saved_rows(row, lines), EMPTY_ROWS)
@@ -867,3 +1029,165 @@ def transfer_detail(request, transfer_id):
         logger.error("transfer page unavailable")
         return _unavailable(request, "inventory/transfer.html")
     return render(request, "inventory/transfer.html", context, status=status)
+
+
+# Receiving --------------------------------------------------------------------------------------
+
+
+def _delivery(user, transfer_id):
+    """The incoming delivery, if ``user`` may receive it now; otherwise not found (OQ-108)."""
+    delivery = transfers.incoming(user, transfer_id)
+    if delivery is None:
+        raise Http404
+    for group in delivery["groups"]:
+        group["label"] = _group_text(group["lot"], group["expiry"])
+        group["name"] = group["item"].name + (
+            f" — {group['variant'].internal_id}" if group["variant"] else ""
+        )
+        group["base_unit"] = group["item"].base_unit
+        group["entered"] = str(group["remaining"])
+    return delivery
+
+
+def _entered(post, delivery):
+    """The quantities entered against the delivery's groups, to show again and to receive.
+
+    Only the groups on the page are read, by position, and each must still name its group; an
+    empty entry counts as zero.
+    """
+    try:
+        count = int(post.get("group_count", ""))
+    except ValueError:
+        raise CommandRefused("INVALID_RECEIPT") from None
+    groups = delivery["groups"]
+    if count != len(groups):
+        raise CommandRefused("STALE_REVISION")
+    lines = []
+    for index, group in enumerate(groups):
+        if post.get(f"group-{index}-pick", "") != group["pick_id"]:
+            raise CommandRefused("STALE_REVISION")
+        raw = post.get(f"group-{index}-quantity", "")
+        group["entered"] = raw
+        quantity = _whole(raw) if raw.strip() else 0
+        lines.append({"pick_id": group["pick_id"], "quantity": quantity})
+    return lines
+
+
+def _after_receipt(user, access, transfer_id):
+    """Where a receiver goes next: the delivery while something is still in transit, else the
+    transfer if they may see it, else the list."""
+    if transfers.incoming(user, transfer_id) is not None:
+        return reverse("inventory-transfer-receive", args=[transfer_id]) + "?saved=1"
+    current = (
+        InventoryTransfer.objects.filter(organization_id=user.organization_id, pk=transfer_id)
+        .select_related("source_location", "destination_location")
+        .first()
+    )
+    if current is not None and transfers.may_view(access, current):
+        return reverse("inventory-transfer", args=[transfer_id]) + "?saved=received"
+    return reverse("inventory-transfers") + "?show=drafts&received=1"
+
+
+@never_cache
+@require_module(INVENTORY)
+@require_http_methods(["GET", "HEAD", "POST"])
+def transfer_receive(request, transfer_id):
+    """Receive an incoming delivery, in whole or in part, or close it short (MOV-8).
+
+    Shown only to a user who manages stock at the destination while the stock is in transit, and
+    only the incoming delivery (OQ-108); anyone else finds it absent.
+    """
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    error, status = None, 200
+    try:
+        access = transfers.Access(user)
+        delivery = _delivery(user, transfer_id)
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("transfer receipt unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, "inventory/transfer_receive.html")
+    notes = reason = ""
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        notes = request.POST.get("notes", "")
+        reason = request.POST.get("reason", "")
+        if action not in RECEIVE_ACTIONS:
+            error, status = INVALID_REQUEST, 400
+        else:
+            try:
+                context = _context(user, _operation_id(request))
+                revision = int(request.POST.get("revision") or 0)
+                if action == "receive":
+                    lines = _entered(request.POST, delivery)
+
+                    def command():
+                        return transfers.receive_transfer(
+                            transfer_id=delivery["transfer_id"],
+                            revision=revision,
+                            lines=lines,
+                            notes=notes,
+                            **context,
+                        )
+
+                else:
+
+                    def command():
+                        return transfers.close_transfer(
+                            transfer_id=delivery["transfer_id"],
+                            revision=revision,
+                            reason=reason,
+                            **context,
+                        )
+
+            except CommandRefused as refusal:
+                error = REFUSALS.get(refusal.reason_code, INVALID_REQUEST)
+                status = 409 if refusal.reason_code == "STALE_REVISION" else 400
+            except ValueError:
+                error, status = INVALID_REQUEST, 400
+            except (DatabaseError, AuthorizationUnavailable):
+                return _unavailable(request, "inventory/transfer_receive.html")
+            else:
+                refusal_codes = []
+
+                def recorded():
+                    try:
+                        return command()
+                    except CommandRefused as refusal:
+                        refusal_codes.append(refusal.reason_code)
+                        raise
+
+                error, refused, _result = _run(request, user, recorded, REFUSALS)
+                if refused == 403:
+                    return _forbidden(request)
+                if refused == 409 and refusal_codes and refusal_codes[0] in RECEIVE_FORM_REFUSALS:
+                    refused = 400
+                if error is None:
+                    try:
+                        target = _after_receipt(user, access, delivery["transfer_id"])
+                    except (DatabaseError, AuthorizationUnavailable, ValueError):
+                        return _unavailable(request, "inventory/transfer_receive.html")
+                    return HttpResponseRedirect(target)
+                status = refused
+                if action == "receive":
+                    entered = {group["pick_id"]: group["entered"] for group in delivery["groups"]}
+                    try:
+                        delivery = _delivery(user, transfer_id)
+                    except (DatabaseError, AuthorizationUnavailable, ValueError):
+                        return _unavailable(request, "inventory/transfer_receive.html")
+                    for group in delivery["groups"]:
+                        group["entered"] = entered.get(group["pick_id"], group["entered"])
+    return render(
+        request,
+        "inventory/transfer_receive.html",
+        {
+            "title": f"Incoming delivery {delivery['reference']}",
+            "delivery": delivery,
+            "operation_id": str(uuid.uuid4()),
+            "error": error,
+            "notes": notes,
+            "reason": reason,
+            "saved": request.GET.get("saved") if error is None else None,
+        },
+        status=status,
+    )
