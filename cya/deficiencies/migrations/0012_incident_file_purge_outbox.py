@@ -148,9 +148,14 @@ class Migration(migrations.Migration):
                 name="photopurgeout_one_owner",
             ),
         ),
+        # Dropping the key keeps the index MariaDB made for it, which stays on organization_id
+        # once the column goes and would block the next forward run (error 1061), so it goes too.
         migrations.RunSQL(
             INCIDENT_FILE_FK,
-            reverse_sql="ALTER TABLE `photo_purge_outbox` DROP FOREIGN KEY `cya_photopurge_fk_03`",
+            reverse_sql=[
+                "ALTER TABLE `photo_purge_outbox` DROP FOREIGN KEY `cya_photopurge_fk_03`",
+                "DROP INDEX IF EXISTS `cya_photopurge_fk_03` ON `photo_purge_outbox`",
+            ],
         ),
         replace_trigger(OUTBOX, OLD_OUTBOX, NEW_OUTBOX),
         replace_trigger(STORED_FILE_EVENT, OLD_STORED_FILE_EVENT, NEW_STORED_FILE_EVENT),
