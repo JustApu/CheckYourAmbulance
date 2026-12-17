@@ -3,6 +3,7 @@ INT-4, AC-55; LOT-4, MOV-5, CHK-11; issue #610)."""
 
 import datetime
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
@@ -42,17 +43,24 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
 
     MASK_UNIT = None
 
-    def base_items(self):
-        items = super().base_items()
-        if self.MASK_UNIT is None:
-            return items
-        return [
-            {**item, "unit": self.MASK_UNIT} if item["item_id"] == str(self.masks.pk) else item
-            for item in items
-        ]
-
     def setUp(self):
         super().setUp()
+        if self.MASK_UNIT is not None:
+            # Checklist validation gives a QUANTITY item no unit (``_quantity_and_unit``), so the
+            # unit is supplied where restocking reads it: the requirement the check was recorded
+            # against (``restocking._content``). The panel and the linked withdrawal both use it.
+            found = restocking._content
+            unit = self.MASK_UNIT
+
+            def with_unit(check):
+                content = found(check)
+                if content is None:
+                    return None
+                return SimpleNamespace(
+                    kind=content.kind, expected_quantity=content.expected_quantity, unit=unit
+                )
+
+            self.enterContext(mock.patch.object(restocking, "_content", with_unit))
         self.enterContext(test_agency_modules(BOTH_MODULES))
         self.enterContext(test_agency_modules(BOTH_MODULES, agency_id=str(self.org.pk)))
         bootstrap_inventory_access(str(self.org.pk))
@@ -284,7 +292,7 @@ class DeactivatedTargetTests(RestockingCase):
         )
         self.assertEqual(
             [
-                str(m.catalog_variant_id) if m.catalog_variant_id else None
+                str(m.catalog_variant.pk) if m.catalog_variant else None
                 for m in item_catalog_map.restocking_mappings(str(self.org.pk), self.masks.pk)
             ],
             [None],

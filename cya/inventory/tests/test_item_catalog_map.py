@@ -136,10 +136,10 @@ class MapCommandTests(ItemCatalogMapCase):
         current = item_catalog_map.current_mappings(str(self.org.pk), self.masks.pk)
         self.assertEqual(
             sorted(
-                (str(m.catalog_item.pk), str(m.catalog_variant.pk) if m.catalog_variant else None)
+                (str(m.catalog_item.pk), str(m.catalog_variant.pk) if m.catalog_variant else "")
                 for m in current
             ),
-            sorted([(self.gloves, None), (self.gloves, self.small), (self.oxygen_masks, None)]),
+            sorted([(self.gloves, ""), (self.gloves, self.small), (self.oxygen_masks, "")]),
         )
         self.unmap(expected_revision=1)
         current = item_catalog_map.current_mappings(str(self.org.pk), self.masks.pk)

@@ -48,9 +48,11 @@ class ProblemPageRestockingTests(RestockingCase):
         ):
             response = self.page(deficiency)
         self.assertEqual(response.status_code, 200)
+        # The panel keeps its heading and says stock is unavailable; it offers no stock or link.
+        self.assertContains(response, 'id="restocking-title"')
         self.assertContains(response, "Stock unavailable")
-        self.assertNotContains(response, 'id="restocking-title"')
         self.assertNotContains(response, "Start a linked withdrawal")
+        self.assertNotContains(response, "/inventory/withdrawals/new/")
 
     def test_a_problem_about_an_unmapped_item_shows_no_panel(self):
         self.map()
