@@ -17,9 +17,9 @@ from cya.inventory import catalog
 from cya.inventory.catalog_views import catalog_item as item_page
 from cya.inventory.catalog_views import catalog_list as list_page
 from cya.inventory.grants import set_inventory_grant
+from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import CatalogBarcode, CatalogEvent, CatalogItem, CatalogVariant
 from cya.routing.modules import INVENTORY, test_agency_modules
-from cya.shell.views import inventory as inventory_home
 
 GLOVES = {
     "internal_id": "GLV-1",

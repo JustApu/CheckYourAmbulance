@@ -18,6 +18,7 @@ from types import MappingProxyType
 
 from django.http import HttpResponse, HttpResponseNotFound
 
+from cya.inventory import registry as inventory_registry
 from cya.routing.context import ROUTING_ALIAS, selected
 from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
 
@@ -229,48 +230,8 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "vehicle-live-updates",
     }
 )
-INVENTORY_ROUTES = frozenset(
-    {
-        "inventory-home",
-        "inventory-stock",
-        "inventory-value",
-        "inventory-receipts",
-        "inventory-receipt-new",
-        "inventory-receipt",
-        "inventory-withdrawals",
-        "inventory-withdrawal-new",
-        "inventory-withdrawal",
-        "inventory-returns",
-        "inventory-return-new",
-        "inventory-return",
-        "inventory-destinations",
-        "inventory-dispositions",
-        "inventory-disposition-new",
-        "inventory-disposition",
-        "inventory-disposition-reasons",
-        "inventory-transfers",
-        "inventory-transfer-new",
-        "inventory-transfer",
-        "inventory-transfer-receive",
-        "inventory-counts",
-        "inventory-count-new",
-        "inventory-count-spot",
-        "inventory-count",
-        "inventory-discrepancies",
-        "inventory-discrepancy",
-        "inventory-scan",
-        "inventory-labels",
-        "inventory-catalog",
-        "inventory-catalog-item",
-        "inventory-suppliers",
-        "inventory-supplier",
-        "inventory-receipt-types",
-        "inventory-recipients",
-        "inventory-recipient",
-        "inventory-property",
-        "inventory-property-asset",
-    }
-)
+# The inventory module registers its own routes (issue #692).
+INVENTORY_ROUTES = inventory_registry.ROUTES
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
 # Unknown event types fail closed so adding a producer requires an explicit module decision.
