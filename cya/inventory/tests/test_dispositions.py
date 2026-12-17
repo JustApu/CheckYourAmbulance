@@ -1,11 +1,13 @@
 """Stock dispositions (SPEC 10.8 MOV-3, MOV-11, 10.7 LED-5, CST-2; issue #594)."""
 
 import datetime
+import re
 from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory
+from django.test.signals import template_rendered
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
@@ -27,6 +29,7 @@ from cya.inventory.models import (
     InventoryDispositionReason,
     LedgerLine,
     LedgerTransaction,
+    StockBalance,
     Supplier,
 )
 from cya.inventory.tests.test_allocation import AllocationCase
@@ -581,17 +584,36 @@ class DispositionPermissionTests(DispositionCase):
 
 
 class DispositionPageTests(DispositionCase):
+    def _render(self, view, request, **kwargs):
+        rendered = []
+
+        def capture(sender, template, context, **signal_kwargs):
+            rendered.append(context)
+
+        template_rendered.connect(capture)
+        try:
+            with test_agency_modules({INVENTORY}):
+                response = view(request, **kwargs)
+        finally:
+            template_rendered.disconnect(capture)
+        if rendered:
+            response.context_data = rendered[-1]
+        return response
+
     def call(self, view, data=None, user=None, **kwargs):
         request = RequestFactory().get("/inventory/dispositions/", data or {})
         request.cya_user = user or self.admin
-        with test_agency_modules({INVENTORY}):
-            return view(request, **kwargs)
+        return self._render(view, request, **kwargs)
 
     def post_page(self, view, data, user=None, **kwargs):
         request = RequestFactory().post("/inventory/dispositions/", data)
         request.cya_user = user or self.admin
-        with test_agency_modules({INVENTORY}):
-            return view(request, **kwargs)
+        return self._render(view, request, **kwargs)
+
+    def operation_id(self, response):
+        match = re.search(rb'name="operation_id" value="([^"]+)"', response.content)
+        self.assertIsNotNone(match, "the form carries no operation_id")
+        return match.group(1).decode()
 
     def test_list_new_detail_and_reason_pages_render(self):
         self.stock(2)
@@ -612,7 +634,7 @@ class DispositionPageTests(DispositionCase):
         shelf_group = self.group()
         cabinet_item = self.create_item(internal_id="CABINET-DISP")
         self.post("RECEIPT", [self.line(self.cabinet, 2, item_id=cabinet_item)])
-        cabinet_group = self.group(item_id=cabinet_item, location_id=self.cabinet)
+        cabinet_group = StockBalance.objects.get(item_id=cabinet_item, location_id=self.cabinet)
         draft = self.ddraft([self.dline(1, [self.pick(shelf_group, 1)])], notes="hidden old notes")
         self.update(
             draft,
@@ -684,9 +706,9 @@ class DispositionPageTests(DispositionCase):
         draft = self.ddraft([])
         new_form = self.call(disposition_new, user=self.supervisor)
         detail_form = self.call(disposition_detail, user=self.supervisor, disposition_id=draft)
-        new_values = values | {"operation_id": new_form.context_data["operation_id"]}
+        new_values = values | {"operation_id": self.operation_id(new_form)}
         detail_values = values | {
-            "operation_id": detail_form.context_data["operation_id"],
+            "operation_id": self.operation_id(detail_form),
             "revision": "1",
         }
         with mock.patch(
@@ -726,7 +748,7 @@ class DispositionPageTests(DispositionCase):
         self.assertContains(form, 'name="operation_id"')
         values = {
             "action": "save",
-            "operation_id": form.context_data["operation_id"],
+            "operation_id": self.operation_id(form),
             "reason_id": str(self.reasons["DAMAGED"].pk),
             "supplier_id": "",
             "notes": "",
@@ -752,7 +774,7 @@ class DispositionPageTests(DispositionCase):
             disposition_reason_list,
             {
                 "action": "add",
-                "operation_id": reasons.context_data["operation_id"],
+                "operation_id": self.operation_id(reasons),
                 "name": "Synthetic training",
                 "sort_order": "50",
             },
@@ -787,14 +809,14 @@ class DispositionPageTests(DispositionCase):
         responses = (
             self.post_page(
                 disposition_new,
-                values | {"operation_id": form.context_data["operation_id"]},
+                values | {"operation_id": self.operation_id(form)},
                 user=self.supervisor,
             ),
             self.post_page(
                 disposition_detail,
                 values
                 | {
-                    "operation_id": detail_form.context_data["operation_id"],
+                    "operation_id": self.operation_id(detail_form),
                     "revision": "1",
                 },
                 user=self.supervisor,
@@ -813,7 +835,7 @@ class DispositionPageTests(DispositionCase):
             disposition_new,
             {
                 "action": "save",
-                "operation_id": form.context_data["operation_id"],
+                "operation_id": self.operation_id(form),
                 "reason_id": str(self.reasons["DAMAGED"].pk),
                 "supplier_id": "",
                 "notes": "",
@@ -842,7 +864,7 @@ class DispositionPageTests(DispositionCase):
             disposition_new,
             {
                 "action": "save",
-                "operation_id": form.context_data["operation_id"],
+                "operation_id": self.operation_id(form),
                 "reason_id": str(self.reasons["DAMAGED"].pk),
                 "supplier_id": "",
                 "notes": "",
@@ -896,7 +918,7 @@ class DispositionPageTests(DispositionCase):
             disposition_reason_list,
             {
                 "action": "delete",
-                "operation_id": form.context_data["operation_id"],
+                "operation_id": self.operation_id(form),
                 "reason_id": reason_id,
                 "revision": "1",
                 "name": "Changed by a bad action",
