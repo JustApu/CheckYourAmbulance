@@ -11,6 +11,7 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization, User
+from cya.authorization.persistence import digest
 from cya.authorization.roles import grant_initial_crew
 from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
@@ -201,6 +202,30 @@ class AssetConditionTests(IncidentCase):
         self.assertEqual(events.count(), 3)
         self.assertEqual(
             AuditEvent.objects.get(action="PROPERTY_ASSIGNMENT_RETURN").outcome, "SUCCEEDED"
+        )
+
+    def test_a_create_or_move_without_a_condition_keeps_its_earlier_request_digest(self):
+        # A retry of an operation recorded before PROP-12 still replays (Codex, PR #697).
+        created = CommandReceipt.objects.get(command_type="PROPERTY_ASSET_CREATE")
+        values = {key: None if value is None else str(value) for key, value in ASSET.items()}
+        self.assertEqual(
+            created.request_digest,
+            digest(
+                {
+                    "item_id": self.item_id,
+                    "variant_id": None,
+                    "home_location_id": self.station,
+                    "location_id": None,
+                    "values": values,
+                    "acquisition_cost": None,
+                }
+            ),
+        )
+        self.change(assets.move_asset, self.asset_id, location_id=self.other_station)
+        moved = CommandReceipt.objects.get(command_type="PROPERTY_ASSET_MOVE")
+        self.assertEqual(
+            moved.request_digest,
+            digest({"asset_id": self.asset_id, "revision": 1, "location_id": self.other_station}),
         )
 
     def test_the_database_binds_the_condition_to_its_event(self):
