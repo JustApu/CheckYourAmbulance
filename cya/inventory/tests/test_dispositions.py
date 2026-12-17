@@ -571,9 +571,9 @@ class DispositionPermissionTests(DispositionCase):
 
 
 class DispositionPageTests(DispositionCase):
-    def call(self, view, data=None, **kwargs):
+    def call(self, view, data=None, user=None, **kwargs):
         request = RequestFactory().get("/inventory/dispositions/", data or {})
-        request.cya_user = self.admin
+        request.cya_user = user or self.admin
         with test_agency_modules({INVENTORY}):
             return view(request, **kwargs)
 
@@ -589,3 +589,22 @@ class DispositionPageTests(DispositionCase):
         response = self.call(disposition_detail, disposition_id=draft)
         self.assertContains(response, "Damaged")
         self.assertContains(response, "History")
+
+    def test_history_hides_lines_at_locations_the_viewer_cannot_see(self):
+        self.stock(2)
+        shelf_group = self.group()
+        self.post("RECEIPT", [self.line(self.cabinet, 2)])
+        cabinet_group = self.group(location_id=self.cabinet)
+        draft = self.ddraft([self.dline(1, [self.pick(shelf_group, 1)])])
+        self.update(
+            draft,
+            [self.dline(1, [self.pick(cabinet_group, 1)], location_id=self.cabinet)],
+        )
+        self.submit(draft)
+        self.allow("view_stock", self.cabinet)
+        response = self.call(disposition_detail, user=self.supervisor, disposition_id=draft)
+        self.assertEqual(response.status_code, 200)
+        history = response.context_data["history"]
+        self.assertEqual(history[0]["lines"], [])
+        self.assertEqual(len(history[-1]["lines"]), 1)
+        self.assertEqual(history[-1]["lines"][0]["location_id"], str(self.cabinet))

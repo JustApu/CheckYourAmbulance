@@ -424,26 +424,34 @@ def _shown_lines(access, row, lines):
     return shown
 
 
-def _history(row):
+def _history(access, row):
     events = list(
         InventoryDispositionEvent.objects.filter(disposition=row)
         .select_related("actor_user")
         .order_by("sequence")
     )
-    return [
-        {
-            "sequence": event.sequence,
-            "label": EVENT_LABELS.get(event.event_type, event.event_type),
-            "recorded_at": event.recorded_at,
-            "actor": event.actor_user.display_name,
-            "status": STATUS_LABELS[event.snapshot["status"]],
-            "reason": event.snapshot["reason_name"],
-            "supplier": event.snapshot["supplier_name"],
-            "notes": event.snapshot["notes"],
-            "lines": event.snapshot["lines"],
-        }
-        for event in events
-    ]
+    shown = []
+    for event in events:
+        # IAZ-5: an earlier version may name a location this viewer cannot see.
+        lines = [
+            line
+            for line in event.snapshot["lines"]
+            if row.status == "DRAFT" or access.may("view_stock", line["location_id"])
+        ]
+        shown.append(
+            {
+                "sequence": event.sequence,
+                "label": EVENT_LABELS.get(event.event_type, event.event_type),
+                "recorded_at": event.recorded_at,
+                "actor": event.actor_user.display_name,
+                "status": STATUS_LABELS[event.snapshot["status"]],
+                "reason": event.snapshot["reason_name"],
+                "supplier": event.snapshot["supplier_name"],
+                "notes": event.snapshot["notes"],
+                "lines": lines,
+            }
+        )
+    return shown
 
 
 @never_cache
@@ -622,7 +630,7 @@ def disposition_detail(request, disposition_id):
             "row": row,
             "lines": _shown_lines(access, row, lines),
             "editing": can_edit,
-            "history": _history(row),
+            "history": _history(access, row),
             "error": error,
             "message": message,
             "saved": request.GET.get("saved") if error is None and message is None else None,
