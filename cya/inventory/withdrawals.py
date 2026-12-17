@@ -20,13 +20,16 @@ line's location, before and after the change (MOV-5), and *view stock* there to 
 an empty draft needs withdraw at one active location or more. Others find a draft absent; a
 posted or discarded withdrawal is seen with view stock at one of its lines' locations.
 
-**Posting and overdraw (MOV-6, LED-4).** Posting is effective now: there is no backdated
-withdrawal here, so the LCR-2 refusal of a backdated overdraw cannot arise. Each confirmed group
-gives up its confirmed quantity, or what it holds by then if that is less: its balance floors at
-zero (``ledger.prepare_posting(floor_at_zero=True)``). A group that has become expired,
-quarantined or in transit since the draft is refused, not floored: no override issues expired
-stock. Each line records what was removed and what was overdrawn, the quantity taken less what
-was removed; for an overdrawn line an OVERDRAW discrepancy is opened in the same command for
+**Posting and overdraw (MOV-6, LED-4).** A withdrawal posted effective now gives up, from each
+confirmed group, its confirmed quantity, or what it holds by then if that is less: its balance
+floors at zero (``ledger.prepare_posting(floor_at_zero=True)``). A withdrawal backdated under the
+agency's window (``effective_at``, LCR-3; issue #597) never floors: every line must be fully
+picked, and each group must have held its pick at the effective instant and at every later one,
+or the withdrawal is refused (``INSUFFICIENT_STOCK``, LCR-2) and stays a draft. A group that is
+expired at the effective instant (on the agency's date then), or quarantined or in transit now,
+is refused, not floored: no override issues expired stock. Each line records what was removed
+and what was overdrawn, the quantity taken less what was removed (only a withdrawal effective now
+can overdraw); for an overdrawn line an OVERDRAW discrepancy is opened in the same command for
 that quantity (DSC-1), naming the posted transaction. When no line removes anything (the record
 says there is none) the withdrawal still posts, with no ledger transaction, and its discrepancies
 name no transaction; the line links its discrepancy either way, and the history records both.

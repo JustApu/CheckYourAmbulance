@@ -4,9 +4,10 @@ issue #593).
 A **return** brings stock back into a location: where it came back from (its **source**), and
 lines that each name the item or variant, the location, the quantity (in the base unit or an
 active packaging unit) and the lot and expiry as LOT-1 requires. It is recorded and posted in one
-audited command, ``post_return``, as one RETURN ledger transaction effective now; MOV-3 and LED-5
-give returns no draft. A posted return is never changed; a mistake is corrected by a linked
-correction (LCR-1, issue #596).
+audited command, ``post_return``, as one RETURN ledger transaction effective now, or earlier under
+the agency's backdating window (LCR-3, issue #597); MOV-3 and LED-5 give returns no draft. A
+posted return is never changed; a mistake is corrected by a linked correction (LCR-1, issue
+#596).
 
 **Source.** One of the MOV-4 kinds, read as where the stock came back from: an ambulance (one of
 the agency's vehicles when the agency has vehicle checks, otherwise named in text), training, a

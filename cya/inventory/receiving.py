@@ -51,9 +51,10 @@ audit's actor is the poster.
 **Posting.** ``post_receipt`` writes exactly one RECEIPT ledger transaction, whose lines are the
 receipt's lines in order, with one cost layer per line (CST-2), and marks the receipt posted, in
 one database transaction and one command (cya.inventory.ledger.prepare_posting). The posting is
-effective when it is posted; ``received_on`` is the document's date and is informational only
-(backdating is issue #597). A posted receipt never changes; a correction is a linked ledger
-transaction (LCR-1, issue #596). Imports of receipts are issue #605.
+effective when it is posted, or earlier under the agency's backdating window (LCR-3, issue #597);
+``received_on`` is the document's date and is informational only. A posted receipt never
+changes; a correction is a linked ledger transaction (LCR-1, issue #596). Imports of receipts
+are issue #605.
 
 Commands hold the agency lock (the authorizer locks the agency) and check the receipt's
 revision, so concurrent edits cannot both apply.
