@@ -34,12 +34,12 @@ The service is `cya.inventory.transfers`; the pages are in `cya.inventory.transf
 ## Permissions (MOV-7, IAZ-1, IAZ-5)
 
 - **Drafting, editing, discarding and posting** need *manage stock* at both the source and the destination, *view stock* at the source to see its groups, and *adjust* at a quarantine source. An edit needs them for the locations before and after the change.
-- **Seeing a transfer:** a draft is seen by those who may edit it; a posted or discarded transfer by those with *view stock* at either end, with all its lines and history (but see History for earlier versions of a draft). Others find it absent (404), not denied (IAZ-5).
+- **Seeing a transfer:** a draft is seen by those who may edit it; a posted or discarded transfer only by those with *view stock* at both ends, with all its lines and history (but see History for earlier versions of a draft). IAZ-5 needs the permission at both endpoints, so *view stock* at one end is not enough: everyone else finds the transfer absent from the lists and gets a 404, not a denial. Two-stage receipt by someone at the destination only is MOV-8 (issue #592), not this page.
 
 ## History (AUD-1)
 
 - **Events.** Each command writes one `inventory_transfer_event` (`CREATED`, `UPDATED`, `DISCARDED`, `POSTED`) with a snapshot of the header, the lines and each line's picks, and one audit event with the target `INVENTORY_TRANSFER`.
-- **The page** shows the history, oldest first, to anyone who may see the transfer. A draft's ends can change, so an earlier version may name other locations: a change whose two ends the viewer may view stock at neither of shows only who made it, when and the status, without its ends, notes or lines (IAZ-5).
+- **The page** shows the history, oldest first, to anyone who may see the transfer. A draft's ends can change, so an earlier version may name other locations: a change whose two ends the viewer may not both view stock at shows only who made it, when and the status, without its ends, notes or lines (IAZ-5).
 
 ## Pages
 

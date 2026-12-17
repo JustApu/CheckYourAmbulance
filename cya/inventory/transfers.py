@@ -27,7 +27,7 @@ quarantine location only when it is not expired, and only for a user who may *ad
 **Permissions (IAZ-1, IAZ-5).** Drafting, editing, discarding and posting need *manage stock* at
 both the source and the destination, *view stock* at the source to see its groups, and *adjust*
 at a quarantine source; an edit needs them at the locations before and after the change. Others
-find a draft absent; a posted or discarded transfer is seen with *view stock* at either end.
+find a draft absent; a posted or discarded transfer is seen only with *view stock* at both ends.
 """
 
 from cya.accounts.fields import new_id
@@ -67,13 +67,14 @@ def may_draft(access, source, destination, *, quarantine_source=False):
 
 def may_view(access, row, *, quarantine_source=None):
     """A draft is seen by those who may edit it; a posted or discarded transfer by those who may
-    view stock at either end (IAZ-1). Others find it absent (IAZ-5)."""
+    view stock at both ends (IAZ-5: a transfer needs the permission at both endpoints). Others,
+    including those who may view stock at only one end, find it absent."""
     source, destination = str(row.source_location_id), str(row.destination_location_id)
     if row.status == "DRAFT":
         if quarantine_source is None:
             quarantine_source = row.source_location.kind == "QUARANTINE"
         return may_draft(access, source, destination, quarantine_source=quarantine_source)
-    return access.may("view_stock", source) or access.may("view_stock", destination)
+    return access.may("view_stock", source) and access.may("view_stock", destination)
 
 
 # Values ---------------------------------------------------------------------------------------

@@ -675,10 +675,10 @@ def _shown_lines(lines):
 def _history(row, access):
     """The transfer's events, oldest first, each with its header and lines.
 
-    Within one event every line moves between that event's two ends, so a viewer who may view
-    stock at either end sees all of it. A draft's ends can change, so an earlier event may name
-    other ends: one at locations where the viewer may view stock at neither end shows only who
-    changed what when, without its ends, notes or lines (IAZ-5)."""
+    Within one event every line moves between that event's two ends. The viewer may view stock
+    at both of the transfer's current ends, but a draft's ends can change, so an earlier event
+    may name other ends: one whose two ends the viewer may not both view shows only who changed
+    what when, without its ends, notes or lines (IAZ-5)."""
     events = list(
         InventoryTransferEvent.objects.filter(transfer=row)
         .select_related("actor_user")
@@ -721,7 +721,7 @@ def _history(row, access):
         }
         if not (
             access.may("view_stock", values["source_location_id"])
-            or access.may("view_stock", values["destination_location_id"])
+            and access.may("view_stock", values["destination_location_id"])
         ):
             shown.append({**entry, "withheld": True})
             continue

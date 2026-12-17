@@ -18,6 +18,7 @@ from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
 from cya.inventory import allocation, costs, transfers
 from cya.inventory.commands import retire_location
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
     CatalogItem,
     InventoryTransfer,
@@ -772,8 +773,9 @@ class TransferPageTests(TransferCase):
         for transfer_id in (draft, posted):
             with self.subTest(transfer_id=transfer_id), self.assertRaises(Http404):
                 self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
-        # Viewing stock at either end shows a posted transfer.
+        # IAZ-5: viewing stock at only one end is not enough; both ends show a posted transfer.
         self.allow("view_stock", self.cabinet)
+        self.allow("view_stock", self.shelf)
         listed = self.call(transfer_list, self.supervisor, data={"show": "posted"})
         self.assertContains(listed, f"/inventory/transfers/{posted}/")
         self.assertEqual(
@@ -783,7 +785,6 @@ class TransferPageTests(TransferCase):
         with self.assertRaises(Http404):
             self.call(transfer_detail, self.supervisor, transfer_id=draft)
         for permission, location in (
-            ("view_stock", self.shelf),
             ("manage_stock", self.shelf),
             ("manage_stock", self.cabinet),
         ):
@@ -903,6 +904,41 @@ class TransferPageTests(TransferCase):
         self.assertContains(page, f'<option value="{self.group(**expired).pk}">')
         self.assertContains(page, "(expired)")
 
+    def test_iaz5_one_end_is_not_enough_to_see_a_posted_or_discarded_transfer(self):
+        group = self.stock(4)
+        posted = self.tdraft([self.tline(1, [self.pick(group, 1)])])
+        self.submit(posted)
+        discarded = self.tdraft([self.tline(1, [self.pick(group, 1)])])
+        self.invoke(transfers.discard_transfer, self.admin, transfer_id=discarded, revision=1)
+
+        def absent(end):
+            for show, transfer_id in (("posted", posted), ("discarded", discarded)):
+                with self.subTest(end=end, show=show):
+                    listed = self.call(transfer_list, self.supervisor, data={"show": show})
+                    self.assertEqual(listed.status_code, 200)
+                    self.assertNotContains(listed, f"/inventory/transfers/{transfer_id}/")
+                    with self.assertRaises(Http404):
+                        self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
+                    found, _more = transfers.visible_transfers(self.supervisor, show.upper())
+                    self.assertEqual(found, [])
+
+        self.allow("view_stock", self.shelf)
+        absent("source only")
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=self.shelf,
+                effect="NONE",
+                **self.context(self.admin),
+            )
+        self.allow("view_stock", self.cabinet)
+        absent("destination only")
+        self.allow("view_stock", self.shelf)
+        for transfer_id in (posted, discarded):
+            page = self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
+            self.assertEqual(page.status_code, 200)
+
     def test_iaz5_the_history_withholds_earlier_ends_the_viewer_cannot_see(self):
         group = self.stock(4)
         lines = [self.tline(1, [self.pick(group, 1)])]
@@ -917,8 +953,9 @@ class TransferPageTests(TransferCase):
             lines=lines,
         )
         self.submit(draft)
-        # A viewer who may view stock only at the final destination sees the transfer, but not
-        # the first version's destination, which they cannot view.
+        # A viewer who may view stock at both final ends sees the transfer, but not the first
+        # version's destination, which they cannot view.
+        self.allow("view_stock", self.shelf)
         self.allow("view_stock", later)
         page = self.call(transfer_detail, self.supervisor, transfer_id=draft)
         self.assertContains(page, "Synthetic later destination")
