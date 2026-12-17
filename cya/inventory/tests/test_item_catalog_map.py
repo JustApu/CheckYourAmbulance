@@ -494,7 +494,7 @@ class MapDatabaseTests(ItemCatalogMapCase):
         self.assertFalse(InspectionItemCatalogMap.objects.exists())
 
     def test_the_rules_migration_refuses_to_reverse_while_mappings_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0036_item_catalog_map_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0040_item_catalog_map_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

@@ -4,17 +4,18 @@ MariaDB 11.8).
 - ``deficiency_id`` names a problem (deficiency) of the withdrawal's agency (a tenant key).
 - A linked withdrawal goes to the problem's vehicle: its destination is AMBULANCE and its
   ``vehicle_id`` is the problem's, on insert (``cya_inv_withdrawal_bi``) and on every change
-  (``cya_inv_withdrawal_bu``). The kind is also a CHECK (0037).
+  (``cya_inv_withdrawal_bu``). The kind is also a CHECK (0041).
 - The link is set only on insert: an update never sets, changes or clears it.
 - The withdrawal event (``cya_inv_withdrawal_evt_bi``) records it: the snapshot grows from ten to
   eleven header keys, and ``deficiency_id`` is bound to the live row like every other key.
 
 The triggers' current text is taken from the migration that last wrote them (0031_withdrawal_rules
-for all three; no later migration through 0036 rewrites them) and changed by exact, counted
-replacements; reversing restores that text.
+for all three; no later migration through 0041 rewrites them: returns (0036) and transfers (0038)
+add their own triggers and leave these alone) and changed by exact, counted replacements;
+reversing restores that text.
 
-Renumbering note (#610): follows 0037_withdrawal_deficiency_link; renumbered at the final rebase.
-At that rebase each rewrite must start from whichever migration then writes the trigger last.
+Renumbering note (#610): first written as placeholder 0038 after 0037_withdrawal_deficiency_link;
+renumbered to 0042 after 0041_withdrawal_deficiency_link, following main's 0038_transfer_rules.
 """
 
 import importlib
@@ -157,8 +158,8 @@ def refuse_reverse_with_links(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Renumbering note (#610): follows 0037_withdrawal_deficiency_link.
-    dependencies = [("cya_inventory", "0037_withdrawal_deficiency_link")]
+    # Renumbering note (#610): follows 0041_withdrawal_deficiency_link (placeholder 0037 before).
+    dependencies = [("cya_inventory", "0041_withdrawal_deficiency_link")]
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=TRIGGER_SQL, reverse_sql=TRIGGER_REVERSE_SQL),

@@ -860,7 +860,7 @@ class LinkedWithdrawalTests(LinkedCase):
             (line.quantity, line.unit_conversion_id, line.base_quantity, str(line.location_id)),
             (4, None, 4, self.shelf),
         )
-        # The history records the link: eleven header keys (migration 0038).
+        # The history records the link: eleven header keys (migration 0042).
         event = InventoryWithdrawalEvent.objects.get(withdrawal_id=withdrawal_id)
         self.assertEqual(len(event.snapshot), 11)
         self.assertEqual(event.snapshot["deficiency_id"], str(deficiency.pk))
@@ -1040,7 +1040,7 @@ class LinkedWithdrawalDatabaseTests(LinkedCase):
 
     def test_the_rules_migration_refuses_to_reverse_while_a_link_exists(self):
         rules = importlib.import_module(
-            "cya.inventory.migrations.0038_withdrawal_deficiency_link_rules"
+            "cya.inventory.migrations.0042_withdrawal_deficiency_link_rules"
         )
         from django.apps import apps as live_apps
 

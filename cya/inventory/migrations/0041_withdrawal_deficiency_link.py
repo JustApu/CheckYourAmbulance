@@ -3,12 +3,11 @@
 ``inventory_withdrawal.deficiency_id`` names the problem (deficiency) a linked withdrawal was
 started from. It is set only when the withdrawal is created, never changed, and a linked
 withdrawal goes to an ambulance chosen from the vehicles (this CHECK) that is the problem's
-vehicle (0038). Nothing about the problem changes (INT-4). ``withdrawal_deficiency_link_rules``
-(0038) adds the database rules and, last, the refuse-reverse guard.
+vehicle (0042). Nothing about the problem changes (INT-4). ``withdrawal_deficiency_link_rules``
+(0042) adds the database rules and, last, the refuse-reverse guard.
 
-Renumbering note (#610): a placeholder number after 0036_item_catalog_map_rules. Issues #680 to
-#688 take the next numbers, so this migration and 0038 are renumbered at the final rebase, and
-their dependencies follow the latest migration then on main.
+Renumbering note (#610): first written as placeholder 0037 after 0036_item_catalog_map_rules;
+renumbered to 0041 after 0040_item_catalog_map_rules, with 0042_withdrawal_deficiency_link_rules.
 """
 
 import django.db.models.deletion
@@ -18,7 +17,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_deficiencies", "0010_vehicle_officer"),
-        ("cya_inventory", "0036_item_catalog_map_rules"),
+        ("cya_inventory", "0040_item_catalog_map_rules"),
     ]
 
     operations = [
@@ -43,5 +42,5 @@ class Migration(migrations.Migration):
                 name="inv_withdrawal_link_vehicle",
             ),
         ),
-        # Reverse guard runs first on unapply, so it goes last in 0038.
+        # Reverse guard runs first on unapply, so it goes last in 0042.
     ]

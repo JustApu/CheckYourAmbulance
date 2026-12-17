@@ -1,9 +1,8 @@
 """Inspection item to equivalent catalog item mappings: append-only revisions (SPEC 10.16 INT-1,
-INT-2, §18 ``inspection_item_catalog_map``; issue #610). The database rules are 0036.
+INT-2, §18 ``inspection_item_catalog_map``; issue #610). The database rules are 0040.
 
-Renumbering note (#610): a placeholder number after 0034_count_rules. Issues #680 to #688 take
-the next numbers, so this migration and 0036_item_catalog_map_rules are renumbered at the final
-rebase, and their dependencies follow the latest migration then on main.
+Renumbering note (#610): first written as placeholder 0035 after 0034_count_rules; renumbered to
+0039 to follow 0038_transfer_rules (#593 returns, #591 transfers), with 0040_item_catalog_map_rules.
 """
 
 import django.db.models.deletion
@@ -17,7 +16,7 @@ class Migration(migrations.Migration):
         ("cya_accounts", "0002_database_rules"),
         ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0034_count_rules"),
+        ("cya_inventory", "0038_transfer_rules"),
     ]
 
     operations = [

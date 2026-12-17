@@ -11,7 +11,7 @@ the commands are marked BOTH, so run_command refuses them otherwise, and the pol
 denied before roles are considered. Mapping needs the Administrator role (§3.3, INT-2 [P]) and
 catalog management at the agency root (IAZ-2). Both are checked under the agency lock that the
 command's authorization takes, so concurrent changes to one series are serialized; the database
-repeats the revision, effect, stock and attribution rules (migration 0036).
+repeats the revision, effect, stock and attribution rules (migration 0040).
 """
 
 from collections import namedtuple

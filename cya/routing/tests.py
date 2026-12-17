@@ -410,6 +410,13 @@ class RoutingAuditCleanup:
                     try:
                         for table in (
                             "inspection_item_catalog_map",
+                            "inventory_transfer_event",
+                            "inventory_transfer_pick",
+                            "inventory_transfer_line",
+                            "inventory_transfer",
+                            "inventory_return_event",
+                            "inventory_return_line",
+                            "inventory_return",
                             "inventory_withdrawal_event",
                             "inventory_withdrawal_pick",
                             "inventory_withdrawal_line",

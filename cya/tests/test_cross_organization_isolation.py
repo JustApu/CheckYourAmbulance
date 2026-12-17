@@ -412,7 +412,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
             "withdrawal_id": self.agency_a_withdrawal(),
+            "transfer_id": self.agency_a_transfer(),
             "count_id": self.agency_a_count(),
+            "return_id": self.agency_a_return(),
         }
 
     def agency_a_route_objects(self):
@@ -593,6 +595,47 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             destination="TRAINING",
             created_by=self.crew,
             created_at=timezone.now(),
+        ).pk
+
+    def agency_a_transfer(self):
+        """One empty draft transfer of agency A (#591), for the transfer page route, between two
+        locations of agency A, recorded with its create command's receipt and event."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.transfers import record_transfer
+
+        return record_transfer(
+            organization=self.org,
+            user=self.crew,
+            source=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer source"
+            ),
+            destination=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer destination"
+            ),
+        ).pk
+
+    def agency_a_return(self):
+        """One posted return of agency A (#593), for the return page route. A return is written
+        only by its posting command, so the fixture records one the way that command does."""
+        from cya.inventory.models import CatalogItem, StorageLocation
+        from cya.testing.returns import record_return
+
+        return record_return(
+            organization=self.org,
+            user=self.crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="ISO-RET-1",
+                name="Synthetic isolation returned item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation return shelf"
+            ),
         ).pk
 
     def agency_a_discrepancy(self):

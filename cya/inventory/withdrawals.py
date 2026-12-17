@@ -38,7 +38,7 @@ writes vehicle-check records, and it reads them only to name the vehicle and to 
 be created linked to a problem (deficiency) whose inspection item is mapped to catalog items
 (``item_catalog_map.current_mappings``). It then goes to that problem's vehicle as an ambulance.
 The link is set only on create and kept by every later change; the database repeats both rules
-(migration 0038). Posting is the ordinary posting: it never reads or writes the problem, its
+(migration 0042). Posting is the ordinary posting: it never reads or writes the problem, its
 obligations or its checks.
 
 **Custom destinations** are inventory settings (IAZ-2): a user with *inventory settings* at the

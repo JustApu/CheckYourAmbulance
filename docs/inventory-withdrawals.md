@@ -32,6 +32,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **Example (AC-47(3)).** A group holds 10. Two drafts each pick 8. The first posted removes 8. The second keeps 8 on its document, removes 2 and opens an `OVERDRAW` discrepancy of 6.
 - **Replay (REC-4).** Sending a command again with the same operation id returns the original result and changes nothing.
 - **Posted is final.** A posted or discarded withdrawal, its lines and picks are never changed or deleted.
+- **Returns (MOV-9).** Stock that comes back is recorded as a [return](inventory-returns.md), which may name the posted withdrawal and is capped by what each pick removed and by each line's overdraw. A return never changes the withdrawal; the withdrawal page lists its returns and links to a new one.
 
 ## Custom destinations (MOV-4)
 
@@ -72,6 +73,6 @@ While an agency has Inventory and Ambulance checks, a withdrawal may be created 
 - **`inventory_withdrawal_event` and `inventory_destination_event`:** append-only; one event per command; each comes from its command, matched to its event type, actor and time; the sequence is the next, and 1 exactly for `CREATED`; the snapshot is bound to the live rows when inserted.
 - **`inventory_destination`:** starts active at revision 1; each change adds 1 to the revision; never deleted.
 - **`cya_ledger_txn_bi`** also accepts a `WITHDRAWAL` transaction from an `INVENTORY_WITHDRAWAL_POST` command when its id is the `transaction_id` in that command's response.
-- **Problem link (`0038_withdrawal_deficiency_link_rules`):** `deficiency_id` is a tenant reference; a linked withdrawal is `AMBULANCE` to its problem's vehicle; the link never changes; the event snapshot has eleven header keys, its `deficiency_id` equal to the row's.
+- **Problem link (`0042_withdrawal_deficiency_link_rules`):** `deficiency_id` is a tenant reference; a linked withdrawal is `AMBULANCE` to its problem's vehicle; the link never changes; the event snapshot has eleven header keys, its `deficiency_id` equal to the row's.
 - **Audit:** `INVENTORY_WITHDRAWAL` and `INVENTORY_DESTINATION` are added to the audit target check and guard.
 - **Reversing:** `withdrawal_rules` refuses to reverse while withdrawals, destinations, their lines, picks or events, audit events with either target, command receipts of their commands, or ledger transactions to a `CUSTOM` destination exist; restore a backup or rebuild the database instead.

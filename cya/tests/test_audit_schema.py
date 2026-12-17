@@ -123,10 +123,14 @@ class PhysicalAuditManifestTests(TestCase):
                     "receipt_type_event",
                     "inventory_withdrawal_event",
                     "inventory_destination_event",
+                    "inventory_transfer_event",
                     "inventory_count_group",
                     "inventory_count_line",
                     "inventory_count_event",
                     "inspection_item_catalog_map",
+                    "inventory_return",
+                    "inventory_return_line",
+                    "inventory_return_event",
                 },
             )
 

@@ -45,7 +45,7 @@ The table is §18 kind V. It is kept as append-only revisions, as `inventory_gra
 
 - **Series.** Each inspection item, catalog item and variant key (the variant id, or empty) is one series. Its revisions are numbered from 1, and each names the series' latest revision before it.
 - **Effects.** A series starts `MAPPED` and then alternates `MAPPED` and `UNMAPPED`. Its latest revision is current.
-- **Database rules** (migration `0036_item_catalog_map_rules`):
+- **Database rules** (migration `0040_item_catalog_map_rules`):
   - tenant foreign keys for the inspection item, catalog item, variant, prior revision, command and actor;
   - the variant belongs to the catalog item;
   - the revision and its prior are continuous, and the effects alternate;
@@ -54,7 +54,7 @@ The table is §18 kind V. It is kept as append-only revisions, as `inventory_gra
   - no update and no delete;
   - the audit target `INSPECTION_ITEM_CATALOG_MAP`.
 - **Reversing.** The migration refuses to reverse while mappings, their audit events or their receipts exist.
-- **Numbering.** Migrations `0035` and `0036` are placeholders after `0034_count_rules`. They are renumbered at the final rebase after issues #680 to #688.
+- **Numbering.** Migrations `0039_item_catalog_map` and `0040_item_catalog_map_rules` follow `0038_transfer_rules` (they were placeholders `0035` and `0036` before the rebase). The audit target rewrite starts from `0038_transfer_rules`, the latest writer of the audit target and its guard.
 
 ## Failure behavior of the mapping
 
@@ -96,14 +96,14 @@ A withdrawal may name the problem it restocks (`inventory_withdrawal.deficiency_
 
 ## Data (`inventory_withdrawal.deficiency_id`)
 
-- Migration `0037_withdrawal_deficiency_link` adds the nullable column and the check `inv_withdrawal_link_vehicle` (a linked row is `AMBULANCE` with a vehicle).
-- Migration `0038_withdrawal_deficiency_link_rules`:
+- Migration `0041_withdrawal_deficiency_link` adds the nullable column and the check `inv_withdrawal_link_vehicle` (a linked row is `AMBULANCE` with a vehicle).
+- Migration `0042_withdrawal_deficiency_link_rules`:
   - the tenant foreign key `cya_inv_withdrawal_deficiency_org_fk`;
   - `cya_inv_withdrawal_bi`: a linked row is `AMBULANCE` to its problem's vehicle in the same agency;
   - `cya_inv_withdrawal_bu`: the link never changes, and stays on its problem's vehicle;
   - `cya_inv_withdrawal_evt_bi`: the snapshot has eleven keys and its `deficiency_id` equals the row's.
   - Each trigger is rewritten from its `0031_withdrawal_rules` text by counted replacements; reversing restores that text. The migration refuses to reverse while any withdrawal is linked or any withdrawal event or audit snapshot holds the `deficiency_id` key.
-- **Numbering.** `0037` and `0038` follow the part 1 placeholders and are renumbered with them at the final rebase.
+- **Numbering.** `0041` and `0042` follow `0040_item_catalog_map_rules` (they were placeholders `0037` and `0038` before the rebase).
 
 ## Failure behavior of the panel and the link
 

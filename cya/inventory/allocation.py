@@ -4,6 +4,7 @@ Selection is a read-only suggestion, never a reservation (LED-5). Given an exact
 a location and a base-unit quantity, ``suggest`` returns the FEFO/FIFO split across stock groups.
 The user confirms those groups or chooses others to match what was physically taken. ``validate``
 checks that physical choice against current stock and returns the same ledger-line-shaped values.
+``choices`` lists every group the operation may physically take, for a picker.
 The calling command (#590 withdrawal, #591 transfer, #594 disposition) stores the choice on its own
 draft/document and posts it through ``ledger.prepare_posting``; the posted ledger lines and that
 command's audit snapshot are the durable record. This module writes nothing.
@@ -428,6 +429,46 @@ def suggest(
         effective_at=effective_at,
     )
     return _suggested(context, _candidates(context))
+
+
+def choices(
+    user,
+    *,
+    operation,
+    item_id,
+    location_id,
+    variant_id=None,
+    destination_location_id=None,
+    effective_at=None,
+):
+    """Every stock group at the source that this operation may physically take, in FEFO/FIFO
+    order, each with all it holds and its unusability reasons (MOV-2, LOT-3).
+
+    Unlike ``suggest`` this includes the unusable groups the operation and direction allow: for a
+    transfer, expired stock into quarantine, and quarantined stock out of it. It is what a user
+    may choose instead of a suggestion; ``validate`` still decides. Nothing is locked or written.
+    """
+    context = _prepare(
+        user,
+        operation=operation,
+        item_id=item_id,
+        location_id=location_id,
+        quantity=MAX_QUANTITY,
+        variant_id=variant_id,
+        destination_location_id=destination_location_id,
+        effective_at=effective_at,
+    )
+    permitted = []
+    for balance in _candidates(context):
+        reasons = _reasons(context, balance)
+        if _permitted_reasons(context, reasons):
+            permitted.append((balance, reasons))
+    keys = _fifo_keys([balance for balance, _reasons_of in permitted])
+    permitted.sort(key=lambda found: keys[str(found[0].pk)])
+    return [
+        _allocation(context, balance, balance.quantity, tuple(reasons))
+        for balance, reasons in permitted
+    ]
 
 
 def validate(
