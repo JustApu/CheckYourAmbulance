@@ -18,7 +18,7 @@ from cya.accounts.models import Organization, User
 from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.authorization.roles import grant_initial_crew
 from cya.checks.models import CheckRecord
-from cya.core.audit_commands import CommandDenied
+from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import backdating, thresholds
 from cya.inventory.backdating_views import backdating_window
@@ -95,9 +95,10 @@ class BackdatingWindowTests(BackdatingCase):
                 action=backdating.COMMAND, outcome="DENIED", actor_user=self.supervisor
             ).exists()
         )
-        self.allow("inventory_settings", self.shelf)
-        with self.assertRaises(CommandDenied):
-            self.set_window(24, actor=self.supervisor)
+        # Inventory settings is a root-only permission: a grant at a location is refused.
+        with self.assertRaises(CommandRefused) as caught:
+            self.allow("inventory_settings", self.shelf)
+        self.assertEqual(caught.exception.reason_code, "ROOT_PERMISSION_REQUIRED")
         self.allow("inventory_settings")
         self.set_window(24, actor=self.supervisor)
         self.assertEqual(backdating.window_hours(self.org.pk), 24)
