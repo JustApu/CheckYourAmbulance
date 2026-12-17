@@ -318,6 +318,10 @@ class AdjustmentTests(ReconciliationCase):
         self.reconcile(count_id)
         (line,) = self.lines_of(count_id)
         self.assertEqual(self.adjust_refused(count_id, str(line.pk)), "ADJUSTED_SINCE_COUNTED")
+        # The page offers no adjustment it would refuse, but still offers the recount.
+        reviewed = self.reviewed(count_id)[str(line.pk)]
+        self.assertFalse(reviewed.adjustable)
+        self.assertTrue(reviewed.recountable)
 
     def test_a_positive_adjustment_is_of_unknown_cost_and_a_negative_one_takes_oldest_first(self):
         self.post("RECEIPT", [self.line(self.shelf, 10, unit_cost="2.00")])

@@ -667,6 +667,8 @@ def review(access, row, lines):
             and item.adjustment is None
             and not item.needs_review
             and later is None
+            # The same refusal as adjust_line: a later count adjustment of this group wins.
+            and not _adjusted_since(org_id, line)
         )
         item.recountable = may and item.recount is None
         reviews[key] = item
