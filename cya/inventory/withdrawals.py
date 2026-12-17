@@ -782,11 +782,13 @@ def post_withdrawal(*, withdrawal_id, revision, effective_at=None, reason="", **
         def apply(receipt, current):
             transaction = None
             removed = [0] * len(picks)
-            if backdated:
-                created = post(receipt, current)
-                removed = [pick.quantity for _line, pick in picks]
-            elif post is not None:
-                created, removed = post(receipt, current)
+            if post is not None:
+                if backdated:
+                    # No floor in the past: every pick is removed in full or the post refuses.
+                    created = post(receipt, current)
+                    removed = [pick.quantity for _line, pick in picks]
+                else:
+                    created, removed = post(receipt, current)
                 if not created:
                     raise RuntimeError("withdrawal stock moved under the agency lock")
                 transaction = LedgerTransaction.objects.get(pk=transaction_id)

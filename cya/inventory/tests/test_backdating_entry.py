@@ -404,6 +404,8 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
         body = self.post_at(withdrawal_id, earlier)
         transaction = LedgerTransaction.objects.get(pk=body["transaction_id"])
         self.assertEqual(transaction.effective_at, earlier)
+        row = InventoryWithdrawal.objects.get(pk=withdrawal_id)
+        self.assertEqual((row.status, row.posted_transaction_id), ("POSTED", transaction.pk))
         (line,) = self.lines_of(withdrawal_id)
         self.assertEqual((line.removed, line.overdrawn), (2, 0))
         self.assertEqual(line.picks.get().removed, 2)
