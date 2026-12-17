@@ -2,14 +2,21 @@
 AC-51(2); issue #597)."""
 
 import datetime
+import importlib
+import io
 from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, transaction
+from django.apps import apps as live_apps
+from django.core.management import call_command
+from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
+from cya.accounts.models import Organization, User
+from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
+from cya.authorization.roles import grant_initial_crew
 from cya.checks.models import CheckRecord
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
@@ -83,6 +90,11 @@ class BackdatingWindowTests(BackdatingCase):
     def test_only_inventory_settings_at_the_agency_root_changes_it(self):
         with self.assertRaises(CommandDenied):
             self.set_window(24, actor=self.supervisor)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=backdating.COMMAND, outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
         self.allow("inventory_settings", self.shelf)
         with self.assertRaises(CommandDenied):
             self.set_window(24, actor=self.supervisor)
@@ -99,23 +111,90 @@ class BackdatingWindowTests(BackdatingCase):
         self.assertTrue(again.replayed)
         self.assertEqual(InventoryBackdatingWindow.objects.count(), 1)
 
+    def raw_window(self, command_id, revision=1):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO inventory_backdating_window (id, organization_id, revision, "
+                "window_hours, command_id, actor_user_id, actor_roles_at_time, "
+                "actor_custom_roles_at_time, recorded_at) VALUES (%s, %s, %s, 48, %s, %s, "
+                "'[]', '[]', %s)",
+                [
+                    str(uuid4()),
+                    str(self.org.pk),
+                    revision,
+                    command_id,
+                    str(self.admin.pk),
+                    timezone.now(),
+                ],
+            )
+
+    def test_the_database_refuses_a_revision_without_its_command(self):
+        # No command at all: the trigger finds no running window command.
+        with transaction.atomic(), self.assertRaises(DatabaseError):
+            self.raw_window(str(uuid4()))
+        # Another command's receipt, here a posting's, is not a window command.
+        transaction_id = self.post("RECEIPT", [self.line(self.shelf, 1)])
+        posting = LedgerTransaction.objects.get(pk=transaction_id)
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a backdating window is set by its command"),
+        ):
+            self.raw_window(str(posting.command_id))
+        self.assertFalse(InventoryBackdatingWindow.objects.exists())
+
     def test_the_database_keeps_revisions_to_their_command(self):
         self.set_window(24)
         row = InventoryBackdatingWindow.objects.get()
-        with self.assertRaises(DatabaseError), transaction.atomic():
-            InventoryBackdatingWindow.objects.create(
-                organization=self.org,
-                revision=2,
-                window_hours=48,
-                command=row.command,
-                actor_user=self.admin,
-                recorded_at=row.recorded_at,
-            )
+        # The completed command's receipt is not reused for another revision.
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a backdating window is set by its command"),
+        ):
+            self.raw_window(str(row.command_id), revision=2)
         with self.assertRaises(DatabaseError), transaction.atomic():
             InventoryBackdatingWindow.objects.filter(pk=row.pk).update(window_hours=48)
         with self.assertRaises(DatabaseError), transaction.atomic():
             InventoryBackdatingWindow.objects.filter(pk=row.pk).delete()
         self.assertEqual(InventoryBackdatingWindow.objects.get().window_hours, 24)
+
+    def test_another_agencys_window_does_not_apply_here(self):
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        admin = User.objects.create(
+            organization=other,
+            idp_issuer="https://accounts.google.com",
+            idp_subject="other-admin",
+            email="other-admin@example.test",
+            display_name="Other admin",
+        )
+        with transaction.atomic():
+            grant_initial_crew(user=admin, command_id=str(uuid4()))
+        call_command(
+            "bootstrap_administrator", organization=other.pk, user=admin.pk, stdout=io.StringIO()
+        )
+        bootstrap_inventory_access(str(other.pk))
+        context = {**self.context(admin), "organization_id": str(other.pk)}
+        with test_agency_modules({INVENTORY}):
+            backdating.set_window(window_hours=720, revision=0, **context)
+        self.assertEqual(backdating.window_hours(other.pk), 720)
+        self.assertEqual(backdating.window_hours(self.org.pk), 0)
+        self.allow("manage_stock", self.shelf)
+        self.assertEqual(
+            self.refused(
+                "RECEIPT",
+                [self.line(self.shelf, 1)],
+                actor=self.supervisor,
+                effective_at=self.ago(hours=2),
+            ),
+            "BACKDATING_REASON_REQUIRED",
+        )
+
+    def test_reverse_guard_refuses_while_a_window_exists(self):
+        rules = importlib.import_module("cya.inventory.migrations.0068_backdating_window_rules")
+        editor = mock.Mock(connection=connection)
+        rules.refuse_reverse_with_window_rows(live_apps, editor)
+        self.set_window(24)
+        with self.assertRaises(RuntimeError):
+            rules.refuse_reverse_with_window_rows(live_apps, editor)
 
 
 class BackdatedPostingTests(BackdatingCase):
@@ -148,6 +227,11 @@ class BackdatedPostingTests(BackdatingCase):
         )
         with self.assertRaises(CommandDenied):
             self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="LEDGER_POST", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
         self.allow("backdate_beyond_window", self.shelf)
         transaction_id = self.post(
             "RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY
@@ -295,6 +379,17 @@ class BackdatedCorrectionTests(BackdatingCase):
             with self.assertRaises(CommandDenied):
                 self.correct(receipt, 1, actor=self.supervisor)
         self.assertEqual(self.balance(self.shelf), 10)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="INVENTORY_CORRECT", outcome="DENIED", actor_user=self.supervisor
+            ).exists()
+        )
+        self.allow("backdate_beyond_window", self.shelf)
+        with mock.patch("cya.inventory.corrections.timezone", early):
+            self.correct(receipt, 1, actor=self.supervisor)
+        self.assertEqual(self.balance(self.shelf), 9)
+        event = AuditEvent.objects.get(target_type="LEDGER_CORRECTION", outcome="SUCCEEDED")
+        self.assertIs(event.new_snapshot["values"]["beyond_window"], True)
 
 
 class BackdatedCorrectionPageTests(BackdatingCase):
