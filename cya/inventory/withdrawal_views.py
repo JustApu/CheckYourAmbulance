@@ -964,7 +964,11 @@ def _command(request, user, row, offered, action):
     context = _context(user, _operation_id(request))
     revision = int(request.POST.get("revision") or 0)
     if action == "save":
-        header = _header_command(_header_form(request.POST), offered)
+        # A linked draft's vehicle is fixed (INT-3) and sent back as is, whether or not
+        # vehicles are still offered (issue #610 review).
+        header = _header_command(
+            _header_form(request.POST), offered or row.deficiency_id is not None
+        )
         values = _line_values(user, _posted_rows(request.POST))
         return lambda: withdrawals.update_withdrawal(
             withdrawal_id=str(row.pk), revision=revision, header=header, lines=values, **context

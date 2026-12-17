@@ -107,7 +107,7 @@ A withdrawal may name the problem it restocks (`inventory_withdrawal.deficiency_
 
 ## Failure behavior of the panel and the link
 
-- **One module missing.** No panel, no start link and no "Restocks problem" line on a withdrawal; `?deficiency=` is ignored, the link action is refused, and the command refuses `LINK_NOT_OFFERED`. A link already recorded is kept and hidden (TEN-7). A linked draft cannot be saved then (its fixed destination needs the link offered), but it can still be posted or discarded.
+- **One module missing.** No panel, no start link and no "Restocks problem" line on a withdrawal; `?deficiency=` is ignored, the link action is refused, and the command refuses `LINK_NOT_OFFERED`. A link already recorded is kept and hidden (TEN-7). A linked draft stays editable in Inventory: its lines can be changed and it can be posted or discarded, while its link and its problem's vehicle stay fixed even without vehicle checks (`LINKED_DESTINATION_FIXED` for any other destination).
 - **A user who may not view problems.** A linked withdrawal shows no "Restocks problem" line, no problem summary and no seeded rows to them (IAZ-5); linking and the start link are refused as `DEFICIENCY_NOT_FOUND` / 404.
 - **Inventory fails.** Any error while building the panel is logged, and the problem page still renders with "Stock unavailable" in place of the panel.
 - **Records change in between.** Posting revalidates as usual (MOV-6). If the mapping is removed after the draft is created, the draft keeps its link and its lines.

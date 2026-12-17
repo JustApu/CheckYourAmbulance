@@ -1197,6 +1197,63 @@ class LinkedVariantTests(LinkedCase):
         self.assertEqual((row.status, row.deficiency_id), ("POSTED", deficiency.pk))
 
 
+class LinkedModuleOffTests(LinkedCase):
+    MASK_UNIT = "cases"
+
+    def test_a_linked_draft_stays_editable_after_vehicle_checks_is_turned_off(self):
+        """The link and vehicle stay fixed; the lines can still be edited and the draft
+        posted with Inventory alone (INT-3, issue #610 review)."""
+        self.map()
+        self.receive(self.shelf, 10)
+        deficiency = self.problem(quantity=2)
+        withdrawal_id = self.linked(deficiency)
+        with self.only({INVENTORY}):
+            saved = self.call(
+                withdrawal_detail,
+                "post",
+                {
+                    "action": "save",
+                    "revision": "1",
+                    "destination": "AMBULANCE",
+                    "vehicle_id": str(self.vehicle.pk),
+                    "row_count": "1",
+                    "line-0-target": self.gloves,
+                    "line-0-quantity": "3",
+                    "line-0-unit": "",
+                    "line-0-location": self.shelf,
+                },
+                withdrawal_id=withdrawal_id,
+            )
+            self.assertEqual(saved.status_code, 302)
+            row = InventoryWithdrawal.objects.get(pk=withdrawal_id)
+            self.assertEqual(
+                (row.revision, row.destination, row.vehicle_id, row.deficiency_id),
+                (2, "AMBULANCE", self.vehicle.pk, deficiency.pk),
+            )
+            (line,) = self.lines_of(withdrawal_id)
+            self.assertEqual(line.quantity, 3)
+            # Its destination still cannot change, and no other vehicle can be named.
+            for header in ({"destination": "TRAINING"}, self.header(self.vehicles[1])):
+                with self.subTest(header=header):
+                    self.assertEqual(
+                        self.refusal(
+                            withdrawals.update_withdrawal,
+                            withdrawal_id=withdrawal_id,
+                            revision=2,
+                            header=header,
+                            lines=[],
+                        ),
+                        "LINKED_DESTINATION_FIXED",
+                    )
+            # An unlinked ambulance draft still needs a typed name with Inventory alone.
+            self.assertEqual(
+                self.refusal(withdrawals.create_withdrawal, header=self.header(), lines=[]),
+                "VEHICLE_NOT_OFFERED",
+            )
+            self.submit(withdrawal_id)
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=withdrawal_id).status, "POSTED")
+
+
 class LinkedBoxUnitTests(LinkedCase):
     MASK_UNIT = "Box"
 

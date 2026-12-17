@@ -302,6 +302,16 @@ def _check_header(org_id, values, current=None):
         if not row.active and not kept:
             raise CommandRefused("DESTINATION_INACTIVE")
     if destination == "AMBULANCE":
+        if (
+            current is not None
+            and current.deficiency_id is not None
+            and values["vehicle_id"] == str(current.vehicle_id)
+            and not values["destination_text"]
+        ):
+            # A linked draft keeps its problem's vehicle even when the agency has since lost
+            # vehicle checks: its link and destination are fixed (INT-3), and its lines stay
+            # editable in Inventory (issue #610 review).
+            return
         if vehicles_offered(org_id):
             if values["vehicle_id"] is None or values["destination_text"]:
                 raise CommandRefused("VEHICLE_REQUIRED")
