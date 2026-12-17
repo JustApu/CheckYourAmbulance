@@ -106,7 +106,7 @@ WITHDRAWAL_REVERSE_SQL = [
 
 class Migration(migrations.Migration):
     # Rebased onto the latest inventory migration when the PRs before it merge.
-    dependencies = [("cya_inventory", "0032_supplier_rules")]
+    dependencies = [("cya_inventory", "0036_return_rules")]
     operations = [
         migrations.RunSQL(sql=RECEIPT_SQL, reverse_sql=RECEIPT_REVERSE_SQL),
         migrations.RunSQL(sql=WITHDRAWAL_SQL, reverse_sql=WITHDRAWAL_REVERSE_SQL),

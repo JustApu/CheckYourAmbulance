@@ -6,7 +6,8 @@ manage* at the line's location (CST-3). The cost is stored as entered and per ba
 
 **Layers (CST-2).** Posting stores one layer for each receipt, opening-balance or return line
 (``record_layers``, inside the posting): at the cost entered or unknown, and for a return always
-unknown, since a return is not linked to its issue yet [P] (#593). Nothing else is stored.
+unknown, linked to its withdrawal or not (#593): the withdrawal's layers are not traced back,
+and ``correct_cost`` may give the returned layer a cost later. Nothing else is stored.
 
 Which layers each group holds is derived (``held``) by replaying the stock's ledger lines in
 effective order (effective instant, then recording, then transaction and line): every outgoing
@@ -14,8 +15,7 @@ line takes its group's oldest layers first, and a transfer's incoming end receiv
 its outgoing end took, keeping each layer and its cost (MOV-7). A backdated posting therefore
 changes which layers later withdrawals and transfers took, as it changes the balances (LCR-2).
 Stock with no layer (posted before costs were kept) is *unrecorded*: unknown cost, in ledger
-order. Returnable assignments (PROP-5) and linked returns arrive with property (#613) and follow
-the same replay.
+order. Returnable assignments (PROP-5) arrive with property (#613) and follow the same replay.
 
 **Corrections (CST-3, LCR-1).** ``correct_cost`` changes a layer's cost. It needs financial manage
 at the layer's location and a reason, and is audited against the posting. The layer keeps the cost

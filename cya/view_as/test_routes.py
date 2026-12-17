@@ -757,6 +757,27 @@ class ReadableRouteViewAsTests(ScopeCase):
         # withdraw at an active location, which a grant at the root covers.
         withdrawal = record_draft_withdrawal(organization=self.org, user=crew)
 
+        # A posted return (#593) for the return page; a view_stock grant at the root covers it.
+        from cya.testing.returns import record_return
+
+        returned = record_return(
+            organization=self.org,
+            user=crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="VIEW-AS-RET-1",
+                name="Synthetic view-as returned item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as return shelf"
+            ),
+        )
+
         # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
         discrepancy = InventoryDiscrepancy.objects.create(
             organization=self.org,
@@ -766,6 +787,20 @@ class ReadableRouteViewAsTests(ScopeCase):
             ),
             summary="Synthetic view-as discrepancy",
             opened_at=timezone.now(),
+        )
+
+        # An open count session (#598) for the count page; a view_stock grant at the root covers
+        # its scope location.
+        from cya.testing.counts import record_session
+
+        count = record_session(
+            organization=self.org,
+            user=crew,
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as count room"
+            ),
+            # Its own category, so the open scope blocks no other fixture's catalog writes.
+            category="Synthetic view-as count category",
         )
 
         # Accountable property (#611): one asset at a storage location.
@@ -792,6 +827,8 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "count_id": str(count.pk),
+            "return_id": str(returned.pk),
             "catalog_item_id": str(catalog_item.pk),
             "supplier_id": str(supplier.pk),
             "recipient_id": str(recipient.pk),

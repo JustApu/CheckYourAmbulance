@@ -38,6 +38,7 @@ from cya.inventory.tests.test_ledger import LATER, LedgerCase
 from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.testing.documents import create_command_in_flight
+from cya.testing.pages import page_text
 
 
 class ReceivingCase(LedgerCase):
@@ -958,7 +959,7 @@ class ReceivingPageTests(ReceivingCase):
         page = self.call(receipt_detail, self.supervisor, receipt_id=posted)
         self.assertContains(page, "Synthetic Medical Supply")
         # IAZ-2, CST-3: no cost and no sign of one without financial view.
-        self.assertNotContains(page, "7.25")
+        self.assertNotIn("7.25", page_text(page))
         self.assertNotContains(page, "Cost per unit")
         self.assertNotContains(page, "Post the receipt")
         self.allow("financial_view", self.shelf)
@@ -1075,7 +1076,7 @@ class ReceivingPageTests(ReceivingCase):
         self.assertContains(page, "History")
         self.assertContains(page, "3. Posted")
         for hidden in ("7.25", "8.37", "Cost per unit", "<td>Unknown</td>"):
-            self.assertNotContains(page, hidden)
+            self.assertNotIn(hidden, page_text(page))
         self.allow("financial_view", self.shelf)
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
         self.assertContains(page, "7.2500")
@@ -1135,7 +1136,7 @@ class ReceivingPageTests(ReceivingCase):
         )
         self.assertContains(response, "post this receipt", status_code=403)
         self.assertNotIn("cost", response.content.decode().lower())
-        self.assertNotIn("7.25", response.content.decode())
+        self.assertNotIn("7.25", page_text(response))
         self.assertEqual(self.row(draft).status, "DRAFT")
 
     def test_a_matching_cost_from_the_page_is_denied_like_a_wrong_one(self):

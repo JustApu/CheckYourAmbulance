@@ -167,6 +167,12 @@ def create_location(*, name, parent_id=None, kind="ORDINARY", **context):
                 name=valid_name,
             ).exists():
                 raise CommandRefused("SIBLING_NAME_EXISTS")
+            # STO-2, CNT-1: no location joins an open count session's scope (#598).
+            if parent is not None:
+                from cya.inventory.counts import location_has_open_count
+
+                if location_has_open_count(org_id, parent.pk):
+                    raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row = StorageLocation.objects.create(
                 id=location_id,
                 organization_id=org_id,
@@ -273,6 +279,21 @@ def move_location(*, location_id, parent_id=None, **context):
                 .exists()
             ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
+            # STO-2, CNT-1: an open count session's scope is fixed, so no move may bring a
+            # location into or out of its subtree (#598). ``seen`` holds the new ancestors.
+            from cya.inventory.counts import move_changes_open_scope
+
+            old_ancestors, cursor_id, depth = set(), row.parent_id, 0
+            while cursor_id is not None and depth < 1000:
+                old_ancestors.add(cursor_id)
+                cursor_id = (
+                    StorageLocation.objects.filter(organization_id=org_id, pk=cursor_id)
+                    .values_list("parent_id", flat=True)
+                    .first()
+                )
+                depth += 1
+            if move_changes_open_scope(org_id, old_ancestors, seen):
+                raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row.parent = parent
             row.save(update_fields=["parent"])
             _write_event(receipt, current, row, "MOVE")
@@ -304,8 +325,8 @@ def retire_location(*, location_id, **context):
                 organization_id=org_id, parent_id=row.pk, state="ACTIVE"
             ).exists():
                 raise CommandRefused("LOCATION_HAS_ACTIVE_CHILDREN")
-            # STO-2: a location holding stock is not retired until it is empty (ledger, #584).
-            # Count-work models register their references as they land.
+            # STO-2: a location holding stock is not retired until it is empty (ledger, #584),
+            # nor while it holds property (#611) or open count work (#598).
             if StockBalance.objects.filter(
                 organization_id=org_id, location_id=row.pk, quantity__gt=0
             ).exists():
@@ -315,6 +336,12 @@ def retire_location(*, location_id, **context):
 
             if location_has_property(org_id, row.pk):
                 raise CommandRefused("LOCATION_HAS_PROPERTY")
+            # STO-2: nor while it lies within an open count session's scope, or that session's
+            # worklist lists stock there (#598).
+            from cya.inventory.counts import location_has_open_count
+
+            if location_has_open_count(org_id, row.pk):
+                raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row.state = "RETIRED"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RETIRE")
@@ -356,6 +383,11 @@ def restore_location(*, location_id, **context):
                 .exists()
             ):
                 raise CommandRefused("SIBLING_NAME_EXISTS")
+            # STO-2, CNT-1: nor restored into an open count session's scope (#598).
+            from cya.inventory.counts import location_has_open_count
+
+            if location_has_open_count(org_id, row.pk):
+                raise CommandRefused("LOCATION_HAS_OPEN_COUNT")
             row.state = "ACTIVE"
             row.save(update_fields=["state"])
             _write_event(receipt, current, row, "RESTORE")

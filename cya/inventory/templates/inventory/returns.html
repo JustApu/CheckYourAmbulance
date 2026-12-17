@@ -1,0 +1,28 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Stock brought back into a location, for example from an ambulance, an event or training. A return is posted when it is recorded; returned stock starts again as new stock of unknown cost.</p>
+{% if may_return %}<p><a class="button" href="{% url 'inventory-return-new' %}">Return stock</a></p>{% endif %}
+{% if rows %}
+<table>
+  <caption class="visually-hidden">Returns</caption>
+  <thead><tr><th scope="col">Posted</th><th scope="col">Came back from</th><th scope="col">Posted by</th><th scope="col">Withdrawal</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td><a href="{% url 'inventory-return' row.pk %}"><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time></a></td>
+    <td>{{ row.source_label }}</td>
+    <td>{{ row.posted_by.display_name }}</td>
+    <td>{% if row.withdrawal_id %}Linked{% else %}—{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if more %}<p role="status">Only the newest returns are listed.</p>{% endif %}
+{% else %}
+<p>No returns to show.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
