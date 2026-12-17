@@ -408,7 +408,8 @@ def my_property(request):
 def recipient_property(request, recipient_id):
     """What one recipient has (PROP-5): their open assignments, assets and quantities, whose
     asset's home or quantity's source location grants the viewer ``property`` (IAZ-2, IAZ-5); the
-    outstanding value only with financial view there (CST-3)."""
+    outstanding value only with financial view there (CST-3). Not found when the viewer may see
+    none of them (IAZ-5)."""
     template = "inventory/recipient_property.html"
     user = request.cya_user
     if user is None:
@@ -435,6 +436,11 @@ def recipient_property(request, recipient_id):
             rows.append(with_value(terms(row, assignments.latest_event(row)), access, cache))
             if len(rows) >= CHOICE_LIMIT:
                 break
+        # Directory access is a separate permission: a viewer who may see none of the
+        # recipient's assignments would only learn their name, so the page reads as not found
+        # (IAZ-5, issue #613 review).
+        if not rows:
+            raise Http404
     except ValueError:
         raise Http404 from None
     except (DatabaseError, AuthorizationUnavailable) as failure:

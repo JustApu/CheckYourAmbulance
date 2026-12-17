@@ -653,6 +653,20 @@ class RecipientPropertyPageTests(QuantityCase):
         with self.assertRaises(Http404):
             self.page(self.admin, recipient_id="not-an-id")
 
+    def test_a_viewer_who_may_see_none_of_the_recipients_assignments_gets_not_found(self):
+        """Property elsewhere does not reveal a recipient's name (IAZ-5, issue #613 review)."""
+        self.allow("property", self.shelf)
+        self.assertContains(self.page(self.supervisor), RADIO["name"])
+        quantity = PropertyAssignment.objects.get(asset__isnull=True)
+        self.give_back(str(quantity.pk))
+        # Only the asset, homed at the cabinet, is still open: the supervisor sees none of it.
+        with self.assertRaises(Http404):
+            self.page(self.supervisor)
+        # A recipient with nothing open reads the same, even to an Administrator.
+        self.give_back(str(PropertyAssignment.objects.get(asset__isnull=False).pk))
+        with self.assertRaises(Http404):
+            self.page(self.admin)
+
     def test_a_returned_quantity_is_no_longer_listed(self):
         quantity = PropertyAssignment.objects.get(asset__isnull=True)
         self.give_back(str(quantity.pk))
