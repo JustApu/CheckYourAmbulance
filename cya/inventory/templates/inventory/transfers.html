@@ -3,31 +3,9 @@
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if dispatched %}<p class="banner" role="status">The transfer was dispatched. Its stock is in transit until someone who manages stock at the destination receives it.</p>{% endif %}
-{% if received %}<p class="banner" role="status">The delivery was recorded. Nothing more is in transit for it.</p>{% endif %}
 {% if not unavailable %}
 <p>Stock moved from one location to another, keeping its lot, expiry and cost: either in one step, or sent in two stages, dispatched from the source and later received at the destination. A draft changes no stock and holds none until it is posted or dispatched.</p>
-{% if may_transfer %}<p><a class="button" href="{% url 'inventory-transfer-new' %}">New transfer</a></p>{% endif %}
-{% if deliveries %}
-<section class="panel" aria-labelledby="incoming-deliveries">
-  <h2 id="incoming-deliveries">Incoming deliveries</h2>
-  <p class="hint">Stock in transit to a location where you manage stock. Receive what arrived, in whole or in part, or close a delivery when the rest will not arrive.</p>
-  <table>
-    <caption class="visually-hidden">Incoming deliveries</caption>
-    <thead><tr><th scope="col">Delivery</th><th scope="col">Dispatched</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
-    <tbody>
-    {% for delivery in deliveries %}
-    <tr>
-      <td><a href="{% url 'inventory-transfer-receive' delivery.transfer_id %}">Transfer {{ delivery.reference }}</a></td>
-      <td><time datetime="{{ delivery.dispatched_at|utc_iso }}">{{ delivery.dispatched_at|station_time }}</time> by {{ delivery.dispatched_by }}</td>
-      <td>{{ delivery.source_name }}</td>
-      <td>{{ delivery.destination_name }}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% if more_deliveries %}<p role="status">Only the oldest deliveries in transit are listed.</p>{% endif %}
-</section>
-{% endif %}
+{% if may_transfer %}<p><a class="button" href="{% url 'inventory-transfer-new' %}">New transfer</a> <a href="{% url 'inventory-transfer-incoming' %}">Incoming deliveries</a></p>{% endif %}
 <nav aria-label="Filter transfers"><p>
   {% if shown == "drafts" %}<strong aria-current="page">Drafts</strong>{% else %}<a href="?show=drafts">Drafts</a>{% endif %} ·
   {% if shown == "in_transit" %}<strong aria-current="page">In transit</strong>{% else %}<a href="?show=in_transit">In transit</a>{% endif %} ·

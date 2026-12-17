@@ -36,6 +36,7 @@ from cya.inventory.tests.test_transfers import TransferCase
 from cya.inventory.transfer_views import (
     DESTINATION_NOT_MANAGED,
     transfer_detail,
+    transfer_incoming,
     transfer_list,
     transfer_new,
     transfer_receive,
@@ -703,6 +704,15 @@ class TwoStagePageCase(TwoStageCase):
         self.assertEqual(response.status_code, 200)
         return f'/inventory/transfers/{transfer_id}/"' in response.content.decode()
 
+    def incoming_listed(self, user, transfer_id):
+        """Whether the incoming deliveries page lists the delivery; it is refused to a user who
+        manages stock nowhere."""
+        response = self.call(transfer_incoming, user)
+        if response.status_code == 403:
+            return False
+        self.assertEqual(response.status_code, 200)
+        return self.receive_url(transfer_id) in response.content.decode()
+
     def delivery_visible(self, user, transfer_id):
         try:
             response = self.call(transfer_receive, user, transfer_id=transfer_id)
@@ -713,21 +723,26 @@ class TwoStagePageCase(TwoStageCase):
 
 
 class TwoStageVisibilityTests(TwoStagePageCase):
-    """IAZ-5 with the owner's option A (OQ-107), for the four classes of user."""
+    """IAZ-5 with the owner's option B (OQ-107), for the four classes of user."""
 
     def read_paths(self, transfer_id, show):
         """Which reads of the transfer each class gets, as (list, detail and its history,
-        service list, incoming delivery, incoming list)."""
+        service list, incoming delivery, incoming deliveries page). The service's incoming list
+        always agrees with the page."""
         found = {}
         for name, user in self.classes.items():
             rows, _more = transfers.visible_transfers(user, show.upper())
             deliveries, _more = transfers.incoming_transfers(user)
+            on_page = self.incoming_listed(user, transfer_id)
+            self.assertEqual(
+                transfer_id in {delivery["transfer_id"] for delivery in deliveries}, on_page, name
+            )
             found[name] = (
                 self.listed(user, transfer_id, show.lower()),
                 self.detail_visible(user, transfer_id),
                 transfer_id in {str(row.pk) for row in rows},
                 transfers.incoming(user, transfer_id) is not None,
-                transfer_id in {delivery["transfer_id"] for delivery in deliveries},
+                on_page,
             )
         return found
 
@@ -853,6 +868,33 @@ class TwoStageVisibilityTests(TwoStagePageCase):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, content)
 
+    def test_iaz5_the_transfer_list_never_shows_an_incoming_delivery(self):
+        """OQ-107's exception is the receive pages only: on the transfer list a destination-only
+        receiver finds nothing of the delivery, under any filter, and a viewer of both ends finds
+        the transfer itself, not the delivery."""
+        transfer_id = self.dispatched(4)
+        for name, user in self.classes.items():
+            for show in ("drafts", "in_transit", "posted", "received", "closed", "discarded"):
+                with self.subTest(user=name, show=show):
+                    response = self.call(transfer_list, user, data={"show": show})
+                    if response.status_code == 403:
+                        continue
+                    self.assertNotContains(response, self.receive_url(transfer_id))
+                    if name != "both ends":
+                        self.assertNotContains(response, transfers.reference(transfer_id))
+                        self.assertNotContains(response, SOURCE_NAME)
+        # The list only links to the incoming deliveries page, which names nothing itself.
+        listed = self.call(transfer_list, self.receiver)
+        self.assertContains(listed, reverse("inventory-transfer-incoming"))
+        self.assertContains(self.call(transfer_incoming, self.receiver), SOURCE_NAME)
+        # Someone who manages stock nowhere is refused the incoming deliveries page.
+        self.assertEqual(self.call(transfer_incoming, self.crew).status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="RECEIVE_INVENTORY_TRANSFERS", outcome="DENIED", actor_user=self.crew
+            ).exists()
+        )
+
     def test_iaz5_the_source_only_dispatcher_sees_no_audit_of_the_transfer_in_transit(self):
         transfer_id = self.dispatched(4)
         # The audit was written, attributed to the dispatcher...
@@ -874,6 +916,7 @@ class TwoStageVisibilityTests(TwoStagePageCase):
         listed = self.call(transfer_list, self.supervisor, data={"show": "drafts"})
         self.assertNotContains(listed, transfers.reference(transfer_id))
         self.assertNotContains(listed, DISPATCH_NOTE)
+        self.assertFalse(self.incoming_listed(self.supervisor, transfer_id))
         # A viewer of both ends reads the whole history, dispatch and receipts included.
         self.receive(transfer_id, [1])
         page = self.call(transfer_detail, self.both, transfer_id=transfer_id)
@@ -967,7 +1010,7 @@ class TwoStagePageTests(TwoStagePageCase):
     def test_the_receiver_receives_in_parts_and_closes_from_the_receive_page(self):
         transfer_id = self.dispatched(4)
         (pick,) = self.picks_of(transfer_id)
-        listed = self.call(transfer_list, self.receiver)
+        listed = self.call(transfer_incoming, self.receiver)
         self.assertContains(listed, self.receive_url(transfer_id))
         # The delivery names its origin (OQ-107, option B), but not the dispatch note.
         self.assertContains(listed, SOURCE_NAME)
@@ -1006,9 +1049,7 @@ class TwoStagePageTests(TwoStagePageCase):
         self.assertEqual(post({"action": "close", "reason": ""}, 3).status_code, 400)
         closed = post({"action": "close", "reason": "Synthetic rest lost"}, 3)
         self.assertEqual(closed.status_code, 302)
-        self.assertEqual(
-            closed["Location"], reverse("inventory-transfers") + "?show=drafts&received=1"
-        )
+        self.assertEqual(closed["Location"], reverse("inventory-transfer-incoming") + "?received=1")
         row = InventoryTransfer.objects.get(pk=transfer_id)
         self.assertEqual((row.status, row.close_reason), ("CLOSED", "Synthetic rest lost"))
         self.assertFalse(self.delivery_visible(self.receiver, transfer_id))

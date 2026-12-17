@@ -121,6 +121,12 @@ urlpatterns = [
         inventory_transfer_views.transfer_new,
         name="inventory-transfer-new",
     ),
+    # Before the transfer route, which would otherwise take ``incoming`` as a transfer id.
+    path(
+        "transfers/incoming/",
+        inventory_transfer_views.transfer_incoming,
+        name="inventory-transfer-incoming",
+    ),
     path(
         "transfers/<str:transfer_id>/",
         inventory_transfer_views.transfer_detail,
