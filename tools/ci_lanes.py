@@ -39,7 +39,7 @@ import sys
 FULL_LABELS = ("cya",)
 # Full runs split the suite across this many jobs per MariaDB version, by a stable hash of the
 # test class (cya/testing/sharding.py; issue #158 item 4, option 3). Focused runs use one job.
-DJANGO_SHARDS = 3
+DJANGO_SHARDS = 4  # 3 until 2026-12-17, when a full shard reached the 30-minute job cap
 
 # Issue #158 item 4, option 2. Test classes that reverse or reapply migrations carry this tag
 # (tools/migration_test_tags.py checks that none is missing it).
