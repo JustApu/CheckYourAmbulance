@@ -19,6 +19,7 @@ from cya.inventory.models import (
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_lots import LotCase
+from cya.testing.transfers import dispatch_two_stage_transfer
 
 
 class AllocationCase(LotCase):
@@ -196,9 +197,9 @@ class SuggestionTests(AllocationCase):
             self.assertEqual(self.suggest(1).lines, ())
 
     def test_in_transit_locations_are_not_selectable(self):
-        transit = StorageLocation.objects.create(
-            organization=self.org, name="Synthetic transit", kind="IN_TRANSIT"
-        )
+        transit = dispatch_two_stage_transfer(
+            organization=self.org, context=self.context
+        ).transit_location
         with self.assertRaises(CommandRefused) as raised:
             self.suggest(1, location_id=str(transit.pk))
         self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_POSTABLE")
@@ -553,9 +554,9 @@ class MovementTests(AllocationCase):
                     operation="DISPOSITION",
                 )
             self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_POSTABLE")
-        transit = StorageLocation.objects.create(
-            organization=self.org, name="Synthetic transit", kind="IN_TRANSIT"
-        )
+        transit = dispatch_two_stage_transfer(
+            organization=self.org, context=self.context
+        ).transit_location
         with self.assertRaises(CommandRefused) as raised:
             self.validate(
                 [{"balance_id": str(usable.pk), "quantity": 1}],

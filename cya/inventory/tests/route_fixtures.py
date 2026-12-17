@@ -313,6 +313,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
+    "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
 }
 
 
@@ -504,7 +505,16 @@ def seed_view_as_records(*, organization, crew, admin_context):
         organization=organization, user=crew, asset=asset, recipient=recipient
     )
 
+    # A dispatched two-stage transfer (#592) for the receive page, which shows a delivery only
+    # while it is in transit and only to those with manage stock at its destination; the
+    # Administrator's grant at the root covers it. The database admits an in-transit location
+    # only from a dispatch command, so the stock, draft and dispatch go through their commands.
+    from cya.testing.transfers import dispatch_two_stage_transfer
+
+    incoming = dispatch_two_stage_transfer(organization=organization, context=admin_context)
+
     return {
+        "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
         "receipt_id": str(receipt.pk),
         "withdrawal_id": str(withdrawal.pk),

@@ -1,13 +1,24 @@
-"""Immediate transfers between locations (SPEC 10.8 MOV-2, MOV-3, MOV-7, 10.7 LED-4, LED-5;
-issue #591).
+"""Transfers between locations (SPEC 10.8 MOV-2, MOV-3, MOV-7, MOV-8, 10.7 LED-4, LED-5;
+issues #591 and #592).
 
 A transfer names a **source** and a **destination** storage location on its header, and its
 **lines** each name the item or variant moved, the quantity (in the base unit or an active
 packaging unit) and the stock groups at the source the user confirmed (MOV-2). It is **drafted**,
 then **posted** as one TRANSFER ledger transaction, or discarded (MOV-3). Every change is an
-audited command with an operation id (AUD-1, REC-4). Two-stage transfers through an in-transit
-location are issue #592 and not handled here: an in-transit location is never a source or a
-destination of an immediate transfer (``LOCATION_NOT_POSTABLE``).
+audited command with an operation id (AUD-1, REC-4). An in-transit location is never a source
+or a destination (``LOCATION_NOT_POSTABLE``).
+
+**Two stages (MOV-8, issue #592).** A draft's ``mode`` is IMMEDIATE (posted as above) or
+TWO_STAGE. A two-stage draft is **dispatched**: one TRANSFER transaction moves every confirmed
+group into the transfer's own new in-transit location, which no other record shares and which is
+named after the transfer. **Receipts** then move what arrived on to the destination, any part of
+each group still in transit, and the transfer is RECEIVED when nothing is left. Or it is
+**closed** with a reason: one TRANSIT_SHORTFALL transaction writes off what never arrived, one
+shortfall row and one TRANSFER_SHORT discrepancy at the destination per group, and the transfer
+is CLOSED. Either way the in-transit location is retired, empty, in the same command. Stock in
+transit counts in agency totals but is usable at neither end (LOT-4); its lot, expiry and cost
+layers follow it through both legs. Stock later found is returned with a link to its shortfall
+(MOV-9, ``returns``). A dispatched transfer is never edited or discarded, and there is no recall.
 
 **Drafts hold nothing (LED-5).** A draft changes no balance and reserves no stock. Saving a draft
 checks each line's confirmed groups against current stock (``allocation.validate``): only groups of
@@ -26,8 +37,15 @@ quarantine location only when it is not expired, and only for a user who may *ad
 
 **Permissions (IAZ-1, IAZ-5).** Drafting, editing, discarding and posting need *manage stock* at
 both the source and the destination, *view stock* at the source to see its groups, and *adjust*
-at a quarantine source; an edit needs them at the locations before and after the change. Others
-find a draft absent; a posted or discarded transfer is seen only with *view stock* at both ends.
+at a quarantine source; an edit needs them at the locations before and after the change. A
+two-stage draft and its dispatch need them at the source only: the destination must be an
+active location of the agency, but the dispatcher needs no right there (MOV-8). Receiving and
+closing need *manage stock* at the destination. Others find a draft absent; any other transfer
+is seen only with *view stock* at both ends. The one exception (OQ-108) is the **incoming
+delivery**: a user who may receive at the destination sees, while the transfer is in transit,
+its reference, when it was dispatched and by whom, the source and the destination, and each
+group still in transit (item or variant, lot, expiry and remaining quantity), and nothing else
+(``incoming``).
 """
 
 from cya.accounts.fields import new_id
@@ -35,18 +53,25 @@ from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import allocation, ledger, units
+from cya.inventory import allocation, discrepancies, ledger, units
 from cya.inventory.models import (
     MAX_TRANSFER_NOTES,
+    TRANSFER_MODES,
     InventoryTransfer,
     InventoryTransferEvent,
     InventoryTransferLine,
     InventoryTransferPick,
+    InventoryTransferReceipt,
+    InventoryTransferReceiptLine,
+    InventoryTransferShortfall,
+    LedgerTransaction,
     StorageLocation,
 )
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 
-HEADER_FIELDS = frozenset({"source_location_id", "destination_location_id", "notes"})
+HEADER_FIELDS = frozenset({"source_location_id", "destination_location_id", "notes", "mode"})
+RECEIPT_LINE_FIELDS = frozenset({"pick_id", "quantity"})
+MAX_CLOSE_REASON = 2000
 LINE_FIELDS = frozenset({"item_id", "variant_id", "unit_conversion_id", "quantity", "picks"})
 MAX_LINES = 50
 
@@ -54,27 +79,37 @@ MAX_LINES = 50
 # Access ---------------------------------------------------------------------------------------
 
 
-def may_draft(access, source, destination, *, quarantine_source=False):
-    """Manage stock at both ends, view stock at the source and adjust at a quarantine source
-    (MOV-7, LOT-3, IAZ-1)."""
+def may_draft(access, source, destination, *, quarantine_source=False, mode="IMMEDIATE"):
+    """Manage stock and view stock at the source, adjust at a quarantine source, and manage
+    stock at the destination unless the draft is two-stage (MOV-7, MOV-8, LOT-3, IAZ-1)."""
     return (
         access.may("manage_stock", source)
         and access.may("view_stock", source)
-        and access.may("manage_stock", destination)
+        and (mode == "TWO_STAGE" or access.may("manage_stock", destination))
         and (not quarantine_source or access.may("adjust", source))
     )
 
 
 def may_view(access, row, *, quarantine_source=None):
-    """A draft is seen by those who may edit it; a posted or discarded transfer by those who may
-    view stock at both ends (IAZ-5: a transfer needs the permission at both endpoints). Others,
-    including those who may view stock at only one end, find it absent."""
+    """A draft is seen by those who may edit it; any other transfer by those who may view stock
+    at both ends (IAZ-5: a transfer needs the permission at both endpoints). Others, including
+    those who may view stock at only one end, find it absent. A receiver at the destination sees
+    only the incoming delivery (``may_receive``, ``incoming``)."""
     source, destination = str(row.source_location_id), str(row.destination_location_id)
     if row.status == "DRAFT":
         if quarantine_source is None:
             quarantine_source = row.source_location.kind == "QUARANTINE"
-        return may_draft(access, source, destination, quarantine_source=quarantine_source)
+        return may_draft(
+            access, source, destination, quarantine_source=quarantine_source, mode=row.mode
+        )
     return access.may("view_stock", source) and access.may("view_stock", destination)
+
+
+def may_receive(access, row):
+    """Receive or close a transfer in transit: manage stock at its destination (MOV-8)."""
+    return row.status == "IN_TRANSIT" and access.may(
+        "manage_stock", str(row.destination_location_id)
+    )
 
 
 # Values ---------------------------------------------------------------------------------------
@@ -98,9 +133,13 @@ def _header(values):
         raise CommandRefused("DESTINATION_REQUIRED")
     if source == destination:
         raise CommandRefused("TRANSFER_SAME_LOCATION")
+    mode = values.get("mode", "IMMEDIATE")
+    if mode not in TRANSFER_MODES:
+        raise CommandRefused("INVALID_TRANSFER_MODE")
     return {
         "source_location_id": source,
         "destination_location_id": destination,
+        "mode": mode,
         "notes": ledger._text(
             values.get("notes"), limit=MAX_TRANSFER_NOTES, reason="INVALID_NOTES", multiline=True
         ),
@@ -153,16 +192,20 @@ def _lines(values):
 
 
 def _require_drafting(actor, access, pairs):
-    """Permission at every (source, destination) pair named before and after (MOV-7)."""
-    named = sorted({location_id for pair in pairs for location_id in pair})
+    """Permission for every (source, destination, mode) named before and after (MOV-7)."""
+    named = sorted({location_id for pair in pairs for location_id in pair[:2]})
     for location_id in named:
         if not access.known(location_id):
             raise CommandRefused("LOCATION_NOT_FOUND")
     kinds = dict(StorageLocation.objects.filter(pk__in=named).values_list("pk", "kind"))
     kinds = {str(pk): kind for pk, kind in kinds.items()}
-    for source, destination in pairs:
+    for source, destination, mode in pairs:
         if not may_draft(
-            access, source, destination, quarantine_source=kinds.get(source) == "QUARANTINE"
+            access,
+            source,
+            destination,
+            quarantine_source=kinds.get(source) == "QUARANTINE",
+            mode=mode,
         ):
             raise CommandDenied(actor)
 
@@ -203,9 +246,11 @@ def _base_quantity(org_id, source, line):
 
 
 def _validate(user, header, line, quantity, picks):
+    # A two-stage transfer's destination is checked but needs no permission (MOV-8).
+    operation = "TRANSFER_DISPATCH" if header["mode"] == "TWO_STAGE" else "TRANSFER"
     return allocation.validate(
         user,
-        operation="TRANSFER",
+        operation=operation,
         item_id=line["item_id"],
         variant_id=line["variant_id"],
         location_id=header["source_location_id"],
@@ -265,7 +310,7 @@ def _remove_lines(row):
     InventoryTransferLine.objects.filter(transfer=row).delete()
 
 
-def _locked(org_id, transfer_id, expected):
+def _lock(org_id, transfer_id):
     Organization.objects.select_for_update().get(pk=org_id)
     row = (
         InventoryTransfer.objects.select_for_update()
@@ -274,6 +319,11 @@ def _locked(org_id, transfer_id, expected):
     )
     if row is None:
         raise CommandRefused("TRANSFER_NOT_FOUND")
+    return row
+
+
+def _locked(org_id, transfer_id, expected):
+    row = _lock(org_id, transfer_id)
     if row.status != "DRAFT":
         raise CommandRefused("TRANSFER_NOT_DRAFT")
     if row.revision != expected:
@@ -282,16 +332,34 @@ def _locked(org_id, transfer_id, expected):
 
 
 def _pair(row):
-    return (str(row.source_location_id), str(row.destination_location_id))
+    return (str(row.source_location_id), str(row.destination_location_id), row.mode)
 
 
 def _lines_of(row):
     return list(
         InventoryTransferLine.objects.filter(transfer=row)
         .select_related("item", "variant")
-        .prefetch_related("picks__balance")
+        .prefetch_related("picks__balance", "picks__received", "picks__shortfall")
         .order_by("line_number")
     )
+
+
+def received_quantity(pick):
+    """What of a pick its transfer's receipts took in (MOV-8)."""
+    return sum(line.quantity for line in pick.received.all())
+
+
+def short_quantity(pick):
+    """What of a pick its transfer's close wrote off as never arriving (MOV-8)."""
+    try:
+        return pick.shortfall.quantity
+    except InventoryTransferShortfall.DoesNotExist:
+        return 0
+
+
+def remaining_quantity(pick):
+    """What of a dispatched pick is still in transit."""
+    return pick.quantity - received_quantity(pick) - short_quantity(pick)
 
 
 def _ordered_picks(line):
@@ -305,9 +373,11 @@ def snapshot(row, lines):
     """The header, lines and picks of a transfer.
 
     The shape is fixed, and the database binds an event's snapshot to the live rows
-    (``cya_inv_transfer_evt_bi``): eight header keys, ``lines`` ordered by line number with nine
-    keys each, and each line's ``picks`` ordered by pick number with three keys. Ids are strings,
-    ``posted_at`` an UTC instant with microseconds; absent values are null.
+    (``cya_inv_transfer_evt_bi``): fourteen header keys, ``lines`` ordered by line number with
+    nine keys each, and each line's ``picks`` ordered by pick number with five keys (``received``
+    and ``short`` are what of the pick arrived and what was written off). Ids are strings,
+    instants UTC with microseconds; absent values are null. Events written before issue #592
+    have eight header keys and three per pick.
     """
 
     def text(value):
@@ -328,6 +398,8 @@ def snapshot(row, lines):
                     "pick_number": pick.pick_number,
                     "balance_id": str(pick.balance_id),
                     "quantity": pick.quantity,
+                    "received": received_quantity(pick),
+                    "short": short_quantity(pick),
                 }
                 for pick in _ordered_picks(line)
             ],
@@ -341,6 +413,12 @@ def snapshot(row, lines):
         "notes": row.notes,
         "posted_transaction_id": text(row.posted_transaction_id),
         "posted_at": instant(row.posted_at),
+        "mode": row.mode,
+        "transit_location_id": text(row.transit_location_id),
+        "dispatch_transaction_id": text(row.dispatch_transaction_id),
+        "dispatched_at": instant(row.dispatched_at),
+        "closed_at": instant(row.closed_at),
+        "close_reason": row.close_reason,
         "lines": [line_values(line) for line in lines],
     }
 
@@ -376,6 +454,42 @@ def _plan(transfer_id, apply, audit, prior=None, body=None):
     )
 
 
+def _header_of(row):
+    return {
+        "source_location_id": str(row.source_location_id),
+        "destination_location_id": str(row.destination_location_id),
+        "mode": row.mode,
+    }
+
+
+def _revalidate(user, header, existing):
+    """MOV-3: every line is revalidated against stock now. Under the agency lock no other
+    posting moves these groups, and the ledger checks them again as it writes."""
+    for line in existing:
+        values = {
+            "item_id": str(line.item_id),
+            "variant_id": str(line.variant_id) if line.variant_id else None,
+        }
+        picks = [
+            {"balance_id": str(pick.balance_id), "quantity": pick.quantity}
+            for pick in _ordered_picks(line)
+        ]
+        if not picks:
+            raise CommandRefused("SELECTION_REQUIRED")
+        if _validate(user, header, values, line.base_quantity, picks).shortfall:
+            raise CommandRefused("SELECTION_SHORT")
+
+
+def _group(pick):
+    """A pick's stock group as a ledger request line names it."""
+    return {
+        "item_id": str(pick.balance.item_id),
+        "variant_id": str(pick.balance.variant_id) if pick.balance.variant_id else None,
+        "lot": pick.balance.lot,
+        "expiry": pick.balance.expiry.isoformat() if pick.balance.expiry else None,
+    }
+
+
 # Commands -------------------------------------------------------------------------------------
 
 
@@ -387,7 +501,7 @@ def create_transfer(*, header, lines=(), **context):
     def build(actor):
         values = _header(header)
         cleaned = _lines(lines)
-        pair = (values["source_location_id"], values["destination_location_id"])
+        pair = (values["source_location_id"], values["destination_location_id"], values["mode"])
         _require_drafting(actor, Access(actor.user), [pair])
         _check_locations(org_id, values)
         _select(actor.user, org_id, values, cleaned)
@@ -420,7 +534,7 @@ def update_transfer(*, transfer_id, revision, header, lines, **context):
         values = _header(header)
         cleaned = _lines(lines)
         row, existing = _locked(org_id, transfer_id, expected)
-        pair = (values["source_location_id"], values["destination_location_id"])
+        pair = (values["source_location_id"], values["destination_location_id"], values["mode"])
         _require_drafting(actor, Access(actor.user), [_pair(row), pair])
         _check_locations(org_id, values)
         _select(actor.user, org_id, values, cleaned)
@@ -487,26 +601,11 @@ def post_transfer(*, transfer_id, revision, **context):
         if not existing:
             raise CommandRefused("TRANSFER_HAS_NO_LINES")
         _require_drafting(actor, Access(actor.user), [_pair(row)])
-        header = {
-            "source_location_id": str(row.source_location_id),
-            "destination_location_id": str(row.destination_location_id),
-        }
+        if row.mode != "IMMEDIATE":
+            raise CommandRefused("TRANSFER_IS_TWO_STAGE")
+        header = _header_of(row)
         _check_locations(org_id, header)
-        # MOV-3: every line is revalidated against stock now. Under the agency lock no other
-        # posting moves these groups, and the ledger checks them again as it writes.
-        for line in existing:
-            values = {
-                "item_id": str(line.item_id),
-                "variant_id": str(line.variant_id) if line.variant_id else None,
-            }
-            picks = [
-                {"balance_id": str(pick.balance_id), "quantity": pick.quantity}
-                for pick in _ordered_picks(line)
-            ]
-            if not picks:
-                raise CommandRefused("SELECTION_REQUIRED")
-            if _validate(actor.user, header, values, line.base_quantity, picks).shortfall:
-                raise CommandRefused("SELECTION_SHORT")
+        _revalidate(actor.user, header, existing)
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
         post = ledger.prepare_posting(
             actor,
@@ -548,6 +647,344 @@ def post_transfer(*, transfer_id, revision, **context):
     )
 
 
+def transit_name(transfer_id):
+    """The name of a transfer's in-transit location (MOV-8): after the transfer it belongs to."""
+    return f"In transit: transfer {reference(transfer_id)}"
+
+
+def dispatch_transfer(*, transfer_id, revision, **context):
+    """Dispatch a two-stage draft, revalidated now (MOV-8, MOV-3, LED-4).
+
+    One TRANSFER transaction moves every confirmed group from the source into the transfer's own
+    new in-transit location. It needs the drafting rights at the source only; the destination
+    must still be an active location of the agency.
+    """
+    transfer_id = canonical_id(transfer_id)
+    org_id = context["organization_id"]
+    transaction_id = new_id()
+    transit_id = new_id()
+
+    def build(actor):
+        expected = _revision(revision)
+        row, existing = _locked(org_id, transfer_id, expected)
+        if not existing:
+            raise CommandRefused("TRANSFER_HAS_NO_LINES")
+        _require_drafting(actor, Access(actor.user), [_pair(row)])
+        if row.mode != "TWO_STAGE":
+            raise CommandRefused("TRANSFER_NOT_TWO_STAGE")
+        header = _header_of(row)
+        _check_locations(org_id, header)
+        _revalidate(actor.user, header, existing)
+        picks = [pick for line in existing for pick in _ordered_picks(line)]
+        post = ledger.prepare_posting(
+            actor,
+            org_id,
+            transaction_id,
+            transaction_type="TRANSFER",
+            lines=[
+                {
+                    **_group(pick),
+                    "location_id": header["source_location_id"],
+                    "destination_location_id": transit_id,
+                    "quantity": pick.quantity,
+                }
+                for pick in picks
+            ],
+            transit={
+                "location_id": transit_id,
+                "destination_id": header["destination_location_id"],
+                "authority_id": None,
+            },
+        )
+        prior = snapshot(row, existing)
+        audit = {}
+
+        def apply(receipt, current):
+            # Named after the transfer; a top-level name is not unique on its own (STO-1), so
+            # the full id is used in the rare case the short one is taken.
+            name = transit_name(transfer_id)
+            if StorageLocation.objects.filter(
+                organization_id=org_id, parent__isnull=True, name=name
+            ).exists():
+                name = f"In transit: transfer {transfer_id}"
+            StorageLocation.objects.create(
+                id=transit_id,
+                organization_id=org_id,
+                parent=None,
+                name=name,
+                kind="IN_TRANSIT",
+                transfer_id=transfer_id,
+            )
+            post(receipt, current)
+            row.status = "IN_TRANSIT"
+            row.transit_location_id = transit_id
+            row.dispatch_transaction_id = transaction_id
+            row.dispatched_at = receipt.recorded_at
+            row.revision += 1
+            row.save(
+                update_fields=[
+                    "status",
+                    "transit_location",
+                    "dispatch_transaction",
+                    "dispatched_at",
+                    "revision",
+                ]
+            )
+            _write_event(receipt, current, row, "DISPATCHED", audit)
+
+        return _plan(
+            transfer_id,
+            apply,
+            audit,
+            prior,
+            {"transaction_id": transaction_id, "transit_location_id": transit_id},
+        )
+
+    return _run(
+        context,
+        "INVENTORY_TRANSFER_DISPATCH",
+        {"transfer_id": transfer_id, "revision": revision},
+        build,
+    )
+
+
+def _locked_in_transit(actor, org_id, transfer_id, expected):
+    """The transfer in transit, locked, for a receiver at its destination (MOV-8, IAZ-5).
+
+    Anyone who may neither receive it nor view it finds it absent; a user who may view it but
+    not receive it is denied.
+    """
+    row = _lock(org_id, transfer_id)
+    access = Access(actor.user)
+    if not access.may("manage_stock", str(row.destination_location_id)):
+        if row.status != "DRAFT" and may_view(access, row):
+            raise CommandDenied(actor)
+        raise CommandRefused("TRANSFER_NOT_FOUND")
+    if row.status != "IN_TRANSIT":
+        raise CommandRefused("TRANSFER_NOT_IN_TRANSIT")
+    if row.revision != expected:
+        raise CommandRefused("STALE_REVISION")
+    return row, _lines_of(row)
+
+
+def _receipt_lines(values, picks):
+    """The received quantity per pick: 0 up to what is still in transit, not all zero."""
+    if not isinstance(values, list | tuple) or len(values) > ledger.MAX_LINES:
+        raise CommandRefused("INVALID_RECEIPT")
+    by_id = {str(pick.pk): pick for pick in picks}
+    received = {}
+    for value in values:
+        if not isinstance(value, dict) or set(value) != RECEIPT_LINE_FIELDS:
+            raise CommandRefused("INVALID_RECEIPT")
+        pick_id = ledger._id(value["pick_id"], "STOCK_GROUP_NOT_FOUND")
+        quantity = value["quantity"]
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+            raise CommandRefused("INVALID_QUANTITY")
+        pick = by_id.get(pick_id)
+        if pick is None:
+            raise CommandRefused("STOCK_GROUP_NOT_FOUND")
+        if pick_id in received:
+            raise CommandRefused("DUPLICATE_STOCK_GROUP")
+        if quantity > remaining_quantity(pick):
+            raise CommandRefused("RECEIPT_EXCEEDS_TRANSIT")
+        received[pick_id] = quantity
+    chosen = [(pick, received[str(pick.pk)]) for pick in picks if received.get(str(pick.pk))]
+    if not chosen:
+        raise CommandRefused("NOTHING_RECEIVED")
+    return chosen
+
+
+def receive_transfer(*, transfer_id, revision, lines, notes="", **context):
+    """Receive what arrived of a transfer in transit, at its destination (MOV-8).
+
+    ``lines`` give each group's received quantity (``pick_id``, ``quantity``): from 0 up to what
+    of it is still in transit, at least one above 0. One TRANSFER transaction moves them from the
+    in-transit location to the destination. When nothing is left in transit the transfer is
+    RECEIVED and its in-transit location retired, in the same command.
+    """
+    transfer_id = canonical_id(transfer_id)
+    org_id = context["organization_id"]
+    transaction_id = new_id()
+    receipt_id = new_id()
+
+    def build(actor):
+        expected = _revision(revision)
+        text = ledger._text(notes, limit=MAX_TRANSFER_NOTES, reason="INVALID_NOTES", multiline=True)
+        row, existing = _locked_in_transit(actor, org_id, transfer_id, expected)
+        picks = [pick for line in existing for pick in _ordered_picks(line)]
+        chosen = _receipt_lines(lines, picks)
+        transit_id = str(row.transit_location_id)
+        destination = str(row.destination_location_id)
+        post = ledger.prepare_posting(
+            actor,
+            org_id,
+            transaction_id,
+            transaction_type="TRANSFER",
+            lines=[
+                {
+                    **_group(pick),
+                    "location_id": transit_id,
+                    "destination_location_id": destination,
+                    "quantity": quantity,
+                }
+                for pick, quantity in chosen
+            ],
+            transit={
+                "location_id": transit_id,
+                "destination_id": destination,
+                "authority_id": destination,
+            },
+        )
+        taken = {str(pick.pk): quantity for pick, quantity in chosen}
+        finished = all(remaining_quantity(pick) == taken.get(str(pick.pk), 0) for pick in picks)
+        prior = snapshot(row, existing)
+        audit = {}
+
+        def apply(receipt, current):
+            post(receipt, current)
+            number = InventoryTransferReceipt.objects.filter(transfer=row).count() + 1
+            record = InventoryTransferReceipt.objects.create(
+                id=receipt_id,
+                organization_id=org_id,
+                transfer=row,
+                receipt_number=number,
+                ledger_transaction_id=transaction_id,
+                notes=text,
+            )
+            InventoryTransferReceiptLine.objects.bulk_create(
+                InventoryTransferReceiptLine(
+                    organization_id=org_id, receipt=record, pick=pick, quantity=quantity
+                )
+                for pick, quantity in chosen
+            )
+            fields = ["revision"]
+            if finished:
+                _retire_transit(row)
+                row.status = "RECEIVED"
+                row.closed_at = receipt.recorded_at
+                fields += ["status", "closed_at"]
+            row.revision += 1
+            row.save(update_fields=fields)
+            _write_event(receipt, current, row, "RECEIVED", audit)
+
+        return _plan(
+            transfer_id,
+            apply,
+            audit,
+            prior,
+            {"transaction_id": transaction_id, "receipt_id": receipt_id},
+        )
+
+    return _run(
+        context,
+        "INVENTORY_TRANSFER_RECEIVE",
+        {"transfer_id": transfer_id, "revision": revision, "lines": lines, "notes": notes},
+        build,
+    )
+
+
+def _retire_transit(row):
+    """Retire the transfer's in-transit location, now empty, in the command that emptied it."""
+    StorageLocation.objects.filter(pk=row.transit_location_id, state="ACTIVE").update(
+        state="RETIRED"
+    )
+
+
+def close_transfer(*, transfer_id, revision, reason, **context):
+    """Close a transfer in transit short, with a reason (MOV-8, DSC-1).
+
+    One TRANSIT_SHORTFALL transaction writes off what of each group never arrived; each such
+    group gets a shortfall row and a TRANSFER_SHORT discrepancy at the destination. The in-transit
+    location is retired and the transfer CLOSED, in the same command.
+    """
+    transfer_id = canonical_id(transfer_id)
+    org_id = context["organization_id"]
+    transaction_id = new_id()
+
+    def build(actor):
+        expected = _revision(revision)
+        why = ledger._text(
+            reason, limit=MAX_CLOSE_REASON, reason="INVALID_CLOSE_REASON", multiline=True
+        )
+        if not why.strip():
+            raise CommandRefused("CLOSE_REASON_REQUIRED")
+        row, existing = _locked_in_transit(actor, org_id, transfer_id, expected)
+        short = [
+            (pick, remaining_quantity(pick))
+            for line in existing
+            for pick in _ordered_picks(line)
+            if remaining_quantity(pick) > 0
+        ]
+        if not short:
+            raise CommandRefused("NOTHING_IN_TRANSIT")
+        transit_id = str(row.transit_location_id)
+        destination = str(row.destination_location_id)
+        post = ledger.prepare_posting(
+            actor,
+            org_id,
+            transaction_id,
+            transaction_type="TRANSIT_SHORTFALL",
+            lines=[
+                {**_group(pick), "location_id": transit_id, "quantity": quantity}
+                for pick, quantity in short
+            ],
+            reason=why,
+            transit={
+                "location_id": transit_id,
+                "destination_id": destination,
+                "authority_id": destination,
+            },
+        )
+        prior = snapshot(row, existing)
+        audit = {}
+
+        def apply(receipt, current):
+            created = post(receipt, current)
+            transaction = LedgerTransaction.objects.get(pk=transaction_id)
+            location = StorageLocation.objects.get(pk=destination)
+            for (pick, quantity), line in zip(short, created, strict=True):
+                found = discrepancies.open_discrepancy(
+                    receipt,
+                    current,
+                    kind="TRANSFER_SHORT",
+                    location=location,
+                    summary=(
+                        f"{quantity} never arrived from a transfer in transit, written off when "
+                        "it was closed"
+                    ),
+                    item=pick.balance.item,
+                    variant=pick.balance.variant,
+                    lot=pick.balance.lot,
+                    expiry=pick.balance.expiry,
+                    quantity=quantity,
+                    source_transaction=transaction,
+                )
+                InventoryTransferShortfall.objects.create(
+                    organization_id=org_id,
+                    transfer=row,
+                    pick=pick,
+                    quantity=quantity,
+                    ledger_line=line,
+                    discrepancy=found,
+                )
+            _retire_transit(row)
+            row.status = "CLOSED"
+            row.closed_at = receipt.recorded_at
+            row.close_reason = why
+            row.revision += 1
+            row.save(update_fields=["status", "closed_at", "close_reason", "revision"])
+            _write_event(receipt, current, row, "CLOSED", audit)
+
+        return _plan(transfer_id, apply, audit, prior, {"transaction_id": transaction_id})
+
+    return _run(
+        context,
+        "INVENTORY_TRANSFER_CLOSE",
+        {"transfer_id": transfer_id, "revision": revision, "reason": reason},
+        build,
+    )
+
+
 # Reading --------------------------------------------------------------------------------------
 
 LIST_SCAN = 2000
@@ -568,13 +1005,109 @@ def visible_transfers(user, status, *, limit=200):
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 
 
+def reference(transfer_id):
+    """A transfer's short reference, as its pages and its in-transit location name it."""
+    return str(transfer_id)[:8]
+
+
+def incoming_transfers(user, *, limit=200):
+    """Transfers in transit that ``user`` may receive, oldest dispatch first (MOV-8, OQ-108).
+
+    Returns (deliveries, more), for the incoming deliveries on the transfer list. The owner's
+    decision allows that list exactly four fields of each delivery (LISTED_FIELDS): its reference,
+    when it was dispatched, the source and the destination, with the id its receive link needs.
+    Never the transfer itself or the dispatcher, which only the receive page shows.
+    """
+    access = Access(user)
+    rows = list(
+        InventoryTransfer.objects.filter(organization_id=user.organization_id, status="IN_TRANSIT")
+        .select_related(*DELIVERY_RELATED)
+        .order_by("dispatched_at", "id")[:LIST_SCAN]
+    )
+    shown = [
+        {field: delivery[field] for field in ("transfer_id", *LISTED_FIELDS)}
+        for delivery in (_delivery(row) for row in rows if may_receive(access, row))
+    ]
+    return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
+
+
+# What the transfer list shows of an incoming delivery (OQ-108, owner 2026-12-17).
+LISTED_FIELDS = ("reference", "dispatched_at", "source_name", "destination_name")
+
+DELIVERY_RELATED = (
+    "source_location",
+    "destination_location",
+    "dispatch_transaction__actor_user",
+)
+
+
+def _delivery(row):
+    return {
+        "transfer_id": str(row.pk),
+        "reference": reference(row.pk),
+        "dispatched_at": row.dispatched_at,
+        "dispatched_by": row.dispatch_transaction.actor_user.display_name,
+        "source_location_id": str(row.source_location_id),
+        "source_name": row.source_location.name,
+        "destination_location_id": str(row.destination_location_id),
+        "destination_name": row.destination_location.name,
+        "revision": row.revision,
+    }
+
+
+def incoming(user, transfer_id):
+    """The incoming delivery of a transfer in transit, for a user who may receive it (OQ-108).
+
+    Exactly (option B): its reference, when it was dispatched and by whom, the source and the
+    destination, and for each stock group still in transit its item or variant, lot, expiry and
+    remaining quantity (and the pick id and revision a receipt names). Not notes, history, other
+    receipts or costs. Returns None when the user may not receive it or it is not in transit:
+    absent.
+    """
+    try:
+        transfer_id = canonical_id(transfer_id)
+    except ValueError:
+        return None
+    row = (
+        InventoryTransfer.objects.filter(organization_id=user.organization_id, pk=transfer_id)
+        .select_related(*DELIVERY_RELATED)
+        .first()
+    )
+    if row is None or not may_receive(Access(user), row):
+        return None
+    groups = []
+    for line in _lines_of(row):
+        for pick in _ordered_picks(line):
+            remaining = remaining_quantity(pick)
+            if remaining > 0:
+                groups.append(
+                    {
+                        "pick_id": str(pick.pk),
+                        "item": pick.balance.item,
+                        "variant": pick.balance.variant,
+                        "lot": pick.balance.lot,
+                        "expiry": pick.balance.expiry,
+                        "remaining": remaining,
+                    }
+                )
+    return {**_delivery(row), "groups": groups}
+
+
 __all__ = [
     "Access",
+    "close_transfer",
     "create_transfer",
     "discard_transfer",
+    "dispatch_transfer",
+    "incoming",
+    "incoming_transfers",
     "may_draft",
+    "may_receive",
     "may_view",
     "post_transfer",
+    "receive_transfer",
+    "reference",
+    "remaining_quantity",
     "snapshot",
     "update_transfer",
     "visible_transfers",

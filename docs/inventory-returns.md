@@ -28,6 +28,17 @@ When a return names a withdrawal, every line names one of its lines (`RETURN_LIN
 - **Caps count everything:** earlier returns and the other lines of the same return. The service checks them under the agency lock, and the database checks each line again as it is inserted, so two returns posted at once never exceed a cap.
 - **The withdrawal never changes (AC-50(4)).** Its lines, picks, results, history and transaction stay as posted.
 
+## Stock a transfer wrote off (MOV-8, issue #592)
+
+When a two-stage transfer is closed short, what never arrived is written off as a transit shortfall, one per stock group (see [inventory-transfers.md](inventory-transfers.md#two-stage-transfers-mov-8)). Stock found later comes back as a return whose line names that shortfall.
+
+- **Unlinked returns only.** A shortfall is named on a line of a return that names no withdrawal, and never together with a withdrawal line (`RETURN_LINK_MISMATCH`). A return may mix such lines with ordinary ones.
+- **Seen first.** The shortfall must be one the user may see: its transfer needs *view stock* at both ends (IAZ-5). Otherwise it is `SHORTFALL_NOT_FOUND`.
+- **Same group.** The line has the shortfall's item or variant (`RETURN_LINK_MISMATCH`) and its lot and expiry (`RETURN_LOT_MISMATCH`), and may come back into any location where the user may return stock.
+- **Capped.** All returns of the shortfall together are at most what it wrote off (`RETURN_EXCEEDS_SHORTFALL`). The service checks this under the agency lock, and the database checks each line again with the shortfall row locked, so two returns posted at once never exceed it.
+- **The transfer never changes.** Its shortfall, discrepancy and history stay as closed; the discrepancy is resolved on its own page.
+- **The page.** The transfer page links "Return stock found later" to `/inventory/returns/new/?shortfall=<id>`, which proposes one line for the group at what is not yet returned, at the transfer's destination when the user may return stock there, with the source Other and an explanation naming the transfer.
+
 ## Posting
 
 - **Permission:** *manage stock* at every line's location (IAZ-1). Others are denied.

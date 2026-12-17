@@ -225,7 +225,12 @@ def _choices(user, access, lines=(), kept_type_id=None):
     locations = [
         (str(row.pk), row.name)
         for row in StorageLocation.objects.filter(organization_id=org_id).order_by("name", "id")
-        if (row.state == "ACTIVE" and access.may("manage_stock", row.pk))
+        # A two-stage transfer's in-transit location receives nothing but its transfer (MOV-8).
+        if (
+            row.state == "ACTIVE"
+            and row.kind != "IN_TRANSIT"
+            and access.may("manage_stock", row.pk)
+        )
         or str(row.pk) in named_locations
     ]
     return {

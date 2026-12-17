@@ -28,6 +28,15 @@ came from; then every line names a line of that withdrawal, with the same item a
 The caps are checked here under the agency lock, which every Inventory command holds, and again
 by the database when each line is written (migration 0036_return_rules).
 
+**Link to a transfer's shortfall (MOV-8, MOV-9, issue #592).** A line of a return not linked to a
+withdrawal may name the shortfall of a closed two-stage transfer: stock written off as never
+arriving and found later. It must be that shortfall's item or variant, lot and expiry, wherever
+it is found, and all returns of the shortfall add up to at most it. The shortfall is seen only by
+a user who may see its transfer (view stock at both ends, ``transfers.may_view``); for anyone
+else it is ``SHORTFALL_NOT_FOUND`` (IAZ-5). The transfer and its shortfall never change. The cap
+is checked here under the agency lock and by the database, which locks the shortfall row first
+(migration 0051_two_stage_transfer_rules).
+
 **New stock lifecycle and cost (MOV-9, CST-2).** Each line posts a RETURN ledger line into the
 stock group of its location, lot and expiry, which is created when absent (LED-3, LOT-2), and a
 new cost layer of **unknown** cost, received at the return's instant: it is the newest stock of
@@ -46,7 +55,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import ledger, units, withdrawals
+from cya.inventory import ledger, transfers, units, withdrawals
 from cya.inventory.models import (
     LEDGER_DESTINATIONS,
     MAX_LOT,
@@ -55,6 +64,7 @@ from cya.inventory.models import (
     InventoryReturn,
     InventoryReturnEvent,
     InventoryReturnLine,
+    InventoryTransferShortfall,
     InventoryWithdrawal,
     InventoryWithdrawalLine,
 )
@@ -75,6 +85,7 @@ LINE_FIELDS = frozenset(
         "expiry",
         "withdrawal_line_id",
         "withdrawal_pick_id",
+        "transfer_shortfall_id",
     }
 )
 MAX_LINES = 50
@@ -173,6 +184,10 @@ def _lines(values, linked):
         pick = _optional_id(value.get("withdrawal_pick_id"), "WITHDRAWAL_LINE_NOT_FOUND")
         if pick is not None and withdrawal_line is None:
             raise CommandRefused("INVALID_LINE")
+        shortfall = _optional_id(value.get("transfer_shortfall_id"), "SHORTFALL_NOT_FOUND")
+        if shortfall is not None and (linked or withdrawal_line is not None):
+            # A line returns stock from one source: a withdrawal or a transfer's shortfall.
+            raise CommandRefused("RETURN_LINK_MISMATCH")
         if linked and withdrawal_line is None:
             raise CommandRefused("RETURN_LINK_REQUIRED")
         if not linked and withdrawal_line is not None:
@@ -190,6 +205,7 @@ def _lines(values, linked):
                 "expiry": ledger._expiry(value.get("expiry")),
                 "withdrawal_line_id": withdrawal_line,
                 "withdrawal_pick_id": pick,
+                "transfer_shortfall_id": shortfall,
             }
         )
     return cleaned
@@ -298,6 +314,53 @@ def _check_links(lines, withdrawal_lines):
             raise CommandRefused("RETURN_EXCEEDS_WITHDRAWN")
 
 
+def returned_shortfall(shortfall_ids):
+    """What earlier returns brought back of each transfer shortfall (MOV-8, MOV-9)."""
+    found = {}
+    for shortfall_id, quantity in InventoryReturnLine.objects.filter(
+        transfer_shortfall_id__in=list(shortfall_ids)
+    ).values_list("transfer_shortfall_id", "base_quantity"):
+        found[str(shortfall_id)] = found.get(str(shortfall_id), 0) + quantity
+    return found
+
+
+def _check_shortfalls(org_id, access, lines):
+    """MOV-8, MOV-9: a shortfall the user may see (IAZ-5), its stock group's item or variant,
+    lot and expiry, and with earlier returns and this return's other lines at most what never
+    arrived."""
+    named = {line["transfer_shortfall_id"] for line in lines if line["transfer_shortfall_id"]}
+    if not named:
+        return
+    rows = {
+        str(row.pk): row
+        for row in InventoryTransferShortfall.objects.filter(
+            organization_id=org_id, pk__in=list(named)
+        ).select_related(
+            "transfer__source_location", "transfer__destination_location", "pick__balance"
+        )
+    }
+    for shortfall_id in named:
+        row = rows.get(shortfall_id)
+        if row is None or not transfers.may_view(access, row.transfer):
+            raise CommandRefused("SHORTFALL_NOT_FOUND")
+    totals = returned_shortfall(named)
+    for line in lines:
+        shortfall_id = line["transfer_shortfall_id"]
+        if shortfall_id is None:
+            continue
+        group = rows[shortfall_id].pick.balance
+        if (
+            str(group.item_id) != line["item_id"]
+            or (str(group.variant_id) if group.variant_id else None) != line["variant_id"]
+        ):
+            raise CommandRefused("RETURN_LINK_MISMATCH")
+        if group.lot != line["lot"] or group.expiry != line["expiry"]:
+            raise CommandRefused("RETURN_LOT_MISMATCH")
+        total = totals[shortfall_id] = totals.get(shortfall_id, 0) + line["base_quantity"]
+        if total > rows[shortfall_id].quantity:
+            raise CommandRefused("RETURN_EXCEEDS_SHORTFALL")
+
+
 def _check_source(org_id, values, withdrawal):
     """The source's references against the agency (MOV-4 kinds). An inactive destination or
     vehicle is accepted only when it is the linked withdrawal's own."""
@@ -321,8 +384,9 @@ def snapshot(row, lines):
 
     The shape is fixed, and the database binds the event's snapshot to the rows
     (``cya_inv_return_evt_bi``): ten header keys, and ``lines`` ordered by line number with
-    thirteen keys each. Ids are strings, ``posted_at`` an UTC instant with microseconds, an
-    expiry an ISO date; absent values are null.
+    fourteen keys each (thirteen before issue #592 added ``transfer_shortfall_id``). Ids are
+    strings, ``posted_at`` an UTC instant with microseconds, an expiry an ISO date; absent values
+    are null.
     """
 
     def text(value):
@@ -352,6 +416,7 @@ def snapshot(row, lines):
                 "expiry": line.expiry.isoformat() if line.expiry else None,
                 "withdrawal_line_id": text(line.withdrawal_line_id),
                 "withdrawal_pick_id": text(line.withdrawal_pick_id),
+                "transfer_shortfall_id": text(line.transfer_shortfall_id),
                 "ledger_line_id": str(line.ledger_line_id),
             }
             for line in lines
@@ -380,6 +445,7 @@ def post_return(*, header, lines, **context):
         _base_quantities(org_id, cleaned)
         if withdrawal is not None:
             _check_links(cleaned, withdrawal_lines)
+        _check_shortfalls(org_id, access, cleaned)
         post = ledger.prepare_posting(
             actor,
             org_id,
@@ -431,6 +497,7 @@ def post_return(*, header, lines, **context):
                     expiry=line["expiry"],
                     withdrawal_line_id=line["withdrawal_line_id"],
                     withdrawal_pick_id=line["withdrawal_pick_id"],
+                    transfer_shortfall_id=line["transfer_shortfall_id"],
                     ledger_line=ledger_line,
                 )
                 for number, (line, ledger_line) in enumerate(

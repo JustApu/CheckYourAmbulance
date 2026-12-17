@@ -210,7 +210,7 @@ def refuse_reverse_with_hold_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0050_stock_holds")]
+    dependencies = [("cya_inventory", "0052_stock_holds")]
     operations = [
         migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_hold_rows),

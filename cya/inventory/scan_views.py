@@ -225,8 +225,11 @@ def _target(params):
 
 
 def _locations(viewer, permission):
+    """Active places a label can go on; a two-stage transfer's in-transit location is no place
+    (MOV-8)."""
     rows = list(
         StorageLocation.objects.filter(organization_id=viewer.organization_id, state="ACTIVE")
+        .exclude(kind="IN_TRANSIT")
         .select_related("parent")
         .order_by("name", "id")
     )

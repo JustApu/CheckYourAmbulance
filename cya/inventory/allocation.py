@@ -50,12 +50,15 @@ from cya.inventory.units import MAX_ENTERED_QUANTITY
 OPERATION_PERMISSIONS = {
     "WITHDRAWAL": "withdraw",
     "TRANSFER": "manage_stock",
+    # MOV-8 (#592): a two-stage transfer's dispatch needs rights at the source only.
+    "TRANSFER_DISPATCH": "manage_stock",
     "DISPOSITION": "adjust",
     # Assigning a returnable quantity (PROP-5, #613): property at the source location. The
     # assign command reads the suggestion itself, under its lock, and shows no stock group, so
     # it needs no view stock there.
     "PROPERTY_ASSIGN": "property",
 }
+TRANSFER_OPERATIONS = frozenset({"TRANSFER", "TRANSFER_DISPATCH"})
 MAX_CANDIDATES = 2000
 MAX_QUANTITY = MAX_ENTERED_QUANTITY * MAX_BASE_QUANTITY
 _MIN_INSTANT = datetime.datetime.min.replace(tzinfo=datetime.UTC)
@@ -173,6 +176,24 @@ def _location(user, location_id, permission, *, require_view=False):
     return location
 
 
+def _bound_for(user, location_id):
+    """A two-stage transfer's destination (MOV-8): an active, postable location of the agency.
+
+    The dispatcher needs no permission there, so none is checked; receipt is checked there.
+    """
+    location_id = _identifier(location_id, "LOCATION_NOT_FOUND")
+    location = StorageLocation.objects.filter(
+        organization_id=user.organization_id, pk=location_id
+    ).first()
+    if location is None:
+        raise CommandRefused("LOCATION_NOT_FOUND")
+    if location.state != "ACTIVE":
+        raise CommandRefused("LOCATION_RETIRED")
+    if location.kind == "IN_TRANSIT":
+        raise CommandRefused("LOCATION_NOT_POSTABLE")
+    return location
+
+
 def _target(user, item_id, variant_id, operation):
     item_id = _identifier(item_id, "CATALOG_ITEM_NOT_FOUND")
     item = CatalogItem.objects.filter(organization_id=user.organization_id, pk=item_id).first()
@@ -221,10 +242,13 @@ def _prepare(
     # Access first: an inaccessible source must not become an item/variant existence oracle.
     source = _location(user, location_id, permission, require_view=operation != "PROPERTY_ASSIGN")
     destination = None
-    if operation == "TRANSFER":
+    if operation in TRANSFER_OPERATIONS:
         if destination_location_id is None:
             raise CommandRefused("DESTINATION_REQUIRED")
-        destination = _location(user, destination_location_id, permission)
+        if operation == "TRANSFER":
+            destination = _location(user, destination_location_id, permission)
+        else:
+            destination = _bound_for(user, destination_location_id)
         if str(destination.pk) == str(source.pk):
             raise CommandRefused("TRANSFER_SAME_LOCATION")
         if source.kind == "QUARANTINE" and not _allowed(user, "adjust", source.pk):

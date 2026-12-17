@@ -1,0 +1,62 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if saved %}<p class="banner" role="status">The receipt was recorded. The rest is still in transit.</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-transfers' %}">All transfers</a></p>
+<section class="panel" aria-labelledby="delivery-facts">
+  <h2 id="delivery-facts">Incoming delivery</h2>
+  <dl>
+    <dt>Transfer</dt><dd>{{ delivery.reference }}</dd>
+    <dt>Dispatched</dt><dd><time datetime="{{ delivery.dispatched_at|utc_iso }}">{{ delivery.dispatched_at|station_time }}</time></dd>
+    <dt>Dispatched by</dt><dd>{{ delivery.dispatched_by }}</dd>
+    <dt>From</dt><dd>{{ delivery.source_name }}</dd>
+    <dt>To</dt><dd>{{ delivery.destination_name }}</dd>
+  </dl>
+  <p class="hint">This stock is in transit to a location where you manage stock. Until it is received it is still the agency's stock, counted in its totals, but usable at neither location.</p>
+</section>
+<form method="post" aria-label="Receive the delivery">
+  {% csrf_token %}<input type="hidden" name="action" value="receive"><input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="revision" value="{{ delivery.revision }}"><input type="hidden" name="group_count" value="{{ delivery.groups|length }}">
+  <section class="panel" aria-labelledby="delivery-receive">
+    <h2 id="delivery-receive">What arrived</h2>
+    <p class="hint">Each quantity starts at what is still in transit for its group. Change it to what actually arrived; enter 0 for a group that has not arrived yet. What you do not receive stays in transit.</p>
+    <table>
+      <caption class="visually-hidden">Stock groups in transit</caption>
+      <thead><tr><th scope="col">Item</th><th scope="col">Lot and expiry</th><th scope="col">In transit</th><th scope="col">Received now</th></tr></thead>
+      <tbody>
+      {% for group in delivery.groups %}
+      {% with index=forloop.counter0 %}
+      <tr>
+        <td>{{ group.name }}<input type="hidden" name="group-{{ index }}-pick" value="{{ group.pick_id }}"></td>
+        <td>{{ group.label }}</td>
+        <td>{{ group.remaining }} {{ group.base_unit }}</td>
+        <td><label class="visually-hidden" for="group-{{ index }}-quantity">Received now, {{ group.name }}, {{ group.label }}, in {{ group.base_unit }}</label>
+          <input id="group-{{ index }}-quantity" name="group-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ group.entered }}"></td>
+      </tr>
+      {% endwith %}
+      {% endfor %}
+      </tbody>
+    </table>
+    <p><label for="delivery-notes">Notes (optional)</label>
+    <textarea id="delivery-notes" name="notes" maxlength="2000">{{ notes }}</textarea></p>
+  </section>
+  <p class="hint">Receiving moves what arrived from transit to {{ delivery.destination_name }} as one transaction, effective now, with the same lots, expiration dates and cost. It cannot be undone here. Expired stock is received only into a quarantine location.</p>
+  <p><button type="submit" class="button">Receive</button></p>
+</form>
+<section class="panel" aria-labelledby="delivery-close">
+  <h2 id="delivery-close">Close it short</h2>
+  <p class="hint">When the rest will not arrive, close the delivery. Everything still in transit is written off as never arriving, and a discrepancy is opened at {{ delivery.destination_name }} for each group:</p>
+  <ul>
+    {% for group in delivery.groups %}<li>{{ group.name }}, {{ group.label }}: {{ group.remaining }} {{ group.base_unit }}</li>{% endfor %}
+  </ul>
+  <p class="hint">Receive what did arrive first. Closing cannot be undone here; stock found later is posted as a return against its group.</p>
+  <form method="post" aria-label="Close the delivery short">
+    {% csrf_token %}<input type="hidden" name="action" value="close"><input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="revision" value="{{ delivery.revision }}">
+    <p><label for="delivery-reason">Why the rest will not arrive</label>
+    <textarea id="delivery-reason" name="reason" maxlength="2000" required>{{ reason }}</textarea></p>
+    <p><button type="submit" class="button">Close it short</button></p>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
