@@ -12,10 +12,15 @@ of its own.
 Such an app also registers its server-copy retention job, which the deficiency photo retention
 command runs after its own (FS-4): ``job(organization_id, *, limit)`` returns a report with
 ``removed``, ``already``, ``skipped`` and ``errors`` counts.
+
+Its server-copy restore job, which the deficiency photo restore command runs after its own
+(FS-8), is ``job(organization_id, *, limit)`` returning a report with ``restored``,
+``already``, ``skipped`` and ``errors`` counts.
 """
 
 _LOCKERS = []
 _RETENTION_JOBS = []
+_RESTORE_JOBS = []
 
 
 def register(locker):
@@ -37,3 +42,13 @@ def register_retention(job):
 
 def registered_retention_jobs():
     return tuple(_RETENTION_JOBS)
+
+
+def register_restore(job):
+    """Register a restore job once; a repeated registration is ignored."""
+    if job not in _RESTORE_JOBS:
+        _RESTORE_JOBS.append(job)
+
+
+def registered_restore_jobs():
+    return tuple(_RESTORE_JOBS)

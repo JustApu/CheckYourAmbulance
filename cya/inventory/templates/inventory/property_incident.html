@@ -70,10 +70,21 @@
   {% if removed_files %}
   <details>
     <summary>Removed files ({{ removed_files|length }})</summary>
-    <p>A removed file is not shown. Its record stays with the incident's history.</p>
+    <p>A removed file is not shown. Its record stays with the incident's history. An Administrator can purge a removed file, which deletes it for good.</p>
     <ul>
       {% for event in removed_files %}
-      <li>{{ event.kind_label }} {{ event.file.sequence }}, added by {{ event.file.actor_user.display_name }}, removed <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor_user.display_name }}{% if not troubleshooting %}: {{ event.reason }}{% endif %}</li>
+      <li>{{ event.kind_label }} {{ event.file.sequence }}, added by {{ event.file.actor_user.display_name }}, removed <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {% if event.actor_user %}{{ event.actor_user.display_name }}{% else %}the restore process{% endif %}{% if not troubleshooting %}: {{ event.reason }}{% endif %}
+      {% if event.purge %}<br>Purged <time datetime="{{ event.purge.recorded_at|utc_iso }}">{{ event.purge.recorded_at|station_time }}</time> by {% if event.purge.actor_user %}{{ event.purge.actor_user.display_name }}{% else %}the restore process{% endif %}{% if not troubleshooting %}: {{ event.purge.reason }}{% endif %}{% endif %}
+      {% if event.may_purge %}
+        <form method="post" action="{% url 'inventory-incident-file-purge' incident.pk event.file_id %}">
+          {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+          <p><label for="purge-reason-{{ event.file_id }}">Reason for purging {{ event.kind_label|lower }} {{ event.file.sequence }}</label>
+          <input id="purge-reason-{{ event.file_id }}" name="reason" maxlength="{{ max_reason }}" required aria-describedby="purge-note-{{ event.file_id }}">
+          <span id="purge-note-{{ event.file_id }}">Purging deletes the file from the server and the archive. It can't be undone.</span>
+          <button type="submit" class="button">Purge</button></p>
+        </form>
+      {% endif %}
+      </li>
       {% endfor %}
     </ul>
   </details>

@@ -73,6 +73,7 @@ ROUTES = frozenset(
         "inventory-incident-files",
         "inventory-incident-file",
         "inventory-incident-file-remove",
+        "inventory-incident-file-purge",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself

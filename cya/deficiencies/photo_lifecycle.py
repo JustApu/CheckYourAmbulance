@@ -406,6 +406,9 @@ def _record_late_archive_cleanup_confirmed(organization_id, file_id):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it confirms a late copy's cleanup for an incident file of an
+    # Inventory-only agency too (PHO-10), as its job is core (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -555,6 +558,8 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
                     action__in=(
                         "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
                         "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
+                        "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE",
+                        "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE_RETRY",
                     ),
                     target_type="stored_file",
                     target_id=stored_file_id,
@@ -720,6 +725,9 @@ def _record_server_copy_removed(
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7, amendment 17.0.0): it removes a closed problem's archived server copy on schedule
+    # whatever modules the agency has, as its job does (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -857,12 +865,52 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
     return report
 
 
-def _remove_purged_server_copy(organization_id, outbox):
+def _purge_owner(organization_id, outbox):
+    """``(lock, expected content hash)`` for the outbox's owner, or None when its row is gone.
+
+    ``lock`` takes the owner's row lock: the deficiency's, or the incident's for an incident
+    file (PHO-10), which orders this with that owner's other file writers.
+    """
+    if outbox.incident_file_id is not None:
+        from cya.inventory.models import PropertyIncident, PropertyIncidentFile
+
+        file_row = (
+            PropertyIncidentFile.objects.select_related("stored_file")
+            .filter(organization_id=organization_id, pk=outbox.incident_file_id)
+            .first()
+        )
+        if file_row is None:
+            return None
+
+        def lock_incident():
+            return (
+                PropertyIncident.objects.select_for_update()
+                .filter(organization_id=organization_id, pk=file_row.incident_id)
+                .first()
+            )
+
+        return lock_incident, file_row.stored_file.content_hash
     photo = DeficiencyPhoto.objects.filter(
         organization_id=organization_id, pk=outbox.photo_id
     ).first()
     if photo is None:
+        return None
+
+    def lock_deficiency():
+        return (
+            DeficiencyLock.objects.select_for_update()
+            .filter(organization_id=organization_id, deficiency_id=photo.deficiency_id)
+            .first()
+        )
+
+    return lock_deficiency, photo.stored_file.content_hash
+
+
+def _remove_purged_server_copy(organization_id, outbox):
+    owner = _purge_owner(organization_id, outbox)
+    if owner is None:
         return "skipped"
+    lock_owner, expected_hash = owner
     job_key = json.dumps(
         [str(outbox.operation_id), str(outbox.stored_file_id)], separators=(",", ":")
     )
@@ -889,11 +937,7 @@ def _remove_purged_server_copy(organization_id, outbox):
         return Actor(service_identity=PURGE_CLEANUP_SERVICE, job_key=job_key)
 
     def prepare(_actor):
-        lock = (
-            DeficiencyLock.objects.select_for_update()
-            .filter(organization_id=organization_id, deficiency_id=photo.deficiency_id)
-            .first()
-        )
+        lock = lock_owner()
         if (
             lock is None
             or not PhotoPurgeDelivery.objects.filter(
@@ -906,7 +950,7 @@ def _remove_purged_server_copy(organization_id, outbox):
             .filter(organization_id=organization_id, pk=outbox.stored_file_id)
             .first()
         )
-        if stored_file is None or stored_file.content_hash != photo.stored_file.content_hash:
+        if stored_file is None or stored_file.content_hash != expected_hash:
             raise PhotoStoreError("purged photo metadata is inconsistent")
         if not StoredFileEvent.objects.filter(
             organization_id=organization_id,
@@ -925,7 +969,12 @@ def _remove_purged_server_copy(organization_id, outbox):
         ) + 1
 
         def apply(receipt, actor):
-            delete_file(settings.CYA_PHOTO_STORE_ROOT, organization_id, str(stored_file.pk))
+            delete_file(
+                settings.CYA_PHOTO_STORE_ROOT,
+                organization_id,
+                str(stored_file.pk),
+                kind=stored_file.kind,
+            )
             StoredFileEvent.objects.create(
                 organization_id=organization_id,
                 stored_file=stored_file,
@@ -955,6 +1004,9 @@ def _remove_purged_server_copy(organization_id, outbox):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it removes a purged incident file's copy for an Inventory-only
+    # agency too (PHO-10), as its job is core (JOB_MODULES).
+    prepare.cya_module = CORE
     try:
         run_command(
             organization_id=organization_id,
@@ -1150,6 +1202,9 @@ def _record_server_copy_restored(
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7, amendment 17.0.0): it restores a server copy after a database restore
+    # whatever modules the agency has, as its job does (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -1259,8 +1314,12 @@ def _restore_one(organization_id, stored_file_id):
         return "error"
 
 
-def _restore_cursor(organization_id):
-    cursor_id = "00000000-0000-0000-0000-000000000001"
+RESTORE_CURSOR_ID = "00000000-0000-0000-0000-000000000001"
+
+
+def restore_cursor(organization_id, cursor_id=RESTORE_CURSOR_ID):
+    """Read a restore job's rotating page cursor: its id and (recorded_at, stored_file_id), or
+    None before the first page. Each restore job keeps its own cursor id."""
     entries = pending_records(
         settings.CYA_PHOTO_RESTORE_STATE_ROOT,
         "restore-cursor",
@@ -1313,7 +1372,7 @@ def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
         .filter(is_archived=True, is_purged=False)
         .order_by("recorded_at", "pk")
     )
-    cursor_id, cursor = _restore_cursor(organization_id)
+    cursor_id, cursor = restore_cursor(organization_id)
     if cursor is None:
         candidates = list(eligible.values_list("pk", "recorded_at")[:limit])
     else:

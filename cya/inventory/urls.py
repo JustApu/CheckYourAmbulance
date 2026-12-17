@@ -242,6 +242,11 @@ urlpatterns = [
         inventory_incident_file_views.incident_file_remove,
         name="inventory-incident-file-remove",
     ),
+    path(
+        "incidents/<str:incident_id>/files/<str:file_id>/purge/",
+        inventory_incident_file_views.incident_file_purge,
+        name="inventory-incident-file-purge",
+    ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),
 ]

@@ -15,8 +15,13 @@ documents together.
 
 **Removing** needs a reason, and the uploader or ``property`` at the subject's home location.
 A removed file is no longer listed or served, and no longer counts toward the limit; its record
-and its file stay with the incident's history. An Administrator purge of a removed file is
-issue #617's next part.
+and its file stay with the incident's history.
+
+**Purging** (PHO-7) is an Administrator's, with a reason, on a removed file, once. Its command
+records the purge, marks the stored file PURGED and writes the purge outbox row in one
+transaction; the shared purge pipeline then records the routing marker, deletes the archive
+copy and removes the server copy (``photo_purge``, ``photo_lifecycle``). The file's record and
+both reasons stay with the incident's history.
 
 **Retention.** The server keeps its copy while the incident is open and for 30 days after it is
 resolved; the archive keeps a copy from upload (``incident_file_lifecycle``).
@@ -30,8 +35,8 @@ from django.db.models import Exists, OuterRef
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
-from cya.core.audit_commands import CommandRefused, Plan
-from cya.deficiencies.models import StoredFile
+from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
+from cya.deficiencies.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.inventory import property as assets
 from cya.inventory.incidents import _incident, _run, _subject_home, is_own
 from cya.inventory.models import (
@@ -44,7 +49,8 @@ from cya.inventory.models import (
 
 ADD = "PROPERTY_INCIDENT_FILE_ADD"
 REMOVE = "PROPERTY_INCIDENT_FILE_REMOVE"
-COMMAND_TYPES = (ADD, REMOVE)
+PURGE = "PROPERTY_INCIDENT_FILE_PURGE"
+COMMAND_TYPES = (ADD, REMOVE, PURGE)
 TARGET = "PROPERTY_INCIDENT_FILE"
 KINDS = (StoredFile.JPEG, StoredFile.PDF)
 MAX_FILE_BYTES = 20_000_000
@@ -104,6 +110,25 @@ def removed_files(row):
 
 def is_removed(file_row):
     return PropertyIncidentFileEvent.objects.filter(file=file_row, event_type="REMOVE").exists()
+
+
+def is_purged(file_row):
+    return PropertyIncidentFileEvent.objects.filter(file=file_row, event_type="PURGE").exists()
+
+
+def purges_by_file(row):
+    """The incident's purge events, by file id."""
+    return {
+        event.file_id: event
+        for event in PropertyIncidentFileEvent.objects.filter(
+            organization_id=row.organization_id, file__incident=row, event_type="PURGE"
+        ).select_related("actor_user")
+    }
+
+
+def may_purge(roles):
+    """An Administrator (PHO-10, PHO-7)."""
+    return "ADMINISTRATOR" in roles
 
 
 def may_see(user, access, row):
@@ -289,6 +314,91 @@ def remove_file(*, file_id, reason, **context):
         )
 
     return _run(context, REMOVE, request, build)
+
+
+def purge_file(*, file_id, reason, **context):
+    """Purge a removed incident file (PHO-10, PHO-7): an Administrator's, with a reason, once.
+
+    The purge event, the stored file's PURGED event and the purge outbox row are written
+    together; the purge pipeline deletes the archive and server copies from the outbox.
+    """
+    canonical_id(file_id)
+    org_id = context["organization_id"]
+    request = {"file_id": file_id, "reason": reason}
+
+    def build(actor):
+        if not may_purge(actor.roles):
+            raise CommandDenied(actor)
+        text = _reason(reason)
+        file_row = _file(org_id, file_id)
+
+        def apply(receipt, current):
+            if not may_purge(current.roles):
+                raise CommandDenied(current)
+            assets._lock(org_id)
+            _incident(org_id, file_row.incident_id, lock=True)
+            locked = _file(org_id, file_id, lock=True)
+            if not is_removed(locked):
+                raise CommandRefused("FILE_NOT_REMOVED")
+            if is_purged(locked):
+                raise CommandRefused("FILE_PURGED")
+            stored_file = StoredFile.objects.select_for_update().get(
+                organization_id=org_id, pk=locked.stored_file_id
+            )
+            file_sequence = (
+                StoredFileEvent.objects.filter(organization_id=org_id, stored_file=stored_file)
+                .order_by("-sequence")
+                .values_list("sequence", flat=True)
+                .first()
+                or 0
+            ) + 1
+            roles = list(current.roles)
+            PropertyIncidentFileEvent.objects.create(
+                organization_id=org_id,
+                file=locked,
+                command=receipt,
+                operation_id=context["operation_id"],
+                sequence=2,
+                event_type="PURGE",
+                reason=text,
+                actor_user=current.user,
+                actor_roles_at_time=roles,
+                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+                recorded_at=receipt.recorded_at,
+            )
+            StoredFileEvent.objects.create(
+                organization_id=org_id,
+                stored_file=stored_file,
+                command=receipt,
+                operation_id=context["operation_id"],
+                sequence=file_sequence,
+                event_type=StoredFileEvent.PURGED,
+                recorded_at=receipt.recorded_at,
+                actor_user=current.user,
+                actor_roles_at_time=roles,
+            )
+            PhotoPurgeOutbox.objects.create(
+                organization_id=org_id,
+                incident_file=locked,
+                stored_file=stored_file,
+                operation_id=context["operation_id"],
+                request_actor_id=current.user.pk,
+                reason=text,
+                command=receipt,
+                recorded_at=receipt.recorded_at,
+                actor_user=current.user,
+                actor_roles_at_time=roles,
+            )
+
+        return Plan(
+            response_body={"incident_id": str(file_row.incident_id), "file_id": file_id},
+            apply=apply,
+            target_type=TARGET,
+            target_id=file_id,
+            new_snapshot={"schema_version": 1, "values": {"purged": True}},
+        )
+
+    return _run(context, PURGE, request, build)
 
 
 def lock_file_owner(organization_id, stored_file_id):
