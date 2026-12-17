@@ -1,6 +1,7 @@
 """Assignment of returnable quantities (SPEC 10.13 PROP-5, PROP-6, 10.7 CST-2, CST-3, CST-5,
 IAZ-2, IAZ-5; issue #613 part B), and what a recipient has."""
 
+import datetime
 import importlib
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -16,8 +17,8 @@ from cya.accounts.fields import new_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
+from cya.inventory import allocation, catalog, costs, ledger, recipients
 from cya.inventory import assignment as assignments
-from cya.inventory import catalog, costs, ledger, recipients
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import assignment_detail, my_property, recipient_property
 from cya.inventory.grants import set_inventory_grant
@@ -34,6 +35,7 @@ from cya.inventory.models import (
 from cya.inventory.property_views import property_list
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_costs import CostCase
+from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_property import ASSET, MONITOR
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -246,7 +248,7 @@ class QuantityCommandTests(QuantityCase):
     def test_each_refusal_changes_nothing(self):
         consumable = self.create_item(**{**GLOVES, "internal_id": "GLV-9"})
         self.assertEqual(self.assign_refused(1, item_id=consumable), "ITEM_NOT_RETURNABLE")
-        for bad in (0, -1, "3", True, 10**12):
+        for bad in (0, -1, "3", True, allocation.MAX_QUANTITY + 1):
             with self.subTest(quantity=bad):
                 self.assertEqual(self.assign_refused(bad), "INVALID_QUANTITY")
         self.assertEqual(self.assign_refused(23), "INSUFFICIENT_STOCK")
@@ -476,23 +478,50 @@ class QuantityDatabaseTests(QuantityCase):
     def raw_line(
         self, transaction_id, base_quantity, posted, *, at=None, assignment_id=None, variant=None
     ):
-        line = self.direct_line(transaction_id, 1, base_quantity, posted, at=at)
         if assignment_id is None and variant is None:
-            return line
-        # The line is not posted yet, so it can still be written in full; write it again naming
-        # the assignment and, with ``variant`` (an item id and a variant id), that variant's
-        # stock group at the same location.
-        LedgerLine.objects.filter(pk=line.pk).delete()
-        line.pk = None
-        line.property_assignment_id = assignment_id
+            return self.direct_line(transaction_id, 1, base_quantity, posted, at=at)
+        # ledger_line is append-only, so the line is written once, in full: naming the assignment
+        # and, with ``variant`` (an item id and a variant id), that variant's stock group at the
+        # same location; otherwise the group direct_line uses.
+        at = at or self.shelf
         if variant is not None:
-            line.item_id, line.variant_id = variant
-            line.balance = StockBalance.objects.get(
-                item_id=line.item_id, variant_id=line.variant_id, location_id=line.location_id
+            item_id, variant_id = variant
+            balance = StockBalance.objects.get(
+                item_id=item_id, variant_id=variant_id, location_id=at
             )
-            line.lot, line.expiry = line.balance.lot, line.balance.expiry
-        line.save(force_insert=True)
-        return line
+        else:
+            item_id, variant_id = self.item_id, None
+            expiry = datetime.date.fromisoformat(LATER)
+            key = ledger.group_key(
+                item_id=item_id, variant_id=None, location_id=at, lot="L1", expiry=expiry
+            )
+            balance = StockBalance.objects.filter(
+                group_key=key
+            ).first() or StockBalance.objects.create(
+                organization=self.org,
+                item_id=item_id,
+                location_id=at,
+                lot="L1",
+                expiry=expiry,
+                group_key=key,
+            )
+        return LedgerLine.objects.create(
+            organization=self.org,
+            ledger_transaction_id=transaction_id,
+            line_number=1,
+            balance=balance,
+            item_id=item_id,
+            variant_id=variant_id,
+            location_id=at,
+            lot=balance.lot,
+            expiry=balance.expiry,
+            base_quantity=base_quantity,
+            quantity=abs(base_quantity),
+            unit="each",
+            base_per_unit=1,
+            effective_at=posted.recorded_at,
+            property_assignment_id=assignment_id,
+        )
 
     def raw_posting(
         self, transaction_type, base_quantity, *, at=None, assignment_id=None, variant=None
@@ -595,7 +624,7 @@ class QuantityDatabaseTests(QuantityCase):
             with transaction.atomic():
                 assignments._event(
                     receipt,
-                    self.admin,
+                    SimpleNamespace(user=self.admin, roles=["ADMINISTRATOR"]),
                     assignment,
                     "CONVERTED",
                     kind="INDEFINITE",

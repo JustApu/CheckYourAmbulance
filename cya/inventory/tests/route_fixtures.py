@@ -286,6 +286,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-catalog-item": (("item_id", "catalog_item_id"),),
     "inventory-supplier": (("supplier_id", "supplier_id"),),
     "inventory-recipient": (("recipient_id", "recipient_id"),),
+    "inventory-recipient-property": (("recipient_id", "recipient_id"),),
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
 }

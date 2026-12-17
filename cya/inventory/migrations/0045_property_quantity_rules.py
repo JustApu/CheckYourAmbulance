@@ -328,8 +328,14 @@ SQL = [
 
 def refuse_reverse_with_quantity_rows(apps, schema_editor):
     """Refuse to reverse while returnable quantity assignments, their quantities or their ledger
-    transactions exist: 0039 then could not drop the columns that name them, or restore the
-    ledger's list of transaction types."""
+    transactions exist: 0044 then could not drop the columns that name them, or restore the
+    ledger's list of transaction types.
+
+    It also refuses whatever 0043's guard refuses (any assignment, event, return policy, their
+    audit events or command receipts). This migration is the first one a reverse past it
+    unapplies, and MariaDB does not roll back DDL: if only 0043 refused, a reverse to 0042 would
+    first commit this migration's and 0044's reversal and then stop with assignments in place (host
+    M691, 2026-12-17)."""
     alias = schema_editor.connection.alias
     checks = (
         ("PropertyAssignment", {"asset__isnull": True}),
@@ -344,6 +350,7 @@ def refuse_reverse_with_quantity_rows(apps, schema_editor):
                 f"cannot reverse returnable quantity assignments while {model._meta.db_table} "
                 "holds their rows; restore a backup or rebuild the database instead"
             )
+    _assignments.refuse_reverse_with_assignment_rows(apps, schema_editor)
 
 
 class Migration(migrations.Migration):

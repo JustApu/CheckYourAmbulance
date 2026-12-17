@@ -106,7 +106,7 @@ class AssignmentCommandTests(AssignmentCase):
             "ASSET": {"assignee_id": other},
         }
         for kind, assignee in cases.items():
-            with self.subTest(kind=kind):
+            with self.subTest(kind=kind), test_agency_modules({INVENTORY}, agency_id=self.org.pk):
                 assignment_id = self.assign(assignee_kind=kind, kind="INDEFINITE", **assignee)
                 row = PropertyAssignment.objects.get(pk=assignment_id)
                 self.assertEqual((row.assignee_kind, row.kind), (kind, "INDEFINITE"))
@@ -372,7 +372,9 @@ class PermanentIssueTests(AssignmentCase):
         before = self.fixed()
         assignment_id = self.assign(kind="INDEFINITE")
         self.assertEqual(
-            self.act_refused(assignments.convert_assignment, assignment_id, kind="PERMANENT"),
+            self.act_refused(
+                assignments.convert_assignment, assignment_id, kind="PERMANENT", reason=""
+            ),
             "REASON_REQUIRED",
         )
         self.act(
@@ -514,7 +516,9 @@ class ReturnPolicyTests(AssignmentCase):
         self.assertEqual(self.history(assignment_id), ["ASSIGNED", "POLICY_OVERRIDDEN"])
 
     def test_policies_need_catalog_at_the_root_and_valid_values(self):
-        self.allow("catalog", self.station)
+        # catalog can only be granted at the root (ROOT_PERMISSION_REQUIRED), so a supervisor
+        # with property at a station stands for one without catalog there.
+        self.allow("property", self.station)
         with self.assertRaises(CommandDenied):
             self.policy("CATEGORY", "INDEFINITE", actor=self.supervisor, category="Monitors")
         self.assertTrue(
@@ -661,6 +665,19 @@ class AssignmentDatabaseTests(AssignmentCase):
         self.assign(kind="INDEFINITE")
         with self.assertRaises(RuntimeError):
             rules.refuse_reverse_with_assignment_rows(live_apps, editor)
+
+    def test_the_quantity_rules_migration_also_refuses_while_an_asset_assignment_exists(self):
+        """0045 is the first migration a reverse to 0042 unapplies, and MariaDB keeps DDL that
+        ran before a later guard refuses: its guard refuses asset-only assignments too (host M691,
+        2026-12-17)."""
+        rules = importlib.import_module("cya.inventory.migrations.0045_property_quantity_rules")
+        from django.apps import apps as live_apps
+
+        editor = mock.Mock(connection=connection)
+        rules.refuse_reverse_with_quantity_rows(live_apps, editor)
+        self.assign(kind="INDEFINITE")
+        with self.assertRaisesRegex(RuntimeError, "property_assignment holds rows"):
+            rules.refuse_reverse_with_quantity_rows(live_apps, editor)
 
 
 class AssignmentPageTests(AssignmentCase):
