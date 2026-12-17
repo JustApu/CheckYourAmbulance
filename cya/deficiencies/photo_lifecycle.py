@@ -53,6 +53,7 @@ from cya.deficiencies.transitions import (
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
+from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,9 @@ def _record_archived(organization_id, file_id, content_hash, content, kind="JPEG
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it archives an incident file of an Inventory-only agency too
+    # (PHO-10), so the agency's modules do not gate it, as its job's do not (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -305,6 +309,9 @@ def _record_archive_upload_intent(organization_id, file_id, content_hash):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it archives an incident file of an Inventory-only agency too
+    # (PHO-10), so the agency's modules do not gate it, as its job's do not (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
