@@ -14,6 +14,7 @@ Starting points, to re-check if this is renumbered:
 """
 
 import importlib
+import re
 
 from django.db import migrations
 
@@ -45,6 +46,21 @@ CONDITION_COMMANDS = (
 )
 COMMAND_TYPES = (*CONDITION_COMMANDS, ASSET_CONDITION, REPORT, RESOLVE)
 TARGETS = ("PROPERTY_CONDITION", "PROPERTY_INCIDENT")
+
+
+# Tables that outlive this migration's reverse. Dropping a foreign key leaves the index MariaDB
+# made for it, and once 0054's reverse drops the condition column that index stays on
+# organization_id under the key's name, so the next forward run fails to add the key again
+# (error 1061; PR #697 CI). The reverse drops that index with its key on these tables.
+KEPT_TABLES = ("property_asset", "property_asset_event")
+
+
+def _unapply(sql):
+    reverse = _reverse(sql)
+    match = re.fullmatch(r"ALTER TABLE `(\w+)` DROP FOREIGN KEY (`\w+`)", reverse)
+    if match and match.group(1) in KEPT_TABLES:
+        return [reverse, f"DROP INDEX IF EXISTS {match.group(2)} ON `{match.group(1)}`"]
+    return reverse
 
 
 def _uuid(table, name):
@@ -566,7 +582,7 @@ class Migration(migrations.Migration):
     dependencies = [("cya_inventory", "0054_property_conditions_incidents")]
 
     operations = [
-        *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
+        *(migrations.RunSQL(sql, reverse_sql=_unapply(sql)) for sql in SQL),
         migrations.RunSQL(sql=ASSET_EVENT_SQL, reverse_sql=ASSET_EVENT_REVERSE_SQL),
         migrations.RunSQL(sql=ASSET_ROW_SQL, reverse_sql=ASSET_ROW_REVERSE_SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
