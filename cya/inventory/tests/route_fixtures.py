@@ -31,6 +31,7 @@ ISOLATION_MARKERS = frozenset(
         "Synthetic isolation monitor",
         # #617: the agency-A incident's description.
         "Synthetic isolation incident",
+        "Synthetic isolation hold",  # #595: the agency-A hold reason
     }
 )
 
@@ -67,6 +68,7 @@ class InventoryIsolationFixtures:
             "count_id": self.agency_a_count(),
             "return_id": self.agency_a_return(),
             "disposition_id": self.agency_a_disposition(),
+            "hold_id": self.agency_a_hold(),
         }
         objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
         objects["file_id"] = self.agency_a_incident_file(objects["incident_id"])
@@ -273,6 +275,27 @@ class InventoryIsolationFixtures:
             ),
         ).pk
 
+    def agency_a_hold(self):
+        """One agency-scoped item hold of agency A (#595), recorded by its command."""
+        from cya.inventory.models import CatalogItem
+        from cya.testing.holds import record_hold
+
+        return record_hold(
+            organization=self.org,
+            user=self.crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="ISO-HOLD-1",
+                name="Synthetic isolation hold item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            reason="Synthetic isolation hold",
+        ).pk
+
     def agency_a_discrepancy(self):
         """One discrepancy of agency A (#589), for the discrepancy page route."""
         from cya.inventory.models import InventoryDiscrepancy, StorageLocation
@@ -341,6 +364,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
     "inventory-incident": (("incident_id", "incident_id"),),
+    "inventory-hold": (("hold_id", "hold_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
 }
 
@@ -465,6 +489,25 @@ def seed_view_as_records(*, organization, crew, admin_context):
         ),
     )
 
+    # A hold (#595) for the hold detail page; a view_stock/adjust grant at the root covers it.
+    from cya.testing.holds import record_hold
+
+    hold = record_hold(
+        organization=organization,
+        user=crew,
+        item=CatalogItem.objects.create(
+            organization=organization,
+            internal_id="VIEW-AS-HOLD-1",
+            name="Synthetic view-as hold item",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="CONSUMABLE",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        ),
+        reason="Synthetic view-as hold",
+    )
+
     # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
     discrepancy = InventoryDiscrepancy.objects.create(
         organization=organization,
@@ -545,4 +588,5 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
         "incident_id": incident_id,
+        "hold_id": str(hold.pk),
     }

@@ -62,7 +62,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import catalog, costs, units
+from cya.inventory import catalog, costs, holds, units
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -489,6 +489,26 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone, trans
     return movements
 
 
+def _held_available(org_id, movements):
+    """MOV-12, LED-4: a routine outgoing movement may take only unheld stock.
+
+    ``_balances`` has already locked the groups, so this check sees the same hold state as the
+    posting that would move them. Disposition is deliberately excluded: it needs adjust and may
+    take held stock, and its command records the resulting hold events.
+    """
+    balances = [movement["balance"] for movement in movements if movement["delta"] < 0]
+    if not balances:
+        return
+    held = holds.held_quantities(balances)
+    for movement in movements:
+        if movement["delta"] >= 0:
+            continue
+        balance = movement["balance"]
+        available = max(0, balance.quantity - held.get(str(balance.pk), 0))
+        if -movement["delta"] > available:
+            raise CommandRefused("STOCK_HELD")
+
+
 def _balances(org_id, movements, floor_at_zero=False):
     """Lock each named stock group in key order, creating a group that stock enters (LED-4).
 
@@ -578,6 +598,7 @@ def prepare_posting(
     reason="",
     floor_at_zero=False,
     authored_costs=frozenset(),
+    hold_disposals=None,
     transit=None,
     property_assignment_id=None,
 ):
@@ -597,6 +618,9 @@ def prepare_posting(
     the ledger lines written, which leave out lines that removed nothing, and the quantity each
     requested line removed, in request order. When no line removes anything, no transaction is
     written and ``lines`` is empty.
+
+    ``hold_disposals`` is an optional list; for a DISPOSITION the hold quantities consumed are
+    appended to it for the caller's audit snapshot (MOV-12).
 
     ``authored_costs`` is for receiving only (MOV-1, CST-3, issue #667): the indexes of the
     receipt lines whose known cost was entered or last changed by a user with financial manage
@@ -682,6 +706,8 @@ def prepare_posting(
         zone = ZoneInfo(current.user.organization.station_zone)
         requested = _movements(cleaned, targets, rows, transaction_type, instant, zone, transit)
         _balances(org_id, requested, floor_at_zero)
+        if transaction_type in {"WITHDRAWAL", "TRANSFER"}:
+            _held_available(org_id, requested)
         if instant < recorded:
             for movement in requested:
                 _never_negative(movement, instant)
@@ -741,6 +767,15 @@ def prepare_posting(
                 for line, movement in zip(created, movements, strict=True)
             ],
         )
+        if transaction_type == "DISPOSITION":
+            disposed = holds.consume_disposed(
+                receipt,
+                current,
+                created,
+                receipt.response_body.get("disposition_id") or transaction_id,
+            )
+            if hold_disposals is not None:
+                hold_disposals.extend(disposed)
         if floor_at_zero:
             return created, removed
         return created

@@ -80,6 +80,10 @@ def home(request):
         can_dispose = (
             can_view_stock or Access(user).anywhere("adjust") or allowed_at_root(user, "adjust")
         )
+        # Holds and recall (MOV-12): holds are visible wherever stock is; placing and releasing
+        # need adjust at the hold's scope, checked by the hold pages.
+        can_hold = can_dispose
+        can_recall = can_view_stock
         # Custom withdrawal destinations, disposition reasons and property condition values are
         # inventory settings at the agency root (MOV-4, MOV-11, PROP-12).
         can_manage_destinations = resolve_access(
@@ -100,6 +104,7 @@ def home(request):
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
         can_use_property = can_withdraw = can_manage_destinations = can_count = False
         can_return = can_transfer = can_dispose = False
+        can_hold = can_recall = False
     return render(
         request,
         "inventory/home.html",
@@ -115,6 +120,8 @@ def home(request):
             "can_transfer": can_transfer,
             "can_return": can_return,
             "can_dispose": can_dispose,
+            "can_hold": can_hold,
+            "can_recall": can_recall,
             "can_manage_destinations": can_manage_destinations,
             "can_count": can_count,
             "can_view_discrepancies": can_view_discrepancies,

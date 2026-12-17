@@ -74,7 +74,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0051_two_stage_transfer_rules"),
+        ("cya_inventory", "0053_stock_hold_rules"),
     ]
 
     operations = [

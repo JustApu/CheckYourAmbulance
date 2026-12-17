@@ -26,7 +26,7 @@ Inventory settings at the agency root adds, renames, reorders, deactivates and r
 
 The editor and `dispositions._select` use `allocation.suggest` / `allocation.validate` with `operation="DISPOSITION"`:
 - suggestions stay usable-stock only (LOT-4);
-- physical picks may be usable, expired, held or quarantined, but never in transit (LOT-3/4, MOV-12);
+- physical picks may be usable, expired, held or quarantined, but never in transit (LOT-3/4, MOV-12); a posted disposition consumes quantity holds in placement order and records the events, while item/lot holds stay active for future matching stock;
 - the line's picks must be complete (`SELECTION_SHORT` is refused), no group is over-picked (`INSUFFICIENT_STOCK`), and no group appears twice in the document;
 - the service computes `physical_override` from the unordered pick set versus a fresh suggestion.
 

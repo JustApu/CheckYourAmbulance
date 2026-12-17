@@ -13,10 +13,12 @@ from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
+from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
 from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
 from cya.inventory import property_views as inventory_property_views
+from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
@@ -110,6 +112,10 @@ urlpatterns = [
         inventory_disposition_views.disposition_detail,
         name="inventory-disposition",
     ),
+    path("holds/", inventory_holds_views.hold_list, name="inventory-holds"),
+    path("holds/new/", inventory_holds_views.hold_new, name="inventory-hold-new"),
+    path("holds/<str:hold_id>/", inventory_holds_views.hold_detail, name="inventory-hold"),
+    path("recall/", inventory_recall_views.recall_trace, name="inventory-recall"),
     path(
         "disposition-reasons/",
         inventory_disposition_views.disposition_reason_list,
