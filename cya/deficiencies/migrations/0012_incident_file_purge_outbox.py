@@ -109,7 +109,7 @@ def refuse_reverse_with_incident_purges(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_deficiencies", "0011_stored_file_documents"),
-        ("cya_inventory", "0058_property_incident_file_purge"),
+        ("cya_inventory", "0060_property_incident_file_purge"),
     ]
 
     operations = [

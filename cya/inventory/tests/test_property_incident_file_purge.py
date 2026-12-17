@@ -51,7 +51,7 @@ from cya.routing.tests import RoutingAuditCleanup
 OWNER = "PROPERTY_INCIDENT_FILE"
 RESTORE_SERVICE = "worker.photo_purge_restore"
 MIGRATIONS = (
-    ("cya.inventory.migrations.0058_property_incident_file_purge", "refuse_reverse_with_purges"),
+    ("cya.inventory.migrations.0060_property_incident_file_purge", "refuse_reverse_with_purges"),
     (
         "cya.deficiencies.migrations.0012_incident_file_purge_outbox",
         "refuse_reverse_with_incident_purges",

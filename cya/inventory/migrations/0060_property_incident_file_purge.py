@@ -19,7 +19,7 @@ from django.db import migrations, models
 
 from cya.core.role_widening import replace_trigger
 
-_rules = importlib.import_module("cya.inventory.migrations.0057_property_incident_file_rules")
+_rules = importlib.import_module("cya.inventory.migrations.0059_property_incident_file_rules")
 
 REMOVE = "PROPERTY_INCIDENT_FILE_REMOVE"
 PURGE = "PROPERTY_INCIDENT_FILE_PURGE"
@@ -79,7 +79,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0057_property_incident_file_rules"),
+        ("cya_inventory", "0059_property_incident_file_rules"),
     ]
 
     operations = [
