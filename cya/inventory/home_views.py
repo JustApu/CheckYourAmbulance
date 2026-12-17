@@ -80,8 +80,8 @@ def home(request):
         can_dispose = (
             can_view_stock or Access(user).anywhere("adjust") or allowed_at_root(user, "adjust")
         )
-        # Custom withdrawal destinations and disposition reasons are inventory settings at the
-        # agency root (MOV-4, MOV-11).
+        # Custom withdrawal destinations, disposition reasons and property condition values are
+        # inventory settings at the agency root (MOV-4, MOV-11, PROP-12).
         can_manage_destinations = resolve_access(
             role_ids=inventory_roles,
             permission="inventory_settings",

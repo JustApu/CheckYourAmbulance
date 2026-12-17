@@ -60,6 +60,10 @@ ROUTES = frozenset(
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
+        "inventory-property-conditions",
+        "inventory-incidents",
+        "inventory-incident-new",
+        "inventory-incident",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
@@ -97,6 +101,16 @@ VIEW_AS_READABLE = frozenset(
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
+        # Property conditions and incidents (SPEC 10.13 PROP-12, OQ-110, issue #617): the condition
+        # values need inventory settings at the agency root; the incident list and an incident show
+        # only the target user's own reports and assignments, and those whose subject's home grants
+        # the target user property; the report form shows only a subject the target user may
+        # report on. Changing a value, reporting and resolving are POSTs, refused under view-as by
+        # the middleware.
+        "inventory-property-conditions",
+        "inventory-incidents",
+        "inventory-incident-new",
+        "inventory-incident",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -179,6 +193,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
+        "inventory-property-conditions",
+        "inventory-incidents",
+        "inventory-incident-new",
+        "inventory-incident",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -236,6 +254,8 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "INSPECTION_ITEM_CATALOG_MAP": "InspectionItemCatalogMap",
         "PROPERTY_ASSIGNMENT": "PropertyAssignment",
         "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
+        "PROPERTY_CONDITION": "PropertyCondition",
+        "PROPERTY_INCIDENT": "PropertyIncident",
     }
 )
 
@@ -277,6 +297,8 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
         "property_assignment",  # issue #613: assignments, written once (SPEC 10.13 PROP-5)
         "property_assignment_event",  # issue #613: assignment history (PROP-5, PROP-6, AUD-1)
+        "property_condition_event",  # issue #617: condition value history (PROP-12, AUD-1)
+        "property_incident_event",  # issue #617: incident history (SPEC 10.13 PROP-12, AUD-1)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -307,6 +329,8 @@ MUTABLE_TABLES = frozenset(
         "inventory_disposition",  # issue #594: disposition header, frozen once posted
         "inventory_disposition_line",  # issue #594: disposition lines, draft-only
         "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
+        "property_condition",  # issue #617: agency condition values, never deleted (PROP-12)
+        "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
     }
 )
 # Versioned tables: each change is a new revision row that names its prior one.
@@ -323,6 +347,8 @@ VERSIONED_TABLES = frozenset(
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
     "inspection_item_catalog_map",
+    "property_incident_event",
+    "property_incident",
     "property_assignment_event",
     "property_assignment",
     "property_return_policy",
@@ -367,6 +393,8 @@ TEST_TRUNCATE_TABLES = (
     "stock_balance",
     "property_asset_event",
     "property_asset",
+    "property_condition_event",
+    "property_condition",
     "scan_label",
     "recipient_event",
     "recipient",

@@ -1,0 +1,25 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<section aria-labelledby="incident-new-heading">
+  <h2 id="incident-new-heading">Report a problem with {{ subject }}</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+    {% if assignment %}<input type="hidden" name="assignment_id" value="{{ assignment.pk }}">{% else %}<input type="hidden" name="asset_id" value="{{ asset.pk }}">{% endif %}
+    <fieldset><legend>What happened</legend>
+    {% for value, label in kinds %}
+    <p><input type="radio" id="incident-kind-{{ value|lower }}" name="kind" value="{{ value }}" required{% if form.kind == value %} checked{% endif %}> <label for="incident-kind-{{ value|lower }}">{{ label }}</label></p>
+    {% endfor %}
+    </fieldset>
+    <p><label for="incident-description">Describe it</label>
+    <textarea id="incident-description" name="description" maxlength="{{ max_description }}" rows="4" required>{{ form.description }}</textarea></p>
+    {% if conditions %}
+    <p><label for="incident-condition">Condition you saw (optional)</label>
+    <select id="incident-condition" name="condition_id"><option value="">Not recorded</option>{% for condition in conditions %}<option value="{{ condition.pk }}"{% if form.condition_id == condition.pk|stringformat:"s" %} selected{% endif %}>{{ condition.name }}</option>{% endfor %}</select></p>
+    {% endif %}
+    <button type="submit" class="button">Send the report</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

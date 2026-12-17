@@ -349,6 +349,10 @@ def seed_view_as_records(*, organization, crew, admin_context):
     from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
 
     ensure_default_disposition_reasons(organization.pk)
+    # The agency's property condition values (#617) for the condition page.
+    from cya.inventory.conditions import ensure_default_conditions
+
+    ensure_default_conditions(organization.pk)
     # The database admits a header only from its create command (#684), so the drafts are
     # recorded the way their create commands write them.
     from cya.testing.documents import record_draft_receipt, record_draft_withdrawal

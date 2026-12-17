@@ -20,7 +20,7 @@
     {% if asset.model_name %}<dt>Model</dt><dd>{{ asset.model_name }}</dd>{% endif %}
     {% if asset.barcode %}<dt>Barcode</dt><dd>{{ asset.barcode }}</dd>{% endif %}
     {% if asset.acquired_on %}<dt>Acquired on</dt><dd><time>{{ asset.acquired_on.isoformat }}</time></dd>{% endif %}
-    {% if asset.condition %}<dt>Condition</dt><dd>{{ asset.condition }}</dd>{% endif %}
+    <dt>Condition</dt><dd>{% if asset.condition %}{{ asset.condition.name }}{% if not asset.condition.active %} (inactive){% endif %}{% else %}Not recorded{% endif %}</dd>
     {% if show_cost %}<dt>Acquisition cost</dt><dd>{% if asset.acquisition_cost is None %}Unknown{% else %}{{ asset.acquisition_cost|floatformat:4 }}{% endif %}</dd>{% endif %}
   </dl>
 </section>
@@ -39,7 +39,15 @@
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="move"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="move-location">Where it is</label>
     <select id="move-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if asset.location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <p><label for="move-condition">Condition on arrival (optional)</label>
+    <select id="move-condition" name="condition_id"><option value="">Leave as it is</option>{% for value in conditions %}<option value="{{ value.pk }}">{{ value.name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Record where it is</button>
+  </form>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="condition"><input type="hidden" name="revision" value="{{ asset.revision }}">
+    <p><label for="condition">Condition</label>
+    <select id="condition" name="condition_id" required><option value="">Choose a condition</option>{% for value in conditions %}<option value="{{ value.pk }}"{% if asset.condition_id == value.pk %} selected{% endif %}>{{ value.name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Record the condition</button>
   </form>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="custodian"><input type="hidden" name="revision" value="{{ asset.revision }}">
@@ -103,6 +111,8 @@
     <input id="assign-expected" name="expected_return_on" type="date"></p>
     <p><label for="assign-reason">Reason for not following the default (if you don't)</label>
     <input id="assign-reason" name="override_reason" maxlength="2000"></p>
+    <p><label for="assign-condition">Condition at issue (optional)</label>
+    <select id="assign-condition" name="condition_id"><option value="">Not recorded</option>{% for condition in conditions %}<option value="{{ condition.pk }}">{{ condition.name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Assign</button>
   </form>
   {% endif %}
@@ -112,7 +122,7 @@
   {% if permanently_issued %}
   <p>This asset is permanently issued. Its status changes back when its assignment is returned or converted back.</p>
   {% else %}
-  <p>A permanent issue is made by assigning. Retiring and writing off are not available here yet.</p>
+  <p>A permanent issue is made by assigning. Retiring and writing off are outcomes of an incident: report a problem below, then resolve it.</p>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="status"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="status">Status</label>
@@ -122,6 +132,13 @@
     <button type="submit" class="button">Change the status</button>
   </form>
   {% endif %}
+</section>
+<section aria-labelledby="asset-incidents-heading">
+  <h2 id="asset-incidents-heading">Incidents</h2>
+  {% if not closed %}<p><a class="button" href="{% url 'inventory-incident-new' %}?asset={{ asset.pk }}">Report a problem</a></p>{% endif %}
+  {% for incident in incidents %}
+  <p><a href="{% url 'inventory-incident' incident.pk %}">{{ incident.kind_label }}, reported <time datetime="{{ incident.reported_at|utc_iso }}">{{ incident.reported_at|station_time }}</time></a>{% if incident.status == "OPEN" %} (open){% endif %}</p>
+  {% empty %}<p>No incidents.</p>{% endfor %}
 </section>
 <section aria-labelledby="asset-attach-heading">
   <h2 id="asset-attach-heading">Attachment</h2>

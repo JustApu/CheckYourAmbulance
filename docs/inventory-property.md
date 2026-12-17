@@ -23,7 +23,7 @@ An asset records:
 - an optional **serial number**, **make** and **model**;
 - an optional **barcode**, unique among the agency's assets. It cannot be an active catalog barcode (in any GTIN form) or have the form of a printed label (CAT-9). A catalog barcode cannot be added that an asset already has;
 - an optional **acquisition cost** (unknown when empty) and **acquisition date** (not in the future);
-- a **condition**: free text for now; configured values arrive with property incidents (issue #617);
+- a **condition**: one of the agency's condition values, or not recorded ([conditions and incidents](inventory-incidents.md), issue #617);
 - a **status**;
 - its **history**: one event per change, with the asset as the change left it.
 
@@ -47,12 +47,12 @@ A newly chosen custodian or responsible party must be an active recipient. A rec
 | In service | Yes | `PROPERTY_ASSET_STATUS` |
 | Out of service | Yes | `PROPERTY_ASSET_STATUS` |
 | Permanently issued | No | A permanent [assignment](inventory-assignments.md) to a person (PROP-6, issue #613) |
-| Retired | No | Property incidents (PROP-12, issue #617) |
-| Written off | No | Property incidents (PROP-12, issue #617) |
+| Retired | No | Resolving a [property incident](inventory-incidents.md) (PROP-12, issue #617) |
+| Written off | No | Resolving a [property incident](inventory-incidents.md) (PROP-12, issue #617) |
 
 - **Outstanding** assets are counted as accountable and valued. Permanently issued, retired and written-off assets are not, though they keep their records and history.
 - **Issuing permanently** is an [assignment](inventory-assignments.md) (issue #613). The status command neither sets nor clears it (`PERMANENT_ISSUE_VIA_ASSIGNMENT`); the assignment records the asset's status before the issue and restores it when the asset is returned or the assignment converted back. A permanently issued asset keeps a custodian: clearing it is refused (`CUSTODIAN_REQUIRED`). An asset issued permanently with the status command before #613 has no assignment and stays permanently issued (test data only).
-- **Retiring and writing off** are refused here (`STATUS_NOT_AVAILABLE`); they are decisions on property incidents.
+- **Retiring and writing off** are refused here (`STATUS_NOT_AVAILABLE`); they are outcomes of [property incidents](inventory-incidents.md), and the database refuses them from the status command too.
 - **A retired or written-off asset** changes no further, except its home location and cost (`ASSET_CLOSED`).
 
 Assignments (issue #613) change custody and permanent issue through the asset's own history: a custody change or status change written by an assignment command is bound to that command's assignment event. The direct custody and responsibility commands stay as they are.
@@ -98,6 +98,6 @@ Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALI
 - Assigning and returning returnable quantities (PROP-5): issue #613 part B. Assets are assigned in [assignments](inventory-assignments.md).
 - Acknowledgment and possession verification: issue #614.
 - Personnel separation and property recovery: issue #615.
-- Property incidents, conditions, retirement and write-off (PROP-12): issue #617.
+- Photos and documents on incidents: issue #617 part B.
 - Issuance policies and entitlements: issue #618.
 - Scanning an asset's barcode to open the asset: a later issue.
