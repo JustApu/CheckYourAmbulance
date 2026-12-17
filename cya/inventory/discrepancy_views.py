@@ -136,7 +136,9 @@ def _visible(user, discrepancy_id):
         raise Http404 from None
     row = (
         InventoryDiscrepancy.objects.filter(organization_id=user.organization_id, pk=discrepancy_id)
-        .select_related("location", "item", "variant", "assignee", "source_transaction")
+        .select_related(
+            "location", "item", "variant", "assignee", "source_transaction", "source_count_line"
+        )
         .first()
     )
     if row is None or not discrepancies.may(user, "view_stock", row.location_id):

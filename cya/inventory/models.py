@@ -725,6 +725,10 @@ LEDGER_TRANSACTION_TYPES = (
     # A guided correction's reversal (LCR-1, issue #596): each line takes back all or part of one
     # line of the transaction it corrects (``corrects``), named by ``reverses_line``.
     "CORRECTION",
+    # A count adjustment (CNT-4, issue #599): one line, effective when posted, bringing a stock
+    # group to what a reconciled count line found. It names that line (``count_line``); only the
+    # INVENTORY_COUNT_LINE_ADJUST command posts one.
+    "COUNT_ADJUSTMENT",
 )
 PROPERTY_LEDGER_TYPES = ("PROPERTY_ASSIGN", "PROPERTY_RETURN")
 # MOV-4 destinations of a withdrawal. CUSTOM is one of the agency's own destinations
@@ -809,6 +813,11 @@ class LedgerTransaction(models.Model):
     corrects = models.ForeignKey(
         "self", null=True, on_delete=models.PROTECT, related_name="corrections"
     )
+    # The reconciled count line a COUNT_ADJUSTMENT brings its stock group to (CNT-4, issue #599);
+    # one adjustment per line, and set on nothing else.
+    count_line = models.OneToOneField(
+        "InventoryCountLine", null=True, on_delete=models.PROTECT, related_name="adjustment"
+    )
 
     class Meta:
         db_table = "ledger_transaction"
@@ -843,6 +852,23 @@ class LedgerTransaction(models.Model):
             models.CheckConstraint(
                 condition=~models.Q(transaction_type="DISPOSITION") | models.Q(reason__regex=r"\S"),
                 name="ledger_txn_disposal_reason",
+            ),
+            # CNT-4: a count adjustment names its count line and carries its reason, effective
+            # when it is posted; nothing else names a count line.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        transaction_type="COUNT_ADJUSTMENT",
+                        count_line__isnull=False,
+                        reason__regex=r"\S",
+                        effective_at=models.F("recorded_at"),
+                    )
+                    | (
+                        ~models.Q(transaction_type="COUNT_ADJUSTMENT")
+                        & models.Q(count_line__isnull=True)
+                    )
+                ),
+                name="ledger_txn_count_adjustment",
             ),
         ]
         indexes = [
@@ -1126,6 +1152,10 @@ class InventoryDiscrepancy(models.Model):
     source_transaction = models.ForeignKey(
         LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
     )
+    # A COUNT_DIFFERENCE's source: the count line whose reconciliation found it (CNT-4, #599).
+    source_count_line = models.ForeignKey(
+        "InventoryCountLine", null=True, on_delete=models.PROTECT, related_name="discrepancies"
+    )
     assignee = models.ForeignKey(
         "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -1162,6 +1192,22 @@ class InventoryDiscrepancy(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(revision__gte=1), name="inv_discrepancy_revision"
+            ),
+            # At most one source; a count difference always comes from its count line (#599).
+            models.CheckConstraint(
+                condition=models.Q(source_transaction__isnull=True)
+                | models.Q(source_count_line__isnull=True),
+                name="inv_discrepancy_one_source",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(kind="COUNT_DIFFERENCE", source_count_line__isnull=False)
+                    | (
+                        ~models.Q(kind="COUNT_DIFFERENCE")
+                        & models.Q(source_count_line__isnull=True)
+                    )
+                ),
+                name="inv_discrepancy_count_source",
             ),
         ]
         indexes = [
@@ -2813,7 +2859,16 @@ class InventoryWithdrawalEvent(models.Model):
 COUNT_KINDS = ("SPOT", "SESSION")
 COUNT_STATUSES = ("OPEN", "FINISHED", "CANCELLED")
 COUNT_FINDINGS = ("COUNTED", "UNEXPECTED", "NOT_FOUND")
-COUNT_EVENT_TYPES = ("OPENED", "LINES_RECORDED", "FINISHED", "CANCELLED")
+COUNT_EVENT_TYPES = (
+    "OPENED",
+    "LINES_RECORDED",
+    "FINISHED",
+    "CANCELLED",
+    # CNT-4 (issue #599): reviewing a finished count.
+    "RECONCILED",
+    "ADJUSTED",
+    "RECOUNT_REQUESTED",
+)
 MAX_COUNT_TITLE = 200
 MAX_COUNT_NOTE = 2000
 MAX_COUNT_CANCEL_REASON = 2000
@@ -3055,7 +3110,7 @@ class InventoryCountEvent(models.Model):
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
     sequence = models.PositiveBigIntegerField()
-    event_type = models.CharField(max_length=14)
+    event_type = models.CharField(max_length=17)
     snapshot = models.JSONField()
     recorded_at = models.DateTimeField()
 
@@ -3075,6 +3130,120 @@ class InventoryCountEvent(models.Model):
 
     def __str__(self):
         return f"InventoryCountEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Count reconciliation (SPEC 10.10 CNT-4, DSC-1; issue #599). A finished count is reconciled
+# against the ledger: each current line's expected quantity is the stock group's balance at that
+# line's counted_at, as the ledger records it when read. Each run is kept, with one result per
+# current line; lines and counts are never edited. Adjustments are COUNT_ADJUSTMENT ledger
+# transactions naming their line (ledger_transaction.count_line); a recount request marks a line.
+MAX_RECOUNT_REASON = 2000
+
+
+class InventoryCountReconciliation(models.Model):
+    """One reconciliation run of a finished count, by its command, at its instant (CNT-4).
+
+    ``recorded_at`` is the instant the ledger was read; ``run_number`` counts the count's runs
+    from 1.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(
+        InventoryCount, on_delete=models.PROTECT, related_name="reconciliations"
+    )
+    run_number = models.PositiveIntegerField()
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_count_reconciliation"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_rec_org_id"),
+            models.UniqueConstraint(fields=["count", "run_number"], name="inv_count_rec_run"),
+            models.CheckConstraint(
+                condition=models.Q(run_number__gte=1), name="inv_count_rec_run_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountReconciliation #{self.run_number} ({self.pk})"
+
+
+class InventoryCountLineResult(models.Model):
+    """One current line's result in one run (CNT-4): expected and difference in base units.
+
+    ``discrepancy`` is the COUNT_DIFFERENCE discrepancy covering a non-zero difference: opened by
+    this run, or kept open from the line's previous run when the difference is unchanged.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    reconciliation = models.ForeignKey(
+        InventoryCountReconciliation, on_delete=models.PROTECT, related_name="results"
+    )
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="+")
+    line = models.ForeignKey(InventoryCountLine, on_delete=models.PROTECT, related_name="results")
+    expected_quantity = models.BigIntegerField()
+    difference = models.BigIntegerField()
+    discrepancy = models.ForeignKey(
+        "InventoryDiscrepancy", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_count_line_result"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_res_org_id"),
+            models.UniqueConstraint(
+                fields=["reconciliation", "line"], name="inv_count_res_line_once"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(discrepancy__isnull=True) | ~models.Q(difference=0),
+                name="inv_count_res_discrepancy",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountLineResult {self.difference} ({self.pk})"
+
+
+class InventoryCountRecountRequest(models.Model):
+    """A current line of a finished count marked for recount, with a reason (CNT-4).
+
+    Satisfied, as read, by any later line of a finished count with the same stock group.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="+")
+    line = models.OneToOneField(
+        InventoryCountLine, on_delete=models.PROTECT, related_name="recount_request"
+    )
+    reason = models.TextField()
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_count_recount_request"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_rcr_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="inv_count_rcr_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountRecountRequest ({self.pk})"
 
 
 # Returns (SPEC 10.8 MOV-9, 10.7 CST-2, LOT-1, issue #593). A return brings stock back into a

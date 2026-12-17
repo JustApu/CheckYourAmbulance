@@ -16,6 +16,7 @@
     {% if row.expiry %}<dt>Expires</dt><dd>{{ row.expiry.isoformat }}</dd>{% endif %}
     {% if row.quantity %}<dt>Difference</dt><dd>{{ row.quantity }}{% if row.item %} {{ row.item.base_unit }}{% endif %}</dd>{% endif %}
     {% if row.source_transaction %}<dt>Source transaction</dt><dd><code>{{ row.source_transaction.pk }}</code></dd>{% endif %}
+    {% if row.source_count_line %}<dt>Source count</dt><dd><a href="{% url 'inventory-count' row.source_count_line.count_id %}">The count whose reconciliation found this difference</a></dd>{% endif %}
     <dt>Opened</dt><dd><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time></dd>
     <dt>Assigned to</dt><dd>{% if row.assignee %}{{ row.assignee.display_name }}{% else %}Unassigned{% endif %}</dd>
   </dl>

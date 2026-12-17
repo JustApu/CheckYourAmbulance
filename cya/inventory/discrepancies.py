@@ -118,12 +118,15 @@ def open_discrepancy(
     expiry=None,
     quantity=None,
     source_transaction=None,
+    source_count_line=None,
 ):
     """Open a discrepancy inside the ``apply`` of the command that found the difference.
 
     ``current`` is that command's actor; ``quantity`` is the size of the difference in base units,
-    when it has one. Returns the new discrepancy. Raises ValueError for a caller's mistake: a
-    discrepancy is never opened from user input directly.
+    when it has one. A discrepancy has at most one source: the transaction or, for a
+    COUNT_DIFFERENCE (and only for one), the count line whose reconciliation found it (#599).
+    Returns the new discrepancy. Raises ValueError for a caller's mistake: a discrepancy is never
+    opened from user input directly.
     """
     if kind not in DISCREPANCY_KINDS:
         raise ValueError("unknown discrepancy kind")
@@ -136,9 +139,13 @@ def open_discrepancy(
     if not isinstance(lot, str) or len(lot) > MAX_LOT:
         raise ValueError("invalid lot")
     organization_id = location.organization_id
-    for record in (item, variant, source_transaction):
+    for record in (item, variant, source_transaction, source_count_line):
         if record is not None and record.organization_id != organization_id:
             raise ValueError("a discrepancy stays in its agency")
+    if source_transaction is not None and source_count_line is not None:
+        raise ValueError("a discrepancy has at most one source")
+    if (kind == "COUNT_DIFFERENCE") != (source_count_line is not None):
+        raise ValueError("a count difference, and only one, comes from its count line")
     if source_transaction is not None and source_transaction.command_id != receipt.pk:
         # The source command opens its own discrepancy (migration 0016 checks it too).
         raise ValueError("a discrepancy is opened by its source transaction's command")
@@ -153,10 +160,20 @@ def open_discrepancy(
         quantity=quantity,
         summary=" ".join(summary.split()),
         source_transaction=source_transaction,
+        source_count_line=source_count_line,
         opened_at=receipt.recorded_at,
     )
     _write_event(receipt, current, row, "OPENED")
     return row
+
+
+def link_adjustment(receipt, current, row, adjustment):
+    """Link a count adjustment to its line's open discrepancy inside the adjusting command's
+    ``apply`` (CNT-4, DSC-1, #599); its status stays for people to decide. ``row`` is locked by
+    the caller."""
+    row.revision += 1
+    row.save(update_fields=["revision"])
+    _write_event(receipt, current, row, "CORRECTION_LINKED", correction=adjustment)
 
 
 def _run(context, command_type, request, build):
@@ -349,8 +366,8 @@ def link_discrepancy_correction(*, discrepancy_id, revision, transaction_id, **c
                 raise CommandRefused("TRANSACTION_NOT_FOUND")
             if row.source_transaction_id == correction.pk:
                 raise CommandRefused("CORRECTION_IS_SOURCE")
-            if correction.corrects_id is None:
-                # Only an LCR-1 correction (#596) is linked; other sources add theirs here.
+            if correction.corrects_id is None and correction.transaction_type != "COUNT_ADJUSTMENT":
+                # Only an LCR-1 correction (#596) or a count adjustment (CNT-4, #599) is linked.
                 raise CommandRefused("NOT_A_CORRECTION")
             if InventoryDiscrepancyEvent.objects.filter(
                 discrepancy=row, correction_transaction=correction

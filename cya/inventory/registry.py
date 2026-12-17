@@ -310,6 +310,9 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
         "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
         "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
+        "inventory_count_reconciliation",  # issue #599: reconciliation runs (SPEC 10.10 CNT-4)
+        "inventory_count_line_result",  # issue #599: expected and difference per line (CNT-4)
+        "inventory_count_recount_request",  # issue #599: lines marked for recount (CNT-4)
         "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
         "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
         "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
@@ -400,6 +403,9 @@ TEST_TRUNCATE_TABLES = (
     "inventory_withdrawal",
     "inventory_destination_event",
     "inventory_destination",
+    "inventory_count_recount_request",
+    "inventory_count_line_result",
+    "inventory_count_reconciliation",
     "inventory_count_event",
     "inventory_count_line",
     "inventory_count_group",
