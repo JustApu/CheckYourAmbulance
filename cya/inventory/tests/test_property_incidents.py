@@ -651,6 +651,33 @@ class IncidentPageTests(IncidentCase):
         self.assertNotContains(asset_page, "/inventory/incidents/new/")
         self.assertContains(asset_page, f"/inventory/incidents/{incident_id}/")
 
+    def test_history_shows_each_condition_value_by_its_name_at_the_time(self):
+        # PROP-12: renaming a value leaves the history it was recorded in as it was.
+        self.change(assets.set_condition, self.asset_id, condition_id=self.fair)
+        incident_id = self.report(condition_id=self.fair)
+        self.invoke(
+            conditions.update_condition,
+            condition_id=self.fair,
+            revision=1,
+            values={"name": "Worn", "sort_order": "20"},
+        )
+        changed = PropertyAssetEvent.objects.get(
+            asset_id=self.asset_id, event_type="CONDITION_CHANGED"
+        ).recorded_at
+        renamed = PropertyConditionEvent.objects.get(condition_id=self.fair).recorded_at
+        self.assertEqual(
+            conditions.names_at(self.org.pk, [(self.fair, changed), (self.fair, renamed)]),
+            {(self.fair, changed): "Fair", (self.fair, renamed): "Worn"},
+        )
+        path = f"/inventory/property/{self.asset_id}/"
+        asset_page = self.call(property_detail, self.admin, path, asset_id=self.asset_id)
+        self.assertContains(asset_page, "<dt>Condition</dt><dd>Worn</dd>")
+        self.assertContains(asset_page, "Fair")
+        path = f"/inventory/incidents/{incident_id}/"
+        incident_page = self.call(incident_detail, self.admin, path, incident_id=incident_id)
+        self.assertContains(incident_page, "<dt>Condition seen</dt><dd>Fair</dd>")
+        self.assertNotContains(incident_page, "Worn")
+
 
 class QuantityIncidentTests(QuantityCase):
     """A loss or damage of a returnable quantity is recorded only (OQ-110): nothing is released,

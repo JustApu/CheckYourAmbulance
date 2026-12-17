@@ -14,6 +14,7 @@ Each agency has its own list of condition values. Every agency is seeded once wi
 
 - **Property conditions** (`/inventory/property-conditions/`) adds, renames, reorders, deactivates and reactivates values. It needs **inventory settings** at the agency root (IAZ-2); a refusal is audited as `MANAGE_PROPERTY_CONDITIONS`. It is linked from the Inventory page.
 - A value is never deleted. A deactivated value is not offered and cannot be recorded, but the assets and history that name it keep it.
+- History shows a value by the name it had when the event was recorded or the incident reported (PROP-12): the seeded name, then the name each of its events left (`conditions.names_at`). An asset's current condition shows the current name.
 - Each change is one audited command (`PROPERTY_CONDITION_CREATE`, `PROPERTY_CONDITION_UPDATE`, `PROPERTY_CONDITION_SET_ACTIVE`; audit target `PROPERTY_CONDITION`) with its history event.
 
 ## An asset's condition

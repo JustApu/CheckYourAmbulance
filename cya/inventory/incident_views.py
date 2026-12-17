@@ -303,7 +303,6 @@ def incident_detail(request, incident_id):
                 "assignment__asset__item",
                 "assignment__item",
                 "assignment__variant",
-                "reported_condition",
                 "reported_by",
                 "resolved_by",
             )
@@ -353,6 +352,13 @@ def incident_detail(request, incident_id):
         assignment_visible = row.assignment_id is not None and access.allows(
             "property", incidents.home_of(assignment=row.assignment)
         )
+        # The value as it was named when the incident was reported (PROP-12).
+        seen = (row.reported_condition_id, row.reported_at)
+        reported_condition = (
+            conditions.names_at(user.organization_id, [seen]).get((str(seen[0]), seen[1]))
+            if row.reported_condition_id
+            else None
+        )
     except (DatabaseError, AuthorizationUnavailable) as failure:
         logger.error("property incident unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template, "Incident unavailable")
@@ -365,6 +371,7 @@ def incident_detail(request, incident_id):
         {
             "title": f"Incident: {row.subject}",
             "incident": row,
+            "reported_condition": reported_condition,
             "events": events,
             "outcomes": outcomes,
             "recovered_choices": [

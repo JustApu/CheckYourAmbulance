@@ -62,6 +62,44 @@ def ensure_default_conditions(organization_id):
     return len(missing)
 
 
+def names_at(organization_id, wanted):
+    """The name each condition value had at each instant (PROP-12: history keeps each value's
+    name at the time). ``wanted`` holds (condition id, instant) pairs; the answer maps each pair,
+    with the id as a string, to that name.
+
+    A value's names are its seeded name, if it was seeded (seeding records no event), then the
+    name each of its events left, from that event's time. An instant before any of them takes
+    the earliest known name."""
+    ids = {condition_id for condition_id, _at in wanted}
+    if not ids:
+        return {}
+    seeded = {seed_key: name for seed_key, name, _order in DEFAULT_CONDITIONS}
+    current, timelines = {}, {}
+    for row in PropertyCondition.objects.filter(organization_id=organization_id, pk__in=ids):
+        current[str(row.pk)] = row.name
+        timelines[str(row.pk)] = [(None, seeded[row.seed_key])] if row.seed_key in seeded else []
+    events = (
+        PropertyConditionEvent.objects.filter(organization_id=organization_id, condition_id__in=ids)
+        .order_by("condition_id", "sequence")
+        .values_list("condition_id", "recorded_at", "snapshot")
+    )
+    for condition_id, recorded_at, snapshot in events:
+        name = snapshot.get("name") if isinstance(snapshot, dict) else None
+        if name:
+            timelines[str(condition_id)].append((recorded_at, name))
+    names = {}
+    for condition_id, at in wanted:
+        key = str(condition_id)
+        timeline = timelines.get(key, [])
+        name = timeline[0][1] if timeline else current.get(key)
+        for start, value in timeline:
+            if start is None or start <= at:
+                name = value
+        if name is not None:
+            names[(key, at)] = name
+    return names
+
+
 def active_conditions(organization_id):
     """The agency's active values in list order: sort order, then name."""
     return list(
