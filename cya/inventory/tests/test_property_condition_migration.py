@@ -135,11 +135,22 @@ class ConditionMigrationTests(PropertyCase):
             _migrate(BEFORE)
             before = self.asset_triggers(names)
             self.assertEqual(set(before), set(names))
+            # 0055's keys on the asset tables leave no index behind to block the next forward run.
+            self.assertEqual(self.condition_key_indexes(), [])
             for name in names:
                 self.assertNotEqual(before[name], latest[name])
         finally:
             _migrate(_latest())
         self.assertEqual(self.asset_triggers(names), latest)
+
+    def condition_key_indexes(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT DISTINCT TABLE_NAME, INDEX_NAME FROM information_schema.STATISTICS"
+                " WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME IN (%s, %s)",
+                ["cya_property_asset_cond_org_fk", "cya_property_asset_evt_cond_org_fk"],
+            )
+            return list(cursor.fetchall())
 
     def asset_triggers(self, names):
         with connection.cursor() as cursor:
