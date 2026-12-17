@@ -24,8 +24,9 @@ The triggers' current text is taken from the migrations that last wrote them
 ``_in_flight`` with the creator and time added. Reversing restores that text. No data changes, and
 no reverse guard is needed: a row valid under these rules is valid under the old ones.
 
-Renumbering note: 0041 is a placeholder. PRs #679 to #683 take 0033 to 0040 first; this file and
-its dependency are renumbered onto the latest inventory migration at the final rebase.
+Renumbering note: 0039 follows main's latest inventory migration (0038_transfer_rules, PR #682).
+If another inventory migration merges first, this file and its dependency are renumbered onto
+the latest one at the final rebase.
 """
 
 import importlib
@@ -106,7 +107,7 @@ WITHDRAWAL_REVERSE_SQL = [
 
 class Migration(migrations.Migration):
     # Rebased onto the latest inventory migration when the PRs before it merge.
-    dependencies = [("cya_inventory", "0036_return_rules")]
+    dependencies = [("cya_inventory", "0038_transfer_rules")]
     operations = [
         migrations.RunSQL(sql=RECEIPT_SQL, reverse_sql=RECEIPT_REVERSE_SQL),
         migrations.RunSQL(sql=WITHDRAWAL_SQL, reverse_sql=WITHDRAWAL_REVERSE_SQL),
