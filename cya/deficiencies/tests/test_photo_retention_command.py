@@ -8,7 +8,9 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
 
+from cya.deficiencies import stored_file_owners
 from cya.deficiencies.photo_lifecycle import PhotoRetentionReport
+from cya.inventory.incident_file_lifecycle import remove_expired_incident_copies
 
 COMMAND = "cya.deficiencies.management.commands.prune_closed_deficiency_photo_copies"
 ORGANIZATION_ID = "00000000-0000-4000-8000-000000000617"
@@ -54,6 +56,50 @@ class PhotoRetentionCommandTests(SimpleTestCase):
         self.assertEqual(
             self.output.strip(),
             f"{ORGANIZATION_ID}: removed=3 already=4 skipped=1 errors=0",
+        )
+
+    def test_runs_the_incident_file_job_from_the_live_registry(self):
+        registered = stored_file_owners.registered_retention_jobs()
+        self.assertIn(remove_expired_incident_copies, registered)
+        reports = [PhotoRetentionReport(removed=4, already=1, skipped=2, errors=0)] + [
+            PhotoRetentionReport(already=1) for _job in registered[1:]
+        ]
+        stand_ins = {
+            job: mock.Mock(return_value=report)
+            for job, report in zip(
+                (
+                    remove_expired_incident_copies,
+                    *(j for j in registered if j is not remove_expired_incident_copies),
+                ),
+                reports,
+                strict=True,
+            )
+        }
+        out = StringIO()
+        with (
+            mock.patch.object(
+                stored_file_owners, "_RETENTION_JOBS", [stand_ins[job] for job in registered]
+            ),
+            mock.patch(f"{COMMAND}.use_agency", side_effect=_no_agency),
+            mock.patch(
+                f"{COMMAND}.remove_expired_server_copies",
+                return_value=PhotoRetentionReport(removed=1, already=2, skipped=3),
+            ),
+        ):
+            call_command(
+                "prune_closed_deficiency_photo_copies",
+                organization_id=ORGANIZATION_ID,
+                limit=5,
+                stdout=out,
+            )
+
+        stand_ins[remove_expired_incident_copies].assert_called_once_with(ORGANIZATION_ID, limit=5)
+        for stand_in in stand_ins.values():
+            stand_in.assert_called_once_with(ORGANIZATION_ID, limit=5)
+        others = len(registered) - 1
+        self.assertEqual(
+            out.getvalue().strip(),
+            f"{ORGANIZATION_ID}: removed=5 already={3 + others} skipped=5 errors=0",
         )
 
     def test_an_error_in_a_registered_job_fails_the_command(self):
