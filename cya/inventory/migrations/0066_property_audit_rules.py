@@ -31,8 +31,9 @@ _conditions = importlib.import_module(
     "cya.inventory.migrations.0055_property_condition_incident_rules"
 )
 _corrections = importlib.import_module("cya.inventory.migrations.0057_ledger_correction_rules")
+_thresholds = importlib.import_module("cya.inventory.migrations.0062_stock_threshold_rules")
 _reconciliation = importlib.import_module(
-    "cya.inventory.migrations.0059_count_reconciliation_rules"
+    "cya.inventory.migrations.0064_count_reconciliation_rules"
 )
 _rewrite = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")._rewrite
 _reverse = _suppliers._reverse
@@ -202,12 +203,13 @@ for _table, _prefix in (
     ]
 
 # One schedule per scope (PROP-10): a stored key over every scope column, never NULL because each
-# part is (CONCAT_WS skips nothing here: each NULL id is replaced, each text is hex-encoded).
+# part is (CONCAT_WS skips nothing here: each NULL id is replaced, each text is hex-encoded). Each
+# CHAR(32) id is RTRIMmed: MariaDB refuses a CHAR column in CONCAT in a generated column (1901).
 SCOPE_KEY_SQL = [
     "ALTER TABLE `property_audit_schedule` ADD COLUMN `scope_key` CHAR(64) CHARACTER SET ascii "
-    "COLLATE ascii_bin AS (SHA2(CONCAT_WS('|', IFNULL(`home_location_id`,'-'), HEX(`category`), "
-    "IFNULL(`location_id`,'-'), IFNULL(`vehicle_id`,'-'), HEX(`vehicle_text`), "
-    "IFNULL(`custodian_id`,'-'), IFNULL(`responsible_id`,'-')), 256)) STORED",
+    "COLLATE ascii_bin AS (SHA2(CONCAT_WS('|', IFNULL(RTRIM(`home_location_id`),'-'), HEX(`category`), "
+    "IFNULL(RTRIM(`location_id`),'-'), IFNULL(RTRIM(`vehicle_id`),'-'), HEX(`vehicle_text`), "
+    "IFNULL(RTRIM(`custodian_id`),'-'), IFNULL(RTRIM(`responsible_id`),'-')), 256)) STORED",
     "ALTER TABLE `property_audit_schedule` ADD CONSTRAINT `prop_audit_sched_scope_key` "
     "UNIQUE (`organization_id`, `scope_key`)",
 ]
@@ -577,17 +579,18 @@ ASSET_EVENT_REVERSE_SQL = [
 
 # The audit targets ----------------------------------------------------------------------------
 
-KEPT_TARGETS = (*_corrections.KEPT_TARGETS, "LEDGER_CORRECTION")
+# Rewritten from the latest writer, #600's 0062, keeping every target it allows.
+KEPT_TARGETS = (*_thresholds.KEPT_TARGETS, "STOCK_THRESHOLD")
 AUDIT_TARGET_CHECK = _rewrite(
-    _corrections.AUDIT_TARGET_CHECK,
-    [("'LEDGER_CORRECTION')", "'LEDGER_CORRECTION','PROPERTY_AUDIT','PROPERTY_AUDIT_SCHEDULE')")],
+    _thresholds.AUDIT_TARGET_CHECK,
+    [("'STOCK_THRESHOLD')", "'STOCK_THRESHOLD','PROPERTY_AUDIT','PROPERTY_AUDIT_SCHEDULE')")],
 )
 CREATE_AUDIT_TARGET_GUARD = _rewrite(
-    _corrections.CREATE_AUDIT_TARGET_GUARD,
+    _thresholds.CREATE_AUDIT_TARGET_GUARD,
     [
         (
-            "t.organization_id=NEW.organization_id AND t.transaction_type='CORRECTION')) THEN",
-            "t.organization_id=NEW.organization_id AND t.transaction_type='CORRECTION'))\n"
+            "t.organization_id=NEW.organization_id)) THEN",
+            "t.organization_id=NEW.organization_id))\n"
             " OR (NEW.target_type = 'PROPERTY_AUDIT' AND NOT EXISTS (\n"
             " SELECT 1 FROM property_audit pa WHERE pa.id=NEW.target_id AND "
             "pa.organization_id=NEW.organization_id))\n"
@@ -611,10 +614,10 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _corrections.CREATE_AUDIT_TARGET_GUARD,
+    _thresholds.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
     f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK "
-    f"({_corrections.AUDIT_TARGET_CHECK})",
+    f"({_thresholds.AUDIT_TARGET_CHECK})",
 ]
 
 SQL = [*NEW_TABLE_SQL, *SCOPE_KEY_SQL, *DISCREPANCY_SQL, *ASSET_EVENT_SQL, *AUDIT_SQL]
@@ -657,7 +660,7 @@ def refuse_reverse_with_audits(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0060_property_audits")]
+    dependencies = [("cya_inventory", "0065_property_audits")]
     operations = [
         migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
         # Reverse guard runs first on unapply, so it goes last here.

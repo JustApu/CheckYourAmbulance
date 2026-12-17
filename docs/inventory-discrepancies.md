@@ -65,7 +65,7 @@ Each change is an audited command. Each one:
 - **Tenant references:** every reference stays in the agency. A variant belongs to its item.
 - **Opening state:** a discrepancy opens *open*, unassigned and at revision 1.
 - **Fixed facts:** these never change: agency, kind, location, item, variant, lot, expiry, quantity, summary, source and opening time.
-- **Count sources (`0059_count_reconciliation_rules`, #599):** a discrepancy names a count line exactly when it is a `COUNT_DIFFERENCE`, never with a source transaction too; it is opened only by the running `INVENTORY_COUNT_RECONCILE` of that line's finished count, with the line's stock group, at the command's instant. `INVENTORY_COUNT_LINE_ADJUST` may write `CORRECTION_LINKED` only for its own `COUNT_ADJUSTMENT` of the discrepancy's line.
+- **Count sources (`0064_count_reconciliation_rules`, #599):** a discrepancy names a count line exactly when it is a `COUNT_DIFFERENCE`, never with a source transaction too; it is opened only by the running `INVENTORY_COUNT_RECONCILE` of that line's finished count, with the line's stock group, at the command's instant. `INVENTORY_COUNT_LINE_ADJUST` may write `CORRECTION_LINKED` only for its own `COUNT_ADJUSTMENT` of the discrepancy's line.
 - **Revisions:** each update moves the revision by one.
 - **Dismissal:** a dismissed discrepancy has a reason, and only a dismissed one has one (a CHECK).
 - **Deletion:** discrepancies are never deleted.

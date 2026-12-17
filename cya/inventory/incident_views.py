@@ -8,7 +8,10 @@
   assignment; anyone reports on an open assignment to themselves. Another subject reads as not
   found.
 - ``/inventory/incidents/<id>/``: one incident, with the form to resolve it for a viewer with
-  ``property`` at its subject's home. Another viewer sees it only if it is their own.
+  ``property`` at its subject's home. Another viewer sees it only if it is their own. Its files
+  (PHO-10) are listed for the audience ``incident_files.may_see`` names, with links and forms
+  from ``cya.inventory.incident_file_views``; while viewing as another user, only who added each
+  file and when.
 
 Writes go through cya.inventory.incidents, which checks every grant again under its own lock.
 """
@@ -27,7 +30,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import assignment as assignments
-from cya.inventory import conditions, incidents
+from cya.inventory import conditions, incident_files, incidents
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import subject_text
 from cya.inventory.catalog_views import _context, _operation_id, _run
@@ -35,6 +38,7 @@ from cya.inventory.models import (
     MAX_INCIDENT_DESCRIPTION,
     MAX_INCIDENT_REASON,
     PROPERTY_INCIDENT_KINDS,
+    PROPERTY_INCIDENT_MAX_FILES,
     PROPERTY_INCIDENT_QUANTITY_KINDS,
     PropertyAsset,
     PropertyAssignment,
@@ -58,6 +62,18 @@ OUTCOME_LABELS = {
 }
 STATE_LABELS = {"OPEN": "Open", "RESOLVED": "Resolved"}
 EVENT_LABELS = {"REPORTED": "Reported", "RESOLVED": "Resolved"}
+FILE_KIND_LABELS = {"JPEG": "Photo", "PDF": "PDF document"}
+SAVED_MESSAGES = {
+    "1": "The incident was saved.",
+    "file": "The file was added.",
+    "file-removed": "The file was removed.",
+    "file-purged": "The file was purged. Its copies are deleted shortly.",
+}
+# PHO-5, with documents (PHO-10).
+FILE_WARNING = (
+    "Do not photograph patients, patient information or anything that identifies a person, "
+    "and do not add documents that contain patient information."
+)
 REFUSALS = {
     "ASSET_NOT_FOUND": "That asset was not found.",
     "ASSIGNMENT_NOT_FOUND": "That assignment was not found.",
@@ -286,37 +302,142 @@ def _resolve_command(request, user, row):
     )
 
 
+TEMPLATE = "inventory/property_incident.html"
+
+
+def load_incident(user, incident_id):
+    """``(access, row, may_resolve)`` for an incident ``user`` may see; ``row`` is None for one
+    they may not see or that does not exist. Raises DatabaseError or AuthorizationUnavailable."""
+    access = assets.Access(user)
+    try:
+        uuid.UUID(incident_id)
+    except ValueError:
+        return access, None, False
+    row = (
+        PropertyIncident.objects.select_related(
+            "asset__item",
+            "assignment__asset__item",
+            "assignment__item",
+            "assignment__variant",
+            "reported_by",
+            "resolved_by",
+        )
+        .filter(organization_id=user.organization_id, pk=incident_id)
+        .first()
+    )
+    if row is not None and not incidents.may_view(user, access, row):
+        row = None
+    may_resolve = row is not None and incidents.may_resolve(access, row)
+    return access, row, may_resolve
+
+
+def _files_context(request, user, access, row):
+    """The incident's files for the PHO-10 audience; only who and when while viewing as."""
+    troubleshooting = getattr(request, "cya_view_as_context", None) is not None
+    if not incident_files.may_see(user, access, row):
+        # Who may not see the files may still remove their own (PHO-10), without opening them.
+        own = [] if troubleshooting else list(incident_files.current_files(row))
+        own = [item for item in own if item.actor_user_id == user.pk]
+        for item in own:
+            item.kind_label = FILE_KIND_LABELS.get(item.stored_file.kind, "File")
+        return {"files_visible": False, "own_files": own}
+    files = list(incident_files.current_files(row))
+    for item in files:
+        item.kind_label = FILE_KIND_LABELS.get(item.stored_file.kind, "File")
+        item.may_remove = not troubleshooting and incident_files.may_remove(user, access, item, row)
+    removed = list(incident_files.removed_files(row))
+    purges = incident_files.purges_by_file(row)
+    may_purge = (
+        not troubleshooting and access is not None and incident_files.may_purge(access.roles)
+    )
+    for event in removed:
+        event.kind_label = FILE_KIND_LABELS.get(event.file.stored_file.kind, "File")
+        event.purge = purges.get(event.file_id)
+        event.may_purge = may_purge and event.purge is None
+    return {
+        "files_visible": True,
+        "troubleshooting": troubleshooting,
+        "files": files,
+        "removed_files": removed,
+        "may_add_file": (
+            not troubleshooting
+            and row.status == "OPEN"
+            and len(files) < PROPERTY_INCIDENT_MAX_FILES
+        ),
+        "max_files": PROPERTY_INCIDENT_MAX_FILES,
+        "file_warning": FILE_WARNING,
+    }
+
+
+def detail_response(request, user, access, row, may_resolve, *, error=None, status=200):
+    """Render the incident page, with ``error`` from a refused change."""
+    try:
+        outcomes = (
+            [(value, OUTCOME_LABELS[value]) for value in incidents.outcomes_for(row)]
+            if may_resolve and row.status == "OPEN"
+            else []
+        )
+        events = list(
+            PropertyIncidentEvent.objects.filter(organization_id=user.organization_id, incident=row)
+            .select_related("actor_user")
+            .order_by("sequence")
+        )
+        asset_visible = row.asset_id is not None and access.allows(
+            "property", row.asset.home_location_id
+        )
+        assignment_visible = row.assignment_id is not None and access.allows(
+            "property", incidents.home_of(assignment=row.assignment)
+        )
+        files = _files_context(request, user, access, row)
+        # The value as it was named when the incident was reported (PROP-12).
+        seen = (row.reported_condition_id, row.reported_at)
+        reported_condition = (
+            conditions.names_at(user.organization_id, [seen]).get((str(seen[0]), seen[1]))
+            if row.reported_condition_id
+            else None
+        )
+    except (DatabaseError, AuthorizationUnavailable) as failure:
+        logger.error("property incident unavailable (%s)", type(failure).__name__)
+        return _unavailable(request, TEMPLATE, "Incident unavailable")
+    for event in events:
+        event.label = EVENT_LABELS.get(event.event_type, event.event_type)
+    _label(row)
+    return render(
+        request,
+        TEMPLATE,
+        {
+            "title": f"Incident: {row.subject}",
+            "incident": row,
+            "reported_condition": reported_condition,
+            "events": events,
+            "outcomes": outcomes,
+            "recovered_choices": [
+                (value, STATUS_LABELS[value]) for value in incidents.RECOVERED_STATUSES
+            ],
+            "asset_visible": asset_visible,
+            "assignment_visible": assignment_visible,
+            "max_reason": MAX_INCIDENT_REASON,
+            "saved": SAVED_MESSAGES.get(request.GET.get("saved", "")) if error is None else None,
+            "error": error,
+            "operation_id": str(uuid.uuid4()),
+            **files,
+        },
+        status=status,
+    )
+
+
 @never_cache
 @require_module(INVENTORY)
 @require_http_methods(["GET", "HEAD", "POST"])
 def incident_detail(request, incident_id):
-    template = "inventory/property_incident.html"
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
     try:
-        access = assets.Access(user)
-        uuid.UUID(incident_id)
-        row = (
-            PropertyIncident.objects.select_related(
-                "asset__item",
-                "assignment__asset__item",
-                "assignment__item",
-                "assignment__variant",
-                "reported_by",
-                "resolved_by",
-            )
-            .filter(organization_id=user.organization_id, pk=incident_id)
-            .first()
-        )
-        if row is not None and not incidents.may_view(user, access, row):
-            row = None
-        may_resolve = row is not None and incidents.may_resolve(access, row)
-    except ValueError:
-        row = None
+        access, row, may_resolve = load_incident(user, incident_id)
     except (DatabaseError, AuthorizationUnavailable) as failure:
         logger.error("property incident unavailable (%s)", type(failure).__name__)
-        return _unavailable(request, template, "Incident unavailable")
+        return _unavailable(request, TEMPLATE, "Incident unavailable")
     if row is None:
         raise Http404
     error, status = None, 200
@@ -335,54 +456,4 @@ def incident_detail(request, incident_id):
                 return HttpResponseRedirect(
                     reverse("inventory-incident", args=[row.pk]) + "?saved=1"
                 )
-    try:
-        outcomes = (
-            [(value, OUTCOME_LABELS[value]) for value in incidents.outcomes_for(row)]
-            if may_resolve and row.status == "OPEN"
-            else []
-        )
-        events = list(
-            PropertyIncidentEvent.objects.filter(organization_id=user.organization_id, incident=row)
-            .select_related("actor_user")
-            .order_by("sequence")
-        )
-        asset_visible = row.asset_id is not None and access.allows(
-            "property", row.asset.home_location_id
-        )
-        assignment_visible = row.assignment_id is not None and access.allows(
-            "property", incidents.home_of(assignment=row.assignment)
-        )
-        # The value as it was named when the incident was reported (PROP-12).
-        seen = (row.reported_condition_id, row.reported_at)
-        reported_condition = (
-            conditions.names_at(user.organization_id, [seen]).get((str(seen[0]), seen[1]))
-            if row.reported_condition_id
-            else None
-        )
-    except (DatabaseError, AuthorizationUnavailable) as failure:
-        logger.error("property incident unavailable (%s)", type(failure).__name__)
-        return _unavailable(request, template, "Incident unavailable")
-    for event in events:
-        event.label = EVENT_LABELS.get(event.event_type, event.event_type)
-    _label(row)
-    return render(
-        request,
-        template,
-        {
-            "title": f"Incident: {row.subject}",
-            "incident": row,
-            "reported_condition": reported_condition,
-            "events": events,
-            "outcomes": outcomes,
-            "recovered_choices": [
-                (value, STATUS_LABELS[value]) for value in incidents.RECOVERED_STATUSES
-            ],
-            "asset_visible": asset_visible,
-            "assignment_visible": assignment_visible,
-            "max_reason": MAX_INCIDENT_REASON,
-            "saved": request.GET.get("saved") if error is None else None,
-            "error": error,
-            "operation_id": str(uuid.uuid4()),
-        },
-        status=status,
-    )
+    return detail_response(request, user, access, row, may_resolve, error=error, status=status)

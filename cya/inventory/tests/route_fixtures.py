@@ -6,6 +6,7 @@ inventory page with an id adds its fixture in this module, not in the core tests
 """
 
 from unittest import mock
+from uuid import uuid4
 
 from django.utils import timezone
 
@@ -33,6 +34,9 @@ ISOLATION_MARKERS = frozenset(
         # #617: the agency-A incident's description.
         "Synthetic isolation incident",
         "Synthetic isolation hold",  # #595: the agency-A hold reason
+        # #600: the agency-A threshold item's name and internal id.
+        "Synthetic isolation threshold item",
+        "ISO-THR-1",
     }
 )
 
@@ -70,9 +74,11 @@ class InventoryIsolationFixtures:
             "return_id": self.agency_a_return(),
             "disposition_id": self.agency_a_disposition(),
             "hold_id": self.agency_a_hold(),
+            "threshold_id": self.agency_a_threshold(),
             "audit_id": self.agency_a_property_audit(),
         }
         objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
+        objects["file_id"] = self.agency_a_incident_file(objects["incident_id"])
         # #596: the posted return's RETURN transaction, for the transaction page route.
         from cya.inventory.models import InventoryReturn
 
@@ -88,6 +94,29 @@ class InventoryIsolationFixtures:
 
         with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
             return report_incident(self.context(), asset_id, "Synthetic isolation incident")
+
+    def agency_a_incident_file(self, incident_id):
+        """One PDF on agency A's incident (#617 part B), for the incident file routes. The
+        database admits a file only from its add command, which records the file's metadata;
+        no content is stored, since agency B is refused before any read. Authorization and
+        module availability are not what the route tests are about, so both are skipped."""
+        from cya.inventory import incident_files
+        from cya.routing.modules import INVENTORY, test_agency_modules
+
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(incident_files, "_require_see"),
+        ):
+            return incident_files.add_file(
+                incident_id=incident_id,
+                stored_file_id=str(uuid4()),
+                kind="PDF",
+                original_sha256="1" * 64,
+                content_hash="2" * 64,
+                size_bytes=1024,
+                **self.context(),
+            ).body["file_id"]
 
     def inventory_route_objects_of_a(self):
         """Ids for routes whose parameter name means another kind of object elsewhere.
@@ -289,6 +318,29 @@ class InventoryIsolationFixtures:
             reason="Synthetic isolation hold",
         ).pk
 
+    def agency_a_threshold(self):
+        """One agency threshold of agency A (#600), recorded the way its command writes it."""
+        from cya.inventory.models import CatalogItem
+        from cya.testing.thresholds import record_threshold
+
+        return record_threshold(
+            organization=self.org,
+            user=self.crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="ISO-THR-1",
+                name="Synthetic isolation threshold item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            minimum=5,
+            target=10,
+            reason="Synthetic isolation threshold",
+        ).pk
+
     def agency_a_discrepancy(self):
         """One discrepancy of agency A (#589), for the discrepancy page route."""
         from cya.inventory.models import InventoryDiscrepancy, StorageLocation
@@ -359,6 +411,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-incident": (("incident_id", "incident_id"),),
     "inventory-property-audit": (("audit_id", "audit_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
+    "inventory-threshold": (("threshold_id", "threshold_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
 }
 
@@ -508,6 +561,29 @@ def seed_view_as_records(*, organization, crew, admin_context):
         reason="Synthetic view-as hold",
     )
 
+    # A threshold (#600) for the threshold page: an agency threshold is seen with view_stock at
+    # the root, which the grant there covers. The database admits one only from its set command,
+    # so it is recorded the way that command writes it.
+    from cya.testing.thresholds import record_threshold
+
+    threshold = record_threshold(
+        organization=organization,
+        user=crew,
+        item=CatalogItem.objects.create(
+            organization=organization,
+            internal_id="VIEW-AS-THR-1",
+            name="Synthetic view-as threshold item",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="CONSUMABLE",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        ),
+        minimum=5,
+        target=10,
+        reason="Synthetic view-as threshold",
+    )
+
     # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
     discrepancy = InventoryDiscrepancy.objects.create(
         organization=organization,
@@ -599,4 +675,5 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "hold_id": str(hold.pk),
         # #596: the posted return's RETURN transaction, for the transaction page.
         "transaction_id": str(returned.posted_transaction_id),
+        "threshold_id": str(threshold.pk),
     }

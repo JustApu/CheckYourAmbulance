@@ -485,7 +485,7 @@ class ReconciliationDatabaseTests(ReconciliationCase):
         )
 
     def test_the_rules_migration_refuses_to_reverse_while_reconciliation_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0059_count_reconciliation_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0064_count_reconciliation_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

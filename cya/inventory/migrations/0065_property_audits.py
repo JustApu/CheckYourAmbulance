@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
         ("cya_accounts", "0002_database_rules"),
         ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_core", "0005_inventory_expiry_scope"),
-        ("cya_inventory", "0059_count_reconciliation_rules"),
+        ("cya_inventory", "0064_count_reconciliation_rules"),
     ]
 
     operations = [

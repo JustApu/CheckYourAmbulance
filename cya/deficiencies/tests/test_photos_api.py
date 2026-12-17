@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+from contextlib import nullcontext
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -38,6 +39,7 @@ from cya.deficiencies.photo_processing import PhotoScanUnavailable
 from cya.deficiencies.photo_purge_spool import write_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
 from cya.deficiencies.tests.support import DeficiencyCase
+from cya.routing.modules import test_agency_modules
 from cya.routing.schema import FENCE_MANUAL
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
@@ -116,11 +118,14 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
         client, admin = self.harness.sign_in("admin")
         return client, admin, client.cookies["csrftoken"].value
 
-    def _run_photo_job(self, job, *, store_root, **kwargs):
+    def _run_photo_job(self, job, *, store_root, modules=None, **kwargs):
         organization_id = str(self.user.organization_id)
-        with override_settings(
-            CYA_PHOTO_STORE_ROOT=store_root,
-            CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix",
+        with (
+            override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_ARCHIVE_REMOTE="photos:bucket/prefix",
+            ),
+            test_agency_modules(modules) if modules is not None else nullcontext(),
         ):
             return job(organization_id, **kwargs)
 
@@ -457,6 +462,41 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     removed["removal"]["by"]["service_identity"],
                     "worker.photo_purge_restore",
                 )
+
+    def test_restore_replay_finishes_after_the_agency_ends_ambulance_checks(self):
+        # Core housekeeping (TEN-7): the implied removal and the purge run with no modules, so
+        # the fence can come down.
+        with (
+            tempfile.TemporaryDirectory() as store_root,
+            tempfile.TemporaryDirectory() as spool_root,
+        ):
+            with override_settings(
+                CYA_PHOTO_STORE_ROOT=store_root,
+                CYA_PHOTO_PURGE_SPOOL_ROOT=spool_root,
+            ):
+                content = b"\xff\xd8\xffsynthetic active photo\xff\xd9"
+                with mock.patch(
+                    "cya.deficiencies.photos_api.process_upload",
+                    return_value=(content, 640, 480),
+                ):
+                    response = self.upload(str(uuid4()), content)
+                self.assertEqual(response.status_code, 201, response.content)
+                photo = DeficiencyPhoto.objects.get()
+                _client, admin, _csrf = self._admin_for_restore()
+                self._write_restore_record(
+                    spool_root, photo, str(uuid4()), admin, reason="Synthetic restore purge"
+                )
+                with test_agency_modules(frozenset()):
+                    self.assertEqual(self._apply_restore_records(), 1)
+                self.assertEqual(
+                    list(
+                        DeficiencyPhotoEvent.objects.filter(photo=photo)
+                        .order_by("sequence")
+                        .values_list("event_type", flat=True)
+                    ),
+                    [DeficiencyPhotoEvent.REMOVE, DeficiencyPhotoEvent.PURGE],
+                )
+                self.assertFalse(list(Path(store_root).rglob("*.jpg")))
 
     def test_restore_replay_deletes_file_when_backup_has_no_photo_row(self):
         with (
@@ -860,7 +900,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 )
 
                 def crash_after_upload_then_purge(
-                    organization_id, stored_file_id, _content, _content_hash
+                    organization_id, stored_file_id, _content, _content_hash, *, kind="JPEG"
                 ):
                     self.assertTrue(
                         CommandReceipt.objects.filter(
@@ -1027,7 +1067,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
 
                 with mock.patch(
                     "cya.deficiencies.photo_lifecycle.archive_file",
-                    side_effect=lambda _org, file_id, _content, _digest: (
+                    side_effect=lambda _org, file_id, _content, _digest, kind="JPEG": (
                         f"photos:bucket/prefix/{file_id}.jpg"
                     ),
                 ):
@@ -1130,8 +1170,9 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 ).exists()
             )
             with mock.patch("cya.deficiencies.photo_lifecycle.timezone.now", return_value=future):
+                # Core housekeeping (TEN-7): it runs after the agency ends Ambulance checks.
                 report = self._run_photo_job(
-                    remove_expired_server_copies, store_root=root, now=future
+                    remove_expired_server_copies, store_root=root, now=future, modules=frozenset()
                 )
             self.assertEqual(
                 (report.removed, report.already, report.skipped, report.errors),
@@ -1176,7 +1217,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                         "cya.deficiencies.photo_lifecycle.fetch_archive_file", return_value=jpeg
                     ):
                         restore_report = self._run_photo_job(
-                            restore_open_server_copies, store_root=root
+                            restore_open_server_copies, store_root=root, modules=frozenset()
                         )
             self.assertEqual((restore_report.restored, restore_report.errors), (1, 0))
             self.assertEqual(len(list(Path(root).rglob("*.jpg"))), 1)

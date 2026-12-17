@@ -544,7 +544,7 @@ def refuse_reverse_with_reconciliation(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0058_count_reconciliation")]
+    dependencies = [("cya_inventory", "0063_count_reconciliation")]
     operations = [
         migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
         # Reverse guard runs first on unapply, so it goes last here.

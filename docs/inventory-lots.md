@@ -85,6 +85,7 @@ A stock group is **usable** unless it is in one of these states:
 All of this belongs to Inventory (TEN-7). It covers what the ledger's posting rules and the stock view need. These belong to other issues:
 - expiration warnings (EXW, #601);
 - holds and recall ([holds](inventory-holds.md), [recall](inventory-recall.md));
+- thresholds and replenishment suggestions ([thresholds](inventory-thresholds.md));
 - allocation suggestions and physical picks (#588, [selection and allocation](inventory-selection.md));
 - dispositions of stock, including expired, held and quarantined physical stock (#594, [dispositions](inventory-dispositions.md));
 - counts (#598).

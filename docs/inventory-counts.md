@@ -7,7 +7,7 @@ Code:
 - `cya/inventory/count_views.py`: pages;
 - `cya/testing/counts.py`: a synthetic open session for route and isolation fixtures;
 - `cya/inventory/reconciliation.py`: reconciliation, adjustments and recounts (#599);
-- migrations `0033_counts` and `0034_count_rules`; `0058_count_reconciliation` and `0059_count_reconciliation_rules` (#599). Both are numbered after withdrawals (#590: `0030`, `0031`) and supplier binding (#675: `0032`). Until those merge, `0033_counts` depends on `0029_receipt_cost_author_rules`; renumber or re-point the dependency when they land, and rebuild the audit target CHECK in `0034` from the newest one.
+- migrations `0033_counts` and `0034_count_rules`; `0063_count_reconciliation` and `0064_count_reconciliation_rules` (#599). Both are numbered after withdrawals (#590: `0030`, `0031`) and supplier binding (#675: `0032`). Until those merge, `0033_counts` depends on `0029_receipt_cost_author_rules`; renumber or re-point the dependency when they land, and rebuild the audit target CHECK in `0034` from the newest one.
 
 While a count is open nothing shows or stores an expected or on-hand quantity, and finishing a count opens no discrepancy. Expected quantities and differences appear only when a finished count is reconciled (CNT-4, #599).
 
@@ -107,7 +107,7 @@ A `COUNT_ADJUSTMENT` cannot be posted through `LEDGER_POST` and is not corrected
 
 The panel shows only lines at locations where the viewer may view stock, and the history shows a reconciliation as the number of visible lines it reconciled and how many differed; adjustments and recount requests of lines the viewer may not see are left out (IAZ-5).
 
-### Database rules (`0059_count_reconciliation_rules`)
+### Database rules (`0064_count_reconciliation_rules`)
 
 - `inventory_count_reconciliation` is inserted only by its running `INVENTORY_COUNT_RECONCILE` (response `count_id` and `reconciliation_id`), for a finished count, numbered next.
 - `inventory_count_line_result` is inserted only within its running reconciliation, for a current line of the count, with the expected quantity the ledger gives at the line's `counted_at` and difference = counted − expected; its discrepancy, when set, is an open `COUNT_DIFFERENCE` of that line for the size of the difference.

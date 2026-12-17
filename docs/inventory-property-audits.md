@@ -5,7 +5,7 @@ SPEC 10.13 PROP-10, PROP-11 and PROP-12, 10.5 IAZ-2 and IAZ-5, DSC-1, AC-52 (6);
 Code:
 - `cya/inventory/property_audits.py`: the commands and the read side;
 - `cya/inventory/property_audit_views.py` and `templates/inventory/property_audit*.html`: the pages;
-- migrations `0060_property_audits` and `0061_property_audit_rules`.
+- migrations `0065_property_audits` and `0066_property_audit_rules`.
 
 A property audit checks the agency's [accountable property](inventory-property.md) against what people find. It records findings and opens [discrepancies](inventory-discrepancies.md) for the differences. It never reassigns, moves, returns or writes anything off (PROP-11): those changes go through the property's own pages, [assignments](inventory-assignments.md) and [incidents](inventory-incidents.md), and the audit's finding is then reconciled with a link to them.
 
@@ -88,7 +88,7 @@ An audit opened from a schedule records the date it was due. The next due date i
 
 ## Database rules
 
-`0061_property_audit_rules` makes these rules hold for direct writes too:
+`0066_property_audit_rules` makes these rules hold for direct writes too:
 - an audit is inserted only by its open command, changes status only by finish, cancel and reconcile, keeps its scope, schedule, due date, title and opening, and is never deleted;
 - expected entries are inserted only while the opening runs and match their asset or assignment;
 - a finding is inserted only by a running record or finish command (missing findings only by finish) on an open audit, at its property's home location, naming its expected entry when there is one; it replaces only a current finding of the same property, and a recorded condition is that command's own asset event;

@@ -36,7 +36,7 @@ from cya.inventory.tests.test_property_incidents import IncidentCase
 from cya.inventory.tests.test_property_quantities import QuantityCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
-RULES = "cya.inventory.migrations.0061_property_audit_rules"
+RULES = "cya.inventory.migrations.0066_property_audit_rules"
 SECOND = {"asset_tag": "A-101", "serial_number": "SN-101", "barcode": "BC-101"}
 
 

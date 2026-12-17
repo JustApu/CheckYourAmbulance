@@ -15,6 +15,7 @@ from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
+from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
 from cya.inventory import property_audit_views as inventory_property_audit_views
 from cya.inventory import property_views as inventory_property_views
@@ -26,6 +27,7 @@ from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
+from cya.inventory import threshold_views as inventory_threshold_views
 from cya.inventory import transaction_views as inventory_transaction_views
 from cya.inventory import transfer_views as inventory_transfer_views
 from cya.inventory import withdrawal_views as inventory_withdrawal_views
@@ -117,6 +119,22 @@ urlpatterns = [
     path("holds/new/", inventory_holds_views.hold_new, name="inventory-hold-new"),
     path("holds/<str:hold_id>/", inventory_holds_views.hold_detail, name="inventory-hold"),
     path("recall/", inventory_recall_views.recall_trace, name="inventory-recall"),
+    path("thresholds/", inventory_threshold_views.threshold_list, name="inventory-thresholds"),
+    path(
+        "thresholds/new/",
+        inventory_threshold_views.threshold_new,
+        name="inventory-threshold-new",
+    ),
+    path(
+        "thresholds/<str:threshold_id>/",
+        inventory_threshold_views.threshold_detail,
+        name="inventory-threshold",
+    ),
+    path(
+        "replenishment/",
+        inventory_threshold_views.replenishment,
+        name="inventory-replenishment",
+    ),
     path(
         "transactions/<str:transaction_id>/",
         inventory_transaction_views.transaction_detail,
@@ -248,6 +266,26 @@ urlpatterns = [
         "incidents/<str:incident_id>/",
         inventory_incident_views.incident_detail,
         name="inventory-incident",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/",
+        inventory_incident_file_views.incident_file_add,
+        name="inventory-incident-files",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/<str:file_id>/",
+        inventory_incident_file_views.incident_file,
+        name="inventory-incident-file",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/<str:file_id>/remove/",
+        inventory_incident_file_views.incident_file_remove,
+        name="inventory-incident-file-remove",
+    ),
+    path(
+        "incidents/<str:incident_id>/files/<str:file_id>/purge/",
+        inventory_incident_file_views.incident_file_purge,
+        name="inventory-incident-file-purge",
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),

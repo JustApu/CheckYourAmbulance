@@ -40,6 +40,10 @@ ROUTES = frozenset(
         "inventory-hold",
         "inventory-recall",
         "inventory-transaction",
+        "inventory-thresholds",
+        "inventory-threshold-new",
+        "inventory-threshold",
+        "inventory-replenishment",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -69,6 +73,11 @@ ROUTES = frozenset(
         "inventory-incidents",
         "inventory-incident-new",
         "inventory-incident",
+        # Issue #617 part B: an incident's files (PHO-10).
+        "inventory-incident-files",
+        "inventory-incident-file",
+        "inventory-incident-file-remove",
+        "inventory-incident-file-purge",
         "inventory-property-audits",
         "inventory-property-audit-new",
         "inventory-property-audit-schedules",
@@ -120,6 +129,8 @@ VIEW_AS_READABLE = frozenset(
         "inventory-incidents",
         "inventory-incident-new",
         "inventory-incident",
+        # An incident's files (PHO-10, issue #617 part B) are left out: under view-as the
+        # incident page lists only who added each file and when, and serves no content.
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -166,6 +177,15 @@ VIEW_AS_READABLE = frozenset(
         # A posted transaction (SPEC 10.9 LCR-1, issue #596) shows only when the target user may
         # view stock wherever it moved stock; correcting it is a POST, refused under view-as.
         "inventory-transaction",
+        # Thresholds and replenishment (SPEC 10.11 RPL-1 to RPL-3, issue #600): the list and a
+        # threshold show only thresholds where the target user may view stock (at the root for an
+        # agency threshold), the new-threshold form only to a target who may manage stock
+        # somewhere, and the suggestions only what the target may see and act on (IAZ-5). Setting
+        # and clearing are POSTs, refused under view-as by the middleware.
+        "inventory-thresholds",
+        "inventory-threshold-new",
+        "inventory-threshold",
+        "inventory-replenishment",
         # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
         # what the target user may see, the new-transfer form only to a target with manage stock at
         # an active location, and a receive page only the incoming delivery to a target who
@@ -223,6 +243,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-incidents",
         "inventory-incident-new",
         "inventory-incident",
+        # A file's content, as an Administrator takes the agency's records (PHO-10).
+        "inventory-incident-file",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -244,6 +266,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-hold",
         "inventory-recall",
         "inventory-transaction",
+        "inventory-thresholds",
+        "inventory-threshold-new",
+        "inventory-threshold",
+        "inventory-replenishment",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -291,9 +317,11 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
         "PROPERTY_CONDITION": "PropertyCondition",
         "PROPERTY_INCIDENT": "PropertyIncident",
+        "PROPERTY_INCIDENT_FILE": "PropertyIncidentFile",
         "STOCK_HOLD": "StockHold",
         # A guided correction's CORRECTION transaction (LCR-1, issue #596).
         "LEDGER_CORRECTION": "LedgerTransaction",
+        "STOCK_THRESHOLD": "StockThreshold",
         # Property audits and their schedules (PROP-10, PROP-11, issue #616).
         "PROPERTY_AUDIT": "PropertyAudit",
         "PROPERTY_AUDIT_SCHEDULE": "PropertyAuditSchedule",
@@ -343,6 +371,8 @@ APPEND_ONLY_TABLES = frozenset(
         "property_assignment_event",  # issue #613: assignment history (PROP-5, PROP-6, AUD-1)
         "property_condition_event",  # issue #617: condition value history (PROP-12, AUD-1)
         "property_incident_event",  # issue #617: incident history (SPEC 10.13 PROP-12, AUD-1)
+        "property_incident_file",  # issue #617: an incident's files, one stored file each (PHO-10)
+        "property_incident_file_event",  # issue #617: file removals with a reason (PHO-10)
         "stock_hold",  # issue #595: immutable hold placements (MOV-12)
         "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
         "property_audit_expected",  # issue #616: what an audit expects, fixed at opening
@@ -390,6 +420,8 @@ MUTABLE_TABLES = frozenset(
 VERSIONED_TABLES = frozenset(
     {
         "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
+        "stock_threshold",  # issue #600: threshold identities, never changed (RPL-1, RPL-2)
+        "stock_threshold_event",  # issue #600: SET/CLEARED level revisions (RPL-1, AUD-4)
     }
 )
 
@@ -407,6 +439,8 @@ TEST_TRUNCATE_TABLES = (
     "property_audit_schedule_event",
     "property_audit_schedule",
     "inspection_item_catalog_map",
+    "property_incident_file_event",
+    "property_incident_file",
     "property_incident_event",
     "property_incident",
     "property_assignment_event",
@@ -453,6 +487,8 @@ TEST_TRUNCATE_TABLES = (
     "inventory_discrepancy",
     "ledger_line",
     "ledger_transaction",
+    "stock_threshold_event",
+    "stock_threshold",
     "stock_hold_event",
     "stock_hold",
     "stock_balance",
