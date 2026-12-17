@@ -333,9 +333,14 @@ def load_incident(user, incident_id):
 
 def _files_context(request, user, access, row):
     """The incident's files for the PHO-10 audience; only who and when while viewing as."""
-    if not incident_files.may_see(user, access, row):
-        return {"files_visible": False}
     troubleshooting = getattr(request, "cya_view_as_context", None) is not None
+    if not incident_files.may_see(user, access, row):
+        # Who may not see the files may still remove their own (PHO-10), without opening them.
+        own = [] if troubleshooting else list(incident_files.current_files(row))
+        own = [item for item in own if item.actor_user_id == user.pk]
+        for item in own:
+            item.kind_label = FILE_KIND_LABELS.get(item.stored_file.kind, "File")
+        return {"files_visible": False, "own_files": own}
     files = list(incident_files.current_files(row))
     for item in files:
         item.kind_label = FILE_KIND_LABELS.get(item.stored_file.kind, "File")

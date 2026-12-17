@@ -322,10 +322,17 @@ def incident_file_remove(request, incident_id, file_id):
         return _forbidden(request)
     try:
         uuid.UUID(file_id)
-        user, access, row, may_resolve = _incident_for_files(request, incident_id)
+        # The uploader may remove their file while they can still see the incident, even
+        # without seeing its files (PHO-10); anyone else needs to see the files.
+        access, row, may_resolve = load_incident(user, incident_id)
+        if row is None:
+            raise Http404
         file_row = PropertyIncidentFile.objects.filter(
             organization_id=user.organization_id, incident=row, pk=file_id
         ).first()
+        if file_row is not None and file_row.actor_user_id != user.pk:
+            if not incident_files.may_see(user, access, row):
+                file_row = None
     except ValueError:
         raise Http404 from None
     except (DatabaseError, AuthorizationUnavailable) as failure:

@@ -79,6 +79,23 @@
   </details>
   {% endif %}
 </section>
+{% elif own_files %}
+<section aria-labelledby="incident-own-files-heading">
+  <h2 id="incident-own-files-heading">Files you added</h2>
+  <p>You can no longer open this incident's files, but you can remove one you added.</p>
+  <ul>
+    {% for file in own_files %}
+    <li>{{ file.kind_label }} {{ file.sequence }}, added <time datetime="{{ file.recorded_at|utc_iso }}">{{ file.recorded_at|station_time }}</time>
+      <form method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+        <p><label for="remove-reason-{{ file.pk }}">Reason for removing {{ file.kind_label|lower }} {{ file.sequence }}</label>
+        <input id="remove-reason-{{ file.pk }}" name="reason" maxlength="{{ max_reason }}" required>
+        <button type="submit" class="button">Remove</button></p>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
 {% endif %}
 <section aria-labelledby="incident-history-heading">
   <h2 id="incident-history-heading">History</h2>

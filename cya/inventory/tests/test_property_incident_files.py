@@ -27,6 +27,7 @@ from cya.deficiencies.photo_scan import PhotoFlagged, PhotoScanUnavailable
 from cya.deficiencies.photo_store import read_file, write_file
 from cya.deficiencies.stored_file_owners import registered_retention_jobs
 from cya.inventory import incident_file_views, incident_files
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.incident_file_lifecycle import remove_expired_incident_copies
 from cya.inventory.incident_views import incident_detail
 from cya.inventory.models import (
@@ -295,6 +296,47 @@ class IncidentFilePageTests(IncidentFileCase):
         self.assertEqual(removed.status_code, 302)
         self.assertEqual(self.fetch(self.admin, file_id).status_code, 410)
         self.assertContains(self.detail(self.admin), "Synthetic wrong file")
+
+    def remove_by_page(self, user, file_id):
+        return self.call(
+            incident_file_views.incident_file_remove,
+            user,
+            f"/inventory/incidents/{self.incident_id}/files/{file_id}/remove/",
+            method="post",
+            data={"reason": "Synthetic wrong file"},
+            incident_id=self.incident_id,
+            file_id=file_id,
+        )
+
+    def test_the_uploader_removes_their_file_after_losing_sight_of_the_files(self):
+        self.allow("property", self.station)
+        self.incident_id = self.report(self.supervisor, description="Synthetic dent")
+        mine = self.attach(self.supervisor)
+        staff = self.attach()
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="property",
+                location_id=self.station,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+        # As its reporter they still see the incident, and their own file only to remove it.
+        page = self.detail(self.supervisor)
+        self.assertContains(page, "Files you added")
+        self.assertContains(page, f"/files/{mine}/remove/")
+        self.assertNotContains(page, f'/files/{mine}/"')
+        self.assertNotContains(page, f"/files/{mine}/?download=1")
+        self.assertNotContains(page, f"/files/{staff}/")
+        self.assertNotContains(page, 'name="file"')
+        with self.assertRaises(Http404):
+            self.fetch(self.supervisor, mine)
+        with self.assertRaises(Http404):
+            self.remove_by_page(self.supervisor, staff)
+        self.assertEqual(self.remove_by_page(self.supervisor, mine).status_code, 302)
+        removed = PropertyIncidentFileEvent.objects.filter(event_type="REMOVE")
+        self.assertEqual([str(event.file_id) for event in removed], [mine])
+        self.assertNotContains(self.detail(self.supervisor), "Files you added")
 
     def test_view_as_lists_who_and_when_and_serves_nothing(self):
         file_id = self.attach()
