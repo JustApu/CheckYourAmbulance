@@ -8,18 +8,19 @@ PHO-10, PHO-7, AUD-1; issue #617 part B; MariaDB 11.8).
 - Both tables are append-only; their references stay inside the agency.
 
 Starting point, to re-check if this is renumbered: the audit rewrite starts from the latest
-audit-target writer, 0055_property_condition_incident_rules.
+audit-target writer, 0057_ledger_correction_rules (renumbered after #702).
 """
 
 import importlib
+import re
 
 from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
 _assets = importlib.import_module("cya.inventory.migrations.0043_property_assignment_rules")
-# The latest migration that extends the audit target (PROPERTY_CONDITION, PROPERTY_INCIDENT).
-_audit = importlib.import_module("cya.inventory.migrations.0055_property_condition_incident_rules")
+# The latest migration that extends the audit target (LEDGER_CORRECTION, after 0055's targets).
+_audit = importlib.import_module("cya.inventory.migrations.0057_ledger_correction_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
@@ -31,6 +32,8 @@ ADD = "PROPERTY_INCIDENT_FILE_ADD"
 REMOVE = "PROPERTY_INCIDENT_FILE_REMOVE"
 COMMAND_TYPES = (ADD, REMOVE)
 TARGET = "PROPERTY_INCIDENT_FILE"
+# The audit targets this migration adds, for a later migration's KEPT_TARGETS.
+TARGETS = (TARGET,)
 MAX_FILES = 10
 
 
@@ -124,17 +127,28 @@ SQL = [
 ]
 
 
+def _unapply(sql):
+    """``sql``'s reverse; after a foreign key, also the index InnoDB made for it, which dropping
+    the key leaves behind and which would refuse the key's re-creation (#703)."""
+    reverse = _reverse(sql)
+    match = re.fullmatch(r"ALTER TABLE (`\w+`) DROP FOREIGN KEY (`\w+`)", reverse)
+    if match:
+        return [reverse, f"ALTER TABLE {match.group(1)} DROP INDEX IF EXISTS {match.group(2)}"]
+    return reverse
+
+
 # Audit target -----------------------------------------------------------------------------------
 
-KEPT_TARGETS = (*_audit.KEPT_TARGETS, *_audit.TARGETS)
-_CHECK_TAIL = "'PROPERTY_CONDITION','PROPERTY_INCIDENT')"
+# 0057 names no TARGETS of its own; its one new target is LEDGER_CORRECTION.
+KEPT_TARGETS = (*_audit.KEPT_TARGETS, "LEDGER_CORRECTION")
+_CHECK_TAIL = "'PROPERTY_INCIDENT','LEDGER_CORRECTION')"
 _GUARD_TAIL = (
-    " SELECT 1 FROM property_incident pi WHERE pi.id=NEW.target_id AND "
-    "pi.organization_id=NEW.organization_id)) THEN"
+    " SELECT 1 FROM ledger_transaction t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id AND t.transaction_type='CORRECTION')) THEN"
 )
 AUDIT_TARGET_CHECK = _rewrite(
     _audit.AUDIT_TARGET_CHECK,
-    [(_CHECK_TAIL, f"'PROPERTY_CONDITION','PROPERTY_INCIDENT','{TARGET}')")],
+    [(_CHECK_TAIL, f"'PROPERTY_INCIDENT','LEDGER_CORRECTION','{TARGET}')")],
     "audit target check",
 )
 CREATE_AUDIT_TARGET_GUARD = _rewrite(
@@ -142,8 +156,8 @@ CREATE_AUDIT_TARGET_GUARD = _rewrite(
     [
         (
             _GUARD_TAIL,
-            " SELECT 1 FROM property_incident pi WHERE pi.id=NEW.target_id AND "
-            "pi.organization_id=NEW.organization_id))\n"
+            " SELECT 1 FROM ledger_transaction t WHERE t.id=NEW.target_id AND "
+            "t.organization_id=NEW.organization_id AND t.transaction_type='CORRECTION'))\n"
             f" OR (NEW.target_type = '{TARGET}' AND NOT EXISTS (\n"
             " SELECT 1 FROM property_incident_file pf WHERE pf.id=NEW.target_id AND "
             "pf.organization_id=NEW.organization_id)) THEN",
@@ -200,10 +214,10 @@ def refuse_reverse_with_file_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0056_property_incident_files")]
+    dependencies = [("cya_inventory", "0058_property_incident_files")]
 
     operations = [
-        *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
+        *(migrations.RunSQL(sql, reverse_sql=_unapply(sql)) for sql in SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
         # Reverse guard runs first on unapply, so it goes last here.
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_file_rows),

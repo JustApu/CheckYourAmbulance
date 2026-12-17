@@ -22,7 +22,7 @@ issue #617's next part.
 resolved; the archive keeps a copy from upload (``incident_file_lifecycle``).
 
 Each command runs under the agency row lock, then the incident's row lock; the database repeats
-the rules (migration 0057).
+the rules (migration 0059).
 """
 
 from django.db.models import Exists, OuterRef
