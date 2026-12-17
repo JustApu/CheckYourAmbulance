@@ -1,0 +1,39 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Recurring property audits. The next due date follows the last audit opened from each schedule. Reminders are sent by the notifications feature.</p>
+{% if rows %}
+<table>
+  <caption class="visually-hidden">Schedules</caption>
+  <thead><tr><th scope="col">Schedule</th><th scope="col">Every</th><th scope="col">Next due</th><th scope="col">State</th><th scope="col">Actions</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <th scope="row">{{ row.title|default:row.scope_label }}</th>
+    <td>{{ row.interval_count }} {{ row.unit_label }}</td>
+    <td>{% if row.active %}{{ row.next_due }}{% else %}—{% endif %}</td>
+    <td>{{ row.state|title }}</td>
+    <td>{% if row.active %}<form method="post" aria-label="Stop {{ row.title|default:row.scope_label }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="stop"><input type="hidden" name="schedule_id" value="{{ row.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><button type="submit" class="button">Stop</button></form>{% else %}—{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No schedules to show.</p>
+{% endif %}
+<section class="panel" aria-labelledby="schedule-set">
+<h2 id="schedule-set">Set a schedule</h2>
+<form method="post" aria-labelledby="schedule-set">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set">
+  <p><label for="schedule-title">Title (optional)</label> <input id="schedule-title" name="title" maxlength="200"></p>
+  {% include "inventory/_property_audit_scope.html" %}
+  <p><label for="schedule-count">Every</label> <input id="schedule-count" name="interval_count" type="number" min="1" max="365" required>
+  <label for="schedule-unit" class="visually-hidden">Unit</label>
+  <select id="schedule-unit" name="interval_unit"><option value="DAYS">days</option><option value="WEEKS">weeks</option><option value="MONTHS" selected>months</option></select></p>
+  <p><label for="schedule-anchor">First due on</label> <input id="schedule-anchor" name="anchor_on" type="date" required></p>
+  <p><button type="submit" class="button">Set the schedule</button></p>
+</form>
+</section>
+{% endif %}
+{% endblock %}

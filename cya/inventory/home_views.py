@@ -99,12 +99,21 @@ def home(request):
         from cya.inventory.property import Access as PropertyAccess
 
         can_use_property = PropertyAccess(user).anywhere("property")
+        # Property audits (#616): due and overdue schedules the user may see, derived on read.
+        audits_due = 0
+        if can_use_property:
+            from cya.inventory.property_audits import visible_schedules
+
+            audits_due = sum(
+                1 for row in visible_schedules(user) if row.state in ("due", "overdue")
+            )
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
         can_use_property = can_withdraw = can_manage_destinations = can_count = False
         can_return = can_transfer = can_dispose = False
         can_hold = can_recall = False
+        audits_due = 0
     return render(
         request,
         "inventory/home.html",
@@ -127,5 +136,6 @@ def home(request):
             "can_view_discrepancies": can_view_discrepancies,
             "can_scan": can_scan,
             "can_use_property": can_use_property,
+            "audits_due": audits_due,
         },
     )

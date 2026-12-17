@@ -1,0 +1,41 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Audits of accountable property: what is recorded under a home location, checked against what is found. An audit never reassigns, moves, returns or writes off anything; differences become discrepancies to reconcile.</p>
+<p><a class="button" href="{% url 'inventory-property-audit-new' %}">Open a property audit</a> <a href="{% url 'inventory-property-audit-schedules' %}">Schedules</a></p>
+{% if due %}
+<section class="panel" aria-labelledby="audits-due">
+  <h2 id="audits-due">Due audits</h2>
+  <ul>{% for schedule in due %}<li>{{ schedule.title|default:schedule.scope_label }}: {% if schedule.state == "overdue" %}overdue since{% else %}due{% endif %} {{ schedule.next_due }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<nav aria-label="Filter audits"><p>
+  {% if shown == "open" %}<strong aria-current="page">Open</strong>{% else %}<a href="?show=open">Open</a>{% endif %} ·
+  {% if shown == "finished" %}<strong aria-current="page">To reconcile</strong>{% else %}<a href="?show=finished">To reconcile</a>{% endif %} ·
+  {% if shown == "reconciled" %}<strong aria-current="page">Reconciled</strong>{% else %}<a href="?show=reconciled">Reconciled</a>{% endif %} ·
+  {% if shown == "cancelled" %}<strong aria-current="page">Cancelled</strong>{% else %}<a href="?show=cancelled">Cancelled</a>{% endif %}
+</p></nav>
+{% if rows %}
+<table>
+  <caption class="visually-hidden">Property audits</caption>
+  <thead><tr><th scope="col">Opened</th><th scope="col">Title</th><th scope="col">Scope</th><th scope="col">Opened by</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td><a href="{% url 'inventory-property-audit' row.pk %}"><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time></a></td>
+    <td>{{ row.title|default:"—" }}</td>
+    <td>{{ row.scope_label }}</td>
+    <td>{{ row.opened_by.display_name }}</td>
+    <td>{{ row.status_label }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if more %}<p role="status">Only the newest audits are listed.</p>{% endif %}
+{% else %}
+<p>No audits to show.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

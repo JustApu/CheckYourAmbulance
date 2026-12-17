@@ -119,12 +119,15 @@ def open_discrepancy(
     quantity=None,
     source_transaction=None,
     source_count_line=None,
+    source_audit_finding=None,
 ):
     """Open a discrepancy inside the ``apply`` of the command that found the difference.
 
     ``current`` is that command's actor; ``quantity`` is the size of the difference in base units,
     when it has one. A discrepancy has at most one source: the transaction or, for a
-    COUNT_DIFFERENCE (and only for one), the count line whose reconciliation found it (#599).
+    COUNT_DIFFERENCE (and only for one), the count line whose reconciliation found it (#599), or,
+    for a PROPERTY_FINDING (and only for one), the audit finding whose audit's finish opened it
+    (#616).
     Returns the new discrepancy. Raises ValueError for a caller's mistake: a discrepancy is never
     opened from user input directly.
     """
@@ -139,11 +142,14 @@ def open_discrepancy(
     if not isinstance(lot, str) or len(lot) > MAX_LOT:
         raise ValueError("invalid lot")
     organization_id = location.organization_id
-    for record in (item, variant, source_transaction, source_count_line):
+    for record in (item, variant, source_transaction, source_count_line, source_audit_finding):
         if record is not None and record.organization_id != organization_id:
             raise ValueError("a discrepancy stays in its agency")
-    if source_transaction is not None and source_count_line is not None:
+    sources = (source_transaction, source_count_line, source_audit_finding)
+    if sum(source is not None for source in sources) > 1:
         raise ValueError("a discrepancy has at most one source")
+    if (kind == "PROPERTY_FINDING") != (source_audit_finding is not None):
+        raise ValueError("a property finding, and only one, comes from its audit finding")
     if (kind == "COUNT_DIFFERENCE") != (source_count_line is not None):
         raise ValueError("a count difference, and only one, comes from its count line")
     if source_transaction is not None and source_transaction.command_id != receipt.pk:
@@ -161,6 +167,7 @@ def open_discrepancy(
         summary=" ".join(summary.split()),
         source_transaction=source_transaction,
         source_count_line=source_count_line,
+        source_audit_finding=source_audit_finding,
         opened_at=receipt.recorded_at,
     )
     _write_event(receipt, current, row, "OPENED")

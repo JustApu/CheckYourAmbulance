@@ -101,3 +101,7 @@ Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALI
 - Photos and documents on incidents: issue #617 part B.
 - Issuance policies and entitlements: issue #618.
 - Scanning an asset's barcode to open the asset: a later issue.
+
+## Audits
+
+Property is checked against what is found by [property audits](inventory-property-audits.md) (PROP-10, PROP-11, issue #616). The asset page lists its audit findings.

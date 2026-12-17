@@ -16,6 +16,7 @@ from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
 from cya.inventory import incident_views as inventory_incident_views
+from cya.inventory import property_audit_views as inventory_property_audit_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
@@ -213,6 +214,28 @@ urlpatterns = [
         "return-policies/",
         inventory_assignment_views.return_policies,
         name="inventory-return-policies",
+    ),
+    # Property audits (PROP-10, PROP-11, issue #616); the fixed routes come before the audit
+    # route, which would otherwise take ``new`` or ``schedules`` as an audit id.
+    path(
+        "property-audits/",
+        inventory_property_audit_views.audit_list,
+        name="inventory-property-audits",
+    ),
+    path(
+        "property-audits/new/",
+        inventory_property_audit_views.audit_new,
+        name="inventory-property-audit-new",
+    ),
+    path(
+        "property-audits/schedules/",
+        inventory_property_audit_views.schedule_list,
+        name="inventory-property-audit-schedules",
+    ),
+    path(
+        "property-audits/<str:audit_id>/",
+        inventory_property_audit_views.audit_detail,
+        name="inventory-property-audit",
     ),
     path("incidents/", inventory_incident_views.incident_list, name="inventory-incidents"),
     # Before the incident route, which would otherwise take ``new`` as an incident id.

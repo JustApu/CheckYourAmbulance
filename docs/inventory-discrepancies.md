@@ -17,7 +17,7 @@ A discrepancy records a difference in stock to be looked into. Each kind comes f
 | `TRANSFER_SHORT` | A short or failed transfer receipt (MOV-8) | two-stage transfers, #592 |
 | `COUNT_DIFFERENCE` | A count difference (CNT-4) | counts, #598 and #599 |
 | `REVERSAL_IMPOSSIBLE` | A reversal that could not be made (LCR-2) | corrections, #596 |
-| `PROPERTY_FINDING` | A property finding (PROP-11) | property audits, #616 |
+| `PROPERTY_FINDING` | A property finding (PROP-11) | [property audits](inventory-property-audits.md): finishing an audit opens one per finding that needs attention, at its home location (#616) |
 
 **A discrepancy is not a deficiency (DSC-2).**
 - It has no deadline, no due date and no escalation, and the pages show none.
