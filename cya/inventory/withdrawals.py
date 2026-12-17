@@ -140,8 +140,8 @@ def may_view_problems(user):
 def linkable_deficiency(organization_id, deficiency_id, user=None):
     """The agency's problem that a withdrawal may be linked to, or None (INT-2, INT-3).
 
-    It must be a problem about an inspection item that has a current mapping, whatever its
-    status, and, when ``user`` is given, one that user may view. None says nothing about why:
+    It must be a problem about an inspection item that has a current mapping to consumable
+    stock (``item_catalog_map.restocking_mappings``), whatever its status, and, when ``user`` is given, one that user may view. None says nothing about why:
     another agency's problem, an unknown id, an unmapped item and a problem the user may not
     view look the same.
     """
@@ -158,7 +158,7 @@ def linkable_deficiency(organization_id, deficiency_id, user=None):
     )
     if found is None or found.item_id is None:
         return None
-    if not item_catalog_map.current_mappings(organization_id, found.item_id):
+    if not item_catalog_map.restocking_mappings(organization_id, found.item_id):
         return None
     return found
 

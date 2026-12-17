@@ -906,6 +906,33 @@ class LinkedWithdrawalTests(LinkedCase):
             )
         self.assertFalse(InventoryWithdrawal.objects.exists())
 
+    def test_a_mapping_whose_item_stops_being_consumable_no_longer_links(self):
+        """A catalog item's tracking mode may change while it has no stock (issue #610 review):
+        a mapping made to a consumable that later names returnable stock offers no restocking
+        target, so the problem is not linkable and a linked create is refused, writing nothing."""
+        self.map()
+        deficiency = self.problem()
+        self.assertIsNotNone(
+            withdrawals.linkable_deficiency(str(self.org.pk), str(deficiency.pk), user=self.admin)
+        )
+        CatalogItem.objects.filter(pk=self.gloves).update(tracking_mode="RETURNABLE")
+        self.assertIsNone(
+            withdrawals.linkable_deficiency(str(self.org.pk), str(deficiency.pk), user=self.admin)
+        )
+        self.assertIsNone(self.panel(deficiency))
+        events = InventoryWithdrawalEvent.objects.count()
+        self.assertEqual(
+            self.refusal(
+                withdrawals.create_withdrawal,
+                header=self.header(),
+                lines=[],
+                deficiency_id=str(deficiency.pk),
+            ),
+            "DEFICIENCY_NOT_FOUND",
+        )
+        self.assertFalse(InventoryWithdrawal.objects.exists())
+        self.assertEqual(InventoryWithdrawalEvent.objects.count(), events)
+
     def test_another_agencys_problem_cannot_be_linked(self):
         self.map()
         deficiency = self.problem()

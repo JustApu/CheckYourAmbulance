@@ -250,6 +250,19 @@ def current_mappings(organization_id, inspection_item_id):
     )
 
 
+def restocking_mappings(organization_id, inspection_item_id):
+    """The current mappings a withdrawal can restock from: those whose catalog item is still
+    consumable inventory (issue #610 review). A catalog item's tracking mode may change while it
+    has no stock, so a mapping made to a consumable can later name returnable stock or property;
+    the restocking panel, the linked-withdrawal start and the link check all leave it out."""
+    return [
+        mapping
+        for mapping in current_mappings(organization_id, inspection_item_id)
+        if mapping.catalog_item.kind == "INVENTORY"
+        and mapping.catalog_item.tracking_mode == "CONSUMABLE"
+    ]
+
+
 def series_revisions(organization_id, inspection_item_id):
     """The latest revision of each series of the inspection item, keyed by (catalog item id,
     variant key): what a page sends back as ``expected_revision``."""
