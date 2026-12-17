@@ -597,8 +597,10 @@ def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
         cleaned = _lines(lines)
         row, existing = _locked(org_id, withdrawal_id, expected)
         _require_drafting(actor, Access(actor.user), cleaned, existing)
-        _check_header(org_id, values, row)
+        # A linked draft's destination is fixed (INT-3); that is checked first, so a module
+        # change cannot turn the answer into one about the destination's references.
         _keep_link(row, values)
+        _check_header(org_id, values, row)
         _select(actor.user, org_id, cleaned)
         prior = snapshot(row, existing)
         audit = {}
