@@ -677,8 +677,8 @@ def _history(row, access):
 
     Within one event every line moves between that event's two ends. The viewer may view stock
     at both of the transfer's current ends, but a draft's ends can change, so an earlier event
-    may name other ends: one whose two ends the viewer may not both view shows only who changed
-    what when, without its ends, notes or lines (IAZ-5)."""
+    may name other ends: one whose two ends the viewer may not both view is absent, not redacted
+    (IAZ-5). The page numbers the events it shows in order, so a missing one leaves no gap."""
     events = list(
         InventoryTransferEvent.objects.filter(transfer=row)
         .select_related("actor_user")
@@ -712,18 +712,10 @@ def _history(row, access):
     shown = []
     for event in events:
         values = event.snapshot
-        entry = {
-            "sequence": event.sequence,
-            "label": EVENT_LABELS[event.event_type],
-            "recorded_at": event.recorded_at,
-            "actor": event.actor_user.display_name,
-            "status": STATUS_LABELS[values["status"]],
-        }
         if not (
             access.may("view_stock", values["source_location_id"])
             and access.may("view_stock", values["destination_location_id"])
         ):
-            shown.append({**entry, "withheld": True})
             continue
         lines = []
         for line in values["lines"]:
@@ -758,8 +750,10 @@ def _history(row, access):
         destination = locations.get(values["destination_location_id"])
         shown.append(
             {
-                **entry,
-                "withheld": False,
+                "label": EVENT_LABELS[event.event_type],
+                "recorded_at": event.recorded_at,
+                "actor": event.actor_user.display_name,
+                "status": STATUS_LABELS[values["status"]],
                 "source": source.name if source else "",
                 "destination": destination.name if destination else "",
                 "notes": values["notes"],

@@ -39,7 +39,7 @@ The service is `cya.inventory.transfers`; the pages are in `cya.inventory.transf
 ## History (AUD-1)
 
 - **Events.** Each command writes one `inventory_transfer_event` (`CREATED`, `UPDATED`, `DISCARDED`, `POSTED`) with a snapshot of the header, the lines and each line's picks, and one audit event with the target `INVENTORY_TRANSFER`.
-- **The page** shows the history, oldest first, to anyone who may see the transfer. A draft's ends can change, so an earlier version may name other locations: a change whose two ends the viewer may not both view stock at shows only who made it, when and the status, without its ends, notes or lines (IAZ-5).
+- **The page** shows the history, oldest first, to anyone who may see the transfer. A draft's ends can change, so an earlier version may name other locations: a change whose two ends the viewer may not both view stock at is left out, not redacted (IAZ-5). The page numbers the changes it shows 1, 2, 3 in order, so a left-out change leaves no gap.
 
 ## Pages
 

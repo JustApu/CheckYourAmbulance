@@ -133,10 +133,7 @@
   <h2 id="transfer-history">History</h2>
   {% for event in history %}
   <details>
-    <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
-    {% if event.withheld %}
-    <p>Status: {{ event.status }}. This change was made at locations where you can't view stock, so its details aren't shown.</p>
-    {% else %}
+    <summary>{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
     <dl>
       <dt>Status</dt><dd>{{ event.status }}</dd>
       <dt>From</dt><dd>{{ event.source }}</dd>
@@ -145,7 +142,7 @@
     </dl>
     {% if event.lines %}
     <table>
-      <caption class="visually-hidden">Lines after change {{ event.sequence }}</caption>
+      <caption class="visually-hidden">Lines after change {{ forloop.counter }}</caption>
       <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Moved</th><th scope="col">Stock groups</th></tr></thead>
       <tbody>
       {% for line in event.lines %}
@@ -160,7 +157,6 @@
     </table>
     {% else %}
     <p>No lines to show.</p>
-    {% endif %}
     {% endif %}
   </details>
   {% endfor %}

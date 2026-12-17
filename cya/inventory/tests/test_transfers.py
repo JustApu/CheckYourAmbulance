@@ -2,6 +2,7 @@
 
 import datetime
 import importlib
+import re
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from unittest import mock
@@ -939,7 +940,7 @@ class TransferPageTests(TransferCase):
             page = self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
             self.assertEqual(page.status_code, 200)
 
-    def test_iaz5_the_history_withholds_earlier_ends_the_viewer_cannot_see(self):
+    def test_iaz5_the_history_leaves_out_versions_the_viewer_cannot_see(self):
         group = self.stock(4)
         lines = [self.tline(1, [self.pick(group, 1)])]
         draft = self.tdraft(lines)
@@ -953,14 +954,24 @@ class TransferPageTests(TransferCase):
             lines=lines,
         )
         self.submit(draft)
-        # A viewer who may view stock at both final ends sees the transfer, but not the first
-        # version's destination, which they cannot view.
+        # A viewer who may view stock at both final ends sees the transfer, but the first
+        # version, whose destination they cannot view, is absent from its history, not redacted.
         self.allow("view_stock", self.shelf)
         self.allow("view_stock", later)
         page = self.call(transfer_detail, self.supervisor, transfer_id=draft)
         self.assertContains(page, "Synthetic later destination")
         self.assertNotContains(page, StorageLocation.objects.get(pk=self.cabinet).name)
-        self.assertContains(page, "its details aren't shown", count=1)
+        self.assertEqual(
+            re.findall(r"<summary>(\d+)\. (Created|Saved|Posted)\b", page.content.decode()),
+            [("1", "Saved"), ("2", "Posted")],
+        )
+        # A viewer of every end sees all three versions.
+        self.allow("view_stock", self.cabinet)
+        page = self.call(transfer_detail, self.supervisor, transfer_id=draft)
+        self.assertEqual(
+            re.findall(r"<summary>(\d+)\. (Created|Saved|Posted)\b", page.content.decode()),
+            [("1", "Created"), ("2", "Saved"), ("3", "Posted")],
+        )
 
     def test_a_refused_save_keeps_what_was_entered(self):
         self.stock(2)
