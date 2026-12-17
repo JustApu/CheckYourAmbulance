@@ -41,7 +41,9 @@ _RESPONSE_TXN = "JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))
 # before their transaction, so the transaction checks, when it seals them, that a line names an
 # assignment exactly when the transaction is of these types, that all its lines name one
 # assignment that the command's response names, and that the assignment is a quantity of the
-# line's item and variant, taken from its source location.
+# line's item and variant, taken from its source location. An inactive item or variant cannot be
+# issued (CAT-1), so a PROPERTY_ASSIGN line names an active item and, if any, an active variant; a
+# PROPERTY_RETURN still brings back what was assigned before it was deactivated (PROP-4).
 _PROPERTY_LINES = rf"""IF EXISTS (SELECT 1 FROM ledger_line l WHERE l.ledger_transaction_id=NEW.id
   AND (l.property_assignment_id IS NULL) = (NEW.transaction_type IN {_TYPES}))
  OR (NEW.transaction_type IN {_TYPES} AND (
@@ -57,6 +59,13 @@ _PROPERTY_LINES = rf"""IF EXISTS (SELECT 1 FROM ledger_line l WHERE l.ledger_tra
    WHERE r.id=NEW.command_id
    AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.assignment_id'))=l.property_assignment_id)))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a property ledger line names its assignment and fits it';
+END IF;
+IF NEW.transaction_type='PROPERTY_ASSIGN' AND EXISTS (SELECT 1 FROM ledger_line l
+  WHERE l.ledger_transaction_id=NEW.id
+  AND (NOT EXISTS (SELECT 1 FROM catalog_item i WHERE i.id=l.item_id AND i.active=1)
+   OR (l.variant_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM catalog_variant v WHERE v.id=l.variant_id AND v.active=1))))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a property assignment takes an active item and variant';
 END IF;
 """
 
@@ -103,9 +112,9 @@ if (
     LEDGER_TRIGGER.count(f"'{ASSIGN}'") != 1
     or LEDGER_TRIGGER.count(f"'{RETURN}'") != 1
     or LEDGER_TRIGGER.count(_TYPES) != 3
-    # 'PROPERTY_ASSIGN': three type lists, its attribution and its direction; 'PROPERTY_RETURN'
-    # also the line rule that lets a return enter any location.
-    or LEDGER_TRIGGER.count("'PROPERTY_ASSIGN'") != 5
+    # 'PROPERTY_ASSIGN': three type lists, its attribution, its direction and the active-item
+    # rule; 'PROPERTY_RETURN' also the line rule that lets a return enter any location.
+    or LEDGER_TRIGGER.count("'PROPERTY_ASSIGN'") != 6
     or LEDGER_TRIGGER.count("'PROPERTY_RETURN'") != 6
     or any(
         LEDGER_TRIGGER.count(f"'{command}'") != 1
@@ -117,6 +126,7 @@ if (
         )
     )
     or "'a property ledger line names its assignment and fits it'" not in LEDGER_TRIGGER
+    or "'a property assignment takes an active item and variant'" not in LEDGER_TRIGGER
 ):
     raise RuntimeError("ledger transaction trigger rewrite did not apply")
 LEDGER_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", LEDGER_TRIGGER]

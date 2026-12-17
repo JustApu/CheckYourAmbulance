@@ -519,6 +519,20 @@ class QuantityDatabaseTests(QuantityCase):
         self.item_id = radio
         self.assertEqual(self.balance(self.cabinet), 5)
 
+    def test_an_inactive_item_is_not_assigned_even_written_directly(self):
+        """CAT-1 in the database (issue #613 review): a PROPERTY_ASSIGN transaction of an inactive
+        item is refused when it seals its lines, even with the assignment command's receipt."""
+        assignment_id = self.assign_quantity(2)["assignment_id"]
+        revision = CatalogItem.objects.get(pk=self.item_id).revision
+        self.invoke(catalog.set_item_active, item_id=self.item_id, revision=revision, active=False)
+        with self.assertRaisesRegex(DatabaseError, "active item and variant"):
+            self.raw_posting("PROPERTY_ASSIGN", -3, assignment_id=assignment_id)
+        self.assertEqual(self.balance(self.shelf), 20)
+        self.assertEqual(self.transactions("PROPERTY_ASSIGN").count(), 1)
+        # What was assigned before still comes back through the database's rules (PROP-4).
+        self.give_back(assignment_id)
+        self.assertEqual(self.balance(self.shelf), 22)
+
     def test_an_event_must_match_its_quantities(self):
         assignment_id = self.assign_quantity(15)["assignment_id"]
         assignment = PropertyAssignment.objects.get(pk=assignment_id)
