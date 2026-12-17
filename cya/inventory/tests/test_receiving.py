@@ -993,7 +993,7 @@ class ReceivingPageTests(ReceivingCase):
             self.call(receipt_detail, self.supervisor, receipt_id=hidden)
 
     def test_a_view_deny_hides_a_receipt_from_a_manager_and_refuses_receiving_there(self):
-        # Assumption awaiting owner confirmation (#686): an explicit view-stock deny wins.
+        # Owner-decided 2026-12-16 (SPEC 18.3.0, #686): an explicit view-stock deny wins.
         self.allow("manage_stock")
         posted = self.create([self.line(self.shelf, 2)])
         self.post_receipt(posted)
