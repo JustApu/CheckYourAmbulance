@@ -99,8 +99,11 @@ INVENTORY_LABELS = (
     "cya.authorization.test_custom_role_module",
     "cya.authorization.test_custom_roles",
     "cya.routing.test_module_console",
-    # The reader of docs/data-model-contracts.md (INVENTORY_DOCUMENTS).
+    # The reader of docs/data-model-contracts.md (INVENTORY_DOCUMENTS), and the audit helper
+    # tests, which read the audit table lists that include the inventory module's own.
     "tests.test_contract_manifest",
+    "tests.test_audit_enforcement",
+    "tests.test_audit_grants",
 )
 # Server documents an inventory pull request may change and stay in the lane: nearly every
 # inventory feature adds a table and its catalogue row. Their reader tests are in the lane's

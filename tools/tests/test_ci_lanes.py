@@ -365,6 +365,8 @@ class InventoryLaneTests(unittest.TestCase):
                 "cya.authorization.test_custom_roles",
                 "cya.routing.test_module_console",
                 "tests.test_contract_manifest",
+                "tests.test_audit_enforcement",
+                "tests.test_audit_grants",
             ),
         )
 
@@ -536,18 +538,19 @@ class InventoryLaneTests(unittest.TestCase):
         self.assertIn("django-labels=cya", written)
         self.assertIn("django-exclude-tags=", written)
 
-    def test_the_workflow_runs_the_audit_helper_tests_in_the_lane(self):
-        # tests/ reads tools/audit_enforcement.py, which collects cya/inventory/registry.py.
-        workflow = (ROOT / ".github/workflows/checks.yml").read_text(encoding="utf-8")
-        condition = (
-            "startsWith(needs.stack-neutral.outputs.django-labels, "
-            f"'{ci_lanes.INVENTORY_LABELS[0]} ')"
-        )
-        step = workflow[workflow.index("- name: Audit helper and transaction tests") :]
-        self.assertIn(condition, step.split("run:", 1)[0])
-        # Only the lane's label list starts with that label.
-        for labels in ci_lanes.UI_TESTS.values():
-            self.assertNotEqual(labels[0], ci_lanes.INVENTORY_LABELS[0])
+    def test_the_lane_runs_every_audit_helper_test_of_the_table_lists(self):
+        # tests/ modules that read tools/audit_enforcement.py's table lists, which collect
+        # cya/inventory/registry.py, run in the lane's own Django job (no workflow change).
+        readers = {
+            f"tests.{path.stem}"
+            for path in (ROOT / "tests").glob("test_*.py")
+            if re.search(
+                r"from tools\.audit_enforcement import[^)]*\b(?:APPEND_ONLY|MUTABLE|VERSIONED)\b",
+                path.read_text(encoding="utf-8"),
+            )
+        }
+        self.assertIn("tests.test_contract_manifest", readers)
+        self.assertLessEqual(readers, set(ci_lanes.INVENTORY_LABELS))
 
     def test_no_template_outside_inventory_uses_an_inventory_template(self):
         # Otherwise an inventory-only template change would skip that page's own tests.
