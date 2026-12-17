@@ -447,12 +447,14 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
     def test_a_backdated_withdrawal_is_refused_rather_than_overdrawn(self):
         self.set_window(24)
         group = self.stock(5)
-        # More than the group: now it floors with an overdraw; backdated it is refused.
-        withdrawal_id = self.wdraft([self.wline(6, [self.pick(group, 6)])])
+        withdrawal_id = self.wdraft([self.wline(5, [self.pick(group, 5)])])
+        # The group then holds 1. Posted now this floors to 1 with an overdraw of 4; backdated,
+        # removing 5 two hours ago would leave the balance below zero now, so it is refused.
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4)])
         self.assertEqual(self.refused_at(withdrawal_id, self.ago(hours=2)), "INSUFFICIENT_STOCK")
         self.assertEqual(InventoryWithdrawal.objects.get(pk=withdrawal_id).status, "DRAFT")
         self.assertFalse(InventoryDiscrepancy.objects.exists())
-        self.assertEqual(self.balance(self.shelf), 5)
+        self.assertEqual(self.balance(self.shelf), 1)
 
     def test_a_backdated_line_with_no_group_is_refused(self):
         self.set_window(24)
@@ -464,10 +466,10 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
         self.set_window(24)
         group = self.stock(5)
         self.post("WITHDRAWAL", [self.line(self.shelf, 4)], effective_at=self.ago(hours=1))
-        self.post("RECEIPT", [self.line(self.shelf, 10)])
+        self.post("RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(minutes=45))
         self.assertEqual(self.balance(self.shelf), 11)
         withdrawal_id = self.wdraft([self.wline(3, [self.pick(group, 3)])])
-        # Enough now, but an hour ago it would have left -2.
+        # Enough now and 30 minutes ago (11), but before the receipt an hour ago it leaves -2.
         self.assertEqual(self.refused_at(withdrawal_id, self.ago(hours=2)), "INSUFFICIENT_STOCK")
         self.assertEqual(self.balance(self.shelf), 11)
         self.post_at(withdrawal_id, self.ago(minutes=30))
