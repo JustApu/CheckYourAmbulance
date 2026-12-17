@@ -25,6 +25,7 @@ from cya.inventory.commands import (
     retire_location,
 )
 from cya.inventory.count_views import count_detail, count_list, count_new, spot_new
+from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -40,7 +41,6 @@ from cya.inventory.tests.test_allocation import AllocationCase
 from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_ledger import LATER
 from cya.routing.modules import INVENTORY, test_agency_modules
-from cya.shell.views import inventory as inventory_home
 from cya.testing.pages import page_text
 
 # A quantity on hand no count page may show: valid to receive (at most 1,000,000), and six

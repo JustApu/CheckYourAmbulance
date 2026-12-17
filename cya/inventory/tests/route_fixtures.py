@@ -1,0 +1,433 @@
+"""Inventory records for core's route-sweeping tests (issue #692).
+
+cya.tests.test_cross_organization_isolation and cya.view_as.test_routes visit every URL with a
+real object for each id parameter. The inventory module provides its own objects here, so a new
+inventory page with an id adds its fixture in this module, not in the core tests.
+"""
+
+from unittest import mock
+
+from django.utils import timezone
+
+# Cross-organization isolation (cya.tests.test_cross_organization_isolation) ----------------------
+
+# Strings that appear only in agency A's inventory data, besides its object ids.
+ISOLATION_MARKERS = frozenset(
+    {
+        "Synthetic isolation supplier",  # #582: the agency-A supplier's name
+        "Synthetic isolation receipt type",  # #668: the agency-A receipt type's name
+        # #612: the agency-A recipient's name and email.
+        "Synthetic isolation recipient",
+        "isolation-recipient@example.invalid",
+        # #581: the catalog item fixture's name and internal id.
+        "Synthetic isolation catalog item",
+        "ISO-CAT-1",
+        # #611: the agency-A asset's ids, serial number and item.
+        "ISO-ASSET-1",
+        "ISO-SERIAL-1",
+        "Synthetic isolation monitor",
+    }
+)
+
+
+class InventoryIsolationFixtures:
+    """Mixin for CrossOrganizationIsolationTests: one inventory object of agency A for each id
+    parameter the inventory routes take. Uses the test case's org, crew and context()."""
+
+    def inventory_objects_of_a(self):
+        """Ids by route parameter name, created in this order."""
+        return {
+            "supplier_id": self.agency_a_supplier(),
+            "recipient_id": self.agency_a_recipient(),
+            "asset_id": self.agency_a_asset(),
+            "receipt_id": self.agency_a_receipt(),
+            "discrepancy_id": self.agency_a_discrepancy(),
+            "withdrawal_id": self.agency_a_withdrawal(),
+            "transfer_id": self.agency_a_transfer(),
+            "count_id": self.agency_a_count(),
+            "return_id": self.agency_a_return(),
+            "disposition_id": self.agency_a_disposition(),
+        }
+
+    def inventory_route_objects_of_a(self):
+        """Ids for routes whose parameter name means another kind of object elsewhere.
+
+        ``item_id`` is a checklist item on most routes, but the catalog item page (#580, #581)
+        takes a catalog item, so it gets one of agency A.
+        """
+        from cya.inventory.models import CatalogItem
+
+        item = CatalogItem.objects.create(
+            organization=self.org,
+            internal_id="ISO-CAT-1",
+            name="Synthetic isolation catalog item",
+            base_unit="each",
+            kind="SERVICE",
+        )
+        return {"inventory-catalog-item": {"item_id": str(item.pk)}}
+
+    def agency_a_supplier(self):
+        """One supplier of agency A (#582), for the supplier page route."""
+        from cya.inventory import suppliers
+        from cya.routing.modules import INVENTORY, test_agency_modules
+
+        # The database admits a supplier only from its create command (#675); catalog access and
+        # the selected agency's modules are not what this test is about, so both checks are
+        # skipped.
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            return suppliers.create_supplier(
+                values={"name": "Synthetic isolation supplier"}, **self.context()
+            ).body["supplier_id"]
+
+    def agency_a_count(self):
+        """One open count session of agency A (#598), for the count page route. The database
+        admits a count only from its open command, so a synthetic one is recorded."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.counts import record_session
+
+        return record_session(
+            organization=self.org,
+            user=self.crew,
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation count room"
+            ),
+            title="Synthetic isolation count",
+            # Its own category, so the open scope blocks no other fixture's catalog writes.
+            category="Synthetic isolation count category",
+        ).pk
+
+    def agency_a_receipt(self):
+        """One draft receipt of agency A (#587), for the receipt page route."""
+        from cya.inventory import receipt_types
+        from cya.routing.modules import INVENTORY, test_agency_modules
+        from cya.testing.documents import record_draft_receipt
+
+        # Agency A's own receipt type (#668); its name must not reach agency B's pages. The
+        # database admits an added type only from its create command; catalog access and the
+        # selected agency's modules are not what this test is about, so both checks are skipped.
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(receipt_types, "_require_catalog"),
+        ):
+            receipt_type_id = receipt_types.create_receipt_type(
+                values={"name": "Synthetic isolation receipt type"}, **self.context()
+            ).body["receipt_type_id"]
+        # The database admits a receipt only from its create command (#684).
+        return record_draft_receipt(
+            organization=self.org,
+            user=self.crew,
+            receipt_type_id=receipt_type_id,
+            received_on=timezone.now().date(),
+            source_text="Synthetic isolation donor",
+        ).pk
+
+    def agency_a_withdrawal(self):
+        """One empty draft withdrawal of agency A (#590), for the withdrawal page route, recorded
+        the way its create command writes it (the database admits no other header, #684)."""
+        from cya.testing.documents import record_draft_withdrawal
+
+        return record_draft_withdrawal(organization=self.org, user=self.crew).pk
+
+    def agency_a_transfer(self):
+        """One empty draft transfer of agency A (#591), for the transfer page route, between two
+        locations of agency A, recorded with its create command's receipt and event."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.transfers import record_transfer
+
+        return record_transfer(
+            organization=self.org,
+            user=self.crew,
+            source=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer source"
+            ),
+            destination=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer destination"
+            ),
+        ).pk
+
+    def agency_a_return(self):
+        """One posted return of agency A (#593), for the return page route. A return is written
+        only by its posting command, so the fixture records one the way that command does."""
+        from cya.inventory.models import CatalogItem, StorageLocation
+        from cya.testing.returns import record_return
+
+        return record_return(
+            organization=self.org,
+            user=self.crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="ISO-RET-1",
+                name="Synthetic isolation returned item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation return shelf"
+            ),
+        ).pk
+
+    def agency_a_disposition(self):
+        """One empty draft disposition of agency A (#594), for the disposition page route."""
+        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
+        from cya.inventory.models import InventoryDispositionReason
+        from cya.testing.dispositions import record_disposition
+
+        ensure_default_disposition_reasons(self.org.pk)
+        return record_disposition(
+            organization=self.org,
+            user=self.crew,
+            reason=InventoryDispositionReason.objects.get(
+                organization=self.org, seed_key="EXPIRED"
+            ),
+        ).pk
+
+    def agency_a_discrepancy(self):
+        """One discrepancy of agency A (#589), for the discrepancy page route."""
+        from cya.inventory.models import InventoryDiscrepancy, StorageLocation
+
+        return InventoryDiscrepancy.objects.create(
+            organization=self.org,
+            kind="OVERDRAW",
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation shelf"
+            ),
+            summary="Synthetic isolation discrepancy",
+            opened_at=timezone.now(),
+        ).pk
+
+    def agency_a_recipient(self):
+        """One recipient of agency A (#612), for the recipient page route, with contact details."""
+        from cya.inventory.models import Recipient
+        from cya.inventory.recipients import email_key
+        from cya.inventory.suppliers import name_key
+
+        name, email = "Synthetic isolation recipient", "isolation-recipient@example.invalid"
+        return Recipient.objects.create(
+            organization=self.org,
+            kind="PERSON",
+            external=True,
+            name=name,
+            name_key=name_key(name),
+            email=email,
+            email_key=email_key(email),
+        ).pk
+
+    def agency_a_asset(self):
+        """One accountable asset of agency A (#611), for the property asset page route."""
+        from cya.inventory.models import CatalogItem, StorageLocation
+        from cya.testing.property import record_asset
+
+        item = CatalogItem.objects.create(
+            organization=self.org,
+            internal_id="ISO-AED-1",
+            name="Synthetic isolation monitor",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="INDIVIDUAL",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        )
+        home = StorageLocation.objects.create(organization=self.org, name="Synthetic isolation bay")
+        return record_asset(
+            organization=self.org,
+            user=self.crew,
+            asset_tag="ISO-ASSET-1",
+            serial_number="ISO-SERIAL-1",
+            item=item,
+            home_location=home,
+        ).pk
+
+
+# View-as route matrix (cya.view_as.test_routes) ---------------------------------------------------
+
+# Route kwargs taken from the seeded values: (URL kwarg, key in the seed's values) by route name.
+VIEW_AS_ROUTE_KWARGS = {
+    "inventory-catalog-item": (("item_id", "catalog_item_id"),),
+    "inventory-supplier": (("supplier_id", "supplier_id"),),
+    "inventory-recipient": (("recipient_id", "recipient_id"),),
+    "inventory-property-asset": (("asset_id", "asset_id"),),
+}
+
+
+def seed_view_as_records(*, organization, crew, admin_context):
+    """Synthetic inventory records for the view-as route matrix, by route value name.
+
+    admin_context() gives the command context of the agency Administrator.
+    """
+    from cya.inventory.models import (
+        CatalogItem,
+        InventoryDiscrepancy,
+        ReceiptType,
+        Recipient,
+        StorageLocation,
+        Supplier,
+    )
+    from cya.inventory.receipt_types import ensure_default_receipt_types
+    from cya.testing.property import record_asset
+    from cya.testing.transfers import record_transfer
+
+    catalog_item = CatalogItem.objects.create(
+        organization=organization,
+        internal_id="VIEW-AS-1",
+        name="Synthetic view-as item",
+        base_unit="each",
+        kind="SERVICE",
+    )
+
+    # The database admits a supplier only from its create command (#675); catalog access and
+    # module availability are not what this test is about, so both checks are skipped.
+    from cya.inventory import suppliers
+
+    with (
+        mock.patch("cya.routing.modules.available", return_value=True),
+        mock.patch.object(suppliers, "_require_catalog"),
+    ):
+        supplier = Supplier.objects.get(
+            pk=suppliers.create_supplier(
+                values={"name": "Synthetic view-as supplier"}, **admin_context()
+            ).body["supplier_id"]
+        )
+
+    recipient = Recipient.objects.create(
+        organization=organization,
+        kind="ORGANIZATION",
+        external=True,
+        name="Synthetic view-as recipient",
+        name_key="synthetic view-as recipient",
+    )
+
+    # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
+    # stock at an active location, which a grant at the root covers.
+    dock = StorageLocation.objects.create(organization=organization, name="Synthetic view-as dock")
+    # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
+    ensure_default_receipt_types(organization.pk)
+    # The agency's disposition reasons (#594) for the disposition pages.
+    from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
+
+    ensure_default_disposition_reasons(organization.pk)
+    # The database admits a header only from its create command (#684), so the drafts are
+    # recorded the way their create commands write them.
+    from cya.testing.documents import record_draft_receipt, record_draft_withdrawal
+
+    receipt = record_draft_receipt(
+        organization=organization,
+        user=crew,
+        receipt_type_id=ReceiptType.objects.get(organization=organization, seed_key="DONATION").pk,
+        received_on=timezone.now().date(),
+        source_text="Synthetic view-as donor",
+    )
+
+    # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
+    # withdraw at an active location, which a grant at the root covers.
+    withdrawal = record_draft_withdrawal(organization=organization, user=crew)
+
+    # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
+    # and view stock at both ends, which a grant at the root covers. The database admits a
+    # transfer only with its create command's receipt and event, which the fixture records.
+    transfer = record_transfer(
+        organization=organization,
+        user=crew,
+        source=dock,
+        destination=StorageLocation.objects.create(
+            organization=organization, name="Synthetic view-as cabinet"
+        ),
+    )
+
+    # A posted return (#593) for the return page; a view_stock grant at the root covers it.
+    # A draft disposition (#594) for the disposition page: an empty draft is seen by those with
+    # adjust at an active location, which a grant at the root covers.
+    from cya.inventory.models import InventoryDispositionReason
+    from cya.testing.dispositions import record_disposition
+    from cya.testing.returns import record_return
+
+    disposition = record_disposition(
+        organization=organization,
+        user=crew,
+        reason=InventoryDispositionReason.objects.get(
+            organization=organization, seed_key="EXPIRED"
+        ),
+    )
+    returned = record_return(
+        organization=organization,
+        user=crew,
+        item=CatalogItem.objects.create(
+            organization=organization,
+            internal_id="VIEW-AS-RET-1",
+            name="Synthetic view-as returned item",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="CONSUMABLE",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        ),
+        location=StorageLocation.objects.create(
+            organization=organization, name="Synthetic view-as return shelf"
+        ),
+    )
+
+    # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
+    discrepancy = InventoryDiscrepancy.objects.create(
+        organization=organization,
+        kind="OVERDRAW",
+        location=StorageLocation.objects.create(
+            organization=organization, name="Synthetic view-as shelf"
+        ),
+        summary="Synthetic view-as discrepancy",
+        opened_at=timezone.now(),
+    )
+
+    # An open count session (#598) for the count page; a view_stock grant at the root covers
+    # its scope location.
+    from cya.testing.counts import record_session
+
+    count = record_session(
+        organization=organization,
+        user=crew,
+        location=StorageLocation.objects.create(
+            organization=organization, name="Synthetic view-as count room"
+        ),
+        # Its own category, so the open scope blocks no other fixture's catalog writes.
+        category="Synthetic view-as count category",
+    )
+
+    # Accountable property (#611): one asset at a storage location.
+    asset = record_asset(
+        organization=organization,
+        user=crew,
+        asset_tag="VIEW-AS-ASSET-1",
+        item=CatalogItem.objects.create(
+            organization=organization,
+            internal_id="VIEW-AS-AED",
+            name="Synthetic view-as monitor",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="INDIVIDUAL",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        ),
+        home_location=StorageLocation.objects.create(
+            organization=organization, name="Synthetic view-as station"
+        ),
+    )
+
+    return {
+        "discrepancy_id": str(discrepancy.pk),
+        "receipt_id": str(receipt.pk),
+        "withdrawal_id": str(withdrawal.pk),
+        "transfer_id": str(transfer.pk),
+        "count_id": str(count.pk),
+        "return_id": str(returned.pk),
+        "disposition_id": str(disposition.pk),
+        "catalog_item_id": str(catalog_item.pk),
+        "supplier_id": str(supplier.pk),
+        "recipient_id": str(recipient.pk),
+        "asset_id": str(asset.pk),
+    }

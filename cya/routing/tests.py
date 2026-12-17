@@ -25,6 +25,7 @@ from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.accounts.models import Organization
 from cya.asgi import _application
 from cya.checklists.tests.support import ChecklistCase
+from cya.inventory.registry import TEST_TRUNCATE_TABLES
 from cya.routing import context, names
 from cya.routing.checks import agency_selection
 from cya.routing.context import (
@@ -409,56 +410,8 @@ class RoutingAuditCleanup:
                     cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
                     try:
                         for table in (
-                            "inventory_disposition_event",
-                            "inventory_disposition_pick",
-                            "inventory_disposition_line",
-                            "inventory_disposition",
-                            "inventory_disposition_reason_event",
-                            "inventory_disposition_reason",
-                            "inventory_transfer_event",
-                            "inventory_transfer_pick",
-                            "inventory_transfer_line",
-                            "inventory_transfer",
-                            "inventory_return_event",
-                            "inventory_return_line",
-                            "inventory_return",
-                            "inventory_withdrawal_event",
-                            "inventory_withdrawal_pick",
-                            "inventory_withdrawal_line",
-                            "inventory_withdrawal",
-                            "inventory_destination_event",
-                            "inventory_destination",
-                            "inventory_count_event",
-                            "inventory_count_line",
-                            "inventory_count_group",
-                            "inventory_count",
-                            "inventory_receipt_event",
-                            "inventory_receipt_line",
-                            "inventory_receipt",
-                            "receipt_type_event",
-                            "receipt_type",
-                            "catalog_supplier_quote",
-                            "cost_correction",
-                            "cost_layer",
-                            "inventory_discrepancy_event",
-                            "inventory_discrepancy",
-                            "ledger_line",
-                            "ledger_transaction",
-                            "stock_balance",
-                            "property_asset_event",
-                            "property_asset",
-                            "scan_label",
-                            "recipient_event",
-                            "recipient",
-                            "supplier_event",
-                            "catalog_event",
-                            "catalog_supplier_item",
-                            "supplier",
-                            "catalog_barcode",
-                            "unit_conversion",
-                            "catalog_variant",
-                            "catalog_item",
-                            "inventory_grant",
+                            # The inventory module lists its own tables (issue #692).
+                            *TEST_TRUNCATE_TABLES,
                             "custom_role_assignment",
                             "custom_role_event",
                             "custom_role",

@@ -23,7 +23,7 @@ from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.accounts.models import Organization, User
+from cya.accounts.models import Organization
 from cya.attention import shared_picture as readiness_shared_picture
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
@@ -42,6 +42,8 @@ from cya.deficiencies.commands import record_correction, start_work
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
 from cya.inspections.commands import open_or_join_session
+from cya.inventory.tests.route_fixtures import VIEW_AS_ROUTE_KWARGS as INVENTORY_ROUTE_KWARGS
+from cya.inventory.tests.route_fixtures import seed_view_as_records
 from cya.kits.commands import add_kit_instance
 from cya.kits.definitions import (
     create_kit_definition,
@@ -63,7 +65,6 @@ from cya.seals.models import KitAuditSelection
 from cya.seals.tests.audit_support import append_synthetic_reseal
 from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
-from cya.testing.transfers import record_transfer
 from cya.view_as.context import ViewAsContext, from_access
 from cya.view_as.middleware import ViewAsASGIMiddleware, ViewAsMiddleware
 from cya.view_as.routes import (
@@ -171,14 +172,8 @@ def _route_path(name, pattern, route_values=None):
         kwargs["template_id"] = route_values.get("legacy_template_id", kwargs["template_id"])
     if name.startswith("kit-definition-content") and "item_id" in kwargs:
         kwargs["item_id"] = route_values.get("kit_content_item_id", kwargs["item_id"])
-    if name == "inventory-catalog-item":
-        kwargs["item_id"] = route_values.get("catalog_item_id", kwargs["item_id"])
-    if name == "inventory-supplier":
-        kwargs["supplier_id"] = route_values.get("supplier_id", kwargs["supplier_id"])
-    if name == "inventory-recipient":
-        kwargs["recipient_id"] = route_values.get("recipient_id", kwargs["recipient_id"])
-    if name == "inventory-property-asset":
-        kwargs["asset_id"] = route_values.get("asset_id", kwargs["asset_id"])
+    for key, value_key in INVENTORY_ROUTE_KWARGS.get(name, ()):
+        kwargs[key] = route_values.get(value_key, kwargs[key])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -697,173 +692,13 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
-        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
-        from cya.inventory.models import (
-            CatalogItem,
-            InventoryDiscrepancy,
-            InventoryDispositionReason,
-            ReceiptType,
-            Recipient,
-            StorageLocation,
-            Supplier,
-        )
-        from cya.inventory.receipt_types import ensure_default_receipt_types
-        from cya.testing.documents import record_draft_receipt, record_draft_withdrawal
-        from cya.testing.property import record_asset
-
-        catalog_item = CatalogItem.objects.create(
-            organization=self.org,
-            internal_id="VIEW-AS-1",
-            name="Synthetic view-as item",
-            base_unit="each",
-            kind="SERVICE",
-        )
-
-        # The database admits a supplier only from its create command (#675); catalog access and
-        # module availability are not what this test is about, so both checks are skipped.
-        from cya.inventory import suppliers
-
-        with (
-            mock.patch("cya.routing.modules.available", return_value=True),
-            mock.patch.object(suppliers, "_require_catalog"),
-        ):
-            supplier = Supplier.objects.get(
-                pk=suppliers.create_supplier(
-                    values={"name": "Synthetic view-as supplier"}, **context(admin_id)
-                ).body["supplier_id"]
-            )
-
-        recipient = Recipient.objects.create(
-            organization=self.org,
-            kind="ORGANIZATION",
-            external=True,
-            name="Synthetic view-as recipient",
-            name_key="synthetic view-as recipient",
-        )
-
-        # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
-        # stock at an active location, which a grant at the root covers.
-        dock = StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
-        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page,
-        # and its disposition reasons (#594) for the disposition pages.
-        ensure_default_receipt_types(self.org.pk)
-        ensure_default_disposition_reasons(self.org.pk)
-        # The database admits a header only from its create command (#684), so the drafts are
-        # recorded the way their create commands write them.
-        receipt = record_draft_receipt(
-            organization=self.org,
-            user=crew,
-            receipt_type_id=ReceiptType.objects.get(organization=self.org, seed_key="DONATION").pk,
-            received_on=timezone.now().date(),
-            source_text="Synthetic view-as donor",
-        )
-
-        # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
-        # withdraw at an active location, which a grant at the root covers.
-        withdrawal = record_draft_withdrawal(organization=self.org, user=crew)
-
-        # A draft disposition (#594) for the disposition page: an empty draft is seen by those
-        # with adjust at an active location, which a grant at the root covers.
-        from cya.testing.dispositions import record_disposition
-
-        disposition = record_disposition(
-            organization=self.org,
-            user=User.objects.get(pk=crew_id),
-            reason=InventoryDispositionReason.objects.get(
-                organization=self.org, seed_key="EXPIRED"
-            ),
-        )
-
-        # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
-        # and view stock at both ends, which a grant at the root covers. The database admits a
-        # transfer only with its create command's receipt and event, which the fixture records.
-        transfer = record_transfer(
-            organization=self.org,
-            user=crew,
-            source=dock,
-            destination=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as cabinet"
-            ),
-        )
-
-        # A posted return (#593) for the return page; a view_stock grant at the root covers it.
-        from cya.testing.returns import record_return
-
-        returned = record_return(
-            organization=self.org,
-            user=crew,
-            item=CatalogItem.objects.create(
-                organization=self.org,
-                internal_id="VIEW-AS-RET-1",
-                name="Synthetic view-as returned item",
-                base_unit="each",
-                kind="INVENTORY",
-                tracking_mode="CONSUMABLE",
-                lot_policy="NOT_TRACKED",
-                expiry_policy="NOT_TRACKED",
-            ),
-            location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as return shelf"
-            ),
-        )
-
-        # A discrepancy (#589) for the discrepancy page; a view_stock grant at the root covers it.
-        discrepancy = InventoryDiscrepancy.objects.create(
-            organization=self.org,
-            kind="OVERDRAW",
-            location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as shelf"
-            ),
-            summary="Synthetic view-as discrepancy",
-            opened_at=timezone.now(),
-        )
-
-        # An open count session (#598) for the count page; a view_stock grant at the root covers
-        # its scope location.
-        from cya.testing.counts import record_session
-
-        count = record_session(
-            organization=self.org,
-            user=crew,
-            location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as count room"
-            ),
-            # Its own category, so the open scope blocks no other fixture's catalog writes.
-            category="Synthetic view-as count category",
-        )
-
-        # Accountable property (#611): one asset at a storage location.
-        asset = record_asset(
-            organization=self.org,
-            user=crew,
-            asset_tag="VIEW-AS-ASSET-1",
-            item=CatalogItem.objects.create(
-                organization=self.org,
-                internal_id="VIEW-AS-AED",
-                name="Synthetic view-as monitor",
-                base_unit="each",
-                kind="INVENTORY",
-                tracking_mode="INDIVIDUAL",
-                lot_policy="NOT_TRACKED",
-                expiry_policy="NOT_TRACKED",
-            ),
-            home_location=StorageLocation.objects.create(
-                organization=self.org, name="Synthetic view-as station"
-            ),
+        # The inventory module's records (cya/inventory/tests/route_fixtures.py; issue #692).
+        inventory_values = seed_view_as_records(
+            organization=self.org, crew=crew, admin_context=lambda: context(admin_id)
         )
 
         return {
-            "discrepancy_id": str(discrepancy.pk),
-            "receipt_id": str(receipt.pk),
-            "withdrawal_id": str(withdrawal.pk),
-            "disposition_id": str(disposition.pk),
-            "transfer_id": str(transfer.pk),
-            "count_id": str(count.pk),
-            "return_id": str(returned.pk),
-            "catalog_item_id": str(catalog_item.pk),
-            "supplier_id": str(supplier.pk),
-            "recipient_id": str(recipient.pk),
-            "asset_id": str(asset.pk),
+            **inventory_values,
             "vehicle_id": vehicle_id,
             "template_id": template_id,
             "legacy_template_id": str(legacy_template.pk),
