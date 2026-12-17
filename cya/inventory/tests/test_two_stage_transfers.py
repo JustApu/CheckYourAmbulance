@@ -950,6 +950,25 @@ class TwoStageVisibilityTests(TwoStagePageCase):
             self.balance(self.shelf),
         )
         self.assertEqual(self.balance(self.shelf), 6)
+        # Allocation refuses the in-transit location even to someone who manages stock at the
+        # root, and finds it absent to grants at either end.
+        self.allow("manage_stock", None, role="CREW")
+        with self.assertRaises(CommandRefused) as raised:
+            allocation._location(root_viewer, transit, "manage_stock")
+        self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_POSTABLE")
+        with self.assertRaises(CommandRefused) as raised:
+            allocation.choices(
+                root_viewer,
+                operation="TRANSFER_DISPATCH",
+                item_id=self.item_id,
+                location_id=transit,
+                destination_location_id=self.cabinet,
+            )
+        self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_POSTABLE")
+        for name in ("source only", "destination only", "both ends"):
+            with self.subTest(user=name), self.assertRaises(CommandRefused) as raised:
+                allocation._location(self.classes[name], transit, "manage_stock")
+            self.assertEqual(raised.exception.reason_code, "LOCATION_NOT_FOUND")
 
     def test_iaz5_the_source_only_dispatcher_sees_no_audit_of_the_transfer_in_transit(self):
         transfer_id = self.dispatched(4)
