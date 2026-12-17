@@ -219,6 +219,22 @@ class HoldCommandTests(HoldCase):
                 event = AuditEvent.objects.get(action=action, outcome="DENIED")
                 self.assertEqual(event.actor_user, self.supervisor)
 
+    def test_denied_quantity_placement_audits_the_actor(self):
+        self.allow("adjust", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                holds.place_hold,
+                actor=self.supervisor,
+                target_kind="QUANTITY",
+                scope="LOCATION",
+                location_id=self.shelf,
+                item_id=self.item_id,
+                quantity=1,
+                reason="Synthetic hold",
+            )
+        event = AuditEvent.objects.get(action="STOCK_HOLD_PLACE", outcome="DENIED")
+        self.assertEqual(event.actor_user, self.supervisor)
+
     def test_invalid_hold_targets_and_quantities_are_refused(self):
         cases = (
             ({"reason": ""}, "HOLD_REASON_REQUIRED"),
