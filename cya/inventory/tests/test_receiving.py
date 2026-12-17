@@ -19,6 +19,7 @@ from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, receipt_types, receiving, stock, suppliers
 from cya.inventory.commands import retire_location
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
     CatalogItem,
     CostLayer,
@@ -973,6 +974,44 @@ class ReceivingPageTests(ReceivingCase):
         self.assertContains(
             self.call(receipt_detail, self.admin, receipt_id=draft), "Add a supplier"
         )
+
+    def test_a_manage_only_receiver_sees_the_posted_receipt(self):
+        # IAZ-1, IAZ-4 (issue #686): manage stock includes view stock at the same location.
+        self.allow("manage_stock", self.shelf)
+        posted = self.create([self.line(self.shelf, 2)], actor=self.supervisor)
+        self.post_receipt(posted, actor=self.supervisor)
+        hidden = self.create([self.line(self.cabinet, 2)])
+        self.post_receipt(hidden)
+        listed = self.call(receipt_list, self.supervisor, data={"show": "posted"})
+        self.assertContains(listed, f"/inventory/receipts/{posted}/")
+        self.assertNotContains(listed, hidden)
+        page = self.call(receipt_detail, self.supervisor, receipt_id=posted)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Synthetic Medical Supply")
+        with self.assertRaises(Http404):
+            self.call(receipt_detail, self.supervisor, receipt_id=hidden)
+
+    def test_a_view_deny_hides_a_receipt_from_a_manager_and_refuses_receiving_there(self):
+        # Assumption awaiting owner confirmation (#686): an explicit view-stock deny wins.
+        self.allow("manage_stock")
+        posted = self.create([self.line(self.shelf, 2)])
+        self.post_receipt(posted)
+        self.assertEqual(
+            self.call(receipt_detail, self.supervisor, receipt_id=posted).status_code, 200
+        )
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=self.shelf,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+        with self.assertRaises(Http404):
+            self.call(receipt_detail, self.supervisor, receipt_id=posted)
+        with self.assertRaises(CommandDenied):
+            self.create([self.line(self.shelf, 1)], actor=self.supervisor)
+        self.create([self.line(self.cabinet, 1)], actor=self.supervisor)
 
     def test_a_receiver_drafts_saves_and_posts_from_the_pages(self):
         new = self.call(receipt_new, self.admin)
