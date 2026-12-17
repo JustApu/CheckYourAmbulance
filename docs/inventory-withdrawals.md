@@ -43,7 +43,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 ## Permissions (MOV-5, IAZ-1, IAZ-2)
 
 - **Drafting, editing, discarding and posting** need *withdraw* and *view stock* at every location the draft names, before and after the change.
-- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations, and lines and history at other locations are left out. Others find it absent (404), not denied (IAZ-5).
+- **Seeing a withdrawal:** a draft is seen by those who may edit it (an empty draft, by those with *withdraw* at one active location or more); a posted or discarded withdrawal by those with *view stock* at one of its lines' locations. Whatever the status, a draft's included, history lines at locations where the viewer lacks *view stock* are left out, and so are lines at other locations. Others find it absent (404), not denied (IAZ-5).
 - **Custom destinations** are managed with *inventory settings* at the agency root.
 
 ## History (AUD-1)
