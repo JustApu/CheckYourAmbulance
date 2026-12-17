@@ -1038,7 +1038,7 @@ def close_transfer(*, transfer_id, revision, reason, effective_at=None, **contex
             "transfer_id": transfer_id,
             "revision": revision,
             "reason": reason,
-            **backdating.request_fields(effective_at, ""),
+            **backdating.effective_field(effective_at),
         },
         build,
     )

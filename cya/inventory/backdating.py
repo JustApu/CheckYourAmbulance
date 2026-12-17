@@ -103,6 +103,14 @@ def request_fields(effective_at, reason):
     return {"effective_at": effective_at, "reason": reason}
 
 
+def effective_field(effective_at):
+    """The effective instant alone, for a command whose request already records its own reason
+    (a disposition, a transfer close): empty when it is effective now."""
+    if effective_at is None:
+        return {}
+    return {"effective_at": request_fields(effective_at, "")["effective_at"]}
+
+
 def not_before(effective_at, earlier, code):
     """Refuse ``code`` when a backdated posting would be effective before ``earlier``.
 

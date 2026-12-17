@@ -35,6 +35,7 @@ from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.inventory.tests.test_returns import ReturnCase
 from cya.inventory.tests.test_two_stage_transfers import TwoStagePageCase
 from cya.inventory.transfer_views import transfer_detail, transfer_receive
+from cya.routing.modules import INVENTORY, test_agency_modules
 
 WHY = "Synthetic paper record entered late"
 
@@ -81,6 +82,9 @@ class EntryFieldTests(SimpleTestCase):
             backdating.request_fields(instant, WHY),
             {"effective_at": instant.isoformat(), "reason": WHY},
         )
+        # A command with its own reason records the instant alone, never an empty reason.
+        self.assertEqual(backdating.effective_field(None), {})
+        self.assertEqual(backdating.effective_field(instant), {"effective_at": instant.isoformat()})
 
     def test_not_before_refuses_only_an_earlier_instant(self):
         instant = datetime.datetime(2026, 3, 1, 14, 30, tzinfo=datetime.UTC)
@@ -250,6 +254,34 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
         with self.assertRaises(CommandDenied):
             self.close_at(transfer_id, self.ago(hours=2))
         self.assertEqual(InventoryTransfer.objects.get(pk=transfer_id).status, "IN_TRANSIT")
+
+    def test_a_backdated_close_digests_its_own_reason(self):
+        self.set_window(24)
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        self.dispatch_at(transfer_id, self.ago(hours=4))
+        context = self.context(self.receiver)
+        revision = self.revision(transfer_id)
+        closed = self.ago(hours=2)
+
+        def close(reason):
+            with test_agency_modules({INVENTORY}):
+                return transfers.close_transfer(
+                    transfer_id=transfer_id,
+                    revision=revision,
+                    reason=reason,
+                    effective_at=closed,
+                    **context,
+                )
+
+        first = close("Synthetic loss in transit")
+        self.assertFalse(first.replayed)
+        same = close("Synthetic loss in transit")
+        self.assertEqual((same.replayed, same.operation_reused), (True, False))
+        changed = close("Synthetic damage in transit")
+        self.assertEqual((changed.replayed, changed.operation_reused), (True, True))
+        self.assertEqual(
+            InventoryTransfer.objects.get(pk=transfer_id).close_reason, "Synthetic loss in transit"
+        )
 
     def test_a_receipt_or_close_is_never_effective_before_the_dispatch(self):
         self.set_window(24)

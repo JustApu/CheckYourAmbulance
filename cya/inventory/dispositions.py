@@ -591,7 +591,7 @@ def post_disposition(*, disposition_id, revision, effective_at=None, **context):
         {
             "disposition_id": disposition_id,
             "revision": revision,
-            **backdating.request_fields(effective_at, ""),
+            **backdating.effective_field(effective_at),
         },
         build,
     )
