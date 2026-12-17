@@ -1,6 +1,6 @@
 # Property conditions and incidents
 
-SPEC 10.13 PROP-12, 10.5 IAZ-2 and IAZ-5, OQ-110; [issue #617](https://github.com/JustApu/CheckYourAmbulance/issues/617) parts A and B1.
+SPEC 10.13 PROP-12, 10.5 IAZ-2 and IAZ-5, OQ-110; [issue #617](https://github.com/JustApu/CheckYourAmbulance/issues/617) parts A, B1 and B2.
 
 Code:
 - `cya/inventory/conditions.py` and `cya/inventory/condition_views.py`: the agency's condition values;
@@ -8,6 +8,7 @@ Code:
 - `cya/inventory/property.py` and `cya/inventory/assignment.py`: recording an asset's condition;
 - migrations `0054_property_conditions_incidents` and `0055_property_condition_incident_rules`;
 - `cya/inventory/incident_files.py`, `cya/inventory/incident_file_views.py` and `cya/inventory/incident_file_lifecycle.py`: an incident's files, with migrations `0056_property_incident_files`, `0057_property_incident_file_rules` and `cya_deficiencies` `0011_stored_file_documents`.
+- `cya/inventory/incident_file_purge.py`: replaying a purge after a restore, with migrations `0058_property_incident_file_purge`, `cya_deficiencies` `0012_incident_file_purge_outbox` and `cya_routing` `0008_routing_purge_owner`.
 
 ## Condition values
 
@@ -92,10 +93,21 @@ An open incident takes photos and PDF documents (SPEC PHO-10), from the incident
 
 **Copies.** The archive job copies each file from upload, as for deficiency photos, under an object name ending `.jpg` or `.pdf`. The server copy is kept while the incident is open and for 30 days after it is resolved; then the retention command removes it (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, a `SERVER_COPY_REMOVED` event). `prune_closed_deficiency_photo_copies` runs this as well. After that the file is read from the archive.
 
-Adding and removing are audited commands (`PROPERTY_INCIDENT_FILE_ADD`, `PROPERTY_INCIDENT_FILE_REMOVE`; audit target `PROPERTY_INCIDENT_FILE`). The database admits a file only from its add command, to an open incident with fewer than ten files, as the stored file that command wrote, next in sequence; a removal only from its remove command, once. Both tables are append-only.
+**Purging** (PHO-7, PHO-10). An Administrator can purge a removed file, with a reason, from the incident page; it can't be undone, and a file is purged once. The purge is not offered under view-as and is refused there (`403`). It uses the deficiency photo purge pipeline (FS-6), whose outbox row now names exactly one owner, a deficiency photo or an incident file:
+- the purge command writes the file's `PURGE` event, the stored file's `PURGED` event and an outbox row in one transaction;
+- `export_deficiency_photo_purges`, `record_deficiency_photo_purges` and `acknowledge_deficiency_photo_purges` carry it to a routing marker (`RoutingPhotoPurge`, with `owner_kind` `PROPERTY_INCIDENT_FILE` and `file_kind` `JPEG` or `PDF`) and back as a delivery;
+- the purge cleanup then deletes the server copy, and the operator deletes the archive object (`delete_deficiency_photo_archive_copy`, which uses the marker's file kind to name the `.jpg` or `.pdf` object).
 
-Refusal codes: `INVALID_FILE`, `INCIDENT_NOT_FOUND`, `INCIDENT_RESOLVED`, `FILE_LIMIT_REACHED`, `FILE_NOT_FOUND`, `FILE_REMOVED`, `REASON_REQUIRED`, `REASON_TOO_LONG`.
+The page lists who purged the file, when and why. The routing audit action is `PROPERTY_INCIDENT_FILE_PURGE`; the archive deletion's routing action stays `DEFICIENCY_PHOTO_ARCHIVE_DELETE` for both owners. Spool records keep the owner's id in `photo_id`; a record written before this change has no owner fields and reads as a deficiency photo's JPEG.
 
-## Not here yet
+**After a restore** (FS-8). The routing marker survives a restore of the agency database. Before users return, `apply_deficiency_photo_purges_before_restore_release` replays each incident file's marker as the service `worker.photo_purge_restore`, with no user:
+- an outbox row already present is checked against the marker and confirmed delivered;
+- a file the restored database shows as removed gets the purge, the `PURGED` event, an outbox row naming the original requester and source operation, and its delivery;
+- a file it still shows as current is first marked removed by the same service;
+- when it holds no such file (the backup predates the upload), any restored local copy is deleted and nothing is recorded.
 
-- Purging an incident file and restoring its server copy: issue #617 part B2.
+Then `restore_open_deficiency_photo_copies` fetches from the archive the missing server copies of files on open incidents and on incidents resolved within the last 30 days (`PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE`, a `SERVER_COPY_RESTORED` event), under the incident's row lock. A purged file, or one whose copy the retention command removed, is never fetched.
+
+Adding, removing and purging are audited commands (`PROPERTY_INCIDENT_FILE_ADD`, `PROPERTY_INCIDENT_FILE_REMOVE`, `PROPERTY_INCIDENT_FILE_PURGE`; audit target `PROPERTY_INCIDENT_FILE`, and `STORED_FILE` for a replayed purge). The database admits a file only from its add command, to an open incident with fewer than ten files, as the stored file that command wrote, next in sequence; a removal only from its remove command, once; a purge only from its purge command, after the removal. A removal or purge is a user's, or the restore service's with no user. An outbox row and its delivery are admitted only from their owner's purge command. All these tables are append-only.
+
+Refusal codes: `INVALID_FILE`, `INCIDENT_NOT_FOUND`, `INCIDENT_RESOLVED`, `FILE_LIMIT_REACHED`, `FILE_NOT_FOUND`, `FILE_REMOVED`, `FILE_NOT_REMOVED`, `FILE_PURGED`, `REASON_REQUIRED`, `REASON_TOO_LONG`.
