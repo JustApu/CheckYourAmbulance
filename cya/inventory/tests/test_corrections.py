@@ -357,14 +357,19 @@ class CorrectionDatabaseTests(CorrectionCase):
             self.assertRaisesRegex(DatabaseError, "a hold restoration needs a running correction"),
         ):
             self.raw_hold_event(hold_id, command_id, "RESTORED", 1, str(disposed.pk))
-        # Only a restoration names a hold event.
+        # Only a restoration names a hold event: a genuine release that also names one is refused.
+        manager = StockHoldEvent.objects
+        real = manager.create
+
+        def create(**kwargs):
+            return real(**{**kwargs, "restores_event": disposed})
+
         with (
-            transaction.atomic(),
+            mock.patch.object(manager, "create", side_effect=create),
             self.assertRaisesRegex(DatabaseError, "only a restoration names a hold event"),
         ):
-            self.raw_hold_event(
-                hold_id, self.hold(hold_id).command_id, "PLACED", 5, str(disposed.pk)
-            )
+            self.invoke(holds.release_hold, hold_id=hold_id)
+        self.assertFalse(StockHoldEvent.objects.filter(event_type="RELEASED").exists())
 
     def dispose_with_hold(self):
         return self.post("DISPOSITION", [self.line(self.shelf, 3)])
