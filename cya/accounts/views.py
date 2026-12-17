@@ -53,7 +53,11 @@ SIGNIN_COOKIE_PATH = "/auth/"
 STATUS_PATH = "/auth/status/"
 
 # Constant page fragments (no user data, so safe to mark as HTML).
-UNAVAILABLE_HTML = mark_safe("<p>Sign-in is not available right now. Try again later.</p>")
+UNAVAILABLE_HTML = mark_safe(
+    '<div class="banner banner-error" role="alert">'
+    '<span class="indicator-icon" aria-hidden="true">&#9888;</span>'
+    "<p>Sign-in is not available right now. Try again later.</p></div>"
+)
 NOT_SIGNED_IN_HTML = mark_safe('<p><a href="/auth/login/">Sign in</a></p>')
 SIGNED_OUT_HTML = mark_safe('<p><a href="/auth/login/">Sign in again</a></p>')
 
@@ -100,18 +104,29 @@ def _sign_in_form(request, return_to, *, email="", error=None, status=200):
     application itself remembers nothing (no cookie or storage holds the address).
     """
     described = ' aria-invalid="true" aria-describedby="signin-email-error"' if error else ""
-    message = format_html('<p id="signin-email-error" role="alert">{}</p>', error) if error else ""
+    message = (
+        format_html(
+            '<p id="signin-email-error" class="field-error banner banner-error" role="alert">'
+            '<span class="indicator-icon" aria-hidden="true">&#9888;</span>'
+            "<span>Error: {}</span></p>",
+            error,
+        )
+        if error
+        else ""
+    )
     next_field = (
         format_html('<input type="hidden" name="next" value="{}">', return_to) if return_to else ""
     )
     body = format_html(
-        '<form method="post" action="{}" novalidate>'
+        '<div class="sign-in-card">'
+        '<form method="post" action="{}" class="form-fields sign-in-form" novalidate>'
         '<input type="hidden" name="csrfmiddlewaretoken" value="{}">{}'
-        '<p><label for="signin-email">Work email address</label><br>'
+        '<div class="sign-in-field"><label for="signin-email">Work email address</label>'
         '<input type="email" id="signin-email" name="email" value="{}" required '
         'autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" '
-        'maxlength="{}"{}></p>{}'
-        '<p><button type="submit">Continue</button></p></form>',
+        'maxlength="{}"{}>{}</div>'
+        '<p class="sign-in-actions"><button type="submit" class="button primary">Continue</button>'
+        "</p></form></div>",
         returns.SIGN_IN_PATH,
         get_token(request),
         next_field,
@@ -271,7 +286,10 @@ def _callback_response(request, correlation_id, now):
                 request,
                 "Sign-in refused",
                 format_html(
-                    "<p>This agency's service has ended.</p><p>Reference: {} ({})</p>",
+                    '<div class="banner banner-error" role="alert">'
+                    '<span class="indicator-icon" aria-hidden="true">&#9888;</span><div>'
+                    "<p>This agency's service has ended.</p><p>Reference: {} ({})</p>"
+                    "</div></div>",
                     reason,
                     correlation_id,
                 ),
@@ -281,8 +299,11 @@ def _callback_response(request, correlation_id, now):
             request,
             "Sign-in refused",
             format_html(
+                '<div class="banner banner-error" role="alert">'
+                '<span class="indicator-icon" aria-hidden="true">&#9888;</span><div>'
                 "<p>This account cannot sign in. Use your organization Google Workspace "
-                "account, or ask an administrator.</p><p>Reference: {} ({})</p>",
+                "account, or ask an administrator.</p><p>Reference: {} ({})</p>"
+                "</div></div>",
                 reason,
                 correlation_id,
             ),

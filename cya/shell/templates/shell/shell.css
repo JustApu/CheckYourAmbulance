@@ -134,6 +134,18 @@ main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
 main.main-wide { max-width: 90rem; }
 h1 { font-size: 1.75rem; line-height: 1.2; margin: .5rem 0 1rem; }
 h1, h2 { overflow-wrap: break-word; }
+/* Sign-in (issue #698): the same control styles as application forms, in a bounded card so the
+   unauthenticated page stays balanced on wide screens. The shell's tokens and breakpoints do all
+   of the visual work; there is no separate sign-in palette. */
+.sign-in-card { box-sizing: border-box; width: 100%; max-width: 36rem; padding: var(--space-5); background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.sign-in-form .sign-in-field { margin: 0 0 var(--space-4); }
+.sign-in-form label { display: block; margin-bottom: var(--space-2); font-weight: 600; }
+.sign-in-form .sign-in-field .banner { display: flex; align-items: flex-start; gap: .5rem; margin: var(--space-3) 0 0; }
+.sign-in-actions { margin: 0; }
+.sign-in-actions .button { width: 100%; }
+@media (max-width: 47.999rem) {
+  .sign-in-card { padding: var(--space-4); }
+}
 h2 { font-size: 1.25rem; line-height: 1.3; }
 .banner { display: flex; gap: .5rem; align-items: flex-start; padding: .75rem 1rem; border-bottom: 2px solid currentColor; }
 .banner[hidden] { display: none; }
@@ -154,15 +166,15 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .table-scroll table { border-collapse: collapse; width: 100%; }
 .table-scroll th, .table-scroll td { padding: .5rem .75rem; border-bottom: 1px solid var(--line-soft); text-align: left; }
 .role-administration input[type="search"], .role-administration select { max-width: 100%; min-height: 48px; padding: .4rem .65rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
-.admin-form input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), .admin-form select, .admin-form textarea { box-sizing: border-box; width: min(100%, 36rem); min-height: 48px; padding: .4rem .65rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
-.admin-form textarea { width: min(100%, 48rem); }
+:is(.admin-form, .form-fields) input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), :is(.admin-form, .form-fields) select, :is(.admin-form, .form-fields) textarea { box-sizing: border-box; width: min(100%, 36rem); min-height: 48px; padding: .4rem .65rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
+:is(.admin-form, .form-fields) textarea { width: min(100%, 48rem); }
 /* Compact numeric fields (order, count) keep their character width, with the full height (issue #176). */
-.admin-form input[size]:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]) { width: auto; }
+:is(.admin-form, .form-fields) input[size]:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]) { width: auto; }
 /* In a scrolling table a full-width field would shrink to its cell; keep it readable and let the table scroll. */
-.table-scroll .admin-form input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .admin-form select { min-width: 10rem; }
-.admin-form input[type="checkbox"], .admin-form input[type="radio"] { width: 1.5rem; height: 1.5rem; margin: .25rem .5rem .25rem 0; vertical-align: middle; }
+.table-scroll :is(.admin-form, .form-fields) input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll :is(.admin-form, .form-fields) select { min-width: 10rem; }
+:is(.admin-form, .form-fields) input[type="checkbox"], :is(.admin-form, .form-fields) input[type="radio"] { width: 1.5rem; height: 1.5rem; margin: .25rem .5rem .25rem 0; vertical-align: middle; }
 /* Issue #235 D7: a choice's whole label is its target, at least 48 px tall like every control. */
-.admin-form label:has(> input[type="radio"]), .admin-form label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; min-height: 48px; }
+:is(.admin-form, .form-fields) label:has(> input[type="radio"]), :is(.admin-form, .form-fields) label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; min-height: 48px; }
 .role-user-list { display: grid; list-style: none; margin: 1rem 0; padding: 0; }
 .role-user-row { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr); align-items: center; gap: .5rem 1rem; min-width: 0; padding: .75rem 0; border-bottom: 1px solid var(--line-soft); }
 .role-user-details { min-width: 0; }
@@ -277,7 +289,7 @@ th[aria-sort="descending"] .sort-button::after { content: "\25BC" / ""; color: v
 .table-filter input { width: min(100%, 24rem); min-height: 48px; padding: .4rem .65rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 .field-error { display: block; margin-top: .25rem; font-weight: 600; }
-.admin-form [aria-invalid="true"] { border-width: 3px; border-style: dashed; }
+:is(.admin-form, .form-fields) [aria-invalid="true"] { border-width: 3px; border-style: dashed; }
 @media (min-width: 48rem) {
   .site-header { padding-left: 2rem; padding-right: 2rem; }
   main { padding: 1.5rem 2rem; }

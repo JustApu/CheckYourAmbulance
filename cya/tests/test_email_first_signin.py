@@ -88,6 +88,27 @@ class EmailFirstSignInTests(TestCase):
         self.assertNotIn("google", html.lower())
         self.assertNotIn(SIGNIN_COOKIE, response.cookies)  # nothing starts until the email
 
+    def test_the_page_uses_the_shared_shell_form_and_button_styles(self):
+        response = Client().get("/auth/login/")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('<div class="sign-in-card">', html)
+        self.assertIn('class="form-fields sign-in-form"', html)
+        self.assertIn('<button type="submit" class="button primary">Continue</button>', html)
+        # The stylesheet is inline in the shared shell, so it needs no authenticated page.
+        self.assertIn("--accent: #14305c", html)
+        self.assertIn(".sign-in-card", html)
+        self.assertIn(":is(.admin-form, .form-fields) input", html)
+        self.assertIn(":focus-visible", html)
+
+    @override_settings(CYA_GOOGLE_CLIENT_ID="")
+    def test_unavailable_sign_in_uses_the_shared_error_banner(self):
+        response = Client().get("/auth/login/")
+        self.assertEqual(response.status_code, 503)
+        html = response.content.decode()
+        self.assertIn('class="banner banner-error" role="alert"', html)
+        self.assertIn("Sign-in is not available right now.", html)
+
     def test_a_malformed_address_is_refused_on_the_page_without_contacting_a_provider(self):
         for typed in ("", "no-at-sign", "@agency.example", "crew@", "crew@localhost", "a b@x.org"):
             with self.subTest(typed=typed):
@@ -98,6 +119,8 @@ class EmailFirstSignInTests(TestCase):
                 self.assertIn('aria-invalid="true"', html)
                 self.assertIn('aria-describedby="signin-email-error"', html)
                 self.assertIn('id="signin-email-error"', html)
+                self.assertIn('class="field-error banner banner-error"', html)
+                self.assertIn("Error: Enter your work email address", html)
                 self.assertNotIn(SIGNIN_COOKIE, response.cookies)
                 self.assertNotIn("Location", response)
 
@@ -124,6 +147,7 @@ class EmailFirstSignInTests(TestCase):
         )
         self.assertEqual(refused.status_code, 403)
         self.assertIn("cannot sign in", refused.content.decode())
+        self.assertIn('class="banner banner-error"', refused.content.decode())
         self.assertFalse(User.objects.filter(idp_subject="outsider-1").exists())
 
     def test_the_agency_is_looked_up_for_every_domain(self):
