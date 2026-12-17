@@ -28,8 +28,24 @@ ISOLATION_MARKERS = frozenset(
         # #613: the agency-A assigned asset's tag.
         "ISO-ASSET-2",
         "Synthetic isolation monitor",
+        # #617: the agency-A incident's description.
+        "Synthetic isolation incident",
     }
 )
+
+
+def report_incident(context, asset_id, description):
+    """One damage report on ``asset_id`` through its command (#617), whose authorization and
+    module availability are not what the route tests are about, so both checks are skipped."""
+    from cya.inventory import incidents
+
+    with (
+        mock.patch("cya.routing.modules.available", return_value=True),
+        mock.patch.object(incidents, "_may_report"),
+    ):
+        return incidents.report_incident(
+            kind="DAMAGE", description=description, asset_id=asset_id, **context
+        ).body["incident_id"]
 
 
 class InventoryIsolationFixtures:
@@ -38,7 +54,7 @@ class InventoryIsolationFixtures:
 
     def inventory_objects_of_a(self):
         """Ids by route parameter name, created in this order."""
-        return {
+        objects = {
             "supplier_id": self.agency_a_supplier(),
             "recipient_id": self.agency_a_recipient(),
             "asset_id": self.agency_a_asset(),
@@ -51,6 +67,16 @@ class InventoryIsolationFixtures:
             "return_id": self.agency_a_return(),
             "disposition_id": self.agency_a_disposition(),
         }
+        objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
+        return objects
+
+    def agency_a_incident(self, asset_id):
+        """One open damage report of agency A (#617) on its asset, for the incident page route.
+        The database admits an incident only from its report command."""
+        from cya.routing.modules import INVENTORY, test_agency_modules
+
+        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+            return report_incident(self.context(), asset_id, "Synthetic isolation incident")
 
     def inventory_route_objects_of_a(self):
         """Ids for routes whose parameter name means another kind of object elsewhere.
@@ -289,6 +315,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-recipient-property": (("recipient_id", "recipient_id"),),
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
+    "inventory-incident": (("incident_id", "incident_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
 }
 
@@ -474,6 +501,10 @@ def seed_view_as_records(*, organization, crew, admin_context):
 
     incoming = dispatch_two_stage_transfer(organization=organization, context=admin_context)
 
+    # An open damage report on the asset (#617) for the incident page, which those with property
+    # at the asset's home see; the Administrator's grant at the root covers it.
+    incident_id = report_incident(admin_context(), str(asset.pk), "Synthetic view-as incident")
+
     return {
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
@@ -488,4 +519,5 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "recipient_id": str(recipient.pk),
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
+        "incident_id": incident_id,
     }
