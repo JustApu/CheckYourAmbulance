@@ -77,6 +77,19 @@ MODES = (("IMMEDIATE", "Move it now"), ("TWO_STAGE", "Send it in two stages"))
 NEW_ACTIONS = frozenset({"save", "more", "scan"})
 TRANSFER_ACTIONS = frozenset({"save", "more", "scan", "post", "dispatch", "discard"})
 RECEIVE_ACTIONS = frozenset({"receive", "close"})
+# Receive-page refusals that only say what was entered is wrong: 400, as for a malformed form. A
+# stale revision or a race stays 409.
+RECEIVE_FORM_REFUSALS = frozenset(
+    {
+        "INVALID_RECEIPT",
+        "INVALID_QUANTITY",
+        "INVALID_NOTES",
+        "RECEIPT_EXCEEDS_TRANSIT",
+        "NOTHING_RECEIVED",
+        "CLOSE_REASON_REQUIRED",
+        "INVALID_CLOSE_REASON",
+    }
+)
 FILTERS = {
     "drafts": "DRAFT",
     "in_transit": "IN_TRANSIT",
@@ -1135,9 +1148,20 @@ def transfer_receive(request, transfer_id):
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/transfer_receive.html")
             else:
-                error, refused, _result = _run(request, user, command, REFUSALS)
+                refusal_codes = []
+
+                def recorded():
+                    try:
+                        return command()
+                    except CommandRefused as refusal:
+                        refusal_codes.append(refusal.reason_code)
+                        raise
+
+                error, refused, _result = _run(request, user, recorded, REFUSALS)
                 if refused == 403:
                     return _forbidden(request)
+                if refused == 409 and refusal_codes and refusal_codes[0] in RECEIVE_FORM_REFUSALS:
+                    refused = 400
                 if error is None:
                     try:
                         target = _after_receipt(user, access, delivery["transfer_id"])

@@ -1109,11 +1109,11 @@ class TwoStagePageTests(TwoStagePageCase):
             "group-0-quantity": "1",
             "notes": "",
         }
-        # Too much, a stale form, and an unknown action change nothing. A refusal by the command
-        # is 409, as on the other stock pages; a malformed form is 400.
+        # Too much, a stale form, and an unknown action change nothing. A wrong entry is 400; a
+        # stale form is 409.
         too_much = post({**receipt, "group-0-quantity": "9"}, 2)
-        self.assertEqual(too_much.status_code, 409)
-        self.assertContains(too_much, 'value="9"', status_code=409)
+        self.assertEqual(too_much.status_code, 400)
+        self.assertContains(too_much, 'value="9"', status_code=400)
         self.assertEqual(post({**receipt, "group_count": "2"}, 2).status_code, 409)
         self.assertEqual(post(receipt, 1).status_code, 409)
         self.assertEqual(post({**receipt, "action": "explode"}, 2).status_code, 400)
@@ -1123,7 +1123,7 @@ class TwoStagePageTests(TwoStagePageCase):
         self.assertEqual(first["Location"], self.receive_url(transfer_id) + "?saved=1")
         self.assertEqual(self.balance(self.cabinet), 1)
         # Closing needs a reason.
-        self.assertEqual(post({"action": "close", "reason": ""}, 3).status_code, 409)
+        self.assertEqual(post({"action": "close", "reason": ""}, 3).status_code, 400)
         closed = post({"action": "close", "reason": "Synthetic rest lost"}, 3)
         self.assertEqual(closed.status_code, 302)
         self.assertEqual(
