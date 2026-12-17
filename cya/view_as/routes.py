@@ -32,6 +32,7 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         "inventory-counts",
         "inventory-count-new",
         "inventory-count-spot",
@@ -297,13 +298,15 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-disposition-new",
         "inventory-disposition",
         "inventory-disposition-reasons",
-        # Transfers (SPEC 10.8 MOV-7, issue #591): the list and a transfer show only what the
-        # target user may see, and the new-transfer form only to a target with manage stock at an
-        # active location. Saving, posting and discarding are POSTs, refused under view-as by the
-        # middleware.
+        # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
+        # what the target user may see, the new-transfer form only to a target with manage stock at
+        # an active location, and a receive page only the incoming delivery to a target who
+        # manages stock at its destination (OQ-107). Saving, posting, dispatching, discarding,
+        # receiving and closing are POSTs, refused under view-as by the middleware.
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         # Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598): the list and a count show only what
         # the target user may view stock at, and the count forms only to a target who may manage
         # stock somewhere. Opening, recording, finishing and cancelling are POSTs, refused under
@@ -463,6 +466,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         "inventory-counts",
         "inventory-count-new",
         "inventory-count-spot",

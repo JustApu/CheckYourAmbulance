@@ -9,6 +9,12 @@ page). The form then proposes the withdrawal's source and one line per stock gro
 removed, with that group's lot and expiry, plus one for any overdrawn part, each at the quantity
 still returnable; the user changes the quantities and locations to what actually came back. A
 refused list or new-return page is audited (section 3.4); reading is not.
+
+A return may also start from what a two-stage transfer wrote off as never arriving
+(``?shortfall=<id>``, linked from the transfer page; MOV-8, issue #592). The form then proposes
+one line for that stock group, with its lot and expiry, at the quantity not yet returned, at the
+transfer's destination when the user may return stock there. The shortfall is found only by a
+user who may see its transfer (IAZ-5).
 """
 
 import logging
@@ -24,9 +30,14 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import returns, stock, withdrawals
+from cya.inventory import returns, stock, transfers, withdrawals
 from cya.inventory.catalog_views import _context, _operation_id, _run
-from cya.inventory.models import InventoryWithdrawal, InventoryWithdrawalLine, StorageLocation
+from cya.inventory.models import (
+    InventoryTransferShortfall,
+    InventoryWithdrawal,
+    InventoryWithdrawalLine,
+    StorageLocation,
+)
 from cya.inventory.withdrawal_views import (
     DESTINATION_LABELS,
     _choices,
@@ -46,7 +57,17 @@ SOURCE_LABELS = {
     "CUSTOM": "One of the agency's destinations",
 }
 NEW_ACTIONS = frozenset({"post", "more"})
-ROW_FIELDS = ("target", "quantity", "unit", "location", "lot", "expiry", "wline", "wpick")
+ROW_FIELDS = (
+    "target",
+    "quantity",
+    "unit",
+    "location",
+    "lot",
+    "expiry",
+    "wline",
+    "wpick",
+    "short",
+)
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
     "INVALID_RETURN": "The return details were not valid.",
@@ -94,6 +115,10 @@ REFUSALS = {
     "LOCATION_RETIRED": "A location is retired.",
     "LOCATION_NOT_POSTABLE": "Stock cannot be returned into an in-transit location.",
     "DUPLICATE_STOCK_GROUP": "Two lines name the same stock group. Combine their quantities.",
+    "SHORTFALL_NOT_FOUND": "That stock written off from a transfer was not found.",
+    "RETURN_EXCEEDS_SHORTFALL": (
+        "A line returns more than the transfer wrote off, less what was already returned."
+    ),
     "COST_NOT_ALLOWED": INVALID_REQUEST,
 }
 
@@ -196,6 +221,58 @@ def _linked(user, access, withdrawal_id):
     # IAZ-5: only the lines the user may see, as the withdrawal page shows them; a line at a
     # location without view stock, its picks and its overdraw are absent, not redacted.
     return row, _shown_lines(access, row, lines)
+
+
+def _shortfalls(user, access, shortfall_ids):
+    """The transfer shortfalls named that the user may see, by id (IAZ-5)."""
+    ids = set()
+    for value in shortfall_ids:
+        try:
+            ids.add(canonical_id(value))
+        except (TypeError, ValueError):
+            continue
+    rows = InventoryTransferShortfall.objects.filter(
+        organization_id=user.organization_id, pk__in=ids
+    ).select_related(
+        "transfer__source_location",
+        "transfer__destination_location",
+        "pick__balance__item",
+        "pick__balance__variant",
+    )
+    return {str(row.pk): row for row in rows if transfers.may_view(access, row.transfer)}
+
+
+def _shortfall_header(shortfall):
+    return {
+        "source": "OTHER",
+        "custom_destination_id": "",
+        "vehicle_id": "",
+        "ambulance_text": "",
+        "other_text": (
+            f"Found after transfer {transfers.reference(shortfall.transfer_id)} was closed short"
+        ),
+        "notes": "",
+        "withdrawal_id": "",
+    }
+
+
+def _shortfall_rows(shortfall, locations):
+    group = shortfall.pick.balance
+    left = shortfall.quantity - returns.returned_shortfall([shortfall.pk]).get(str(shortfall.pk), 0)
+    destination = str(shortfall.transfer.destination_location_id)
+    return [
+        {
+            "target": str(group.item_id) + (f"/{group.variant_id}" if group.variant_id else ""),
+            "quantity": str(max(left, 0)),
+            "unit": "",
+            "location": destination if destination in {key for key, _ in locations} else "",
+            "lot": group.lot,
+            "expiry": group.expiry.isoformat() if group.expiry else "",
+            "wline": "",
+            "wpick": "",
+            "short": str(shortfall.pk),
+        }
+    ]
 
 
 def _choices_for(user, access, withdrawal):
@@ -304,7 +381,7 @@ def _line_values(rows):
     lines = []
     for row in rows:
         quantity = row["quantity"].strip()
-        if row["wline"]:
+        if row["wline"] or row["short"]:
             if quantity in ("", "0"):
                 continue
         elif not (row["target"].strip() or quantity):
@@ -324,14 +401,29 @@ def _line_values(rows):
             line["unit_conversion_id"] = None
         if row["wpick"]:
             line["withdrawal_pick_id"] = row["wpick"]
+        if row["short"]:
+            line["transfer_shortfall_id"] = row["short"]
+            line["unit_conversion_id"] = None
         lines.append(line)
     return lines
 
 
-def _describe(rows, withdrawal_lines):
+def _describe(rows, withdrawal_lines, shortfalls=None):
     """What each proposed row returns against, for the page."""
     by_id = {str(line.pk): line for line in withdrawal_lines}
+    shortfalls = shortfalls or {}
     for row in rows:
+        shortfall = shortfalls.get(row["short"]) if row["short"] else None
+        if shortfall is not None:
+            group = shortfall.pick.balance
+            name = group.item.name + (f" — {group.variant.internal_id}" if group.variant_id else "")
+            row["linked"] = True
+            row["description"] = (
+                f"{name} (lot {row['lot'] or 'none'}, expires {row['expiry'] or 'unknown'}), "
+                f"written off when transfer {transfers.reference(shortfall.transfer_id)} was "
+                f"closed short, in {group.item.base_unit}"
+            )
+            continue
         line = by_id.get(row["wline"])
         row["linked"] = line is not None
         if line is None:
@@ -363,6 +455,12 @@ def return_new(request):
         if wanted:
             withdrawal, withdrawal_lines = _linked(user, access, wanted)
             if withdrawal is None:
+                raise Http404
+        shortfall = None
+        found_short = request.GET.get("shortfall", "") if request.method != "POST" else ""
+        if found_short and not wanted:
+            shortfall = next(iter(_shortfalls(user, access, [found_short]).values()), None)
+            if shortfall is None:
                 raise Http404
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("return form unavailable (%s)", type(error).__name__)
@@ -404,11 +502,17 @@ def return_new(request):
     elif withdrawal is not None:
         header = _header_of(withdrawal)
         rows = _proposed_rows(withdrawal_lines)
+    elif shortfall is not None:
+        header = _shortfall_header(shortfall)
+        rows = None
     else:
         header = {"source": "AMBULANCE", "withdrawal_id": ""}
         rows = [_blank() for _ in range(EMPTY_ROWS)]
     try:
         choices = _choices_for(user, access, withdrawal)
+        if rows is None:
+            rows = _shortfall_rows(shortfall, choices["locations"])
+        shortfalls = _shortfalls(user, access, {row["short"] for row in rows if row["short"]})
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("return form unavailable")
         return _unavailable(request, "inventory/return.html")
@@ -420,7 +524,7 @@ def return_new(request):
             "editing": True,
             "withdrawal": withdrawal,
             "header": header,
-            "rows": _describe(rows, withdrawal_lines),
+            "rows": _describe(rows, withdrawal_lines, shortfalls),
             "row_count": len(rows),
             "operation_id": str(uuid.uuid4()),
             "error": error,

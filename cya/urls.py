@@ -172,6 +172,11 @@ urlpatterns = [
         name="inventory-transfer",
     ),
     path(
+        "inventory/transfers/<str:transfer_id>/receive/",
+        inventory_transfer_views.transfer_receive,
+        name="inventory-transfer-receive",
+    ),
+    path(
         "inventory/discrepancies/",
         inventory_discrepancy_views.discrepancy_list,
         name="inventory-discrepancies",

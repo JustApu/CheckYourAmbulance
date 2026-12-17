@@ -28,7 +28,7 @@ def choices(user, *, operation, item_id, location_id,
 
 `choices` returns every group at the source whose unusability reasons the operation and direction accept as a physical pick (the table under Ordering and usability), each with all it holds and its reasons, in the same order as a suggestion. A picker offers these; `validate` still decides (#591's transfer pages, LOT-3).
 
-`operation` is `WITHDRAWAL`, `TRANSFER` or `DISPOSITION`. `quantity` and pick quantities are base units; callers use the existing unit conversion before calling. `picks` is `[{"balance_id": ..., "quantity": ...}]`.
+`operation` is `WITHDRAWAL`, `TRANSFER`, `TRANSFER_DISPATCH` or `DISPOSITION`. `TRANSFER_DISPATCH` is a two-stage transfer's dispatch (MOV-8, issue #592): the same usability rules and source permissions as `TRANSFER`, but its destination is checked only to be an active location of the agency, not in transit and not the source, with no permission there. `quantity` and pick quantities are base units; callers use the existing unit conversion before calling. `picks` is `[{"balance_id": ..., "quantity": ...}]`.
 
 `Allocation` carries `balance_id`, `item_id`, `variant_id`, `location_id`, `lot`, `expiry`, `quantity` and `unusable_reasons`. `Allocation.as_ledger_line()` returns the common `prepare_posting` fields; each caller adds its own destination, reason or unit fields.
 

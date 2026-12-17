@@ -292,6 +292,9 @@ class AuditIntegrityTests(TestCase):
             "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
             "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
             "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
+            "inventory_transfer_receipt",  # issue #592: two-stage receipts (SPEC 10.8 MOV-8)
+            "inventory_transfer_receipt_line",  # issue #592: what each receipt took in (MOV-8)
+            "inventory_transfer_shortfall",  # issue #592: written off when closed short (MOV-8)
             "inventory_discrepancy_event",  # issue #589: discrepancy history (SPEC 10.10 DSC-1)
             "scan_label",  # issue #583: label codes, never reassigned (SPEC 10.6 CAT-9)
             "property_asset_event",  # issue #611: immutable asset history (SPEC 10.13 PROP-2)
@@ -556,6 +559,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "inventory_return",
                         "inventory_return_line",
                         "inventory_return_event",
+                        "inventory_transfer_receipt",
+                        "inventory_transfer_receipt_line",
+                        "inventory_transfer_shortfall",
                     },
                 )
             finally:
@@ -714,6 +720,9 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "inventory_return",
                     "inventory_return_line",
                     "inventory_return_event",
+                    "inventory_transfer_receipt",
+                    "inventory_transfer_receipt_line",
+                    "inventory_transfer_shortfall",
                 },
             )
             cursor.execute(

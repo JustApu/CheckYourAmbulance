@@ -251,6 +251,7 @@ INVENTORY_ROUTES = frozenset(
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
+        "inventory-transfer-receive",
         "inventory-counts",
         "inventory-count-new",
         "inventory-count-spot",

@@ -132,6 +132,9 @@ class PhysicalAuditManifestTests(TestCase):
                     "inventory_return",
                     "inventory_return_line",
                     "inventory_return_event",
+                    "inventory_transfer_receipt",
+                    "inventory_transfer_receipt_line",
+                    "inventory_transfer_shortfall",
                 },
             )
 
