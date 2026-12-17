@@ -33,7 +33,7 @@ The recorded instant exists only once the command's receipt is written, after it
 
 ## Corrections
 
-A correction is posted at the original's effective instant ([ledger corrections](inventory-corrections.md)). It follows the same rule: it needs **adjust** at every location it touches, and **backdate beyond window** there as well only when the original's instant is beyond the window. The transaction page explains when a user who could otherwise correct a transaction lacks that permission.
+A correction is posted at the original's effective instant ([ledger corrections](inventory-corrections.md)). It follows the same rule: it needs **adjust** at every location it touches, and **backdate beyond window** there as well only when the original's instant is beyond the window. The command checks the locations the correction actually touches. So the transaction page still offers the form when the user holds the override at some of the transaction's locations, and says to correct only lines there; it withholds the form, with an explanation, when the user holds it at none.
 
 ## What backdating cannot do
 

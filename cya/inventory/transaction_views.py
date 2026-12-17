@@ -281,15 +281,19 @@ def transaction_detail(request, transaction_id):
         workflow = corrections.workflow(row)
         can_correct = workflow is None and all(access.may("adjust", pk) for pk in locations)
         # LCR-3 (#597): a correction is effective at this transaction's instant, so beyond the
-        # agency's backdating window it also needs the override at every location.
-        needs_override = (
-            can_correct
-            and backdating.beyond(
-                row.effective_at, timezone.now(), backdating.window_hours(user.organization_id)
-            )
-            and not all(access.may("backdate_beyond_window", pk) for pk in locations)
+        # agency's backdating window it also needs the override at each location it touches.
+        # The command checks the locations a correction actually touches; the page only says so,
+        # and withholds the form when the override is held at none of them.
+        needs_override = can_correct and backdating.beyond(
+            row.effective_at, timezone.now(), backdating.window_hours(user.organization_id)
         )
-        can_correct = can_correct and not needs_override
+        override_at = (
+            {pk for pk in locations if access.may("backdate_beyond_window", pk)}
+            if needs_override
+            else set()
+        )
+        needs_override = needs_override and override_at != set(locations)
+        can_correct = can_correct and not (needs_override and not override_at)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("transaction unavailable (%s)", type(failure).__name__)
         return _unavailable(request)

@@ -311,6 +311,32 @@ class BackdatedCorrectionPageTests(BackdatingCase):
         response = self.call(self.supervisor, receipt)
         self.assertContains(response, "Correct this transaction")
 
+    def test_a_partial_override_still_corrects_lines_where_it_is_held(self):
+        receipt = self.post("RECEIPT", [self.line(self.shelf, 10), self.line(self.cabinet, 5)])
+        for location in (self.shelf, self.cabinet):
+            self.allow("view_stock", location)
+            self.allow("adjust", location)
+        self.allow("backdate_beyond_window", self.shelf)
+        response = self.call(self.supervisor, receipt)
+        self.assertContains(response, "Correct this transaction")
+        self.assertContains(response, "You have it at only some of this transaction's locations")
+        shelf, cabinet = self.lines(receipt)
+
+        def correct(line):
+            data = {
+                "operation_id": str(uuid4()),
+                "revision": "0",
+                "action": "correct",
+                f"reverse-{line.pk}": "1",
+                "reason": WHY,
+            }
+            return self.call(self.supervisor, receipt, "post", data)
+
+        self.assertEqual(correct(cabinet).status_code, 403)
+        self.assertEqual(self.balance(self.cabinet), 5)
+        self.assertEqual(correct(shelf).status_code, 302)
+        self.assertEqual(self.balance(self.shelf), 9)
+
 
 class BackdatingPageTests(BackdatingCase):
     def call(self, user, data=None):
