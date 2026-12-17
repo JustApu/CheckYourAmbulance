@@ -9,6 +9,7 @@ from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory
 from django.utils import timezone
 
+from cya.core import audit_commands
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import disposition_reasons, dispositions, holds, ledger, stock
@@ -17,6 +18,7 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.hold_views import hold_detail, hold_list, hold_new
 from cya.inventory.models import (
     InventoryDispositionReason,
+    LedgerTransaction,
     StockBalance,
     StockHold,
     StockHoldEvent,
@@ -441,10 +443,100 @@ class HoldCommandTests(HoldCase):
         disposed = StockHoldEvent.objects.get(hold_id=hold_id, event_type="DISPOSED")
         with (
             transaction.atomic(),
-            self.assertRaisesRegex(DatabaseError, "a hold disposal exceeds its disposed stock"),
+            self.assertRaisesRegex(DatabaseError, "a hold disposal needs a running disposition"),
         ):
             raw_disposed(disposed.command_id, 1)
         self.assertEqual(holds.hold_states([self.hold(hold_id)])[0].outstanding, 2)
+
+    def test_a_completed_disposition_is_not_reused_for_a_hold_at_the_same_instant(
+        self,
+    ):  # 7801885349
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        instant = timezone.now().replace(microsecond=0)
+        real = audit_commands.append_receipt
+
+        def pinned(**kwargs):
+            return real(**{**kwargs, "recorded_at": instant})
+
+        with mock.patch.object(audit_commands, "append_receipt", side_effect=pinned):
+            self.invoke(
+                ledger.post_transaction,
+                transaction_type="DISPOSITION",
+                lines=[
+                    {
+                        "item_id": self.item_id,
+                        "location_id": self.shelf,
+                        "quantity": 1,
+                        "lot": "L1",
+                        "expiry": LATER,
+                    }
+                ],
+                reason="Synthetic disposal",
+            )
+            hold_id = self.place(
+                target_kind="QUANTITY", scope="LOCATION", location_id=self.shelf, quantity=1
+            ).body["hold_ids"][0]
+        hold = self.hold(hold_id)
+        disposal = LedgerTransaction.objects.get(
+            organization_id=self.org.pk, transaction_type="DISPOSITION"
+        )
+        self.assertEqual(hold.recorded_at, disposal.recorded_at)
+        with (
+            transaction.atomic(),
+            self.assertRaisesRegex(DatabaseError, "a hold disposal needs a running disposition"),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "INSERT INTO stock_hold_event (id, organization_id, hold_id, command_id, "
+                "actor_user_id, actor_roles_at_time, actor_custom_roles_at_time, sequence, "
+                "event_type, quantity, reason, snapshot, recorded_at) "
+                "SELECT %s, r.organization_id, %s, r.id, r.actor_user_id, '[]', '[]', 2, "
+                "'DISPOSED', 1, 'Synthetic raw', '{}', r.recorded_at "
+                "FROM command_receipt r WHERE r.id=%s",
+                [str(uuid4()), hold_id, str(disposal.command_id)],
+            )
+        self.assertEqual(holds.hold_states([self.hold(hold_id)])[0].outstanding, 1)
+
+    def test_a_running_disposition_cannot_dispose_more_than_it_removed(self):  # 7797888169
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        hold_id = self.place(
+            target_kind="QUANTITY", scope="LOCATION", location_id=self.shelf, quantity=3
+        ).body["hold_ids"][0]
+        real = holds.consume_disposed
+
+        def over(receipt, current, ledger_lines, disposition_id):
+            consumed = real(receipt, current, ledger_lines, disposition_id)
+            holds._append_event(
+                receipt, current, self.hold(hold_id), "DISPOSED", quantity=1, reason="Extra"
+            )
+            return consumed
+
+        with (
+            mock.patch.object(holds, "consume_disposed", side_effect=over),
+            self.assertRaises(Exception) as raised,
+        ):
+            self.invoke(
+                ledger.post_transaction,
+                transaction_type="DISPOSITION",
+                lines=[
+                    {
+                        "item_id": self.item_id,
+                        "location_id": self.shelf,
+                        "quantity": 1,
+                        "lot": "L1",
+                        "expiry": LATER,
+                    }
+                ],
+                reason="Synthetic disposal",
+            )
+        chain, error = [], raised.exception
+        while error is not None and len(chain) < 10:
+            chain.append(str(error))
+            error = error.__cause__ or error.__context__
+        self.assertTrue(
+            any("a hold disposal exceeds its disposed stock" in text for text in chain), chain
+        )
+        self.assertEqual(holds.hold_states([self.hold(hold_id)])[0].outstanding, 3)
 
     def test_raw_hold_writes_and_updates_are_refused(self):
         with (

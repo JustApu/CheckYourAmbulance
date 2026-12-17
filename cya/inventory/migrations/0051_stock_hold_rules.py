@@ -4,10 +4,12 @@ stock_hold is an immutable placement. stock_hold_event is append-only PLACED/REL
 history; a quantity hold's outstanding amount is its placed quantity less released/disposed
 quantities. Placement rows and PLACED events belong to STOCK_HOLD_PLACE; release events to
 STOCK_HOLD_RELEASE; a posted disposition writes DISPOSED events for the quantity holds it consumes.
-A DISPOSED event needs a DISPOSITION ledger transaction of its own command, recorded no earlier
-than the hold, and the command's DISPOSED events for a stock group never exceed what that
-transaction removed from the group, so a completed receipt (a placement's, say) cannot be reused
-to reduce a hold without moving stock.
+A DISPOSED event belongs to a command that is still running: every command writes its SUCCEEDED
+audit row last, after its effects, so a command with an audit row has completed and its receipt
+cannot be reused, whatever the timestamps say (two instants can be equal). The running command
+needs a DISPOSITION ledger transaction of its own, recorded no earlier than the hold, and its
+DISPOSED events for a stock group never exceed what that transaction removed from the group; it
+may write several DISPOSED events.
 The placement trigger checks every row against its command's response batch, actor and instant,
 with no event yet, so all rows of a multi-group quantity hold are inserted before its events.
 """
@@ -106,6 +108,9 @@ ELSEIF NEW.event_type='DISPOSED' THEN
  IF (SELECT h.target_kind FROM stock_hold h WHERE h.id=NEW.hold_id)<>'QUANTITY'
   OR NEW.quantity IS NULL OR NEW.quantity<1
  THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'only quantity holds are disposed'; END IF;
+ IF EXISTS (SELECT 1 FROM audit_event a WHERE a.command_id=NEW.command_id)
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a hold disposal needs a running disposition';
+ END IF;
  IF NOT EXISTS (
   SELECT 1 FROM ledger_transaction t JOIN stock_hold h ON h.id=NEW.hold_id
    WHERE t.command_id=NEW.command_id AND t.organization_id=NEW.organization_id
