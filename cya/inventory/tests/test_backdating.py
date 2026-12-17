@@ -17,18 +17,31 @@ from django.utils import timezone
 from cya.accounts.models import Organization, User
 from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.authorization.roles import grant_initial_crew
-from cya.checks.models import CheckRecord
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import backdating, thresholds
 from cya.inventory.backdating_views import backdating_window
-from cya.inventory.models import InventoryBackdatingWindow, LedgerTransaction
+from cya.inventory.models import (
+    InventoryBackdatingWindow,
+    LedgerTransaction,
+    PropertyAssignment,
+    PropertyAssignmentEvent,
+)
 from cya.inventory.tests.test_corrections import CorrectionCase, CorrectionPageTests
-from cya.notifications.models import NotificationOutbox
-from cya.obligations.models import Obligation
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 WHY = "Synthetic paper record entered late"
+# The apps whose records a backdated posting must never create (LCR-4).
+OUTSIDE_APPS = (
+    "cya_checks",
+    "cya_deficiencies",
+    "cya_inspections",
+    "cya_kits",
+    "cya_notifications",
+    "cya_obligations",
+    "cya_paper",
+    "cya_seals",
+)
 
 
 class BackdatingRuleTests(SimpleTestCase):
@@ -316,7 +329,13 @@ class BackdatedPostingTests(BackdatingCase):
         self.assertEqual(self.balance(self.shelf), 10)
 
     def test_backdating_sends_nothing_for_the_past_and_alerts_read_the_present(self):
-        """LCR-4, AC-51(2): no notification, check or obligation; the threshold reads now."""
+        """LCR-4, AC-51(2): no record outside the ledger's own; the threshold reads now.
+
+        Every model of the inspection, check, obligation, seal, kit, deficiency and
+        notification apps is counted, so no inspection, obligation, seal, deficiency
+        acknowledgment or notification is created; so are the property assignment models,
+        where a property acknowledgment would be recorded. Inventory has no approval record.
+        """
         self.set_window(24)
         self.invoke(
             thresholds.set_threshold,
@@ -326,25 +345,27 @@ class BackdatedPostingTests(BackdatingCase):
             minimum=5,
             revision=0,
         )
-        before = (
-            NotificationOutbox.objects.count(),
-            Obligation.objects.count(),
-            CheckRecord.objects.count(),
-        )
+        before = self.outside_records()
         self.post("RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(hours=3))
         self.post("WITHDRAWAL", [self.line(self.shelf, 8)], effective_at=self.ago(hours=2))
         self.post(
             "RECEIPT", [self.line(self.shelf, 1)], effective_at=self.ago(hours=30), reason=WHY
         )
-        after = (
-            NotificationOutbox.objects.count(),
-            Obligation.objects.count(),
-            CheckRecord.objects.count(),
-        )
+        after = self.outside_records()
         self.assertEqual(after, before)
         states, _visibility = thresholds.states_for(self.admin)
         (state,) = states
         self.assertEqual((state.usable, state.status), (3, thresholds.BELOW_MINIMUM))
+
+    def outside_records(self):
+        """Row counts of every model that backdating must never create (LCR-4)."""
+        models = [
+            model
+            for label in OUTSIDE_APPS
+            for model in live_apps.get_app_config(label).get_models()
+        ]
+        models += [PropertyAssignment, PropertyAssignmentEvent]
+        return {model._meta.label: model._default_manager.count() for model in models}
 
 
 class BackdatedCorrectionTests(BackdatingCase):
