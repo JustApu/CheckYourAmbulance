@@ -4,7 +4,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if saved %}<p class="banner" role="status">The receipt was recorded. The rest is still in transit.</p>{% endif %}
 {% if not unavailable %}
-<p><a href="{% url 'inventory-transfer-incoming' %}">Incoming deliveries</a></p>
+<p><a href="{% url 'inventory-transfers' %}">All transfers</a></p>
 <section class="panel" aria-labelledby="delivery-facts">
   <h2 id="delivery-facts">Incoming delivery</h2>
   <dl>

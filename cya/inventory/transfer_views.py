@@ -18,8 +18,7 @@ into an in-transit location of its own, then received at the destination, perhap
 someone else, or closed short. A two-stage draft needs rights only at the source, so it may name
 any active location as its destination. Once dispatched, the transfer page needs view stock at
 both ends like any other; a user who manages stock at the destination sees only the incoming
-delivery, with its source and dispatcher, on the receive pages: the incoming deliveries page and
-each delivery's own page (OQ-107). The transfer list never shows an incoming delivery.
+delivery, with its source and dispatcher, on its receive page (OQ-107).
 """
 
 import logging
@@ -207,6 +206,7 @@ def transfer_list(request):
             shown = "drafts"
         rows, more = transfers.visible_transfers(user, FILTERS[shown])
         rows = [_label(row) for row in rows]
+        deliveries, more_deliveries = transfers.incoming_transfers(user)
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(
@@ -227,39 +227,9 @@ def transfer_list(request):
             "more": more,
             "shown": shown,
             "may_transfer": may_transfer,
-            "dispatched": request.GET.get("dispatched") == "1",
-        },
-    )
-
-
-@never_cache
-@require_module(INVENTORY)
-@require_http_methods(["GET", "HEAD"])
-def transfer_incoming(request):
-    """The deliveries in transit that the user may receive (MOV-8, OQ-107).
-
-    This is the receive pages' own index, kept off the transfer list, which shows only transfers
-    the user may view at both ends (IAZ-5). Each row is the incoming delivery's header only:
-    its reference, when it was dispatched and by whom, the source and the destination.
-    """
-    user = request.cya_user
-    if user is None:
-        return sign_in_redirect(request)
-    try:
-        access = transfers.Access(user)
-        if not _may_transfer(user, access):
-            return _deny(request, user, "RECEIVE_INVENTORY_TRANSFERS")
-        deliveries, more_deliveries = transfers.incoming_transfers(user)
-    except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
-        logger.error("incoming deliveries unavailable (%s)", type(error).__name__)
-        return _unavailable(request, "inventory/transfer_incoming.html")
-    return render(
-        request,
-        "inventory/transfer_incoming.html",
-        {
-            "title": "Incoming deliveries",
             "deliveries": deliveries,
             "more_deliveries": more_deliveries,
+            "dispatched": request.GET.get("dispatched") == "1",
             "received": request.GET.get("received") == "1",
         },
     )
@@ -1091,7 +1061,7 @@ def _entered(post, delivery):
 
 def _after_receipt(user, access, transfer_id):
     """Where a receiver goes next: the delivery while something is still in transit, else the
-    transfer if they may see it, else the incoming deliveries."""
+    transfer if they may see it, else the list."""
     if transfers.incoming(user, transfer_id) is not None:
         return reverse("inventory-transfer-receive", args=[transfer_id]) + "?saved=1"
     current = (
@@ -1101,7 +1071,7 @@ def _after_receipt(user, access, transfer_id):
     )
     if current is not None and transfers.may_view(access, current):
         return reverse("inventory-transfer", args=[transfer_id]) + "?saved=received"
-    return reverse("inventory-transfer-incoming") + "?received=1"
+    return reverse("inventory-transfers") + "?show=drafts&received=1"
 
 
 @never_cache

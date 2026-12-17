@@ -37,7 +37,6 @@ ROUTES = frozenset(
         "inventory-disposition-reasons",
         "inventory-transfers",
         "inventory-transfer-new",
-        "inventory-transfer-incoming",
         "inventory-transfer",
         "inventory-transfer-receive",
         "inventory-counts",
@@ -121,13 +120,11 @@ VIEW_AS_READABLE = frozenset(
         "inventory-disposition-reasons",
         # Transfers (SPEC 10.8 MOV-7, MOV-8, issues #591, #592): the list and a transfer show only
         # what the target user may see, the new-transfer form only to a target with manage stock at
-        # an active location, and the receive pages (the incoming deliveries and each delivery's
-        # page) only the incoming deliveries to a target who manages stock at their destination
-        # (OQ-107). Saving, posting, dispatching, discarding, receiving and closing are POSTs,
-        # refused under view-as by the middleware.
+        # an active location, and a receive page only the incoming delivery to a target who
+        # manages stock at its destination (OQ-107). Saving, posting, dispatching, discarding,
+        # receiving and closing are POSTs, refused under view-as by the middleware.
         "inventory-transfers",
         "inventory-transfer-new",
-        "inventory-transfer-incoming",
         "inventory-transfer",
         "inventory-transfer-receive",
         # Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598): the list and a count show only what
@@ -182,7 +179,6 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-disposition-reasons",
         "inventory-transfers",
         "inventory-transfer-new",
-        "inventory-transfer-incoming",
         "inventory-transfer",
         "inventory-transfer-receive",
         "inventory-counts",
