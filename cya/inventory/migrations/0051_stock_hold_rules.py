@@ -18,38 +18,26 @@ from django.db import migrations
 
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
-_latest = importlib.import_module("cya.inventory.migrations.0040_disposition_rules")
+_latest = importlib.import_module("cya.inventory.migrations.0047_item_catalog_map_rules")
 _tenant_fk = _suppliers._tenant_fk
 UUID = _suppliers.UUID
 ROLES = _withdrawals.ROLES
 _append_only = _withdrawals._append_only
 _event_checks = _withdrawals._event_checks
 
-KEPT_TARGETS = (
-    "INVENTORY_DISCREPANCY",
-    "INVENTORY_RECEIPT",
-    "PROPERTY_ASSET",
-    "RECEIPT_TYPE",
-    "INVENTORY_WITHDRAWAL",
-    "INVENTORY_DESTINATION",
-    "INVENTORY_COUNT",
-    "INVENTORY_RETURN",
-    "INVENTORY_TRANSFER",
-    "INVENTORY_DISPOSITION",
-    "INVENTORY_DISPOSITION_REASON",
-)
+# The audit target CHECK and guard are rewritten from their latest writer, #610's 0047, keeping
+# every target it allows.
+KEPT_TARGETS = (*_latest.KEPT_TARGETS, "INSPECTION_ITEM_CATALOG_MAP")
 
 AUDIT_TARGET_CHECK = _latest.AUDIT_TARGET_CHECK.replace(
-    "'INVENTORY_DISPOSITION','INVENTORY_DISPOSITION_REASON')",
-    "'INVENTORY_DISPOSITION','INVENTORY_DISPOSITION_REASON','STOCK_HOLD')",
+    "'INSPECTION_ITEM_CATALOG_MAP')",
+    "'INSPECTION_ITEM_CATALOG_MAP','STOCK_HOLD')",
 )
 CREATE_AUDIT_TARGET_GUARD = _latest.CREATE_AUDIT_TARGET_GUARD.replace(
-    " OR (NEW.target_type = 'INVENTORY_DISPOSITION_REASON' AND NOT EXISTS (\n"
-    " SELECT 1 FROM inventory_disposition_reason r WHERE r.id=NEW.target_id AND "
-    "r.organization_id=NEW.organization_id)) THEN",
-    " OR (NEW.target_type = 'INVENTORY_DISPOSITION_REASON' AND NOT EXISTS (\n"
-    " SELECT 1 FROM inventory_disposition_reason r WHERE r.id=NEW.target_id AND "
-    "r.organization_id=NEW.organization_id))\n"
+    " SELECT 1 FROM inspection_item_catalog_map m WHERE m.id=NEW.target_id AND "
+    "m.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inspection_item_catalog_map m WHERE m.id=NEW.target_id AND "
+    "m.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'STOCK_HOLD' AND NOT EXISTS (\n"
     " SELECT 1 FROM stock_hold h WHERE h.id=NEW.target_id AND "
     "h.organization_id=NEW.organization_id)) THEN",
@@ -208,7 +196,7 @@ def refuse_reverse_with_hold_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0042_stock_holds")]
+    dependencies = [("cya_inventory", "0050_stock_holds")]
     operations = [
         migrations.RunSQL(sql=SQL, reverse_sql=REVERSE_SQL),
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_hold_rows),

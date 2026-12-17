@@ -5594,6 +5594,86 @@
           "business_mutation": "conditional"
         }
       ]
+    },
+    {
+      "id": "AUTH-PERM-68-CREW",
+      "criterion": "AC-24",
+      "permission_row": "PERM-68",
+      "actor_role": "Crew",
+      "action": "map_inspection_item_catalog_items",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-68-SUPERVISOR",
+      "criterion": "AC-24",
+      "permission_row": "PERM-68",
+      "actor_role": "Supervisor",
+      "action": "map_inspection_item_catalog_items",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-68-SUPPLY_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-68",
+      "actor_role": "Supply Officer",
+      "action": "map_inspection_item_catalog_items",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-68-VEHICLE_OFFICER",
+      "criterion": "AC-24",
+      "permission_row": "PERM-68",
+      "actor_role": "Vehicle Officer",
+      "action": "map_inspection_item_catalog_items",
+      "mode": "deny",
+      "tests": [
+        {
+          "context": "default",
+          "expected": "deny",
+          "denied_action_audited": true,
+          "business_mutation": "none"
+        }
+      ]
+    },
+    {
+      "id": "AUTH-PERM-68-ADMINISTRATOR",
+      "criterion": "AC-24",
+      "permission_row": "PERM-68",
+      "actor_role": "Administrator",
+      "action": "map_inspection_item_catalog_items",
+      "mode": "allow",
+      "tests": [
+        {
+          "context": "authorized",
+          "expected": "allow",
+          "denied_action_audited": false,
+          "business_mutation": "conditional"
+        }
+      ]
     }
   ]
 }

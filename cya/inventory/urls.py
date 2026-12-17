@@ -6,6 +6,7 @@ Every name here is marked in cya/inventory/registry.py (URL_NAMES).
 from django.urls import path
 
 from cya.inventory import access_views as inventory_access_views
+from cya.inventory import assignment_views as inventory_assignment_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
@@ -174,6 +175,26 @@ urlpatterns = [
         "property/<str:asset_id>/",
         inventory_property_views.property_detail,
         name="inventory-property-asset",
+    ),
+    path(
+        "recipients/<str:recipient_id>/property/",
+        inventory_assignment_views.recipient_property,
+        name="inventory-recipient-property",
+    ),
+    path(
+        "assignments/<str:assignment_id>/",
+        inventory_assignment_views.assignment_detail,
+        name="inventory-assignment",
+    ),
+    path(
+        "my-property/",
+        inventory_assignment_views.my_property,
+        name="inventory-my-property",
+    ),
+    path(
+        "return-policies/",
+        inventory_assignment_views.return_policies,
+        name="inventory-return-policies",
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),

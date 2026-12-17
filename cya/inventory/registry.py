@@ -59,6 +59,10 @@ ROUTES = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-recipient-property",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
@@ -86,6 +90,16 @@ VIEW_AS_READABLE = frozenset(
         # changes are POSTs, refused under view-as by the middleware.
         "inventory-property",
         "inventory-property-asset",
+        # Property assignments (SPEC 10.13 PROP-5, PROP-6, issue #613): an assignment shows only
+        # where the target user has property at its asset's home or its quantity's source; My
+        # property shows only the target user's own assignments; what a recipient has shows only
+        # the assignments the target user may see, values only with financial view there; the
+        # return policies need catalog at the agency root. Assigning, returning, converting,
+        # overriding and policy changes are POSTs, refused under view-as by the middleware.
+        "inventory-recipient-property",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -170,6 +184,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-recipient-property",
+        "inventory-assignment",
+        "inventory-my-property",
+        "inventory-return-policies",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -227,12 +245,15 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "INVENTORY_RETURN": "InventoryReturn",
         "INVENTORY_DISPOSITION": "InventoryDisposition",
         "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
+        "INSPECTION_ITEM_CATALOG_MAP": "InspectionItemCatalogMap",
+        "PROPERTY_ASSIGNMENT": "PropertyAssignment",
+        "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
         "STOCK_HOLD": "StockHold",
     }
 )
 
 # The audit classification of inventory's tables (tools/audit_enforcement.py; the A and M rows of
-# docs/data-model-contracts.md). Inventory has no versioned table. The database guards themselves
+# docs/data-model-contracts.md; the V row for VERSIONED_TABLES). The database guards themselves
 # stay migration-owned (cya/inventory/migrations).
 APPEND_ONLY_TABLES = frozenset(
     {
@@ -241,6 +262,8 @@ APPEND_ONLY_TABLES = frozenset(
         "catalog_event",  # issue #580: immutable catalog history (SPEC 10.6 CAT-5)
         "supplier_event",  # issue #582: immutable supplier history (SPEC 10.6 CAT-8)
         "recipient_event",  # issue #612: immutable recipient history (SPEC 10.13 PROP-4)
+        # issue #610: inspection item to catalog item mapping revisions (SPEC 10.16 INT-2)
+        "inspection_item_catalog_map",
         "ledger_transaction",  # issue #584: posted stock transactions (SPEC 10.7 LED-1)
         "ledger_line",  # issue #584: posted ledger lines (SPEC 10.7 LED-1, LED-2)
         "cost_layer",  # issue #586: acquisition cost layers (SPEC 10.7 CST-2)
@@ -262,6 +285,8 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
         "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
         "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
+        "property_assignment",  # issue #613: assignments, written once (SPEC 10.13 PROP-5)
+        "property_assignment_event",  # issue #613: assignment history (PROP-5, PROP-6, AUD-1)
         "stock_hold",  # issue #595: immutable hold placements (MOV-12)
         "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
     }
@@ -296,6 +321,12 @@ MUTABLE_TABLES = frozenset(
         "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
     }
 )
+# Versioned tables: each change is a new revision row that names its prior one.
+VERSIONED_TABLES = frozenset(
+    {
+        "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
+    }
+)
 
 # Tests ----------------------------------------------------------------------------------------
 
@@ -303,6 +334,10 @@ MUTABLE_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "inspection_item_catalog_map",
+    "property_assignment_event",
+    "property_assignment",
+    "property_return_policy",
     "inventory_disposition_event",
     "inventory_disposition_pick",
     "inventory_disposition_line",

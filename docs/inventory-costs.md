@@ -29,6 +29,7 @@ Posting stores one **cost layer** for each receipt, opening-balance or return li
 **Nothing else is stored.** Which layers each group holds, and which a withdrawal, disposition or transfer took, are derived by replaying the stock's ledger lines in effective order (`held`). The order is effective instant, then recording, then transaction and line.
 - Every outgoing line takes its group's oldest layers first.
 - A transfer's incoming end receives exactly what its outgoing end took, keeping each layer and its cost (MOV-7).
+- A returnable quantity's assignment (`PROPERTY_ASSIGN`, #613) takes layers first in, first out like a withdrawal, but they stay **held by the assignment** instead of leaving the books. A permanent issue moves them, first taken first, from the assignment's outstanding layers to its issued layers (no ledger line, CST-5). A `PROPERTY_RETURN` brings back the assignment's own layers at their cost, outstanding first, like a transfer's incoming end: no new cost layer. `assignment_value` gives the outstanding and issued values; outstanding value is shown only with financial view at the assignment's source location (CST-3).
 - A backdated posting (LCR-2) therefore also changes which layers later withdrawals and transfers took, just as it changes the balances. Example: a withdrawal backdated before a transfer takes the oldest layer, and the transfer then carried the next one.
 
 **Stock posted before costs were kept** has no layer. It counts as *unrecorded* stock of unknown cost, in ledger order.

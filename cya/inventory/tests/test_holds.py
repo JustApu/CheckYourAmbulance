@@ -477,7 +477,7 @@ class HoldCommandTests(HoldCase):
             StockHold.objects.filter(pk=placed["hold_ids"][0]).update(reason="changed")
 
     def test_reverse_guard_refuses_while_hold_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0043_stock_hold_rules")
+        rules = importlib.import_module("cya.inventory.migrations.0051_stock_hold_rules")
         from django.apps import apps as live_apps
 
         editor = mock.Mock(connection=connection)

@@ -49,6 +49,73 @@
   {% if offset %}<a href="?q={{ query|urlencode }}{% if show_closed %}&amp;closed=1{% endif %}&amp;offset={{ previous_offset }}">Previous 100 assets</a>{% endif %}
   {% if more %}<a href="?q={{ query|urlencode }}{% if show_closed %}&amp;closed=1{% endif %}&amp;offset={{ next_offset }}">Next 100 assets</a>{% endif %}
 </section>
+<section aria-labelledby="property-quantities-heading">
+  <h2 id="property-quantities-heading">Assigned quantities</h2>
+  <p>Returnable stock assigned out of the locations where you may manage property. It stays accountable until it is returned or permanently issued.</p>
+  {% if quantity_assignments %}
+  <table aria-labelledby="property-quantities-heading">
+    <thead><tr><th scope="col">Item</th><th scope="col">Outstanding</th><th scope="col">Permanently issued</th><th scope="col">Assigned to</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Taken from</th><th scope="col">Outstanding value</th></tr></thead>
+    <tbody>
+    {% for row in quantity_assignments %}
+      <tr>
+        <th scope="row"><a href="{% url 'inventory-assignment' row.pk %}">{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}</a></th>
+        <td>{{ row.outstanding }}</td>
+        <td>{{ row.issued }}</td>
+        <td>{% if row.recipient_id %}<a href="{% url 'inventory-recipient-property' row.recipient_id %}">{{ row.assignee_text }}</a>{% else %}{{ row.assignee_text }}{% endif %}</td>
+        <td>{{ row.kind_label }}</td>
+        <td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td>
+        <td>{{ row.home_location.name }}</td>
+        <td>{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p role="status">No returnable quantity is assigned out.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="property-assign-quantity-heading">
+  <h2 id="property-assign-quantity-heading">Assign a quantity</h2>
+  {% if returnable_items and sources %}
+  <p>The stock is taken first expiring first, then first received first, from usable stock only. Choosing other terms than the item's default return policy needs a reason.</p>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign_quantity">
+    <p><label for="quantity-item">Returnable item</label>
+    <select id="quantity-item" name="item" required>{% for value, label in returnable_items %}<option value="{{ value }}"{% if form.item == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="quantity-amount">Quantity, in base units</label>
+    <input id="quantity-amount" name="quantity" type="number" min="1" step="1" required value="{{ form.quantity }}"></p>
+    <p><label for="quantity-source">Take from</label>
+    <select id="quantity-source" name="source_location_id" required>{% for location in sources %}<option value="{{ location.pk }}"{% if form.source_location_id == location.pk|stringformat:'s' %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <fieldset><legend>Assign to</legend>
+    <p><input type="radio" id="quantity-assignee-recipient" name="assignee_kind" value="RECIPIENT" checked> <label for="quantity-assignee-recipient">A person</label>
+    <label for="quantity-recipient">Person</label>
+    <select id="quantity-recipient" name="recipient_id"><option value="">Choose a person</option>{% for person in recipients %}<option value="{{ person.pk }}">{{ person.name }}</option>{% endfor %}</select></p>
+    <p><input type="radio" id="quantity-assignee-vehicle" name="assignee_kind" value="VEHICLE"> <label for="quantity-assignee-vehicle">A vehicle</label>
+    {% if vehicles_offered %}<label for="quantity-vehicle">Vehicle</label>
+    <select id="quantity-vehicle" name="vehicle_id"><option value="">Choose a vehicle</option>{% for vehicle in vehicles %}<option value="{{ vehicle.pk }}">{{ vehicle.display_name }}</option>{% endfor %}</select>
+    {% else %}<label for="quantity-vehicle-text">Ambulance name</label>
+    <input id="quantity-vehicle-text" name="vehicle_text" maxlength="200">{% endif %}</p>
+    <p><input type="radio" id="quantity-assignee-location" name="assignee_kind" value="LOCATION"> <label for="quantity-assignee-location">A storage location</label>
+    <label for="quantity-location">Storage location</label>
+    <select id="quantity-location" name="location_id"><option value="">Choose a location</option>{% for location in locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select></p>
+    <p><input type="radio" id="quantity-assignee-asset" name="assignee_kind" value="ASSET"> <label for="quantity-assignee-asset">An asset</label>
+    <label for="quantity-target">Asset ID</label>
+    <input id="quantity-target" name="target_tag" maxlength="64"></p>
+    </fieldset>
+    <p><label for="quantity-kind">Kind</label>
+    <select id="quantity-kind" name="kind"><option value="">The default return policy</option>{% for value, label in assignment_kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="quantity-expected">Expected return date (temporary only)</label>
+    <input id="quantity-expected" name="expected_return_on" type="date"></p>
+    <p><label for="quantity-reason">Reason for not following the default (if you don't)</label>
+    <input id="quantity-reason" name="override_reason" maxlength="2000"></p>
+    <button type="submit" class="button">Assign quantity</button>
+  </form>
+  {% elif not returnable_items %}
+  <p>No active returnable item is in the catalog yet. An item's tracking mode is set in the catalog.</p>
+  {% else %}
+  <p>No active storage location grants you property.</p>
+  {% endif %}
+</section>
 <section aria-labelledby="property-create-heading">
   <h2 id="property-create-heading">Add an asset</h2>
   {% if items and homes %}

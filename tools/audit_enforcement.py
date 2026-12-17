@@ -16,8 +16,11 @@ APPEND_ONLY = (
     )
     | inventory_registry.APPEND_ONLY_TABLES
 )
-VERSIONED = frozenset(
-    """compartment vehicle_system checklist_version checklist_item_def vehicle_override_version vehicle_override_item schedule_rule conditional_rule na_rule shared_satisfaction_rule stocking_deviation deficiency_category deficiency_severity kit_definition_version kit_definition_item checklist_kit_placement vehicle_kit_list_version vehicle_kit_requirement kit_audit_program""".split()
+VERSIONED = (
+    frozenset(
+        """compartment vehicle_system checklist_version checklist_item_def vehicle_override_version vehicle_override_item schedule_rule conditional_rule na_rule shared_satisfaction_rule stocking_deviation deficiency_category deficiency_severity kit_definition_version kit_definition_item checklist_kit_placement vehicle_kit_list_version vehicle_kit_requirement kit_audit_program""".split()
+    )
+    | inventory_registry.VERSIONED_TABLES
 )
 MUTABLE = (
     frozenset(

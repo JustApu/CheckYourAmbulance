@@ -13,12 +13,14 @@
   <h2 id="withdrawal-facts">{{ row.status_label }} withdrawal</h2>
   <dl>
     <dt>Destination</dt><dd>{{ row.destination_label }}</dd>
+    {% if linked_problem %}<dt>Restocks problem</dt><dd><a href="{{ linked_problem.url }}">{{ linked_problem.summary }}</a></dd>{% endif %}
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
     {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% if row.posted_transaction_id %}; transaction <code>{{ row.posted_transaction_id }}</code>{% else %}; nothing was removed from the recorded stock{% endif %}</dd>{% endif %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>
   {% if row.status == "POSTED" %}<p class="hint">A posted withdrawal is never changed. Stock taken beyond what was recorded is an overdraw, and a discrepancy was opened for it.</p>{% endif %}
   {% if row.status == "DRAFT" %}<p class="hint">A draft changes no stock and holds none until it is posted, and is checked again when posted.</p>{% endif %}
+  {% if linked_problem %}<p class="hint">Posting this withdrawal does not change the problem, satisfy a check or record one. The ambulance is checked as usual.</p>{% endif %}
 </section>
 {% if not editing %}
 <section class="panel" aria-labelledby="withdrawal-lines">
@@ -59,11 +61,37 @@
 </section>
 {% endif %}
 {% endif %}
+{% if link %}
+<section class="panel" aria-labelledby="withdrawal-link">
+  <h2 id="withdrawal-link">Restock from a problem</h2>
+  <dl>
+    <dt>Problem</dt><dd><a href="{{ link.problem_url }}">{{ link.deficiency.summary }}</a></dd>
+    <dt>Destination</dt><dd>Ambulance: {{ link.vehicle }}</dd>
+    {% if link.suggestion %}<dt>Suggested quantity</dt><dd>{{ link.suggestion }}</dd>{% endif %}
+  </dl>
+  {% if link.described %}
+  <p>The draft starts with this line, which you can change before posting:</p>
+  <ul>{% for text in link.described %}<li>{{ text }}</li>{% endfor %}</ul>
+  {% else %}
+  <p>The draft starts with no lines. Its editor offers a row for each mapped item{% if link.suggestion %} with the suggestion beside it{% endif %}; choose the quantity, unit and location there, then save.</p>
+  <ul>{% for text in link.seeds %}<li>{{ text }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p class="hint">Creating the draft changes no stock. Nothing is posted until you post it, and posting does not change the problem, satisfy a check or record one.</p>
+  <form method="post" aria-label="Create the linked draft">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="deficiency_id" value="{{ link.deficiency.pk }}">
+    <p><button type="submit" class="button" name="action" value="link">Create the linked draft</button></p>
+  </form>
+</section>
+{% endif %}
 {% if editing %}
 <form method="post" aria-label="{% if new %}New withdrawal{% else %}Edit the draft{% endif %}">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
   <section class="panel" aria-labelledby="withdrawal-header">
     <h2 id="withdrawal-header">Destination</h2>
+    {% if destination_fixed %}
+    <p>{{ row.destination_label }}<input type="hidden" name="destination" value="AMBULANCE"><input type="hidden" name="vehicle_id" value="{{ row.vehicle_id|default:'' }}"></p>
+    <p class="hint">{% if linked_problem %}A withdrawal linked to a problem goes to that problem's ambulance.{% else %}This withdrawal's destination is fixed and cannot be changed.{% endif %}</p>
+    {% else %}
     <fieldset><legend>Where the stock went</legend>
       {% for value, label in destinations %}<label><input type="radio" name="destination" value="{{ value }}"{% if header.destination == value %} checked{% endif %}> {{ label }}</label> {% endfor %}
     </fieldset>
@@ -84,6 +112,7 @@
     <p><label for="withdrawal-other">Explanation</label>
     <input id="withdrawal-other" name="other_text" maxlength="200" value="{{ header.other_text|default:'' }}" aria-describedby="withdrawal-other-hint"></p>
     <p id="withdrawal-other-hint" class="hint">Explain where the stock went when the destination is Other.</p>
+    {% endif %}
     <p><label for="withdrawal-notes">Notes (optional)</label>
     <textarea id="withdrawal-notes" name="notes" maxlength="2000">{{ header.notes|default:'' }}</textarea></p>
     {% if may_manage_destinations %}<p><a href="{% url 'inventory-destinations' %}">Manage the agency's destinations</a></p>{% endif %}
@@ -104,7 +133,7 @@
       <tr>
         <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-basis" value="{{ line.basis }}"><input type="hidden" name="line-{{ index }}-pick_count" value="{{ line.picks|length }}"></th>
         <td><label class="visually-hidden" for="line-{{ index }}-target">Item, row {{ number }}</label>
-          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          {% if line.choices %}<select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">Choose a variant of {{ line.mapped }}</option>{% for value, label in line.choices %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% else %}<select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% endif %}</td>
         <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity taken, row {{ number }}</label>
           <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
         <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>
@@ -112,6 +141,12 @@
         <td><label class="visually-hidden" for="line-{{ index }}-location">Location, row {{ number }}</label>
           <select id="line-{{ index }}-location" name="line-{{ index }}-location"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}"{% if line.location == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
       </tr>
+      {% if line.mapped %}
+      <tr>
+        <td></td>
+        <td colspan="4"><p class="hint" id="line-{{ index }}-seed">Not saved yet: started from the problem's mapped item {{ line.mapped }}.{% if line.suggestion %} {{ line.suggestion }}, in the inspection item's unit.{% endif %} Enter the quantity actually taken{% if line.choices %}, choose the variant{% endif %} and save.</p></td>
+      </tr>
+      {% endif %}
       {% if line.basis %}
       <tr>
         <td></td>

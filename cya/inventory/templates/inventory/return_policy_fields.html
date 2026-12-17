@@ -1,0 +1,4 @@
+<p><label for="policy-{{ prefix }}">Default return policy</label>
+<select id="policy-{{ prefix }}" name="policy">{% for value, label in policies %}<option value="{{ value }}"{% if current and current.policy == value or not current and value == "NONE" %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+<p><label for="days-{{ prefix }}">Number of days (for a number of days)</label>
+<input id="days-{{ prefix }}" name="days" type="number" min="1" max="{{ max_days }}" step="1" inputmode="numeric"{% if current and current.days %} value="{{ current.days }}"{% endif %}></p>
