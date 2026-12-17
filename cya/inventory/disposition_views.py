@@ -295,13 +295,15 @@ def _choices(user, lines=()):
     }
 
 
-def _candidate_groups(user, line):
-    """All groups at a line's location/target, including expired/held/quarantine (MOV-11)."""
+def _candidate_groups(user, access, line):
+    """The groups at a line's location/target that the viewer may see (MOV-11, IAZ-5)."""
     try:
         item_id = canonical_id(line["item_id"])
         location_id = canonical_id(line["location_id"])
         variant_id = canonical_id(line["variant_id"]) if line.get("variant_id") else None
     except (KeyError, TypeError, ValueError):
+        return []
+    if not access.may("view_stock", location_id):
         return []
     item = CatalogItem.objects.filter(organization_id=user.organization_id, pk=item_id).first()
     if item is None:
@@ -368,12 +370,12 @@ def _line_values(rows):
     return values
 
 
-def _editor(user, rows, lines=()):
+def _editor(user, access, rows, lines=()):
     return {
         "rows": rows,
         "reason_choices": _reasons(user.organization_id),
         "supplier_choices": _suppliers(user.organization_id),
-        "candidates": [_candidate_groups(user, line) for line in rows],
+        "candidates": [_candidate_groups(user, access, line) for line in rows],
         **_choices(user, lines),
     }
 
@@ -519,25 +521,35 @@ def disposition_new(request):
     if request.method == "POST":
         header = _header_form(request.POST)
         try:
-            lines = _with_suggestions(user, _line_rows(request.POST))
+            rows = _line_rows(request.POST)
+            if request.POST.get("action", "") != "save":
+                raise CommandRefused("INVALID_ACTION")
+            lines = _with_suggestions(user, rows)
             context = _context(user, _operation_id(request))
+        except (DatabaseError, AuthorizationUnavailable):
+            logger.error("disposition form unavailable")
+            return _unavailable(request)
+        except (CommandRefused, ValueError):
+            error, status = INVALID_REQUEST, 400
+        else:
 
             def command():
                 return dispositions.create_disposition(
                     header=_header_command(header), lines=lines, **context
                 )
 
-        except (CommandRefused, ValueError):
-            error, status = INVALID_REQUEST, 400
-        else:
             error, refused, result = _run(request, user, command, REFUSALS)
             if refused == 403:
                 return _forbidden(request)
             if error is None:
-                target = reverse("inventory-disposition", args=[result["disposition_id"]])
+                target = reverse("inventory-disposition", args=[result.body["disposition_id"]])
                 return HttpResponseRedirect(f"{target}?saved=1")
             status = refused
-        rows = _line_rows(request.POST)
+    try:
+        editor = _editor(user, access, rows)
+    except (DatabaseError, AuthorizationUnavailable, ValueError):
+        logger.error("disposition form unavailable")
+        return _unavailable(request)
     context = {
         "title": "New disposition",
         "header": header,
@@ -545,8 +557,7 @@ def disposition_new(request):
         "saved": request.GET.get("saved") if error is None else None,
         "operation_id": str(uuid.uuid4()),
         "line_count": max(5, len(rows)),
-        "rows": rows,
-        **_editor(user, rows),
+        **editor,
     }
     return render(request, "inventory/disposition.html", context, status=status)
 
@@ -573,6 +584,7 @@ def disposition_detail(request, disposition_id):
         if not can_edit:
             return _forbidden(request)
         if action not in {"save", "post", "discard"}:
+            # Only the editor's own buttons act; anything else changes nothing.
             error, status = INVALID_REQUEST, 400
         else:
             try:
@@ -580,7 +592,8 @@ def disposition_detail(request, disposition_id):
                 revision = int(request.POST.get("revision") or 0)
                 if action == "save":
                     header = _header_form(request.POST)
-                    values = _with_suggestions(user, _line_rows(request.POST))
+                    rows = _line_rows(request.POST)
+                    values = _with_suggestions(user, rows)
 
                     def command():
                         return dispositions.update_disposition(
@@ -605,8 +618,13 @@ def disposition_detail(request, disposition_id):
                             disposition_id=str(row.pk), revision=revision, **context
                         )
 
+            except (DatabaseError, AuthorizationUnavailable):
+                logger.error("disposition change unavailable")
+                return _unavailable(request)
             except (CommandRefused, ValueError):
                 error, status = INVALID_REQUEST, 400
+                if action == "save" and rows is None:
+                    rows = []
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
                 if refused == 403:
@@ -616,9 +634,6 @@ def disposition_detail(request, disposition_id):
                     target = reverse("inventory-disposition", args=[row.pk])
                     return HttpResponseRedirect(f"{target}?saved={done.get(action, '1')}")
                 status = refused
-                if action == "save":
-                    rows = _line_rows(request.POST)
-                    header = _header_form(request.POST)
             try:
                 row, lines = _visible(user, access, disposition_id)
                 can_edit = _may_edit(access, row, lines)
@@ -639,7 +654,9 @@ def disposition_detail(request, disposition_id):
         if can_edit:
             if rows is None:
                 rows = _line_values(lines)
-            context.update(_editor(user, rows, lines) | {"header": header or _header_of(row)})
+            context.update(
+                _editor(user, access, rows, lines) | {"header": header or _header_of(row)}
+            )
         context["may_manage_reasons"] = stock.allowed_at_root(user, "inventory_settings")
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("disposition page unavailable")

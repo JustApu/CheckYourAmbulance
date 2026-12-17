@@ -1,6 +1,6 @@
 """Record a synthetic draft disposition for route tests the way its command would (issue #594).
 
-Migration 0033 writes a disposition header only for the receipt of an
+Migration 0040 writes a disposition header only for the receipt of an
 ``INVENTORY_DISPOSITION_CREATE`` command that names it, so fixtures append that receipt and the
 header's CREATED event in the caller's transaction, with no grants needed. Tests of the command
 itself use ``cya.inventory.dispositions.create_disposition``.

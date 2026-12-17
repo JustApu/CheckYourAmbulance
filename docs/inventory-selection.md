@@ -4,11 +4,11 @@ SPEC 10.8 MOV-2, 10.7 LOT-3/LOT-4 and CST-2; [issue #588](https://github.com/Jus
 
 ## Boundary: a read-only selection service
 
-`suggest` returns a proposed split and `validate` checks the groups the user actually chose. Neither writes, locks or reserves stock (LED-5). There is no selection table, migration, command, audit target or route.
+`suggest` returns a proposed split, `choices` lists every group the user may physically choose instead, and `validate` checks the groups the user actually chose. None of them writes, locks or reserves stock (LED-5). There is no selection table, migration, command, audit target or route.
 
 The caller (#590 withdrawal, #591 transfer, #594 disposition) stores the returned groups and base-unit quantities on its own draft/document lines. At posting it passes the common line fields to `ledger.prepare_posting`, which serializes the posting under the agency and stock-group locks and rechecks permission, usability and balances. The posted `ledger_line` rows are the durable record of the groups and quantities chosen. The caller's audit snapshot records `selection_mode=CONFIRMED|PHYSICAL_OVERRIDE` and the picks; the service computes the mode by comparing the unordered `(balance_id, quantity)` set with a fresh suggestion, so a caller cannot assert it.
 
-All selection queries are tenant-scoped. The operation fixes the required permission (`withdraw`, `manage_stock` or `adjust`). Because `suggest` and `validate` return balance ids, quantities, lots and expiries, both also require `view_stock` at the source (IAZ-1, IAZ-5). An inaccessible source is not found, and a visible source without the operation permission is denied. A transfer still needs `manage_stock` at both ends; only the source read needs `view_stock` there.
+All selection queries are tenant-scoped. The operation fixes the required permission (`withdraw`, `manage_stock` or `adjust`). Because `suggest`, `choices` and `validate` return balance ids, quantities, lots and expiries, all three also require `view_stock` at the source (IAZ-1, IAZ-5). An inaccessible source is not found, and a visible source without the operation permission is denied. A transfer still needs `manage_stock` at both ends; only the source read needs `view_stock` there.
 
 ## Interface
 
@@ -20,7 +20,13 @@ def suggest(user, *, operation, item_id, location_id, quantity,
 def validate(user, *, operation, item_id, location_id, quantity, picks,
              variant_id=None, destination_location_id=None,
              effective_at=None) -> Selection
+
+def choices(user, *, operation, item_id, location_id,
+            variant_id=None, destination_location_id=None,
+            effective_at=None) -> list[Allocation]
 ```
+
+`choices` returns every group at the source whose unusability reasons the operation and direction accept as a physical pick (the table under Ordering and usability), each with all it holds and its reasons, in the same order as a suggestion. A picker offers these; `validate` still decides (#591's transfer pages, LOT-3).
 
 `operation` is `WITHDRAWAL`, `TRANSFER` or `DISPOSITION`. `quantity` and pick quantities are base units; callers use the existing unit conversion before calling. `picks` is `[{"balance_id": ..., "quantity": ...}]`.
 

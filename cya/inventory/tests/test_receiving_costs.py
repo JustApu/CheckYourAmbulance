@@ -26,6 +26,7 @@ from cya.inventory.receiving_views import receipt_detail
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.pages import page_text
 
 COST_CHANGES = {
     "quantity": {"quantity": 6},
@@ -122,7 +123,7 @@ class StockOnlyPostingTests(CostAuthorCase):
         self.assertEqual(line["cost_author"], str(self.finance.pk))
         self.assertNotIn("unit_cost", str(audit.new_snapshot))
         self.assertNotIn("cost_stale", str(audit.new_snapshot))
-        self.assertNotIn("3.0000", str(audit.new_snapshot))
+        self.assertNotIn("3.0000", page_text(audit.new_snapshot))
 
     def test_a_changed_cost_affecting_field_needs_the_cost_again_even_when_restored(self):
         for field, change in COST_CHANGES.items():
@@ -492,7 +493,7 @@ class CostAuthorPageTests(CostAuthorCase):
         receipt_id, _line = self.priced(unit_cost="7.25")
         page = self.call(receipt_detail, self.supervisor, receipt_id=receipt_id)
         self.assertContains(page, "Post the receipt")
-        body = page.content.decode()
+        body = page_text(page)
         for hidden in ("7.25", "Entered by", "cost_shown", "cost_was", 'name="line-0-cost"'):
             self.assertNotIn(hidden, body)
         self.assertNotIn("cost", body.lower())
@@ -533,7 +534,7 @@ class CostAuthorPageTests(CostAuthorCase):
         # The same neutral refusal as any denied post (option A).
         self.assertContains(refused, "post this receipt", status_code=403)
         self.assertNotIn("cost", refused.content.decode().lower())
-        self.assertNotIn("7.25", refused.content.decode())
+        self.assertNotIn("7.25", page_text(refused))
         self.assertEqual(self.row(receipt_id).status, "DRAFT")
 
     def test_an_author_without_a_display_name_is_named_by_email_never_as_legacy(self):

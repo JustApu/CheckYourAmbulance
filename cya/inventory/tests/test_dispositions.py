@@ -557,7 +557,7 @@ class DispositionPermissionTests(DispositionCase):
                     "reason_id": str(self.reasons["DAMAGED"].pk),
                     "supplier_id": None,
                 },
-                lines=[self.dline(1, picks[:101]), self.dline(1, picks[101:])],
+                lines=[self.dline(1, picks[:51]), self.dline(1, picks[51:])],
             ),
             "INVALID_PICKS",
         )
@@ -573,6 +573,12 @@ class DispositionPermissionTests(DispositionCase):
 class DispositionPageTests(DispositionCase):
     def call(self, view, data=None, user=None, **kwargs):
         request = RequestFactory().get("/inventory/dispositions/", data or {})
+        request.cya_user = user or self.admin
+        with test_agency_modules({INVENTORY}):
+            return view(request, **kwargs)
+
+    def post_page(self, view, data, user=None, **kwargs):
+        request = RequestFactory().post("/inventory/dispositions/", data)
         request.cya_user = user or self.admin
         with test_agency_modules({INVENTORY}):
             return view(request, **kwargs)
@@ -627,3 +633,51 @@ class DispositionPageTests(DispositionCase):
         self.assertNotIn(str(shelf_item), body)
         self.assertNotIn(str(shelf_group.pk), body)
         self.assertIn(str(cabinet_item), body)
+
+    def test_candidate_groups_are_absent_without_view_stock_at_the_line_location(self):
+        quarantine = self.location("Synthetic candidate quarantine", kind="QUARANTINE")
+        self.post(
+            "RECEIPT",
+            [
+                self.line(
+                    quarantine,
+                    731,
+                    lot="LEAK-LOT",
+                    expiry="2030-01-31",
+                )
+            ],
+        )
+        group = self.group(location_id=quarantine, lot="LEAK-LOT", expiry="2030-01-31")
+        self.allow("adjust", quarantine)
+        values = {
+            "action": "save",
+            "reason_id": str(self.reasons["DAMAGED"].pk),
+            "supplier_id": "",
+            "notes": "",
+            "line_count": "1",
+            "line-0-item": self.item_id,
+            "line-0-variant": "",
+            "line-0-unit": "",
+            "line-0-quantity": "1",
+            "line-0-location": quarantine,
+            "line-0-picks": "",
+        }
+        draft = self.ddraft([])
+        responses = (
+            self.post_page(disposition_new, values, user=self.supervisor),
+            self.post_page(
+                disposition_detail,
+                values | {"revision": "1"},
+                user=self.supervisor,
+                disposition_id=draft,
+            ),
+        )
+        for response in responses:
+            with self.subTest(status=response.status_code):
+                self.assertEqual(response.status_code, 400)
+                body = response.content.decode()
+                self.assertNotIn(str(group.pk), body)
+                self.assertNotIn("LEAK-LOT", body)
+                self.assertNotIn("2030-01-31", body)
+                self.assertNotIn("731 each", body)
+                self.assertNotIn("In quarantine", body)

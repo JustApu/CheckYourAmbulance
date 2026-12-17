@@ -23,15 +23,18 @@ from cya.inspections import workflow_views
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
+from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
+from cya.inventory import transfer_views as inventory_transfer_views
 from cya.inventory import withdrawal_views as inventory_withdrawal_views
 from cya.kits import (
     definition_admin_views,
@@ -81,6 +84,23 @@ urlpatterns = [
         inventory_receiving_views.receipt_detail,
         name="inventory-receipt",
     ),
+    path("inventory/counts/", inventory_count_views.count_list, name="inventory-counts"),
+    path(
+        "inventory/counts/new/",
+        inventory_count_views.count_new,
+        name="inventory-count-new",
+    ),
+    # Before the count route, which would otherwise take ``spot`` as a count id.
+    path(
+        "inventory/counts/spot/",
+        inventory_count_views.spot_new,
+        name="inventory-count-spot",
+    ),
+    path(
+        "inventory/counts/<str:count_id>/",
+        inventory_count_views.count_detail,
+        name="inventory-count",
+    ),
     path(
         "inventory/withdrawals/",
         inventory_withdrawal_views.withdrawal_list,
@@ -95,6 +115,21 @@ urlpatterns = [
         "inventory/withdrawals/<str:withdrawal_id>/",
         inventory_withdrawal_views.withdrawal_detail,
         name="inventory-withdrawal",
+    ),
+    path(
+        "inventory/returns/",
+        inventory_return_views.return_list,
+        name="inventory-returns",
+    ),
+    path(
+        "inventory/returns/new/",
+        inventory_return_views.return_new,
+        name="inventory-return-new",
+    ),
+    path(
+        "inventory/returns/<str:return_id>/",
+        inventory_return_views.return_detail,
+        name="inventory-return",
     ),
     path(
         "inventory/destinations/",
@@ -120,6 +155,21 @@ urlpatterns = [
         "inventory/disposition-reasons/",
         inventory_disposition_views.disposition_reason_list,
         name="inventory-disposition-reasons",
+    ),
+    path(
+        "inventory/transfers/",
+        inventory_transfer_views.transfer_list,
+        name="inventory-transfers",
+    ),
+    path(
+        "inventory/transfers/new/",
+        inventory_transfer_views.transfer_new,
+        name="inventory-transfer-new",
+    ),
+    path(
+        "inventory/transfers/<str:transfer_id>/",
+        inventory_transfer_views.transfer_detail,
+        name="inventory-transfer",
     ),
     path(
         "inventory/discrepancies/",

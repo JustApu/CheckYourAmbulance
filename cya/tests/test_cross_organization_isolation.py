@@ -413,6 +413,9 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "discrepancy_id": self.agency_a_discrepancy(),
             "withdrawal_id": self.agency_a_withdrawal(),
             "disposition_id": self.agency_a_disposition(),
+            "transfer_id": self.agency_a_transfer(),
+            "count_id": self.agency_a_count(),
+            "return_id": self.agency_a_return(),
         }
 
     def agency_a_route_objects(self):
@@ -434,11 +437,20 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
 
     def agency_a_supplier(self):
         """One supplier of agency A (#582), for the supplier page route."""
-        from cya.inventory.models import Supplier
-        from cya.inventory.suppliers import name_key
+        from cya.inventory import suppliers
+        from cya.routing.modules import INVENTORY, test_agency_modules
 
-        name = "Synthetic isolation supplier"
-        return Supplier.objects.create(organization=self.org, name=name, name_key=name_key(name)).pk
+        # The database admits a supplier only from its create command (#675); catalog access and
+        # the selected agency's modules are not what this test is about, so both checks are
+        # skipped.
+        with (
+            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            mock.patch("cya.routing.modules.available", return_value=True),
+            mock.patch.object(suppliers, "_require_catalog"),
+        ):
+            return suppliers.create_supplier(
+                values={"name": "Synthetic isolation supplier"}, **self.context()
+            ).body["supplier_id"]
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -525,6 +537,23 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             if not set(parameters) - LITERAL_PARAMETERS and name not in NOT_ORGANIZATION_VIEWS:
                 yield route, name, parameters
 
+    def agency_a_count(self):
+        """One open count session of agency A (#598), for the count page route. The database
+        admits a count only from its open command, so a synthetic one is recorded."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.counts import record_session
+
+        return record_session(
+            organization=self.org,
+            user=self.crew,
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation count room"
+            ),
+            title="Synthetic isolation count",
+            # Its own category, so the open scope blocks no other fixture's catalog writes.
+            category="Synthetic isolation count category",
+        ).pk
+
     def agency_a_receipt(self):
         """One draft receipt of agency A (#587), for the receipt page route."""
         from django.utils import timezone
@@ -582,6 +611,47 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             user=self.crew,
             reason=InventoryDispositionReason.objects.get(
                 organization=self.org, seed_key="EXPIRED"
+            ),
+        ).pk
+
+    def agency_a_transfer(self):
+        """One empty draft transfer of agency A (#591), for the transfer page route, between two
+        locations of agency A, recorded with its create command's receipt and event."""
+        from cya.inventory.models import StorageLocation
+        from cya.testing.transfers import record_transfer
+
+        return record_transfer(
+            organization=self.org,
+            user=self.crew,
+            source=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer source"
+            ),
+            destination=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation transfer destination"
+            ),
+        ).pk
+
+    def agency_a_return(self):
+        """One posted return of agency A (#593), for the return page route. A return is written
+        only by its posting command, so the fixture records one the way that command does."""
+        from cya.inventory.models import CatalogItem, StorageLocation
+        from cya.testing.returns import record_return
+
+        return record_return(
+            organization=self.org,
+            user=self.crew,
+            item=CatalogItem.objects.create(
+                organization=self.org,
+                internal_id="ISO-RET-1",
+                name="Synthetic isolation returned item",
+                base_unit="each",
+                kind="INVENTORY",
+                tracking_mode="CONSUMABLE",
+                lot_policy="NOT_TRACKED",
+                expiry_policy="NOT_TRACKED",
+            ),
+            location=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic isolation return shelf"
             ),
         ).pk
 

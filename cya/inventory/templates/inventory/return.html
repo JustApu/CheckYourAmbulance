@@ -1,0 +1,119 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if saved == "posted" %}<p class="banner" role="status">The return was posted.</p>{% endif %}
+{% if not unavailable %}
+<p><a href="{% url 'inventory-returns' %}">All returns</a></p>
+{% if row %}
+<section class="panel" aria-labelledby="return-facts">
+  <h2 id="return-facts">Posted return</h2>
+  <dl>
+    <dt>Came back from</dt><dd>{{ row.source_label }}</dd>
+    <dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time> by {{ row.posted_by.display_name }}; transaction <code>{{ row.posted_transaction_id }}</code></dd>
+    {% if withdrawal %}<dt>Original withdrawal</dt><dd><a href="{% url 'inventory-withdrawal' withdrawal.pk %}">The withdrawal this stock came from</a></dd>{% endif %}
+    {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
+  </dl>
+  <p class="hint">A posted return is never changed, and it leaves the original withdrawal unchanged. Returned stock starts again as new stock of unknown cost.</p>
+</section>
+<section class="panel" aria-labelledby="return-lines">
+  <h2 id="return-lines">Lines</h2>
+  {% if lines %}
+  <table>
+    <caption class="visually-hidden">Return lines</caption>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Returned</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Against the withdrawal</th></tr></thead>
+    <tbody>
+    {% for line in lines %}
+    <tr>
+      <td>{{ line.line_number }}</td>
+      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
+      <td>{{ line.location.name }}</td>
+      <td>Lot {{ line.lot|default:"none" }}, expires {% if line.expiry %}{{ line.expiry|stringformat:"s" }}{% else %}unknown{% endif %}</td>
+      <td>{% if line.withdrawal_pick_id %}Stock it removed{% elif line.withdrawal_line_id %}Taken beyond the recorded stock{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No lines to show.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% if editing %}
+<form method="post" aria-label="Return stock">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="row_count" value="{{ row_count }}"><input type="hidden" name="withdrawal_id" value="{{ header.withdrawal_id|default:'' }}">
+  {% if withdrawal %}<p class="hint">Returning stock from <a href="{% url 'inventory-withdrawal' withdrawal.pk %}">a posted withdrawal</a>. Each line returns stock a group gave up, with its lot and expiry, or stock taken beyond the record, up to what is left to return. Clear a quantity, or enter 0, to leave a line out. The withdrawal itself is not changed.</p>{% endif %}
+  <section class="panel" aria-labelledby="return-header">
+    <h2 id="return-header">Where it came back from</h2>
+    <fieldset><legend>Source</legend>
+      {% for value, label in destinations %}<label><input type="radio" name="source" value="{{ value }}"{% if header.source == value %} checked{% endif %}> {{ label }}</label> {% endfor %}
+    </fieldset>
+    {% if vehicles_offered %}
+    <p><label for="return-vehicle">Ambulance</label>
+    <select id="return-vehicle" name="vehicle_id" aria-describedby="return-vehicle-hint"><option value="">Choose an ambulance</option>{% for value, label in vehicles %}<option value="{{ value }}"{% if header.vehicle_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p id="return-vehicle-hint" class="hint">Used when the stock came back from an ambulance.</p>
+    {% else %}
+    <p><label for="return-ambulance">Ambulance</label>
+    <input id="return-ambulance" name="ambulance_text" maxlength="200" value="{{ header.ambulance_text|default:'' }}" aria-describedby="return-ambulance-hint"></p>
+    <p id="return-ambulance-hint" class="hint">Name the ambulance when the stock came back from one.</p>
+    {% endif %}
+    {% if custom_destinations %}
+    <p><label for="return-custom">Agency destination</label>
+    <select id="return-custom" name="custom_destination_id" aria-describedby="return-custom-hint"><option value="">Choose a destination</option>{% for value, label in custom_destinations %}<option value="{{ value }}"{% if header.custom_destination_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p id="return-custom-hint" class="hint">Used when the stock came back from one of the agency's destinations.</p>
+    {% endif %}
+    <p><label for="return-other">Explanation</label>
+    <input id="return-other" name="other_text" maxlength="200" value="{{ header.other_text|default:'' }}" aria-describedby="return-other-hint"></p>
+    <p id="return-other-hint" class="hint">Explain where the stock came back from when the source is Other.</p>
+    <p><label for="return-notes">Notes (optional)</label>
+    <textarea id="return-notes" name="notes" maxlength="2000">{{ header.notes|default:'' }}</textarea></p>
+  </section>
+  <section class="panel" aria-labelledby="return-editor">
+    <h2 id="return-editor">Lines</h2>
+    <p class="hint">Fill one row per item, location, lot and expiry with the quantity that came back. Empty rows are ignored. Expired stock is returned only into a quarantine location.</p>
+    <table>
+      <caption class="visually-hidden">Return lines</caption>
+      <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Unit</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th></tr></thead>
+      <tbody>
+      {% for line in rows %}
+      {% with index=forloop.counter0 number=forloop.counter %}
+      <tr>
+        <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-wline" value="{{ line.wline }}"><input type="hidden" name="line-{{ index }}-wpick" value="{{ line.wpick }}"></th>
+        {% if line.linked %}
+        <td>{{ line.description }}<input type="hidden" name="line-{{ index }}-target" value="{{ line.target }}"></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity returned, row {{ number }}</label>
+          <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
+        <td>Base unit</td>
+        {% else %}
+        <td><label class="visually-hidden" for="line-{{ index }}-target">Item, row {{ number }}</label>
+          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity returned, row {{ number }}</label>
+          <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>
+          <select id="line-{{ index }}-unit" name="line-{{ index }}-unit"><option value="">Base unit</option>{% for value, label in units %}<option value="{{ value }}"{% if line.unit == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        {% endif %}
+        <td><label class="visually-hidden" for="line-{{ index }}-location">Location, row {{ number }}</label>
+          <select id="line-{{ index }}-location" name="line-{{ index }}-location"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}"{% if line.location == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        {% if line.wpick %}
+        <td>{{ line.lot|default:"none" }}<input type="hidden" name="line-{{ index }}-lot" value="{{ line.lot }}"></td>
+        <td>{{ line.expiry|default:"unknown" }}<input type="hidden" name="line-{{ index }}-expiry" value="{{ line.expiry }}"></td>
+        {% else %}
+        <td><label class="visually-hidden" for="line-{{ index }}-lot">Lot, row {{ number }}</label>
+          <input id="line-{{ index }}-lot" name="line-{{ index }}-lot" maxlength="100" size="10" value="{{ line.lot }}"></td>
+        <td><label class="visually-hidden" for="line-{{ index }}-expiry">Expiration date, row {{ number }}</label>
+          <input id="line-{{ index }}-expiry" name="line-{{ index }}-expiry" type="date" value="{{ line.expiry }}"></td>
+        {% endif %}
+      </tr>
+      {% endwith %}
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if not withdrawal %}<p><button type="submit" class="button" name="action" value="more">Add 5 more rows</button></p>{% endif %}
+  </section>
+  <p class="hint">Posting adds the stock to each location as one transaction, effective now, and cannot be undone here.</p>
+  <p><button type="submit" class="button" name="action" value="post">Post the return</button></p>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

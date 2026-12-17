@@ -9,7 +9,7 @@ SPEC 10.7 LOT-1 to LOT-4 and STO-3; [issue #585](https://github.com/JustApu/Chec
 
 Each inventory item has a lot policy and, separately, an expiry policy. Each policy is **not tracked**, **optional** or **required**. A variant may override either policy, and otherwise inherits it (CAT-2).
 
-**Policies apply to stock entering Inventory:** receipts, returns and opening balances, and count findings when counts arrive (#598).
+**Policies apply to stock entering Inventory:** receipts, [returns](inventory-returns.md) and opening balances, and count findings when counts arrive (#598).
 - A required value must be given.
 - A value that is not tracked must be left blank.
 - An optional value may be blank, and blank stock forms its own group.

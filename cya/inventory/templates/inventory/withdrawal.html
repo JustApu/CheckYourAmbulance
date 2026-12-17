@@ -46,6 +46,18 @@
   {% endif %}
 </section>
 {% endif %}
+{% if row.status == "POSTED" %}
+<section class="panel" aria-labelledby="withdrawal-returns">
+  <h2 id="withdrawal-returns">Returns</h2>
+  <p class="hint">Stock that comes back is recorded as a return. A return never changes this withdrawal.</p>
+  {% if linked_returns %}
+  <ul>{% for found in linked_returns %}<li><a href="{% url 'inventory-return' found.pk %}">Returned <time datetime="{{ found.posted_at|utc_iso }}">{{ found.posted_at|station_time }}</time></a> from {{ found.source_label }}</li>{% endfor %}</ul>
+  {% else %}
+  <p>No returns to show.</p>
+  {% endif %}
+  {% if may_return %}<p><a class="button" href="{% url 'inventory-return-new' %}?withdrawal={{ row.pk }}">Return stock from this withdrawal</a></p>{% endif %}
+</section>
+{% endif %}
 {% endif %}
 {% if editing %}
 <form method="post" aria-label="{% if new %}New withdrawal{% else %}Edit the draft{% endif %}">

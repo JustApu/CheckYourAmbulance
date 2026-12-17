@@ -414,6 +414,13 @@ def create_item(*, values, **context):
             _lock_agency(org_id)
             if _internal_id_taken(org_id, cleaned["internal_id"]):
                 raise CommandRefused("INTERNAL_ID_EXISTS")
+            # CNT-1: no countable item (inventory stock that is not individual property) joins
+            # an open count session that counts all items or its category (#598).
+            if cleaned["kind"] == "INVENTORY" and cleaned.get("tracking_mode") != "INDIVIDUAL":
+                from cya.inventory.counts import new_item_in_open_count
+
+                if new_item_in_open_count(org_id, cleaned.get("category", "")):
+                    raise CommandRefused("ITEM_IN_OPEN_COUNT")
             row = CatalogItem.objects.create(id=item_id, organization_id=org_id, **cleaned)
             _write_event(receipt, current, row, "ITEM_CREATED", item_snapshot(row))
 
@@ -456,6 +463,21 @@ def update_item(*, item_id, revision, values, **context):
                 or row.variants.filter(expiry_policy__isnull=False).exists()
             ):
                 raise CommandRefused("VARIANT_OVERRIDES_NEED_INVENTORY_KIND")
+            # CNT-1: an open count session scoped to a category keeps the items it had when it
+            # opened, so no item's category moves into or out of it (#598). Under the agency lock,
+            # which opening and recording a count also take.
+            if "category" in changed:
+                from cya.inventory.counts import category_has_open_count
+
+                if category_has_open_count(org_id, (row.category, cleaned["category"])):
+                    raise CommandRefused("ITEM_IN_OPEN_COUNT")
+            # CNT-1: nor does a covered item move into or out of the countable set (inventory
+            # stock that is not individual property) while an open session covers it (#598).
+            if changed & {"kind", "tracking_mode"}:
+                from cya.inventory.counts import item_in_open_count
+
+                if item_in_open_count(org_id, row.pk, (row.category, cleaned["category"])):
+                    raise CommandRefused("ITEM_IN_OPEN_COUNT")
             if "internal_id" in changed and _internal_id_taken(
                 org_id, cleaned["internal_id"], item_id=row.pk
             ):
@@ -541,6 +563,12 @@ def create_variant(*, item_id, values, **context):
         def apply(receipt, current):
             _lock_agency(org_id)
             item = _locked_item(org_id, item_id)
+            # CNT-1: no variant is created for an item an open count session covers (all
+            # items, that item, or its category): a variant is a new countable identity (#598).
+            from cya.inventory.counts import item_in_open_count
+
+            if item_in_open_count(org_id, item.pk, (item.category,)):
+                raise CommandRefused("ITEM_IN_OPEN_COUNT")
             if not item.variants.exists() and has_posted_transactions(item_id=item.pk):
                 # Stock is held as a variant or an item without variants, never a parent
                 # (CAT-2): an item that already holds stock cannot become a parent.

@@ -4,7 +4,7 @@ SPEC 10.8 MOV-3 and MOV-11, 10.5 IAZ-1/IAZ-2, 10.7 LED-5 and CST-2; [issue #594]
 - `cya/inventory/dispositions.py`: the draft/post/discard commands;
 - `cya/inventory/disposition_reasons.py`: the agency's reason list;
 - `cya/inventory/disposition_views.py`: the pages;
-- migrations `0032_dispositions` and `0033_disposition_rules` (numbers may change when later queued PRs merge).
+- migrations `0039_dispositions` and `0040_disposition_rules` (after supplier binding `0032`, counts `0033/0034`, returns `0035/0036` and transfers `0037/0038`).
 
 ## A disposition (MOV-3, MOV-11)
 
@@ -43,6 +43,7 @@ The editor and `dispositions._select` use `allocation.suggest` / `allocation.val
 
 - **Drafting, editing, discarding and posting** need *adjust* at every line's location and *view stock* there to see the groups. An empty draft needs *adjust* at one active location or more.
 - **Seeing a disposition:** a draft is seen by those who may edit it; a posted or discarded disposition by those with *view stock* at one of its lines' locations, and only those lines. Others get 404, not a redacted document. History is filtered the same way for every event, including earlier draft versions, so moving a line never exposes the old location, item or stock group to a viewer who cannot see it.
+- **Candidate groups** are listed only at a line location where the viewer has *view stock*; an error never renders stock groups from a location they cannot see.
 - **Reason settings** need *inventory settings* at the agency root. Reason changes are command-audited.
 - Cross-tenant ids are not found, and every query is scoped to the user's agency.
 

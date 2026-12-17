@@ -9,7 +9,8 @@ from django.db import migrations
 _suppliers = importlib.import_module("cya.inventory.migrations.0008_supplier_rules")
 _receipts = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
 _withdrawals = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
-_dispositions = importlib.import_module("cya.inventory.migrations.0032_dispositions")
+_latest = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
+_dispositions = importlib.import_module("cya.inventory.migrations.0039_dispositions")
 _receipt_types = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
 _reverse = _suppliers._reverse
 _tenant_fk = _suppliers._tenant_fk
@@ -31,18 +32,28 @@ _snapshot_boolean = _receipt_types._snapshot_boolean
 
 INSTANT = "'%Y-%m-%dT%H:%i:%s.%fZ'"
 
-AUDIT_TARGET_CHECK = _withdrawals.AUDIT_TARGET_CHECK.replace(
-    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION')",
-    "'INVENTORY_WITHDRAWAL','INVENTORY_DESTINATION','INVENTORY_DISPOSITION',"
+KEPT_TARGETS = (
+    "INVENTORY_DISCREPANCY",
+    "INVENTORY_RECEIPT",
+    "PROPERTY_ASSET",
+    "RECEIPT_TYPE",
+    "INVENTORY_WITHDRAWAL",
+    "INVENTORY_DESTINATION",
+    "INVENTORY_COUNT",
+    "INVENTORY_RETURN",
+    "INVENTORY_TRANSFER",
+)
+
+AUDIT_TARGET_CHECK = _latest.AUDIT_TARGET_CHECK.replace(
+    "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER')",
+    "'INVENTORY_COUNT','INVENTORY_RETURN','INVENTORY_TRANSFER','INVENTORY_DISPOSITION',"
     "'INVENTORY_DISPOSITION_REASON')",
 )
-CREATE_AUDIT_TARGET_GUARD = _withdrawals.CREATE_AUDIT_TARGET_GUARD.replace(
-    " OR (NEW.target_type = 'INVENTORY_DESTINATION' AND NOT EXISTS (\n"
-    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
-    "g.organization_id=NEW.organization_id)) THEN",
-    " OR (NEW.target_type = 'INVENTORY_DESTINATION' AND NOT EXISTS (\n"
-    " SELECT 1 FROM inventory_destination g WHERE g.id=NEW.target_id AND "
-    "g.organization_id=NEW.organization_id))\n"
+CREATE_AUDIT_TARGET_GUARD = _latest.CREATE_AUDIT_TARGET_GUARD.replace(
+    " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id)) THEN",
+    " SELECT 1 FROM inventory_transfer t WHERE t.id=NEW.target_id AND "
+    "t.organization_id=NEW.organization_id))\n"
     " OR (NEW.target_type = 'INVENTORY_DISPOSITION' AND NOT EXISTS (\n"
     " SELECT 1 FROM inventory_disposition d WHERE d.id=NEW.target_id AND "
     "d.organization_id=NEW.organization_id))\n"
@@ -57,24 +68,33 @@ if (
     or CREATE_AUDIT_TARGET_GUARD.count("'INVENTORY_DISPOSITION_REASON'") != 1
     or any(
         f"'{kept}'" not in text
-        for kept in ("INVENTORY_RECEIPT", "PROPERTY_ASSET", "RECEIPT_TYPE", "INVENTORY_WITHDRAWAL")
+        for kept in KEPT_TARGETS
         for text in (AUDIT_TARGET_CHECK, CREATE_AUDIT_TARGET_GUARD)
     )
 ):
     raise RuntimeError("disposition audit target rewrite did not apply")
 
-LEDGER_TRIGGER = _withdrawals.LEDGER_TRIGGER.replace(
-    "  OR (r.command_type='INVENTORY_WITHDRAWAL_POST' AND NEW.transaction_type='WITHDRAWAL'\n"
+LEDGER_TRIGGER = _latest.LEDGER_TRIGGER.replace(
+    "  OR (r.command_type='INVENTORY_TRANSFER_POST' AND NEW.transaction_type='TRANSFER'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)))",
-    "  OR (r.command_type='INVENTORY_WITHDRAWAL_POST' AND NEW.transaction_type='WITHDRAWAL'\n"
+    "  OR (r.command_type='INVENTORY_TRANSFER_POST' AND NEW.transaction_type='TRANSFER'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)\n"
     "  OR (r.command_type='INVENTORY_DISPOSITION_POST' AND NEW.transaction_type='DISPOSITION'\n"
     "   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body, '$.transaction_id'))=NEW.id)))",
 )
-if LEDGER_TRIGGER.count("INVENTORY_DISPOSITION_POST") != 1:
+if any(
+    LEDGER_TRIGGER.count(command) != 1
+    for command in (
+        "INVENTORY_DISPOSITION_POST",
+        "INVENTORY_TRANSFER_POST",
+        "INVENTORY_RETURN_POST",
+        "INVENTORY_WITHDRAWAL_POST",
+        "INVENTORY_RECEIPT_POST",
+    )
+):
     raise RuntimeError("disposition ledger trigger rewrite did not apply")
 LEDGER_TRIGGER_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", LEDGER_TRIGGER]
-LEDGER_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", _withdrawals.LEDGER_TRIGGER]
+LEDGER_TRIGGER_REVERSE_SQL = ["DROP TRIGGER `cya_ledger_txn_bi`", _latest.LEDGER_TRIGGER]
 
 
 # Disposition reasons ---------------------------------------------------------------------------
@@ -757,9 +777,9 @@ AUDIT_SQL = [
 ]
 AUDIT_REVERSE_SQL = [
     "DROP TRIGGER `cya_audit_attribution_bi`",
-    _withdrawals.CREATE_AUDIT_TARGET_GUARD,
+    _latest.CREATE_AUDIT_TARGET_GUARD,
     "ALTER TABLE `audit_event` DROP CONSTRAINT `audit_target`",
-    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_withdrawals.AUDIT_TARGET_CHECK})",
+    f"ALTER TABLE `audit_event` ADD CONSTRAINT `audit_target` CHECK ({_latest.AUDIT_TARGET_CHECK})",
 ]
 
 COMMAND_TYPES = (
@@ -829,12 +849,12 @@ def refuse_reverse_with_disposition_rows(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0032_dispositions")]
+    dependencies = [("cya_inventory", "0039_dispositions")]
 
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=LEDGER_TRIGGER_SQL, reverse_sql=LEDGER_TRIGGER_REVERSE_SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
         # Reverse guard runs first on unapply, so it goes last here.
-        migrations.RunPython(refuse_reverse_with_disposition_rows, migrations.RunPython.noop),
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_disposition_rows),
     ]
