@@ -63,6 +63,7 @@ from cya.seals.models import KitAuditSelection
 from cya.seals.tests.audit_support import append_synthetic_reseal
 from cya.testing.agency import TEST_AGENCY_ID
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
+from cya.testing.transfers import record_transfer
 from cya.view_as.context import ViewAsContext, from_access
 from cya.view_as.middleware import ViewAsASGIMiddleware, ViewAsMiddleware
 from cya.view_as.routes import (
@@ -741,7 +742,7 @@ class ReadableRouteViewAsTests(ScopeCase):
 
         # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
         # stock at an active location, which a grant at the root covers.
-        StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
+        dock = StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
         # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
         ensure_default_receipt_types(self.org.pk)
         receipt = InventoryReceipt.objects.create(
@@ -762,6 +763,18 @@ class ReadableRouteViewAsTests(ScopeCase):
             destination="TRAINING",
             created_by_id=crew_id,
             created_at=timezone.now(),
+        )
+
+        # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
+        # and view stock at both ends, which a grant at the root covers. The database admits a
+        # transfer only with its create command's receipt and event, which the fixture records.
+        transfer = record_transfer(
+            organization=self.org,
+            user=crew,
+            source=dock,
+            destination=StorageLocation.objects.create(
+                organization=self.org, name="Synthetic view-as cabinet"
+            ),
         )
 
         # A posted return (#593) for the return page; a view_stock grant at the root covers it.
@@ -834,6 +847,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "transfer_id": str(transfer.pk),
             "count_id": str(count.pk),
             "return_id": str(returned.pk),
             "catalog_item_id": str(catalog_item.pk),

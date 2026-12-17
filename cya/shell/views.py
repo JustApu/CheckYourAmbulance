@@ -330,6 +330,9 @@ def inventory(request):
             or Access(user).anywhere("manage_stock")
             or allowed_at_root(user, "manage_stock")
         )
+        # Transfers (#591): as receiving, with manage stock or view stock somewhere, or at the
+        # agency root.
+        can_transfer = can_receive
         # Withdrawals (#590): with withdraw or view stock somewhere, or at the agency root.
         can_withdraw = (
             can_view_stock or Access(user).anywhere("withdraw") or allowed_at_root(user, "withdraw")
@@ -352,7 +355,8 @@ def inventory(request):
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
-        can_use_property = can_withdraw = can_manage_destinations = can_count = can_return = False
+        can_use_property = can_withdraw = can_manage_destinations = can_count = False
+        can_return = can_transfer = False
     return render(
         request,
         "shell/inventory.html",
@@ -365,6 +369,7 @@ def inventory(request):
             "can_view_value": can_view_value,
             "can_receive": can_receive,
             "can_withdraw": can_withdraw,
+            "can_transfer": can_transfer,
             "can_return": can_return,
             "can_manage_destinations": can_manage_destinations,
             "can_count": can_count,
