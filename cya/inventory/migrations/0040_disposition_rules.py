@@ -552,15 +552,15 @@ END"""
 # Disposition history --------------------------------------------------------------------------
 
 _HEADER = [
-    _text("$.status", "h.status"),
-    _integer("$.revision", "h.revision"),
-    _text("$.reason_id", "h.reason_id"),
-    _text("$.reason_name", "r.name"),
-    _maybe_text("$.supplier_id", "h.supplier_id"),
-    _maybe_text("$.supplier_name", "s.name"),
-    _text("$.notes", "h.notes"),
-    _maybe_text("$.posted_transaction_id", "h.posted_transaction_id"),
-    _maybe_text("$.posted_at", f"DATE_FORMAT(h.posted_at,{INSTANT})"),
+    _text("'$.status'", "h.status"),
+    _integer("'$.revision'", "h.revision"),
+    _text("'$.reason_id'", "h.reason_id"),
+    _text("'$.reason_name'", "r.name"),
+    _maybe_text("'$.supplier_id'", "h.supplier_id"),
+    _maybe_text("'$.supplier_name'", "s.name"),
+    _text("'$.notes'", "h.notes"),
+    _maybe_text("'$.posted_transaction_id'", "h.posted_transaction_id"),
+    _maybe_text("'$.posted_at'", f"DATE_FORMAT(h.posted_at,{INSTANT})"),
 ]
 _LINE = [
     _text(_at("p", "line_id"), "x.id"),

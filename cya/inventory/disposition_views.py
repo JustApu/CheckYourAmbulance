@@ -9,7 +9,7 @@ the grants again. Reason settings need *inventory settings* at the agency root.
 import logging
 import uuid
 
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -268,22 +268,28 @@ def _raw_line_rows(post):
 
 
 def _with_suggestions(user, lines):
-    """Fill blank picks from the usable-stock suggestion; manual picks are never replaced."""
-    for line in lines:
-        if line["picks"]:
-            continue
-        base = dispositions._base_quantity(user.organization_id, line)
-        selection = allocation.suggest(
-            user,
-            operation="DISPOSITION",
-            item_id=line["item_id"],
-            variant_id=line["variant_id"],
-            location_id=line["location_id"],
-            quantity=base,
-        )
-        line["picks"] = [
-            {"balance_id": item.balance_id, "quantity": item.quantity} for item in selection.lines
-        ]
+    """Fill blank picks from the usable-stock suggestion; manual picks are never replaced.
+
+    The target lookup locks its catalog rows, so it runs in a short transaction even though this
+    happens while rendering an editor rather than inside a command.
+    """
+    with transaction.atomic():
+        for line in lines:
+            if line["picks"]:
+                continue
+            base = dispositions._base_quantity(user.organization_id, line)
+            selection = allocation.suggest(
+                user,
+                operation="DISPOSITION",
+                item_id=line["item_id"],
+                variant_id=line["variant_id"],
+                location_id=line["location_id"],
+                quantity=base,
+            )
+            line["picks"] = [
+                {"balance_id": item.balance_id, "quantity": item.quantity}
+                for item in selection.lines
+            ]
     return lines
 
 
@@ -429,7 +435,7 @@ def _editor(user, access, rows, lines=(), *, reason=None, supplier=None):
         "reason_choices": _reasons(user.organization_id, reason),
         "supplier_choices": _suppliers(user.organization_id, supplier),
         "candidates": candidates,
-        **_choices(user, lines),
+        **_choices(user, _line_values(lines)),
     }
 
 
