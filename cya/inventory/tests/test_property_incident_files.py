@@ -398,3 +398,12 @@ class IncidentFileLifecycleTests(IncidentFileCase):
             served = self.fetch(self.admin, file_id)
         self.assertEqual(served.content, PDF)
         self.assertTrue(fetched.call_args.args[0].endswith(".pdf"))
+        # While the agency offboards, no archive call is made and the read fails closed (TEN-14).
+        offboarding = SimpleNamespace(offboarding_id=str(uuid4()))
+        with (
+            mock.patch("cya.routing.context.selected", return_value=offboarding),
+            mock.patch("cya.inventory.incident_file_views.fetch_archive_file") as fetched,
+        ):
+            refused = self.fetch(self.admin, file_id)
+        self.assertEqual(refused.status_code, 503)
+        fetched.assert_not_called()

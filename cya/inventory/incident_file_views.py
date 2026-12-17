@@ -55,6 +55,7 @@ from cya.inventory.incident_views import (
     load_incident,
 )
 from cya.inventory.models import PropertyIncidentFile
+from cya.routing import context as routing_context
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -257,6 +258,10 @@ def _content(organization_id, file_row):
     )
     if archived is None or not archived.archive_file_id:
         raise PhotoArchiveUnavailable("no confirmed archive copy")
+    selection = routing_context.selected()
+    if selection is not None and selection.offboarding_id is not None:
+        # An offboarding agency makes no outbound call (TEN-14): only a kept server copy is read.
+        raise PhotoArchiveUnavailable("archive reads are refused while the agency offboards")
     return fetch_archive_file(archived.archive_file_id, stored.content_hash)
 
 
