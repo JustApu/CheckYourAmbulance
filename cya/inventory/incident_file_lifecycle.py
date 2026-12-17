@@ -49,6 +49,7 @@ from cya.deficiencies.photo_lifecycle import (
 from cya.deficiencies.photo_purge_spool import replace_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
 from cya.inventory.models import PropertyIncident, PropertyIncidentFile
+from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -156,6 +157,9 @@ def _record_server_copy_removed(organization_id, stored_file_id, incident_id, co
             recorded_at=now,
         )
 
+    # Core housekeeping (TEN-7): retention keeps its schedule whether or not the agency has
+    # Inventory now, as the job that runs it does (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,

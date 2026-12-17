@@ -372,6 +372,26 @@ class IncidentFileLifecycleTests(IncidentFileCase):
         )
         self.assertTrue(event.archive_file_id.endswith(".pdf"))
 
+    def test_the_lifecycle_commands_run_whatever_modules_the_agency_has(self):
+        # Core housekeeping (TEN-7): an Inventory-only agency's file is archived, and its server
+        # copy is still removed on schedule after the agency ends Inventory.
+        file_id = self.attach()
+        stored_file_id = PropertyIncidentFile.objects.get(pk=file_id).stored_file_id
+        with test_agency_modules({INVENTORY}):
+            archive, _report = self.archive()
+        archive.assert_called_once()
+        self.assertTrue(
+            StoredFileEvent.objects.filter(
+                stored_file_id=stored_file_id, event_type=StoredFileEvent.ARCHIVED
+            ).exists()
+        )
+        self.resolve(self.incident_id, "AVAILABLE", reason="Synthetic")
+        later = PropertyIncident.objects.get().resolved_at + timedelta(days=31)
+        with test_agency_modules(frozenset()):
+            report = remove_expired_incident_copies(str(self.org.pk), now=later)
+        self.assertEqual(report.removed, 1)
+        self.assertEqual(self.stored_names(), [])
+
     def test_the_server_copy_is_kept_30_days_after_resolution_then_read_from_the_archive(self):
         file_id = self.attach()
         stored_file_id = PropertyIncidentFile.objects.get(pk=file_id).stored_file_id
