@@ -237,6 +237,11 @@ IF OLD.status = 'IN_TRANSIT' AND (
  OR NOT (NEW.dispatch_transaction_id <=> OLD.dispatch_transaction_id)
  OR NOT (NEW.dispatched_at <=> OLD.dispatched_at))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a dispatch never changes'; END IF;
+IF EXISTS (SELECT 1 FROM storage_location s WHERE s.transfer_id=NEW.id
+ AND NOT (s.id <=> NEW.transit_location_id))
+THEN SIGNAL SQLSTATE '45000'
+ SET MESSAGE_TEXT = 'a transfer takes the in-transit location made for it';
+END IF;
 IF NEW.status = 'POSTED' AND (
 """
     + _LINES_MATCH_PICKS
@@ -263,7 +268,7 @@ IF OLD.status = 'DRAFT' AND NEW.status = 'IN_TRANSIT' AND (
     + _LINES_MATCH_PICKS
     + r""" OR NOT EXISTS (SELECT 1 FROM storage_location s WHERE s.id=NEW.transit_location_id
   AND s.organization_id=NEW.organization_id AND s.kind='IN_TRANSIT' AND s.state='ACTIVE'
-  AND s.parent_id IS NULL)
+  AND s.parent_id IS NULL AND s.transfer_id=NEW.id)
  OR NOT EXISTS (SELECT 1 FROM ledger_transaction t
   JOIN command_receipt c ON c.id=t.command_id
   WHERE t.id=NEW.dispatch_transaction_id AND t.organization_id=NEW.organization_id
@@ -397,7 +402,9 @@ def _in_flight(organization, transfer, commands, message):
 STORAGE_SQL = [
     # LOT-4, MOV-8: an in-transit location is created only by its transfer's running dispatch,
     # which names it and its transfer: a two-stage draft of the same agency with no in-transit
-    # location yet. It is active and at the top level; no location is created inside one.
+    # location yet, which the location names too (storage_location.transfer_id; the transfer
+    # trigger then refuses any write that leaves the transfer without it). It is active and at
+    # the top level; no location is created inside one.
     r"""CREATE TRIGGER `cya_storage_location_transit_bi` BEFORE INSERT ON `storage_location`
 FOR EACH ROW BEGIN
 IF NEW.kind = 'IN_TRANSIT' AND (NEW.parent_id IS NOT NULL OR NEW.state <> 'ACTIVE'
@@ -407,8 +414,9 @@ IF NEW.kind = 'IN_TRANSIT' AND (NEW.parent_id IS NOT NULL OR NEW.state <> 'ACTIV
     + r"""'
   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transit_location_id'))=NEW.id
   AND NOT EXISTS (SELECT 1 FROM inventory_transfer_event e WHERE e.command_id=r.id)
+  AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transfer_id'))=NEW.transfer_id
   AND EXISTS (SELECT 1 FROM inventory_transfer t WHERE t.organization_id=NEW.organization_id
-   AND t.id=JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.transfer_id'))
+   AND t.id=NEW.transfer_id
    AND t.mode='TWO_STAGE' AND t.status='DRAFT' AND t.transit_location_id IS NULL)))
 THEN SIGNAL SQLSTATE '45000'
  SET MESSAGE_TEXT = 'an in-transit location is made by its transfer dispatch';
@@ -424,7 +432,8 @@ END""",
 FOR EACH ROW BEGIN
 IF (OLD.kind = 'IN_TRANSIT' OR NEW.kind = 'IN_TRANSIT') AND (NOT (NEW.kind <=> OLD.kind)
  OR NOT (NEW.parent_id <=> OLD.parent_id) OR NOT (BINARY NEW.name <=> BINARY OLD.name)
- OR NOT (NEW.organization_id <=> OLD.organization_id))
+ OR NOT (NEW.organization_id <=> OLD.organization_id)
+ OR NOT (NEW.transfer_id <=> OLD.transfer_id))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an in-transit location is fixed'; END IF;
 IF OLD.kind = 'IN_TRANSIT' AND NOT (NEW.state <=> OLD.state) AND (
  OLD.state <> 'ACTIVE'
@@ -458,6 +467,12 @@ RECEIPT_SQL = [
         "transit_location_id",
         "storage_location",
         "cya_inv_transfer_transit_org_fk",
+    ),
+    _tenant_fk(
+        "storage_location",
+        "transfer_id",
+        "inventory_transfer",
+        "cya_storage_loc_transfer_org_fk",
     ),
     _tenant_fk(
         "inventory_transfer",

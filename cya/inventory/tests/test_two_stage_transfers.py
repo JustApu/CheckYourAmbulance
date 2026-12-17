@@ -641,49 +641,86 @@ class TwoStageDatabaseTests(TwoStageCase):
                     )
         self.assertFalse(StorageLocation.objects.filter(kind="IN_TRANSIT").exists())
 
+    def forge_transit(self, receipt_transfer_id, location_transfer_id, name):
+        """A dispatch receipt alone, with no dispatch behind it, naming a new in-transit location
+        and ``receipt_transfer_id``, then that location naming ``location_transfer_id``, in one
+        committed transaction; returns the location's id."""
+        location_id = new_id()
+        body = {"transit_location_id": location_id}
+        if receipt_transfer_id is not None:
+            body["transfer_id"] = receipt_transfer_id
+        with transaction.atomic():
+            append_receipt(
+                organization=self.org,
+                operation_id=new_id(),
+                actor_user=self.supervisor,
+                command_type="INVENTORY_TRANSFER_DISPATCH",
+                request_digest="0" * 64,
+                response_status=200,
+                response_body=body,
+                correlation_id=new_id(),
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO storage_location "
+                    "(id, organization_id, parent_id, name, kind, state, transfer_id) "
+                    "VALUES (%s, %s, NULL, %s, 'IN_TRANSIT', 'ACTIVE', %s)",
+                    [location_id, str(self.org.pk), name, location_transfer_id],
+                )
+        return location_id
+
     def test_a_dispatch_receipt_alone_does_not_admit_an_in_transit_location(self):
-        """The dispatch receipt must name a two-stage draft of the agency with no in-transit
-        location yet; a receipt with no such transfer leaves no orphan location."""
-        one_step = record_transfer(
-            organization=self.org,
-            user=self.supervisor,
-            source=StorageLocation.objects.get(pk=self.shelf),
-            destination=StorageLocation.objects.get(pk=self.cabinet),
+        """The dispatch receipt and the location must both name a two-stage draft of the agency
+        with no in-transit location yet; anything else leaves no location."""
+        one_step = str(
+            record_transfer(
+                organization=self.org,
+                user=self.supervisor,
+                source=StorageLocation.objects.get(pk=self.shelf),
+                destination=StorageLocation.objects.get(pk=self.cabinet),
+            ).pk
         )
         dispatched = self.dispatched(4)
+        draft = self.two_stage(1)
+        other_draft = self.two_stage(1)
         cases = {
-            "no transfer": None,
-            "unknown transfer": new_id(),
-            "one-step draft": str(one_step.pk),
-            "transfer already in transit": dispatched,
+            "no transfer": (None, None),
+            "unknown transfer": (new_id(), None),
+            "one-step draft": (one_step, one_step),
+            "transfer already in transit": (dispatched, dispatched),
+            "the location names another draft": (draft, other_draft),
+            "the receipt names no transfer": (None, draft),
         }
-        for name, transfer_id in cases.items():
-            location_id = new_id()
-            body = {"transit_location_id": location_id}
-            if transfer_id is not None:
-                body["transfer_id"] = transfer_id
-            with self.subTest(name), self.assertRaises(DatabaseError), transaction.atomic():
-                append_receipt(
-                    organization=self.org,
-                    operation_id=new_id(),
-                    actor_user=self.supervisor,
-                    command_type="INVENTORY_TRANSFER_DISPATCH",
-                    request_digest="0" * 64,
-                    response_status=200,
-                    response_body=body,
-                    correlation_id=new_id(),
-                )
-                StorageLocation.objects.create(
-                    id=location_id,
-                    organization=self.org,
-                    parent=None,
-                    name=f"Synthetic orphan transit {name}",
-                    kind="IN_TRANSIT",
+        for name, (receipt_transfer, location_transfer) in cases.items():
+            with self.subTest(name), self.assertRaises(DatabaseError):
+                self.forge_transit(
+                    receipt_transfer, location_transfer or receipt_transfer, f"Synthetic {name}"
                 )
         self.assertEqual(
             list(StorageLocation.objects.filter(kind="IN_TRANSIT").values_list("pk", flat=True)),
             [InventoryTransfer.objects.get(pk=dispatched).transit_location_id],
         )
+
+    def test_a_receipt_alone_for_a_valid_draft_leaves_the_draft_unable_to_move(self):
+        """What holds at commit. A forged dispatch receipt naming a valid two-stage draft can
+        still add a location (no trigger sees the end of the transaction). That location names
+        its draft, so it is found, and the draft refuses every later write that does not make it
+        the draft's in-transit location: it can be neither dispatched again nor discarded."""
+        draft = self.two_stage(1)
+        orphan = self.forge_transit(draft, draft, "Synthetic forged transit")
+        self.assertEqual(
+            list(
+                StorageLocation.objects.filter(
+                    kind="IN_TRANSIT", transfer__transit_location__isnull=True
+                ).values_list("pk", flat=True)
+            ),
+            [orphan],
+        )
+        for command in (transfers.dispatch_transfer, transfers.discard_transfer):
+            with self.subTest(command=command.__name__), self.assertRaises(DatabaseError):
+                self.invoke(command, transfer_id=draft, revision=self.revision(draft))
+        row = InventoryTransfer.objects.get(pk=draft)
+        self.assertEqual((row.status, row.transit_location_id), ("DRAFT", None))
 
     def test_no_other_transaction_posts_at_an_in_transit_location(self):
         transfer_id = self.dispatched(4)

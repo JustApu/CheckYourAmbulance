@@ -708,7 +708,12 @@ def dispatch_transfer(*, transfer_id, revision, **context):
             ).exists():
                 name = f"In transit: transfer {transfer_id}"
             StorageLocation.objects.create(
-                id=transit_id, organization_id=org_id, parent=None, name=name, kind="IN_TRANSIT"
+                id=transit_id,
+                organization_id=org_id,
+                parent=None,
+                name=name,
+                kind="IN_TRANSIT",
+                transfer_id=transfer_id,
             )
             post(receipt, current)
             row.status = "IN_TRANSIT"

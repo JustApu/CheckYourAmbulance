@@ -127,6 +127,16 @@ class Migration(migrations.Migration):
                 to="cya_inventory.storagelocation",
             ),
         ),
+        migrations.AddField(
+            model_name="storagelocation",
+            name="transfer",
+            field=models.OneToOneField(
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="cya_inventory.inventorytransfer",
+            ),
+        ),
         migrations.AlterField(
             model_name="inventorytransfer",
             name="status",
@@ -206,6 +216,20 @@ class Migration(migrations.Migration):
                     _connector="OR",
                 ),
                 name="inv_transfer_dispatched",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="storagelocation",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("kind", "IN_TRANSIT"), ("transfer__isnull", False)),
+                    models.Q(
+                        models.Q(("kind", "IN_TRANSIT"), _negated=True),
+                        ("transfer__isnull", True),
+                    ),
+                    _connector="OR",
+                ),
+                name="storage_loc_transit_transfer",
             ),
         ),
         migrations.AddConstraint(

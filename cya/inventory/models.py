@@ -54,6 +54,11 @@ class StorageLocation(models.Model):
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, default="ORDINARY")
     state = models.CharField(max_length=10, default="ACTIVE")
+    # The two-stage transfer whose dispatch made this in-transit location (MOV-8, issue #592):
+    # set exactly when the kind is IN_TRANSIT, and never changed.
+    transfer = models.OneToOneField(
+        "InventoryTransfer", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "storage_location"
@@ -70,6 +75,11 @@ class StorageLocation(models.Model):
                 condition=models.Q(state__in=LOCATION_STATES), name="storage_loc_state"
             ),
             models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="storage_loc_name"),
+            models.CheckConstraint(
+                condition=models.Q(kind="IN_TRANSIT", transfer__isnull=False)
+                | (~models.Q(kind="IN_TRANSIT") & models.Q(transfer__isnull=True)),
+                name="storage_loc_transit_transfer",
+            ),
         ]
 
     def __str__(self):
