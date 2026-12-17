@@ -1263,3 +1263,5 @@ class LinkedVisibilityTests(LinkedCase):
         self.assertNotContains(page, url)
         self.assertNotContains(page, deficiency.summary)
         self.assertNotContains(page, "Restocks problem")
+        self.assertNotContains(page, "Posting this withdrawal does not change the problem")
+        self.assertContains(shown, "Posting this withdrawal does not change the problem")
