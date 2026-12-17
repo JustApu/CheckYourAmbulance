@@ -141,7 +141,7 @@ IF NEW.seed_key IS NULL THEN
  IF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT EXISTS (
   SELECT 1 FROM command_receipt r WHERE r.organization_id=NEW.organization_id
    AND r.command_type='INVENTORY_DISPOSITION_REASON_CREATE'
-   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.reason_id'))=NEW.id)"
+   AND JSON_UNQUOTE(JSON_EXTRACT(r.response_body,'$.reason_id'))=NEW.id)
  THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a new disposition reason needs its command';
  END IF;
 ELSEIF NOT (NEW.revision <=> 1) OR NOT (NEW.active <=> TRUE) OR NOT ({_SEEDED_DEFAULT})
