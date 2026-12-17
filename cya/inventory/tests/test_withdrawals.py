@@ -14,7 +14,7 @@ from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import restocking, withdrawals
+from cya.inventory import catalog, restocking, withdrawals
 from cya.inventory.commands import retire_location
 from cya.inventory.models import (
     CatalogItem,
@@ -281,6 +281,38 @@ class WithdrawalCommandTests(WithdrawalCase):
         )
         self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).status, "DRAFT")
         self.assertFalse(InventoryDiscrepancy.objects.exists())
+
+    def test_an_inactive_item_is_not_withdrawn_even_from_an_earlier_draft(self):
+        """CAT-1: an inactive item cannot be issued (issue #610 review). A draft saved while it
+        was active is neither posted nor re-saved, and nothing is removed."""
+        group = self.stock(5)
+        draft = self.wdraft([self.wline(2, [self.pick(group, 2)])])
+        revision = CatalogItem.objects.get(pk=self.item_id).revision
+        self.invoke(catalog.set_item_active, item_id=self.item_id, revision=revision, active=False)
+        self.assertEqual(
+            self.refusal(withdrawals.post_withdrawal, withdrawal_id=draft, revision=1),
+            "CATALOG_ITEM_INACTIVE",
+        )
+        self.assertEqual(
+            self.refusal(
+                withdrawals.update_withdrawal,
+                withdrawal_id=draft,
+                revision=1,
+                header=dict(TRAINING),
+                lines=[self.wline(2, [self.pick(group, 2)])],
+            ),
+            "CATALOG_ITEM_INACTIVE",
+        )
+        self.assertEqual(
+            self.refusal(
+                withdrawals.create_withdrawal,
+                header=dict(TRAINING),
+                lines=[self.wline(1, [self.pick(group, 1)])],
+            ),
+            "CATALOG_ITEM_INACTIVE",
+        )
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=draft).status, "DRAFT")
+        self.assertEqual(self.balance(self.shelf), 5)
 
     def test_a_line_that_confirmed_no_group_is_refused_once_stock_arrives(self):
         draft = self.wdraft([self.wline(3)])
@@ -960,6 +992,56 @@ class LinkedWithdrawalTests(LinkedCase):
         )
         self.assertFalse(InventoryWithdrawal.objects.exists())
         self.assertEqual(InventoryWithdrawalEvent.objects.count(), events)
+
+    def test_a_linked_draft_is_neither_saved_nor_posted_once_its_item_is_inactive(self):
+        """CAT-1 (issue #610 review): a linked draft made while its target was active is
+        refused once the item is deactivated, on save and on post; it stays a draft."""
+        self.map()
+        self.receive(self.shelf, 10)
+        deficiency = self.problem()
+        withdrawal_id = self.linked(deficiency)
+        lines = [
+            {
+                "item_id": self.gloves,
+                "location_id": self.shelf,
+                "quantity": 3,
+                "picks": [
+                    {"balance_id": str(line.picks.get().balance_id), "quantity": 3}
+                    for line in self.lines_of(withdrawal_id)
+                ],
+            }
+        ]
+        self.deactivate(self.gloves)
+        self.assertEqual(
+            self.refusal(
+                withdrawals.update_withdrawal,
+                withdrawal_id=withdrawal_id,
+                revision=1,
+                header=self.header(),
+                lines=lines,
+            ),
+            "CATALOG_ITEM_INACTIVE",
+        )
+        self.assertEqual(
+            self.refusal(withdrawals.post_withdrawal, withdrawal_id=withdrawal_id, revision=1),
+            "CATALOG_ITEM_INACTIVE",
+        )
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=withdrawal_id).status, "DRAFT")
+
+    def test_a_linked_draft_is_not_posted_once_its_variant_is_inactive(self):
+        gowns = self.catalog_item(GOWNS)
+        small = self.variant(gowns, "GWN-1-S")
+        self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
+        self.map(gowns, variant_id=small)
+        deficiency = self.problem()
+        withdrawal_id = self.linked(deficiency)
+        self.assertTrue(self.lines_of(withdrawal_id))
+        self.deactivate(gowns, small)
+        self.assertEqual(
+            self.refusal(withdrawals.post_withdrawal, withdrawal_id=withdrawal_id, revision=1),
+            "CATALOG_ITEM_INACTIVE",
+        )
+        self.assertEqual(InventoryWithdrawal.objects.get(pk=withdrawal_id).status, "DRAFT")
 
     def test_another_agencys_problem_cannot_be_linked(self):
         self.map()

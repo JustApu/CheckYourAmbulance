@@ -190,6 +190,9 @@ def _target(user, item_id, variant_id, operation):
         raise CommandRefused("ITEM_IS_ASSET")
     if operation == "WITHDRAWAL" and item.tracking_mode != "CONSUMABLE":
         raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
+    # CAT-1: an inactive item or variant is not issued.
+    if operation == "WITHDRAWAL" and not (item.active and (variant is None or variant.active)):
+        raise CommandRefused("CATALOG_ITEM_INACTIVE")
     return item, variant
 
 

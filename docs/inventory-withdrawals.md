@@ -14,6 +14,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **notes** (optional, up to 2,000 characters).
 - **lines** (up to 50), each with an item (and a variant when the item has variants), an optional packaging unit, the quantity **actually taken** in entered units, and the source location.
 - **picks:** each line names the stock groups (lot and expiry) it was taken from, with a base-unit quantity for each, covering the line.
+- **Only active consumable stock is issued (CAT-1).** A line's item and variant must be active when the draft is created, saved and posted (`CATALOG_ITEM_INACTIVE`), so a draft made before its item or variant was deactivated is refused until the line is changed; the stock itself stays readable and can still be moved, counted or disposed of.
 
 ## Choosing stock groups (MOV-2)
 

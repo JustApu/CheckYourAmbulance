@@ -325,7 +325,11 @@ def _targets(org_id, lines, transaction_type):
             raise CommandRefused("ITEM_IS_ASSET")
         if transaction_type == "WITHDRAWAL" and item.tracking_mode != "CONSUMABLE":
             raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
-        if transaction_type in INTO and not (item.active and (variant is None or variant.active)):
+        # CAT-1: an inactive item or variant is neither received nor issued; its stock can still
+        # be moved, counted or disposed of.
+        if (transaction_type in INTO or transaction_type == "WITHDRAWAL") and not (
+            item.active and (variant is None or variant.active)
+        ):
             raise CommandRefused("CATALOG_ITEM_INACTIVE")
         targets.append((item, variant))
     return targets

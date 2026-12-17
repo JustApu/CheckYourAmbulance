@@ -118,6 +118,7 @@ REFUSALS = {
     "ITEM_NOT_STOCKED": "Only inventory items are withdrawn.",
     "ITEM_IS_ASSET": "Individually tracked property is not withdrawn as stock.",
     "PROPERTY_ASSIGNMENT_REQUIRED": "Only consumable stock is withdrawn; property is assigned.",
+    "CATALOG_ITEM_INACTIVE": "An item or variant is inactive and cannot be withdrawn.",
     "UNIT_NOT_AVAILABLE": "A unit is not available for its item.",
     "LOCATION_NOT_FOUND": "A location was not found.",
     "LOCATION_RETIRED": "A location is retired.",
