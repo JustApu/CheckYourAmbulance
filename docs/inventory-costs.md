@@ -44,6 +44,8 @@ Posting stores one **cost layer** for each receipt, opening-balance or return li
 - may record the cost as unknown again;
 - appends a `cost_correction` row. The layer keeps the cost it was entered with, and its current cost is the latest correction, wherever its stock went.
 
+A guided ledger correction (#596) moves quantities rather than costs: when the layers are replayed, a reversal of an incoming line takes back the units that line brought, and a reversal of an outgoing line brings back what it took, newest layer first. See [ledger corrections](inventory-corrections.md).
+
 ## Valuation (CST-3, CST-4)
 
 `valuation(user)` values the stock groups at locations where the user has **financial view**; groups elsewhere are absent (IAZ-5).

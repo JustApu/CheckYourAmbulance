@@ -840,6 +840,35 @@ class DateTimeFocusTests(TestCase):
         self.assertIn('input[type="datetime-local"]:focus-within', css)
 
 
+class SharedFormStyleTests(SimpleTestCase):
+    """Issue #698: standalone forms use the application's established controls."""
+
+    def test_form_fields_share_the_admin_form_control_styles(self):
+        css = render_to_string("shell/shell.css")
+        for selector in (
+            ".admin-form input",
+            ".form-fields input",
+            ".admin-form select",
+            ".form-fields select",
+            ".admin-form textarea",
+            ".form-fields textarea",
+            '.admin-form [aria-invalid="true"]',
+            '.form-fields [aria-invalid="true"]',
+        ):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, css)
+
+    def test_sign_in_card_uses_tokens_and_keeps_a_48px_primary_action(self):
+        css = render_to_string("shell/shell.css")
+        self.assertIn(".sign-in-card", css)
+        self.assertIn("border-radius: var(--radius-card)", css)
+        self.assertIn(".sign-in-actions .button { width: 100%; }", css)
+        self.assertIn(
+            '.form-fields input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])',
+            css,
+        )
+
+
 class TapFeedbackTests(TestCase):
     """Issue #194 item 8: the shell's Saved toast and pressed state."""
 

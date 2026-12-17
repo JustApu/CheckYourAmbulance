@@ -14,7 +14,7 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, Plan, run_command
 from cya.core.models import AuditEvent
 from cya.deficiencies.models import Deficiency
-from cya.inventory import discrepancies
+from cya.inventory import corrections, discrepancies
 from cya.inventory.commands import authorizer
 from cya.inventory.discrepancy_views import discrepancy_detail, discrepancy_list
 from cya.inventory.models import (
@@ -93,15 +93,18 @@ class DiscrepancyCase(LedgerCase):
         return posted, opened["id"]
 
     def post_correcting(self, original_id, transaction_type, lines):
-        """Post a transaction marked as correcting another (LCR-1), as #596 will."""
-        manager = LedgerTransaction.objects
-        real = manager.create
-
-        def create(**kwargs):
-            return real(**{**kwargs, "corrects_id": original_id})
-
-        with mock.patch.object(manager, "create", side_effect=create):
-            return self.post(transaction_type, lines)
+        """Correct a transaction through its command (LCR-1, #596): take one unit back and post
+        the given lines as its replacement; the CORRECTION transaction is returned."""
+        original = LedgerTransaction.objects.get(pk=original_id)
+        first = original.lines.order_by("line_number").first()
+        return self.invoke(
+            corrections.correct_transaction,
+            transaction_id=original_id,
+            revision=corrections.correction_count(original),
+            reversals=[{"line_id": str(first.pk), "quantity": 1}],
+            reason="Synthetic keying error",
+            replacement={"lines": lines},
+        ).body["correction_id"]
 
     def row(self, discrepancy_id):
         return InventoryDiscrepancy.objects.get(pk=discrepancy_id)
