@@ -460,8 +460,10 @@ def create_asset(
         if isinstance(values, dict)
         else values,
         "acquisition_cost": None if acquisition_cost is None else str(acquisition_cost),
-        "condition_id": condition_id,
     }
+    # Only when given, so a retry of an operation from before PROP-12 still replays.
+    if condition_id is not None:
+        request["condition_id"] = str(condition_id)
     return _run(context, "PROPERTY_ASSET_CREATE", request, build)
 
 
@@ -556,7 +558,9 @@ def move_asset(*, asset_id, revision, location_id, condition_id=None, **context)
         "PROPERTY_ASSET_MOVE",
         asset_id,
         revision,
-        {"location_id": location_id, "condition_id": condition_id},
+        {"location_id": location_id}
+        if condition_id is None
+        else {"location_id": location_id, "condition_id": str(condition_id)},
         check,
         change,
         {"asset_moved": True},
