@@ -1,8 +1,8 @@
 """Restocking from a problem: the read-only panel and the linked withdrawal's plan (SPEC 10.16
 INT-1, INT-3, INT-4, AC-55; LOT-4, MOV-2, MOV-4, MOV-5, CAT-3, CHK-11; issue #610).
 
-**The panel.** On a problem (deficiency) about an inspection item with a current mapping
-(``item_catalog_map.current_mappings``), while the agency has both modules, a user sees the
+**The panel.** On a problem (deficiency) about an inspection item with a current mapping to
+consumable stock (``item_catalog_map.restocking_mappings``), while the agency has both modules, a user sees the
 **usable** stock (LOT-4: not expired, held, quarantined or in transit) of the mapped catalog
 items, only at active ordinary locations where they may draft a withdrawal: *withdraw* and
 *view stock* there, the check ``withdrawals.may_draft`` makes (MOV-5, IAZ-1). A mapping of a
