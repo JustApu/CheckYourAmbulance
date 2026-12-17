@@ -35,7 +35,10 @@ from cya.deficiencies.photo_purge_spool import pending_records, read_record, wri
 from cya.deficiencies.photo_store import write_file
 from cya.deficiencies.stored_file_owners import registered_restore_jobs
 from cya.inventory import incident_file_views, incident_files
-from cya.inventory.incident_file_lifecycle import restore_incident_copies
+from cya.inventory.incident_file_lifecycle import (
+    remove_expired_incident_copies,
+    restore_incident_copies,
+)
 from cya.inventory.models import PropertyIncident, PropertyIncidentFile, PropertyIncidentFileEvent
 from cya.inventory.tests.test_property_incident_files import JPEG, PDF, IncidentFileCase
 from cya.routing.context import ROUTING_ALIAS
@@ -519,6 +522,22 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
         report, fetched = self.restore()
         self.assertEqual((report.restored, report.already), (0, 1))
         fetched.assert_not_called()
+
+    def test_a_copy_the_retention_command_removed_is_never_fetched_again(self):
+        # An incident is resolved once, so a retention removal is final for its files: a run whose
+        # clock still puts the incident inside the window skips the file, and retention then has
+        # nothing left to remove.
+        self.archived_file()
+        self.resolve(self.incident_id, "AVAILABLE", reason="Synthetic")
+        resolved_at = PropertyIncident.objects.get().resolved_at
+        later = resolved_at + timedelta(days=31)
+        self.assertEqual(remove_expired_incident_copies(self.org_id, now=later).removed, 1)
+        report, fetched = self.restore(now=resolved_at + timedelta(days=29))
+        self.assertEqual((report.restored, report.errors, report.skipped), (0, 0, 1))
+        fetched.assert_not_called()
+        self.assertEqual(self.stored_names(), [])
+        retention = remove_expired_incident_copies(self.org_id, now=later)
+        self.assertEqual((retention.removed, retention.errors), (0, 0))
 
     def test_server_copies_come_back_after_the_agency_ends_inventory(self):
         # Core housekeeping (TEN-7): the restore command runs whatever modules the agency has.
