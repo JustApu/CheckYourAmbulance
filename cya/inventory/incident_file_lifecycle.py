@@ -349,6 +349,9 @@ def _record_server_copy_restored(organization_id, file_row, expected_copy_event_
             recorded_at=now,
         )
 
+    # Core housekeeping (TEN-7): a restored agency gets its server copies back whatever modules
+    # it has now, as the job that runs it is core (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,

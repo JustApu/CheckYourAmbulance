@@ -36,6 +36,7 @@ from cya.inventory.models import (
     PropertyIncidentFile,
     PropertyIncidentFileEvent,
 )
+from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id
 
 RESTORE_SERVICE = "worker.photo_purge_restore"
@@ -167,6 +168,9 @@ def _record_implied_removal(organization_id, file_id, source_operation_id, recor
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): restore replay must finish, and the agency's fence come down,
+    # whatever modules the agency has now; the user-facing command stays an Inventory one.
+    prepare.cya_module = CORE
     run_command(
         organization_id=str(organization_id),
         operation_id=operation_id,
@@ -275,6 +279,9 @@ def _record_purge(organization_id, payload, source_operation_id, recorded_at):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): restore replay must finish, and the agency's fence come down,
+    # whatever modules the agency has now; the user-facing command stays an Inventory one.
+    prepare.cya_module = CORE
     run_command(
         organization_id=str(organization_id),
         operation_id=operation_id,

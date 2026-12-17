@@ -406,6 +406,9 @@ def _record_late_archive_cleanup_confirmed(organization_id, file_id):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it confirms a late copy's cleanup for an incident file of an
+    # Inventory-only agency too (PHO-10), as its job is core (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -998,6 +1001,9 @@ def _remove_purged_server_copy(organization_id, outbox):
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7): it removes a purged incident file's copy for an Inventory-only
+    # agency too (PHO-10), as its job is core (JOB_MODULES).
+    prepare.cya_module = CORE
     try:
         run_command(
             organization_id=organization_id,

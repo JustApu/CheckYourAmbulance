@@ -40,6 +40,7 @@ from cya.inventory.models import PropertyIncident, PropertyIncidentFile, Propert
 from cya.inventory.tests.test_property_incident_files import JPEG, PDF, IncidentFileCase
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, RoutingPhotoPurge
+from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.routing.names import database_name
 from cya.routing.schema import FENCE_MANUAL
 from cya.routing.tests import RoutingAuditCleanup
@@ -287,6 +288,18 @@ class IncidentFilePurgePipelineTests(IncidentFilePurgeCase):
         acknowledge_agency_purges(self.org_id)
         cleanup_purged_server_copies(self.org_id)
 
+    def test_an_inventory_only_agency_removes_a_purged_server_copy(self):
+        # Core housekeeping (TEN-7): the cleanup command is the deficiency app's, and it still runs
+        # for an agency without Ambulance checks.
+        self.agency()
+        self.purge(self.removed_file())
+        export_agency_purges(self.org_id)
+        record_spooled_purges()
+        acknowledge_agency_purges(self.org_id)
+        with test_agency_modules({INVENTORY}):
+            self.assertEqual(cleanup_purged_server_copies(self.org_id).removed, 1)
+        self.assertEqual(self.stored_names(), [])
+
     def test_restore_export_and_apply_page_through_every_marker(self):
         self.purged_through_routing(3)
         self.assertEqual(RoutingPhotoPurge.objects.using(ROUTING_ALIAS).count(), 3)
@@ -410,6 +423,22 @@ class IncidentFilePurgeReplayTests(IncidentFilePurgeCase):
         self.assert_replayed(file_id, operation_id)
         self.assertEqual(incident_files.current_files(PropertyIncident.objects.get()).count(), 0)
 
+    def test_replay_finishes_after_the_agency_ends_inventory(self):
+        # Core housekeeping (TEN-7): the fence must come down whatever modules the agency has.
+        removed = self.removed_file()
+        current = self.attach()
+        replayed = [(removed, self.restore_record(removed)[0])]
+        replayed.append((current, self.restore_record(current)[0]))
+        with test_agency_modules(frozenset()):
+            self.assertEqual(self.apply_restore(), 2)
+        self.assertEqual([event.event_type for event in self.events(current)], ["REMOVE", "PURGE"])
+        for file_id, operation_id in replayed:
+            purge = self.events(file_id)[-1]
+            self.assertEqual((purge.event_type, purge.service_identity), ("PURGE", RESTORE_SERVICE))
+            outbox = PhotoPurgeOutbox.objects.get(incident_file_id=file_id)
+            self.assertEqual(str(outbox.source_operation_id), operation_id)
+        self.assertEqual(pending_records(self.spool_root, "restore-purges", self.org_id), [])
+
     def test_a_backup_from_before_the_upload_only_loses_the_local_copy(self):
         stored_file_id = str(uuid4())
         write_file(self.store_root, self.org.pk, stored_file_id, PDF, kind="PDF")
@@ -490,6 +519,15 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
         report, fetched = self.restore()
         self.assertEqual((report.restored, report.already), (0, 1))
         fetched.assert_not_called()
+
+    def test_server_copies_come_back_after_the_agency_ends_inventory(self):
+        # Core housekeeping (TEN-7): the restore command runs whatever modules the agency has.
+        self.archived_file()
+        self.lose_server_copies()
+        with test_agency_modules(frozenset()):
+            report, _fetched = self.restore()
+        self.assertEqual((report.restored, report.errors), (1, 0))
+        self.assertEqual(len(self.stored_names()), 1)
 
     def test_repeated_bounded_runs_reach_every_file(self):
         for _ in range(3):
