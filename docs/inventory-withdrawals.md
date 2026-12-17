@@ -32,6 +32,7 @@ The service is `cya.inventory.withdrawals`; the pages are in `cya.inventory.with
 - **Example (AC-47(3)).** A group holds 10. Two drafts each pick 8. The first posted removes 8. The second keeps 8 on its document, removes 2 and opens an `OVERDRAW` discrepancy of 6.
 - **Replay (REC-4).** Sending a command again with the same operation id returns the original result and changes nothing.
 - **Posted is final.** A posted or discarded withdrawal, its lines and picks are never changed or deleted.
+- **Returns (MOV-9).** Stock that comes back is recorded as a [return](inventory-returns.md), which may name the posted withdrawal and is capped by what each pick removed and by each line's overdraw. A return never changes the withdrawal; the withdrawal page lists its returns and links to a new one.
 
 ## Custom destinations (MOV-4)
 

@@ -970,6 +970,12 @@ def withdrawal_detail(request, withdrawal_id):
             context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
             context["may_manage_destinations"] = _may_manage_destinations(user)
         context["history"] = _history(access, row)
+        if row.status == "POSTED":
+            # MOV-9: returns of this withdrawal, which never change it (issue #593).
+            from cya.inventory import return_views, returns
+
+            context["may_return"] = returns.may_return(access)
+            context["linked_returns"] = return_views.linked_returns(user, access, row)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("withdrawal page unavailable")
         return _unavailable(request, "inventory/withdrawal.html")

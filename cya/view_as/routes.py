@@ -21,6 +21,9 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-withdrawals",
         "inventory-withdrawal-new",
         "inventory-withdrawal",
+        "inventory-returns",
+        "inventory-return-new",
+        "inventory-return",
         "inventory-destinations",
         "inventory-counts",
         "inventory-count-new",
@@ -273,10 +276,15 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         # what the target user may see, and the new-withdrawal form only to a target who may
         # withdraw; the agency's destinations (MOV-4) only to a target with inventory settings at
         # the root. Saving, posting, discarding and destination changes are POSTs, refused under
-        # view-as by the middleware.
+        # view-as by the middleware. Returns (SPEC 10.8 MOV-9, issue #593) likewise: the list and
+        # a return show only what the target user may see, the new-return form only to a target
+        # who may return stock somewhere; posting is a POST, refused under view-as.
         "inventory-withdrawals",
         "inventory-withdrawal-new",
         "inventory-withdrawal",
+        "inventory-returns",
+        "inventory-return-new",
+        "inventory-return",
         "inventory-destinations",
         # Counts (SPEC 10.10 CNT-1 to CNT-3, issue #598): the list and a count show only what
         # the target user may view stock at, and the count forms only to a target who may manage
@@ -426,6 +434,9 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-withdrawals",
         "inventory-withdrawal-new",
         "inventory-withdrawal",
+        "inventory-returns",
+        "inventory-return-new",
+        "inventory-return",
         "inventory-destinations",
         "inventory-counts",
         "inventory-count-new",
