@@ -42,7 +42,7 @@ The editor and `dispositions._select` use `allocation.suggest` / `allocation.val
 ## Permissions (IAZ-1, IAZ-2, IAZ-5)
 
 - **Drafting, editing, discarding and posting** need *adjust* at every line's location and *view stock* there to see the groups. An empty draft needs *adjust* at one active location or more.
-- **Seeing a disposition:** a draft is seen by those who may edit it; a posted or discarded disposition by those with *view stock* at one of its lines' locations, and only those lines. Others get 404, not a redacted document.
+- **Seeing a disposition:** a draft is seen by those who may edit it; a posted or discarded disposition by those with *view stock* at one of its lines' locations, and only those lines. Others get 404, not a redacted document. History is filtered the same way for every event, including earlier draft versions, so moving a line never exposes the old location, item or stock group to a viewer who cannot see it.
 - **Reason settings** need *inventory settings* at the agency root. Reason changes are command-audited.
 - Cross-tenant ids are not found, and every query is scoped to the user's agency.
 

@@ -591,20 +591,39 @@ class DispositionPageTests(DispositionCase):
         self.assertContains(response, "History")
 
     def test_history_hides_lines_at_locations_the_viewer_cannot_see(self):
+        shelf_item = self.item_id
         self.stock(2)
         shelf_group = self.group()
-        self.post("RECEIPT", [self.line(self.cabinet, 2)])
-        cabinet_group = self.group(location_id=self.cabinet)
+        cabinet_item = self.create_item(internal_id="CABINET-DISP")
+        self.post("RECEIPT", [self.line(self.cabinet, 2, item_id=cabinet_item)])
+        cabinet_group = self.group(item_id=cabinet_item, location_id=self.cabinet)
         draft = self.ddraft([self.dline(1, [self.pick(shelf_group, 1)])])
         self.update(
             draft,
-            [self.dline(1, [self.pick(cabinet_group, 1)], location_id=self.cabinet)],
+            [
+                self.dline(
+                    1,
+                    [self.pick(cabinet_group, 1)],
+                    item_id=cabinet_item,
+                    location_id=self.cabinet,
+                )
+            ],
         )
-        self.submit(draft)
         self.allow("view_stock", self.cabinet)
+        self.allow("adjust", self.cabinet)
         response = self.call(disposition_detail, user=self.supervisor, disposition_id=draft)
         self.assertEqual(response.status_code, 200)
         history = response.context_data["history"]
         self.assertEqual(history[0]["lines"], [])
-        self.assertEqual(len(history[-1]["lines"]), 1)
-        self.assertEqual(history[-1]["lines"][0]["location_id"], str(self.cabinet))
+        self.assertTrue(
+            all(
+                line["location_id"] != str(self.shelf)
+                for event in history
+                for line in event["lines"]
+            )
+        )
+        body = response.content.decode()
+        self.assertNotIn(str(self.shelf), body)
+        self.assertNotIn(str(shelf_item), body)
+        self.assertNotIn(str(shelf_group.pk), body)
+        self.assertIn(str(cabinet_item), body)

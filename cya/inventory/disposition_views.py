@@ -436,7 +436,7 @@ def _history(access, row):
         lines = [
             line
             for line in event.snapshot["lines"]
-            if row.status == "DRAFT" or access.may("view_stock", line["location_id"])
+            if access.may("view_stock", line["location_id"])
         ]
         shown.append(
             {
