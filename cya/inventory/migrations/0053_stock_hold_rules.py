@@ -197,8 +197,11 @@ _CHECKS = [
 _TRIGGERS = [
     statement.split("`")[1] for statement in _HOLD_SQL if statement.startswith("CREATE TRIGGER")
 ]
+# InnoDB names the index it creates for a foreign key after the key, and DROP FOREIGN KEY leaves
+# that index behind; where a key reused an existing index there is none, hence IF EXISTS.
 REVERSE_SQL = [
     *(f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`" for table, name in _TENANT_FKS),
+    *(f"ALTER TABLE `{table}` DROP INDEX IF EXISTS `{name}`" for table, name in _TENANT_FKS),
     *AUDIT_REVERSE_SQL,
     *(f"DROP TRIGGER `{name}`" for name in reversed(_TRIGGERS)),
     *(f"ALTER TABLE `{table}` DROP CONSTRAINT `{name}`" for table, name in reversed(_CHECKS)),
