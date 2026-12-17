@@ -126,6 +126,7 @@ REFUSALS = {
     "CATALOG_ITEM_NOT_FOUND": "That catalog item was not found.",
     "CATALOG_VARIANT_NOT_FOUND": "That variant was not found.",
     "ITEM_NOT_RETURNABLE": "Only a returnable inventory item can be assigned as a quantity.",
+    "CATALOG_ITEM_INACTIVE": "That item or variant is inactive, so it cannot be assigned.",
     "ITEM_INACTIVE": "That catalog item is inactive.",
     "VARIANT_INACTIVE": "That variant is inactive.",
     "VARIANT_REQUIRED": "That item has variants. Choose one.",

@@ -340,8 +340,9 @@ def _targets(org_id, lines, transaction_type):
             raise CommandRefused("ITEM_IS_ASSET")
         if transaction_type == "WITHDRAWAL" and item.tracking_mode != "CONSUMABLE":
             raise CommandRefused("PROPERTY_ASSIGNMENT_REQUIRED")
-        # Property assigned before an item was deactivated still comes back (PROP-4, PROP-6).
-        if transaction_type in ENTERING and not (
+        # CAT-1: an inactive item or variant is not received or issued, so no quantity of it is
+        # assigned; property assigned before it was deactivated still comes back (PROP-4, PROP-6).
+        if (transaction_type in ENTERING or transaction_type == "PROPERTY_ASSIGN") and not (
             item.active and (variant is None or variant.active)
         ):
             raise CommandRefused("CATALOG_ITEM_INACTIVE")

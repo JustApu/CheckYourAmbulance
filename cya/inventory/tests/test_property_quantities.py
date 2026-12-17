@@ -17,11 +17,13 @@ from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
 from cya.inventory import assignment as assignments
-from cya.inventory import costs, ledger, recipients
+from cya.inventory import catalog, costs, ledger, recipients
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import assignment_detail, my_property, recipient_property
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
     CostLayer,
     LedgerLine,
     LedgerTransaction,
@@ -147,6 +149,42 @@ class QuantityCommandTests(QuantityCase):
             self.act_refused(assignments.return_assignment, assignment_id), "ASSIGNMENT_RETURNED"
         )
         self.assertFalse(assignments.still_open(PropertyAssignment.objects.all()).exists())
+
+    def test_an_inactive_item_is_not_assigned_but_what_was_assigned_still_comes_back(self):
+        """CAT-1: an inactive item cannot be issued, so no quantity of it is assigned (issue #613
+        review); a quantity assigned before it was deactivated still comes back (PROP-4)."""
+        assignment_id = self.assign_quantity(3)["assignment_id"]
+        revision = CatalogItem.objects.get(pk=self.item_id).revision
+        self.invoke(catalog.set_item_active, item_id=self.item_id, revision=revision, active=False)
+        self.assertEqual(self.assign_refused(2), "CATALOG_ITEM_INACTIVE")
+        self.assertEqual(self.transactions("PROPERTY_ASSIGN").count(), 1)
+        self.give_back(assignment_id)
+        self.assertEqual(self.balance(self.shelf), 22)
+        self.assertEqual(self.latest(assignment_id), ("RETURNED", "INDEFINITE", 0, 0))
+
+    def test_an_inactive_variant_is_not_assigned(self):
+        radios = self.create_item(**{**RADIO, "internal_id": "RAD-V", "name": "Synthetic radio V"})
+        small = self.invoke(
+            catalog.create_variant,
+            item_id=radios,
+            values={"internal_id": "RAD-V-S", "attributes": {"Size": "S"}},
+        ).body["variant_id"]
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 4, item_id=radios, variant_id=small, unit_cost="2")],
+        )
+        revision = CatalogVariant.objects.get(pk=small).revision
+        self.invoke(
+            catalog.set_variant_active,
+            item_id=radios,
+            variant_id=small,
+            revision=revision,
+            active=False,
+        )
+        self.assertEqual(
+            self.assign_refused(1, item_id=radios, variant_id=small), "CATALOG_ITEM_INACTIVE"
+        )
+        self.assertFalse(self.transactions("PROPERTY_ASSIGN").exists())
 
     def test_a_permanent_issue_leaves_outstanding_value_without_moving_stock(self):
         assignment_id = self.assign_quantity(15)["assignment_id"]
