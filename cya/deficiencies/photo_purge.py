@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from cya.core.audit_transactions import AuditPersistenceFailure
@@ -366,69 +367,82 @@ def _pending_acks(organization_id, limit):
 
 
 def export_routing_photo_purges_for_restore(agency_id, *, limit=10000):
-    """Export routing markers to durable spool; this command never connects to an agency DB."""
+    """Export every routing marker to durable spool, ``limit`` markers per page.
+
+    This command never connects to an agency DB. It pages until a short page, so the export is
+    never cut off at ``limit``; it returns the total exported."""
     if not 1 <= limit <= 10000:
         raise ValueError("restore purge export limit must be from 1 through 10000")
     if pending_records(settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "purges", str(agency_id), limit=1):
         raise ValueError("agency purge spool must be empty before restore export")
-    markers = (
+    base = (
         RoutingPhotoPurge.objects.using(ROUTING_ALIAS)
         .filter(agency_id=agency_id)
         .select_related("audit_event")
-        .order_by("recorded_at", "pk")[:limit]
+        .order_by("recorded_at", "pk")
     )
     count = 0
-    for marker in markers:
-        event = marker.audit_event
-        snapshot = event.new_snapshot
-        if not isinstance(snapshot, dict):
-            raise ValueError("routing purge audit snapshot is malformed")
-        if marker.owner_kind not in PURGE_ACTIONS:
-            raise ValueError("routing purge marker has an invalid owner")
-        original = _marker_snapshot(
-            marker.owner_kind,
-            marker.file_kind,
-            str(marker.photo_id),
-            {
-                "operation_id": str(marker.operation_id),
-                "reason": marker.reason,
-                "actor_user_id": str(event.actor_id),
-            },
-        )
-        requested_at = snapshot.get("requested_at")
-        roles = snapshot.get("actor_roles_at_time")
-        if (
-            event.action != PURGE_ACTIONS[marker.owner_kind]
-            or event.agency_id != str(agency_id)
-            or event.actor_kind != "AGENCY_USER"
-            or event.target_type != "stored_file"
-            or event.target_id != str(marker.file_identifier)
-            or any(snapshot.get(key) != value for key, value in original.items())
-            or not isinstance(requested_at, str)
-            or not isinstance(roles, list)
-            or any(not isinstance(role, str) for role in roles)
-        ):
-            raise ValueError("routing purge marker is inconsistent with its audit event")
-        write_record(
-            settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
-            "restore-purges",
-            agency_id,
-            str(marker.operation_id),
-            {
-                "organization_id": str(agency_id),
-                "source_operation_id": str(marker.operation_id),
-                "stored_file_id": str(marker.file_identifier),
-                "photo_id": str(marker.photo_id),
-                "owner_kind": marker.owner_kind,
-                "file_kind": marker.file_kind,
-                "reason": marker.reason,
-                "request_actor_id": str(event.actor_id),
-                "actor_roles_at_time": roles,
-                "recorded_at": requested_at,
-            },
-        )
-        count += 1
-    return count
+    after = None
+    while True:
+        page = base
+        if after is not None:
+            page = page.filter(
+                Q(recorded_at__gt=after[0]) | Q(recorded_at=after[0], pk__gt=after[1])
+            )
+        markers = list(page[:limit])
+        for marker in markers:
+            event = marker.audit_event
+            snapshot = event.new_snapshot
+            if not isinstance(snapshot, dict):
+                raise ValueError("routing purge audit snapshot is malformed")
+            if marker.owner_kind not in PURGE_ACTIONS:
+                raise ValueError("routing purge marker has an invalid owner")
+            original = _marker_snapshot(
+                marker.owner_kind,
+                marker.file_kind,
+                str(marker.photo_id),
+                {
+                    "operation_id": str(marker.operation_id),
+                    "reason": marker.reason,
+                    "actor_user_id": str(event.actor_id),
+                },
+            )
+            requested_at = snapshot.get("requested_at")
+            roles = snapshot.get("actor_roles_at_time")
+            if (
+                event.action != PURGE_ACTIONS[marker.owner_kind]
+                or event.agency_id != str(agency_id)
+                or event.actor_kind != "AGENCY_USER"
+                or event.target_type != "stored_file"
+                or event.target_id != str(marker.file_identifier)
+                or any(snapshot.get(key) != value for key, value in original.items())
+                or not isinstance(requested_at, str)
+                or not isinstance(roles, list)
+                or any(not isinstance(role, str) for role in roles)
+            ):
+                raise ValueError("routing purge marker is inconsistent with its audit event")
+            write_record(
+                settings.CYA_PHOTO_PURGE_SPOOL_ROOT,
+                "restore-purges",
+                agency_id,
+                str(marker.operation_id),
+                {
+                    "organization_id": str(agency_id),
+                    "source_operation_id": str(marker.operation_id),
+                    "stored_file_id": str(marker.file_identifier),
+                    "photo_id": str(marker.photo_id),
+                    "owner_kind": marker.owner_kind,
+                    "file_kind": marker.file_kind,
+                    "reason": marker.reason,
+                    "request_actor_id": str(event.actor_id),
+                    "actor_roles_at_time": roles,
+                    "recorded_at": requested_at,
+                },
+            )
+            count += 1
+        if len(markers) < limit:
+            return count
+        after = (markers[-1].recorded_at, markers[-1].pk)
 
 
 def _clear_superseded_photo_purge_records(agency_id, operation_id):
@@ -443,9 +457,28 @@ def _clear_superseded_photo_purge_records(agency_id, operation_id):
 
 
 def apply_photo_purges_before_restore_release(organization_id, *, limit=10000):
-    """Apply routing-exported purge markers in the fenced agency DB before users return."""
+    """Apply every routing-exported purge marker in the fenced agency DB before users return.
+
+    Each page of ``limit`` records checks the operator fence again, and every record is consumed
+    or the call raises, so the loop ends; a record still in the spool afterwards is an error, and
+    the agency stays fenced."""
     if not 1 <= limit <= 10000:
         raise ValueError("restore purge apply limit must be from 1 through 10000")
+    applied = 0
+    while True:
+        page = _apply_restore_purge_page(organization_id, limit)
+        applied += page
+        if page < limit:
+            break
+    if pending_records(
+        settings.CYA_PHOTO_PURGE_SPOOL_ROOT, "restore-purges", str(organization_id), limit=1
+    ):
+        raise ValueError("restore purge spool still holds records; keep the agency fenced")
+    return applied
+
+
+def _apply_restore_purge_page(organization_id, limit):
+    """Apply one page of routing-exported purge markers under the operator fence."""
     from uuid import UUID, uuid4
 
     from cya.accounts.models import Organization

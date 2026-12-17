@@ -278,6 +278,40 @@ class IncidentFilePurgePipelineTests(IncidentFilePurgeCase):
         self.assertEqual(PhotoPurgeOutbox.objects.count(), 1)
         self.assertEqual(pending_records(self.spool_root, "restore-purges", self.org_id), [])
 
+    def purged_through_routing(self, count):
+        self.agency()
+        for _ in range(count):
+            self.purge(self.removed_file())
+        export_agency_purges(self.org_id)
+        record_spooled_purges()
+        acknowledge_agency_purges(self.org_id)
+        cleanup_purged_server_copies(self.org_id)
+
+    def test_restore_export_and_apply_page_through_every_marker(self):
+        self.purged_through_routing(3)
+        self.assertEqual(RoutingPhotoPurge.objects.using(ROUTING_ALIAS).count(), 3)
+        self.assertEqual(export_routing_photo_purges_for_restore(self.org_id, limit=2), 3)
+        self.assertEqual(
+            len(pending_records(self.spool_root, "restore-purges", self.org_id, limit=10)), 3
+        )
+        with mock.patch("cya.routing.schema.fence_holder", return_value=(True, FENCE_MANUAL)):
+            self.assertEqual(apply_photo_purges_before_restore_release(self.org_id, limit=2), 3)
+        self.assertEqual(pending_records(self.spool_root, "restore-purges", self.org_id), [])
+
+    def test_each_apply_page_checks_the_fence_again(self):
+        self.purged_through_routing(3)
+        export_routing_photo_purges_for_restore(self.org_id, limit=2)
+        fence = [(True, FENCE_MANUAL), (False, None)]
+        with (
+            mock.patch("cya.routing.schema.fence_holder", side_effect=fence),
+            self.assertRaises(ValueError),
+        ):
+            apply_photo_purges_before_restore_release(self.org_id, limit=2)
+        # The first page was applied; the rest waits in the spool for a fenced rerun.
+        self.assertEqual(
+            len(pending_records(self.spool_root, "restore-purges", self.org_id, limit=10)), 1
+        )
+
     def test_a_photo_on_an_incident_is_exported_as_a_jpeg(self):
         self.purge(self.removed_file(kind="JPEG"))
         operation_id = str(PhotoPurgeOutbox.objects.get().operation_id)

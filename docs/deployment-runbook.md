@@ -1323,8 +1323,11 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
 
   The agency command refuses to run without the manual fence. It records any missing purge
   receipt, confirms delivery, removes the local server copy, and consumes each spool record only
-  after cleanup succeeds. If either command fails or reports fewer records than expected, keep the
-  fence in place and investigate; do not expose the restored agency. Release the fence only after
+  after cleanup succeeds. `--limit` is a page size: each command pages until every marker is
+  exported or applied, and the agency command checks the fence again for each page and fails if
+  any spool record remains. If either command fails, or the export count differs from the
+  agency's routing purge markers or from the apply count, keep the fence in place, investigate,
+  and run the agency command again; do not expose the restored agency. Release the fence only after
   checking the export/apply counts and logs. These are one-time restore steps, not timers.
   The same commands carry purges of property incident files (issue #617): the agency command
   replays them as the service `worker.photo_purge_restore`, first marking a file the backup
