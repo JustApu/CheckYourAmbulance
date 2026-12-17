@@ -54,6 +54,8 @@
   <select id="finding-location" name="found_location_id"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
   <p><label for="finding-recipient">Found with (optional)</label>
   <select id="finding-recipient" name="found_recipient_id"><option value="">—</option>{% for value, label in recipients %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="finding-vehicle">Found on vehicle (optional)</label>
+  <select id="finding-vehicle" name="found_vehicle_id"><option value="">—</option>{% for value, label in vehicles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
   {% if conditions %}<p><label for="finding-condition">Condition (optional, assets only)</label>
   <select id="finding-condition" name="condition_id"><option value="">—</option>{% for condition in conditions %}<option value="{{ condition.pk }}">{{ condition.name }}</option>{% endfor %}</select></p>{% endif %}
   <p><input id="finding-damaged" name="damaged" type="checkbox"> <label for="finding-damaged">Damaged</label></p>
@@ -87,7 +89,7 @@
 {% for finding in findings %}
 <li value="{{ finding.finding_number }}">
   <p><strong>{{ finding.kind_label }}</strong>: {% if finding.asset_id %}<a href="{% url 'inventory-property-asset' finding.asset_id %}">{{ finding.asset.asset_tag }}</a>{% else %}<a href="{% url 'inventory-assignment' finding.assignment_id %}">quantity issued</a>, {{ finding.counted_quantity|default_if_none:"none" }} found{% endif %}
-  {% if finding.found_location %}, at {{ finding.found_location.name }}{% endif %}{% if finding.found_recipient %}, with {{ finding.found_recipient.name }}{% endif %}{% if finding.condition %}, condition {{ finding.condition.name }}{% endif %}{% if finding.damaged %}, damaged{% endif %}.
+  {% if finding.found_location %}, at {{ finding.found_location.name }}{% endif %}{% if finding.found_recipient %}, with {{ finding.found_recipient.name }}{% endif %}{% if finding.found_vehicle %}, on {{ finding.found_vehicle.display_name }}{% endif %}{% if finding.condition %}, condition {{ finding.condition.name }}{% endif %}{% if finding.damaged %}, damaged{% endif %}.
   {{ finding.actor_user.display_name }}, <time datetime="{{ finding.recorded_at|utc_iso }}">{{ finding.recorded_at|station_time }}</time>.{% if not finding.is_current %} Replaced.{% endif %}</p>
   {% if finding.note %}<p>{{ finding.note|linebreaksbr }}</p>{% endif %}
   {% for discrepancy_id in finding.discrepancy_ids %}<p><a href="{% url 'inventory-discrepancy' discrepancy_id %}">Discrepancy</a></p>{% endfor %}

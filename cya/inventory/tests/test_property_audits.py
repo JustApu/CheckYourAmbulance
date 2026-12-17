@@ -606,6 +606,30 @@ class AuditPageTests(AuditCase):
             audit_id,
         )
 
+    def test_a_finding_on_another_vehicle_is_recorded_from_the_page(self):
+        from cya.checklists.models import Vehicle
+
+        vehicle = Vehicle.objects.create(organization=self.org, display_name="Synthetic M9")
+        audit_id = self.open({"home_location_id": self.station})
+        path = f"/inventory/property-audits/{audit_id}/"
+        self.assertContains(
+            self.call(audit_detail, self.admin, path, audit_id=audit_id), 'name="found_vehicle_id"'
+        )
+        posted = self.call(
+            audit_detail,
+            self.admin,
+            path,
+            "post",
+            {"action": "record", "asset_code": "A-100", "found_vehicle_id": str(vehicle.pk)},
+            audit_id=audit_id,
+        )
+        self.assertEqual(posted.status_code, 302)
+        finding = self.current(audit_id)[self.asset_id]
+        self.assertEqual((finding.kind, finding.found_vehicle_id), ("WRONG_ASSIGNMENT", vehicle.pk))
+        self.assertContains(
+            self.call(audit_detail, self.admin, path, audit_id=audit_id), "on Synthetic M9"
+        )
+
     def test_an_audit_and_its_entries_are_seen_only_with_property(self):
         audit_id = self.open()
         path = f"/inventory/property-audits/{audit_id}/"

@@ -399,6 +399,7 @@ def _command(request, user, row, action):
         for field in (
             "found_location_id",
             "found_recipient_id",
+            "found_vehicle_id",
             "condition_id",
             "replaces_finding_id",
         ):

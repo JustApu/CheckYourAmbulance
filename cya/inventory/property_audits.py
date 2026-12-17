@@ -1358,6 +1358,7 @@ def visible_findings(access, row):
             "home_location",
             "found_location",
             "found_recipient",
+            "found_vehicle",
             "condition",
         )
         .order_by("finding_number")
