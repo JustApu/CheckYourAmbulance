@@ -4,6 +4,9 @@ The panel's content is covered by cya.inventory.tests.test_restocking; this cove
 problem page shows it.
 """
 
+from unittest import mock
+
+from django.db import DatabaseError
 from django.test import RequestFactory
 
 from cya.inspections.workflow_views import deficiency as deficiency_page
@@ -33,6 +36,21 @@ class ProblemPageRestockingTests(RestockingCase):
         self.assertNotContains(hidden, 'id="restocking-title"')
         self.assertNotContains(hidden, "Start a linked withdrawal")
         self.assertNotContains(hidden, "/inventory/withdrawals/new/")
+
+    def test_a_failing_module_check_leaves_the_page_usable(self):
+        # Codex review on #689: the module check is inside the panel's failure handling, so a
+        # database failure there shows "Stock unavailable" and the problem page still renders.
+        self.map()
+        self.receive(self.shelf, 5)
+        deficiency = self.problem()
+        with mock.patch(
+            "cya.inventory.withdrawals.agency_modules", side_effect=DatabaseError("Synthetic")
+        ):
+            response = self.page(deficiency)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Stock unavailable")
+        self.assertNotContains(response, 'id="restocking-title"')
+        self.assertNotContains(response, "Start a linked withdrawal")
 
     def test_a_problem_about_an_unmapped_item_shows_no_panel(self):
         self.map()
