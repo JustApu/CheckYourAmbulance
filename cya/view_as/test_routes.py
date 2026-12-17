@@ -23,7 +23,7 @@ from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
-from cya.accounts.models import Organization
+from cya.accounts.models import Organization, User
 from cya.attention import shared_picture as readiness_shared_picture
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.roles import grant_initial_crew
@@ -697,9 +697,11 @@ class ReadableRouteViewAsTests(ScopeCase):
             **context(crew_id),
         ).body["batch_id"]
 
+        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
         from cya.inventory.models import (
             CatalogItem,
             InventoryDiscrepancy,
+            InventoryDispositionReason,
             ReceiptType,
             Recipient,
             StorageLocation,
@@ -742,8 +744,10 @@ class ReadableRouteViewAsTests(ScopeCase):
         # A draft receipt (#587) for the receipt page: an empty draft is seen by those with manage
         # stock at an active location, which a grant at the root covers.
         dock = StorageLocation.objects.create(organization=self.org, name="Synthetic view-as dock")
-        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page.
+        # The agency's seeded receipt types (#668) for the receipt and the receipt-type page,
+        # and its disposition reasons (#594) for the disposition pages.
         ensure_default_receipt_types(self.org.pk)
+        ensure_default_disposition_reasons(self.org.pk)
         # The database admits a header only from its create command (#684), so the drafts are
         # recorded the way their create commands write them.
         receipt = record_draft_receipt(
@@ -757,6 +761,18 @@ class ReadableRouteViewAsTests(ScopeCase):
         # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
         # withdraw at an active location, which a grant at the root covers.
         withdrawal = record_draft_withdrawal(organization=self.org, user=crew)
+
+        # A draft disposition (#594) for the disposition page: an empty draft is seen by those
+        # with adjust at an active location, which a grant at the root covers.
+        from cya.testing.dispositions import record_disposition
+
+        disposition = record_disposition(
+            organization=self.org,
+            user=User.objects.get(pk=crew_id),
+            reason=InventoryDispositionReason.objects.get(
+                organization=self.org, seed_key="EXPIRED"
+            ),
+        )
 
         # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
         # and view stock at both ends, which a grant at the root covers. The database admits a
@@ -840,6 +856,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "discrepancy_id": str(discrepancy.pk),
             "receipt_id": str(receipt.pk),
             "withdrawal_id": str(withdrawal.pk),
+            "disposition_id": str(disposition.pk),
             "transfer_id": str(transfer.pk),
             "count_id": str(count.pk),
             "return_id": str(returned.pk),

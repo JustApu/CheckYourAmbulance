@@ -25,6 +25,7 @@ from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
+from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
@@ -134,6 +135,26 @@ urlpatterns = [
         "inventory/destinations/",
         inventory_withdrawal_views.destination_list,
         name="inventory-destinations",
+    ),
+    path(
+        "inventory/dispositions/",
+        inventory_disposition_views.disposition_list,
+        name="inventory-dispositions",
+    ),
+    path(
+        "inventory/dispositions/new/",
+        inventory_disposition_views.disposition_new,
+        name="inventory-disposition-new",
+    ),
+    path(
+        "inventory/dispositions/<str:disposition_id>/",
+        inventory_disposition_views.disposition_detail,
+        name="inventory-disposition",
+    ),
+    path(
+        "inventory/disposition-reasons/",
+        inventory_disposition_views.disposition_reason_list,
+        name="inventory-disposition-reasons",
     ),
     path(
         "inventory/transfers/",
