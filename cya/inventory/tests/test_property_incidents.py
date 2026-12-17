@@ -2,6 +2,7 @@
 issue #617 part A)."""
 
 import importlib
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
 
@@ -9,24 +10,36 @@ from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
 
+from cya.accounts.models import Organization, User
+from cya.authorization.roles import grant_initial_crew
+from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import assignment as assignments
 from cya.inventory import conditions, incidents, recipients
 from cya.inventory import property as assets
 from cya.inventory.condition_views import condition_list
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.incident_views import incident_detail, incident_list, incident_new
 from cya.inventory.models import (
+    CatalogItem,
+    LedgerTransaction,
     PropertyAssetEvent,
     PropertyAssignment,
+    PropertyAssignmentEvent,
     PropertyCondition,
     PropertyConditionEvent,
     PropertyIncident,
     PropertyIncidentEvent,
+    StorageLocation,
 )
 from cya.inventory.property_views import property_detail
+from cya.inventory.tests.route_fixtures import report_incident
 from cya.inventory.tests.test_property import ASSET, PropertyCase
+from cya.inventory.tests.test_property_quantities import QuantityCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.assignments import record_assignment
+from cya.testing.property import record_asset
 
 RULES = "cya.inventory.migrations.0055_property_condition_incident_rules"
 
@@ -299,6 +312,101 @@ class IncidentCommandTests(IncidentCase):
             "INVALID_SUBJECT",
         )
 
+    def test_the_recipient_reports_on_their_own_permanent_issue_without_a_grant(self):
+        mine = self.mine(self.crew)
+        assignment_id = self.assign_to(mine, kind="PERMANENT")
+        incident_id = self.report(self.crew, assignment_id=assignment_id)
+        row = PropertyIncident.objects.get(pk=incident_id)
+        self.assertEqual(
+            (str(row.asset_id), str(row.assignment_id)), (self.asset_id, assignment_id)
+        )
+        self.assertEqual(incidents.outcomes_for(row), ("RECORDED",))
+        with self.assertRaises(CommandDenied):
+            self.resolve(incident_id, "RECORDED", self.crew, reason="Synthetic")
+        self.resolve(incident_id, "RECORDED", reason="Synthetic noted")
+        # Recorded only: the issue stays as it was (OQ-110).
+        self.assertEqual(self.row(self.asset_id).status, "PERMANENTLY_ISSUED")
+        assignment = PropertyAssignment.objects.get(pk=assignment_id)
+        self.assertFalse(assignments.is_closed(assignments.latest_event(assignment)))
+
+    def test_staff_report_and_resolve_only_where_property_is_granted(self):
+        # The asset's home is self.station; a grant at another location does not reach it.
+        self.allow("property", self.other_station)
+        with self.assertRaises(CommandDenied):
+            self.report(self.supervisor)
+        incident_id = self.report()
+        with self.assertRaises(CommandDenied):
+            self.resolve(incident_id, "AVAILABLE", self.supervisor)
+        # A grant at the home location reaches it.
+        self.allow("property", self.station)
+        own = self.report(self.supervisor, description="Synthetic scuff")
+        self.resolve(own, "AVAILABLE", self.supervisor)
+        # An explicit deny at the home location outweighs an allow at the root.
+        self.allow("property")
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="property",
+                location_id=self.station,
+                effect="DENY",
+                **self.context(self.admin),
+            )
+        with self.assertRaises(CommandDenied):
+            self.report(self.supervisor)
+        with self.assertRaises(CommandDenied):
+            self.resolve(incident_id, "AVAILABLE", self.supervisor)
+        self.assertEqual(PropertyIncident.objects.get(pk=incident_id).status, "OPEN")
+        self.assertEqual(PropertyIncident.objects.count(), 2)
+
+    def test_two_resolutions_at_one_revision_have_one_winner(self):
+        self.allow("property", self.station)
+        incident_id = self.report()
+
+        def resolve(choice):
+            outcome, actor = choice
+            try:
+                return self.invoke(
+                    incidents.resolve_incident,
+                    actor,
+                    incident_id=incident_id,
+                    revision=1,
+                    outcome=outcome,
+                )
+            except CommandRefused as error:
+                return error
+            finally:
+                connection.close()
+
+        choices = (("AVAILABLE", self.admin), ("UNAVAILABLE", self.supervisor))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(resolve, choices))
+        refused = [result for result in results if isinstance(result, CommandRefused)]
+        self.assertEqual(len(refused), 1)
+        self.assertIn(refused[0].reason_code, {"INCIDENT_RESOLVED", "STALE_REVISION"})
+        winner = next(
+            choice[0]
+            for choice, result in zip(choices, results, strict=True)
+            if not isinstance(result, CommandRefused)
+        )
+        row = PropertyIncident.objects.get(pk=incident_id)
+        self.assertEqual((row.status, row.outcome, row.revision), ("RESOLVED", winner, 2))
+        self.assertEqual(
+            list(
+                PropertyIncidentEvent.objects.filter(incident=row)
+                .order_by("sequence")
+                .values_list("event_type", flat=True)
+            ),
+            ["REPORTED", "RESOLVED"],
+        )
+        expected = "IN_SERVICE" if winner == "AVAILABLE" else "OUT_OF_SERVICE"
+        self.assertEqual(self.row(self.asset_id).status, expected)
+        self.assertEqual(
+            PropertyAssetEvent.objects.filter(
+                asset_id=self.asset_id, event_type="STATUS_CHANGED"
+            ).count(),
+            0 if expected == "IN_SERVICE" else 1,
+        )
+
     def test_the_database_keeps_reports_and_history_fixed(self):
         incident_id = self.report()
         for sql in (
@@ -336,6 +444,93 @@ class IncidentCommandTests(IncidentCase):
         self.report()
         with self.assertRaisesRegex(RuntimeError, "property_incident"):
             rules.refuse_reverse_with_incident_rows(live_apps, editor)
+
+
+class IncidentTenantTests(IncidentCase):
+    """Another agency's asset, assignment, incident and condition are not found (IAZ-5)."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = Organization.objects.create(name="Synthetic other agency", station_zone="UTC")
+        stranger = User.objects.create(
+            organization=self.other,
+            idp_issuer="https://accounts.google.com",
+            idp_subject="stranger",
+            email="stranger@example.test",
+            display_name="User stranger",
+        )
+        with transaction.atomic():
+            grant_initial_crew(user=stranger, command_id=str(uuid4()))
+        conditions.ensure_default_conditions(self.other.pk)
+        home = StorageLocation.objects.create(organization=self.other, name="Synthetic far bay")
+        item = CatalogItem.objects.create(
+            organization=self.other,
+            internal_id="FAR-AED-1",
+            name="Synthetic far monitor",
+            base_unit="each",
+            kind="INVENTORY",
+            tracking_mode="INDIVIDUAL",
+            lot_policy="NOT_TRACKED",
+            expiry_policy="NOT_TRACKED",
+        )
+        asset = record_asset(
+            organization=self.other, user=stranger, asset_tag="FAR-1", item=item, home_location=home
+        )
+        self.foreign_asset = str(asset.pk)
+        self.foreign_assignment = str(
+            record_assignment(organization=self.other, user=stranger, asset=asset, location=home).pk
+        )
+        with test_agency_modules({INVENTORY}, agency_id=str(self.other.pk)):
+            self.foreign_incident = report_incident(
+                {"organization_id": str(self.other.pk), "actor_id": str(stranger.pk), **ids()},
+                self.foreign_asset,
+                "Synthetic far crack",
+            )
+        self.foreign_condition = str(
+            PropertyCondition.objects.get(organization=self.other, seed_key="DAMAGED").pk
+        )
+
+    def foreign_rows(self):
+        return (
+            list(
+                PropertyIncident.objects.filter(organization=self.other).values_list(
+                    "pk", "status", "revision"
+                )
+            ),
+            PropertyIncidentEvent.objects.filter(incident__organization=self.other).count(),
+            list(
+                PropertyCondition.objects.filter(organization=self.other).values_list(
+                    "pk", "name", "active"
+                )
+            ),
+        )
+
+    def test_another_agencys_records_are_refused_and_nothing_is_written(self):
+        before = self.foreign_rows()
+        own = PropertyIncident.objects.filter(organization=self.org).count()
+        condition = self.row(self.asset_id).condition_id
+        self.assertEqual(self.report_refused(asset_id=self.foreign_asset), "ASSET_NOT_FOUND")
+        self.assertEqual(
+            self.report_refused(assignment_id=self.foreign_assignment), "ASSIGNMENT_NOT_FOUND"
+        )
+        self.assertEqual(
+            self.report_refused(condition_id=self.foreign_condition), "INVALID_CONDITION"
+        )
+        self.assertEqual(
+            self.resolve_refused(self.foreign_incident, "RECORDED", reason="Synthetic"),
+            "INCIDENT_NOT_FOUND",
+        )
+        self.assertEqual(
+            self.refused(assets.set_condition, self.asset_id, condition_id=self.foreign_condition),
+            "INVALID_CONDITION",
+        )
+        self.assertEqual(self.foreign_rows(), before)
+        self.assertEqual(PropertyIncident.objects.filter(organization=self.org).count(), own)
+        self.assertEqual(self.row(self.asset_id).condition_id, condition)
+        request = RequestFactory().get(f"/inventory/incidents/{self.foreign_incident}/")
+        request.cya_user = self.admin
+        with test_agency_modules({INVENTORY}), self.assertRaises(Http404):
+            incident_detail(request, incident_id=self.foreign_incident)
 
 
 class IncidentPageTests(IncidentCase):
@@ -429,3 +624,80 @@ class IncidentPageTests(IncidentCase):
         )
         self.assertNotContains(asset_page, "/inventory/incidents/new/")
         self.assertContains(asset_page, f"/inventory/incidents/{incident_id}/")
+
+
+class QuantityIncidentTests(QuantityCase):
+    """A loss or damage of a returnable quantity is recorded only (OQ-110): nothing is released,
+    posted or returned by the incident."""
+
+    def report_on(self, assignment_id, actor=None, kind="LOSS"):
+        return self.invoke(
+            incidents.report_incident,
+            actor,
+            kind=kind,
+            description="Synthetic batteries missing",
+            assignment_id=assignment_id,
+        ).body["incident_id"]
+
+    def fixed(self, assignment_id):
+        return (
+            self.balance(self.shelf),
+            LedgerTransaction.objects.count(),
+            PropertyAssignmentEvent.objects.filter(assignment_id=assignment_id).count(),
+            self.latest(assignment_id),
+        )
+
+    def test_the_holder_reports_on_their_own_quantity_and_it_is_recorded_only(self):
+        mine = self.invoke(
+            recipients.create_recipient,
+            values={"name": "Synthetic crew member", "kind": "PERSON", "external": False},
+            user_id=str(self.crew.pk),
+        ).body["recipient_id"]
+        assignment_id = self.assign_quantity(5, assignee_id=mine)["assignment_id"]
+        before = self.fixed(assignment_id)
+        self.assertEqual(before[3], ("ASSIGNED", "INDEFINITE", 5, 0))
+        # A malfunction is an asset's (OQ-110); someone else's quantity is not theirs to report.
+        with self.assertRaises(CommandRefused) as raised:
+            self.report_on(assignment_id, self.crew, kind="MALFUNCTION")
+        self.assertEqual(raised.exception.reason_code, "INVALID_KIND")
+        other = self.assign_quantity(2)["assignment_id"]
+        with self.assertRaises(CommandDenied):
+            self.report_on(other, self.crew)
+        for kind in ("LOSS", "DAMAGE"):
+            with self.subTest(kind=kind):
+                incident_id = self.report_on(assignment_id, self.crew, kind=kind)
+                row = PropertyIncident.objects.get(pk=incident_id)
+                self.assertEqual((row.asset_id, str(row.assignment_id)), (None, assignment_id))
+                self.assertEqual(incidents.outcomes_for(row), ("RECORDED",))
+                for outcome in ("AVAILABLE", "UNAVAILABLE", "RETIRED", "WRITTEN_OFF"):
+                    with self.assertRaises(CommandRefused) as raised:
+                        self.invoke(
+                            incidents.resolve_incident,
+                            incident_id=incident_id,
+                            revision=1,
+                            outcome=outcome,
+                            reason="Synthetic",
+                        )
+                    self.assertEqual(raised.exception.reason_code, "OUTCOME_NOT_ALLOWED")
+                with self.assertRaises(CommandDenied):
+                    self.invoke(
+                        incidents.resolve_incident,
+                        self.crew,
+                        incident_id=incident_id,
+                        revision=1,
+                        outcome="RECORDED",
+                        reason="Synthetic",
+                    )
+                self.invoke(
+                    incidents.resolve_incident,
+                    incident_id=incident_id,
+                    revision=1,
+                    outcome="RECORDED",
+                    reason="Synthetic noted",
+                )
+                row.refresh_from_db()
+                self.assertEqual((row.status, row.outcome), ("RESOLVED", "RECORDED"))
+                # The quantity, the ledger and the assignment are as they were, still open.
+                self.assertEqual(self.fixed(assignment_id), before)
+                assignment = PropertyAssignment.objects.get(pk=assignment_id)
+                self.assertFalse(assignments.is_closed(assignments.latest_event(assignment)))
