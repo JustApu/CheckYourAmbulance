@@ -29,6 +29,7 @@ from cya.inventory.models import (
     LedgerTransaction,
     PropertyAssignment,
     PropertyAssignmentEvent,
+    StockBalance,
 )
 from cya.inventory.property_views import property_list
 from cya.inventory.tests.test_catalog import GLOVES
@@ -472,19 +473,30 @@ class QuantityDatabaseTests(QuantityCase):
                 correlation_id=new_id(),
             )
 
-    def raw_line(self, transaction_id, base_quantity, posted, *, at=None, assignment_id=None):
+    def raw_line(
+        self, transaction_id, base_quantity, posted, *, at=None, assignment_id=None, variant=None
+    ):
         line = self.direct_line(transaction_id, 1, base_quantity, posted, at=at)
-        if assignment_id is None:
+        if assignment_id is None and variant is None:
             return line
         # The line is not posted yet, so it can still be written in full; write it again naming
-        # the assignment.
+        # the assignment and, with ``variant`` (an item id and a variant id), that variant's
+        # stock group at the same location.
         LedgerLine.objects.filter(pk=line.pk).delete()
         line.pk = None
         line.property_assignment_id = assignment_id
+        if variant is not None:
+            line.item_id, line.variant_id = variant
+            line.balance = StockBalance.objects.get(
+                item_id=line.item_id, variant_id=line.variant_id, location_id=line.location_id
+            )
+            line.lot, line.expiry = line.balance.lot, line.balance.expiry
         line.save(force_insert=True)
         return line
 
-    def raw_posting(self, transaction_type, base_quantity, *, at=None, assignment_id=None):
+    def raw_posting(
+        self, transaction_type, base_quantity, *, at=None, assignment_id=None, variant=None
+    ):
         """A transaction written directly, bound to a receipt of the assignment command."""
         transaction_id = new_id()
         command = (
@@ -496,7 +508,14 @@ class QuantityDatabaseTests(QuantityCase):
         receipt = self.receipt(command, **response)
         posted = SimpleNamespace(recorded_at=receipt.recorded_at, command=receipt)
         with transaction.atomic():
-            self.raw_line(transaction_id, base_quantity, posted, at=at, assignment_id=assignment_id)
+            self.raw_line(
+                transaction_id,
+                base_quantity,
+                posted,
+                at=at,
+                assignment_id=assignment_id,
+                variant=variant,
+            )
             self.direct_transaction(transaction_id, transaction_type, 1, posted)
 
     def test_a_property_line_without_its_assignment_is_refused(self):
@@ -532,6 +551,41 @@ class QuantityDatabaseTests(QuantityCase):
         # What was assigned before still comes back through the database's rules (PROP-4).
         self.give_back(assignment_id)
         self.assertEqual(self.balance(self.shelf), 22)
+
+    def test_an_inactive_variant_is_not_assigned_even_written_directly(self):
+        """CAT-1 in the database for a variant (issue #613 review): the item stays active, its
+        variant is deactivated, and a directly written PROPERTY_ASSIGN of it is refused."""
+        radios = self.create_item(
+            **{**RADIO, "internal_id": "RAD-DB", "name": "Synthetic radio DB"}
+        )
+        small = self.invoke(
+            catalog.create_variant,
+            item_id=radios,
+            values={"internal_id": "RAD-DB-S", "attributes": {"Size": "S"}},
+        ).body["variant_id"]
+        self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 6, item_id=radios, variant_id=small, unit_cost="2")],
+        )
+        assignment_id = self.assign_quantity(2, item_id=radios, variant_id=small)["assignment_id"]
+        revision = CatalogVariant.objects.get(pk=small).revision
+        self.invoke(
+            catalog.set_variant_active,
+            item_id=radios,
+            variant_id=small,
+            revision=revision,
+            active=False,
+        )
+        self.assertTrue(CatalogItem.objects.get(pk=radios).active)
+        with self.assertRaisesRegex(DatabaseError, "active item and variant"):
+            self.raw_posting(
+                "PROPERTY_ASSIGN", -3, assignment_id=assignment_id, variant=(radios, small)
+            )
+        self.assertEqual(self.balance(self.shelf, item_id=radios, variant_id=small), 4)
+        self.assertEqual(self.transactions("PROPERTY_ASSIGN").count(), 1)
+        # What was assigned before still comes back through the database's rules (PROP-4).
+        self.give_back(assignment_id)
+        self.assertEqual(self.balance(self.shelf, item_id=radios, variant_id=small), 6)
 
     def test_an_event_must_match_its_quantities(self):
         assignment_id = self.assign_quantity(15)["assignment_id"]
