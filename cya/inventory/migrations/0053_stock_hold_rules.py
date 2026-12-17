@@ -183,11 +183,22 @@ _TENANT_FKS = [
     for statement in SQL
     if " FOREIGN KEY (organization_id," in statement
 ]
+# Every CHECK and trigger the forward SQL creates is dropped too, so 0053 alone can be unapplied
+# and applied again (issue #703: the CHECKs survived and re-applying hit MariaDB 1826).
+_CHECKS = [
+    (statement.split("`")[1], statement.split("`")[3])
+    for statement in SQL
+    if statement.startswith("ALTER TABLE")
+    and " ADD CONSTRAINT " in statement
+    and " FOREIGN KEY " not in statement
+    and statement.split("`")[1] != "audit_event"
+]
+_TRIGGERS = [statement.split("`")[1] for statement in SQL if statement.startswith("CREATE TRIGGER")]
 REVERSE_SQL = [
     *(f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`" for table, name in _TENANT_FKS),
     *AUDIT_REVERSE_SQL,
-    "DROP TRIGGER `cya_stock_hold_event_bi`",
-    "DROP TRIGGER `cya_stock_hold_bi`",
+    *(f"DROP TRIGGER `{name}`" for name in reversed(_TRIGGERS)),
+    *(f"ALTER TABLE `{table}` DROP CONSTRAINT `{name}`" for table, name in reversed(_CHECKS)),
 ]
 
 

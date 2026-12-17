@@ -570,6 +570,22 @@ class HoldCommandTests(HoldCase):
         ):
             StockHold.objects.filter(pk=placed["hold_ids"][0]).update(reason="changed")
 
+    def test_the_reverse_drops_every_check_and_trigger_it_creates(self):  # issue #703
+        rules = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
+        reverse = "\n".join(rules.REVERSE_SQL)
+        created = [s for s in rules.SQL if s.startswith("CREATE TRIGGER")]
+        checks = [s for s in rules.SQL if " CHECK " in s and "`audit_event`" not in s]
+        self.assertEqual(len(created), 6)
+        self.assertEqual(len(checks), 8)
+        for statement in created + checks:
+            name = (
+                statement.split("`")[1]
+                if statement.startswith("CREATE")
+                else statement.split("`")[3]
+            )
+            with self.subTest(name):
+                self.assertIn(f"`{name}`", reverse)
+
     def test_reverse_guard_refuses_while_hold_history_exists(self):
         rules = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
         from django.apps import apps as live_apps
