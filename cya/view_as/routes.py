@@ -25,6 +25,10 @@ URL_ROUTE_NAMES = frozenset(
         "inventory-return-new",
         "inventory-return",
         "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",
@@ -289,6 +293,10 @@ READABLE_ROUTE_CANDIDATES = frozenset(
         "inventory-return-new",
         "inventory-return",
         "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
         # Transfers (SPEC 10.8 MOV-7, issue #591): the list and a transfer show only what the
         # target user may see, and the new-transfer form only to a target with manage stock at an
         # active location. Saving, posting and discarding are POSTs, refused under view-as by the
@@ -448,6 +456,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-return-new",
         "inventory-return",
         "inventory-destinations",
+        "inventory-dispositions",
+        "inventory-disposition-new",
+        "inventory-disposition",
+        "inventory-disposition-reasons",
         "inventory-transfers",
         "inventory-transfer-new",
         "inventory-transfer",

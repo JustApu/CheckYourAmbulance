@@ -442,6 +442,7 @@ def write_organization(the_plan, name, time_zone, admin_email):
     from cya.authorization.roles import grant_initial_crew
     from cya.deficiencies.categories import ensure_default_categories
     from cya.deficiencies.severity import ensure_default_severities
+    from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
     from cya.inventory.receipt_types import ensure_default_receipt_types
 
     with use_agency(the_plan.agency_id, the_plan.database_name):
@@ -455,6 +456,8 @@ def write_organization(the_plan, name, time_zone, admin_email):
             ensure_default_categories(organization.pk, now)
             # Receiving needs a receipt type: Purchase, Donation and Other (#668).
             ensure_default_receipt_types(organization.pk)
+            # Dispositions need their reasons, including returned to supplier (#594).
+            ensure_default_disposition_reasons(organization.pk)
             administrator = User.objects.create(
                 organization=organization, email=admin_email, display_name=""
             )

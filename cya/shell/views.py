@@ -337,7 +337,12 @@ def inventory(request):
         can_withdraw = (
             can_view_stock or Access(user).anywhere("withdraw") or allowed_at_root(user, "withdraw")
         )
-        # Returns (#593): with manage stock or view stock somewhere, or at the agency root.
+        # Dispositions (#594): with adjust or view stock somewhere, or at the agency root.
+        can_dispose = (
+            can_view_stock or Access(user).anywhere("adjust") or allowed_at_root(user, "adjust")
+        )
+        # Custom withdrawal destinations and disposition reasons are inventory settings (MOV-4,
+        # MOV-11). Returns (#593) need manage stock or view stock somewhere.
         can_return = can_receive
         # Custom withdrawal destinations are inventory settings at the agency root (MOV-4).
         can_manage_destinations = resolve_access(
@@ -355,6 +360,7 @@ def inventory(request):
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
+        can_use_property = can_withdraw = can_manage_destinations = can_dispose = False
         can_use_property = can_withdraw = can_manage_destinations = can_count = False
         can_return = can_transfer = False
     return render(
@@ -369,6 +375,7 @@ def inventory(request):
             "can_view_value": can_view_value,
             "can_receive": can_receive,
             "can_withdraw": can_withdraw,
+            "can_dispose": can_dispose,
             "can_transfer": can_transfer,
             "can_return": can_return,
             "can_manage_destinations": can_manage_destinations,

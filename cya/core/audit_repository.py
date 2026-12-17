@@ -260,6 +260,14 @@ def append_audit(
             from cya.inventory.models import InventoryDestination
 
             targets["INVENTORY_DESTINATION"] = InventoryDestination
+        if target_type == "INVENTORY_DISPOSITION":
+            from cya.inventory.models import InventoryDisposition
+
+            targets["INVENTORY_DISPOSITION"] = InventoryDisposition
+        if target_type == "INVENTORY_DISPOSITION_REASON":
+            from cya.inventory.models import InventoryDispositionReason
+
+            targets["INVENTORY_DISPOSITION_REASON"] = InventoryDispositionReason
         if target_type == "INVENTORY_TRANSFER":
             from cya.inventory.models import InventoryTransfer
 

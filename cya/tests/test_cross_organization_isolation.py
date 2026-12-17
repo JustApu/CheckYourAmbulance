@@ -412,6 +412,7 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             "receipt_id": self.agency_a_receipt(),
             "discrepancy_id": self.agency_a_discrepancy(),
             "withdrawal_id": self.agency_a_withdrawal(),
+            "disposition_id": self.agency_a_disposition(),
             "transfer_id": self.agency_a_transfer(),
             "count_id": self.agency_a_count(),
             "return_id": self.agency_a_return(),
@@ -595,6 +596,22 @@ class CrossOrganizationIsolationTests(RoutingAuditCleanup, CrewUiCase):
             destination="TRAINING",
             created_by=self.crew,
             created_at=timezone.now(),
+        ).pk
+
+    def agency_a_disposition(self):
+        """One empty draft disposition of agency A (#594), for the disposition page route."""
+
+        from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
+        from cya.inventory.models import InventoryDispositionReason
+        from cya.testing.dispositions import record_disposition
+
+        ensure_default_disposition_reasons(self.org.pk)
+        return record_disposition(
+            organization=self.org,
+            user=self.crew,
+            reason=InventoryDispositionReason.objects.get(
+                organization=self.org, seed_key="EXPIRED"
+            ),
         ).pk
 
     def agency_a_transfer(self):

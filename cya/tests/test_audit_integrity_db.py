@@ -283,6 +283,8 @@ class AuditIntegrityTests(TestCase):
             "receipt_type_event",  # issue #668: receipt-type history (SPEC 10.8 MOV-1, AUD-1)
             "inventory_withdrawal_event",  # issue #590: withdrawal history (SPEC 10.8 MOV-3, AUD-1)
             "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
+            "inventory_disposition_event",  # issue #594: disposition history (MOV-3, AUD-1)
+            "inventory_disposition_reason_event",  # issue #594: reason history (MOV-11)
             "inventory_transfer_event",  # issue #591: transfer history (SPEC 10.8 MOV-7, AUD-1)
             "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
             "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
@@ -379,6 +381,10 @@ class AuditIntegrityTests(TestCase):
             "inventory_withdrawal",  # issue #590: withdrawal header, frozen once posted (MOV-3)
             "inventory_withdrawal_line",  # issue #590: withdrawal lines, draft-only (MOV-3, MOV-6)
             "inventory_withdrawal_pick",  # issue #590: confirmed stock groups (MOV-2)
+            "inventory_disposition_reason",  # issue #594: agency disposition reasons (MOV-11)
+            "inventory_disposition",  # issue #594: disposition header, frozen once posted
+            "inventory_disposition_line",  # issue #594: disposition lines, draft-only
+            "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
             "inventory_transfer",  # issue #591: transfer header, frozen once posted (MOV-7)
             "inventory_transfer_line",  # issue #591: transfer lines, draft-only (MOV-3)
             "inventory_transfer_pick",  # issue #591: confirmed stock groups (MOV-2)
@@ -541,6 +547,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "receipt_type_event",
                         "inventory_withdrawal_event",
                         "inventory_destination_event",
+                        "inventory_disposition_event",
+                        "inventory_disposition_reason_event",
                         "inventory_transfer_event",
                         "inventory_count_group",
                         "inventory_count_line",
@@ -697,6 +705,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "receipt_type_event",
                     "inventory_withdrawal_event",
                     "inventory_destination_event",
+                    "inventory_disposition_event",
+                    "inventory_disposition_reason_event",
                     "inventory_transfer_event",
                     "inventory_count_group",
                     "inventory_count_line",
