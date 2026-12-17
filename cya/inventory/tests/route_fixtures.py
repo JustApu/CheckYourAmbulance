@@ -274,7 +274,6 @@ def seed_view_as_records(*, organization, crew, admin_context):
     from cya.testing.property import record_asset
     from cya.testing.transfers import record_transfer
 
-    crew_id = str(crew.pk)
     catalog_item = CatalogItem.objects.create(
         organization=organization,
         internal_id="VIEW-AS-1",
