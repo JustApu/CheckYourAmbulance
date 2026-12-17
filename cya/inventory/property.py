@@ -662,7 +662,13 @@ def attach_asset(*, asset_id, revision, parent_id, **context):
             parent = _asset(org_id, parent_id, lock=True)
             if parent.status in CLOSED_STATUSES:
                 raise CommandRefused("PARENT_CLOSED")
-            if would_contain_itself(org_id, row.pk, parent.pk):
+            # PROP-3 across attachments and open assignments to an asset (#613): the new parent
+            # may not hold this asset through any mix of the two.
+            from cya.inventory.assignment import would_be_part_of_itself
+
+            if would_contain_itself(org_id, row.pk, parent.pk) or would_be_part_of_itself(
+                org_id, row.pk, parent.pk
+            ):
                 raise CommandRefused("ASSET_CYCLE")
         if row.parent_id == (parent.pk if parent else None):
             raise CommandRefused("NO_CHANGE")

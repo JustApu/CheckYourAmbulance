@@ -74,6 +74,10 @@ REFUSALS = {
     "ASSIGNEE_INVALID": "Choose one assignee: a person, a vehicle, a storage location or an asset.",
     "ASSIGNEE_ASSET_NOT_FOUND": "That asset was not found.",
     "ASSIGNEE_ASSET_CLOSED": "That asset is retired or written off. Choose another.",
+    "ASSIGNMENT_CYCLE": (
+        "That asset is assigned or attached to this one, so this would make the asset part of"
+        " itself. Choose another asset."
+    ),
     "RECIPIENT_NOT_FOUND": "That recipient was not found.",
     "RECIPIENT_INACTIVE": "That recipient is inactive. Choose an active recipient.",
     "VEHICLE_REQUIRED": "Choose a vehicle.",

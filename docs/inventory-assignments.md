@@ -13,7 +13,7 @@ An asset is assigned to exactly one of:
 - a **person or organization** in the recipient directory (an active recipient), who becomes the asset's custodian;
 - a **vehicle**: one of the agency's active vehicles when it has Ambulance checks, otherwise an ambulance name typed in (as for withdrawals, MOV-4);
 - a **storage location** (an active one);
-- **another asset**, not the asset itself and not retired or written off.
+- **another asset**, not the asset itself and not retired or written off. The assignment may not make the asset part of itself (PROP-3, `ASSIGNMENT_CYCLE`): from the target asset, the assets that hold it, through attachments (PROP-3) and open assignments to an asset, in any mix, must not reach the assigned asset. A returned assignment no longer counts. The walk visits each asset once and is bounded by the agency's asset count; the database repeats it. Attaching an asset (PROP-3) follows the same rule: attaching it to an asset that holds it through attachments and open assignments is refused with `ASSET_CYCLE`, by the command and by `cya_property_asset_bu`.
 
 An assignment is **temporary** (with an expected return date, not in the past), **indefinite** (returnable with no due date) or a **permanent issue** (only to a person). An asset has at most one open assignment; a second is refused (`ASSET_ALREADY_ASSIGNED`).
 
@@ -66,13 +66,13 @@ All are readable under view-as and while an agency offboards. Their changes are 
 Every command runs as one audited command under the agency row lock and checks its grants again there. The audit target is `PROPERTY_ASSIGNMENT` or `PROPERTY_RETURN_POLICY`. A replayed operation id returns the first result and writes nothing more.
 
 The database repeats the rules that do not depend on grants:
-- an assignment row is written once, only while its assign command is running, for an in- or out-of-service asset at its home, never as a second open assignment of the asset, and never changed or deleted;
+- an assignment row is written once, only while its assign command is running, for an in- or out-of-service asset at its home, never as a second open assignment of the asset, never to an asset that holds it through attachments and open assignments (a recursive walk that keeps each asset once), and never changed or deleted;
 - its events come from the matching command, in sequence, start with `ASSIGNED`, carry the assignment's fixed record, follow the previous terms (a conversion moves between returnable and permanent, an override keeps a returnable assignment returnable), and stop at `RETURNED`;
 - an asset event from an assignment command is bound to that command's assignment event: a custody change to or from the assignment's person, and a status change that issues permanently with the asset's status as the prior status or restores exactly that prior status;
 - a return policy version comes from its command, is its scope's next revision, and is never changed;
 - every reference stays in the agency.
 
-Refusal codes: `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `ASSET_ALREADY_ASSIGNED`, `ASSET_PERMANENTLY_ISSUED`, `STALE_REVISION`, `INVALID_REVISION`, `ASSIGNEE_REQUIRED`, `ASSIGNEE_INVALID`, `ASSIGNEE_ASSET_NOT_FOUND`, `ASSIGNEE_ASSET_CLOSED`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `VEHICLE_REQUIRED`, `VEHICLE_NOT_FOUND`, `VEHICLE_INACTIVE`, `VEHICLE_NOT_OFFERED`, `AMBULANCE_NAME_REQUIRED`, `INVALID_AMBULANCE_NAME`, `LOCATION_INVALID`, `INVALID_KIND`, `KIND_REQUIRED`, `EXPECTED_RETURN_REQUIRED`, `EXPECTED_RETURN_NOT_ALLOWED`, `INVALID_EXPECTED_RETURN`, `EXPECTED_RETURN_IN_PAST`, `OVERRIDE_REASON_REQUIRED`, `PERMANENT_NEEDS_RECIPIENT`, `CUSTODIAN_NOT_ASSIGNEE`, `REASON_REQUIRED`, `INVALID_REASON`, `ASSIGNMENT_NOT_FOUND`, `ASSIGNMENT_RETURNED`, `ASSIGNMENT_PERMANENT`, `NOT_A_CONVERSION`, `NOT_AN_OVERRIDE`, `NO_CHANGE`, `INVALID_SCOPE`, `INVALID_CATEGORY`, `ITEM_NOT_FOUND`, `ITEM_NOT_ASSIGNABLE`, `INVALID_RETURN_POLICY`, `INVALID_RETURN_DAYS`.
+Refusal codes: `ASSET_NOT_FOUND`, `ASSET_CLOSED`, `ASSET_ALREADY_ASSIGNED`, `ASSET_PERMANENTLY_ISSUED`, `STALE_REVISION`, `INVALID_REVISION`, `ASSIGNEE_REQUIRED`, `ASSIGNEE_INVALID`, `ASSIGNEE_ASSET_NOT_FOUND`, `ASSIGNEE_ASSET_CLOSED`, `ASSIGNMENT_CYCLE`, `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `VEHICLE_REQUIRED`, `VEHICLE_NOT_FOUND`, `VEHICLE_INACTIVE`, `VEHICLE_NOT_OFFERED`, `AMBULANCE_NAME_REQUIRED`, `INVALID_AMBULANCE_NAME`, `LOCATION_INVALID`, `INVALID_KIND`, `KIND_REQUIRED`, `EXPECTED_RETURN_REQUIRED`, `EXPECTED_RETURN_NOT_ALLOWED`, `INVALID_EXPECTED_RETURN`, `EXPECTED_RETURN_IN_PAST`, `OVERRIDE_REASON_REQUIRED`, `PERMANENT_NEEDS_RECIPIENT`, `CUSTODIAN_NOT_ASSIGNEE`, `REASON_REQUIRED`, `INVALID_REASON`, `ASSIGNMENT_NOT_FOUND`, `ASSIGNMENT_RETURNED`, `ASSIGNMENT_PERMANENT`, `NOT_A_CONVERSION`, `NOT_AN_OVERRIDE`, `NO_CHANGE`, `INVALID_SCOPE`, `INVALID_CATEGORY`, `ITEM_NOT_FOUND`, `ITEM_NOT_ASSIGNABLE`, `INVALID_RETURN_POLICY`, `INVALID_RETURN_DAYS`.
 
 ## Not here yet
 

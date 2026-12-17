@@ -189,6 +189,59 @@ if (
 ):
     raise RuntimeError("asset event trigger rewrite did not apply")
 ASSET_EVENT_SQL = ["DROP TRIGGER `cya_property_asset_evt_bi`", ASSET_EVENT_TRIGGER]
+
+# The links through which an asset is held by another asset (PROP-3): the asset it is attached
+# to, and the asset it is assigned to by an open assignment. Used by both cycle walks below.
+_HOLDERS = r"""SELECT p.id AS src, p.parent_id AS dst FROM property_asset p
+  WHERE p.organization_id=NEW.organization_id AND p.parent_id IS NOT NULL
+ UNION ALL
+ SELECT h.asset_id, h.target_asset_id FROM property_assignment h
+  WHERE h.organization_id=NEW.organization_id AND h.target_asset_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM property_assignment_event x
+   WHERE x.assignment_id=h.id AND x.event_type='RETURNED')"""
+
+# PROP-3 across both kinds of link: attaching an asset may not make it part of itself through a
+# mix of attachments and open assignments to an asset either. The asset row trigger's latest
+# writer is 0025_property_rules (no later migration redefines ``cya_property_asset_bu``). Its
+# parent-only walk stays as it is (same refusal text, same depth limit); after it, the same
+# two-link recursive walk as the assignment trigger's runs from the new parent.
+_OLD_BU = [sql for sql in _property.SQL if sql.startswith("CREATE TRIGGER `cya_property_asset_bu`")]
+if len(_OLD_BU) != 1:
+    raise RuntimeError("the asset row trigger was not found in 0025_property_rules")
+OLD_ASSET_ROW_TRIGGER = _OLD_BU[0]
+ASSET_ROW_TRIGGER = _rewrite(
+    OLD_ASSET_ROW_TRIGGER,
+    [
+        (
+            "DECLARE depth INT DEFAULT 0;\n",
+            "DECLARE depth INT DEFAULT 0;\nDECLARE cycle_hits INT DEFAULT 0;\n",
+        ),
+        (
+            "  SET ancestor = (SELECT p.parent_id FROM property_asset p WHERE p.id=ancestor);\n"
+            " END WHILE;\nEND IF;\n",
+            "  SET ancestor = (SELECT p.parent_id FROM property_asset p WHERE p.id=ancestor);\n"
+            " END WHILE;\n"
+            " WITH RECURSIVE held (id) AS (\n"
+            "  SELECT NEW.parent_id\n"
+            "  UNION\n"
+            "  SELECT l.dst FROM held JOIN (" + _HOLDERS + ") l ON l.src=held.id)\n"
+            " SELECT COUNT(*) INTO cycle_hits FROM held WHERE held.id=NEW.id;\n"
+            " IF cycle_hits > 0\n"
+            " THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset attachment would contain itself';\n"
+            " END IF;\n"
+            "END IF;\n",
+        ),
+    ],
+    "asset row trigger",
+)
+if (
+    ASSET_ROW_TRIGGER.count("WITH RECURSIVE held") != 1
+    or ASSET_ROW_TRIGGER.count("'asset attachment would contain itself'") != 2
+    or "'asset attachment chain too deep'" not in ASSET_ROW_TRIGGER
+):
+    raise RuntimeError("asset row trigger rewrite did not apply")
+ASSET_ROW_SQL = ["DROP TRIGGER `cya_property_asset_bu`", ASSET_ROW_TRIGGER]
+ASSET_ROW_REVERSE_SQL = ["DROP TRIGGER `cya_property_asset_bu`", OLD_ASSET_ROW_TRIGGER]
 ASSET_EVENT_REVERSE_SQL = ["DROP TRIGGER `cya_property_asset_evt_bi`", OLD_ASSET_EVENT_TRIGGER]
 
 
@@ -213,9 +266,18 @@ _SNAPSHOT = [
 # of service (not closed, not already permanently issued); a permanent one records the asset's
 # status as its prior status. An asset has at most one open assignment: one without a RETURNED
 # event.
+#
+# PROP-3: an assignment to another asset never makes the asset part of itself. From the target
+# asset, everything that holds it is reached through two kinds of link: the asset it is attached
+# to (parent_id, PROP-3) and the asset it is assigned to by an open assignment. Both kinds can
+# meet in one chain, so the walk is a breadth-first search, not a single pointer: a recursive
+# query whose UNION keeps each asset once, so it ends after at most the agency's asset count of
+# steps, even over a cycle that should not exist. Reaching the new assignment's own asset is
+# refused.
 ASSIGNMENT_TRIGGER = (
     r"""CREATE TRIGGER `cya_property_assignment_bi` BEFORE INSERT ON `property_assignment`
 FOR EACH ROW BEGIN
+DECLARE cycle_hits INT DEFAULT 0;
 """
     + _in_flight(
         "NEW.organization_id",
@@ -235,6 +297,18 @@ IF EXISTS (SELECT 1 FROM property_assignment g WHERE g.asset_id=NEW.asset_id
  AND NOT EXISTS (SELECT 1 FROM property_assignment_event e
   WHERE e.assignment_id=g.id AND e.event_type='RETURNED'))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'the asset already has an open assignment';
+END IF;
+IF NEW.target_asset_id IS NOT NULL THEN
+ WITH RECURSIVE held (id) AS (
+  SELECT NEW.target_asset_id
+  UNION
+  SELECT l.dst FROM held JOIN ("""
+    + _HOLDERS
+    + r""") l ON l.src=held.id)
+ SELECT COUNT(*) INTO cycle_hits FROM held WHERE held.id=NEW.asset_id;
+ IF cycle_hits > 0
+ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an assignment would make the asset part of itself';
+ END IF;
 END IF;
 END"""
 )
@@ -439,6 +513,7 @@ class Migration(migrations.Migration):
     operations = [
         *(migrations.RunSQL(sql, reverse_sql=_reverse(sql)) for sql in SQL),
         migrations.RunSQL(sql=ASSET_EVENT_SQL, reverse_sql=ASSET_EVENT_REVERSE_SQL),
+        migrations.RunSQL(sql=ASSET_ROW_SQL, reverse_sql=ASSET_ROW_REVERSE_SQL),
         migrations.RunSQL(sql=AUDIT_SQL, reverse_sql=AUDIT_REVERSE_SQL),
         # Reverse guard runs first on unapply, so it goes last here.
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_assignment_rows),

@@ -8,6 +8,7 @@ from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
+from django.db.models import F
 from django.http import Http404
 from django.test import RequestFactory
 
@@ -20,6 +21,7 @@ from cya.inventory import catalog, recipients
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import assignment_detail, my_property, return_policies
 from cya.inventory.models import (
+    PropertyAsset,
     PropertyAssetEvent,
     PropertyAssignment,
     PropertyAssignmentEvent,
@@ -255,6 +257,70 @@ class AssignmentCommandTests(AssignmentCase):
         self.assertEqual(again.body["assignment_id"], first.body["assignment_id"])
         self.assertEqual(PropertyAssignment.objects.count(), 1)
         self.assertEqual(PropertyAssignmentEvent.objects.count(), 1)
+
+    def to_asset(self, subject, target):
+        return self.assign(subject, assignee_kind="ASSET", assignee_id=target, kind="INDEFINITE")
+
+    def cycle_refused(self, subject, target):
+        before = (PropertyAssignment.objects.count(), PropertyAssignmentEvent.objects.count())
+        revision = self.row(subject).revision
+        self.assertEqual(
+            self.assign_refused(
+                subject, assignee_kind="ASSET", assignee_id=target, kind="INDEFINITE"
+            ),
+            "ASSIGNMENT_CYCLE",
+        )
+        after = (PropertyAssignment.objects.count(), PropertyAssignmentEvent.objects.count())
+        self.assertEqual(after, before, "nothing written")
+        self.assertEqual(self.row(subject).revision, revision)
+
+    def test_an_assignment_chain_never_makes_an_asset_part_of_itself(self):
+        a = self.asset_id
+        b = self.add(values={"asset_tag": "B-1"})
+        c = self.add(values={"asset_tag": "C-1"})
+        # Direct: refused as an invalid assignee (see test_refusals_name_their_reason).
+        self.assertEqual(
+            self.assign_refused(a, assignee_kind="ASSET", assignee_id=a, kind="INDEFINITE"),
+            "ASSIGNEE_INVALID",
+        )
+        # Two hops: A to B, then B to A.
+        a_to_b = self.to_asset(a, b)
+        self.cycle_refused(b, a)
+        # Three hops: A to B, B to C, then C to A.
+        b_to_c = self.to_asset(b, c)
+        self.cycle_refused(c, a)
+        # Once B's assignment is returned, C to A no longer closes a chain.
+        self.act(assignments.return_assignment, b_to_c)
+        self.to_asset(c, a)
+        self.assertEqual(self.history(a_to_b), ["ASSIGNED"])
+
+    def test_an_attachment_counts_as_part_of_the_chain(self):
+        b = self.add(values={"asset_tag": "B-1"})
+        c = self.add(values={"asset_tag": "C-1"})
+        # A is attached to B (PROP-3), and B is assigned to C: C cannot be assigned to A.
+        self.change(assets.attach_asset, self.asset_id, parent_id=b)
+        self.to_asset(b, c)
+        self.cycle_refused(c, self.asset_id)
+
+    def test_attaching_never_closes_a_chain_through_an_assignment(self):
+        b = self.add(values={"asset_tag": "B-1"})
+        # A is assigned to B: B cannot be attached to A (PROP-3, the attach path).
+        self.to_asset(self.asset_id, b)
+        revision = self.row(b).revision
+        events = PropertyAssetEvent.objects.count()
+        self.assertEqual(
+            self.refused(assets.attach_asset, b, parent_id=self.asset_id), "ASSET_CYCLE"
+        )
+        self.assertIsNone(self.row(b).parent_id)
+        self.assertEqual(self.row(b).revision, revision)
+        self.assertEqual(PropertyAssetEvent.objects.count(), events, "nothing written")
+        # The database refuses a raw update that would close the same mixed chain.
+        with self.assertRaisesRegex(DatabaseError, "contain itself"):
+            with transaction.atomic():
+                PropertyAsset.objects.filter(pk=b).update(
+                    parent_id=self.asset_id, revision=F("revision") + 1
+                )
+        self.assertIsNone(self.row(b).parent_id)
 
     def test_concurrent_assignments_of_one_asset_have_one_winner(self):
         self.allow("property", self.station)
@@ -566,6 +632,25 @@ class AssignmentDatabaseTests(AssignmentCase):
                 location=location,
             )
         self.assertEqual(PropertyAssignment.objects.count(), 1)
+
+    def test_the_database_refuses_a_command_bound_insert_that_closes_a_cycle(self):
+        b = self.add(values={"asset_tag": "B-1"})
+        self.assign(assignee_kind="ASSET", assignee_id=b, kind="INDEFINITE")
+        assignment_id = new_id()
+        receipt = self.receipt(assignments.ASSIGN, assignment_id=assignment_id, asset_id=b)
+        with self.assertRaisesRegex(DatabaseError, "part of itself"):
+            with transaction.atomic():
+                PropertyAssignment.objects.create(
+                    id=assignment_id,
+                    organization=self.org,
+                    asset_id=b,
+                    home_location_id=self.station,
+                    assignee_kind="ASSET",
+                    target_asset_id=self.asset_id,
+                    kind="INDEFINITE",
+                )
+        self.assertFalse(PropertyAssignment.objects.filter(asset_id=b).exists())
+        self.assertIsNotNone(receipt)
 
     def test_the_rules_migration_refuses_to_reverse_while_assignments_exist(self):
         rules = importlib.import_module("cya.inventory.migrations.0038_property_assignment_rules")

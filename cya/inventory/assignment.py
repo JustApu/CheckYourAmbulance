@@ -283,6 +283,43 @@ def _plan(assignment_id, asset_id, apply, values):
     )
 
 
+def would_be_part_of_itself(org_id, asset_id, target_id):
+    """Whether assigning ``asset_id`` to the asset ``target_id`` makes it part of itself (PROP-3).
+
+    Everything that holds the target is reached through two kinds of link: the asset it is
+    attached to (``parent``, PROP-3) and the asset it is assigned to by an open assignment. Both
+    can meet in one chain, so this is a breadth-first walk that visits each asset once. It is
+    bounded by the agency's asset count; a walk that exceeds it is treated as a cycle. Called
+    under the agency lock, so no assignment or attachment changes meanwhile; the database checks
+    it again (``cya_property_assignment_bi``)."""
+    links = {}
+    for pk, parent in PropertyAsset.objects.filter(
+        organization_id=org_id, parent__isnull=False
+    ).values_list("pk", "parent_id"):
+        links.setdefault(str(pk), set()).add(str(parent))
+    for pk, target in (
+        PropertyAssignment.objects.filter(organization_id=org_id, target_asset__isnull=False)
+        .exclude(events__event_type="RETURNED")
+        .values_list("asset_id", "target_asset_id")
+    ):
+        links.setdefault(str(pk), set()).add(str(target))
+    bound = PropertyAsset.objects.filter(organization_id=org_id).count()
+    subject = str(asset_id)
+    seen, frontier, steps = set(), [str(target_id)], 0
+    while frontier:
+        current = frontier.pop()
+        if current == subject:
+            return True
+        if current in seen:
+            continue
+        seen.add(current)
+        steps += 1
+        if steps > bound:
+            return True
+        frontier.extend(links.get(current, ()))
+    return False
+
+
 def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
     """The assignee's fields, checked under the lock."""
     fields = {
@@ -338,6 +375,8 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
             raise CommandRefused("ASSIGNEE_ASSET_NOT_FOUND")
         if target.status in assets.CLOSED_STATUSES:
             raise CommandRefused("ASSIGNEE_ASSET_CLOSED")
+        if would_be_part_of_itself(org_id, asset.pk, target.pk):
+            raise CommandRefused("ASSIGNMENT_CYCLE")
         fields["target_asset"] = target
     if kind != "VEHICLE" and vehicle_text:
         raise CommandRefused("ASSIGNEE_INVALID")
