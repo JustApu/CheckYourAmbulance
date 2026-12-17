@@ -103,8 +103,8 @@ class InventoryIsolationFixtures:
     def agency_a_receipt(self):
         """One draft receipt of agency A (#587), for the receipt page route."""
         from cya.inventory import receipt_types
-        from cya.inventory.models import InventoryReceipt
         from cya.routing.modules import INVENTORY, test_agency_modules
+        from cya.testing.documents import record_draft_receipt
 
         # Agency A's own receipt type (#668); its name must not reach agency B's pages. The
         # database admits an added type only from its create command; catalog access and the
@@ -117,28 +117,21 @@ class InventoryIsolationFixtures:
             receipt_type_id = receipt_types.create_receipt_type(
                 values={"name": "Synthetic isolation receipt type"}, **self.context()
             ).body["receipt_type_id"]
-        return InventoryReceipt.objects.create(
+        # The database admits a receipt only from its create command (#684).
+        return record_draft_receipt(
             organization=self.org,
-            source_type="OTHER",
-            source_text="Synthetic isolation donor",
+            user=self.crew,
             receipt_type_id=receipt_type_id,
             received_on=timezone.now().date(),
-            receiver=self.crew,
-            created_by=self.crew,
-            created_at=timezone.now(),
+            source_text="Synthetic isolation donor",
         ).pk
 
     def agency_a_withdrawal(self):
-        """One empty draft withdrawal of agency A (#590), for the withdrawal page route. The
-        database admits an empty draft header without its command, as the view-as seed does."""
-        from cya.inventory.models import InventoryWithdrawal
+        """One empty draft withdrawal of agency A (#590), for the withdrawal page route, recorded
+        the way its create command writes it (the database admits no other header, #684)."""
+        from cya.testing.documents import record_draft_withdrawal
 
-        return InventoryWithdrawal.objects.create(
-            organization=self.org,
-            destination="TRAINING",
-            created_by=self.crew,
-            created_at=timezone.now(),
-        ).pk
+        return record_draft_withdrawal(organization=self.org, user=self.crew).pk
 
     def agency_a_transfer(self):
         """One empty draft transfer of agency A (#591), for the transfer page route, between two
@@ -272,8 +265,6 @@ def seed_view_as_records(*, organization, crew, admin_context):
     from cya.inventory.models import (
         CatalogItem,
         InventoryDiscrepancy,
-        InventoryReceipt,
-        InventoryWithdrawal,
         ReceiptType,
         Recipient,
         StorageLocation,
@@ -323,25 +314,21 @@ def seed_view_as_records(*, organization, crew, admin_context):
     from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
 
     ensure_default_disposition_reasons(organization.pk)
-    receipt = InventoryReceipt.objects.create(
+    # The database admits a header only from its create command (#684), so the drafts are
+    # recorded the way their create commands write them.
+    from cya.testing.documents import record_draft_receipt, record_draft_withdrawal
+
+    receipt = record_draft_receipt(
         organization=organization,
-        source_type="OTHER",
-        source_text="Synthetic view-as donor",
-        receipt_type=ReceiptType.objects.get(organization=organization, seed_key="DONATION"),
+        user=crew,
+        receipt_type_id=ReceiptType.objects.get(organization=organization, seed_key="DONATION").pk,
         received_on=timezone.now().date(),
-        receiver_id=crew_id,
-        created_by_id=crew_id,
-        created_at=timezone.now(),
+        source_text="Synthetic view-as donor",
     )
 
     # A draft withdrawal (#590) for the withdrawal page: an empty draft is seen by those with
     # withdraw at an active location, which a grant at the root covers.
-    withdrawal = InventoryWithdrawal.objects.create(
-        organization=organization,
-        destination="TRAINING",
-        created_by_id=crew_id,
-        created_at=timezone.now(),
-    )
+    withdrawal = record_draft_withdrawal(organization=organization, user=crew)
 
     # A draft transfer (#591) for the transfer page: a draft is seen by those with manage stock
     # and view stock at both ends, which a grant at the root covers. The database admits a
