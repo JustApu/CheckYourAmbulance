@@ -29,6 +29,7 @@ from cya.deficiencies.photo_purge_spool import (
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, RoutingPhotoPurge
+from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -757,6 +758,9 @@ def _apply_restore_purge_page(organization_id, limit):
                         recorded_at=recorded_at,
                     )
 
+                # Core housekeeping (TEN-7): restore replay finishes a purge requested
+                # before, whatever modules the agency has now; the user's command stays gated.
+                prepare_removal.cya_module = CORE
                 run_command(
                     organization_id=str(organization_id),
                     operation_id=removal_operation_id,
@@ -900,6 +904,8 @@ def _apply_restore_purge_page(organization_id, limit):
                     recorded_at=recorded_at,
                 )
 
+            # Core housekeeping (TEN-7): as the implied removal above.
+            prepare.cya_module = CORE
             run_command(
                 organization_id=str(organization_id),
                 operation_id=replay_operation_id,

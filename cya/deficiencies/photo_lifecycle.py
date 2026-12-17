@@ -725,6 +725,9 @@ def _record_server_copy_removed(
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7, amendment 17.0.0): it removes a closed problem's archived server copy on schedule
+    # whatever modules the agency has, as its job does (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -1199,6 +1202,9 @@ def _record_server_copy_restored(
             recorded_at=recorded_at,
         )
 
+    # Core housekeeping (TEN-7, amendment 17.0.0): it restores a server copy after a database restore
+    # whatever modules the agency has, as its job does (JOB_MODULES).
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
