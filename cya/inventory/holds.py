@@ -329,13 +329,15 @@ def _scope(organization_id, scope, location_id, user):
 
 
 def location_subtree(organization_id, location):
+    """The ids of a location (a row or its id) and every location below it."""
+    root = str(getattr(location, "pk", location))
     parents = _location_parents(organization_id)
     found = []
     for candidate in parents:
         current = candidate
         seen = set()
         while current is not None and current not in seen:
-            if current == str(location.pk):
+            if current == root:
                 found.append(candidate)
                 break
             seen.add(current)

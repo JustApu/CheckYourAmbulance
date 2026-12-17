@@ -612,7 +612,9 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
                 raise CommandRefused("STOCK_HELD")
             if any(reason != stock.HELD for reason in reasons):
                 raise CommandRefused(allocation._reason_refusal(reasons))
-            if pick.quantity > max(0, pick.balance.quantity - held_quantity):
+            # Only a held group caps the pick at its unheld part; an unheld pick may still exceed
+            # the group and floor at zero with an overdraw (AC-47(3)).
+            if held_quantity > 0 and pick.quantity > max(0, pick.balance.quantity - held_quantity):
                 raise CommandRefused("STOCK_HELD")
         # Under the agency lock no other posting moves these groups, so whether anything will be
         # removed is known now, and the command's response names a transaction only when one is

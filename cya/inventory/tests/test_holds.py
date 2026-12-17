@@ -216,7 +216,7 @@ class HoldCommandTests(HoldCase):
                     self.invoke(holds.place_hold, **values)
                 self.assertEqual(raised.exception.reason_code, reason)
 
-        item = self.create_item(tracking_mode="INDIVIDUAL")
+        item = self.create_item(internal_id="HOLD-ASSET", tracking_mode="INDIVIDUAL")
         with self.assertRaises(CommandRefused) as raised:
             self.invoke(
                 holds.place_hold,
