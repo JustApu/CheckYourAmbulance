@@ -10,6 +10,7 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
@@ -190,6 +191,24 @@ class ScopeTests(AuditCase):
     def test_a_scope_over_the_limit_is_refused(self):
         with mock.patch.object(audits, "MAX_AUDIT_EXPECTED", 1):
             self.assertEqual(self.open_refused(), "AUDIT_SCOPE_TOO_LARGE")
+
+    def test_an_over_large_scope_stops_reading_at_the_limit(self):
+        # Two assets are in scope: the asset read stops one past a limit of one, and neither the
+        # quantity assignments nor any assignment's latest event is read.
+        with (
+            mock.patch.object(audits, "MAX_AUDIT_EXPECTED", 1),
+            mock.patch.object(audits, "_quantity_candidates", side_effect=AssertionError),
+            mock.patch.object(audits, "latest_event", side_effect=AssertionError),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.assertEqual(self.open_refused(), "AUDIT_SCOPE_TOO_LARGE")
+        self.assertTrue(
+            any(
+                "FROM `property_asset`" in query["sql"] and "LIMIT 2" in query["sql"]
+                for query in queries.captured_queries
+            )
+        )
+        self.assertFalse(PropertyAudit.objects.exists())
 
 
 class FindingTests(AuditCase):
@@ -565,6 +584,86 @@ class QuantityAuditTests(QuantityCase):
         discrepancy = InventoryDiscrepancy.objects.get(source_audit_finding=finding)
         self.assertEqual((discrepancy.kind, discrepancy.quantity), ("PROPERTY_FINDING", 2))
         self.assertEqual(before, (self.latest(assignment_id), LedgerTransaction.objects.count()))
+
+    def open_queries(self):
+        with CaptureQueriesContext(connection) as queries:
+            audit_id = self.invoke(audits.open_audit, scope={}).body["audit_id"]
+        return audit_id, len(queries.captured_queries)
+
+    def test_opening_reads_quantities_in_a_fixed_number_of_queries(self):
+        self.assign_quantity(1)
+        with mock.patch.object(audits, "latest_event", side_effect=AssertionError):
+            one, few = self.open_queries()
+            self.assign_quantity(1)
+            self.assign_quantity(1)
+            three, more = self.open_queries()
+        self.assertEqual(PropertyAuditExpected.objects.filter(audit_id=one).count(), 1)
+        self.assertEqual(PropertyAuditExpected.objects.filter(audit_id=three).count(), 3)
+        self.assertEqual(few, more)
+
+    def test_a_quantity_not_expected_is_recorded_as_unexpected(self):
+        assignment_id = self.assign_quantity(4)["assignment_id"]
+        permanent = self.assign_quantity(1, kind="PERMANENT")["assignment_id"]
+        audit_id = self.invoke(audits.open_audit, scope={"category": "Synthetic none"}).body[
+            "audit_id"
+        ]
+        self.assertFalse(PropertyAuditExpected.objects.filter(audit_id=audit_id).exists())
+        with self.assertRaises(CommandRefused) as raised:
+            self.invoke(
+                audits.record_findings,
+                audit_id=audit_id,
+                findings=[{"assignment_id": permanent, "quantity": 1}],
+            )
+        self.assertEqual(raised.exception.reason_code, "ASSIGNMENT_NOT_OPEN")
+        self.invoke(
+            audits.record_findings,
+            audit_id=audit_id,
+            findings=[{"assignment_id": assignment_id, "quantity": 4}],
+        )
+        finding = PropertyAuditFinding.objects.get(audit_id=audit_id)
+        self.assertEqual(
+            (
+                finding.kind,
+                finding.counted_quantity,
+                finding.expected_id,
+                str(finding.assignment_id),
+            ),
+            ("UNEXPECTED", 4, None, assignment_id),
+        )
+        self.invoke(audits.finish_audit, audit_id=audit_id, revision=1)
+        self.assertEqual(
+            InventoryDiscrepancy.objects.get(source_audit_finding=finding).kind, "PROPERTY_FINDING"
+        )
+
+    def test_a_quantity_not_expected_is_recorded_from_the_page(self):
+        assignment_id = self.assign_quantity(4)["assignment_id"]
+        audit_id = self.invoke(audits.open_audit, scope={"category": "Synthetic none"}).body[
+            "audit_id"
+        ]
+        path = f"/inventory/property-audits/{audit_id}/"
+
+        def call(method="get", data=None):
+            factory = RequestFactory()
+            if method == "post":
+                request = factory.post(path, {"operation_id": str(uuid4()), **(data or {})})
+            else:
+                request = factory.get(path)
+            request.cya_user = self.admin
+            with test_agency_modules({INVENTORY}):
+                return audit_detail(request, audit_id=audit_id)
+
+        self.assertContains(call(), 'name="other_assignment_id"')
+        two = {"action": "record", "assignment_id": str(uuid4()), "quantity": "4"}
+        self.assertEqual(
+            call("post", {**two, "other_assignment_id": assignment_id}).status_code, 400
+        )
+        posted = call(
+            "post", {"action": "record", "other_assignment_id": assignment_id, "quantity": "4"}
+        )
+        self.assertEqual(posted.status_code, 302)
+        finding = PropertyAuditFinding.objects.get(audit_id=audit_id)
+        self.assertEqual((finding.kind, finding.counted_quantity), ("UNEXPECTED", 4))
+        self.assertContains(call(), "Unexpected")
 
 
 class AuditPageTests(AuditCase):

@@ -18,7 +18,9 @@ written-off property is not expected (PROP-6). At most 2,000 entries (``AUDIT_SC
 *property* at its subject's home location. A finding is replaced, never edited. Its kind is
 derived: ``UNEXPECTED`` when its subject was not expected; otherwise ``DAMAGED``,
 ``WRONG_ASSIGNMENT`` (found at another location or with another holder than recorded),
-``QUANTITY_SHORT`` or ``QUANTITY_OVER``, or ``FOUND_OK``. A condition recorded for an asset is the
+``QUANTITY_SHORT`` or ``QUANTITY_OVER``, or ``FOUND_OK``. A quantity assignment not expected is
+``UNEXPECTED`` with its counted quantity if it is open and returnable with some outstanding
+(otherwise ``ASSIGNMENT_NOT_OPEN``). A condition recorded for an asset is the
 asset's own ``CONDITION_CHANGED`` event of the same command (PROP-12); a quantity has none.
 
 **Finishing** writes ``MISSING`` for each expected entry left without a current finding and opens
@@ -43,6 +45,8 @@ import calendar
 import dataclasses
 import datetime
 from zoneinfo import ZoneInfo
+
+from django.db.models import Exists, OuterRef, Q, Subquery
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -93,6 +97,7 @@ COMMAND_TYPES = (OPEN, RECORD, FINISH, CANCEL, RECONCILE, SCHEDULE_SET, SCHEDULE
 TARGET = "PROPERTY_AUDIT"
 SCHEDULE_TARGET = "PROPERTY_AUDIT_SCHEDULE"
 MAX_QUANTITY = 10_000_000
+RETURNABLE_KINDS = ("TEMPORARY", "INDEFINITE")
 MAX_REASON = 2000
 SCOPE_KEYS = (
     "home_location_id",
@@ -297,19 +302,18 @@ class Entry:
 
 
 def expected_entries(org_id, access, scope):
-    """What an audit of ``scope`` expects now: assets, then quantity assignments (PROP-10)."""
+    """What an audit of ``scope`` expects now: assets, then quantity assignments (PROP-10).
+
+    The scope is filtered in the database and each read is bounded to one past the cap, so an
+    over-large scope is refused (``AUDIT_SCOPE_TOO_LARGE``) without reading it all; the quantity
+    assignments are not read once the assets alone are over the cap."""
     homes = _subtree(access, scope["home_location"].pk if scope["home_location"] else None)
     places = _subtree(access, scope["location"].pk) if scope["location"] else None
+    limit = MAX_AUDIT_EXPECTED
     found = []
-    asset_rows = list(
-        PropertyAsset.objects.filter(
-            organization_id=org_id,
-            status__in=PROPERTY_OUTSTANDING_STATUSES,
-            home_location_id__in=homes,
-        )
-        .select_related("item")
-        .order_by("asset_tag", "id")
-    )
+    asset_rows = _asset_candidates(org_id, scope, homes, places, limit + 1)
+    if len(asset_rows) > limit:
+        raise CommandRefused("AUDIT_SCOPE_TOO_LARGE")
     open_by_asset = {
         str(row.asset_id): row
         for row in still_open(
@@ -320,24 +324,75 @@ def expected_entries(org_id, access, scope):
         held = open_by_asset.get(str(asset.pk))
         if _matches(scope, places, asset=asset, assignment=held):
             found.append(Entry(asset=asset, open_assignment=held))
-    quantities = still_open(
-        PropertyAssignment.objects.filter(
-            organization_id=org_id,
-            asset__isnull=True,
-            kind__in=("TEMPORARY", "INDEFINITE"),
-            home_location_id__in=homes,
-        )
-    ).select_related("item")
-    for assignment in quantities.order_by("home_location_id", "item_id", "id"):
-        event = latest_event(assignment)
-        outstanding = event.outstanding_quantity if event else assignment.quantity
-        if not outstanding or outstanding <= 0:
-            continue
+    for assignment in _quantity_candidates(org_id, scope, homes, places, limit + 1 - len(found)):
+        outstanding = assignment.latest_outstanding if assignment.has_event else assignment.quantity
         if _matches(scope, places, assignment=assignment):
             found.append(Entry(assignment=assignment, outstanding=outstanding))
-    if len(found) > MAX_AUDIT_EXPECTED:
+    if len(found) > limit:
         raise CommandRefused("AUDIT_SCOPE_TOO_LARGE")
     return found
+
+
+def _asset_candidates(org_id, scope, homes, places, limit):
+    """At most ``limit`` outstanding assets of ``scope``, the scope applied in the database
+    (``_matches`` still checks each one)."""
+    rows = PropertyAsset.objects.filter(
+        organization_id=org_id,
+        status__in=PROPERTY_OUTSTANDING_STATUSES,
+        home_location_id__in=homes,
+    )
+    if scope["category"]:
+        rows = rows.filter(item__category=scope["category"])
+    if scope["location"] is not None:
+        rows = rows.filter(location_id__in=places)
+    if scope["vehicle"] is not None or scope["vehicle_text"]:
+        held = still_open(PropertyAssignment.objects.filter(asset=OuterRef("pk")))
+        if scope["vehicle"] is not None:
+            held = held.filter(vehicle_id=scope["vehicle"].pk)
+        if scope["vehicle_text"]:
+            held = held.filter(vehicle_text=scope["vehicle_text"])
+        rows = rows.filter(Exists(held))
+    if scope["custodian"] is not None:
+        rows = rows.filter(custodian_id=scope["custodian"].pk)
+    if scope["responsible"] is not None:
+        rows = rows.filter(responsible_id=scope["responsible"].pk)
+    return list(rows.select_related("item").order_by("asset_tag", "id")[:limit])
+
+
+def _quantity_candidates(org_id, scope, homes, places, limit):
+    """At most ``limit`` open returnable quantity assignments of ``scope`` with some outstanding,
+    the latest event's outstanding quantity read in the same query (no per-row read)."""
+    if limit <= 0 or scope["responsible"] is not None:
+        return []
+    events = PropertyAssignmentEvent.objects.filter(assignment=OuterRef("pk"))
+    rows = (
+        still_open(
+            PropertyAssignment.objects.filter(
+                organization_id=org_id,
+                asset__isnull=True,
+                kind__in=RETURNABLE_KINDS,
+                home_location_id__in=homes,
+            )
+        )
+        .annotate(
+            has_event=Exists(events),
+            latest_outstanding=Subquery(
+                events.order_by("-sequence").values("outstanding_quantity")[:1]
+            ),
+        )
+        .filter(Q(has_event=True, latest_outstanding__gt=0) | Q(has_event=False, quantity__gt=0))
+    )
+    if scope["category"]:
+        rows = rows.filter(item__category=scope["category"])
+    if scope["location"] is not None:
+        rows = rows.filter(location_id__in=places)
+    if scope["vehicle"] is not None:
+        rows = rows.filter(vehicle_id=scope["vehicle"].pk)
+    if scope["vehicle_text"]:
+        rows = rows.filter(vehicle_text=scope["vehicle_text"])
+    if scope["custodian"] is not None:
+        rows = rows.filter(recipient_id=scope["custodian"].pk)
+    return list(rows.select_related("item").order_by("home_location_id", "item_id", "id")[:limit])
 
 
 def _matches(scope, places, *, asset=None, assignment=None):
@@ -585,6 +640,17 @@ FINDING_KEYS = frozenset(
 )
 
 
+def _open_returnable(assignment):
+    """Whether a quantity assignment could be expected: open, returnable, with some outstanding."""
+    if assignment.kind not in RETURNABLE_KINDS:
+        return False
+    if not still_open(PropertyAssignment.objects.filter(pk=assignment.pk)).exists():
+        return False
+    event = latest_event(assignment)
+    outstanding = event.outstanding_quantity if event else assignment.quantity
+    return bool(outstanding) and outstanding > 0
+
+
 def _kind(expected, *, damaged, quantity, found_location, found_recipient, found_vehicle):
     if expected is None:
         return "UNEXPECTED"
@@ -634,8 +700,9 @@ def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen)
         raise CommandDenied(actor)
     key = ("asset", str(asset.pk)) if asset else ("assignment", str(assignment.pk))
     expected = expected_by.get(key)
-    if assignment is not None and expected is None:
-        raise CommandRefused("ASSIGNMENT_NOT_EXPECTED")
+    if assignment is not None and expected is None and not _open_returnable(assignment):
+        # A quantity not on the list is UNEXPECTED, held to what an audit could expect.
+        raise CommandRefused("ASSIGNMENT_NOT_OPEN")
     if key in seen:
         raise CommandRefused("DUPLICATE_FINDING")
     seen.add(key)

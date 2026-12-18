@@ -47,9 +47,10 @@
   <p><label for="finding-code">Asset tag, barcode or serial number</label> <input id="finding-code" name="asset_code" maxlength="128" autocomplete="off"></p>
   {% if quantity_entries %}
   <p><label for="finding-assignment">Or a quantity issued</label>
-  <select id="finding-assignment" name="assignment_id"><option value="">—</option>{% for entry in quantity_entries %}<option value="{{ entry.assignment_id }}">{{ entry.item.name }} ({{ entry.outstanding_quantity }} outstanding)</option>{% endfor %}</select>
-  <label for="finding-quantity">Quantity found</label> <input id="finding-quantity" name="quantity" type="number" min="0"></p>
+  <select id="finding-assignment" name="assignment_id"><option value="">—</option>{% for entry in quantity_entries %}<option value="{{ entry.assignment_id }}">{{ entry.item.name }} ({{ entry.outstanding_quantity }} outstanding)</option>{% endfor %}</select></p>
   {% endif %}
+  <p><label for="finding-other-assignment">Or an assignment ID not on the list</label> <input id="finding-other-assignment" name="other_assignment_id" maxlength="36" autocomplete="off"></p>
+  <p><label for="finding-quantity">Quantity found (quantities only)</label> <input id="finding-quantity" name="quantity" type="number" min="0"></p>
   <p><label for="finding-location">Found at (optional)</label>
   <select id="finding-location" name="found_location_id"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
   <p><label for="finding-recipient">Found with (optional)</label>

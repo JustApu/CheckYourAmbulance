@@ -85,7 +85,7 @@ REFUSALS = {
     "ASSET_NOT_VISIBLE": "That property is at a home location where you may not see property.",
     "ASSET_CLOSED": "A retired or written-off asset keeps its condition.",
     "ASSIGNMENT_NOT_FOUND": "That assignment was not found.",
-    "ASSIGNMENT_NOT_EXPECTED": "That assignment is not expected by this audit.",
+    "ASSIGNMENT_NOT_OPEN": "That assignment is returned, or was a permanent issue.",
     "DUPLICATE_FINDING": "This property already has a finding. Replace it instead.",
     "FINDING_ALREADY_REPLACED": "That finding was already replaced. Replace the newest one.",
     "FINDING_NOT_FOUND": "That finding was not found.",
@@ -390,7 +390,12 @@ def _command(request, user, row, action):
     if action == "record":
         entry = {}
         code = request.POST.get("asset_code", "").strip()
-        assignment_id = request.POST.get("assignment_id", "")
+        listed = request.POST.get("assignment_id", "").strip()
+        other = request.POST.get("other_assignment_id", "").strip()
+        if listed and other and listed != other:
+            raise ValueError("two assignments named")
+        # An assignment not on the expected list is entered by its ID (an unexpected finding).
+        assignment_id = listed or other
         if code:
             entry["asset_code"] = code
         if assignment_id:

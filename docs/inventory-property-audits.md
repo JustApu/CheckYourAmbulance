@@ -46,11 +46,11 @@ Opening an audit (`PROPERTY_AUDIT_OPEN`) takes a scope or a schedule. It capture
 - each in-scope asset that is in service or out of service, with its recorded location, custodian, responsible party and open assignment;
 - each open temporary or indefinite quantity assignment, with its outstanding quantity.
 
-Permanently issued, retired and written-off property is not expected. A scope of more than 2,000 entries is refused (`AUDIT_SCOPE_TOO_LARGE`).
+Permanently issued, retired and written-off property is not expected. A scope of more than 2,000 entries is refused (`AUDIT_SCOPE_TOO_LARGE`). The scope is applied in the database and each read stops one past the limit, so a large agency is refused without reading all of its property.
 
 ## Findings
 
-Findings are recorded by any number of auditors together (`PROPERTY_AUDIT_RECORD`, up to 100 at a time); each finding keeps its auditor. An asset is found by its tag, barcode or serial number (in that order), or by id. A quantity assignment must be one the audit expects, and its finding gives the quantity found. A finding may add where the property was found, who had it, whether it was damaged, a note, and, for an asset only, its condition.
+Findings are recorded by any number of auditors together (`PROPERTY_AUDIT_RECORD`, up to 100 at a time); each finding keeps its auditor. An asset is found by its tag, barcode or serial number (in that order), or by id. A quantity assignment is chosen from the expected list or, when it is not on it, entered by its assignment ID; its finding gives the quantity found. A quantity assignment not on the list is *unexpected* only if it is still open, temporary or indefinite, with some outstanding (`ASSIGNMENT_NOT_OPEN` otherwise), and needs *property* at its home location as an expected one does. A finding may add where the property was found, who had it, whether it was damaged, a note, and, for an asset only, its condition.
 
 A recorded condition is the asset's own `CONDITION_CHANGED` event of the same command (PROP-12), and changes the asset's current condition. The finding keeps that event. Recording the asset's current condition again writes no event.
 
