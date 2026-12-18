@@ -15,8 +15,10 @@ from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
+from cya.authorization.custom_roles import assign_custom_role, create_custom_role
 from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.authorization.roles import grant_initial_crew
+from cya.authorization.views import ROLE_LABELS
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import backdating, costs, thresholds
@@ -558,6 +560,16 @@ class BackdatingPageTests(BackdatingCase):
         self.assertContains(page, "has never been changed")
 
     def test_the_page_changes_the_window_and_shows_its_history(self):
+        with test_agency_modules({INVENTORY}):
+            auditors = self.invoke(create_custom_role, name="Synthetic stock auditors").body[
+                "custom_role_id"
+            ]
+            self.invoke(
+                assign_custom_role,
+                custom_role_id=auditors,
+                user_id=str(self.admin.pk),
+                assigned=True,
+            )
         data = {"operation_id": str(uuid4()), "window_hours": "36", "revision": "0"}
         response = self.call(self.admin, data)
         self.assertEqual(response.status_code, 302)
@@ -565,6 +577,13 @@ class BackdatingPageTests(BackdatingCase):
         page = self.call(self.admin)
         self.assertContains(page, "36 hours")
         self.assertContains(page, "revision 1")
+        # The revision names the roles its actor held when it was recorded.
+        revision = backdating.current_window(self.org.pk)
+        self.assertEqual(revision.actor_custom_roles_at_time, [str(auditors)])
+        held = ", ".join(ROLE_LABELS[role] for role in revision.actor_roles_at_time)
+        self.assertIn("ADMINISTRATOR", revision.actor_roles_at_time)
+        self.assertContains(page, f"Roles held then: {held}.")
+        self.assertContains(page, "Custom roles held then: Synthetic stock auditors.")
         stale = {"operation_id": str(uuid4()), "window_hours": "12", "revision": "0"}
         self.assertContains(self.call(self.admin, stale), "Someone else changed", status_code=409)
         for bad in ("", "x", "-1", "721", "1.5"):

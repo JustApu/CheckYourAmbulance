@@ -29,7 +29,7 @@
 <section class="panel" aria-labelledby="backdating-history">
   <h2 id="backdating-history">History</h2>
   {% for row in rows %}
-  <p><time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time>: {{ row.actor_user.display_name|default:row.actor_user.email }} set the window to {{ row.window_hours }} hour{{ row.window_hours|pluralize }} (revision {{ row.revision }}, operation {{ row.command.operation_id }})</p>
+  <p><time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time>: {{ row.actor_user.display_name|default:row.actor_user.email }} set the window to {{ row.window_hours }} hour{{ row.window_hours|pluralize }} (revision {{ row.revision }}, operation {{ row.command.operation_id }}). Roles held then: {{ row.standard_role_labels|join:", "|default:"none" }}. Custom roles held then: {{ row.custom_role_labels|join:", "|default:"none" }}.</p>
   {% empty %}<p>The window has never been changed; it has been 0 hours since Inventory started.</p>{% endfor %}
 </section>
 {% endif %}

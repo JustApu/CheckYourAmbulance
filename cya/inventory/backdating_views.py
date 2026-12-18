@@ -16,6 +16,8 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
+from cya.authorization.models import CustomRole
+from cya.authorization.views import ROLE_LABELS
 from cya.inventory import backdating
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import MAX_BACKDATING_WINDOW_HOURS
@@ -56,6 +58,31 @@ def _unavailable(request):
         },
         status=503,
     )
+
+
+def _with_roles(organization_id, rows):
+    """Name the standard and custom roles each revision's actor held when it was recorded.
+
+    Custom roles are recorded by id and shown by their current name.
+    """
+    custom_ids = {role_id for row in rows for role_id in row.actor_custom_roles_at_time}
+    names = (
+        dict(
+            CustomRole.objects.filter(
+                organization_id=organization_id, pk__in=custom_ids
+            ).values_list("pk", "name")
+        )
+        if custom_ids
+        else {}
+    )
+    names = {str(role_id): name for role_id, name in names.items()}
+    for row in rows:
+        row.standard_role_labels = [ROLE_LABELS.get(role, role) for role in row.actor_roles_at_time]
+        row.custom_role_labels = [
+            names.get(str(role_id), "Custom Inventory role")
+            for role_id in row.actor_custom_roles_at_time
+        ]
+    return rows
 
 
 def _whole(value):
@@ -101,7 +128,7 @@ def backdating_window(request):
                 return HttpResponseRedirect(reverse("inventory-backdating") + "?saved=1")
             status = refused
     try:
-        rows = backdating.history(user.organization_id)
+        rows = _with_roles(user.organization_id, backdating.history(user.organization_id))
     except DatabaseError:
         logger.error("backdating window unavailable")
         return _unavailable(request)
