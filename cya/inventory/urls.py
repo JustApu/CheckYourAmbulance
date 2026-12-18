@@ -16,6 +16,7 @@ from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
+from cya.inventory import import_views as inventory_import_views
 from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
 from cya.inventory import property_audit_views as inventory_property_audit_views
@@ -35,6 +36,13 @@ from cya.inventory import withdrawal_views as inventory_withdrawal_views
 
 urlpatterns = [
     path("", inventory_home_views.home, name="inventory-home"),
+    path("imports/", inventory_import_views.import_page, name="inventory-import"),
+    path(
+        "imports/templates/",
+        inventory_import_views.import_templates,
+        name="inventory-import-template",
+    ),
+    path("exports/", inventory_import_views.export_page, name="inventory-export"),
     path("access/", inventory_access_views.access, name="inventory-access"),
     path("stock/", inventory_stock_views.stock_list, name="inventory-stock"),
     path("value/", inventory_cost_views.stock_value, name="inventory-value"),

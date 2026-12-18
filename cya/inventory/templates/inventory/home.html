@@ -24,5 +24,7 @@
   <p><a class="button" href="{% url 'inventory-my-property' %}">My property</a> <a class="button" href="{% url 'inventory-incidents' %}">Property incidents</a></p>
   {% if can_use_directory %}<p><a class="button" href="{% url 'inventory-recipients' %}">Recipients</a></p>{% endif %}
   {% if can_manage_inventory_access %}<p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory access</a></p>{% endif %}
+  {% if can_import %}<p><a class="button" href="{% url 'inventory-import' %}">Inventory import</a></p>{% endif %}
+  {% if can_export %}<p><a class="button" href="{% url 'inventory-export' %}">Inventory export</a></p>{% endif %}
 </section>
 {% endblock %}

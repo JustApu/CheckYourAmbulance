@@ -1,0 +1,1016 @@
+"""Inventory import preview and command tests (SPEC IRP-4, issue #605)."""
+
+from uuid import uuid4
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test import RequestFactory
+from django.test.signals import template_rendered
+
+from cya.core.audit_commands import CommandRefused
+from cya.core.models import AuditEvent
+from cya.inventory.import_exports import export_kinds, export_records
+from cya.inventory.import_planner import build_plan, import_inventory
+from cya.inventory.import_views import export_page, import_page, import_templates
+from cya.inventory.imports import parse_upload, render_csv_zip, render_xlsx
+from cya.inventory.models import (
+    CatalogItem,
+    InventoryCount,
+    InventoryCountLine,
+    InventoryImportRecord,
+    InventoryReceipt,
+    LedgerTransaction,
+    StockThreshold,
+    StorageLocation,
+    Supplier,
+)
+from cya.inventory.tests.test_allocation import AllocationCase
+from cya.inventory.tests.test_ledger import LATER
+from cya.routing.modules import INVENTORY, test_agency_modules
+
+
+class ImportCase(AllocationCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from django.conf import settings
+
+        if getattr(settings, "CYA_TEST_WITHOUT_IMPORT_TRIGGERS", False):
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW TRIGGERS")
+                triggers = [row[0] for row in cursor.fetchall()]
+                for trigger in triggers:
+                    cursor.execute(f"DROP TRIGGER IF EXISTS `{trigger}`")
+                cursor.execute("SET FOREIGN_KEY_CHECKS=0")
+                for table, index in (
+                    ("inventory_receipt_event", "inv_receipt_evt_command"),
+                    ("inventory_count_event", "inv_count_evt_command"),
+                ):
+                    cursor.execute(f"SHOW INDEX FROM {table} WHERE Key_name = %s", [index])
+                    if cursor.fetchone():
+                        cursor.execute(f"ALTER TABLE {table} DROP INDEX {index}")
+                cursor.execute("SET FOREIGN_KEY_CHECKS=1")
+        cls._temporary_import_table = False
+        with connection.cursor() as cursor:
+            present = "inventory_import_record" in connection.introspection.table_names(cursor)
+        if not present:
+            with connection.schema_editor() as editor:
+                editor.create_model(InventoryImportRecord)
+            cls._temporary_import_table = True
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls._temporary_import_table:
+            with connection.schema_editor() as editor:
+                editor.delete_model(InventoryImportRecord)
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        from cya.inventory.receipt_types import ensure_default_receipt_types
+
+        ensure_default_receipt_types(str(self.org.pk))
+
+    def files(self, **records):
+        return render_csv_zip(records)
+
+    def preview(self, data, actor=None, filename="import.zip"):
+        parsed = parse_upload(filename, data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        return build_plan(actor or self.admin, parsed)
+
+    def confirm(self, data, token, actor=None, filename="import.zip"):
+        with test_agency_modules({INVENTORY}):
+            return import_inventory(
+                data=data,
+                filename=filename,
+                token=token,
+                **self.context(actor),
+            )
+
+
+class ImportPreviewTests(ImportCase):
+    def test_preview_writes_nothing_and_reports_permission_denials(self):
+        catalog = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[catalog])
+        before = (
+            CatalogItem.objects.count(),
+            AuditEvent.objects.count(),
+            InventoryImportRecord.objects.count(),
+        )
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.counts["CREATE"], 1)
+        self.assertEqual(
+            before,
+            (
+                CatalogItem.objects.count(),
+                AuditEvent.objects.count(),
+                InventoryImportRecord.objects.count(),
+            ),
+        )
+        denied = self.preview(data, self.supervisor)
+        self.assertIn("PERMISSION_DENIED", {error.code for error in denied.errors})
+
+    def test_catalog_locations_units_barcodes_and_suppliers_apply(self):
+        catalog = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "description": "Synthetic description",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        variant = {
+            "item_internal_id": "NEW-1",
+            "variant_internal_id": "NEW-1-S",
+            "attributes": '{"Size":"S"}',
+            "active": "TRUE",
+        }
+        location = {
+            "parent_path": "[]",
+            "name": "Synthetic new shelf",
+            "kind": "ORDINARY",
+            "state": "ACTIVE",
+        }
+        supplier = {"name": "Synthetic new supplier", "active": "TRUE"}
+        unit = {
+            "item_internal_id": "NEW-1",
+            "variant_internal_id": "NEW-1-S",
+            "unit": "box",
+            "base_quantity": "10",
+            "state": "ACTIVE",
+        }
+        barcode = {
+            "code": "00012345678905",
+            "item_internal_id": "NEW-1",
+            "variant_internal_id": "NEW-1-S",
+            "unit": "box",
+            "state": "ACTIVE",
+        }
+        data = self.files(
+            catalog=[catalog],
+            variants=[variant],
+            locations=[location],
+            suppliers=[supplier],
+            units=[unit],
+            barcodes=[barcode],
+        )
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        result = self.confirm(data, plan.token)
+        self.assertEqual(result.body["counts"]["CREATE"], 6)
+        item = CatalogItem.objects.get(internal_id="NEW-1")
+        self.assertEqual(item.variants.get().internal_id, "NEW-1-S")
+        self.assertEqual(item.unit_conversions.get().base_quantity, 10)
+        self.assertEqual(item.barcodes.get().code, "00012345678905")
+        self.assertTrue(Supplier.objects.filter(name="Synthetic new supplier").exists())
+        self.assertTrue(StorageLocation.objects.filter(name="Synthetic new shelf").exists())
+        self.assertEqual(InventoryImportRecord.objects.count(), 6)
+
+    def test_opening_balances_receipts_counts_prices_and_thresholds_apply(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5, lot="COUNT-LOT")])
+        opening = {
+            "opening_key": "OPEN-1",
+            "item_internal_id": "GLV-1",
+            "location_path": '["Synthetic supply shelf"]',
+            "quantity": "5",
+            "lot": "L1",
+            "expiry": LATER,
+            "unit_cost": "2.50",
+        }
+        threshold = {
+            "scope": "DIRECT",
+            "location_path": '["Synthetic supply shelf"]',
+            "item_internal_id": "GLV-1",
+            "minimum": "1",
+            "target": "5",
+            "clear": "FALSE",
+        }
+        receipt = {
+            "receipt_key": "RCPT-1",
+            "source_type": "OTHER",
+            "source_text": "Synthetic donation",
+            "receipt_type": "Other",
+            "received_on": "2026-12-01",
+        }
+        receipt_line = {
+            "receipt_key": "RCPT-1",
+            "line_number": "1",
+            "item_internal_id": "GLV-1",
+            "quantity": "3",
+            "location_path": '["Synthetic supply shelf"]',
+            "lot": "L2",
+            "expiry": LATER,
+        }
+        count = {
+            "count_key": "COUNT-1",
+            "scope_location_path": '["Synthetic supply shelf"]',
+            "title": "Synthetic imported count",
+        }
+        count_line = {
+            "count_key": "COUNT-1",
+            "line_number": "1",
+            "location_path": '["Synthetic supply shelf"]',
+            "item_internal_id": "GLV-1",
+            "lot": "COUNT-LOT",
+            "expiry": LATER,
+            "counted_quantity": "4",
+            "finding": "COUNTED",
+        }
+        supplier = {"name": "Synthetic supplier", "active": "TRUE"}
+        price = {
+            "supplier_name": "Synthetic supplier",
+            "item_internal_id": "GLV-1",
+            "supplier_item_code": "SUP-1",
+            "price": "1.25",
+            "quoted_on": "2026-12-01",
+        }
+        data = self.files(
+            opening_balances=[opening],
+            thresholds=[threshold],
+            receipts=[receipt],
+            receipt_lines=[receipt_line],
+            counts=[count],
+            count_lines=[count_line],
+            suppliers=[supplier],
+            supplier_prices=[price],
+        )
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        result = self.confirm(data, plan.token)
+        self.assertEqual(result.body["counts"]["CREATE"], 6)
+        self.assertEqual(
+            LedgerTransaction.objects.filter(transaction_type="OPENING_BALANCE").count(), 1
+        )
+        self.assertEqual(InventoryReceipt.objects.count(), 1)
+        self.assertEqual(InventoryCount.objects.get().status, "FINISHED")
+        self.assertEqual(StockThreshold.objects.count(), 1)
+        line = InventoryCountLine.objects.get()
+        self.assertEqual(line.counter_id, self.admin.pk)
+        self.assertEqual(
+            line.counted_at, InventoryImportRecord.objects.get(kind="counts").recorded_at
+        )
+        self.assertEqual(
+            AuditEvent.objects.filter(action="INVENTORY_IMPORT", outcome="SUCCEEDED").count(),
+            1,
+        )
+        exported = export_records(
+            self.admin,
+            set(__import__("cya.inventory.imports", fromlist=["IMPORT_ORDER"]).IMPORT_ORDER),
+        )
+        again = self.preview(render_xlsx(exported), filename="export.xlsx")
+        self.assertTrue(again.ok, again.errors)
+        self.assertEqual({record.action for record in again.records}, {"UNCHANGED"})
+        result = self.confirm(render_xlsx(exported), again.token, filename="export.xlsx")
+        self.assertEqual(result.body["counts"]["UNCHANGED"], len(again.records))
+
+    def test_one_file_can_create_and_reference_every_record_type(self):
+        records = {
+            "catalog": [
+                {
+                    "item_internal_id": "NEW-1",
+                    "name": "Synthetic imported item",
+                    "base_unit": "each",
+                    "kind": "INVENTORY",
+                    "tracking_mode": "CONSUMABLE",
+                    "lot_policy": "OPTIONAL",
+                    "expiry_policy": "OPTIONAL",
+                    "active": "TRUE",
+                }
+            ],
+            "variants": [
+                {
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "attributes": '{"Size":"S"}',
+                    "active": "TRUE",
+                }
+            ],
+            "locations": [
+                {
+                    "parent_path": "[]",
+                    "name": "Imported shelf",
+                    "kind": "ORDINARY",
+                    "state": "ACTIVE",
+                }
+            ],
+            "suppliers": [{"name": "Imported supplier", "active": "TRUE"}],
+            "units": [
+                {
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "unit": "box",
+                    "base_quantity": "2",
+                    "state": "ACTIVE",
+                }
+            ],
+            "barcodes": [
+                {
+                    "code": "00012345678905",
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "unit": "box",
+                    "state": "ACTIVE",
+                }
+            ],
+            "opening_balances": [
+                {
+                    "opening_key": "OPEN-NEW",
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "location_path": '["Imported shelf"]',
+                    "quantity": "5",
+                    "lot": "OPEN",
+                    "expiry": LATER,
+                    "unit_cost": "1.25",
+                }
+            ],
+            "thresholds": [
+                {
+                    "scope": "DIRECT",
+                    "location_path": '["Imported shelf"]',
+                    "item_internal_id": "NEW-1",
+                    "minimum": "1",
+                    "target": "5",
+                    "clear": "FALSE",
+                }
+            ],
+            "receipts": [
+                {
+                    "receipt_key": "RCPT-NEW",
+                    "source_type": "SUPPLIER",
+                    "supplier_name": "Imported supplier",
+                    "receipt_type": "Other",
+                    "received_on": "2026-12-01",
+                }
+            ],
+            "receipt_lines": [
+                {
+                    "receipt_key": "RCPT-NEW",
+                    "line_number": "1",
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "quantity": "3",
+                    "location_path": '["Imported shelf"]',
+                    "lot": "OPEN",
+                    "expiry": LATER,
+                    "unit_cost": "1.10",
+                }
+            ],
+            "counts": [
+                {
+                    "count_key": "COUNT-NEW",
+                    "scope_location_path": '["Imported shelf"]',
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "title": "Imported count",
+                }
+            ],
+            "count_lines": [
+                {
+                    "count_key": "COUNT-NEW",
+                    "line_number": "1",
+                    "location_path": '["Imported shelf"]',
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "lot": "OPEN",
+                    "expiry": LATER,
+                    "counted_quantity": "4",
+                    "finding": "COUNTED",
+                }
+            ],
+            "supplier_prices": [
+                {
+                    "supplier_name": "Imported supplier",
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "supplier_item_code": "SUP-NEW",
+                    "price": "1.25",
+                    "quoted_on": "2026-12-01",
+                },
+                {
+                    "supplier_name": "Imported supplier",
+                    "item_internal_id": "NEW-1",
+                    "variant_internal_id": "NEW-1-S",
+                    "supplier_item_code": "SUP-NEW",
+                    "price": "1.50",
+                    "quoted_on": "2026-12-02",
+                },
+            ],
+        }
+        data = self.files(**records)
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        result = self.confirm(data, plan.token)
+        self.assertEqual(result.body["counts"]["CREATE"], 12)
+        item = CatalogItem.objects.get(internal_id="NEW-1")
+        self.assertEqual(item.variants.get().internal_id, "NEW-1-S")
+        self.assertEqual(item.unit_conversions.get().base_quantity, 2)
+        self.assertEqual(item.barcodes.get().code, "00012345678905")
+        self.assertTrue(StorageLocation.objects.filter(name="Imported shelf").exists())
+        supplier = Supplier.objects.get(name="Imported supplier")
+        self.assertTrue(supplier.active)
+        self.assertEqual(supplier.catalog_items.get().supplier_item_code, "SUP-NEW")
+        self.assertEqual(supplier.catalog_items.get().quotes.count(), 2)
+        self.assertEqual(InventoryReceipt.objects.get().status, "POSTED")
+        self.assertEqual(InventoryCount.objects.get().status, "FINISHED")
+        self.assertEqual(InventoryCountLine.objects.get().counter_id, self.admin.pk)
+        self.assertEqual(
+            StockThreshold.objects.get(item=item, location__name="Imported shelf").scope,
+            "DIRECT",
+        )
+        self.assertEqual(
+            LedgerTransaction.objects.filter(transaction_type="OPENING_BALANCE").count(), 1
+        )
+
+    def test_bulk_rows_share_a_command_without_duplicate_history(self):
+        self.post(
+            "RECEIPT",
+            [
+                self.line(self.shelf, 5, lot="C1"),
+                self.line(self.shelf, 5, lot="C2"),
+            ],
+        )
+        data = self.files(
+            suppliers=[
+                {"name": "Bulk supplier", "active": "TRUE"},
+                {"name": "Inactive supplier", "active": "FALSE"},
+            ],
+            opening_balances=[
+                {
+                    "opening_key": "OPEN-1",
+                    "item_internal_id": "GLV-1",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "quantity": "2",
+                    "lot": "O1",
+                    "expiry": LATER,
+                },
+                {
+                    "opening_key": "OPEN-2",
+                    "item_internal_id": "GLV-1",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "quantity": "3",
+                    "lot": "O2",
+                    "expiry": LATER,
+                },
+            ],
+            thresholds=[
+                {
+                    "scope": "DIRECT",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "item_internal_id": "GLV-1",
+                    "minimum": "1",
+                    "target": "2",
+                    "clear": "FALSE",
+                },
+                {
+                    "scope": "DIRECT",
+                    "location_path": '["Synthetic cabinet"]',
+                    "item_internal_id": "GLV-1",
+                    "minimum": "1",
+                    "target": "2",
+                    "clear": "FALSE",
+                },
+            ],
+            receipts=[
+                {
+                    "receipt_key": "RCPT-1",
+                    "source_type": "OTHER",
+                    "source_text": "Synthetic first",
+                    "receipt_type": "Other",
+                    "received_on": "2026-12-01",
+                },
+                {
+                    "receipt_key": "RCPT-2",
+                    "source_type": "OTHER",
+                    "source_text": "Synthetic second",
+                    "receipt_type": "Other",
+                    "received_on": "2026-12-01",
+                },
+            ],
+            receipt_lines=[
+                {
+                    "receipt_key": "RCPT-1",
+                    "line_number": "1",
+                    "item_internal_id": "GLV-1",
+                    "quantity": "1",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "lot": "R1",
+                    "expiry": LATER,
+                },
+                {
+                    "receipt_key": "RCPT-2",
+                    "line_number": "1",
+                    "item_internal_id": "GLV-1",
+                    "quantity": "1",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "lot": "R2",
+                    "expiry": LATER,
+                },
+            ],
+            counts=[
+                {
+                    "count_key": "COUNT-1",
+                    "scope_location_path": '["Synthetic supply shelf"]',
+                    "title": "First imported count",
+                },
+                {
+                    "count_key": "COUNT-2",
+                    "scope_location_path": '["Synthetic supply shelf"]',
+                    "title": "Second imported count",
+                },
+            ],
+            count_lines=[
+                {
+                    "count_key": "COUNT-1",
+                    "line_number": "1",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "item_internal_id": "GLV-1",
+                    "lot": "C1",
+                    "expiry": LATER,
+                    "counted_quantity": "5",
+                    "finding": "COUNTED",
+                },
+                {
+                    "count_key": "COUNT-2",
+                    "line_number": "1",
+                    "location_path": '["Synthetic supply shelf"]',
+                    "item_internal_id": "GLV-1",
+                    "lot": "C2",
+                    "expiry": LATER,
+                    "counted_quantity": "5",
+                    "finding": "COUNTED",
+                },
+            ],
+        )
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(data, plan.token)
+        self.assertEqual(InventoryReceipt.objects.count(), 2)
+        self.assertEqual(InventoryReceipt.objects.filter(status="POSTED").count(), 2)
+        self.assertEqual(InventoryCount.objects.filter(status="FINISHED").count(), 2)
+        self.assertEqual(StockThreshold.objects.count(), 2)
+        self.assertEqual(
+            LedgerTransaction.objects.filter(transaction_type="OPENING_BALANCE").count(), 2
+        )
+        inactive = Supplier.objects.get(name="Inactive supplier")
+        self.assertFalse(inactive.active)
+        self.assertEqual(inactive.revision, 2)
+        self.assertEqual(
+            list(inactive.events.order_by("sequence").values_list("event_type", flat=True)),
+            ["CREATED", "DEACTIVATED"],
+        )
+
+    def test_supplier_updates_and_new_price_links_are_ordered(self):
+        from cya.inventory import suppliers as supplier_commands
+
+        supplier = self.invoke(
+            supplier_commands.create_supplier,
+            values={"name": "Original supplier", "contact_person": "Before"},
+        ).body["supplier_id"]
+        updated = self.files(
+            suppliers=[
+                {
+                    "name": "Original supplier",
+                    "contact_person": "Synthetic changed contact",
+                    "active": "TRUE",
+                }
+            ],
+            supplier_prices=[
+                {
+                    "supplier_name": "Original supplier",
+                    "item_internal_id": "GLV-1",
+                    "supplier_item_code": "SUP-1",
+                    "price": "1.25",
+                    "quoted_on": "2026-12-01",
+                },
+                {
+                    "supplier_name": "Original supplier",
+                    "item_internal_id": "GLV-1",
+                    "supplier_item_code": "SUP-1",
+                    "price": "1.50",
+                    "quoted_on": "2026-12-02",
+                },
+            ],
+        )
+        plan = self.preview(updated)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(updated, plan.token)
+        supplier = Supplier.objects.get(pk=supplier)
+        self.assertEqual(
+            (supplier.contact_person, supplier.active, supplier.revision),
+            ("Synthetic changed contact", True, 2),
+        )
+        self.assertEqual(
+            list(supplier.events.order_by("sequence").values_list("event_type", flat=True)),
+            ["CREATED", "UPDATED"],
+        )
+        self.assertEqual(supplier.catalog_items.count(), 1)
+        self.assertEqual(supplier.catalog_items.get().quotes.count(), 2)
+        self.assertEqual(
+            supplier.catalog_items.get().item.events.filter(event_type="SOURCE_ADDED").count(), 1
+        )
+
+        doomed = self.invoke(
+            supplier_commands.create_supplier,
+            values={"name": "Deactivate me", "contact_person": "Synthetic"},
+        ).body["supplier_id"]
+        deactivated = self.files(
+            suppliers=[
+                {
+                    "name": "Deactivate me",
+                    "contact_person": "Synthetic",
+                    "active": "FALSE",
+                }
+            ]
+        )
+        plan = self.preview(deactivated)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(deactivated, plan.token)
+        supplier = Supplier.objects.get(pk=doomed)
+        self.assertFalse(supplier.active)
+        self.assertEqual(supplier.revision, 2)
+        self.assertEqual(
+            list(supplier.events.order_by("sequence").values_list("event_type", flat=True)),
+            ["CREATED", "DEACTIVATED"],
+        )
+
+    def test_cost_hidden_export_reimports_unchanged_for_a_restricted_user(self):
+        self.allow("view_stock", self.shelf, role="SUPERVISOR")
+        self.allow("manage_stock", self.shelf, role="SUPERVISOR")
+        self.post(
+            "OPENING_BALANCE",
+            [self.line(self.shelf, 3, lot="COST", unit_cost="2.50")],
+        )
+        exported = export_records(self.supervisor, {"opening_balances"})
+        self.assertEqual(exported["opening_balances"][0]["unit_cost"], "")
+        data = render_xlsx(exported)
+        plan = self.preview(data, actor=self.supervisor, filename="export.xlsx")
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual([record.action for record in plan.records], ["UNCHANGED"])
+        self.confirm(data, plan.token, actor=self.supervisor, filename="export.xlsx")
+        again = self.preview(data, actor=self.supervisor, filename="export.xlsx")
+        self.assertTrue(again.ok, again.errors)
+        self.assertEqual([record.action for record in again.records], ["UNCHANGED"])
+
+    def test_app_created_opening_and_receipt_reimport_without_a_new_ledger_fk(self):
+        from cya.inventory import receiving
+        from cya.inventory import suppliers as supplier_commands
+        from cya.inventory.models import ReceiptType
+
+        opening_id = self.post(
+            "OPENING_BALANCE",
+            [self.line(self.shelf, 4, lot="APP", unit_cost="1.25")],
+        )
+        supplier_id = self.invoke(
+            supplier_commands.create_supplier,
+            values={"name": "App receipt supplier"},
+        ).body["supplier_id"]
+        receipt_type = ReceiptType.objects.get(organization=self.org, seed_key="OTHER")
+        receipt_id = self.invoke(
+            receiving.create_receipt,
+            header={
+                "source_type": "SUPPLIER",
+                "supplier_id": supplier_id,
+                "receipt_type": str(receipt_type.pk),
+                "received_on": "2026-12-01",
+            },
+            lines=[self.line(self.shelf, 2, lot="APP-R", unit_cost="2.00")],
+        ).body["receipt_id"]
+        self.invoke(receiving.post_receipt, receipt_id=receipt_id, revision=1)
+        exported = export_records(self.admin, {"opening_balances", "receipts", "receipt_lines"})
+        data = render_xlsx(exported)
+        plan = self.preview(data, filename="export.xlsx")
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual({record.action for record in plan.records}, {"UNCHANGED"})
+        result = self.confirm(data, plan.token, filename="export.xlsx")
+        self.assertEqual(result.body["counts"]["UNCHANGED"], 2)
+        self.assertEqual(InventoryImportRecord.objects.count(), 0)
+        self.assertTrue(LedgerTransaction.objects.filter(pk=opening_id).exists())
+        self.assertEqual(InventoryReceipt.objects.get().status, "POSTED")
+
+    def test_variant_from_another_item_is_refused(self):
+        item_a = self.create_item(internal_id="ITEM-A")
+        self.create_item(internal_id="ITEM-B")
+        self.add_variant(item_a, "VAR-X", {"Size": "S"})
+        data = self.files(
+            variants=[
+                {
+                    "item_internal_id": "ITEM-B",
+                    "variant_internal_id": "VAR-X",
+                    "attributes": '{"Size":"S"}',
+                    "active": "TRUE",
+                }
+            ]
+        )
+        parsed = parse_upload("import.zip", data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        plan = build_plan(self.admin, parsed)
+        self.assertIn("VARIANT_NOT_OF_ITEM", {error.code for error in plan.errors})
+        self.assertFalse(plan.records)
+
+    def test_same_file_replay_does_not_overwrite_an_external_edit(self):
+        from cya.inventory import catalog
+
+        row = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[row])
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(data, plan.token)
+        self.invoke(
+            catalog.update_item,
+            item_id=str(CatalogItem.objects.get(internal_id="NEW-1").pk),
+            revision=1,
+            values={
+                "internal_id": "NEW-1",
+                "name": "Externally edited name",
+                "base_unit": "each",
+                "kind": "INVENTORY",
+                "tracking_mode": "CONSUMABLE",
+                "lot_policy": "OPTIONAL",
+                "expiry_policy": "OPTIONAL",
+            },
+        )
+        again = self.preview(data)
+        self.assertTrue(again.ok, again.errors)
+        self.assertEqual([record.action for record in again.records], ["UNCHANGED"])
+        self.confirm(data, again.token)
+        self.assertEqual(
+            CatalogItem.objects.get(internal_id="NEW-1").name, "Externally edited name"
+        )
+
+    def test_location_retirement_saves_before_its_history_event(self):
+        from cya.inventory.models import StorageLocationEvent
+
+        location_id = self.location("Retire this imported location")
+        data = self.files(
+            locations=[
+                {
+                    "parent_path": "[]",
+                    "name": "Retire this imported location",
+                    "kind": "ORDINARY",
+                    "state": "RETIRED",
+                }
+            ]
+        )
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(data, plan.token)
+        location = StorageLocation.objects.get(pk=location_id)
+        self.assertEqual(location.state, "RETIRED")
+        event = StorageLocationEvent.objects.get(location=location, event_type="RETIRED")
+        self.assertEqual((event.event_type, event.state), ("RETIRED", "RETIRED"))
+
+    def test_replay_conflict_and_stale_preview(self):
+        row = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[row])
+        plan = self.preview(data)
+        first = self.confirm(data, plan.token)
+        self.assertFalse(first.replayed)
+        again = self.preview(data)
+        self.assertTrue(again.ok, again.errors)
+        self.assertEqual(again.counts["UNCHANGED"], 1)
+        second = self.confirm(data, again.token)
+        self.assertEqual(second.body["counts"]["UNCHANGED"], 1)
+        self.assertEqual(CatalogItem.objects.filter(internal_id="NEW-1").count(), 1)
+
+        changed = {**row, "name": "Synthetic changed name"}
+        conflict_data = self.files(catalog=[changed])
+        conflict = self.preview(conflict_data)
+        self.assertIn("IMPORT_KEY_CONFLICT", {error.code for error in conflict.errors})
+
+        stale = self.preview(data)
+        from cya.inventory import catalog
+
+        self.invoke(
+            catalog.update_item,
+            item_id=str(CatalogItem.objects.get(internal_id="NEW-1").pk),
+            revision=1,
+            values={
+                "internal_id": "NEW-1",
+                "name": "Synthetic externally changed",
+                "base_unit": "each",
+                "kind": "INVENTORY",
+                "tracking_mode": "CONSUMABLE",
+                "lot_policy": "OPTIONAL",
+                "expiry_policy": "OPTIONAL",
+            },
+        )
+        with self.assertRaises(CommandRefused) as caught:
+            self.confirm(data, stale.token)
+        self.assertEqual(caught.exception.reason_code, "STALE_PREVIEW")
+
+    def test_xlsx_confirm_uses_the_same_parser(self):
+        row = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = render_xlsx({"catalog": [row]})
+        plan = self.preview(data, filename="import.xlsx")
+        self.assertTrue(plan.ok, plan.errors)
+        result = self.confirm(data, plan.token, filename="import.xlsx")
+        self.assertEqual(result.body["counts"]["CREATE"], 1)
+
+    def test_export_reimports_unchanged_and_hides_unpermitted_types(self):
+        row = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[row])
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(data, plan.token)
+        exported = export_records(self.admin, {"catalog"})
+        self.assertIn("catalog", exported)
+        round_trip = render_xlsx(exported)
+        again = self.preview(round_trip, filename="export.xlsx")
+        self.assertTrue(again.ok, again.errors)
+        self.assertEqual(again.counts["UNCHANGED"], 2)
+        result = self.confirm(round_trip, again.token, filename="export.xlsx")
+        self.assertEqual(result.body["counts"]["UNCHANGED"], 2)
+        self.assertEqual(CatalogItem.objects.filter(internal_id="NEW-1").count(), 1)
+        self.assertNotIn("catalog", export_records(self.supervisor, {"catalog"}))
+        self.assertNotIn("catalog", export_kinds(self.supervisor))
+
+
+class ImportPageTests(ImportCase):
+    def call(self, view, user, method="get", data=None, path="/inventory/imports/"):
+        factory = RequestFactory()
+        if method == "post":
+            request = factory.post(path, data or {})
+        else:
+            request = factory.get(path, data or {})
+        request.cya_user = user
+        rendered = []
+
+        def capture(sender, template, context, **kwargs):
+            rendered.append(context)
+
+        template_rendered.connect(capture)
+        try:
+            with test_agency_modules({INVENTORY}):
+                response = view(request)
+        finally:
+            template_rendered.disconnect(capture)
+        if rendered:
+            response.context_data = rendered[-1]
+        return response
+
+    def test_import_page_previews_and_confirms_with_the_same_file(self):
+        row = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[row])
+        upload = SimpleUploadedFile("import.zip", data)
+        response = self.call(import_page, self.admin, "post", {"action": "preview", "file": upload})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context_data["plan"].ok)
+        token = response.context_data["token"]
+        operation = str(uuid4())
+        response = self.call(
+            import_page,
+            self.admin,
+            "post",
+            {
+                "action": "confirm",
+                "token": token,
+                "operation_id": operation,
+                "file": SimpleUploadedFile("import.zip", data),
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context_data["applied"])
+        self.assertTrue(CatalogItem.objects.filter(internal_id="NEW-1").exists())
+        self.assertEqual(self.call(import_page, self.supervisor).status_code, 403)
+
+    def test_offboarding_export_is_served_read_only_and_audited_in_routing(self):
+        from unittest import mock
+
+        from cya.view_as.context import OffboardingContext, bind
+
+        row = {
+            "item_internal_id": "NEW-1",
+            "name": "Synthetic new item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[row])
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(data, plan.token)
+        context = OffboardingContext(
+            user_id=str(self.admin.pk),
+            agency_id=str(self.org.pk),
+            offboarding_id=str(uuid4()),
+        )
+        with (
+            mock.patch("cya.routing.audit.record_change") as record,
+            bind(context),
+        ):
+            response = self.call(
+                export_page,
+                self.admin,
+                data={
+                    "download": "1",
+                    "operation_id": str(uuid4()),
+                    "format": "xlsx",
+                    "catalog": "1",
+                },
+                path="/inventory/exports/",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("attachment", response["Content-Disposition"])
+        self.assertEqual(record.call_args.kwargs["action"], "INVENTORY_EXPORT")
+        self.assertEqual(record.call_args.kwargs["agency"], str(self.org.pk))
+
+    def test_template_download_and_audited_export(self):
+        response = self.call(import_templates, self.admin, path="/inventory/imports/templates/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("attachment", response["Content-Disposition"])
+        operation_id = str(uuid4())
+        response = self.call(
+            export_page,
+            self.admin,
+            data={
+                "download": "1",
+                "operation_id": operation_id,
+                "format": "xlsx",
+                "catalog": "1",
+            },
+            path="/inventory/exports/",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("attachment", response["Content-Disposition"])
+        self.assertTrue(
+            AuditEvent.objects.filter(action="INVENTORY_EXPORT", outcome="SUCCEEDED").exists()
+        )
+        replay = self.call(
+            export_page,
+            self.admin,
+            data={
+                "download": "1",
+                "operation_id": operation_id,
+                "format": "xlsx",
+                "catalog": "1",
+            },
+            path="/inventory/exports/",
+        )
+        self.assertEqual(replay.status_code, 200)
+        self.assertIn("attachment", replay["Content-Disposition"])
+        self.assertEqual(
+            AuditEvent.objects.filter(action="INVENTORY_EXPORT", outcome="SUCCEEDED").count(), 1
+        )

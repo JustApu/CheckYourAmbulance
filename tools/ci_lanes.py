@@ -69,6 +69,13 @@ MIGRATION_TEST_INPUTS = frozenset(
         "cya/inventory/tests/test_property.py",
         "cya/inventory/tests/test_catalog.py",
         "cya/checklists/tests/support.py",
+        # Issue #605: import 0069 forward/reverse checks reuse the inventory test fixtures.
+        "cya/inventory/tests/test_import_migration.py",
+        "cya/inventory/tests/test_imports.py",
+        "cya/inventory/tests/test_lots.py",
+        "cya/inventory/tests/test_ledger.py",
+        "cya/inventory/tests/test_units.py",
+        "cya/inventory/tests/test_allocation.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and

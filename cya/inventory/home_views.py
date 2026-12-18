@@ -108,6 +108,11 @@ def home(request):
             audits_due = sum(
                 1 for row in visible_schedules(user) if row.state in ("due", "overdue")
             )
+        from cya.inventory.import_exports import export_kinds
+        from cya.inventory.import_views import _may_enter_import
+
+        can_import = _may_enter_import(user)
+        can_export = bool(export_kinds(user))
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
@@ -115,6 +120,7 @@ def home(request):
         can_return = can_transfer = can_dispose = False
         can_hold = can_recall = False
         audits_due = 0
+        can_import = can_export = False
     return render(
         request,
         "inventory/home.html",
@@ -139,5 +145,7 @@ def home(request):
             "can_scan": can_scan,
             "can_use_property": can_use_property,
             "audits_due": audits_due,
+            "can_import": can_import,
+            "can_export": can_export,
         },
     )
