@@ -213,7 +213,19 @@ class ScopeTests(AuditCase):
     def test_text_scopes_match_exactly_before_the_limit(self):
         # The database compares case-insensitively, the scope exactly: a category that differs only
         # in case must neither fill the candidate limit nor be expected.
-        category = CatalogItem.objects.get(pk=self.item_id).category
+        # The fixture item has no category; give it one with letters so the scope filters.
+        from cya.inventory import catalog
+        from cya.inventory.tests.test_property import MONITOR
+
+        item = CatalogItem.objects.get(pk=self.item_id)
+        category = "Synthetic Monitors"
+        self.invoke(
+            catalog.update_item,
+            item_id=self.item_id,
+            revision=item.revision,
+            values={**MONITOR, "category": category},
+        )
+        self.assertNotEqual(category.swapcase(), category)
         with (
             mock.patch.object(audits, "MAX_AUDIT_EXPECTED", 1),
             CaptureQueriesContext(connection) as queries,
