@@ -1,0 +1,65 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Entitlement compliance</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The issuance exception was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<section class="panel" aria-labelledby="compliance-summary">
+  <h2 id="compliance-summary">Recipient compliance and suggestions</h2>
+  <p>Shows each active recipient's required and optional items from their eligibility groups and issuance templates. Nothing is issued, bought or recovered automatically.</p>
+  {% for row in summary %}
+  <div class="panel">
+    <h3>{{ row.recipient.name }} — {% if row.is_compliant %}Compliant{% else %}{{ row.missing_count }} missing, {{ row.partial_count }} partial{% endif %}</h3>
+    <p><a href="{% url 'inventory-size-preferences' %}?recipient={{ row.recipient.pk }}">Size preferences</a></p>
+    <table>
+      <thead><tr><th scope="col">Template</th><th scope="col">Item</th><th scope="col">Suggested variant</th><th scope="col">Issued / limit</th><th scope="col">Status</th><th scope="col">Exceptions</th></tr></thead>
+      <tbody>
+      {% for ev in row.evaluations %}
+        <tr>
+          <td>{{ ev.template.name }}</td>
+          <td>{{ ev.line.item.name }}{% if not ev.line.required %} (optional){% endif %}</td>
+          <td>{% if ev.suggested_variant %}{{ ev.suggested_variant.internal_id }}{% elif ev.size_preference %}Size: {{ ev.size_preference.size_label }}{% else %}Any{% endif %}</td>
+          <td>{{ ev.counted_issued }} / {{ ev.effective_limit }} ({{ ev.remaining }} remaining)</td>
+          <td>{{ ev.status }}</td>
+          <td>
+            {% for exc in ev.exceptions %}
+            <div>
+              {{ exc.exception_type }}{% if exc.extra_quantity %} (+{{ exc.extra_quantity }}){% endif %}: {{ exc.reason }}
+              <form method="post" style="display:inline">
+                {% csrf_token %}
+                <input type="hidden" name="operation_id" value="{{ operation_id }}">
+                <input type="hidden" name="action" value="revoke_exception">
+                <input type="hidden" name="exception_id" value="{{ exc.pk }}">
+                <input type="hidden" name="revision" value="{{ exc.revision }}">
+                <button type="submit">Revoke</button>
+              </form>
+            </div>
+            {% endfor %}
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="operation_id" value="{{ operation_id }}">
+              <input type="hidden" name="action" value="grant_exception">
+              <input type="hidden" name="recipient_id" value="{{ row.recipient.pk }}">
+              <input type="hidden" name="line_id" value="{{ ev.line.pk }}">
+              <select name="exception_type" aria-label="Exception type">
+                <option value="EXTRA_QUANTITY">Extra quantity</option>
+                <option value="WAIVE_REQUIRED">Waive required</option>
+                <option value="EARLY_REPLACEMENT">Early replacement</option>
+              </select>
+              <input name="extra_quantity" placeholder="Extra qty" inputmode="numeric" size="6" aria-label="Extra quantity">
+              <input name="reason" placeholder="Reason" required aria-label="Exception reason">
+              <button type="submit">Grant exception</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% empty %}
+  <p>No active recipients match any active issuance templates.</p>
+  {% endfor %}
+</section>
+<p><a href="{% url 'inventory-home' %}">Inventory home</a></p>
+{% endif %}
+{% endblock %}

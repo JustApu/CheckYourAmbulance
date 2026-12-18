@@ -82,6 +82,13 @@ ROUTES = frozenset(
         "inventory-property-audit-new",
         "inventory-property-audit-schedules",
         "inventory-property-audit",
+        # Issue #618: property issuance policies and entitlements (PROP-13).
+        "inventory-eligibility-groups",
+        "inventory-eligibility-group",
+        "inventory-issuance-templates",
+        "inventory-issuance-template",
+        "inventory-entitlements",
+        "inventory-size-preferences",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
@@ -218,6 +225,14 @@ VIEW_AS_READABLE = frozenset(
         "inventory-property-audit-new",
         "inventory-property-audit-schedules",
         "inventory-property-audit",
+        # Issuance policies and entitlements (issue #618): readable as the target user; writes
+        # are POSTs, refused under view-as by the middleware.
+        "inventory-eligibility-groups",
+        "inventory-eligibility-group",
+        "inventory-issuance-templates",
+        "inventory-issuance-template",
+        "inventory-entitlements",
+        "inventory-size-preferences",
         ACCESS_ROUTE,
     }
 )
@@ -286,6 +301,12 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-property-audit-new",
         "inventory-property-audit-schedules",
         "inventory-property-audit",
+        "inventory-eligibility-groups",
+        "inventory-eligibility-group",
+        "inventory-issuance-templates",
+        "inventory-issuance-template",
+        "inventory-entitlements",
+        "inventory-size-preferences",
     }
 )
 
@@ -325,6 +346,13 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         # Property audits and their schedules (PROP-10, PROP-11, issue #616).
         "PROPERTY_AUDIT": "PropertyAudit",
         "PROPERTY_AUDIT_SCHEDULE": "PropertyAuditSchedule",
+        # Property issuance policies and entitlements (PROP-13, issue #618).
+        "ELIGIBILITY_GROUP": "EligibilityGroup",
+        "ELIGIBILITY_GROUP_MEMBER": "EligibilityGroupMember",
+        "ISSUANCE_TEMPLATE": "IssuanceTemplate",
+        "ISSUANCE_TEMPLATE_LINE": "IssuanceTemplateLine",
+        "SIZE_PREFERENCE": "SizePreference",
+        "ISSUANCE_EXCEPTION": "IssuanceException",
     }
 )
 
@@ -380,6 +408,12 @@ APPEND_ONLY_TABLES = frozenset(
         "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
         "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
         "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
+        "eligibility_group_event",  # issue #618: eligibility group history (PROP-13, AUD-1)
+        "eligibility_group_member_event",  # issue #618: group membership history (PROP-13, AUD-1)
+        "issuance_template_event",  # issue #618: issuance template history (PROP-13, AUD-1)
+        "issuance_template_line_event",  # issue #618: template line history (PROP-13, AUD-1)
+        "size_preference_event",  # issue #618: size preference history (PROP-13, AUD-1)
+        "issuance_exception_event",  # issue #618: issuance exception history (PROP-13, AUD-1)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -414,6 +448,12 @@ MUTABLE_TABLES = frozenset(
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
         "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
         "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
+        "eligibility_group",  # issue #618: eligibility groups, deactivated never deleted (PROP-13)
+        "eligibility_group_member",  # issue #618: group memberships, deactivated never deleted
+        "issuance_template",  # issue #618: issuance templates, deactivated never deleted (PROP-13)
+        "issuance_template_line",  # issue #618: template lines, deactivated never deleted
+        "size_preference",  # issue #618: recipient size preferences (PROP-13)
+        "issuance_exception",  # issue #618: issuance exceptions, revoked never deleted (PROP-13)
     }
 )
 # Versioned tables: each change is a new revision row that names its prior one.
@@ -431,6 +471,18 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "issuance_exception_event",
+    "issuance_exception",
+    "size_preference_event",
+    "size_preference",
+    "issuance_template_line_event",
+    "issuance_template_line",
+    "issuance_template_event",
+    "issuance_template",
+    "eligibility_group_member_event",
+    "eligibility_group_member",
+    "eligibility_group_event",
+    "eligibility_group",
     "property_audit_event",
     "property_audit_resolution",
     "property_audit_finding",

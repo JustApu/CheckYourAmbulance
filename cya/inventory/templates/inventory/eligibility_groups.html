@@ -1,0 +1,29 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Eligibility groups</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The eligibility group was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if can_manage %}
+<section class="panel" aria-labelledby="group-add">
+  <h2 id="group-add">Add an eligibility group</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label>Name <input name="name" value="{{ form.name }}" maxlength="200" required></label></p>
+    <p><label>Description <input name="description" value="{{ form.description }}"></label></p>
+    <p><button type="submit">Add eligibility group</button></p>
+  </form>
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="group-list">
+  <h2 id="group-list">Groups</h2>
+  {% for group in groups %}
+  <p><a href="{% url 'inventory-eligibility-group' group.pk %}">{{ group.name }}</a>{% if not group.active %} <em>Inactive</em>{% endif %}{% if group.description %} — {{ group.description }}{% endif %}</p>
+  {% empty %}
+  <p>No eligibility groups defined.</p>
+  {% endfor %}
+</section>
+<p><a href="{% url 'inventory-issuance-templates' %}">Issuance templates</a> | <a href="{% url 'inventory-home' %}">Inventory home</a></p>
+{% endif %}
+{% endblock %}

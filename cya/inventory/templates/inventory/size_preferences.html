@@ -1,0 +1,74 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Size preferences</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The size preference was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if is_manager and recipients %}
+<section class="panel" aria-labelledby="size-recipient-pick">
+  <h2 id="size-recipient-pick">Select recipient</h2>
+  <form method="get">
+    <p><label>Recipient
+      <select name="recipient">
+        {% for rec in recipients %}
+        <option value="{{ rec.pk }}"{% if recipient and rec.pk == recipient.pk %} selected{% endif %}>{{ rec.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">View</button></p>
+  </form>
+</section>
+{% endif %}
+{% if recipient == None %}
+<section class="panel">
+  <p>Your account is not linked to a recipient record, so no size preferences are shown.</p>
+</section>
+{% else %}
+<section class="panel" aria-labelledby="size-pref-set">
+  <h2 id="size-pref-set">Set size preference for {{ recipient.name }}</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="set">
+    <input type="hidden" name="recipient_id" value="{{ recipient.pk }}">
+    <p><label>Item
+      <select name="item_id" required>
+        {% for item in items %}
+        <option value="{{ item.pk }}">{{ item.name }} ({{ item.internal_id }})</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    <p><label>Preferred variant (optional)
+      <select name="preferred_variant_id">
+        <option value="">None (use size label)</option>
+        {% for variant in variants %}
+        <option value="{{ variant.pk }}">{{ variant.item.name }} — {{ variant.internal_id }}</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    <p><label>Size label <input name="size_label" maxlength="100"></label>
+       <label>Notes <input name="notes"></label></p>
+    <p><button type="submit">Save size preference</button></p>
+  </form>
+</section>
+<section class="panel" aria-labelledby="size-pref-list">
+  <h2 id="size-pref-list">Recorded size preferences</h2>
+  {% for pref in preferences %}
+  <p><strong>{{ pref.item.name }}</strong>: {% if pref.preferred_variant %}{{ pref.preferred_variant.internal_id }}{% endif %}{% if pref.size_label %} ({{ pref.size_label }}){% endif %}{% if pref.notes %} — {{ pref.notes }}{% endif %}
+    <form method="post" style="display:inline">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <input type="hidden" name="action" value="clear">
+      <input type="hidden" name="recipient_id" value="{{ recipient.pk }}">
+      <input type="hidden" name="item_id" value="{{ pref.item_id }}">
+      <button type="submit">Clear</button>
+    </form>
+  </p>
+  {% empty %}
+  <p>No size preferences recorded.</p>
+  {% endfor %}
+</section>
+{% endif %}
+<p><a href="{% url 'inventory-my-property' %}">My property</a> | <a href="{% url 'inventory-home' %}">Inventory home</a></p>
+{% endif %}
+{% endblock %}

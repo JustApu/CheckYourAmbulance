@@ -5183,3 +5183,490 @@ class PropertyAuditEvent(models.Model):
 
     def __str__(self):
         return f"PropertyAuditEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Property issuance policies and entitlements (SPEC 10.13 PROP-13, issue #618).
+MAX_ISSUANCE_NAME = 200
+MAX_ISSUANCE_REASON = 4000
+MAX_SIZE_LABEL = 100
+MAX_REPLACEMENT_INTERVAL_DAYS = 36500
+ELIGIBILITY_GROUP_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+ELIGIBILITY_MEMBER_EVENT_TYPES = ("ADDED", "REMOVED", "RE_ADDED")
+ISSUANCE_TEMPLATE_EVENT_TYPES = ("CREATED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+ISSUANCE_TEMPLATE_LINE_EVENT_TYPES = ("ADDED", "UPDATED", "DEACTIVATED", "REACTIVATED")
+ISSUANCE_LINE_RETURN_POLICIES = ("INHERIT", "DAYS", "INDEFINITE", "NEVER_RETURNED")
+SIZE_PREFERENCE_EVENT_TYPES = ("SET", "CLEARED")
+ISSUANCE_EXCEPTION_TYPES = ("EXTRA_QUANTITY", "WAIVE_REQUIRED", "EARLY_REPLACEMENT")
+ISSUANCE_EXCEPTION_EVENT_TYPES = ("GRANTED", "REVOKED")
+
+
+class EligibilityGroup(models.Model):
+    """An agency-defined eligibility group for property entitlements (PROP-13), independent of
+    security roles (IAZ-2: managed by inventory settings at the agency root)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=MAX_ISSUANCE_NAME)
+    name_key = models.CharField(max_length=300, db_collation="utf8mb4_bin")
+    description = models.TextField(blank=True, default="")
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "eligibility_group"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="eligibility_group_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "name_key"], name="eligibility_group_name"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="eligibility_group_named"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="eligibility_group_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"EligibilityGroup {self.name} ({self.pk})"
+
+
+class EligibilityGroupEvent(models.Model):
+    """One immutable change to an eligibility group, with its state after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    group = models.ForeignKey(EligibilityGroup, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "eligibility_group_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="eligibility_group_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["group", "sequence"], name="eligibility_group_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="eligibility_group_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="eligibility_group_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=ELIGIBILITY_GROUP_EVENT_TYPES),
+                name="eligibility_group_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"EligibilityGroupEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class EligibilityGroupMember(models.Model):
+    """Membership of a recipient in an eligibility group (PROP-13)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    group = models.ForeignKey(EligibilityGroup, on_delete=models.PROTECT, related_name="members")
+    recipient = models.ForeignKey(
+        Recipient, on_delete=models.PROTECT, related_name="eligibility_memberships"
+    )
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "eligibility_group_member"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="eligibility_member_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "group", "recipient"],
+                name="eligibility_member_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="eligibility_member_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"EligibilityGroupMember {self.group_id}:{self.recipient_id} ({self.pk})"
+
+
+class EligibilityGroupMemberEvent(models.Model):
+    """One immutable change to an eligibility group membership."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    member = models.ForeignKey(
+        EligibilityGroupMember, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "eligibility_group_member_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="eligibility_member_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["member", "sequence"], name="eligibility_member_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="eligibility_member_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="eligibility_member_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=ELIGIBILITY_MEMBER_EVENT_TYPES),
+                name="eligibility_member_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"EligibilityGroupMemberEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class IssuanceTemplate(models.Model):
+    """An issuance template listing entitled items for an eligibility group or all recipients
+    (PROP-13)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    name = models.CharField(max_length=MAX_ISSUANCE_NAME)
+    name_key = models.CharField(max_length=300, db_collation="utf8mb4_bin")
+    description = models.TextField(blank=True, default="")
+    eligibility_group = models.ForeignKey(
+        EligibilityGroup, null=True, on_delete=models.PROTECT, related_name="templates"
+    )
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "issuance_template"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="issuance_template_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "name_key"], name="issuance_template_name"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="issuance_template_named"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="issuance_template_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceTemplate {self.name} ({self.pk})"
+
+
+class IssuanceTemplateEvent(models.Model):
+    """One immutable change to an issuance template, with its state after the change."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    template = models.ForeignKey(IssuanceTemplate, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "issuance_template_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="issuance_template_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["template", "sequence"], name="issuance_template_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="issuance_template_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="issuance_template_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=ISSUANCE_TEMPLATE_EVENT_TYPES),
+                name="issuance_template_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceTemplateEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class IssuanceTemplateLine(models.Model):
+    """One item line in an issuance template (PROP-13): required/optional, quantity limit,
+    replacement interval, and optional return-policy override."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    template = models.ForeignKey(IssuanceTemplate, on_delete=models.PROTECT, related_name="lines")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    required = models.BooleanField(default=True)
+    quantity_limit = models.PositiveIntegerField(default=1)
+    replacement_interval_days = models.PositiveIntegerField(null=True)
+    return_policy = models.CharField(max_length=14, default="INHERIT")
+    return_policy_days = models.PositiveIntegerField(null=True)
+    notes = models.TextField(blank=True, default="")
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "issuance_template_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="issuance_line_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(quantity_limit__gte=1), name="issuance_line_qty_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(replacement_interval_days__isnull=True)
+                | models.Q(
+                    replacement_interval_days__gte=1,
+                    replacement_interval_days__lte=MAX_REPLACEMENT_INTERVAL_DAYS,
+                ),
+                name="issuance_line_interval_bounds",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    return_policy="DAYS",
+                    return_policy_days__gte=1,
+                    return_policy_days__lte=MAX_RETURN_POLICY_DAYS,
+                )
+                | models.Q(
+                    return_policy__in=("INHERIT", "INDEFINITE", "NEVER_RETURNED"),
+                    return_policy_days__isnull=True,
+                ),
+                name="issuance_line_return_policy",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="issuance_line_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceTemplateLine {self.template_id}:{self.item_id} ({self.pk})"
+
+
+class IssuanceTemplateLineEvent(models.Model):
+    """One immutable change to an issuance template line."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    line = models.ForeignKey(IssuanceTemplateLine, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "issuance_template_line_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="issuance_line_evt_org_id"),
+            models.UniqueConstraint(fields=["line", "sequence"], name="issuance_line_evt_sequence"),
+            models.UniqueConstraint(fields=["command"], name="issuance_line_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="issuance_line_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=ISSUANCE_TEMPLATE_LINE_EVENT_TYPES),
+                name="issuance_line_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceTemplateLineEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class SizePreference(models.Model):
+    """A recipient's size/variant preference for a catalog item (PROP-13), visible only to
+    property managers and the person themselves."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    recipient = models.ForeignKey(
+        Recipient, on_delete=models.PROTECT, related_name="size_preferences"
+    )
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    preferred_variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    size_label = models.CharField(max_length=MAX_SIZE_LABEL, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "size_preference"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="size_pref_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "recipient", "item"], name="size_pref_recipient_item"
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="size_pref_revision"),
+        ]
+
+    def __str__(self):
+        return f"SizePreference {self.recipient_id}:{self.item_id} ({self.pk})"
+
+
+class SizePreferenceEvent(models.Model):
+    """One immutable change to a recipient's size preference."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    preference = models.ForeignKey(SizePreference, on_delete=models.PROTECT, related_name="events")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "size_preference_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="size_pref_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["preference", "sequence"], name="size_pref_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="size_pref_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="size_pref_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=SIZE_PREFERENCE_EVENT_TYPES),
+                name="size_pref_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"SizePreferenceEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+class IssuanceException(models.Model):
+    """An audited exception to an issuance template line for a specific recipient (PROP-13)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    recipient = models.ForeignKey(
+        Recipient, on_delete=models.PROTECT, related_name="issuance_exceptions"
+    )
+    template_line = models.ForeignKey(
+        IssuanceTemplateLine, on_delete=models.PROTECT, related_name="exceptions"
+    )
+    exception_type = models.CharField(max_length=20)
+    extra_quantity = models.PositiveIntegerField(null=True)
+    reason = models.TextField()
+    expires_on = models.DateField(null=True)
+    active = models.BooleanField(default=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "issuance_exception"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="issuance_exception_org_id"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(exception_type__in=ISSUANCE_EXCEPTION_TYPES),
+                name="issuance_exception_type",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(exception_type="EXTRA_QUANTITY", extra_quantity__gte=1)
+                    | models.Q(
+                        exception_type__in=("WAIVE_REQUIRED", "EARLY_REPLACEMENT"),
+                        extra_quantity__isnull=True,
+                    )
+                ),
+                name="issuance_exception_extra_qty",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="issuance_exception_reason"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="issuance_exception_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceException {self.exception_type} ({self.pk})"
+
+
+class IssuanceExceptionEvent(models.Model):
+    """One immutable change to an issuance exception."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    exception = models.ForeignKey(
+        IssuanceException, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveBigIntegerField()
+    event_type = models.CharField(max_length=12)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "issuance_exception_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="issuance_exception_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["exception", "sequence"], name="issuance_exception_evt_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="issuance_exception_evt_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="issuance_exception_evt_seq_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=ISSUANCE_EXCEPTION_EVENT_TYPES),
+                name="issuance_exception_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceExceptionEvent {self.event_type} #{self.sequence} ({self.pk})"

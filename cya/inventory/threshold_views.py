@@ -355,6 +355,9 @@ def replenishment(request):
         if not visibility.may_enter():
             return _deny(request, user, "VIEW_INVENTORY_REPLENISHMENT")
         short, rows = thresholds.suggest(user)
+        from cya.inventory import entitlements
+
+        anticipated_demand = entitlements.anticipated_entitlement_demand(user.organization_id)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("replenishment unavailable (%s)", type(error).__name__)
         return _unavailable(request, template)
@@ -364,6 +367,7 @@ def replenishment(request):
         {
             "title": "Replenishment",
             "short": short,
+            "anticipated_demand": anticipated_demand,
             "rows": [
                 {
                     "row": row,

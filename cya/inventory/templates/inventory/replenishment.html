@@ -24,6 +24,24 @@
     </tbody>
   </table>
 </section>
+{% if anticipated_demand %}
+<section class="panel" aria-labelledby="anticipated-demand-title">
+  <h2 id="anticipated-demand-title">Anticipated entitlement demand</h2>
+  <p>Unmet required items from active issuance templates and eligibility groups (PROP-13). Nothing is issued or purchased automatically.</p>
+  <table>
+    <thead><tr><th scope="col">Item</th><th scope="col">Suggested variant</th><th scope="col">Quantity needed</th></tr></thead>
+    <tbody>
+    {% for entry in anticipated_demand %}
+      <tr>
+        <td>{{ entry.item.name }} ({{ entry.item.internal_id }})</td>
+        <td>{% if entry.variant %}{{ entry.variant.internal_id }}{% else %}Any variant{% endif %}</td>
+        <td>{{ entry.quantity }} {{ entry.item.base_unit }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 <p><a href="{% url 'inventory-thresholds' %}">All thresholds</a></p>
 {% endif %}
 {% endblock %}

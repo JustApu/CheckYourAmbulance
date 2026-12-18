@@ -413,6 +413,8 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-hold": (("hold_id", "hold_id"),),
     "inventory-threshold": (("threshold_id", "threshold_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
+    "inventory-eligibility-group": (("group_id", "group_id"),),
+    "inventory-issuance-template": (("template_id", "template_id"),),
 }
 
 # Query values taken from the seeded values: (query key, key in the seed's values) by route name.
@@ -656,6 +658,20 @@ def seed_view_as_records(*, organization, crew, admin_context):
 
     audit = record_audit(organization=organization, user=crew, title="Synthetic view-as audit")
 
+    from cya.inventory.models import EligibilityGroup, IssuanceTemplate
+
+    group = EligibilityGroup.objects.create(
+        organization=organization,
+        name="Synthetic view-as group",
+        name_key="synthetic view-as group",
+    )
+    issuance_template = IssuanceTemplate.objects.create(
+        organization=organization,
+        name="Synthetic view-as template",
+        name_key="synthetic view-as template",
+        eligibility_group=group,
+    )
+
     return {
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
@@ -676,4 +692,6 @@ def seed_view_as_records(*, organization, crew, admin_context):
         # #596: the posted return's RETURN transaction, for the transaction page.
         "transaction_id": str(returned.posted_transaction_id),
         "threshold_id": str(threshold.pk),
+        "group_id": str(group.pk),
+        "template_id": str(issuance_template.pk),
     }
