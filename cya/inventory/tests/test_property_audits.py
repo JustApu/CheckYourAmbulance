@@ -826,7 +826,9 @@ class AuditPageTests(AuditCase):
         self.finish(audit_id)
         return audit_id, InventoryDiscrepancy.objects.get(kind="PROPERTY_FINDING")
 
-    def test_a_property_finding_discrepancy_shows_its_finding_to_an_adjust_only_manager(self):
+    def test_a_property_finding_discrepancy_hides_its_finding_without_property(self):
+        # The finding's fields are audit records (IAZ-5): an adjust-only manager works the
+        # discrepancy from its own facts; with property at the subject home it sees the finding.
         audit_id, row = self.finished_discrepancy()
         path = f"/inventory/discrepancies/{row.pk}/"
         audit_path = reverse("inventory-property-audit", args=[audit_id])
@@ -834,9 +836,9 @@ class AuditPageTests(AuditCase):
         self.allow("adjust", self.station)
         self.deny("property", None)
         page = self.call(discrepancy_detail, self.supervisor, path, discrepancy_id=str(row.pk))
-        self.assertContains(page, "Audit finding")
-        self.assertContains(page, "1: Damaged, asset A-100")
-        self.assertContains(page, "Source audit")
+        self.assertNotContains(page, "Audit finding")
+        self.assertNotContains(page, "1: Damaged, asset A-100")
+        self.assertNotContains(page, "Source audit")
         self.assertNotContains(page, audit_path)
         # The manager may work it, but is offered no correction link (#616).
         self.assertContains(page, 'value="note"')
@@ -844,6 +846,15 @@ class AuditPageTests(AuditCase):
         self.assertContains(
             self.call(discrepancy_detail, self.admin, path, discrepancy_id=str(row.pk)), audit_path
         )
+
+    def test_a_property_finding_discrepancy_shows_its_finding_with_property(self):
+        audit_id, row = self.finished_discrepancy()
+        path = f"/inventory/discrepancies/{row.pk}/"
+        self.allow("view_stock", self.station)
+        self.allow("property", self.station)
+        page = self.call(discrepancy_detail, self.supervisor, path, discrepancy_id=str(row.pk))
+        self.assertContains(page, "Audit finding")
+        self.assertContains(page, "1: Damaged, asset A-100")
 
     def test_a_correction_is_not_linked_to_a_property_finding_discrepancy(self):
         _audit_id, row = self.finished_discrepancy()
