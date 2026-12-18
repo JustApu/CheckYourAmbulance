@@ -158,14 +158,17 @@ def _visible(user, discrepancy_id):
 
 def _audit_finding(user, row):
     """The context of a PROPERTY_FINDING's audit finding (DSC-1, #616). Its fields are audit
-    records, so they are shown only with property at the finding's subject home, as on the audit
-    page; a viewer without it sees the discrepancy's own facts only. The audit is linked only if
-    the user may view it (IAZ-2, IAZ-5)."""
+    records, so they are shown only to a viewer who may both see the finding (property at its
+    subject home) and view its audit (property at the audit's scope home), as on the audit page;
+    any other viewer sees the discrepancy's own facts only (IAZ-2, IAZ-5)."""
     finding = row.source_audit_finding
     if finding is None:
         return None
     access = Access(user)
-    if not property_audits.may_see(access, finding.home_location_id):
+    if not (
+        property_audits.may_see(access, finding.home_location_id)
+        and property_audits.may_view(access, finding.audit)
+    ):
         return None
     return {
         "finding": finding,
@@ -174,7 +177,6 @@ def _audit_finding(user, row):
         "expected_quantity": (
             finding.expected.outstanding_quantity if finding.expected is not None else None
         ),
-        "audit_link": property_audits.may_view(access, finding.audit),
     }
 
 

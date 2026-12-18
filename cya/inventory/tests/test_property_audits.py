@@ -820,8 +820,8 @@ class AuditPageTests(AuditCase):
             self.call(audit_list, self.crew, "/inventory/property-audits/").status_code, 403
         )
 
-    def finished_discrepancy(self):
-        audit_id = self.open({"home_location_id": self.station})
+    def finished_discrepancy(self, scope=None):
+        audit_id = self.open({"home_location_id": self.station} if scope is None else scope)
         self.record(audit_id, {"asset_code": "A-100", "damaged": True})
         self.finish(audit_id)
         return audit_id, InventoryDiscrepancy.objects.get(kind="PROPERTY_FINDING")
@@ -855,6 +855,24 @@ class AuditPageTests(AuditCase):
         page = self.call(discrepancy_detail, self.supervisor, path, discrepancy_id=str(row.pk))
         self.assertContains(page, "Audit finding")
         self.assertContains(page, "1: Damaged, asset A-100")
+
+    def test_a_whole_agency_finding_is_hidden_from_a_station_only_property_viewer(self):
+        # The finding's subject is at the station, but the audit's scope home is the root: a
+        # viewer who may not open the audit sees none of its records (#707 review).
+        audit_id, row = self.finished_discrepancy(scope={})
+        path = f"/inventory/discrepancies/{row.pk}/"
+        audit_path = reverse("inventory-property-audit", args=[audit_id])
+        self.allow("view_stock", self.station)
+        self.deny("property", None)
+        self.allow("property", self.station)
+        page = self.call(discrepancy_detail, self.supervisor, path, discrepancy_id=str(row.pk))
+        self.assertNotContains(page, "Audit finding")
+        self.assertNotContains(page, "1: Damaged, asset A-100")
+        self.assertNotContains(page, "Source audit")
+        self.assertNotContains(page, audit_path)
+        admin_page = self.call(discrepancy_detail, self.admin, path, discrepancy_id=str(row.pk))
+        self.assertContains(admin_page, "1: Damaged, asset A-100")
+        self.assertContains(admin_page, audit_path)
 
     def test_a_correction_is_not_linked_to_a_property_finding_discrepancy(self):
         _audit_id, row = self.finished_discrepancy()

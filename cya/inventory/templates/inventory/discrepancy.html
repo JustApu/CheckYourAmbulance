@@ -18,7 +18,7 @@
     {% if row.source_transaction %}<dt>Source transaction</dt><dd><code>{{ row.source_transaction.pk }}</code></dd>{% endif %}
     {% if row.source_count_line %}<dt>Source count</dt><dd><a href="{% url 'inventory-count' row.source_count_line.count_id %}">The count whose reconciliation found this difference</a></dd>{% endif %}
     {% if audit_finding %}{% with finding=audit_finding.finding audit=audit_finding.audit %}
-    <dt>Source audit</dt><dd>{% if audit_finding.audit_link %}<a href="{% url 'inventory-property-audit' audit.pk %}">{{ audit.title|default:"Property audit" }}</a>{% else %}{{ audit.title|default:"Property audit" }}{% endif %}, opened <time datetime="{{ audit.opened_at|utc_iso }}">{{ audit.opened_at|station_time }}</time></dd>
+    <dt>Source audit</dt><dd><a href="{% url 'inventory-property-audit' audit.pk %}">{{ audit.title|default:"Property audit" }}</a>, opened <time datetime="{{ audit.opened_at|utc_iso }}">{{ audit.opened_at|station_time }}</time></dd>
     <dt>Audit finding</dt><dd>{{ finding.finding_number }}: {{ audit_finding.kind_label }}{% if finding.asset_id %}, asset {{ finding.asset.asset_tag }}{% else %}, quantity issued (assignment <code>{{ finding.assignment_id }}</code>){% endif %}</dd>
     {% if not finding.asset_id %}<dt>Counted</dt><dd>{{ finding.counted_quantity|default_if_none:"none" }}</dd>
     <dt>Expected</dt><dd>{{ audit_finding.expected_quantity|default_if_none:"none (not expected)" }}</dd>{% endif %}

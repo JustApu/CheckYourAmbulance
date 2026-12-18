@@ -78,7 +78,7 @@ The kind is worked out from the finding, first match wins:
 - *records corrected*, linking the asset event, assignment event or incident of the same property that corrected them (`LINK_NOT_OF_ASSET` otherwise);
 - *no action*, with a reason.
 
-When every finding that needs attention is reconciled, the audit is *reconciled*. The discrepancies themselves are worked on the discrepancy pages, which show the discrepancy's own facts to anyone who may view it. The audit finding behind it (the audit, the finding's kind, its asset tag or assignment, and the counted and expected quantities) is an audit record, so it is shown only with property at the finding's subject home, as on the audit page (IAZ-5); the audit is linked only for those who may view it (property at its scope home). A property finding is reconciled here, never by linking a stock correction to its discrepancy (`NOT_LINKABLE`); the page offers no correction link for it.
+When every finding that needs attention is reconciled, the audit is *reconciled*. The discrepancies themselves are worked on the discrepancy pages, which show the discrepancy's own facts to anyone who may view it. The audit finding behind it (the audit, the finding's kind, its asset tag or assignment, and the counted and expected quantities) is an audit record, so it is shown, with a link to the audit, only to a viewer with property both at the finding's subject home and at the audit's scope home, as on the audit page (IAZ-2, IAZ-5). A property finding is reconciled here, never by linking a stock correction to its discrepancy (`NOT_LINKABLE`); the page offers no correction link for it.
 
 ## Schedules
 
