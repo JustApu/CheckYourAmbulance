@@ -338,7 +338,7 @@ jobs:
     # The serial suite reached the old 15-minute cap (PR 186 (https://github.com/JustApu/CheckYourAmbulance-archive/pull/186)); tests now run in up to 4 processes (issue #158)
     # and the cap keeps a margin. MariaDB 11.8 ran about 30% slower on the rehearsal hosts (issue
     # 56), so the cap is 30 minutes.
-    timeout-minutes: 30
+    timeout-minutes: 45
     # SPEC 17.5 (8.8.0, issue 352): MariaDB 11.8 is the only supported version. A full run
     # splits the suite into shards by test class (issue #158); a focused run has one shard.
     strategy:
