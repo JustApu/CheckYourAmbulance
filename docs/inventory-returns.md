@@ -1,6 +1,6 @@
 # Inventory returns
 
-A return records supply stock that comes back into a storage location: unused stock back from an ambulance, training, a station, an event or elsewhere. It is posted at once as one `RETURN` ledger transaction; there is no draft. A return may name the posted withdrawal the stock left with, and is then capped by what that withdrawal took (SPEC 10.8 MOV-9, 10.7 LED-2, CST-1, LOT-1, LOT-3; issue #593).
+A return records supply stock that comes back into a storage location: unused stock back from an ambulance, training, a station, an event or elsewhere. It is posted at once as one `RETURN` ledger transaction; there is no draft. It may be effective earlier, under the agency's [backdating window](inventory-backdating.md), but never before the withdrawal or shortfall it names. A return may name the posted withdrawal the stock left with, and is then capped by what that withdrawal took (SPEC 10.8 MOV-9, 10.7 LED-2, CST-1, LOT-1, LOT-3; issue #593).
 
 The service is `cya.inventory.returns`; the pages are in `cya.inventory.return_views`. The command is `INVENTORY_RETURN_POST`.
 

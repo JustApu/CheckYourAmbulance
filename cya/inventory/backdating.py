@@ -92,6 +92,77 @@ def beyond(effective_at, recorded_at, hours):
     return effective_at < recorded_at - datetime.timedelta(hours=hours)
 
 
+def request_fields(effective_at, reason):
+    """The effective instant and reason as a posting command's request records them (part B).
+
+    Empty when the posting is effective now with no reason, so a request that does not backdate
+    digests exactly as it did before backdating could be entered.
+    """
+    if effective_at is None and not reason:
+        return {}
+    if isinstance(effective_at, datetime.datetime):
+        effective_at = effective_at.isoformat()
+    return {"effective_at": effective_at, "reason": reason}
+
+
+def effective_field(effective_at):
+    """The effective instant alone, for a command whose request already records its own reason
+    (a disposition, a transfer close): empty when it is effective now."""
+    if effective_at is None:
+        return {}
+    return {"effective_at": request_fields(effective_at, "")["effective_at"]}
+
+
+def not_before(effective_at, earlier, code):
+    """Refuse ``code`` when a backdated posting would be effective before ``earlier``.
+
+    For a posting that follows another: a receipt or close of a two-stage transfer after its
+    dispatch, a linked return after what it returns. ``effective_at`` None (now) never is.
+    """
+    effective_at = ledger_effective_at(effective_at)
+    if effective_at is not None and earlier is not None and effective_at < earlier:
+        raise CommandRefused(code)
+
+
+def ledger_effective_at(value):
+    """An aware instant or None, as the ledger accepts it (``INVALID_EFFECTIVE_AT`` otherwise)."""
+    if value is None:
+        return None
+    if not isinstance(value, datetime.datetime) or value.utcoffset() is None:
+        raise CommandRefused("INVALID_EFFECTIVE_AT")
+    return value
+
+
+def as_of_instant(value):
+    """The instant a draft's groups are chosen for (part B): None for now, otherwise an aware
+    instant no later than now. It only chooses and checks groups as they were then; the posting's
+    own effective instant, window and permissions are decided when it posts."""
+    instant = ledger_effective_at(value)
+    if instant is not None and instant > timezone.now():
+        raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+    return instant
+
+
+def as_of_field(as_of):
+    """The ``as_of`` a draft command's request records: empty when groups are chosen for now."""
+    if as_of is None:
+        return {}
+    return {"as_of": as_of.isoformat() if isinstance(as_of, datetime.datetime) else as_of}
+
+
+def may_enter(user):
+    """Whether entry pages offer ``user`` an effective date and time (LCR-3, part B).
+
+    When the agency's window is above 0, or when the user holds *backdate beyond window*
+    somewhere. The posting command still decides at each location.
+    """
+    from cya.inventory.receiving import Access
+
+    if window_hours(user.organization_id) > 0:
+        return True
+    return Access(user).anywhere("backdate_beyond_window")
+
+
 def history(organization_id, *, limit=MAX_HISTORY):
     """The agency's revisions, newest first."""
     return list(

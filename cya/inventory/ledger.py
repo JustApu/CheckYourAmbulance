@@ -679,7 +679,10 @@ def prepare_posting(
     (the dispatch) or from it to the destination (a receipt), or a TRANSIT_SHORTFALL out of it
     (the close). An expired group may
     be dispatched only when the destination is a quarantine location (LOT-3). The caller locks
-    the transfer and creates the location before ``apply`` runs.
+    the transfer and creates the location before ``apply`` runs. A leg may be backdated (LCR-3,
+    #597): the window's override is checked where the leg is (``_affected``), and a receipt or
+    close is never effective before the dispatch, because the in-transit group would be negative
+    then (LCR-2); ``transfers`` refuses it first with its own reason.
 
     ``property_assignment_id`` is for the assignment commands only (PROP-5, CST-2, issue #613):
     a PROPERTY_ASSIGN or PROPERTY_RETURN posting names the assignment on every line, is
@@ -717,12 +720,9 @@ def prepare_posting(
     )
     if floor_at_zero and any(line["unit_conversion_id"] for line in cleaned):
         raise ValueError("a floored withdrawal posts base units")
-    if transit is not None and (
-        effective is not None
-        or any(
-            transit["location_id"] not in (line["location_id"], line["destination_location_id"])
-            for line in cleaned
-        )
+    if transit is not None and any(
+        transit["location_id"] not in (line["location_id"], line["destination_location_id"])
+        for line in cleaned
     ):
         raise ValueError("every line of a two-stage transfer posting moves stock in transit")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)

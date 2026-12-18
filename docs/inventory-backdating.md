@@ -1,6 +1,6 @@
 # Inventory backdating window
 
-SPEC 10.9 LCR-3 and LCR-4, OQ-99; [issue #597](https://github.com/JustApu/CheckYourAmbulance/issues/597). Code: `cya/inventory/backdating.py`, `cya/inventory/backdating_views.py`, the effective-instant checks in `cya/inventory/ledger.py` and `cya/inventory/corrections.py`, and migrations `0067_backdating_window` and `0068_backdating_window_rules`.
+SPEC 10.9 LCR-3 and LCR-4, OQ-99; [issue #597](https://github.com/JustApu/CheckYourAmbulance/issues/597). Code: `cya/inventory/backdating.py`, `cya/inventory/backdating_views.py`, `cya/inventory/backdating_entry.py` (the entry pages' Effective fields), the effective-instant checks in `cya/inventory/ledger.py` and `cya/inventory/corrections.py`, and migrations `0067_backdating_window` and `0068_backdating_window_rules`.
 
 ## The window
 
@@ -27,9 +27,31 @@ A posting is effective at its recorded instant unless an effective instant is gi
 - An instant no earlier than the recorded instant less the window is **within** the window. The posting needs only its own permissions, and no reason. The edge itself is within.
 - An earlier instant is **beyond** the window. The posting needs **backdate beyond window** at every location it affects and a reason (LCR-3, IAZ-2); without the reason it is refused with `BACKDATING_REASON_REQUIRED`, and without the permission it is denied. With a window of 0, every instant before the recorded one is beyond it.
 
-The locations a posting affects are its lines' locations and destinations. A two-stage transfer's in-transit location is never one of them; its authority location is. Two-stage transfer legs and property postings are effective now in this part of the work.
+The locations a posting affects are its lines' locations and destinations. A two-stage transfer's in-transit location is never one of them; its authority location is. So each leg of a two-stage transfer is judged where that leg is: a dispatch at the source only, a receipt or a close at the destination only. Being in transit grants nothing. A one-step transfer is judged at both ends. Property issues and returns are effective now.
 
 The recorded instant exists only once the command's receipt is written, after the posting is built. So the window, the reason and the *backdate beyond window* permission are judged once, in `apply`, against the receipt's recorded instant, under the agency lock. The posting's other permissions are checked when it is built. No build-time clock reading is used for the window: if the clock steps back between build and receipt, the rule at the recorded instant may be looser or stricter than the one the build would have read. The posting's audit snapshot records the window in force at its recorded instant and whether it was beyond it (`backdating`). Corrections follow the same rule.
+
+## Entering an effective date and time
+
+Receiving, withdrawals, returns, dispositions, one-step transfers, and a two-stage transfer's dispatch, receipt and close take an optional effective instant (`effective_at`). All but a disposition and a transfer close also take a backdating reason; those two already have a reason of their own, which serves beyond the window and is the ledger reason. A command's request records the instant and reason only when it is backdated, so a request effective now digests as before.
+
+Some postings follow another one, and may not be effective before it:
+
+| Posting | Not before | Reason |
+|---|---|---|
+| Transfer receipt or close | The dispatch | `EFFECTIVE_BEFORE_DISPATCH` |
+| Transfer close | A receipt of that transfer already recorded | `EFFECTIVE_BEFORE_RECEIPT` |
+| Return naming a withdrawal or a transit shortfall | That withdrawal's effective instant (when it was posted, if it was all overdraw and posted nothing to the ledger) or the shortfall's posting | `EFFECTIVE_BEFORE_SOURCE` |
+
+A backdated withdrawal does not floor at zero. Every line must be fully picked, and each group must have held its pick at the effective instant and at every later one; otherwise the withdrawal is refused (`INSUFFICIENT_STOCK`) and stays a draft. It never opens an overdraw. A withdrawal effective now still floors and opens one (MOV-6).
+
+A backdated withdrawal or transfer judges expiry on the agency's date at its effective instant: a group usable then may be taken even if it has expired since, and one expired then is refused (`STOCK_EXPIRED`) even if posting it now would be allowed into a quarantine destination only. Holds, quarantine, the source location's kind and the user's permissions are as they are now. The posting command revalidates its groups this way before the ledger, which checks expiry at the effective instant again for each leg.
+
+A withdrawal or transfer draft chooses its groups before it posts, so its editor takes the same choice, **Choose stock groups as of**, now or an earlier date and time. The suggestions, the groups a row may add, and the check when the draft is saved then judge expiry at that instant (`as_of` on the create and update commands, recorded in the request only when given; one later than now is refused with `EFFECTIVE_AT_IN_FUTURE`). It decides nothing about the posting: the draft stores no instant, and the posting's own effective instant, window, reason and permissions are decided when it posts. After a save the draft's page keeps the date and time, in its editor and in its **Effective** posting fields.
+
+A receipt's `received_on` stays the document's own date; backdating moves only its ledger transaction. Each document keeps when it was posted (its recorded instant). Its page shows **Backdated** with the effective instant, and the reason, when its transaction was effective earlier; a transfer shows this for its dispatch, each receipt and its close. The receiving, withdrawal, return, disposition and transfer lists mark such a row **Backdated** with the effective instant beside its status or posted time; a two-stage transfer in transit is marked for its dispatch.
+
+The pages show an **Effective** choice, now or an earlier date and time in the agency's time zone, which the field names, with a reason box, when the agency's window is above 0 or the user holds **backdate beyond window** at some location. The command still decides at each location. The date and time is what a `datetime-local` control sends, in the station's time zone; a time a clock change skips is refused (`INVALID_EFFECTIVE_AT`). When a backdated posting is denied, the page stays open and says that it needs the override, rather than showing the not-permitted page.
 
 ## Corrections
 

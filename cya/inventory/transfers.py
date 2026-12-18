@@ -53,7 +53,7 @@ from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import allocation, discrepancies, ledger, units
+from cya.inventory import allocation, backdating, discrepancies, ledger, units
 from cya.inventory.models import (
     MAX_TRANSFER_NOTES,
     TRANSFER_MODES,
@@ -245,7 +245,7 @@ def _base_quantity(org_id, source, line):
     return entered["base_quantity"]
 
 
-def _validate(user, header, line, quantity, picks):
+def _validate(user, header, line, quantity, picks, effective_at=None):
     # A two-stage transfer's destination is checked but needs no permission (MOV-8).
     operation = "TRANSFER_DISPATCH" if header["mode"] == "TWO_STAGE" else "TRANSFER"
     return allocation.validate(
@@ -257,17 +257,20 @@ def _validate(user, header, line, quantity, picks):
         destination_location_id=header["destination_location_id"],
         quantity=quantity,
         picks=picks,
+        effective_at=effective_at,
     )
 
 
-def _select(user, org_id, header, lines):
-    """Each line's base quantity and confirmed groups, which must cover it exactly (MOV-2)."""
+def _select(user, org_id, header, lines, as_of=None):
+    """Each line's base quantity and confirmed groups, which must cover it exactly (MOV-2).
+
+    Expiry is judged at ``as_of`` when the draft is chosen for an earlier posting (LCR-3)."""
     groups = set()
     for line in lines:
         line["base_quantity"] = _base_quantity(org_id, header["source_location_id"], line)
         if not line["picks"]:
             raise CommandRefused("SELECTION_REQUIRED")
-        selection = _validate(user, header, line, line["base_quantity"], line["picks"])
+        selection = _validate(user, header, line, line["base_quantity"], line["picks"], as_of)
         if selection.shortfall:
             raise CommandRefused("SELECTION_SHORT")
         for pick in line["picks"]:
@@ -462,9 +465,10 @@ def _header_of(row):
     }
 
 
-def _revalidate(user, header, existing):
-    """MOV-3: every line is revalidated against stock now. Under the agency lock no other
-    posting moves these groups, and the ledger checks them again as it writes."""
+def _revalidate(user, header, existing, effective_at=None):
+    """MOV-3: every line is revalidated against stock now, with expiry judged at the posting's
+    effective instant (LCR-3). Under the agency lock no other posting moves these groups, and the
+    ledger checks them again as it writes."""
     for line in existing:
         values = {
             "item_id": str(line.item_id),
@@ -476,7 +480,7 @@ def _revalidate(user, header, existing):
         ]
         if not picks:
             raise CommandRefused("SELECTION_REQUIRED")
-        if _validate(user, header, values, line.base_quantity, picks).shortfall:
+        if _validate(user, header, values, line.base_quantity, picks, effective_at).shortfall:
             raise CommandRefused("SELECTION_SHORT")
 
 
@@ -493,8 +497,11 @@ def _group(pick):
 # Commands -------------------------------------------------------------------------------------
 
 
-def create_transfer(*, header, lines=(), **context):
-    """Create a draft transfer between two locations, with any lines (MOV-3, MOV-7)."""
+def create_transfer(*, header, lines=(), as_of=None, **context):
+    """Create a draft transfer between two locations, with any lines (MOV-3, MOV-7).
+
+    ``as_of`` chooses and checks the groups as they were at an earlier instant, for a posting to
+    be backdated there (LCR-3); the posting decides its own instant."""
     org_id = context["organization_id"]
     transfer_id = new_id()
 
@@ -504,7 +511,7 @@ def create_transfer(*, header, lines=(), **context):
         pair = (values["source_location_id"], values["destination_location_id"], values["mode"])
         _require_drafting(actor, Access(actor.user), [pair])
         _check_locations(org_id, values)
-        _select(actor.user, org_id, values, cleaned)
+        _select(actor.user, org_id, values, cleaned, backdating.as_of_instant(as_of))
         audit = {}
 
         def apply(receipt, current):
@@ -520,10 +527,15 @@ def create_transfer(*, header, lines=(), **context):
 
         return _plan(transfer_id, apply, audit)
 
-    return _run(context, "INVENTORY_TRANSFER_CREATE", {"header": header, "lines": lines}, build)
+    return _run(
+        context,
+        "INVENTORY_TRANSFER_CREATE",
+        {"header": header, "lines": lines, **backdating.as_of_field(as_of)},
+        build,
+    )
 
 
-def update_transfer(*, transfer_id, revision, header, lines, **context):
+def update_transfer(*, transfer_id, revision, header, lines, as_of=None, **context):
     """Replace a draft's locations, notes and all its lines; drafts only, at the current
     revision."""
     transfer_id = canonical_id(transfer_id)
@@ -537,7 +549,7 @@ def update_transfer(*, transfer_id, revision, header, lines, **context):
         pair = (values["source_location_id"], values["destination_location_id"], values["mode"])
         _require_drafting(actor, Access(actor.user), [_pair(row), pair])
         _check_locations(org_id, values)
-        _select(actor.user, org_id, values, cleaned)
+        _select(actor.user, org_id, values, cleaned, backdating.as_of_instant(as_of))
         prior = snapshot(row, existing)
         audit = {}
 
@@ -556,7 +568,13 @@ def update_transfer(*, transfer_id, revision, header, lines, **context):
     return _run(
         context,
         "INVENTORY_TRANSFER_UPDATE",
-        {"transfer_id": transfer_id, "revision": revision, "header": header, "lines": lines},
+        {
+            "transfer_id": transfer_id,
+            "revision": revision,
+            "header": header,
+            "lines": lines,
+            **backdating.as_of_field(as_of),
+        },
         build,
     )
 
@@ -589,8 +607,12 @@ def discard_transfer(*, transfer_id, revision, **context):
     )
 
 
-def post_transfer(*, transfer_id, revision, **context):
-    """Post a draft, revalidated now, as one TRANSFER transaction (MOV-3, MOV-7, LED-4)."""
+def post_transfer(*, transfer_id, revision, effective_at=None, reason="", **context):
+    """Post a draft, revalidated now, as one TRANSFER transaction (MOV-3, MOV-7, LED-4).
+
+    Effective now, or at ``effective_at`` under the agency's backdating window, with ``reason``
+    beyond it (LCR-3); beyond it, the override is needed at both ends.
+    """
     transfer_id = canonical_id(transfer_id)
     org_id = context["organization_id"]
     transaction_id = new_id()
@@ -605,7 +627,7 @@ def post_transfer(*, transfer_id, revision, **context):
             raise CommandRefused("TRANSFER_IS_TWO_STAGE")
         header = _header_of(row)
         _check_locations(org_id, header)
-        _revalidate(actor.user, header, existing)
+        _revalidate(actor.user, header, existing, effective_at)
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
         post = ledger.prepare_posting(
             actor,
@@ -624,6 +646,8 @@ def post_transfer(*, transfer_id, revision, **context):
                 }
                 for line, pick in picks
             ],
+            effective_at=effective_at,
+            reason=reason,
         )
         prior = snapshot(row, existing)
         audit = {}
@@ -642,7 +666,11 @@ def post_transfer(*, transfer_id, revision, **context):
     return _run(
         context,
         "INVENTORY_TRANSFER_POST",
-        {"transfer_id": transfer_id, "revision": revision},
+        {
+            "transfer_id": transfer_id,
+            "revision": revision,
+            **backdating.request_fields(effective_at, reason),
+        },
         build,
     )
 
@@ -652,12 +680,13 @@ def transit_name(transfer_id):
     return f"In transit: transfer {reference(transfer_id)}"
 
 
-def dispatch_transfer(*, transfer_id, revision, **context):
+def dispatch_transfer(*, transfer_id, revision, effective_at=None, reason="", **context):
     """Dispatch a two-stage draft, revalidated now (MOV-8, MOV-3, LED-4).
 
     One TRANSFER transaction moves every confirmed group from the source into the transfer's own
     new in-transit location. It needs the drafting rights at the source only; the destination
-    must still be an active location of the agency.
+    must still be an active location of the agency. It may be backdated (``effective_at``,
+    ``reason``, LCR-3); beyond the window the override is needed at the source only.
     """
     transfer_id = canonical_id(transfer_id)
     org_id = context["organization_id"]
@@ -674,7 +703,7 @@ def dispatch_transfer(*, transfer_id, revision, **context):
             raise CommandRefused("TRANSFER_NOT_TWO_STAGE")
         header = _header_of(row)
         _check_locations(org_id, header)
-        _revalidate(actor.user, header, existing)
+        _revalidate(actor.user, header, existing, effective_at)
         picks = [pick for line in existing for pick in _ordered_picks(line)]
         post = ledger.prepare_posting(
             actor,
@@ -695,6 +724,8 @@ def dispatch_transfer(*, transfer_id, revision, **context):
                 "destination_id": header["destination_location_id"],
                 "authority_id": None,
             },
+            effective_at=effective_at,
+            reason=reason,
         )
         prior = snapshot(row, existing)
         audit = {}
@@ -743,7 +774,11 @@ def dispatch_transfer(*, transfer_id, revision, **context):
     return _run(
         context,
         "INVENTORY_TRANSFER_DISPATCH",
-        {"transfer_id": transfer_id, "revision": revision},
+        {
+            "transfer_id": transfer_id,
+            "revision": revision,
+            **backdating.request_fields(effective_at, reason),
+        },
         build,
     )
 
@@ -794,13 +829,19 @@ def _receipt_lines(values, picks):
     return chosen
 
 
-def receive_transfer(*, transfer_id, revision, lines, notes="", **context):
+def receive_transfer(
+    *, transfer_id, revision, lines, notes="", effective_at=None, reason="", **context
+):
     """Receive what arrived of a transfer in transit, at its destination (MOV-8).
 
     ``lines`` give each group's received quantity (``pick_id``, ``quantity``): from 0 up to what
     of it is still in transit, at least one above 0. One TRANSFER transaction moves them from the
     in-transit location to the destination. When nothing is left in transit the transfer is
     RECEIVED and its in-transit location retired, in the same command.
+
+    A receipt may be backdated (``effective_at``, ``reason``, LCR-3), never before the dispatch
+    (``EFFECTIVE_BEFORE_DISPATCH``); beyond the window the override is needed at the destination
+    only.
     """
     transfer_id = canonical_id(transfer_id)
     org_id = context["organization_id"]
@@ -811,6 +852,7 @@ def receive_transfer(*, transfer_id, revision, lines, notes="", **context):
         expected = _revision(revision)
         text = ledger._text(notes, limit=MAX_TRANSFER_NOTES, reason="INVALID_NOTES", multiline=True)
         row, existing = _locked_in_transit(actor, org_id, transfer_id, expected)
+        dispatched = _after_dispatch(row, effective_at)
         picks = [pick for line in existing for pick in _ordered_picks(line)]
         chosen = _receipt_lines(lines, picks)
         transit_id = str(row.transit_location_id)
@@ -834,6 +876,8 @@ def receive_transfer(*, transfer_id, revision, lines, notes="", **context):
                 "destination_id": destination,
                 "authority_id": destination,
             },
+            effective_at=effective_at,
+            reason=reason,
         )
         taken = {str(pick.pk): quantity for pick, quantity in chosen}
         finished = all(remaining_quantity(pick) == taken.get(str(pick.pk), 0) for pick in picks)
@@ -841,6 +885,9 @@ def receive_transfer(*, transfer_id, revision, lines, notes="", **context):
         audit = {}
 
         def apply(receipt, current):
+            backdating.not_before(
+                effective_at or receipt.recorded_at, dispatched, "EFFECTIVE_BEFORE_DISPATCH"
+            )
             post(receipt, current)
             number = InventoryTransferReceipt.objects.filter(transfer=row).count() + 1
             record = InventoryTransferReceipt.objects.create(
@@ -878,9 +925,28 @@ def receive_transfer(*, transfer_id, revision, lines, notes="", **context):
     return _run(
         context,
         "INVENTORY_TRANSFER_RECEIVE",
-        {"transfer_id": transfer_id, "revision": revision, "lines": lines, "notes": notes},
+        {
+            "transfer_id": transfer_id,
+            "revision": revision,
+            "lines": lines,
+            "notes": notes,
+            **backdating.request_fields(effective_at, reason),
+        },
         build,
     )
+
+
+def _after_dispatch(row, effective_at):
+    """Refuse a receipt or close effective before the dispatch (MOV-8, LCR-3); return the
+    dispatch's instant, for ``apply`` to check a posting effective now against its recorded
+    instant, which a clock set back could put before the dispatch."""
+    dispatched = (
+        LedgerTransaction.objects.filter(pk=row.dispatch_transaction_id)
+        .values_list("effective_at", flat=True)
+        .first()
+    )
+    backdating.not_before(effective_at, dispatched, "EFFECTIVE_BEFORE_DISPATCH")
+    return dispatched
 
 
 def _retire_transit(row):
@@ -890,12 +956,16 @@ def _retire_transit(row):
     )
 
 
-def close_transfer(*, transfer_id, revision, reason, **context):
+def close_transfer(*, transfer_id, revision, reason, effective_at=None, **context):
     """Close a transfer in transit short, with a reason (MOV-8, DSC-1).
 
     One TRANSIT_SHORTFALL transaction writes off what of each group never arrived; each such
     group gets a shortfall row and a TRANSFER_SHORT discrepancy at the destination. The in-transit
     location is retired and the transfer CLOSED, in the same command.
+
+    A close may be backdated (``effective_at``, LCR-3), never before the dispatch or a receipt
+    already recorded (``EFFECTIVE_BEFORE_DISPATCH``, ``EFFECTIVE_BEFORE_RECEIPT``); its reason
+    serves beyond the window, where the override is needed at the destination only.
     """
     transfer_id = canonical_id(transfer_id)
     org_id = context["organization_id"]
@@ -909,6 +979,13 @@ def close_transfer(*, transfer_id, revision, reason, **context):
         if not why.strip():
             raise CommandRefused("CLOSE_REASON_REQUIRED")
         row, existing = _locked_in_transit(actor, org_id, transfer_id, expected)
+        dispatched = _after_dispatch(row, effective_at)
+        latest = (
+            row.receipts.order_by("-ledger_transaction__effective_at")
+            .values_list("ledger_transaction__effective_at", flat=True)
+            .first()
+        )
+        backdating.not_before(effective_at, latest, "EFFECTIVE_BEFORE_RECEIPT")
         short = [
             (pick, remaining_quantity(pick))
             for line in existing
@@ -934,11 +1011,16 @@ def close_transfer(*, transfer_id, revision, reason, **context):
                 "destination_id": destination,
                 "authority_id": destination,
             },
+            effective_at=effective_at,
         )
         prior = snapshot(row, existing)
         audit = {}
 
         def apply(receipt, current):
+            # Effective now is the recorded instant, which a clock set back could put first.
+            instant = effective_at or receipt.recorded_at
+            backdating.not_before(instant, dispatched, "EFFECTIVE_BEFORE_DISPATCH")
+            backdating.not_before(instant, latest, "EFFECTIVE_BEFORE_RECEIPT")
             created = post(receipt, current)
             transaction = LedgerTransaction.objects.get(pk=transaction_id)
             location = StorageLocation.objects.get(pk=destination)
@@ -980,7 +1062,12 @@ def close_transfer(*, transfer_id, revision, reason, **context):
     return _run(
         context,
         "INVENTORY_TRANSFER_CLOSE",
-        {"transfer_id": transfer_id, "revision": revision, "reason": reason},
+        {
+            "transfer_id": transfer_id,
+            "revision": revision,
+            "reason": reason,
+            **backdating.effective_field(effective_at),
+        },
         build,
     )
 

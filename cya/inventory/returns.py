@@ -4,9 +4,10 @@ issue #593).
 A **return** brings stock back into a location: where it came back from (its **source**), and
 lines that each name the item or variant, the location, the quantity (in the base unit or an
 active packaging unit) and the lot and expiry as LOT-1 requires. It is recorded and posted in one
-audited command, ``post_return``, as one RETURN ledger transaction effective now; MOV-3 and LED-5
-give returns no draft. A posted return is never changed; a mistake is corrected by a linked
-correction (LCR-1, issue #596).
+audited command, ``post_return``, as one RETURN ledger transaction effective now, or earlier under
+the agency's backdating window (LCR-3, issue #597); MOV-3 and LED-5 give returns no draft. A
+posted return is never changed; a mistake is corrected by a linked correction (LCR-1, issue
+#596).
 
 **Source.** One of the MOV-4 kinds, read as where the stock came back from: an ambulance (one of
 the agency's vehicles when the agency has vehicle checks, otherwise named in text), training, a
@@ -55,7 +56,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.inventory import ledger, transfers, units, withdrawals
+from cya.inventory import backdating, ledger, transfers, units, withdrawals
 from cya.inventory.models import (
     LEDGER_DESTINATIONS,
     MAX_LOT,
@@ -361,6 +362,26 @@ def _check_shortfalls(org_id, access, lines):
             raise CommandRefused("RETURN_EXCEEDS_SHORTFALL")
 
 
+def _source_at(withdrawal, lines):
+    """When what a return returns took effect (MOV-9, LCR-3): its withdrawal, and the latest
+    transit shortfall it names; None for neither. The return may never be effective before it."""
+    earlier = []
+    if withdrawal is not None and withdrawal.posted_transaction_id is not None:
+        earlier.append(withdrawal.posted_transaction.effective_at)
+    elif withdrawal is not None:
+        # All overdraw: it removed no recorded stock and posted no ledger transaction, so it
+        # took effect when it was posted.
+        earlier.append(withdrawal.posted_at)
+    named = {line["transfer_shortfall_id"] for line in lines if line["transfer_shortfall_id"]}
+    if named:
+        earlier.extend(
+            InventoryTransferShortfall.objects.filter(pk__in=list(named)).values_list(
+                "ledger_line__effective_at", flat=True
+            )
+        )
+    return max(earlier, default=None)
+
+
 def _check_source(org_id, values, withdrawal):
     """The source's references against the agency (MOV-4 kinds). An inactive destination or
     vehicle is accepted only when it is the linked withdrawal's own."""
@@ -427,8 +448,13 @@ def snapshot(row, lines):
 # Command --------------------------------------------------------------------------------------
 
 
-def post_return(*, header, lines, **context):
-    """Record and post a return as one RETURN transaction, effective now (MOV-9)."""
+def post_return(*, header, lines, effective_at=None, reason="", **context):
+    """Record and post a return as one RETURN transaction, effective now (MOV-9).
+
+    Or at ``effective_at`` under the agency's backdating window, with ``reason`` beyond it
+    (LCR-3); never before the withdrawal or transit shortfall it returns
+    (``EFFECTIVE_BEFORE_SOURCE``).
+    """
     org_id = context["organization_id"]
     return_id = new_id()
     transaction_id = new_id()
@@ -446,6 +472,8 @@ def post_return(*, header, lines, **context):
         if withdrawal is not None:
             _check_links(cleaned, withdrawal_lines)
         _check_shortfalls(org_id, access, cleaned)
+        source_at = _source_at(withdrawal, cleaned)
+        backdating.not_before(effective_at, source_at, "EFFECTIVE_BEFORE_SOURCE")
         post = ledger.prepare_posting(
             actor,
             org_id,
@@ -463,10 +491,17 @@ def post_return(*, header, lines, **context):
                 }
                 for line in cleaned
             ],
+            effective_at=effective_at,
+            reason=reason,
         )
         audit = {}
 
         def apply(receipt, current):
+            # A return effective now takes effect at its recorded instant, which a clock set
+            # back could put before its source.
+            backdating.not_before(
+                effective_at or receipt.recorded_at, source_at, "EFFECTIVE_BEFORE_SOURCE"
+            )
             created = post(receipt, current)
             row = InventoryReturn.objects.create(
                 id=return_id,
@@ -527,7 +562,8 @@ def post_return(*, header, lines, **context):
             new_snapshot={"schema_version": 1, "values": audit},
         )
 
-    return _run(context, COMMAND, {"header": header, "lines": lines}, build)
+    request = {"header": header, "lines": lines, **backdating.request_fields(effective_at, reason)}
+    return _run(context, COMMAND, request, build)
 
 
 # Reading --------------------------------------------------------------------------------------

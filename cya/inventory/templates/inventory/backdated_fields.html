@@ -1,0 +1,1 @@
+{% load station_time %}{% if transaction and transaction.effective_at != transaction.recorded_at %}<dt>{{ label|default:"Backdated" }}</dt><dd>Effective <time datetime="{{ transaction.effective_at|utc_iso }}">{{ transaction.effective_at|station_time }}</time>{% if transaction.reason and not own_reason %}; reason: {{ transaction.reason }}{% endif %}</dd>{% endif %}
