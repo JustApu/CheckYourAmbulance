@@ -465,7 +465,10 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
             effective_at=earlier,
         ).body
         self.assertEqual(self.effective(body["transaction_id"]), earlier)
-        self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (3, 2))
+        expired = {"lot": "L2", "expiry": yesterday.isoformat()}
+        self.assertEqual(
+            (self.balance(self.shelf, **expired), self.balance(self.cabinet, **expired)), (3, 2)
+        )
         # A two-stage draft chosen as of then dispatches as of then, and not now.
         two_stage = self.header(mode="TWO_STAGE")
         lines = [self.tline(1, [self.pick(group, 1)])]
@@ -659,7 +662,8 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
         self.assertEqual(
             LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, earlier
         )
-        self.assertEqual(self.balance(self.shelf), 3)
+        group.refresh_from_db()
+        self.assertEqual(group.quantity, 3)
 
     def test_a_draft_may_not_choose_groups_as_of_a_later_instant(self):
         group = self.stock(5)
@@ -710,7 +714,8 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
         self.assertEqual(posted.status_code, 302)
         row.refresh_from_db()
         self.assertEqual(row.posted_transaction.effective_at, local)
-        self.assertEqual(self.balance(self.shelf), 3)
+        group.refresh_from_db()
+        self.assertEqual(group.quantity, 3)
 
     def test_a_refused_backdated_withdrawal_leaves_held_cost_and_value_unchanged(self):
         self.set_window(24)
