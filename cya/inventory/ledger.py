@@ -33,8 +33,8 @@ and corrections. It enforces what every posting shares:
   overdraw and opens its discrepancy, #590);
 - the effective instant (LCR-3, #597): now, or earlier within the agency's backdating window with
   the posting's own permissions, or earlier still with *backdate beyond window* at every affected
-  location and a reason (cya.inventory.backdating). The window is judged when the posting is
-  built and again against its recorded instant when it is applied;
+  location and a reason (cya.inventory.backdating). The window, the reason and the override are
+  judged once, against the posting's recorded instant, when it is applied;
 - serialized postings (LED-4): every Inventory command holds the agency lock, and each posting
   revalidates permissions, catalog state and balances inside it; a replayed operation id returns
   the original result (REC-4).
@@ -61,7 +61,6 @@ import unicodedata
 from zoneinfo import ZoneInfo
 
 from django.db.models import BooleanField, Case, Q, Value, When
-from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -304,14 +303,14 @@ def _require(
     organization_id,
     transaction_type,
     lines,
-    beyond_window,
     quarantined=(),
     authored=(),
     transit=None,
 ):
     """IAZ-1 and CST-3 permissions for a posting, at the locations ``_affected`` names.
 
-    ``beyond_window`` adds *backdate beyond window* at each of them (LCR-3).
+    *Backdate beyond window* (LCR-3) is checked when the posting is applied, against its
+    recorded instant (``require_beyond_window``).
 
     ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
     manage at the line's location entered or last changed, with no cost-affecting change since
@@ -323,8 +322,6 @@ def _require(
     for location_id in sorted(locations):
         if not _decide(actor, organization_id, permission, location_id):
             raise CommandDenied(actor)
-    if beyond_window:
-        require_beyond_window(actor, organization_id, locations)
     # CST-3: entering a cost needs financial manage at the line's location; posting a receipt
     # cost finance authored does not (MOV-1, option B).
     for location_id in sorted(
@@ -729,19 +726,14 @@ def prepare_posting(
     ):
         raise ValueError("every line of a two-stage transfer posting moves stock in transit")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
-    # LCR-3 (#597): the window in force now, and again at the recorded instant when applied.
-    built_at = timezone.now()
-    window = backdating.window_hours(org_id, built_at) if effective is not None else 0
-    beyond_window = backdating.beyond(effective, built_at, window)
-    if beyond_window and not why:
-        raise CommandRefused("BACKDATING_REASON_REQUIRED")
-    decided = {"window_hours": window, "beyond_window": beyond_window}
+    # LCR-3 (#597): the window is judged once, at the posting's recorded instant, when it is
+    # applied; a build-time clock reading can differ from it either way.
+    decided = {"window_hours": 0, "beyond_window": False}
     _require(
         actor,
         org_id,
         transaction_type,
         cleaned,
-        beyond_window,
         quarantined,
         authored_costs,
         transit,
@@ -752,20 +744,17 @@ def prepare_posting(
         instant = effective or recorded
         if instant > recorded:
             raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
-        if effective is not None:
-            # The revision in force at the recorded instant decides, not the newest one: a clock
-            # that went back can record this posting before a revision that was already set.
-            window_then = backdating.window_hours(org_id, recorded)
-            decided["window_hours"] = window_then
-        else:
-            window_then = 0
-        if not beyond_window and backdating.beyond(effective, recorded, window_then):
-            # The posting is beyond the window at its recorded instant, though it was not when it
-            # was built, so it needs what that takes (LCR-3).
+        # The revision in force at the recorded instant decides, not the newest one or the one in
+        # force when the posting was built: a clock that went back can record this posting
+        # before a revision that was already set, or under one that the build did not see.
+        window = backdating.window_hours(org_id, recorded) if effective is not None else 0
+        beyond_window = backdating.beyond(effective, recorded, window)
+        decided["window_hours"] = window
+        decided["beyond_window"] = beyond_window
+        if beyond_window:
             if not why:
                 raise CommandRefused("BACKDATING_REASON_REQUIRED")
             require_beyond_window(current, org_id, _affected(cleaned, transit))
-            decided["beyond_window"] = True
         targets = _targets(org_id, cleaned, transaction_type)
         rows = _locations(org_id, cleaned, transaction_type, quarantined, transit)
         zone = ZoneInfo(current.user.organization.station_zone)
@@ -846,8 +835,7 @@ def prepare_posting(
             return created, removed
         return created
 
-    # The window decision, for the caller's audit snapshot; apply updates it if the posting
-    # crossed the window's edge.
+    # The window decision, for the caller's audit snapshot; apply sets it at the recorded instant.
     apply.backdating = decided
     return apply
 

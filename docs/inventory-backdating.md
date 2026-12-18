@@ -6,7 +6,7 @@ SPEC 10.9 LCR-3 and LCR-4, OQ-99; [issue #597](https://github.com/JustApu/CheckY
 
 An agency sets how far before its recorded instant a ledger posting may be effective. The window is a whole number of hours from 0 to 720 (30 days). The SPEC sets only that the window may be zero and that the agency configures it; the unit and the ceiling are this implementation's choice, enforced by the command and by a database check.
 
-Each change appends a revision to `inventory_backdating_window`, written by the audited `INVENTORY_BACKDATING_WINDOW_SET` command. A revision is in force from its own recorded instant: a posting or correction uses the newest revision recorded at or before its own recorded instant, checked when it is prepared and again when it is recorded, so a host clock that went back never applies a revision before it was set. An agency with no revision in force has a window of 0, so nothing is backdated without the override (OQ-99). Rows are never updated or deleted.
+Each change appends a revision to `inventory_backdating_window`, written by the audited `INVENTORY_BACKDATING_WINDOW_SET` command. A revision is in force from its own recorded instant: a posting or correction uses the newest revision recorded at or before its own recorded instant, checked when it is recorded, so a host clock that went back never applies a revision before it was set. An agency with no revision in force has a window of 0, so nothing is backdated without the override (OQ-99). Rows are never updated or deleted.
 
 Changing the window needs **inventory settings** at the agency root. The command takes the revision the page read, so a lost update is refused, and replays by operation id. It refuses with:
 
@@ -29,7 +29,7 @@ A posting is effective at its recorded instant unless an effective instant is gi
 
 The locations a posting affects are its lines' locations and destinations. A two-stage transfer's in-transit location is never one of them; its authority location is. Two-stage transfer legs and property postings are effective now in this part of the work.
 
-The recorded instant exists only once the command's receipt is written, after its permissions are checked. So a posting is judged twice: when it is built, against the clock, and in `apply`, against the receipt's recorded instant, which can only be later. A posting that crosses the edge in between is checked again then, for both the reason and the permission, under the same agency lock. The window cannot change in between, because its command holds that lock too. The posting's audit snapshot records the window it was judged against and whether it was beyond it (`backdating`).
+The recorded instant exists only once the command's receipt is written, after the posting is built. So the window, the reason and the *backdate beyond window* permission are judged once, in `apply`, against the receipt's recorded instant, under the agency lock. The posting's other permissions are checked when it is built. No build-time clock reading is used for the window: if the clock steps back between build and receipt, the rule at the recorded instant may be looser or stricter than the one the build would have read. The posting's audit snapshot records the window in force at its recorded instant and whether it was beyond it (`backdating`). Corrections follow the same rule.
 
 ## Corrections
 

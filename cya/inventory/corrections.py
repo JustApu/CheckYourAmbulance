@@ -15,8 +15,7 @@ touches corrects it with one ``INVENTORY_CORRECT`` command:
 Both are effective at the corrected transaction's effective instant (LCR-1), so a correction is a
 backdated posting: when that instant is earlier than the agency's backdating window allows before
 the correction's recorded instant, it needs *backdate beyond window* at every location it touches
-too (LCR-3, #597; cya.inventory.backdating), judged when it is built and again against its
-recorded instant. It always needs a reason, which is the reason LCR-3 asks for. A correction that would take a stock group
+too (LCR-3, #597; cya.inventory.backdating), judged once, against its recorded instant. It always needs a reason, which is the reason LCR-3 asks for. A correction that would take a stock group
 below zero at that instant or any later one, or below what is held in it now, is refused
 (``WOULD_GO_NEGATIVE``, ``STOCK_HELD``) and writes nothing (LCR-2); the page then offers to record
 the reversal for reconciliation instead: ``record_reversal_impossible`` opens a
@@ -38,8 +37,6 @@ own layer, and taking back an outgoing line brings back what it took (cya.invent
 replacement's incoming lines get their own layers as any posting's do. Changing only a cost is a
 cost correction (cya.inventory.costs.correct_cost), not this command.
 """
-
-from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -189,13 +186,11 @@ def _replacement(value):
 # Authorization --------------------------------------------------------------------------------
 
 
-def _require(actor, org_id, location_ids, beyond_window):
-    """LCR-1, LCR-3: adjust, and backdate beyond window when beyond it, at every location."""
+def _require(actor, org_id, location_ids):
+    """LCR-1: adjust at every location; LCR-3's override is checked when the correction is applied."""
     for location_id in sorted(location_ids):
         if not ledger._decide(actor, org_id, "adjust", location_id):
             raise CommandDenied(actor)
-    if beyond_window:
-        ledger.require_beyond_window(actor, org_id, location_ids)
 
 
 def _replacement_locations(lines):
@@ -403,11 +398,7 @@ def correct_transaction(
                 locations.add(str(line.counterpart_location_id))
         if wanted is not None:
             locations |= _replacement_locations(wanted["lines"])
-        # LCR-3 (#597): the window in force, judged now and again at the recorded instant.
-        built_at = timezone.now()
-        window = backdating.window_hours(org_id, built_at)
-        beyond_window = backdating.beyond(original.effective_at, built_at, window)
-        _require(actor, org_id, locations, beyond_window)
+        _require(actor, org_id, locations)
         restorations, unrestorations, not_restored, not_unrestored = _hold_plans(chosen)
         disposed = []
         post_replacement = None
@@ -436,19 +427,20 @@ def correct_transaction(
             "not_restored": not_restored,
             "not_unrestored": not_unrestored,
             "reason": why,
-            "window_hours": window,
-            "beyond_window": beyond_window,
+            # LCR-3 (#597): set by apply, at the correction's recorded instant.
+            "window_hours": 0,
+            "beyond_window": False,
         }
 
         def apply(receipt, current):
-            # The revision in force at the recorded instant decides (see ledger.prepare_posting).
-            window_then = backdating.window_hours(org_id, receipt.recorded_at)
-            values["window_hours"] = window_then
-            if not beyond_window and backdating.beyond(
-                original.effective_at, receipt.recorded_at, window_then
-            ):
+            # LCR-3 (#597): the revision in force at the recorded instant decides, judged only
+            # then (see ledger.prepare_posting).
+            window = backdating.window_hours(org_id, receipt.recorded_at)
+            beyond_window = backdating.beyond(original.effective_at, receipt.recorded_at, window)
+            values["window_hours"] = window
+            values["beyond_window"] = beyond_window
+            if beyond_window:
                 ledger.require_beyond_window(current, org_id, locations)
-                values["beyond_window"] = True
             replace_first = (
                 post_replacement is not None and original.transaction_type in INCOMING_TYPES
             )

@@ -7,7 +7,7 @@ SPEC sets only the default and that the agency can change it). Each change is a 
 ``inventory_backdating_window``, written by the audited ``INVENTORY_BACKDATING_WINDOW_SET``
 command with *inventory settings* at the agency root (§10.5), with a revision against lost updates
 and operation-id replay. A revision is in force from its own recorded instant: a posting uses the
-newest revision recorded at or before the posting's recorded instant, judged again when it is
+newest revision recorded at or before the posting's recorded instant, judged when it is
 applied, so a clock that went back never applies a revision before it was set. An agency with
 none in force has a window of 0, so no posting is backdated without the override (OQ-99).
 
@@ -18,11 +18,13 @@ permissions and no reason. One earlier than that is **beyond** the window: it ne
 beyond window* at every location it affects (IAZ-2) and a reason (LCR-3). With a window of 0,
 every instant before the recorded one is beyond it.
 
-The recorded instant exists only once the command's receipt is written, after its permissions are
-checked. So a posting is judged twice: when it is built, against the clock, and again in ``apply``
-against the receipt's recorded instant, which can only be later. A posting that crosses the edge in
-between is checked then, under the same agency lock, so it is never let through on the earlier
-reading. The window cannot change in between, because its command holds that lock too.
+The recorded instant exists only once the command's receipt is written, after the posting is
+built. So the window, the reason and the override are judged once, in ``apply``, against the
+receipt's recorded instant, under the agency lock; the posting's other permissions are checked
+when it is built. A clock reading taken at build time is never used for this: a clock that went
+back between build and receipt could make it either stricter or looser than the rule at the
+recorded instant. The posting's audit snapshot (``backdating``) records that judgement: the window
+in force at the recorded instant and whether the posting was beyond it.
 
 What backdating cannot do (LCR-4) is enforced where postings are made: balances are checked at
 the effective instant and every later one (cya.inventory.ledger), costs are replayed in effective
