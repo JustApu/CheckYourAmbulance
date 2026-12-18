@@ -75,6 +75,17 @@ class BackdatingCase(CorrectionCase):
     def ago(self, **delta):
         return timezone.now() - datetime.timedelta(**delta)
 
+    def stepped_back_windows(self):
+        """A 24-hour window set three hours ago and a window of 0 set now: an instant between them
+        is under the 24-hour window, though the newest revision is 0."""
+        with clock_at(self.ago(hours=3)):
+            self.set_window(24)
+        self.set_window(0)
+        between = self.ago(hours=2)
+        self.assertEqual(backdating.window_hours(self.org.pk, between), 24)
+        self.assertEqual(backdating.window_hours(self.org.pk), 0)
+        return between
+
 
 class BackdatingWindowTests(BackdatingCase):
     def test_the_window_starts_at_zero_and_each_change_is_a_revision(self):
@@ -350,29 +361,35 @@ class BackdatedPostingTests(BackdatingCase):
             "EFFECTIVE_AT_IN_FUTURE",
         )
 
-    def test_a_posting_that_crosses_the_edge_before_it_is_recorded_is_checked_again(self):
-        self.set_window(1)
+    def test_a_posting_is_judged_at_its_recorded_instant_when_the_clock_stepped_back(self):
+        """The newest window is 0, but the clock steps back before the receipt is written, so the
+        posting is recorded under the 24-hour window: it is within it and needs neither the
+        override nor a reason, and its audit says so."""
+        between = self.stepped_back_windows()
         self.allow("manage_stock", self.shelf)
-        # The build reads the clock ten minutes early, so the instant looks within the window;
-        # the receipt's recorded instant puts it beyond.
-        early = SimpleNamespace(now=lambda: timezone.now() - datetime.timedelta(minutes=10))
-        earlier = self.ago(minutes=65)
+        earlier = between - datetime.timedelta(minutes=30)
         lines = [self.line(self.shelf, 1)]
-        with mock.patch("cya.inventory.ledger.timezone", early):
-            self.assertEqual(
-                self.refused("RECEIPT", lines, actor=self.supervisor, effective_at=earlier),
-                "BACKDATING_REASON_REQUIRED",
-            )
-            with self.assertRaises(CommandDenied):
-                self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
-        self.assertFalse(LedgerTransaction.objects.exists())
-        self.allow("backdate_beyond_window", self.shelf)
-        with mock.patch("cya.inventory.ledger.timezone", early):
-            transaction_id = self.post(
+        # Recorded now, under the window of 0, it is beyond the window.
+        self.assertEqual(
+            self.refused("RECEIPT", lines, actor=self.supervisor, effective_at=earlier),
+            "BACKDATING_REASON_REQUIRED",
+        )
+        with clock_at(between):
+            plain = self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier)
+            given = self.post(
                 "RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY
             )
-        event = AuditEvent.objects.get(target_type="LEDGER_TRANSACTION", target_id=transaction_id)
-        self.assertTrue(event.new_snapshot["values"]["backdating"]["beyond_window"])
+        for transaction_id in (plain, given):
+            row = LedgerTransaction.objects.get(pk=transaction_id)
+            self.assertEqual((row.effective_at, row.recorded_at), (earlier, between))
+            event = AuditEvent.objects.get(
+                target_type="LEDGER_TRANSACTION", target_id=transaction_id
+            )
+            self.assertEqual(
+                event.new_snapshot["values"]["backdating"],
+                {"window_hours": 24, "beyond_window": False},
+            )
+        self.assertEqual(self.balance(self.shelf), 2)
 
     def test_a_backdated_withdrawal_is_checked_at_every_later_instant(self):
         self.set_window(24)
@@ -559,28 +576,27 @@ class BackdatedCorrectionTests(BackdatingCase):
         self.assertEqual(event.new_snapshot["values"]["window_hours"], 0)
         self.assertIs(event.new_snapshot["values"]["beyond_window"], True)
 
-    def test_a_correction_that_crosses_the_edge_is_checked_again(self):
-        self.set_window(1)
-        receipt = self.post(
-            "RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(minutes=65), reason=WHY
-        )
+    def test_a_correction_is_judged_at_its_recorded_instant_when_the_clock_stepped_back(self):
+        """As for a posting: recorded under the 24-hour window, the correction is within it and
+        needs only adjust, though the newest window is 0."""
+        between = self.stepped_back_windows()
+        with clock_at(between - datetime.timedelta(minutes=5)):
+            receipt = self.post(
+                "RECEIPT",
+                [self.line(self.shelf, 10)],
+                effective_at=between - datetime.timedelta(minutes=30),
+            )
         self.allow("adjust", self.shelf)
-        early = SimpleNamespace(now=lambda: timezone.now() - datetime.timedelta(minutes=10))
-        with mock.patch("cya.inventory.corrections.timezone", early):
-            with self.assertRaises(CommandDenied):
-                self.correct(receipt, 1, actor=self.supervisor)
+        # Recorded now, under the window of 0, it is beyond the window.
+        with self.assertRaises(CommandDenied):
+            self.correct(receipt, 1, actor=self.supervisor)
         self.assertEqual(self.balance(self.shelf), 10)
-        self.assertTrue(
-            AuditEvent.objects.filter(
-                action="INVENTORY_CORRECT", outcome="DENIED", actor_user=self.supervisor
-            ).exists()
-        )
-        self.allow("backdate_beyond_window", self.shelf)
-        with mock.patch("cya.inventory.corrections.timezone", early):
+        with clock_at(between):
             self.correct(receipt, 1, actor=self.supervisor)
         self.assertEqual(self.balance(self.shelf), 9)
         event = AuditEvent.objects.get(target_type="LEDGER_CORRECTION", outcome="SUCCEEDED")
-        self.assertIs(event.new_snapshot["values"]["beyond_window"], True)
+        self.assertEqual(event.new_snapshot["values"]["window_hours"], 24)
+        self.assertIs(event.new_snapshot["values"]["beyond_window"], False)
 
 
 class BackdatedCorrectionPageTests(BackdatingCase):
