@@ -1,7 +1,7 @@
 {% if backdating_entry %}<fieldset aria-describedby="{{ prefix }}-as-of-hint"><legend>Choose stock groups as of</legend>
       <label><input type="radio" name="when" value="now"{% if backdating_form.when != "at" %} checked{% endif %}> Now</label>
       <label><input type="radio" name="when" value="at"{% if backdating_form.when == "at" %} checked{% endif %}> An earlier date and time</label>
-      <label for="{{ prefix }}-as-of">Date and time, in station time</label>
+      <label for="{{ prefix }}-as-of">Date and time, in the {{ backdating_zone }} time zone</label>
       <input id="{{ prefix }}-as-of" type="datetime-local" name="at" value="{{ backdating_form.at }}">
       <p id="{{ prefix }}-as-of-hint" class="hint">For a posting you will backdate. Stock groups are suggested and checked as they were at that date and time, so a group that has expired since can be chosen. Saving keeps the date and time for posting. A row keeps its groups until it changes or you choose to use the suggestion again.</p>
     </fieldset>{% endif %}

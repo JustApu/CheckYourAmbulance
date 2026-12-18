@@ -494,6 +494,8 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
         page = self.call(transfer_detail, self.supervisor, transfer_id=transfer_id)
         self.assertContains(page, 'name="when"')
         self.assertContains(page, "Up to 24 hours back needs no reason.")
+        # The field names the agency's zone (never "station time").
+        self.assertContains(page, f"Date and time, in the {self.org.station_zone} time zone")
         local = timezone.localtime(self.ago(hours=3)).replace(second=0, microsecond=0)
         dispatched = self.call(
             transfer_detail,
