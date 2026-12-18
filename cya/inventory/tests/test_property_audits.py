@@ -824,7 +824,10 @@ class AuditPageTests(AuditCase):
         audit_id = self.open({"home_location_id": self.station} if scope is None else scope)
         self.record(audit_id, {"asset_code": "A-100", "damaged": True})
         self.finish(audit_id)
-        return audit_id, InventoryDiscrepancy.objects.get(kind="PROPERTY_FINDING")
+        # A whole-agency audit also finds the unrecorded assets missing: take A-100's.
+        return audit_id, InventoryDiscrepancy.objects.get(
+            kind="PROPERTY_FINDING", source_audit_finding__asset_id=self.asset_id
+        )
 
     def test_a_property_finding_discrepancy_hides_its_finding_without_property(self):
         # The finding's fields are audit records (IAZ-5): an adjust-only manager works the
