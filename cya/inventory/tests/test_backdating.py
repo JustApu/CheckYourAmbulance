@@ -339,6 +339,42 @@ class BackdatedPostingTests(BackdatingCase):
         self.post("WITHDRAWAL", [self.line(self.shelf, 2)], effective_at=instant)
         self.assertEqual(self.balance(self.shelf), 8)
 
+    def test_a_backdated_line_takes_its_replay_place_among_lines_recorded_with_it(self):
+        """LCR-2: a backdated line that shares an existing line's effective and recorded instants
+        is checked where costs replay it, by transaction id, before or after that line."""
+        self.set_window(24)
+        recorded = SimpleNamespace(now=mock.Mock(return_value=timezone.now()))
+        instant = self.ago(hours=2)
+        ids = {n: f"00000000-0000-4000-8000-00000000000{n}" for n in range(1, 5)}
+        # L1's withdrawal sorts before its receipt, L2's after.
+        for lot, receipt_id, withdrawal_id in (("L1", ids[2], ids[1]), ("L2", ids[3], ids[4])):
+            self.post(
+                "RECEIPT", [self.line(self.shelf, 2, lot=lot)], effective_at=self.ago(hours=3)
+            )
+            with (
+                mock.patch("cya.core.audit_repository.timezone", recorded),
+                mock.patch("cya.inventory.ledger.new_id", return_value=receipt_id),
+            ):
+                self.post("RECEIPT", [self.line(self.shelf, 5, lot=lot)], effective_at=instant)
+            self.post(
+                "WITHDRAWAL", [self.line(self.shelf, 4, lot=lot)], effective_at=self.ago(hours=1)
+            )
+            taken = [self.line(self.shelf, 3, lot=lot)]
+            with (
+                mock.patch("cya.core.audit_repository.timezone", recorded),
+                mock.patch("cya.inventory.ledger.new_id", return_value=withdrawal_id),
+            ):
+                if lot == "L1":
+                    # Before the receipt, 2 less 3 goes negative.
+                    self.assertEqual(
+                        self.refused("WITHDRAWAL", taken, effective_at=instant),
+                        "INSUFFICIENT_STOCK",
+                    )
+                else:
+                    # After it: 2 and 5, less 3, less the 4 an hour ago, leaves 0.
+                    self.post("WITHDRAWAL", taken, effective_at=instant)
+            self.assertEqual(self.balance(self.shelf, lot=lot), 3 if lot == "L1" else 0)
+
     def test_lines_at_one_instant_are_checked_in_the_order_costs_replay_them(self):
         """LCR-2: lines with equal effective and recorded instants are walked as costs replays
         them (``costs.REPLAY_ORDER``), by transaction id, not by quantity."""

@@ -60,6 +60,7 @@ import hashlib
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from django.db.models import BooleanField, Case, Q, Value, When
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -580,26 +581,41 @@ def _balances(org_id, movements, floor_at_zero=False):
             raise CommandRefused("INSUFFICIENT_STOCK")
 
 
-def _never_negative(movement, effective_at):
+def _never_negative(movement, effective_at, recorded_at, transaction_id):
     """LED-3, LCR-2: with a backdated line, no later instant of the group may go negative.
 
     The group's lines are walked in cost replay's order (``costs.REPLAY_ORDER``: effective
-    instant, recorded instant, transaction, line), so the instants checked are the ones costs are
-    replayed through. The new line is recorded now, after every line already recorded, so it comes
-    after every line effective at its instant.
+    instant, recorded instant, transaction, line), and the new line takes its place in that order
+    by its own effective instant, recorded instant (its receipt's) and transaction id, compared by
+    the database as it sorts. So the instants checked are the ones costs are replayed through,
+    even when two transactions share a recorded instant or the clock has moved back.
     """
+    earlier = (
+        Q(effective_at__lt=effective_at)
+        | Q(effective_at=effective_at, ledger_transaction__recorded_at__lt=recorded_at)
+        | Q(
+            effective_at=effective_at,
+            ledger_transaction__recorded_at=recorded_at,
+            ledger_transaction_id__lt=transaction_id,
+        )
+    )
     history = list(
         posted_lines()
         .filter(balance=movement["balance"])
+        .annotate(
+            earlier=Case(
+                When(earlier, then=Value(True)), default=Value(False), output_field=BooleanField()
+            )
+        )
         .order_by(*costs.REPLAY_ORDER)
-        .values_list("effective_at", "base_quantity")
+        .values_list("earlier", "base_quantity")
     )
-    if not history or history[-1][0] <= effective_at:
+    if not history or history[-1][0]:
         return
     running = 0
     added = False
-    for instant, quantity in history:
-        if not added and instant > effective_at:
+    for before, quantity in history:
+        if not added and not before:
             running += movement["delta"]
             added = True
             if running < 0:
@@ -752,7 +768,7 @@ def prepare_posting(
             _held_available(org_id, requested)
         if instant < recorded:
             for movement in requested:
-                _never_negative(movement, instant)
+                _never_negative(movement, instant, recorded, transaction_id)
         # MOV-6: a floored movement that removes nothing writes no ledger line.
         movements = [movement for movement in requested if movement["delta"]]
         if floor_at_zero:

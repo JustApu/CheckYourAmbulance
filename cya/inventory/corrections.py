@@ -307,7 +307,7 @@ def _post_reversal(receipt, current, org_id, correction_id, original, chosen, wh
                 raise CommandRefused("STOCK_HELD")
         if instant < recorded:
             try:
-                ledger._never_negative(movement, instant)
+                ledger._never_negative(movement, instant, recorded, correction_id)
             except CommandRefused as error:
                 if error.reason_code == "INSUFFICIENT_STOCK":
                     raise CommandRefused("WOULD_GO_NEGATIVE") from None
