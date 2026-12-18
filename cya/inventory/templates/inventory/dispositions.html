@@ -20,7 +20,7 @@
       <tr>
         <td><a href="{% url 'inventory-disposition' row.pk %}">{{ row.reason_name }}</a></td>
         <td>{{ row.supplier_name }}</td>
-        <td>{{ row.status_label }}</td>
+        <td>{{ row.status_label }}{% include "inventory/backdated_note.html" %}</td>
         <td>{{ row.created_at }}</td>
         <td>{{ row.creator_name }}</td>
       </tr>

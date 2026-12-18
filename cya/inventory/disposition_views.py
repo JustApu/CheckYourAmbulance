@@ -565,7 +565,9 @@ def disposition_list(request):
         shown = request.GET.get("show", "drafts")
         if shown not in FILTERS:
             shown = "drafts"
-        rows = [_label(row) for row in dispositions.visible_dispositions(user, FILTERS[shown])]
+        rows = backdating_entry.mark_backdated(
+            [_label(row) for row in dispositions.visible_dispositions(user, FILTERS[shown])]
+        )
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(

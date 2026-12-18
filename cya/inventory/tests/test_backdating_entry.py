@@ -24,6 +24,7 @@ from cya.inventory import (
     transfers,
     withdrawals,
 )
+from cya.inventory.disposition_views import disposition_list
 from cya.inventory.models import (
     InventoryDiscrepancy,
     InventoryDisposition,
@@ -34,15 +35,18 @@ from cya.inventory.models import (
     InventoryWithdrawal,
     LedgerTransaction,
 )
+from cya.inventory.receiving_views import receipt_list
+from cya.inventory.return_views import return_list
 from cya.inventory.tests.test_dispositions import DispositionCase
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.inventory.tests.test_returns import ReturnCase
 from cya.inventory.tests.test_two_stage_transfers import TwoStagePageCase
 from cya.inventory.tests.test_withdrawals import TRAINING
-from cya.inventory.transfer_views import transfer_detail, transfer_receive
-from cya.inventory.withdrawal_views import withdrawal_detail, withdrawal_new
+from cya.inventory.transfer_views import transfer_detail, transfer_list, transfer_receive
+from cya.inventory.withdrawal_views import withdrawal_detail, withdrawal_list, withdrawal_new
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.shell.templatetags.station_time import utc_iso
 
 WHY = "Synthetic paper record entered late"
 
@@ -150,6 +154,20 @@ def clock_at(instant):
 class BackdatingMixin:
     def ago(self, **delta):
         return timezone.now() - datetime.timedelta(**delta)
+
+    def listed(self, view, show=None):
+        """A document list page as the administrator sees it."""
+        request = RequestFactory().get("/inventory/", {"show": show} if show else {})
+        request.cya_user = self.admin
+        with test_agency_modules({INVENTORY}):
+            response = view(request)
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def assert_listed_backdated(self, html, effective_at):
+        """One row of the list is marked Backdated, with its effective instant (LCR-3)."""
+        self.assertEqual(html.count("Backdated, effective"), 1)
+        self.assertIn(f'datetime="{escape(utc_iso(effective_at))}"', html)
 
     def set_window(self, hours):
         current = backdating.current_window(self.org.pk)
@@ -355,6 +373,13 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
         row = InventoryTransfer.objects.get(pk=transfer_id)
         self.assertEqual(row.status, "CLOSED")
         self.assertEqual(self.balance(row.transit_location_id), 0)
+
+    def test_the_transfer_list_marks_a_backdated_dispatch(self):
+        self.set_window(24)
+        self.dispatch_at(self.two_stage(2, actor=self.supervisor), None)
+        dispatched = self.ago(hours=4)
+        self.dispatch_at(self.two_stage(2, actor=self.supervisor), dispatched)
+        self.assert_listed_backdated(self.listed(transfer_list, "in_transit"), dispatched)
 
     def test_a_receipt_close_or_return_effective_now_is_never_before_its_source(self):
         """With the clock set back, a posting effective now (at its recorded instant) would
@@ -749,6 +774,25 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
             LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, earlier
         )
 
+    def test_the_withdrawal_and_return_lists_mark_a_backdated_posting(self):
+        self.set_window(24)
+        group = self.stock(5)
+        self.submit(self.wdraft([self.wline(1, [self.pick(group, 1)])]))
+        earlier = self.ago(hours=2)
+        withdrawal_id = self.wdraft([self.wline(2, [self.pick(group, 2)])])
+        self.post_at(withdrawal_id, earlier)
+        self.assert_listed_backdated(self.listed(withdrawal_list, "posted"), earlier)
+        (line,) = self.lines_of(withdrawal_id)
+        later = self.ago(hours=1)
+        self.invoke(
+            returns.post_return,
+            header=self.linked(withdrawal_id),
+            lines=[self.rline(1, line, line.picks.first())],
+            effective_at=later,
+        )
+        self.invoke(returns.post_return, header={"source": "TRAINING"}, lines=[self.rline(1)])
+        self.assert_listed_backdated(self.listed(return_list), later)
+
     def test_a_return_effective_now_is_never_before_its_withdrawal(self):
         """With the clock set back, a return effective now (at its recorded instant) would come
         before the withdrawal it returns: it is refused."""
@@ -821,9 +865,22 @@ class BackdatedDispositionTests(BackdatingMixin, DispositionCase):
         self.assertEqual(transaction.effective_at, earlier)
         self.assertEqual(transaction.reason, self.reasons["DAMAGED"].name)
         self.assertEqual(self.balance(self.shelf), 3)
+        self.assert_listed_backdated(self.listed(disposition_list, "posted"), earlier)
 
 
 class BackdatedReceivingTests(BackdatingMixin, ReceivingCase):
+    def test_the_receipt_list_marks_a_backdated_posting(self):
+        self.set_window(24)
+        for effective_at in (None, self.ago(hours=6)):
+            receipt_id = self.create([self.line(self.shelf, 3)])
+            self.invoke(
+                receiving.post_receipt,
+                receipt_id=receipt_id,
+                revision=self.row(receipt_id).revision,
+                effective_at=effective_at,
+            )
+        self.assert_listed_backdated(self.listed(receipt_list, "posted"), effective_at)
+
     def test_a_backdated_receipt_keeps_its_document_date(self):
         receipt_id = self.create([self.line(self.shelf, 3)])
         received_on = self.row(receipt_id).received_on

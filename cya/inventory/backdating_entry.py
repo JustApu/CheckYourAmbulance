@@ -11,12 +11,19 @@ A withdrawal or transfer draft's editor takes the same fields to choose its grou
 earlier instant (``as_of``): groups are suggested and checked as they were then, so a posting to
 be backdated there can take a group that has expired since. The fields go with a save to the
 draft's page, which shows them again in the editor and in the posting form.
+
+The document lists show *Backdated* with the effective instant beside the posted time of a row
+whose posting took effect earlier than it was recorded (``mark_backdated``), as the document
+pages do.
 """
 
 from urllib.parse import urlencode
 
+from django.db.models import F
+
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import backdating, ledger
+from cya.inventory.models import LedgerTransaction
 from cya.kits import admin_pages
 
 REFUSALS = {
@@ -121,3 +128,29 @@ def context(user, post=None):
             "reason": post.get("backdating_reason", ""),
         },
     }
+
+
+def posted_transaction(row):
+    """A list row's posting: its posted transaction (``posted_transaction_id``)."""
+    return row.posted_transaction_id
+
+
+def mark_backdated(rows, transaction_of=posted_transaction):
+    """Set ``row.backdated_at`` on each list row: the effective instant of the transaction that
+    ``transaction_of(row)`` names when it took effect earlier than it was recorded, otherwise
+    None (LCR-3). One query for the whole list; returns ``rows``."""
+    named = {str(found) for found in map(transaction_of, rows) if found}
+    earlier = (
+        {
+            str(pk): effective_at
+            for pk, effective_at in LedgerTransaction.objects.filter(pk__in=named)
+            .exclude(effective_at=F("recorded_at"))
+            .values_list("pk", "effective_at")
+        }
+        if named
+        else {}
+    )
+    for row in rows:
+        found = transaction_of(row)
+        row.backdated_at = earlier.get(str(found)) if found else None
+    return rows

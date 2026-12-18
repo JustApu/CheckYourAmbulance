@@ -1,0 +1,1 @@
+{% load station_time %}{% if row.backdated_at %}<br>Backdated, effective <time datetime="{{ row.backdated_at|utc_iso }}">{{ row.backdated_at|station_time }}</time>{% endif %}

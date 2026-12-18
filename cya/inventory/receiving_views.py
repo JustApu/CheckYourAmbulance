@@ -163,6 +163,7 @@ def receipt_list(request):
         if shown not in FILTERS:
             shown = "drafts"
         rows, more = receiving.visible_receipts(user, FILTERS[shown])
+        backdating_entry.mark_backdated(rows)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("receipt list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/receipts.html")

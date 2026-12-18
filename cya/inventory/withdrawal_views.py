@@ -232,7 +232,7 @@ def withdrawal_list(request):
         if shown not in FILTERS:
             shown = "drafts"
         rows, more = withdrawals.visible_withdrawals(user, FILTERS[shown])
-        rows = [_label(row) for row in rows]
+        rows = backdating_entry.mark_backdated([_label(row) for row in rows])
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(

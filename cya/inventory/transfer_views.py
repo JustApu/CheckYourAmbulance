@@ -228,7 +228,11 @@ def transfer_list(request):
         if shown not in FILTERS:
             shown = "drafts"
         rows, more = transfers.visible_transfers(user, FILTERS[shown])
-        rows = [_label(row) for row in rows]
+        # The list shows the posting, or for a two-stage transfer the dispatch.
+        rows = backdating_entry.mark_backdated(
+            [_label(row) for row in rows],
+            lambda row: row.posted_transaction_id or row.dispatch_transaction_id,
+        )
         deliveries, more_deliveries = transfers.incoming_transfers(user)
         creators = {
             str(found.pk): found.display_name

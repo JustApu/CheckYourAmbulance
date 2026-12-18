@@ -183,7 +183,7 @@ def return_list(request):
         ):
             return _deny(request, user, "VIEW_INVENTORY_RETURNS")
         rows, more = returns.visible_returns(user)
-        rows = [_label(row) for row in rows]
+        rows = backdating_entry.mark_backdated([_label(row) for row in rows])
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("return list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/returns.html")
