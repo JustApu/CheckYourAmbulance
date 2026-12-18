@@ -24,7 +24,7 @@ VERSIONED = (
 )
 MUTABLE = (
     frozenset(
-        """organization user user_preference custom_role vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection""".split()
+        """organization user user_preference custom_role vehicle kit_instance kit_definition checklist_template item inspection_session deficiency notification_pref notification_policy notification_recipient_rule notification_recipient_target mail_relay item_lock kit_lock vehicle_lock deficiency_lock session_projection deficiency_projection obligation_projection""".split()
     )
     | inventory_registry.MUTABLE_TABLES
 )

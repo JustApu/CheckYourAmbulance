@@ -1,0 +1,10 @@
+[Unit]
+Description=Inventory notification digests every hour
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

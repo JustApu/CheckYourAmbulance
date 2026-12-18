@@ -9,10 +9,12 @@ hard-coded: event types, templates and mandatory policy are data (OQ-20 stays op
 """
 
 import logging
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from django.db import connection, transaction
 
-from cya.accounts.models import User
+from cya.accounts.models import Organization, User
 from cya.authorization.persistence import current_role_codes
 from cya.authorization.policy import Role
 from cya.core.audit_repository import _uuid
@@ -66,6 +68,39 @@ def _switched_off(organization_id, event_type, user_ids):
     return {(row.user_id, row.channel) for row in rows}
 
 
+DIGEST_HOUR = time(7)  # owner decision 2026-12-17 (issue #602): 07:00 agency local time
+
+
+def digest_due(instant, zone, frequency):
+    """When a digest collecting an email recorded at ``instant`` is due (IRP-1, issue #602).
+
+    DAILY: the next 07:00 in the agency's time zone after ``instant``; WEEKLY: the next Monday
+    at 07:00. 07:00 exists on every day, daylight-saving changes included.
+    """
+    local = instant.astimezone(zone)
+    day = local.date()
+    while True:
+        due = datetime.combine(day, DIGEST_HOUR, tzinfo=zone)
+        if due > local and (frequency == "DAILY" or day.weekday() == 0):
+            return due
+        day += timedelta(days=1)
+
+
+def _digest_frequencies(organization_id, event_type, user_ids):
+    """{user id: DAILY or WEEKLY} for this event's email, read when the row is written."""
+    from cya.notifications.recipients import digestible
+
+    if not digestible(event_type):
+        return {}
+    rows = NotificationPref.objects.filter(
+        organization_id=organization_id,
+        event_type=event_type,
+        channel="EMAIL",
+        user_id__in=user_ids,
+    ).exclude(frequency="IMMEDIATE")
+    return {row.user_id: row.frequency for row in rows}
+
+
 def enqueue(
     receipt,
     *,
@@ -107,6 +142,17 @@ def enqueue(
     ]
     policy = _policy(organization_id, event_type)
     off = _switched_off(organization_id, event_type, [u.pk for u in recipients])
+    # IRP-1 (issue #602): the frequency is captured now; a later preference change affects only
+    # later rows. Only the email waits; the in-app row is always immediate.
+    held = {}
+    if "EMAIL" in channels:
+        frequencies = _digest_frequencies(organization_id, event_type, [u.pk for u in recipients])
+        if frequencies:
+            zone = ZoneInfo(Organization.objects.get(pk=organization_id).station_zone)
+            held = {
+                user_id: digest_due(receipt.recorded_at, zone, frequency)
+                for user_id, frequency in frequencies.items()
+            }
     rows = [
         NotificationOutbox(
             organization_id=organization_id,
@@ -121,6 +167,7 @@ def enqueue(
             payload=payload,
             deep_link=deep_link,
             mandatory=policy.get(channel, False),
+            digest_due_at=held.get(user.pk) if channel == "EMAIL" else None,
         )
         for user in recipients
         for channel in channels

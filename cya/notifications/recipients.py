@@ -14,6 +14,14 @@ record, and a notification never changes operational data). Delivery happens aft
 failure never undoes the command. Named people who are no longer active users of the organization
 are skipped rather than failing the command, and the person who caused the event is never told
 about their own action.
+
+Inventory events (SPEC IRP-1, issue #602) add two things, both flagged per event in the file:
+"targets" lets an administrator name built-in roles, custom roles and users as further recipients
+(notification_recipient_target, commands.set_recipient_target), and "digest" lets a user collect
+the event's email into a daily or weekly digest. Their LOCATION_PERMISSION kind and the IAZ-5
+visibility check every recipient must pass live with the producers, in cya.inventory.notices.
+A named target that is inactive, or a custom role that was deleted, resolves to nobody but stays
+listed so an administrator can see and remove it.
 """
 
 import json
@@ -24,7 +32,11 @@ from cya.accounts.models import User
 from cya.authorization.policy import Role
 from cya.notifications import rules
 from cya.notifications.enqueue import enqueue
-from cya.notifications.models import RECIPIENT_KINDS, NotificationRecipientRule
+from cya.notifications.models import (
+    RECIPIENT_KINDS,
+    NotificationRecipientRule,
+    NotificationRecipientTarget,
+)
 
 DEFAULTS_FILE = Path(__file__).with_name("default_recipients.json")
 ROLE_KINDS = {"SUPERVISORS": Role.SUPERVISOR.value, "ADMINISTRATORS": Role.ADMINISTRATOR.value}
@@ -49,6 +61,41 @@ def defaults():
             raise ValueError(f"default_recipients.json: bad recipients for {event}")
         found[event] = (available, default)
     return found
+
+
+@cache
+def _flags():
+    """{event_type: (accepts named targets, may be collected into a digest, label)} (IRP-1,
+    issue #602). An event without a label is named by its event type."""
+    data = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    found = {}
+    for event, entry in data["events"].items():
+        targets, digest = entry.get("targets", False), entry.get("digest", False)
+        name = entry.get("label", event)
+        if (
+            not isinstance(targets, bool)
+            or not isinstance(digest, bool)
+            or not isinstance(name, str)
+            or not name.strip()
+        ):
+            raise ValueError(f"default_recipients.json: bad flags for {event}")
+        found[event] = (targets, digest, name)
+    return found
+
+
+def accepts_targets(event_type):
+    """Whether an administrator may name roles, custom roles and users for this event."""
+    return _flags().get(event_type, (False, False, event_type))[0]
+
+
+def digestible(event_type):
+    """Whether a user may collect this event's email into a daily or weekly digest."""
+    return _flags().get(event_type, (False, False, event_type))[1]
+
+
+def label(event_type):
+    """The event's name for people: its label, else its event type."""
+    return _flags().get(event_type, (False, False, event_type))[2]
 
 
 def known_event(event_type):
@@ -107,6 +154,76 @@ def configuration(organization_id):
             }
         )
     return result
+
+
+def target_user_ids(organization_id, event_type):
+    """Active users named by this event's enabled targets (IRP-1, issue #602), as strings.
+
+    A built-in role target names its current holders, a custom role target the current members
+    of an active custom role, and a user target that user while active. A retired custom role
+    or an inactive user names nobody; the target stays listed for the administrator.
+    """
+    from cya.authorization.persistence import current_custom_role_ids, current_role_codes
+
+    rows = list(
+        NotificationRecipientTarget.objects.filter(
+            organization_id=organization_id, event_type=event_type, enabled=True
+        ).select_related("custom_role")
+    )
+    roles = {row.built_in_role for row in rows if row.kind == "ROLE"}
+    customs = {
+        str(row.custom_role_id)
+        for row in rows
+        if row.kind == "CUSTOM_ROLE" and row.custom_role.active
+    }
+    named = {str(row.user_id) for row in rows if row.kind == "USER"}
+    candidates = User.objects.filter(organization_id=organization_id, active=True)
+    found = (
+        {str(pk) for pk in candidates.filter(pk__in=named).values_list("pk", flat=True)}
+        if named
+        else set()
+    )
+    if roles or customs:
+        for user in candidates.select_related("organization").order_by("id").iterator():
+            if str(user.pk) in found:
+                continue
+            if (roles and roles & set(current_role_codes(user))) or (
+                customs and customs & current_custom_role_ids(user)
+            ):
+                found.add(str(user.pk))
+    return found
+
+
+def _target_values(row):
+    """One target as the administrator sees it; ``active`` is False for an inert target."""
+    if row.kind == "ROLE":
+        reference, name, active = row.built_in_role, row.built_in_role, True
+    elif row.kind == "CUSTOM_ROLE":
+        reference, name = str(row.custom_role_id), row.custom_role.name
+        active = row.custom_role.active
+    else:
+        reference, name, active = str(row.user_id), row.user.display_name, row.user.active
+    return {"kind": row.kind, "reference": reference, "name": name, "active": active}
+
+
+def target_configuration(organization_id):
+    """Every visible event that accepts targets, with its enabled targets, inert ones included."""
+    from cya.routing.modules import notification_events
+
+    visible = notification_events(organization_id)
+    rows = (
+        NotificationRecipientTarget.objects.filter(organization_id=organization_id, enabled=True)
+        .select_related("custom_role", "user")
+        .order_by("event_type", "kind", "id")
+    )
+    by_event = {}
+    for row in rows:
+        by_event.setdefault(row.event_type, []).append(_target_values(row))
+    return [
+        {"event_type": event, "targets": by_event.get(event, [])}
+        for event in sorted(defaults())
+        if event in visible and accepts_targets(event)
+    ]
 
 
 def _crew(receipt, vehicle_id):

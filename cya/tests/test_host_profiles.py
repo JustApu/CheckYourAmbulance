@@ -106,6 +106,7 @@ class RecurringJobUnitTests(SimpleTestCase):
             "cya-notify-overdue",
             "cya-notify-check-due",
             "cya-notify-expiration-warnings",
+            "cya-notify-inventory-digests",
         ):
             with self.subTest(name):
                 self.assertIn(name, names)
@@ -171,6 +172,21 @@ class RecurringJobUnitTests(SimpleTestCase):
                 " manage.py for_agencies --all-agencies -- notify_check_due --limit 50"
             )
         )
+
+    def test_the_inventory_digest_job_runs_hourly_and_only_with_its_command(self):
+        # SPEC IRP-1, NOT-6 (issue #602): daily and weekly digests, sent only with Inventory.
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-notify-inventory-digests.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            ["/srv/cya/current/cya/notifications/management/commands/send_inventory_digests.py"],
+        )
+        self.assertTrue(
+            unit["ExecStart"][0].endswith(
+                " manage.py for_agencies --all-agencies -- send_inventory_digests --limit 50"
+            )
+        )
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-notify-inventory-digests.timer")
+        self.assertEqual(timer["OnCalendar"], ["hourly"])
 
     def test_the_kit_audit_job_runs_hourly_and_only_with_its_command(self):
         # SPEC 18.0.0 KAUD-2 to KAUD-4 (issue #608).

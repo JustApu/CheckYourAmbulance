@@ -557,7 +557,7 @@ def record_event(receipt, current, row, event_type, audit=None):
         InventoryCountLine.objects.filter(count=row, command=receipt).order_by("line_number")
     )
     previous = InventoryCountEvent.objects.filter(count=row).order_by("-sequence").first()
-    InventoryCountEvent.objects.create(
+    history = InventoryCountEvent.objects.create(
         organization_id=row.organization_id,
         count=row,
         command=receipt,
@@ -573,6 +573,22 @@ def record_event(receipt, current, row, event_type, audit=None):
         audit.update(header_values(row))
         audit["group_count"] = InventoryCountGroup.objects.filter(count=row).count()
         audit["lines"] = [line_values(line) for line in lines]
+    return history
+
+
+def _notify_finished(receipt, row, history):
+    """IRP-1 (issue #602): a finished count with a difference awaits review."""
+    from cya.inventory import notices
+
+    differences = notices.count_differences(row)
+    if differences:
+        notices.count(
+            receipt,
+            row,
+            history,
+            event="inventory.count_awaiting_review",
+            differences=differences,
+        )
 
 
 def _plan(count_id, apply, audit, prior=None, body=None):
@@ -655,7 +671,10 @@ def open_count(*, scope, **context):
                     lot=balance.lot,
                     expiry=balance.expiry,
                 )
-            record_event(receipt, current, row, "OPENED", audit)
+            history = record_event(receipt, current, row, "OPENED", audit)
+            from cya.inventory import notices
+
+            notices.count(receipt, row, history, event="inventory.count_opened")
 
         return _plan(count_id, apply, audit, body={"group_count": len(groups)})
 
@@ -777,7 +796,8 @@ def finish_count(*, count_id, revision, **context):
             row.finished_at = receipt.recorded_at
             row.revision += 1
             row.save(update_fields=["status", "finished_by", "finished_at", "revision"])
-            record_event(receipt, current, row, "FINISHED", audit)
+            history = record_event(receipt, current, row, "FINISHED", audit)
+            _notify_finished(receipt, row, history)
 
         return _plan(count_id, apply, audit, prior)
 
@@ -879,7 +899,8 @@ def spot_count(*, line, **context):
                 finished_at=receipt.recorded_at,
             )
             _write_line(org_id, row, receipt, current, 1, line_id, values)
-            record_event(receipt, current, row, "FINISHED", audit)
+            history = record_event(receipt, current, row, "FINISHED", audit)
+            _notify_finished(receipt, row, history)
 
         return _plan(count_id, apply, audit, body={"line_id": line_id})
 
