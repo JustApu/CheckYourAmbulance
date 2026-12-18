@@ -404,8 +404,9 @@ def correct_transaction(
         if wanted is not None:
             locations |= _replacement_locations(wanted["lines"])
         # LCR-3 (#597): the window in force, judged now and again at the recorded instant.
-        window = backdating.window_hours(org_id)
-        beyond_window = backdating.beyond(original.effective_at, timezone.now(), window)
+        built_at = timezone.now()
+        window = backdating.window_hours(org_id, built_at)
+        beyond_window = backdating.beyond(original.effective_at, built_at, window)
         _require(actor, org_id, locations, beyond_window)
         restorations, unrestorations, not_restored, not_unrestored = _hold_plans(chosen)
         disposed = []
@@ -440,8 +441,11 @@ def correct_transaction(
         }
 
         def apply(receipt, current):
+            # The revision in force at the recorded instant decides (see ledger.prepare_posting).
+            window_then = backdating.window_hours(org_id, receipt.recorded_at)
+            values["window_hours"] = window_then
             if not beyond_window and backdating.beyond(
-                original.effective_at, receipt.recorded_at, window
+                original.effective_at, receipt.recorded_at, window_then
             ):
                 ledger.require_beyond_window(current, org_id, locations)
                 values["beyond_window"] = True

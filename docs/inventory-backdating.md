@@ -6,7 +6,7 @@ SPEC 10.9 LCR-3 and LCR-4, OQ-99; [issue #597](https://github.com/JustApu/CheckY
 
 An agency sets how far before its recorded instant a ledger posting may be effective. The window is a whole number of hours from 0 to 720 (30 days). The SPEC sets only that the window may be zero and that the agency configures it; the unit and the ceiling are this implementation's choice, enforced by the command and by a database check.
 
-Each change appends a revision to `inventory_backdating_window`, written by the audited `INVENTORY_BACKDATING_WINDOW_SET` command. The newest revision is in force. An agency with no revision has a window of 0, so nothing is backdated without the override (OQ-99). Rows are never updated or deleted.
+Each change appends a revision to `inventory_backdating_window`, written by the audited `INVENTORY_BACKDATING_WINDOW_SET` command. A revision is in force from its own recorded instant: a posting or correction uses the newest revision recorded at or before its own recorded instant, checked when it is prepared and again when it is recorded, so a host clock that went back never applies a revision before it was set. An agency with no revision in force has a window of 0, so nothing is backdated without the override (OQ-99). Rows are never updated or deleted.
 
 Changing the window needs **inventory settings** at the agency root. The command takes the revision the page read, so a lost update is refused, and replays by operation id. It refuses with:
 

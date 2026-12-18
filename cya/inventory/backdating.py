@@ -6,8 +6,10 @@ in whole hours from 0 to 720 (30 days; the unit and ceiling are this implementat
 SPEC sets only the default and that the agency can change it). Each change is a new revision of
 ``inventory_backdating_window``, written by the audited ``INVENTORY_BACKDATING_WINDOW_SET``
 command with *inventory settings* at the agency root (§10.5), with a revision against lost updates
-and operation-id replay. The newest revision is in force; an agency with none has a window of 0,
-so no posting is backdated without the override (OQ-99).
+and operation-id replay. A revision is in force from its own recorded instant: a posting uses the
+newest revision recorded at or before the posting's recorded instant, judged again when it is
+applied, so a clock that went back never applies a revision before it was set. An agency with
+none in force has a window of 0, so no posting is backdated without the override (OQ-99).
 
 **The rule.** A posting's effective instant is its recorded instant unless one is given. A given
 instant later than the recorded one is refused (``EFFECTIVE_AT_IN_FUTURE``). One no earlier than
@@ -30,6 +32,8 @@ notification; alerts are computed from the current state when read.
 
 import datetime
 
+from django.utils import timezone
+
 from cya.accounts.fields import new_id
 from cya.authorization.models import CustomRole
 from cya.authorization.persistence import current_custom_role_ids
@@ -43,7 +47,10 @@ MAX_HISTORY = 200
 
 
 def current_window(organization_id):
-    """The revision in force, or None when the agency has never set one (a window of 0)."""
+    """The newest revision, or None when the agency has never set one (a window of 0).
+
+    Revision numbering and the stale check use it; postings use ``window_at``.
+    """
     return (
         InventoryBackdatingWindow.objects.filter(organization_id=organization_id)
         .order_by("-revision")
@@ -51,9 +58,25 @@ def current_window(organization_id):
     )
 
 
-def window_hours(organization_id):
-    """The window in force, in whole hours; 0 when the agency has never set one (OQ-99)."""
-    row = current_window(organization_id)
+def window_at(organization_id, instant):
+    """The revision in force at ``instant``, or None (a window of 0).
+
+    A revision applies from its own ``recorded_at``: the newest revision recorded at or before
+    ``instant``. Recorded instants are wall-clock times that can go back, so a revision recorded
+    after ``instant`` is not in force at it, whatever its number.
+    """
+    return (
+        InventoryBackdatingWindow.objects.filter(
+            organization_id=organization_id, recorded_at__lte=instant
+        )
+        .order_by("-revision")
+        .first()
+    )
+
+
+def window_hours(organization_id, at=None):
+    """The window in force at ``at`` (default now), in whole hours; 0 when none was (OQ-99)."""
+    row = window_at(organization_id, timezone.now() if at is None else at)
     return 0 if row is None else row.window_hours
 
 

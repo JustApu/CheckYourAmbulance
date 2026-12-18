@@ -218,6 +218,31 @@ class BackdatingWindowTests(BackdatingCase):
             rules.refuse_reverse_with_window_rows(live_apps, editor)
 
 
+def clock_at(instant):
+    """Pin the command receipt clock, as a host clock that went back would set it."""
+    return mock.patch(
+        "cya.core.audit_repository.timezone",
+        SimpleNamespace(now=mock.Mock(return_value=instant)),
+    )
+
+
+class BackdatingWindowClockTests(BackdatingCase):
+    def test_a_revision_is_in_force_from_its_recorded_instant_even_after_the_clock_went_back(self):
+        self.set_window(24)
+        first = backdating.current_window(self.org.pk)
+        with clock_at(first.recorded_at - datetime.timedelta(hours=1)):
+            self.set_window(48)
+        second = backdating.current_window(self.org.pk)
+        self.assertEqual(second.revision, 2)
+        before_both = first.recorded_at - datetime.timedelta(hours=2)
+        between = first.recorded_at - datetime.timedelta(minutes=30)
+        self.assertEqual(backdating.window_hours(self.org.pk, before_both), 0)
+        self.assertEqual(backdating.window_hours(self.org.pk, between), 48)
+        # Once both are in force, the newer revision is.
+        self.assertEqual(backdating.window_hours(self.org.pk, first.recorded_at), 48)
+        self.assertEqual(backdating.window_hours(self.org.pk), 48)
+
+
 class BackdatedPostingTests(BackdatingCase):
     def test_within_the_window_a_posting_needs_neither_the_override_nor_a_reason(self):
         self.set_window(24)
@@ -288,6 +313,35 @@ class BackdatedPostingTests(BackdatingCase):
         with self.assertRaises(CommandDenied):
             self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
         self.assertFalse(LedgerTransaction.objects.exists())
+
+    def test_a_posting_recorded_before_a_revision_uses_the_window_in_force_then(self):
+        """A clock that went back records the posting before the 24-hour revision: the window
+        then was 0, so the posting needs a reason and the override, as it did before."""
+        self.set_window(24)
+        revision = backdating.current_window(self.org.pk)
+        recorded = revision.recorded_at - datetime.timedelta(hours=1)
+        earlier = revision.recorded_at - datetime.timedelta(hours=3)
+        self.allow("manage_stock", self.shelf)
+        lines = [self.line(self.shelf, 3)]
+        with clock_at(recorded):
+            self.assertEqual(
+                self.refused("RECEIPT", lines, actor=self.supervisor, effective_at=earlier),
+                "BACKDATING_REASON_REQUIRED",
+            )
+            with self.assertRaises(CommandDenied):
+                self.post("RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY)
+        self.assertFalse(LedgerTransaction.objects.exists())
+        self.allow("backdate_beyond_window", self.shelf)
+        with clock_at(recorded):
+            transaction_id = self.post(
+                "RECEIPT", lines, actor=self.supervisor, effective_at=earlier, reason=WHY
+            )
+        self.assertEqual(LedgerTransaction.objects.get(pk=transaction_id).recorded_at, recorded)
+        event = AuditEvent.objects.get(target_type="LEDGER_TRANSACTION", target_id=transaction_id)
+        self.assertEqual(
+            event.new_snapshot["values"]["backdating"],
+            {"window_hours": 0, "beyond_window": True},
+        )
 
     def test_a_future_instant_is_refused_inside_the_window_too(self):
         self.set_window(24)
@@ -482,6 +536,28 @@ class BackdatedCorrectionTests(BackdatingCase):
         self.allow("backdate_beyond_window", self.shelf)
         self.correct(receipt, 1, actor=self.supervisor)
         self.assertEqual(self.balance(self.shelf), 9)
+
+    def test_a_correction_recorded_before_a_revision_uses_the_window_in_force_then(self):
+        receipt = self.post(
+            "RECEIPT", [self.line(self.shelf, 10)], effective_at=self.ago(hours=2), reason=WHY
+        )
+        posted = LedgerTransaction.objects.get(pk=receipt).recorded_at
+        self.set_window(24)
+        revision = backdating.current_window(self.org.pk)
+        # Recorded after the receipt but before the 24-hour revision, whose window would allow it.
+        recorded = posted + (revision.recorded_at - posted) / 2
+        self.assertLess(recorded, revision.recorded_at)
+        self.allow("adjust", self.shelf)
+        with clock_at(recorded), self.assertRaises(CommandDenied):
+            self.correct(receipt, 1, actor=self.supervisor)
+        self.assertEqual(self.balance(self.shelf), 10)
+        self.allow("backdate_beyond_window", self.shelf)
+        with clock_at(recorded):
+            self.correct(receipt, 1, actor=self.supervisor)
+        self.assertEqual(self.balance(self.shelf), 9)
+        event = AuditEvent.objects.get(target_type="LEDGER_CORRECTION", outcome="SUCCEEDED")
+        self.assertEqual(event.new_snapshot["values"]["window_hours"], 0)
+        self.assertIs(event.new_snapshot["values"]["beyond_window"], True)
 
     def test_a_correction_that_crosses_the_edge_is_checked_again(self):
         self.set_window(1)

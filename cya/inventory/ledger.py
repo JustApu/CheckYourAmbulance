@@ -729,10 +729,10 @@ def prepare_posting(
     ):
         raise ValueError("every line of a two-stage transfer posting moves stock in transit")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
-    # LCR-3 (#597): the window in force; its command holds the agency lock this posting holds, so
-    # it is the same when the posting is applied.
-    window = backdating.window_hours(org_id) if effective is not None else 0
-    beyond_window = backdating.beyond(effective, timezone.now(), window)
+    # LCR-3 (#597): the window in force now, and again at the recorded instant when applied.
+    built_at = timezone.now()
+    window = backdating.window_hours(org_id, built_at) if effective is not None else 0
+    beyond_window = backdating.beyond(effective, built_at, window)
     if beyond_window and not why:
         raise CommandRefused("BACKDATING_REASON_REQUIRED")
     decided = {"window_hours": window, "beyond_window": beyond_window}
@@ -752,9 +752,16 @@ def prepare_posting(
         instant = effective or recorded
         if instant > recorded:
             raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
-        if not beyond_window and backdating.beyond(effective, recorded, window):
-            # The posting crossed the window's edge between build and its recorded instant: it is
-            # beyond the window now, so it needs what that takes (LCR-3).
+        if effective is not None:
+            # The revision in force at the recorded instant decides, not the newest one: a clock
+            # that went back can record this posting before a revision that was already set.
+            window_then = backdating.window_hours(org_id, recorded)
+            decided["window_hours"] = window_then
+        else:
+            window_then = 0
+        if not beyond_window and backdating.beyond(effective, recorded, window_then):
+            # The posting is beyond the window at its recorded instant, though it was not when it
+            # was built, so it needs what that takes (LCR-3).
             if not why:
                 raise CommandRefused("BACKDATING_REASON_REQUIRED")
             require_beyond_window(current, org_id, _affected(cleaned, transit))

@@ -5194,8 +5194,9 @@ class InventoryBackdatingWindow(models.Model):
     A posting may be effective up to ``window_hours`` before it is recorded with its ordinary
     permissions; earlier needs *backdate beyond window* at every affected location and a reason.
     Each change is a new revision (from 1, consecutive per agency) written by its
-    ``INVENTORY_BACKDATING_WINDOW_SET`` command and never changed; the newest revision is in
-    force. An agency with no revision has a window of 0: no backdating without the permission.
+    ``INVENTORY_BACKDATING_WINDOW_SET`` command and never changed. A posting uses the newest
+    revision recorded at or before its own recorded instant; with none, the window is 0: no
+    backdating without the permission.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
