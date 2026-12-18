@@ -5,7 +5,7 @@ import re
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 
-from cya.inventory.commands import create_location
+from cya.inventory.commands import create_location, retire_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.home_views import INVENTORY_GROUPS, INVENTORY_LINKS
 from cya.inventory.home_views import home as inventory_home
@@ -112,6 +112,71 @@ class InventoryHomePageTests(CatalogCase):
         titles = self.titles(self.page(self.crew))
         self.assertEqual(list(titles), ["property"])
         self.assertEqual(titles["property"], ["My property", "Property incidents"])
+
+    def test_holds_link_follows_stock_visibility_not_adjust(self):
+        location_id = self.invoke(
+            create_location, name="Synthetic holds shelf", kind="ORDINARY"
+        ).body["location_id"]
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="adjust",
+                location_id=location_id,
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+        titles = self.titles(self.page(self.supervisor))
+        self.assertIn("Dispositions", titles["movement"])
+        self.assertNotIn("Holds", titles.get("control", []))
+
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="view_stock",
+                location_id=location_id,
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+        self.assertIn("Holds", self.titles(self.page(self.supervisor))["control"])
+
+    def test_retired_location_grants_do_not_leave_dead_workflow_cards(self):
+        location_id = self.invoke(
+            create_location, name="Synthetic retired shelf", kind="ORDINARY"
+        ).body["location_id"]
+        with test_agency_modules({INVENTORY}):
+            for permission in ("view_stock", "property", "manage_access"):
+                set_inventory_grant(
+                    built_in_role="SUPERVISOR",
+                    permission=permission,
+                    location_id=location_id,
+                    effect="ALLOW",
+                    **self.context(self.admin),
+                )
+        self.invoke(retire_location, location_id=location_id)
+
+        titles = self.titles(self.page(self.supervisor))
+        self.assertIn("Stock", titles["movement"])
+        self.assertIn("Property", titles["property"])
+        for label in ("Discrepancies", "Holds", "Recall trace"):
+            self.assertIn(label, titles["control"])
+        for label in (
+            "Receiving",
+            "Withdrawals",
+            "Transfers",
+            "Returns",
+            "Dispositions",
+            "Counts",
+            "Thresholds",
+            "Replenishment",
+            "Property audits",
+            "Manage Inventory access",
+        ):
+            with self.subTest(label=label):
+                self.assertNotIn(label, titles.get("movement", []))
+                self.assertNotIn(label, titles.get("control", []))
+                self.assertNotIn(label, titles.get("replenishment", []))
+                self.assertNotIn(label, titles.get("property", []))
+                self.assertNotIn(label, titles.get("administration", []))
 
     def test_scan_and_label_links_follow_their_own_page_permissions(self):
         location_id = self.invoke(

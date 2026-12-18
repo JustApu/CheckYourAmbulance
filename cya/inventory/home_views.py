@@ -119,7 +119,7 @@ INVENTORY_LINKS = (
         "inventory-property-audits",
         "Property audits",
         "Audit accountable property and reconcile differences.",
-        "can_use_property",
+        "can_use_property_audits",
     ),
     (
         "inventory-my-property",
@@ -292,18 +292,6 @@ def home(request):
         inventory_entries = current_entries(
             organization_id=user.organization_id, role_ids=inventory_roles
         )
-        can_manage_access = resolve_access(
-            role_ids=inventory_roles,
-            permission="manage_access",
-            location_path=(None,),
-            entries=inventory_entries,
-        ).allowed or any(
-            entry.role_id in inventory_roles
-            and entry.permission == "manage_access"
-            and entry.effect == "ALLOW"
-            and entry.location_id is not None
-            for entry in inventory_entries
-        )
         can_use_catalog = resolve_access(
             role_ids=inventory_roles,
             permission="catalog",
@@ -321,37 +309,50 @@ def home(request):
         from cya.inventory.scanning import Viewer
         from cya.inventory.stock import allowed_at_root, viewable_location_ids
 
+        access = Access(user)
+        can_manage_access = resolve_access(
+            role_ids=inventory_roles,
+            permission="manage_access",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed or access.anywhere("manage_access")
+        # Stock, holds, recall and discrepancies include retired locations where the user still
+        # has history. The operational movement/count/threshold pages only accept an active
+        # location (or the agency root), so those links use this narrower permission.
         can_view_stock = bool(viewable_location_ids(user)) or allowed_at_root(user, "view_stock")
+        can_view_stock_workflows = access.anywhere("view_stock") or allowed_at_root(
+            user, "view_stock"
+        )
         can_view_value = bool(_financial_locations(user)) or allowed_at_root(user, "financial_view")
-        # Discrepancies are readable wherever stock is (IAZ-5).
         can_view_discrepancies = can_view_stock
         viewer = Viewer(user)
         can_scan = viewer.may_scan()
         # Labels have their own narrower page gate: catalog, storage management or stock viewing.
         # A withdraw-only user may scan but cannot open the label page.
         can_print_labels = viewer.catalog or viewer.anywhere(("manage_storage", "view_stock"))
-        # Receiving (#587): with manage stock or view stock somewhere, or at the agency root.
+        # Receiving (#587): manage stock or view stock at an active location, or at the agency root.
         can_receive = (
-            can_view_stock
-            or Access(user).anywhere("manage_stock")
+            can_view_stock_workflows
+            or access.anywhere("manage_stock")
             or allowed_at_root(user, "manage_stock")
         )
-        # Transfers (#591): as receiving, with manage stock or view stock somewhere, or at the
-        # agency root.
+        # Transfers (#591): as receiving, at an active location or at the agency root.
         can_transfer = can_receive
-        # Withdrawals (#590): with withdraw or view stock somewhere, or at the agency root.
+        # Withdrawals (#590): withdraw or view stock at an active location, or at the agency root.
         can_withdraw = (
-            can_view_stock or Access(user).anywhere("withdraw") or allowed_at_root(user, "withdraw")
+            can_view_stock_workflows
+            or access.anywhere("withdraw")
+            or allowed_at_root(user, "withdraw")
         )
-        # Returns (#593): with manage stock or view stock somewhere, or at the agency root.
+        # Returns (#593): with manage stock or view stock at an active location, or at the agency root.
         can_return = can_receive
-        # Dispositions (#594): with adjust or view stock somewhere, or at the agency root.
+        # Dispositions (#594): adjust or view stock at an active location, or at the agency root.
         can_dispose = (
-            can_view_stock or Access(user).anywhere("adjust") or allowed_at_root(user, "adjust")
+            can_view_stock_workflows or access.anywhere("adjust") or allowed_at_root(user, "adjust")
         )
-        # Holds and recall (MOV-12): holds are visible wherever stock is; placing and releasing
-        # need adjust at the hold's scope, checked by the hold pages.
-        can_hold = can_dispose
+        # Holds and recall (MOV-12) are visible wherever stock is; placing and releasing a hold
+        # additionally needs adjust at the hold's scope, checked by the hold pages.
+        can_hold = can_view_stock
         can_recall = can_view_stock
         # Custom withdrawal destinations, disposition reasons, property condition values and the
         # backdating window are inventory settings at the agency root (MOV-4, MOV-11, PROP-12,
@@ -362,13 +363,17 @@ def home(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed
-        # Counts (#598): with view stock somewhere. Counting needs manage stock and view stock
-        # at the same location (CNT-1, IAZ-1); manage stock includes view stock (#686) unless
-        # view stock is denied there.
-        can_count = can_view_stock
+        # Counts (#598): with view stock at an active location. Counting needs manage stock and
+        # view stock at the same location (CNT-1, IAZ-1); manage stock includes view stock (#686)
+        # unless view stock is denied there.
+        can_count = can_view_stock_workflows
         from cya.inventory.property import Access as PropertyAccess
 
-        can_use_property = PropertyAccess(user).anywhere("property")
+        property_access = PropertyAccess(user)
+        can_use_property = property_access.anywhere("property")
+        can_use_property_audits = access.anywhere("property") or property_access.allows(
+            "property", None
+        )
         # Property audits (#616): due and overdue schedules the user may see, derived on read.
         audits_due = 0
         if can_use_property:
@@ -385,7 +390,9 @@ def home(request):
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
-        can_use_property = can_withdraw = can_manage_destinations = can_count = False
+        can_use_property = can_use_property_audits = False
+        can_view_stock_workflows = False
+        can_withdraw = can_manage_destinations = can_count = False
         can_return = can_transfer = can_dispose = False
         can_hold = can_recall = can_print_labels = False
         audits_due = 0
@@ -395,6 +402,7 @@ def home(request):
         "can_use_catalog": can_use_catalog,
         "can_use_directory": can_use_directory,
         "can_view_stock": can_view_stock,
+        "can_view_stock_workflows": can_view_stock_workflows,
         "can_view_value": can_view_value,
         "can_receive": can_receive,
         "can_withdraw": can_withdraw,
@@ -403,13 +411,14 @@ def home(request):
         "can_dispose": can_dispose,
         "can_hold": can_hold,
         "can_recall": can_recall,
-        "can_view_thresholds": can_view_stock,
+        "can_view_thresholds": can_view_stock_workflows,
         "can_manage_destinations": can_manage_destinations,
         "can_count": can_count,
         "can_view_discrepancies": can_view_discrepancies,
         "can_scan": can_scan,
         "can_print_labels": can_print_labels,
         "can_use_property": can_use_property,
+        "can_use_property_audits": can_use_property_audits,
         "can_import": can_import,
         "can_export": can_export,
     }
