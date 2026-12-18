@@ -210,6 +210,24 @@ class ScopeTests(AuditCase):
         )
         self.assertFalse(PropertyAudit.objects.exists())
 
+    def test_text_scopes_match_exactly_before_the_limit(self):
+        # The database compares case-insensitively, the scope exactly: a category that differs only
+        # in case must neither fill the candidate limit nor be expected.
+        category = CatalogItem.objects.get(pk=self.item_id).category
+        with (
+            mock.patch.object(audits, "MAX_AUDIT_EXPECTED", 1),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            audit_id = self.open({"category": category.swapcase()})
+        self.assertEqual(self.expected_assets(audit_id), [])
+        candidate_reads = [
+            query["sql"]
+            for query in queries.captured_queries
+            if "FROM `property_asset`" in query["sql"] and "LIMIT" in query["sql"]
+        ]
+        self.assertTrue(candidate_reads)
+        self.assertTrue(all("utf8mb4_bin" in sql for sql in candidate_reads))
+
 
 class FindingTests(AuditCase):
     def test_two_auditors_record_together_and_each_is_attributed(self):

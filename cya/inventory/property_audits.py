@@ -47,6 +47,7 @@ import datetime
 from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models.functions import Collate
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
@@ -342,7 +343,9 @@ def _asset_candidates(org_id, scope, homes, places, limit):
         home_location_id__in=homes,
     )
     if scope["category"]:
-        rows = rows.filter(item__category=scope["category"])
+        rows = rows.alias(scope_category=Collate("item__category", "utf8mb4_bin")).filter(
+            scope_category=scope["category"]
+        )
     if scope["location"] is not None:
         rows = rows.filter(location_id__in=places)
     if scope["vehicle"] is not None or scope["vehicle_text"]:
@@ -350,7 +353,9 @@ def _asset_candidates(org_id, scope, homes, places, limit):
         if scope["vehicle"] is not None:
             held = held.filter(vehicle_id=scope["vehicle"].pk)
         if scope["vehicle_text"]:
-            held = held.filter(vehicle_text=scope["vehicle_text"])
+            held = held.alias(scope_vehicle=Collate("vehicle_text", "utf8mb4_bin")).filter(
+                scope_vehicle=scope["vehicle_text"]
+            )
         rows = rows.filter(Exists(held))
     if scope["custodian"] is not None:
         rows = rows.filter(custodian_id=scope["custodian"].pk)
@@ -383,13 +388,17 @@ def _quantity_candidates(org_id, scope, homes, places, limit):
         .filter(Q(has_event=True, latest_outstanding__gt=0) | Q(has_event=False, quantity__gt=0))
     )
     if scope["category"]:
-        rows = rows.filter(item__category=scope["category"])
+        rows = rows.alias(scope_category=Collate("item__category", "utf8mb4_bin")).filter(
+            scope_category=scope["category"]
+        )
     if scope["location"] is not None:
         rows = rows.filter(location_id__in=places)
     if scope["vehicle"] is not None:
         rows = rows.filter(vehicle_id=scope["vehicle"].pk)
     if scope["vehicle_text"]:
-        rows = rows.filter(vehicle_text=scope["vehicle_text"])
+        rows = rows.alias(scope_vehicle=Collate("vehicle_text", "utf8mb4_bin")).filter(
+            scope_vehicle=scope["vehicle_text"]
+        )
     if scope["custodian"] is not None:
         rows = rows.filter(recipient_id=scope["custodian"].pk)
     return list(rows.select_related("item").order_by("home_location_id", "item_id", "id")[:limit])
