@@ -15,7 +15,11 @@ from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
-from cya.authorization.custom_roles import assign_custom_role, create_custom_role
+from cya.authorization.custom_roles import (
+    assign_custom_role,
+    create_custom_role,
+    rename_custom_role,
+)
 from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.authorization.roles import grant_initial_crew
 from cya.authorization.views import ROLE_LABELS
@@ -592,3 +596,14 @@ class BackdatingPageTests(BackdatingCase):
                 response = self.call(self.admin, data)
                 self.assertIn(response.status_code, (400, 409))
         self.assertEqual(backdating.window_hours(self.org.pk), 36)
+        # A later rename does not change what the earlier revision says was held then.
+        with test_agency_modules({INVENTORY}):
+            self.invoke(rename_custom_role, role_id=auditors, name="Synthetic stock counters")
+        data = {"operation_id": str(uuid4()), "window_hours": "48", "revision": "1"}
+        self.assertEqual(self.call(self.admin, data).status_code, 302)
+        page = self.call(self.admin).content.decode()
+        newer, older = page.split("(revision 2,")[1].split("(revision 1,")
+        self.assertIn("Custom roles held then: Synthetic stock counters.", newer)
+        self.assertIn("Custom roles held then: Synthetic stock auditors.", older)
+        self.assertNotIn("Synthetic stock auditors", newer)
+        self.assertNotIn("Synthetic stock counters", older)

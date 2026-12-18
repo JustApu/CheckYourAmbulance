@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
-from cya.authorization.models import CustomRole
+from cya.authorization.models import CustomRoleEvent
 from cya.authorization.views import ROLE_LABELS
 from cya.inventory import backdating
 from cya.inventory.catalog_views import _context, _operation_id, _run
@@ -63,24 +63,33 @@ def _unavailable(request):
 def _with_roles(organization_id, rows):
     """Name the standard and custom roles each revision's actor held when it was recorded.
 
-    Custom roles are recorded by id and shown by their current name.
+    Custom roles are recorded by id. Each is named as its own history named it at that
+    revision's instant, so a later rename does not change what an earlier revision shows.
     """
-    custom_ids = {role_id for row in rows for role_id in row.actor_custom_roles_at_time}
-    names = (
-        dict(
-            CustomRole.objects.filter(
-                organization_id=organization_id, pk__in=custom_ids
-            ).values_list("pk", "name")
-        )
-        if custom_ids
-        else {}
-    )
-    names = {str(role_id): name for role_id, name in names.items()}
+    custom_ids = {str(role_id) for row in rows for role_id in row.actor_custom_roles_at_time}
+    events = {}
+    if custom_ids:
+        for role_id, recorded_at, name in (
+            CustomRoleEvent.objects.filter(
+                organization_id=organization_id, custom_role_id__in=custom_ids
+            )
+            .order_by("custom_role_id", "sequence")
+            .values_list("custom_role_id", "recorded_at", "name")
+        ):
+            events.setdefault(str(role_id), []).append((recorded_at, name))
+
+    def name_then(role_id, instant):
+        name = "Custom Inventory role"
+        for recorded_at, event_name in events.get(str(role_id), ()):
+            if recorded_at > instant:
+                break
+            name = event_name
+        return name
+
     for row in rows:
         row.standard_role_labels = [ROLE_LABELS.get(role, role) for role in row.actor_roles_at_time]
         row.custom_role_labels = [
-            names.get(str(role_id), "Custom Inventory role")
-            for role_id in row.actor_custom_roles_at_time
+            name_then(role_id, row.recorded_at) for role_id in row.actor_custom_roles_at_time
         ]
     return rows
 
