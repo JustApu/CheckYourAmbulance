@@ -19,6 +19,9 @@ from types import MappingProxyType
 ROUTES = frozenset(
     {
         "inventory-home",
+        "inventory-import",
+        "inventory-import-template",
+        "inventory-export",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -96,6 +99,11 @@ URL_NAMES = ROUTES | {ACCESS_ROUTE}
 VIEW_AS_READABLE = frozenset(
     {
         "inventory-home",
+        # Imports and exports (SPEC 10.12 IRP-4): preview/export are readable as the target user;
+        # confirmation and any write are POSTs refused under view-as by the middleware.
+        "inventory-import",
+        "inventory-import-template",
+        "inventory-export",
         # The catalog (SPEC 10.6, issue #580) is readable as the target user; its writes are
         # POSTs, refused under view-as by the middleware.
         "inventory-catalog",
@@ -231,6 +239,8 @@ VIEW_AS_READABLE = frozenset(
 READABLE_WHILE_OFFBOARDING = frozenset(
     {
         "inventory-home",
+        # Exports remain readable while offboarding so the agency can take its records.
+        "inventory-export",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -361,6 +371,7 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
         "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
         "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
+        "inventory_import_record",  # issue #605: imported record keys and targets (IRP-4)
         "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
         "inventory_count_reconciliation",  # issue #599: reconciliation runs (SPEC 10.10 CNT-4)
         "inventory_count_line_result",  # issue #599: expected and difference per line (CNT-4)

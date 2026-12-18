@@ -1690,8 +1690,10 @@ class InventoryReceiptEvent(models.Model):
             models.UniqueConstraint(
                 fields=["receipt", "sequence"], name="inv_receipt_evt_sequence"
             ),
-            # One command writes exactly one event.
-            models.UniqueConstraint(fields=["command"], name="inv_receipt_evt_command"),
+            # One import may write each event type once for each of several receipts.
+            models.UniqueConstraint(
+                fields=["command", "receipt", "event_type"], name="inv_receipt_evt_command_receipt"
+            ),
             models.CheckConstraint(
                 condition=models.Q(sequence__gte=1), name="inv_receipt_evt_seq_min"
             ),
@@ -3242,7 +3244,10 @@ class InventoryCountEvent(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="inv_count_evt_org_id"),
             models.UniqueConstraint(fields=["count", "sequence"], name="inv_count_evt_sequence"),
-            models.UniqueConstraint(fields=["command"], name="inv_count_evt_command"),
+            # One import may write each event type once for each of several counts.
+            models.UniqueConstraint(
+                fields=["command", "count", "event_type"], name="inv_count_evt_command_count"
+            ),
             models.CheckConstraint(
                 condition=models.Q(sequence__gte=1), name="inv_count_evt_seq_min"
             ),
@@ -5238,3 +5243,81 @@ class InventoryBackdatingWindow(models.Model):
 
     def __str__(self):
         return f"InventoryBackdatingWindow r{self.revision} ({self.pk})"
+
+
+# Bulk imports (SPEC 10.12 IRP-4, issue #605). Each row's stable key is indexed by a digest so a
+# long location path or a compound key cannot exceed MariaDB's unique-index length.
+IMPORT_RECORD_KINDS = (
+    "catalog",
+    "variants",
+    "locations",
+    "suppliers",
+    "units",
+    "barcodes",
+    "opening_balances",
+    "thresholds",
+    "receipts",
+    "counts",
+    "supplier_prices",
+)
+
+
+class InventoryImportRecord(models.Model):
+    """One logical record applied by one INVENTORY_IMPORT command (IRP-4).
+
+    The same stable key with the same payload is an idempotent replay; a different payload is a
+    conflict. The target id names the created/changed record without a cross-table foreign key.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=32)
+    key = models.TextField()
+    key_digest = models.CharField(max_length=64, db_collation="ascii_bin")
+    payload_digest = models.CharField(max_length=64, db_collation="ascii_bin")
+    public_payload_digest = models.CharField(
+        max_length=64, db_collation="ascii_bin", default="0" * 64
+    )
+    target_type = models.CharField(max_length=40)
+    target_id = IdentityIDField()
+    ledger_transaction = models.ForeignKey(
+        LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_import_record"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_import_record_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "kind", "key_digest"], name="inv_import_record_key"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=IMPORT_RECORD_KINDS),
+                name="inv_import_record_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(key_digest__regex=r"^[0-9a-f]{64}$"),
+                name="inv_import_record_key_digest",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(payload_digest__regex=r"^[0-9a-f]{64}$"),
+                name="inv_import_record_payload",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(public_payload_digest__regex=r"^[0-9a-f]{64}$"),
+                name="inv_import_record_public_payload",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "target_type", "target_id"],
+                name="inv_import_record_target",
+            )
+        ]
+
+    def __str__(self):
+        return f"InventoryImportRecord {self.kind}/{self.key_digest[:12]} ({self.pk})"
