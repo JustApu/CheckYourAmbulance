@@ -576,6 +576,24 @@ class BackdatedCorrectionTests(BackdatingCase):
         self.assertEqual(event.new_snapshot["values"]["window_hours"], 0)
         self.assertIs(event.new_snapshot["values"]["beyond_window"], True)
 
+    def test_a_correction_recorded_before_the_corrected_instant_is_refused(self):
+        """A clock that went back past the corrected posting's effective instant: the reversal
+        would be effective after its own recorded instant, so it is refused with nothing written."""
+        receipt = self.post("RECEIPT", [self.line(self.shelf, 10)])
+        effective = LedgerTransaction.objects.get(pk=receipt).effective_at
+        self.allow("adjust", self.shelf)
+        self.allow("backdate_beyond_window", self.shelf)
+        with clock_at(effective - datetime.timedelta(minutes=1)):
+            self.assertEqual(
+                self.correction_refused(receipt, 1, actor=self.supervisor),
+                "EFFECTIVE_AT_IN_FUTURE",
+            )
+        self.assertEqual(self.balance(self.shelf), 10)
+        self.assertFalse(LedgerTransaction.objects.filter(corrects_id=receipt).exists())
+        self.assertFalse(
+            AuditEvent.objects.filter(target_type="LEDGER_CORRECTION", outcome="SUCCEEDED").exists()
+        )
+
     def test_a_correction_is_judged_at_its_recorded_instant_when_the_clock_stepped_back(self):
         """As for a posting: recorded under the 24-hour window, the correction is within it and
         needs only adjust, though the newest window is 0."""

@@ -433,6 +433,11 @@ def correct_transaction(
         }
 
         def apply(receipt, current):
+            # LCR-1, LED-2: the correction is effective at the corrected instant, which must not
+            # be after its own recorded instant. A clock that went back can record it earlier;
+            # it is refused here, before any replacement, reversal or hold is written.
+            if original.effective_at > receipt.recorded_at:
+                raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
             # LCR-3 (#597): the revision in force at the recorded instant decides, judged only
             # then (see ledger.prepare_posting).
             window = backdating.window_hours(org_id, receipt.recorded_at)
