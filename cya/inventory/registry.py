@@ -99,11 +99,10 @@ URL_NAMES = ROUTES | {ACCESS_ROUTE}
 VIEW_AS_READABLE = frozenset(
     {
         "inventory-home",
-        # Imports and exports (SPEC 10.12 IRP-4): preview/export are readable as the target user;
-        # confirmation and any write are POSTs refused under view-as by the middleware.
+        # Imports (SPEC 10.12 IRP-4): the preview page is readable as the target user;
+        # confirmation and any write are POSTs refused under view-as by the middleware. The
+        # export and template downloads are not view-as-readable: the frame refuses attachments.
         "inventory-import",
-        "inventory-import-template",
-        "inventory-export",
         # The catalog (SPEC 10.6, issue #580) is readable as the target user; its writes are
         # POSTs, refused under view-as by the middleware.
         "inventory-catalog",
