@@ -19,10 +19,11 @@ from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.authorization.roles import grant_initial_crew
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
-from cya.inventory import backdating, thresholds
+from cya.inventory import backdating, costs, thresholds
 from cya.inventory.backdating_views import backdating_window
 from cya.inventory.models import (
     InventoryBackdatingWindow,
+    LedgerLine,
     LedgerTransaction,
     PropertyAssignment,
     PropertyAssignmentEvent,
@@ -327,6 +328,56 @@ class BackdatedPostingTests(BackdatingCase):
         self.assertEqual(self.balance(self.shelf), 11)
         self.post("WITHDRAWAL", [self.line(self.shelf, 1)], effective_at=self.ago(hours=2))
         self.assertEqual(self.balance(self.shelf), 10)
+
+    def test_a_backdated_line_comes_after_the_lines_already_at_its_instant(self):
+        self.set_window(24)
+        instant = self.ago(hours=3)
+        self.post("RECEIPT", [self.line(self.shelf, 5)], effective_at=instant)
+        self.post("RECEIPT", [self.line(self.shelf, 5)], effective_at=self.ago(hours=1))
+        # Recorded now, the withdrawal comes after the receipt effective at its instant: 5 less
+        # 2, then 5 more. Before the receipt it would have gone negative.
+        self.post("WITHDRAWAL", [self.line(self.shelf, 2)], effective_at=instant)
+        self.assertEqual(self.balance(self.shelf), 8)
+
+    def test_lines_at_one_instant_are_checked_in_the_order_costs_replay_them(self):
+        """LCR-2: lines with equal effective and recorded instants are walked as costs replays
+        them (``costs.REPLAY_ORDER``), by transaction id, not by quantity."""
+        self.set_window(24)
+        # Ids that differ only in their last group, so they sort the same way however the
+        # database orders UUIDs: L1 replays its withdrawal first, L2 its receipt.
+        ids = {n: f"00000000-0000-4000-8000-00000000000{n}" for n in range(1, 5)}
+        for lot, out_id, in_id, outcome in (
+            ("L1", ids[1], ids[2], "INSUFFICIENT_STOCK"),
+            ("L2", ids[4], ids[3], None),
+        ):
+            lines = [self.line(self.shelf, 5, lot=lot)]
+            self.post("RECEIPT", lines, effective_at=self.ago(hours=3))
+            instant = self.ago(hours=2)
+            # A withdrawal of 5 and a receipt of 5, both effective and recorded at one instant.
+            recorded = SimpleNamespace(now=mock.Mock(return_value=timezone.now()))
+            with mock.patch("cya.core.audit_repository.timezone", recorded):
+                with mock.patch("cya.inventory.ledger.new_id", return_value=out_id):
+                    self.post("WITHDRAWAL", lines, effective_at=instant)
+                with mock.patch("cya.inventory.ledger.new_id", return_value=in_id):
+                    self.post("RECEIPT", lines, effective_at=instant)
+            replayed = [
+                str(transaction_id)
+                for transaction_id in LedgerLine.objects.filter(
+                    ledger_transaction_id__in=(out_id, in_id)
+                )
+                .order_by(*costs.REPLAY_ORDER)
+                .values_list("ledger_transaction_id", flat=True)
+            ]
+            self.assertEqual(replayed, sorted((out_id, in_id)))
+            # Taking 3 before them leaves 2: enough only when the receipt is replayed first.
+            taken = [self.line(self.shelf, 3, lot=lot)]
+            earlier = self.ago(hours=2, minutes=30)
+            if outcome:
+                self.assertEqual(self.refused("WITHDRAWAL", taken, effective_at=earlier), outcome)
+                self.assertEqual(self.balance(self.shelf, lot=lot), 5)
+            else:
+                self.post("WITHDRAWAL", taken, effective_at=earlier)
+                self.assertEqual(self.balance(self.shelf, lot=lot), 2)
 
     def test_backdating_sends_nothing_for_the_past_and_alerts_read_the_present(self):
         """LCR-4, AC-51(2): no record outside the ledger's own; the threshold reads now.

@@ -583,21 +583,22 @@ def _balances(org_id, movements, floor_at_zero=False):
 def _never_negative(movement, effective_at):
     """LED-3, LCR-2: with a backdated line, no later instant of the group may go negative.
 
-    Lines are ordered by effective instant, then by when they were recorded; the new line comes
-    after every line already recorded at its instant.
+    The group's lines are walked in cost replay's order (``costs.REPLAY_ORDER``: effective
+    instant, recorded instant, transaction, line), so the instants checked are the ones costs are
+    replayed through. The new line is recorded now, after every line already recorded, so it comes
+    after every line effective at its instant.
     """
-    history = sorted(
+    history = list(
         posted_lines()
         .filter(balance=movement["balance"])
-        .values_list(
-            "effective_at", "ledger_transaction__recorded_at", "line_number", "base_quantity"
-        )
+        .order_by(*costs.REPLAY_ORDER)
+        .values_list("effective_at", "base_quantity")
     )
     if not history or history[-1][0] <= effective_at:
         return
     running = 0
     added = False
-    for instant, _recorded, _number, quantity in history:
+    for instant, quantity in history:
         if not added and instant > effective_at:
             running += movement["delta"]
             added = True
