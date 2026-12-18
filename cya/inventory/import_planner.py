@@ -2393,6 +2393,7 @@ def _write_import_record(record, receipt, org_id):
         key_digest=_key_digest(record.key),
         payload_digest=record.payload_digest,
         public_payload_digest=record.public_payload_digest,
+        actor_user_id=receipt.actor_user_id,
         target_type=record.target_type,
         target_id=record.target_id,
         ledger_transaction_id=record.transaction_id if record.action == "CREATE" else None,

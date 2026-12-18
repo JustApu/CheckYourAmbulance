@@ -5286,6 +5286,9 @@ class InventoryImportRecord(models.Model):
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", on_delete=models.PROTECT, related_name="+"
+    )
     recorded_at = models.DateTimeField()
 
     class Meta:

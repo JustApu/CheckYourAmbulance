@@ -321,7 +321,7 @@ IMPORT_RECORD_TRIGGER = r"""CREATE TRIGGER `cya_inv_import_record_bi`
 BEFORE INSERT ON `inventory_import_record`
 FOR EACH ROW BEGIN
 IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
- AND r.organization_id=NEW.organization_id AND r.actor_user_id IS NOT NULL
+ AND r.organization_id=NEW.organization_id AND r.actor_user_id=NEW.actor_user_id
  AND r.recorded_at=NEW.recorded_at AND r.command_type='INVENTORY_IMPORT'
  AND NOT EXISTS (SELECT 1 FROM audit_event a WHERE a.command_id=r.id))
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'an import record belongs to its import command';
@@ -355,6 +355,12 @@ SQL = [
         "command_receipt",
         "inv_import_record_command_org_fk",
     ),
+    _tenant_fk(
+        "inventory_import_record",
+        "actor_user_id",
+        "user",
+        "inv_import_record_actor_org_fk",
+    ),
     IMPORT_RECORD_TRIGGER,
     "CREATE TRIGGER `cya_inv_import_record_update` BEFORE UPDATE ON `inventory_import_record` "
     "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
@@ -367,6 +373,7 @@ REVERSE_SQL = [
     "DROP TRIGGER `cya_inv_import_record_update`",
     "DROP TRIGGER `cya_inv_import_record_bi`",
     "ALTER TABLE `inventory_import_record` DROP FOREIGN KEY `inv_import_record_command_org_fk`",
+    "ALTER TABLE `inventory_import_record` DROP FOREIGN KEY `inv_import_record_actor_org_fk`",
     "ALTER TABLE `inventory_import_record` DROP FOREIGN KEY `inv_import_record_txn_org_fk`",
     *(
         f"ALTER TABLE `inventory_import_record` DROP CONSTRAINT `{name}`"
@@ -435,6 +442,14 @@ class Migration(migrations.Migration):
                         on_delete=django.db.models.deletion.PROTECT,
                         related_name="+",
                         to="cya_core.commandreceipt",
+                    ),
+                ),
+                (
+                    "actor_user",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="cya_accounts.user",
                     ),
                 ),
                 (
