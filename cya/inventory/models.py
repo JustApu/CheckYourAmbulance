@@ -5208,6 +5208,9 @@ class InventoryBackdatingWindow(models.Model):
     actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
+    # The name of each role in ``actor_custom_roles_at_time``, in the same order, as it was when
+    # the revision was recorded: custom roles can be renamed later.
+    actor_custom_role_names_at_time = models.JSONField(default=list)
     recorded_at = models.DateTimeField()
 
     class Meta:

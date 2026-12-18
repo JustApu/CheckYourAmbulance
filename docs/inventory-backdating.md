@@ -48,4 +48,4 @@ A count already reconciled whose expected quantity a backdated posting changes i
 
 ## Page
 
-`/inventory/backdating/` (`inventory-backdating`) shows the window in force and its history (who changed it, when, to what, and the operation id), and lets a user with inventory settings at the agency root change it. Others are denied. The Inventory home links to it beside the other agency inventory settings.
+`/inventory/backdating/` (`inventory-backdating`) shows the window in force and its history (who changed it, the standard and custom roles they held then, when, to what, and the operation id; custom roles keep the names they had then), and lets a user with inventory settings at the agency root change it. Others are denied. The Inventory home links to it beside the other agency inventory settings.

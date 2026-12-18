@@ -137,8 +137,8 @@ class BackdatingWindowTests(BackdatingCase):
             cursor.execute(
                 "INSERT INTO inventory_backdating_window (id, organization_id, revision, "
                 "window_hours, command_id, actor_user_id, actor_roles_at_time, "
-                "actor_custom_roles_at_time, recorded_at) VALUES (%s, %s, %s, 48, %s, %s, "
-                "'[]', '[]', %s)",
+                "actor_custom_roles_at_time, actor_custom_role_names_at_time, recorded_at) "
+                "VALUES (%s, %s, %s, 48, %s, %s, '[]', '[]', '[]', %s)",
                 [
                     str(uuid4()),
                     str(self.org.pk),
@@ -584,6 +584,7 @@ class BackdatingPageTests(BackdatingCase):
         # The revision names the roles its actor held when it was recorded.
         revision = backdating.current_window(self.org.pk)
         self.assertEqual(revision.actor_custom_roles_at_time, [str(auditors)])
+        self.assertEqual(revision.actor_custom_role_names_at_time, ["Synthetic stock auditors"])
         held = ", ".join(ROLE_LABELS[role] for role in revision.actor_roles_at_time)
         self.assertIn("ADMINISTRATOR", revision.actor_roles_at_time)
         self.assertContains(page, f"Roles held then: {held}.")
@@ -596,8 +597,16 @@ class BackdatingPageTests(BackdatingCase):
                 response = self.call(self.admin, data)
                 self.assertIn(response.status_code, (400, 409))
         self.assertEqual(backdating.window_hours(self.org.pk), 36)
-        # A later rename does not change what the earlier revision says was held then.
-        with test_agency_modules({INVENTORY}):
+        # A later rename does not change what the earlier revision says was held then, even
+        # when the clock has moved back and the rename is recorded before that revision.
+        rolled_back = revision.recorded_at - datetime.timedelta(hours=1)
+        with (
+            test_agency_modules({INVENTORY}),
+            mock.patch(
+                "cya.core.audit_repository.timezone",
+                SimpleNamespace(now=mock.Mock(return_value=rolled_back)),
+            ),
+        ):
             self.invoke(rename_custom_role, role_id=auditors, name="Synthetic stock counters")
         data = {"operation_id": str(uuid4()), "window_hours": "48", "revision": "1"}
         self.assertEqual(self.call(self.admin, data).status_code, 302)

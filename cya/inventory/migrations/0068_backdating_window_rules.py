@@ -89,6 +89,9 @@ SQL = [
     f"CHECK {ROLES}",
     "ALTER TABLE `inventory_backdating_window` ADD CONSTRAINT `inv_backdating_window_custom` "
     "CHECK (json_type(`actor_custom_roles_at_time`) = 'ARRAY')",
+    "ALTER TABLE `inventory_backdating_window` ADD CONSTRAINT `inv_backdating_window_names` "
+    "CHECK (json_type(`actor_custom_role_names_at_time`) = 'ARRAY' AND "
+    "json_length(`actor_custom_role_names_at_time`) = json_length(`actor_custom_roles_at_time`))",
     _tenant_fk(
         "inventory_backdating_window", "command_id", "command_receipt", "inv_bdw_command_org_fk"
     ),

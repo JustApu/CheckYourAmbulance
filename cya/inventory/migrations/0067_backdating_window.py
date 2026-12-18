@@ -32,6 +32,7 @@ class Migration(migrations.Migration):
                 ("window_hours", models.PositiveIntegerField()),
                 ("actor_roles_at_time", models.JSONField(default=list)),
                 ("actor_custom_roles_at_time", models.JSONField(default=list)),
+                ("actor_custom_role_names_at_time", models.JSONField(default=list)),
                 ("recorded_at", models.DateTimeField()),
                 (
                     "actor_user",

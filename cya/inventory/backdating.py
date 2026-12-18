@@ -31,6 +31,7 @@ notification; alerts are computed from the current state when read.
 import datetime
 
 from cya.accounts.fields import new_id
+from cya.authorization.models import CustomRole
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
 from cya.inventory import stock
@@ -122,6 +123,15 @@ def set_window(*, window_hours, revision, **context):
             raise CommandRefused("NO_CHANGE")
 
         def apply(receipt, current):
+            custom_ids = sorted(current_custom_role_ids(current.user))
+            # Locked, so a rename running now is either in these names or after this revision.
+            names = dict(
+                CustomRole.objects.select_for_update()
+                .filter(organization_id=org_id, pk__in=custom_ids)
+                .order_by("pk")
+                .values_list("pk", "name")
+            )
+            names = {str(role_id): name for role_id, name in names.items()}
             InventoryBackdatingWindow.objects.create(
                 id=window_id,
                 organization_id=org_id,
@@ -130,7 +140,10 @@ def set_window(*, window_hours, revision, **context):
                 command=receipt,
                 actor_user=current.user,
                 actor_roles_at_time=list(current.roles),
-                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
+                actor_custom_roles_at_time=custom_ids,
+                actor_custom_role_names_at_time=[
+                    names.get(role_id, "Custom Inventory role") for role_id in custom_ids
+                ],
                 recorded_at=receipt.recorded_at,
             )
 
