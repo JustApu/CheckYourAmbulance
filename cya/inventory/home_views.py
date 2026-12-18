@@ -9,11 +9,276 @@ from cya.accounts.returns import sign_in_redirect
 from cya.shell import navigation
 from cya.shell.views import deny_section
 
+# Inventory's landing-page entries. Each names the context flag that decides whether the user may
+# see it; None means the destination is available to everyone who may open Inventory. The pages
+# themselves still enforce their own permissions.
+INVENTORY_LINKS = (
+    (
+        "inventory-stock",
+        "Stock",
+        "View quantities by location, lot and expiration.",
+        "can_view_stock",
+    ),
+    (
+        "inventory-receipts",
+        "Receiving",
+        "Receive deliveries and review posted receipts.",
+        "can_receive",
+    ),
+    (
+        "inventory-withdrawals",
+        "Withdrawals",
+        "Issue stock to a vehicle, kit or other destination.",
+        "can_withdraw",
+    ),
+    (
+        "inventory-transfers",
+        "Transfers",
+        "Move stock between locations and receive deliveries.",
+        "can_transfer",
+    ),
+    (
+        "inventory-returns",
+        "Returns",
+        "Return issued stock and review returned items.",
+        "can_return",
+    ),
+    (
+        "inventory-dispositions",
+        "Dispositions",
+        "Record damaged, expired, lost or otherwise disposed stock.",
+        "can_dispose",
+    ),
+    (
+        "inventory-scan",
+        "Scan a code",
+        "Look up a barcode, QR code or CheckYour label.",
+        "can_scan",
+    ),
+    (
+        "inventory-labels",
+        "Labels",
+        "Create and print labels for items, stock and locations.",
+        "can_print_labels",
+    ),
+    (
+        "inventory-counts",
+        "Counts",
+        "Run spot counts and formal stock-count sessions.",
+        "can_count",
+    ),
+    (
+        "inventory-discrepancies",
+        "Discrepancies",
+        "Review and resolve stock differences and overdraws.",
+        "can_view_discrepancies",
+    ),
+    (
+        "inventory-holds",
+        "Holds",
+        "Place, review and release stock holds and quarantine.",
+        "can_hold",
+    ),
+    (
+        "inventory-recall",
+        "Recall trace",
+        "Trace a lot through receipts, issues, transfers and dispositions.",
+        "can_recall",
+    ),
+    (
+        "inventory-thresholds",
+        "Thresholds",
+        "Set minimum stock levels for locations or the agency.",
+        "can_view_thresholds",
+    ),
+    (
+        "inventory-replenishment",
+        "Replenishment",
+        "Review low-stock suggestions and start a replenishment transfer.",
+        "can_view_thresholds",
+    ),
+    (
+        "inventory-value",
+        "Stock value",
+        "Review stock valuation and cost layers.",
+        "can_view_value",
+    ),
+    (
+        "inventory-export",
+        "Inventory export",
+        "Download the inventory records you may read as CSV or Excel.",
+        "can_export",
+    ),
+    (
+        "inventory-property",
+        "Property",
+        "Manage accountable assets, custody and assignments.",
+        "can_use_property",
+    ),
+    (
+        "inventory-property-audits",
+        "Property audits",
+        "Audit accountable property and reconcile differences.",
+        "can_use_property",
+    ),
+    (
+        "inventory-my-property",
+        "My property",
+        "See property assigned to you and report a problem.",
+        None,
+    ),
+    (
+        "inventory-incidents",
+        "Property incidents",
+        "Review problems you reported and those you manage.",
+        None,
+    ),
+    (
+        "inventory-recipients",
+        "Recipients",
+        "Manage the people and organizations that can receive property.",
+        "can_use_directory",
+    ),
+    (
+        "inventory-catalog",
+        "Catalog",
+        "Manage items, variants, units, barcodes and supplier quotes.",
+        "can_use_catalog",
+    ),
+    (
+        "inventory-suppliers",
+        "Suppliers",
+        "Manage supplier records and catalog relationships.",
+        "can_use_catalog",
+    ),
+    (
+        "inventory-receipt-types",
+        "Receipt types",
+        "Configure the kinds of receipts your agency records.",
+        "can_use_catalog",
+    ),
+    (
+        "inventory-return-policies",
+        "Return policies",
+        "Set when issued property must be returned.",
+        "can_use_catalog",
+    ),
+    (
+        "inventory-destinations",
+        "Withdrawal destinations",
+        "Manage the places stock can be issued to.",
+        "can_manage_destinations",
+    ),
+    (
+        "inventory-disposition-reasons",
+        "Disposition reasons",
+        "Manage the reasons stock can be disposed of.",
+        "can_manage_destinations",
+    ),
+    (
+        "inventory-property-conditions",
+        "Property conditions",
+        "Manage the condition values used for accountable property.",
+        "can_manage_destinations",
+    ),
+    (
+        "inventory-backdating",
+        "Backdating window",
+        "Set how far back inventory movements may be recorded.",
+        "can_manage_destinations",
+    ),
+    (
+        "inventory-import",
+        "Inventory import",
+        "Import catalog, stock and configuration records from a file.",
+        "can_import",
+    ),
+    (
+        "inventory-access",
+        "Manage Inventory access",
+        "Grant inventory permissions to roles and locations.",
+        "can_manage_inventory_access",
+    ),
+)
+
+
+# Task order follows the stock workflow first, then safety, replenishment, reporting, accountable
+# property, and finally the configuration that supports them.
+INVENTORY_GROUPS = (
+    (
+        "movement",
+        "Stock and movement",
+        "Receive, issue, transfer, return and dispose of stock, and work with labels.",
+        (
+            "inventory-stock",
+            "inventory-receipts",
+            "inventory-withdrawals",
+            "inventory-transfers",
+            "inventory-returns",
+            "inventory-dispositions",
+            "inventory-scan",
+            "inventory-labels",
+        ),
+    ),
+    (
+        "control",
+        "Stock control and safety",
+        "Count stock, resolve differences, and manage holds and recalls.",
+        (
+            "inventory-counts",
+            "inventory-discrepancies",
+            "inventory-holds",
+            "inventory-recall",
+        ),
+    ),
+    (
+        "replenishment",
+        "Replenishment",
+        "Set stock thresholds and act on replenishment suggestions.",
+        ("inventory-thresholds", "inventory-replenishment"),
+    ),
+    (
+        "reporting",
+        "Reporting",
+        "Review stock value and export inventory records.",
+        ("inventory-value", "inventory-export"),
+    ),
+    (
+        "property",
+        "Accountable property",
+        "Track accountable property, custody, audits and recipient assignments.",
+        (
+            "inventory-property",
+            "inventory-property-audits",
+            "inventory-my-property",
+            "inventory-incidents",
+            "inventory-recipients",
+        ),
+    ),
+    (
+        "administration",
+        "Administration",
+        "Configure the catalog, stock settings, directories and inventory access.",
+        (
+            "inventory-catalog",
+            "inventory-suppliers",
+            "inventory-receipt-types",
+            "inventory-return-policies",
+            "inventory-destinations",
+            "inventory-disposition-reasons",
+            "inventory-property-conditions",
+            "inventory-backdating",
+            "inventory-import",
+            "inventory-access",
+        ),
+    ),
+)
+
 
 @never_cache
 @require_GET
 def home(request):
-    """Inventory module landing page; feature screens are added by their own issues."""
+    """Render the permission-filtered inventory landing page."""
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
@@ -60,7 +325,11 @@ def home(request):
         can_view_value = bool(_financial_locations(user)) or allowed_at_root(user, "financial_view")
         # Discrepancies are readable wherever stock is (IAZ-5).
         can_view_discrepancies = can_view_stock
-        can_scan = Viewer(user).may_scan()
+        viewer = Viewer(user)
+        can_scan = viewer.may_scan()
+        # Labels have their own narrower page gate: catalog, storage management or stock viewing.
+        # A withdraw-only user may scan but cannot open the label page.
+        can_print_labels = viewer.catalog or viewer.anywhere(("manage_storage", "view_stock"))
         # Receiving (#587): with manage stock or view stock somewhere, or at the agency root.
         can_receive = (
             can_view_stock
@@ -118,34 +387,58 @@ def home(request):
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
         can_use_property = can_withdraw = can_manage_destinations = can_count = False
         can_return = can_transfer = can_dispose = False
-        can_hold = can_recall = False
+        can_hold = can_recall = can_print_labels = False
         audits_due = 0
         can_import = can_export = False
+    permissions = {
+        "can_manage_inventory_access": can_manage_access,
+        "can_use_catalog": can_use_catalog,
+        "can_use_directory": can_use_directory,
+        "can_view_stock": can_view_stock,
+        "can_view_value": can_view_value,
+        "can_receive": can_receive,
+        "can_withdraw": can_withdraw,
+        "can_transfer": can_transfer,
+        "can_return": can_return,
+        "can_dispose": can_dispose,
+        "can_hold": can_hold,
+        "can_recall": can_recall,
+        "can_view_thresholds": can_view_stock,
+        "can_manage_destinations": can_manage_destinations,
+        "can_count": can_count,
+        "can_view_discrepancies": can_view_discrepancies,
+        "can_scan": can_scan,
+        "can_print_labels": can_print_labels,
+        "can_use_property": can_use_property,
+        "can_import": can_import,
+        "can_export": can_export,
+    }
+    links = {
+        name: {"url_name": name, "label": label, "description": description}
+        for name, label, description, permission in INVENTORY_LINKS
+        if permission is None or permissions.get(permission)
+    }
+    if audits_due and "inventory-property-audits" in links:
+        links["inventory-property-audits"]["description"] += (
+            f" {audits_due} audit{'' if audits_due == 1 else 's'} due."
+        )
+    groups = [
+        {
+            "key": key,
+            "label": label,
+            "summary": summary,
+            "links": [links[name] for name in names if name in links],
+        }
+        for key, label, summary, names in INVENTORY_GROUPS
+    ]
+    groups = [group for group in groups if group["links"]]
     return render(
         request,
         "inventory/home.html",
         {
             "title": "Inventory",
-            "can_manage_inventory_access": can_manage_access,
-            "can_use_catalog": can_use_catalog,
-            "can_use_directory": can_use_directory,
-            "can_view_stock": can_view_stock,
-            "can_view_value": can_view_value,
-            "can_receive": can_receive,
-            "can_withdraw": can_withdraw,
-            "can_transfer": can_transfer,
-            "can_return": can_return,
-            "can_dispose": can_dispose,
-            "can_hold": can_hold,
-            "can_recall": can_recall,
-            "can_view_thresholds": can_view_stock,
-            "can_manage_destinations": can_manage_destinations,
-            "can_count": can_count,
-            "can_view_discrepancies": can_view_discrepancies,
-            "can_scan": can_scan,
-            "can_use_property": can_use_property,
+            "groups": groups,
             "audits_due": audits_due,
-            "can_import": can_import,
-            "can_export": can_export,
+            **permissions,
         },
     )

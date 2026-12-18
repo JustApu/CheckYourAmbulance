@@ -1,30 +1,18 @@
 {% extends "shell/base.html" %}
+{% block main_class %} class="main-wide"{% endblock %}
 {% block page_heading %}<h1>Inventory</h1>{% endblock %}
 {% block content %}
-<section class="panel" aria-labelledby="inventory-start">
-  <h2 id="inventory-start">Inventory is enabled</h2>
-  <p>Station stock, shared catalog and supplier records, and accountable property are available to this agency.</p>
-  <p>Inventory tools will appear here as they are added.</p>
-  {% if can_view_stock %}<p><a class="button" href="{% url 'inventory-stock' %}">Stock</a></p>{% endif %}
-  {% if can_receive %}<p><a class="button" href="{% url 'inventory-receipts' %}">Receiving</a></p>{% endif %}
-  {% if can_withdraw %}<p><a class="button" href="{% url 'inventory-withdrawals' %}">Withdrawals</a></p>{% endif %}
-  {% if can_dispose %}<p><a class="button" href="{% url 'inventory-dispositions' %}">Dispositions</a></p>{% endif %}
-  {% if can_hold %}<p><a class="button" href="{% url 'inventory-holds' %}">Holds</a></p>{% endif %}
-  {% if can_recall %}<p><a class="button" href="{% url 'inventory-recall' %}">Recall trace</a></p>{% endif %}
-  {% if can_view_thresholds %}<p><a class="button" href="{% url 'inventory-thresholds' %}">Thresholds</a> <a class="button" href="{% url 'inventory-replenishment' %}">Replenishment</a></p>{% endif %}
-  {% if can_transfer %}<p><a class="button" href="{% url 'inventory-transfers' %}">Transfers</a></p>{% endif %}
-  {% if can_count %}<p><a class="button" href="{% url 'inventory-counts' %}">Counts</a></p>{% endif %}
-  {% if can_return %}<p><a class="button" href="{% url 'inventory-returns' %}">Returns</a></p>{% endif %}
-  {% if can_view_value %}<p><a class="button" href="{% url 'inventory-value' %}">Stock value</a></p>{% endif %}
-  {% if can_view_discrepancies %}<p><a class="button" href="{% url 'inventory-discrepancies' %}">Discrepancies</a></p>{% endif %}
-  {% if can_use_catalog %}<p><a class="button" href="{% url 'inventory-catalog' %}">Catalog</a> <a class="button" href="{% url 'inventory-suppliers' %}">Suppliers</a> <a class="button" href="{% url 'inventory-receipt-types' %}">Receipt types</a> <a class="button" href="{% url 'inventory-return-policies' %}">Return policies</a></p>{% endif %}
-  {% if can_manage_destinations %}<p><a class="button" href="{% url 'inventory-destinations' %}">Withdrawal destinations</a> <a class="button" href="{% url 'inventory-disposition-reasons' %}">Disposition reasons</a> <a class="button" href="{% url 'inventory-property-conditions' %}">Property conditions</a> <a class="button" href="{% url 'inventory-backdating' %}">Backdating window</a></p>{% endif %}
-  {% if can_scan %}<p><a class="button" href="{% url 'inventory-scan' %}">Scan a code</a> <a class="button" href="{% url 'inventory-labels' %}">Labels</a></p>{% endif %}
-  {% if can_use_property %}<p><a class="button" href="{% url 'inventory-property' %}">Property</a> <a class="button" href="{% url 'inventory-property-audits' %}">Property audits</a>{% if audits_due %} {{ audits_due }} audit{{ audits_due|pluralize }} due{% endif %}</p>{% endif %}
-  <p><a class="button" href="{% url 'inventory-my-property' %}">My property</a> <a class="button" href="{% url 'inventory-incidents' %}">Property incidents</a></p>
-  {% if can_use_directory %}<p><a class="button" href="{% url 'inventory-recipients' %}">Recipients</a></p>{% endif %}
-  {% if can_manage_inventory_access %}<p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory access</a></p>{% endif %}
-  {% if can_import %}<p><a class="button" href="{% url 'inventory-import' %}">Inventory import</a></p>{% endif %}
-  {% if can_export %}<p><a class="button" href="{% url 'inventory-export' %}">Inventory export</a></p>{% endif %}
+{% for group in groups %}
+<section class="admin-group" aria-labelledby="admin-group-{{ group.key }}">
+  <h2 id="admin-group-{{ group.key }}">{{ group.label }}</h2>
+  <p class="muted">{{ group.summary }}</p>
+  <ul class="admin-cards">
+  {% for link in group.links %}
+    <li><a href="{% url link.url_name %}" class="admin-card"><span class="admin-card-title">{{ link.label }}</span> <span class="admin-card-text">{{ link.description|capfirst }}</span></a></li>
+  {% endfor %}
+  </ul>
 </section>
+{% empty %}
+<p>No inventory tools are available to you.</p>
+{% endfor %}
 {% endblock %}
