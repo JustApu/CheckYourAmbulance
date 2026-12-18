@@ -1,0 +1,74 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block page_heading %}<h1>{{ group.name }}</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The eligibility group was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if can_manage %}
+<section class="panel" aria-labelledby="group-edit">
+  <h2 id="group-edit">Group details</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="update">
+    <input type="hidden" name="revision" value="{{ group.revision }}">
+    <p><label>Name <input name="name" value="{{ group.name }}" maxlength="200" required></label></p>
+    <p><label>Description <input name="description" value="{{ group.description }}"></label></p>
+    <p><button type="submit">Save</button> {% if not group.active %}<em>Inactive</em>{% endif %}</p>
+  </form>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="set_active">
+    <input type="hidden" name="revision" value="{{ group.revision }}">
+    <button type="submit" name="active" value="{% if group.active %}0{% else %}1{% endif %}">{% if group.active %}Deactivate{% else %}Reactivate{% endif %}</button>
+  </form>
+</section>
+{% if group.active and available_recipients %}
+<section class="panel" aria-labelledby="group-add-member">
+  <h2 id="group-add-member">Add member</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="add_member">
+    <p><label>Recipient
+      <select name="recipient_id" required>
+        {% for rec in available_recipients %}
+        <option value="{{ rec.pk }}">{{ rec.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Add member</button></p>
+  </form>
+</section>
+{% endif %}
+{% endif %}
+<section class="panel" aria-labelledby="group-members">
+  <h2 id="group-members">Members</h2>
+  {% for member in members %}
+  <div>
+    <p>{{ member.recipient.name }}
+    {% if can_manage %}
+    <form method="post" style="display:inline">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <input type="hidden" name="action" value="remove_member">
+      <input type="hidden" name="recipient_id" value="{{ member.recipient_id }}">
+      <button type="submit">Remove {{ member.recipient.name }}</button>
+    </form>
+    {% endif %}</p>
+  </div>
+  {% empty %}
+  <p>No active members.</p>
+  {% endfor %}
+</section>
+<section class="panel" aria-labelledby="group-history">
+  <h2 id="group-history">History</h2>
+  {% for event in events %}
+  <p><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.actor_user.display_name }}, {{ event.event_type|lower }} (revision {{ event.snapshot.revision }})</p>
+  {% empty %}<p>No history.</p>{% endfor %}
+</section>
+<p><a href="{% url 'inventory-eligibility-groups' %}">All eligibility groups</a></p>
+{% endif %}
+{% endblock %}

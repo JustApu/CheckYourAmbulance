@@ -460,6 +460,11 @@ def recipient_property(request, recipient_id):
     valued = [row for row in rows if row.show_value]
     for row in valued:
         total.add(row.outstanding_value)
+    from cya.inventory import entitlements
+
+    entitlement_rows = entitlements.recipient_entitlements(
+        user.organization_id, recipient, include_size_preferences=True
+    )
     return render(
         request,
         template,
@@ -467,6 +472,7 @@ def recipient_property(request, recipient_id):
             "title": f"What {recipient.name} has",
             "recipient": recipient,
             "assignments": rows,
+            "entitlement_rows": entitlement_rows,
             "total": total if valued else None,
             "partial_total": len(valued) != len(rows),
         },

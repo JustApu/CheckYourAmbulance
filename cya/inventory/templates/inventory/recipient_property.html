@@ -27,5 +27,26 @@
   <p role="status">No open assignment to {{ recipient.name }} is at a location where you may manage property.</p>
   {% endif %}
 </section>
+{% if entitlement_rows %}
+<section aria-labelledby="recipient-entitlements-heading">
+  <h2 id="recipient-entitlements-heading">Entitlements and issuance suggestions</h2>
+  <p><a href="{% url 'inventory-size-preferences' %}?recipient={{ recipient.pk }}">Size preferences for {{ recipient.name }}</a></p>
+  <table aria-labelledby="recipient-entitlements-heading">
+    <thead><tr><th scope="col">Template</th><th scope="col">Item</th><th scope="col">Suggested variant</th><th scope="col">Issued / limit</th><th scope="col">Status</th><th scope="col">Return policy</th></tr></thead>
+    <tbody>
+    {% for ev in entitlement_rows %}
+      <tr>
+        <td>{{ ev.template.name }}</td>
+        <td>{{ ev.line.item.name }}{% if not ev.line.required %} (optional){% endif %}</td>
+        <td>{% if ev.suggested_variant %}{{ ev.suggested_variant.internal_id }}{% elif ev.size_preference %}Size: {{ ev.size_preference.size_label }}{% else %}Any{% endif %}</td>
+        <td>{{ ev.counted_issued }} / {{ ev.effective_limit }} ({{ ev.remaining }} remaining)</td>
+        <td>{{ ev.status }}</td>
+        <td>{% if ev.return_policy_override %}{{ ev.return_policy_override.0 }}{% if ev.return_policy_override.1 %} ({{ ev.return_policy_override.1 }} days){% endif %}{% else %}Item/category default{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}

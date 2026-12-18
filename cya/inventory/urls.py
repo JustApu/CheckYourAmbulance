@@ -13,6 +13,7 @@ from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
+from cya.inventory import entitlement_views as inventory_entitlement_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
 from cya.inventory import incident_file_views as inventory_incident_file_views
@@ -289,4 +290,35 @@ urlpatterns = [
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),
+    # Issuance policies and entitlements (PROP-13, issue #618).
+    path(
+        "eligibility-groups/",
+        inventory_entitlement_views.eligibility_groups,
+        name="inventory-eligibility-groups",
+    ),
+    path(
+        "eligibility-groups/<str:group_id>/",
+        inventory_entitlement_views.eligibility_group_detail,
+        name="inventory-eligibility-group",
+    ),
+    path(
+        "issuance-templates/",
+        inventory_entitlement_views.issuance_templates,
+        name="inventory-issuance-templates",
+    ),
+    path(
+        "issuance-templates/<str:template_id>/",
+        inventory_entitlement_views.issuance_template_detail,
+        name="inventory-issuance-template",
+    ),
+    path(
+        "entitlements/",
+        inventory_entitlement_views.entitlements_overview,
+        name="inventory-entitlements",
+    ),
+    path(
+        "size-preferences/",
+        inventory_entitlement_views.size_preferences,
+        name="inventory-size-preferences",
+    ),
 ]

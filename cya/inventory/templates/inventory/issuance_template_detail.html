@@ -1,0 +1,101 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block page_heading %}<h1>{{ tpl.name }}</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The issuance template was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if can_manage %}
+<section class="panel" aria-labelledby="template-edit">
+  <h2 id="template-edit">Template details</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="update">
+    <input type="hidden" name="revision" value="{{ tpl.revision }}">
+    <p><label>Name <input name="name" value="{{ tpl.name }}" maxlength="200" required></label></p>
+    <p><label>Description <input name="description" value="{{ tpl.description }}"></label></p>
+    <p><label>Eligibility group
+      <select name="eligibility_group_id">
+        <option value="">All active recipients</option>
+        {% for group in groups %}
+        <option value="{{ group.pk }}"{% if tpl.eligibility_group_id == group.pk %} selected{% endif %}>{{ group.name }}</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    <p><button type="submit">Save</button> {% if not tpl.active %}<em>Inactive</em>{% endif %}</p>
+  </form>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="set_active">
+    <input type="hidden" name="revision" value="{{ tpl.revision }}">
+    <button type="submit" name="active" value="{% if tpl.active %}0{% else %}1{% endif %}">{% if tpl.active %}Deactivate{% else %}Reactivate{% endif %}</button>
+  </form>
+</section>
+<section class="panel" aria-labelledby="line-add">
+  <h2 id="line-add">Add item line</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <input type="hidden" name="action" value="add_line">
+    <p><label>Item
+      <select name="item_id" required>
+        {% for item in items %}
+        <option value="{{ item.pk }}">{{ item.name }} ({{ item.internal_id }})</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    <p><label>Variant (optional)
+      <select name="variant_id">
+        <option value="">Match by size preference</option>
+        {% for variant in variants %}
+        <option value="{{ variant.pk }}">{{ variant.item.name }} — {{ variant.internal_id }}</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    <p><label><input type="checkbox" name="required" value="1" checked> Required</label>
+       <label>Quantity limit <input name="quantity_limit" value="1" inputmode="numeric" required></label>
+       <label>Replacement interval (days) <input name="replacement_interval_days" inputmode="numeric"></label></p>
+    <p><label>Return policy override
+      <select name="return_policy">
+        {% for pol in return_policies %}
+        <option value="{{ pol }}">{{ pol }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Days (if DAYS) <input name="return_policy_days" inputmode="numeric"></label></p>
+    <p><label>Notes <input name="notes"></label></p>
+    <p><button type="submit">Add line</button></p>
+  </form>
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="line-list">
+  <h2 id="line-list">Template lines</h2>
+  {% for line in lines %}
+  <div class="panel">
+    <p><strong>{{ line.item.name }}</strong>{% if line.variant %} — {{ line.variant.internal_id }}{% endif %} | {% if line.required %}Required{% else %}Optional{% endif %} | Limit: {{ line.quantity_limit }}{% if line.replacement_interval_days %} | Replacement: {{ line.replacement_interval_days }} days{% endif %} | Return policy: {{ line.return_policy }}{% if line.return_policy_days %} ({{ line.return_policy_days }} days){% endif %}{% if not line.active %} <em>Inactive</em>{% endif %}</p>
+    {% if can_manage %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <input type="hidden" name="action" value="set_line_active">
+      <input type="hidden" name="line_id" value="{{ line.pk }}">
+      <input type="hidden" name="revision" value="{{ line.revision }}">
+      <button type="submit" name="active" value="{% if line.active %}0{% else %}1{% endif %}">{% if line.active %}Deactivate line{% else %}Reactivate line{% endif %}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% empty %}
+  <p>No lines in this template.</p>
+  {% endfor %}
+</section>
+<section class="panel" aria-labelledby="template-history">
+  <h2 id="template-history">History</h2>
+  {% for event in events %}
+  <p><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.actor_user.display_name }}, {{ event.event_type|lower }} (revision {{ event.snapshot.revision }})</p>
+  {% empty %}<p>No history.</p>{% endfor %}
+</section>
+<p><a href="{% url 'inventory-issuance-templates' %}">All issuance templates</a></p>
+{% endif %}
+{% endblock %}

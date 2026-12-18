@@ -1,0 +1,37 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Issuance templates</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if saved %}<p class="banner" role="status">The issuance template was saved.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if can_manage %}
+<section class="panel" aria-labelledby="template-add">
+  <h2 id="template-add">Add an issuance template</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label>Name <input name="name" value="{{ form.name }}" maxlength="200" required></label></p>
+    <p><label>Description <input name="description" value="{{ form.description }}"></label></p>
+    <p><label>Eligibility group
+      <select name="eligibility_group_id">
+        <option value="">All active recipients</option>
+        {% for group in groups %}
+        <option value="{{ group.pk }}">{{ group.name }}</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    <p><button type="submit">Add issuance template</button></p>
+  </form>
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="template-list">
+  <h2 id="template-list">Templates</h2>
+  {% for tpl in templates %}
+  <p><a href="{% url 'inventory-issuance-template' tpl.pk %}">{{ tpl.name }}</a>{% if tpl.eligibility_group %} ({{ tpl.eligibility_group.name }}){% else %} (All recipients){% endif %}{% if not tpl.active %} <em>Inactive</em>{% endif %}</p>
+  {% empty %}
+  <p>No issuance templates defined.</p>
+  {% endfor %}
+</section>
+<p><a href="{% url 'inventory-eligibility-groups' %}">Eligibility groups</a> | <a href="{% url 'inventory-home' %}">Inventory home</a></p>
+{% endif %}
+{% endblock %}
