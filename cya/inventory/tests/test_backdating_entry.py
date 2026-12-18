@@ -483,7 +483,7 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
         self.assertEqual(now, "STOCK_EXPIRED")
         body = self.dispatch_at(transfer_id, earlier, actor=self.admin)
         self.assertEqual(self.effective(body["transaction_id"]), earlier)
-        self.assertEqual(self.balance(self.shelf), 2)
+        self.assertEqual(self.balance(self.shelf, **expired), 2)
 
     def test_the_pages_offer_the_effective_fields_and_post_them(self):
         transfer_id = self.two_stage(4, actor=self.supervisor)
